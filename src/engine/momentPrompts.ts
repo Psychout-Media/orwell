@@ -1247,6 +1247,20 @@ function competitionFloorLines(cer: GameStateView["ceremony"]): string[] {
   return lines;
 }
 
+/**
+ * ORW-863 - who casts the eviction vote is an engine fact the speakers are handed, so a houseguest never says they have no vote when they do (off the block, not the HOH), nor
+ * "before I vote" when they are one of the two on the block. The house minus the HOH and the nominees votes; the HOH votes only to break a tie. Absent before the HOH or any
+ * nominee is set, and at the final eviction (a different, open single vote).
+ */
+export function evictionVoteLines(cer: { hoh: { name: string } | null; nominees: Array<{ name: string }> }, phase: string | undefined): string[] {
+  if (!cer.hoh && cer.nominees.length === 0) return [];
+  if ((phase ?? "").startsWith("final")) return [];
+  const out = [cer.hoh ? `${cer.hoh.name} (the HOH)` : "", ...cer.nominees.map((n) => `${n.name} (on the block)`)].filter(Boolean);
+  return [
+    `    Eviction vote (engine truth): every other houseguest casts a ballot, the player included unless the player is named here. Those who cast NO ballot: ${out.join(", ")}. The HOH votes only to break a tie. A speaker who is not named here DOES have a vote; a speaker named here has none, so never voiced as voting.`,
+  ];
+}
+
 export function renderGameContext(view: GameStateView): string {
   if (!view.started || !view.player) {
     const lines = [
@@ -1378,6 +1392,8 @@ export function renderGameContext(view: GameStateView): string {
     // ORW-945 (Fable week 2): on the day of the eviction a nominee told the player "I'm voting to keep you" (a nominee does not vote) and another said "I told you I'd keep you" to a player who was never on the block. The facts the narrator
     // already has (who is on the block) are not enough: say who votes, and what that means for the player.
     ...(evictionDay && cer.nominees.length ? [`    Eviction vote tonight: the HOH and the nominees (${cer.nominees.map((n) => n.name).join(" and ")}) do not vote; everyone else does. ${playerNominated ? "The player IS on the block: only a houseguest who actually told them they would keep them may be said to have promised it." : "The player is NOT on the block, so nobody is deciding the player's fate tonight: no one promises or announces a vote to keep or to evict the player."}`] : []),
+    // ORW-863: the same fact on the days before the eviction (once the block is settled); on eviction day the line above already says it.
+    ...(evictionDay ? [] : evictionVoteLines(cer, view.phase)),
   ];
   const ceremonyAndFloorLines = [...ceremonyLines, ...competitionFloorLines(cer)];
   // E58: the in-game day index, derived from the ceremony cadence (Day 1 HOH → Day 5 eviction),
