@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 from src.llm_core import stream_llm, stream_llm_with_fallback, _is_ollama_native_url
 from src.model_context import estimate_tokens
 from src.settings import get_setting
+from src import guard_cuts as _guard_cuts  # ORW-1208: every guard cut is recorded and counted
 from src.failsoft_counter import note as _failsoft_note  # ORW-1026: a swallowed failure is counted, not silent
 from src import agent_gates as _gates  # A60: the nudge gates as pure functions (verbatim extraction)
 from src import speaker_turns as _speaker_turns  # ORW-1028: the speaker-turn seam (a turn that lost its head goes whole; quote marks stay paired)
@@ -7514,6 +7515,21 @@ def _lead_closer_stripped(before_part: str, after_part: str) -> bool:
     return after_part in (stripped, stripped.lstrip(" \t"))
 
 
+_TURN_IS_CASTING: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwell_turn_is_casting", default=False)  # ORW-1208: set by the loop on a framed casting turn
+
+
+def _game_known_not_started(owner) -> bool:
+    """ORW-1208: True when this turn is the framed casting interview, or a fresh cached read says the game has NOT started. Unknown / cold cache on a live turn => False (the live-game guard stays on, as before). Never fetches."""
+    if _TURN_IS_CASTING.get():
+        return True
+    try:
+        from src import engine_read_cache
+        st = engine_read_cache.peek("getGameState", owner, fields=("started",))
+        return isinstance(st, dict) and "started" in st and not st.get("started")
+    except Exception:  # failsoft-ok: unknown => the guard applies
+        return False
+
+
 async def _pre_emission_outcome_guard(text: str, owner) -> str:
     """0065 Part C — the PRE-EMISSION outcome guard, applied to already-leak-scrubbed text just
     before it streams to the player. Splits `text` into sentences and, for any sentence that asserts
@@ -7620,10 +7636,12 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
             # T9 rationale; the older verify-then-correct path right below stays live, UNCHANGED, for
             # the two claim kinds not yet chyron-covered (the season winner, a player expulsion).
             # ORW-377 (zero clocks in the house): a stated clock time ("6:15", "3am", "quarter past eight") is dropped as a SENTENCE - never the scene. Closed-set only; fail-open.
-            if chat_helpers.sentence_states_zero_clock_time(part):
+            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner):  # ORW-1208: the casting interview has no house clock to protect
                 # the whole SENTENCE goes (review of #2754): a clause-level cut left "kitchen; and Sam yawned" on screen and the stored-text mirror could not follow it
+                _guard_cuts.record_cut("zero-clock", part, owner)  # ORW-1208: recorded and counted, never silent
                 continue
             if chat_helpers._sentence_has_chyron_covered_claim(part):
+                _guard_cuts.record_cut("chyron-rail", part, owner)  # ORW-1208
                 continue  # a chyron already carries this fact — the model's restatement never renders
             if chat_helpers._sentence_has_closed_set_claim(part):
                 if not await chat_helpers.screen_streamed_outcome(owner, part):
@@ -7803,6 +7821,7 @@ def _turn_seam_apply(seam, pre: str, post: str, round_response: str) -> "tuple[s
     try:
         out = seam.feed(pre, post)
         for cut in seam.take_cuts():
+            _guard_cuts.record_cut("speaker-turn-seam", cut, None, corrected="turn dropped whole")  # ORW-1208: the amplifier is counted, with hash and chars, never silent
             idx = round_response.rfind(cut)
             if idx >= 0:
                 round_response = round_response[:idx] + round_response[idx + len(cut):]
@@ -9366,6 +9385,12 @@ async def _pd_redo_with_keepalive(*args):
             task.cancel()
 
 
+_QUESTION_CUT_RETRY = (
+    "A safety check withheld a sentence of your last draft that carried a question to the player, so your reply ended without it. Ask that question once more now, in fresh wording, "
+    "as the last line of your reply. Do not repeat anything the player has already read, and do not state clock times (name the part of the day instead)."
+)
+
+
 def _scene_cut_retry_directive(scene_broken: bool, retry_used: bool, shown_text: str, owner) -> "Optional[str]":
     """A/B 2026-11-04: a whole-scene cut that leaves the player with ONLY the cutaway line used to end the turn on that hole. ONE bounded in-turn
     re-prompt instead: hand the model the engine truth the breaker already queued (`_overclaim_directive`'s board read — closed-set only, no new
@@ -10373,6 +10398,8 @@ async def _stream_agent_loop_impl(
     # `max_tokens_budget` settings) — that each narration LLM call then sends. Non-game platform chat
     # resolves no policy ⇒ byte-identical (no reasoning override on the general assistant).
     _call_class = "casting" if game_mode == "casting" else ("narration" if _is_live_game else None)
+    _guard_cuts.take_question_cut(owner)  # ORW-1208: a stale question-cut flag from an earlier turn never triggers this turn's correction
+    _TURN_IS_CASTING.set(game_mode == "casting")  # ORW-1208: the game-state text guards (zero-clock) stand down on the casting interview
     _token_policy = None
     if _call_class:
         try:
@@ -10496,6 +10523,7 @@ async def _stream_agent_loop_impl(
     except Exception:  # failsoft-ok: player-voice net setup
         _pv_state, _pv_msg = None, ""
     _scene_cut_retry_used = False  # A/B 2026-11-04: at most ONE in-turn re-voice after a whole-scene cut that left only the cutaway
+    _question_cut_retry_used = False  # ORW-1208: one correction round per turn when a guard cut a question to the player
     # Orwell #872 (item B): a per-turn flag set when an upstream provider error (e.g. deepseek-v4-pro
     # intermittently 400ing on a continuation/tool round) was surfaced this turn. A pure-error turn
     # produces NO visible narration (_emitted_visible stays False), which would otherwise look like a
@@ -11897,6 +11925,14 @@ async def _stream_agent_loop_impl(
         if _is_live_game and _scrub_active and cleaned_round:
             cleaned_round = _speaker_turns.wellformed(cleaned_round)  # ORW-1028: the stored round passes the same seam as the streamed one (reload == live)
         round_texts.append(cleaned_round)
+
+        # ORW-1208: a guard cut removed a sentence that carried a question to the player (the casting interview's closing question): ONE bounded re-voice instead of a silent hole.
+        if (_is_live_game or _scrub_active) and not tool_blocks and not _question_cut_retry_used and _guard_cuts.take_question_cut(owner):
+            _question_cut_retry_used = True
+            logger.info(f"[orwell] a guard cut a question to the player - one in-turn correction round {round_num} user={owner}")
+            messages.append({"role": "system", "content": _QUESTION_CUT_RETRY})
+            yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
+            continue
 
         # A/B 2026-11-04 — a whole-scene cut that left the player with only the cutaway: re-voice ONCE from the engine truth (bounded) instead of ending the turn on the hole.
         if _is_live_game and not tool_blocks and _scene_broken:
