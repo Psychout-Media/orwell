@@ -104,19 +104,58 @@ function catalogTable(): Record<string, number[]> {
   catalogCache = { path, table };
   return table;
 }
-/** The catalog's seeds for this scan, inside its own range (none without a catalog, an entry, or a precondition name). */
+/**
+ * ORW-1198: the seed index reaches past a scan's own range, up to PROBE_TO. A rare moment (the unanimous catch: about 1 season in 40) can sit outside 1..12 or 1..30 after a gameplay
+ * merge; CI's one-seed probes (ci/seed-scan-rescue.mjs) search 1..PROBE_TO for it, and the index they write is honoured here, so no PR has to widen a range or re-hint a file.
+ */
+export const PROBE_TO = 60;
+/** The highest seed a scan accepts from the index (its own `to`, or PROBE_TO when that is wider). */
+export const indexTo = (scan: Pick<SeedScan, "to">): number => Math.max(scan.to, PROBE_TO);
+/** The catalog's seeds for this scan, inside its own range or the probe range (none without a catalog, an entry, or a precondition name). */
 export function catalogSeeds(scan: Pick<SeedScan, "from" | "to" | "what" | "sandbox">): number[] {
   if (!scan.what || typeof scan.sandbox !== "function") return [];
   const seeds = catalogTable()[catalogKey(scan)] ?? [];
-  return seeds.filter((s) => Number.isInteger(s) && s >= scan.from && s <= scan.to);
+  return seeds.filter((s) => Number.isInteger(s) && s >= scan.from && s <= indexTo(scan));
+}
+
+/**
+ * ORW-1198 - ONE-SEED PROBES. `ORWELL_SEED_PROBE='{"key":"<catalogKey>","seeds":[7,8,9]}'` (set only by ci/seed-scan-rescue.mjs, in a child vitest process): the scan whose key matches plays
+ * exactly those seeds (inside 1..PROBE_TO), uncapped, records every one that reaches its precondition (ORWELL_SEED_CATALOG_RECORD), and ends the test with SeedProbeDone (the probe
+ * is about seeds, not verdicts). Every other scan runs as usual.
+ */
+interface Probe { key: string; seeds: number[] }
+function probeFor(scan: SeedScan): Probe | undefined {
+  const raw = process.env.ORWELL_SEED_PROBE;
+  if (!raw || !scan.what) return undefined;
+  try {
+    const p = JSON.parse(raw) as Probe;
+    return p.key === catalogKey(scan) && Array.isArray(p.seeds) ? { key: p.key, seeds: p.seeds.filter((s) => Number.isInteger(s) && s >= scan.from && s <= indexTo(scan)) } : undefined;
+  } catch { return undefined; }
+}
+export class SeedProbeDone extends Error {
+  readonly seedProbeDone = true;
+}
+
+/**
+ * ORW-1198 - THE MISS LOG. When a scan finds no seed (`ORWELL_SEED_MISS_LOG=<file>`, set by CI), it appends one JSON line naming the test file, the test's full name and the scan's key, so
+ * ci/seed-scan-rescue.mjs can probe exactly that scan on the code under test and re-run with the index it builds. A miss is a seed problem until the probe has searched 1..PROBE_TO;
+ * only then is it reported as the moment being gone (a real behaviour change).
+ */
+function logMiss(scan: SeedScan, n: number): void {
+  const file = process.env.ORWELL_SEED_MISS_LOG;
+  if (!file || !scan.what) return;
+  let testPath = "", testName = "";
+  try { const st = expect.getState(); testPath = st.testPath ? relative(process.cwd(), st.testPath) : ""; testName = st.currentTestName ?? ""; } catch { /* outside a test */ }
+  if (!testPath) return;
+  appendFileSync(file, JSON.stringify({ file: testPath, test: testName, key: catalogKey(scan), what: scan.what, n, from: scan.from, to: indexTo(scan) }) + "\n");
 }
 const recordDir = (): string | undefined => process.env.ORWELL_SEED_CATALOG_RECORD || undefined;
 /** Nightly: append what this scan found (`<dir>/catalog-<pid>.jsonl`, one line per scan); the job merges the lines into the catalog. */
-function recordFound(scan: SeedScan, seeds: number[]): void {
+function recordFound(scan: SeedScan, seeds: number[], all = false): void {
   const dir = recordDir();
   if (!dir || !scan.what) return;
   mkdirSync(dir, { recursive: true });
-  appendFileSync(join(dir, `catalog-${process.pid}.jsonl`), JSON.stringify({ key: catalogKey(scan), seeds: seeds.slice(0, RECORD_SEEDS) }) + "\n");
+  appendFileSync(join(dir, `catalog-${process.pid}.jsonl`), JSON.stringify({ key: catalogKey(scan), seeds: all ? seeds : seeds.slice(0, RECORD_SEEDS) }) + "\n");
 }
 
 export function seedOrder(scan: Pick<SeedScan, "from" | "to" | "hint"> & Partial<Pick<SeedScan, "what" | "sandbox">>): number[] {
@@ -132,18 +171,31 @@ function noSeed(scan: SeedScan, n: number, got: number, tried: number[], why: st
   const outside = hints(scan).filter((h) => h < scan.from || h > scan.to);
   const hint = outside.length ? ` (and the hint ${outside.join(", ")})` : "";
   const need = n === 1 ? "" : ` (${got} of the ${n} needed)`;
-  return new Error(`firstSeedWhere: no${n === 1 ? "" : "t enough"} seed${n === 1 ? "" : "s"} in ${scan.from}..${scan.to}${hint} reached ${scan.what ?? "the precondition"}${need} (tried ${tried.length}: ${why.join("; ")})${stopped ? `; ${stopped}` : ""}`);
+  return new Error(`firstSeedWhere: no${n === 1 ? "" : "t enough"} seed${n === 1 ? "" : "s"} in ${scan.from}..${scan.to}${hint} reached ${scan.what ?? "the precondition"}${need} (tried ${tried.length}: ${why.join("; ")})${stopped ? `; ${stopped}` : ""}. ORW-1198: do not re-hint the file; CI probes 1..${indexTo(scan)} for this scan on this code and re-runs it (ci/seed-scan-rescue.mjs; locally: ORWELL_SEED_MISS_LOG=<file> on the run, then node ci/seed-scan-rescue.mjs --misses <file> -- <the same command>)`);
 }
 
 function note(scan: SeedScan, found: number[]): void {
   const h = hints(scan);
   const missed = h.filter((x) => !found.includes(x));
   const cat = catalogSeeds(scan); // ORW-1013: a seed main's catalog names is expected, not a stale hint
-  if (h.length > 0 && found.some((x) => !h.includes(x) && !cat.includes(x))) console.warn(`firstSeedWhere: the hint seed${missed.length === 1 ? "" : "s"} ${missed.join(", ")} no longer reach${missed.length === 1 ? "es" : ""} ${scan.what ?? "the precondition"}; seed${found.length === 1 ? "" : "s"} ${found.join(", ")} ${found.length === 1 ? "does" : "do"} (update the hint)`);
+  if (h.length > 0 && found.some((x) => !h.includes(x) && !cat.includes(x))) console.warn(`firstSeedWhere: the hint seed${missed.length === 1 ? "" : "s"} ${missed.join(", ")} no longer reach${missed.length === 1 ? "es" : ""} ${scan.what ?? "the precondition"}; seed${found.length === 1 ? "" : "s"} ${found.join(", ")} ${found.length === 1 ? "does" : "do"} (no edit needed: CI's seed index, ORW-1198, finds the current seeds)`);
 }
+
+/** ORW-1198: a scan with no precondition words still gets an index entry, a probe and a miss line (its key is the test's own name, which already tells two tests apart). */
+const named = (scan: SeedScan): SeedScan => (scan.what ? scan : { ...scan, what: "the test's precondition" });
 
 /** The first `n` distinct seeds, in scan order, whose game reaches the precondition (for a test that checks a claim on several different games). */
 export async function firstSeedsWhere<T>(n: number, reach: (seed: number, sandbox: string) => Promise<T | undefined> | T | undefined, scan: SeedScan): Promise<Array<Found<T>>> {
+  scan = named(scan);
+  const probe = probeFor(scan);
+  if (probe) {
+    const hit: number[] = [];
+    for (const seed of probe.seeds) {
+      try { if ((await reach(seed, scan.sandbox(seed))) !== undefined) hit.push(seed); } catch (e) { if (!isNotReached(e)) throw e; }
+    }
+    recordFound(scan, hit, true);
+    throw new SeedProbeDone(`seed probe: ${hit.length ? hit.join(", ") : "none"} of ${probe.seeds.join(", ")} reach ${scan.what}`);
+  }
   const out: Array<Found<T>> = [], tried: number[] = [], why: string[] = [];
   const recording = recordDir() !== undefined && !!scan.what;
   const want = recording ? Math.max(n, RECORD_SEEDS) : n; // ORW-1013: the nightly records a few qualifiers per scan
@@ -164,13 +216,23 @@ export async function firstSeedsWhere<T>(n: number, reach: (seed: number, sandbo
     }
   }
   if (recording) recordFound(scan, out.map((f) => f.seed));
-  if (out.length < n) throw noSeed(scan, n, out.length, tried, why, stopped);
+  if (out.length < n) { logMiss(scan, n); throw noSeed(scan, n, out.length, tried, why, stopped); }
   note(scan, out.map((f) => f.seed).slice(0, n));
   return out.slice(0, n);
 }
 
 /** The same scan for a synchronous driver (`playedGame`). */
 export function firstSeedsWhereSync<T>(n: number, reach: (seed: number, sandbox: string) => T | undefined, scan: SeedScan): Array<Found<T>> {
+  scan = named(scan);
+  const probe = probeFor(scan);
+  if (probe) {
+    const hit: number[] = [];
+    for (const seed of probe.seeds) {
+      try { if ((reach(seed, scan.sandbox(seed))) !== undefined) hit.push(seed); } catch (e) { if (!isNotReached(e)) throw e; }
+    }
+    recordFound(scan, hit, true);
+    throw new SeedProbeDone(`seed probe: ${hit.length ? hit.join(", ") : "none"} of ${probe.seeds.join(", ")} reach ${scan.what}`);
+  }
   const out: Array<Found<T>> = [], tried: number[] = [], why: string[] = [];
   const recording = recordDir() !== undefined && !!scan.what;
   const want = recording ? Math.max(n, RECORD_SEEDS) : n; // ORW-1013: the nightly records a few qualifiers per scan
@@ -191,7 +253,7 @@ export function firstSeedsWhereSync<T>(n: number, reach: (seed: number, sandbox:
     }
   }
   if (recording) recordFound(scan, out.map((f) => f.seed));
-  if (out.length < n) throw noSeed(scan, n, out.length, tried, why, stopped);
+  if (out.length < n) { logMiss(scan, n); throw noSeed(scan, n, out.length, tried, why, stopped); }
   note(scan, out.map((f) => f.seed).slice(0, n));
   return out.slice(0, n);
 }

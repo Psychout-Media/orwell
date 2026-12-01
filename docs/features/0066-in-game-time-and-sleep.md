@@ -1,5 +1,7 @@
 # 0066 — In-game time of day & the nightly sleep economy
 
+> **Superseded in part by [ADR 0024](../decisions/0024-the-game-clock-flat-five-minutes-per-message.md) (2026-12-01):** the "felt minutes" text (Extensions 5 and 6, and the conversation-duration paragraph of section 10) no longer governs the clock; every player message costs a flat 5 minutes (owner ruling 2026-11-04).
+
 > **Current default (AMEND 2026-11-04):** `ORWELL_TIME_OF_DAY` is now **default ON** in code
 > (`src/featureFlags.ts`, `defaultOn`) as well as in the FE session default and the deploy profile
 > (`deploy/orwell-env-defaults.sh`). The "code default off" wording below is the original rollout history, kept as written;

@@ -21,7 +21,7 @@ def test_an_early_ask_during_the_premiere_hold_arms_the_not_yet_steer():
     assert steer, "the premiere hold must arm a not-yet steer"
     low = steer.lower()
     assert "hasn't called it yet" in low and "first hoh" in low or "head of household" in low
-    assert "this afternoon" in low
+    assert "tomorrow afternoon" in low
 
 
 def test_the_steer_never_offers_the_event_on_demand():

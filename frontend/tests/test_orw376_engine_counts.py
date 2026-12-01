@@ -51,7 +51,7 @@ def test_room_claim_without_the_player_is_dropped(monkeypatch):
     assert _emit("There are three of us in here.") is False
     assert "HEADCOUNT" in (chat_helpers._DESYNC_REGROUND.get(_USER) or "")
     assert "4 people, you included" in chat_helpers._DESYNC_REGROUND[_USER]
-    assert _run(chat_helpers.screen_headcount_wall(_USER, "The three of us. Fine.")) == " Fine."
+    assert _run(chat_helpers.screen_headcount_wall(_USER, "All three of us. Fine.")) == " Fine."
 
 
 def test_room_claim_with_the_player_passes(monkeypatch):
@@ -91,14 +91,14 @@ def test_subgroup_idiom_and_pair_are_never_claims(monkeypatch):
 
 def test_runs_outside_the_premiere_and_yields_to_it_inside(monkeypatch):
     _fake(monkeypatch, _wa(others=3), premiere=None)
-    assert _emit("The three of us.") is False
+    assert _emit("All three of us.") is False
 
 
 def test_fails_open_on_a_failed_read_and_on_missing_counts(monkeypatch):
     _fake(monkeypatch, RuntimeError("down"))
-    assert _emit("The three of us.") is True
+    assert _emit("All three of us.") is True
     _fake(monkeypatch, {"room": "kitchen", "present": []})
-    assert _emit("The three of us.") is True
+    assert _emit("All three of us.") is True
     assert _USER not in chat_helpers._DESYNC_REGROUND
 
 
