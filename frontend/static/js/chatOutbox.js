@@ -406,7 +406,8 @@ export function _setOutboxDeps(deps) {
       // exhausted; only an explicit Retry, or a proven-delivered server row, moves it).
       // ORW-1223: a stale in-flight record is not re-sent by itself (it may have run in another chat); it waits for an explicit Retry.
       const _staleInflight = it.state === 'inflight' && (Date.now() - (Number(it.ts) || 0)) > _OUTBOX_INFLIGHT_TTL_MS;
-      if (it.state === 'failed' || _staleInflight) {
+      if (_staleInflight) it.state = 'failed';
+      if (it.state === 'failed') {
         const failedItem = {
           clientMsgId: it.clientMsgId,
           text: it.text,
