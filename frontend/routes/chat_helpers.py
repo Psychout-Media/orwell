@@ -9153,6 +9153,45 @@ def _audit_framed_briefing(user, messages, briefing=None) -> None:
         logger.debug("[orwell] briefing audit skipped: %s", e)
 
 
+_LAST_BRIEF_PRESENCE: dict = {}  # ORW-1156: desync key -> {"room", "present"} of the last framed turn's briefing (awake people in the player's room): the movement cue's BEFORE side
+
+
+def _note_brief_presence(user, briefing) -> None:
+    """ORW-1156: remember this turn's briefing presence for the next turn's movement cue; a turn with no briefing room forgets it (the next cue falls back to the beat signature)."""
+    try:
+        key = _desync_key(user)
+        if briefing is not None and briefing.location:
+            _LAST_BRIEF_PRESENCE[key] = {"room": briefing.location, "present": list(briefing.awake_present)}
+        else:
+            _LAST_BRIEF_PRESENCE.pop(key, None)
+    except Exception as e:  # failsoft-ok: the cue falls back to the beat signature
+        logger.debug("[orwell] brief presence not noted for user=%s: %s", user, e)
+
+
+def _repair_framed_presence(user, messages, briefing) -> int:
+    """ORW-1156: rebuild the presence lines of the framed system message from the turn's one briefing (`routes.briefing.repair_presence`), logging each repair as an auto-corrected
+    briefing conflict with its reason. Returns the number of repairs; fail-open (the audit still reports). ORWELL_BRIEFING_REPAIR=0 turns it off."""
+    if os.getenv("ORWELL_BRIEFING_REPAIR", "1") == "0" or briefing is None:
+        return 0
+    try:
+        from routes.briefing import repair_presence
+        n = 0
+        for m in messages or []:
+            if not (isinstance(m, dict) and m.get("role") == "system" and isinstance(m.get("content"), str)):
+                continue
+            fixed, repairs = repair_presence(m["content"], briefing)
+            if repairs:
+                m["content"] = fixed
+                for r in repairs:
+                    record_soft_failure(f"briefing-conflict:{r['fact']}", ValueError(r["detail"]), corrected=f"briefing:{r['reason']}", user=user)
+                n += len(repairs)
+            break  # the framed GAME CONTEXT rides the first system message only
+        return n
+    except Exception as e:
+        record_soft_failure("briefing:presence-repair-failed", e, corrected="none:report-only", user=user)
+        return 0
+
+
 def _unify_part_of_day(prompt, briefing):
     from routes.briefing import unify_part_of_day_lines
     return unify_part_of_day_lines(prompt, briefing)
@@ -10749,12 +10788,17 @@ async def apply_game_framing(
         # `_LAST_BEAT_SIG[user]` was just refreshed to THIS turn's signature above, so diff against the
         # previous one captured at the top of the turn. Only fires on an unchanged player room.
         try:
-            _move_line = _render_presence_movement(_prev_presence_sig, _LAST_BEAT_SIG.get(_desync_key(user)), briefing=_b409,
+            # ORW-1156: the BEFORE side is the previous turn's briefing (awake people only) when there is one, so both sides come from the same kind of snapshot. The raw beat signature lists
+            # everyone the engine places in the room, sleepers included during a whole-house event, so a sleeper was "gone to sleep" again on every turn.
+            _prev_brief = _LAST_BRIEF_PRESENCE.get(_desync_key(user))
+            _move_line = _render_presence_movement(_prev_brief if _prev_brief and _b409 is not None and _b409.location else _prev_presence_sig,
+                                                   _LAST_BEAT_SIG.get(_desync_key(user)), briefing=_b409,
                                                    room_names=room_names_of(game_state.get("whereabouts")))
             if _move_line:
                 gm_prompt = gm_prompt + "\n\n" + _move_line
         except Exception as e:
             logger.warning("[orwell] presence-movement framing skipped for user=%s: %s", _gkey, e)
+        _note_brief_presence(user, _b409)
         # P1-2 (#1361): the pre-resolve consumed a diegetic `day-break` beat THIS turn — append the
         # armed narration steer so the model voices the night→morning crossing (the beat's content
         # never changes the (week:phase) signature, so nothing else would surface it). Popped: the
@@ -10830,6 +10874,7 @@ async def apply_game_framing(
             preface[0]["content"] = gm_prompt + "\n\n" + preface[0]["content"]
         else:
             preface.insert(0, {"role": "system", "content": gm_prompt})
+        _repair_framed_presence(user, preface, _b409)  # ORW-1156: the presence lines follow the turn's one snapshot BEFORE the audit (the audit then reports only what was not repaired)
         _audit_framed_briefing(user, preface, briefing=_b409)  # the turn's own briefing, not the per-user cache a second tab could have replaced
     else:
         _was_active = _gkey in _GAME_WAS_ACTIVE  # capture BEFORE discard: the active→inactive edge
