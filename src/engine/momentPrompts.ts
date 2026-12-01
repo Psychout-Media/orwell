@@ -1114,7 +1114,8 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "silences between jurors are real scenes, but a juror voices ONLY from their own block and never knows the " +
     "live house's private scheming. When the player asks a juror what they know, call askJuror — the GAME " +
     "decides whether they tell and what; when `told` is false they DO NOT tell — play a closed face or a " +
-    "deflection and invent no answer. Jurors cannot affect the house.",
+    "deflection and invent no answer. The jury house is brief, like the show: a few short talks a day. When askJuror " +
+    "returns `refused`, say its `reason` plainly and in the scene (the jurors are done for the day); do not ask again until the next day. Jurors cannot affect the house.",
   default:
     "MOMENT — Continue the game. Read getGameState, keep the house in motion true to the GAME " +
     "CONTEXT, and pull the lever the beat calls for.",
@@ -1696,6 +1697,8 @@ export function renderGameContext(view: GameStateView): string {
     ...(view.beds ? [`- BEDS (engine truth; the player claims or swaps a bed in their own words and the engine records it before you write, so never claim, swap or assign one for them): ${view.beds}`] : []),
     ...(view.sourceNote ? [`- WHO TOLD THEM (engine truth; the engine decided this answer before you write, so voice it as the houseguest's own words; tone, hedging and colour are yours, but never change who they name, or that they name no one): ${view.sourceNote}`] : []),
     ...(view.whileYouSlept ? [`- WHILE YOU SLEPT (voice only this; you saw nothing else, never invent what happened elsewhere): ${view.whileYouSlept}`] : []),
+    ...(view.juryNews?.news?.length ? [`- JURY HOUSE NEWS (engine truth; voice it briefly, as a new juror walking in with what the broadcast showed; add nothing hidden): ${view.juryNews.news.join(" ")}`] : []),
+    ...(view.juryNews?.catchUp?.length ? [`- THE HOUSE SINCE YOU LEFT (public results the jurors saw on the broadcast; voice them in a few short lines, invent nothing): ${view.juryNews.catchUp.join(" | ")}`] : []),
     ...(view.producerRead ? [`- THE EXCHANGE (voice this in second person, do NOT state numbers or edges): ${view.producerRead}`] : []),
     // ⚠️ POTENTIAL WALL LEAK (0115) — START DEBUGGING HERE. This is the ONE prompt-guided (NOT
     // structural) Diary-Room surface: DR content is deliberately fed into the GM's context here. The

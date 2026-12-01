@@ -454,6 +454,8 @@ export interface JuryHouseJurorView {
 export interface JuryHouseView {
   /** The other jurors, in the order they joined the jury. Never includes the player. */
   jurors: JuryHouseJurorView[];
+  /** ORW-745: talks with the jurors left today (a count of the game's own allowance, not a hidden number). Absent with the pacing flag off. */
+  talksLeftToday?: number;
 }
 
 /** 0156: what the narrator may voice of a house meeting: who called it, who was accused, the claim made and how the accused answered. Names only (Vault-free). */
@@ -652,6 +654,8 @@ export interface GameStateView {
   returningHouseguests?: Array<{ name: string; seasonsAgo: number; placement: number; juror: boolean }>;
   /** 0148: the one-shot "while you slept" read the narrator gets on the first prompt after a nap (Vault-free: where the player is, who is in the room, who came and went, the time of day). Absent otherwise. */
   whileYouSlept?: string;
+  /** ORW-745 (0129): the narration-only jury-house lines, handed ONCE: `news` = a juror who just arrived (PUBLIC eviction facts only), `catchUp` = the PUBLIC ceremony results since the player left. Never on the HUD view. */
+  juryNews?: { news?: string[]; catchUp?: string[] };
   /** 0148: a nap is open to the player right now (played game, clock running, morning or afternoon, no event or decision in the way). Only then does the narrator get the NAP line, so the fixed prompt pays nothing for it. Absent otherwise. */
   napOpen?: true;
   /** ORW-466 slice 2: the move-in bed pick, per turn (moment prompt only): which bedrooms have free beds and who sleeps in each, the player's own bed, and this turn's claim result. Public facts. Absent outside the claim window. */
@@ -1184,6 +1188,9 @@ export interface AskJurorResult {
   bearing: JurorBearing;
   /** The text to voice — present only when `told`; one fact the juror legitimately holds. */
   content?: string;
+  /** ORW-745: set when the day's few jury-house talks are used up (nothing was asked; the engine drew nothing). Voice `reason` plainly. */
+  refused?: "wrapped-up-for-the-day";
+  reason?: string;
 }
 
 export interface CreateCharacterReq {
