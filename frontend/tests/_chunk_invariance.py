@@ -133,7 +133,7 @@ async def _round(deltas, *, casting=False):
     return emitted, cleaned
 
 
-async def _engine_free_scene(clean, owner, *, scene_broken, emitted_visible, cutaway_emitted):
+async def _engine_free_scene(clean, owner, *, scene_broken, emitted_visible, cutaway_emitted, oc_report=False):
     """Stands in for `_emit_guarded_scene` only: its checks read the board (scene breaker, role claims, headcount, comp-repeat, outcome guard), and with no engine they would judge a clock
     word against an empty board. Everything else in `_guard_stream_chunk` (aside holding, stray closers, dotted-time hold) is the real code."""
     return al._GuardedScene(clean, scene_broken, cutaway_emitted)
