@@ -2472,7 +2472,7 @@ def _note_belt(owner, belt: str, n: int = 1) -> None:
         pass
 
 
-def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean: str, round_emitted: str):
+def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean: str, round_emitted: str, opening=None):
     """ORW-717: hold back a refusal-only line that opens a round (nothing shown yet this round). Pre-emission,
     so nothing is retracted; the raw/stored text drops it too (shown == stored). Success-gated telemetry.
     Returns (round_response, clean, withheld)."""
@@ -2481,7 +2481,7 @@ def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean:
         if not clean or not _rg.enabled():  # ORW-1055: every chunk of the round is screened, not only the first one (a refusal can sit mid-reply)
             return round_response, clean, False
         _inq = _pd_qopen_pv(round_emitted)  # ORW-1360 (R4-D5): a quote opened by an earlier chunk of this round is still open
-        _open = not (round_emitted or "").strip()  # ORW-1360 (R4-D11): the guard acts only on the first sentence of the reply
+        _open = (not (round_emitted or "").strip()) if opening is None else bool(opening)  # ORW-1360 (R4-D11): the guard acts only on the opening sentence of the reply (judged once per turn by the caller)
         try:  # R4-D12: the count runs in its own try, so a logging failure can neither skip the guard nor raise
             _rg_would = _rg.legacy_only_count(clean, _inq, _open)  # what the ordinary-chat rule would have dropped, a count only
             if _rg_would:
@@ -2503,7 +2503,17 @@ def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean:
         return round_response, clean, False
 
 
-def _strip_fourth_wall(owner, round_num: int, round_response: str, clean: str, round_emitted: str = ""):
+def _screen_reply_chunk(owner, round_num: int, round_response: str, clean: str, round_emitted: str, raw_chunk: str, turn_opened: bool):
+    """ORW-1360 (R4-D11): the refusal and fourth-wall guards for one chunk. The OPENING of a reply is judged ONCE PER TURN: the first sentence the narrator produces as reply text, dropped or not
+    (`turn_opened` is then True for every later sentence of the turn, in this round or a later one); both guards see the chunk's first sentence as the opening, and the fourth-wall guard does not
+    when the refusal guard just removed that sentence. Returns (round_response, clean, refusal_hit, turn_opened)."""
+    opening = not turn_opened
+    round_response, clean, rf_hit = _withhold_leading_refusal(owner, round_num, round_response, clean, round_emitted, opening)
+    round_response, clean, _ = _strip_fourth_wall(owner, round_num, round_response, clean, round_emitted, opening and not rf_hit)
+    return round_response, clean, rf_hit, bool(turn_opened or (raw_chunk or "").strip())
+
+
+def _strip_fourth_wall(owner, round_num: int, round_response: str, clean: str, round_emitted: str = "", opening=None):
     """ORW-1055: drop sentences that name the game as a scene, script or take (a houseguest's goodbye, the narrator's own voice), in any chunk of the round, quoted speech included. Pre-emission, so nothing is
     retracted; the raw/stored text drops it too (shown == stored). Success-gated telemetry. Returns (round_response, clean, stripped)."""
     try:
@@ -2511,7 +2521,7 @@ def _strip_fourth_wall(owner, round_num: int, round_response: str, clean: str, r
         if not clean or not _fw.enabled():
             return round_response, clean, False
         _inq = _pd_qopen_pv(round_emitted)  # ORW-1360 (R4-D5): a quote opened by an earlier chunk of this round is still open
-        _open = not (round_emitted or "").strip()  # ORW-1360 (R4-D11): the guard acts only on the first sentence of the reply
+        _open = (not (round_emitted or "").strip()) if opening is None else bool(opening)  # ORW-1360 (R4-D11): the guard acts only on the opening sentence of the reply (judged once per turn by the caller)
         try:  # R4-D12: the count runs in its own try, so a logging failure can neither skip the guard nor raise
             _fw_would = _fw.legacy_only_count(clean, _inq, _open)  # what the ordinary-chat rule would have dropped, a count only
             if _fw_would:
@@ -10730,6 +10740,7 @@ async def _stream_agent_loop_impl(
     _turn_npc_move_nudges = 0  # ADR 0009 NPC auto-move belt: at most one per finishing turn
     _turn_approach_nudges = 0  # 0036/0049: at most one NPC-approach nudge per finishing turn
     _emitted_visible = False  # did the player see ANY narration this turn? (scrub can empty a
+    _turn_opened = False  # ORW-1360 (R4-D11): the opening sentence of the reply has been produced this turn (judged once per turn; a re-prompt starts a new attempt)
     _turn_refusal_withheld = False  # ORW-717: a refusal-only round was held back this turn (the blank-turn re-prompt then carries one fact)
     _turn_narrate_nudges = 0  # planning-only round → blank turn; we re-prompt once for the scene)
     _cutaway_emitted = False  # A2 (2026-07-03): the diegetic feeds-cut line is emitted at most once/turn
@@ -11660,9 +11671,8 @@ async def _stream_agent_loop_impl(
                                     _ooc_open = ""
                                     _clean = ""
                                 if _clean and not _scene_broken:
-                                    round_response, _clean, _rf_hit = _withhold_leading_refusal(owner, round_num, round_response, _clean, _round_emitted_text)
+                                    round_response, _clean, _rf_hit, _turn_opened = _screen_reply_chunk(owner, round_num, round_response, _clean, _round_emitted_text, _complete, _turn_opened)  # ORW-1055 / ORW-1360
                                     _turn_refusal_withheld = _turn_refusal_withheld or _rf_hit
-                                    round_response, _clean, _ = _strip_fourth_wall(owner, round_num, round_response, _clean, _round_emitted_text)  # ORW-1055
                                     round_response, _clean, _ = _strip_leading_recital(owner, round_num, round_response, _clean, _round_emitted_text)
                                 if _clean:
                                     # A2: run the whole-scene circuit-breaker + 0065 Part C per-sentence
@@ -11970,9 +11980,8 @@ async def _stream_agent_loop_impl(
                 _ooc_open = ""
                 _clean = ""
             if _clean and not _scene_broken and not _round_replay:
-                round_response, _clean, _rf_hit = _withhold_leading_refusal(owner, round_num, round_response, _clean, _round_emitted_text)
+                round_response, _clean, _rf_hit, _turn_opened = _screen_reply_chunk(owner, round_num, round_response, _clean, _round_emitted_text, _game_buf, _turn_opened)  # ORW-1055 / ORW-1360
                 _turn_refusal_withheld = _turn_refusal_withheld or _rf_hit
-                round_response, _clean, _ = _strip_fourth_wall(owner, round_num, round_response, _clean, _round_emitted_text)  # ORW-1055
                 round_response, _clean, _ = _strip_leading_recital(owner, round_num, round_response, _clean, _round_emitted_text)
             if _round_replay:
                 pass  # a dropped replay round: nothing to guard or emit (and no cutaway line — it is not a board fabrication)
@@ -13853,6 +13862,7 @@ async def _stream_agent_loop_impl(
                 if (not _emitted_visible and _turn_narrate_nudges < 1
                         and not (tool_policy and tool_policy.blocks("ask_user"))):
                     _turn_narrate_nudges += 1
+                    _turn_opened = False  # ORW-1360: the re-written reply is a new attempt with its own opening
                     logger.info(f"[orwell] blank-turn guard: re-prompting for narration round {round_num} user={owner}")
                     _rf_fact = ("The previous attempt produced no scene. Continue the scene from the engine facts. "
                                 if _turn_refusal_withheld else "")
