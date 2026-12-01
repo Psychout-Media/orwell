@@ -279,7 +279,7 @@
     // (opts.loading), never on the 20-30s background poll — else the panel flickers
     // its "refreshing" chrome every tick. Matches dossier/cast/retrospective.
     const showLoad = !!(opts && opts.loading && _win && _win.setLoading);
-    if (showLoad) { try { _win.setLoading(true, { label: "Loading what you know..." }); } catch (_) {} }
+    if (showLoad) { try { if (_win.o) _win.o.loadingLabel = "Loading what you know..."; _win.setLoading(true); } catch (_) {} } // ORW-1204: the status line reads o.loadingLabel
     let data;
     try {
       data = await getJSON("/api/orwell/knowledge");

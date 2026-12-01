@@ -437,7 +437,10 @@
       // skip). Nothing else reads window.__ORWELL_NO_AUTH__ / 'orwell-no-auth'.
       try { if (sessionStorage.getItem('orwell-no-auth') === '1') window.__ORWELL_NO_AUTH__ = true; } catch(_){}
       fetch('/api/auth/status', { credentials: 'same-origin' })
-        .then(function(r){ return r.json(); })
+        .then(function(r){ return r.json(); }, function(e){ // ORW-1204: only a network failure of THIS request fails the boot (a bad body or a later handler error does not)
+          try { window.__orwellBootFailed = "Couldn't reach the server."; if (window.OrwellBoot) window.OrwellBoot.fail(window.__orwellBootFailed); } catch(_){}
+          throw e;
+        })
         .then(function(d){
           var u = (d && d.username) ? String(d.username) : '';
           // auth_enabled === false ⇒ the single-user / no-auth posture ⇒ the helper's ":local".
@@ -457,7 +460,7 @@
             try { if (window.orwellGameChanged) window.orwellGameChanged('user-identified'); } catch(_){}
           }
         })
-        .catch(function(){ try { window.__orwellBootFailed = "Couldn't reach the server."; if (window.OrwellBoot) window.OrwellBoot.fail(window.__orwellBootFailed); } catch(_){} }); // ORW-1204: the boot wait says so
+        .catch(function(){});
     } catch(_){}
 
     var el=document.getElementById('loader-wave');

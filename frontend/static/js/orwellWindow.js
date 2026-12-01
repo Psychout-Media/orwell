@@ -1686,7 +1686,7 @@ export class OrwellWindow {
     try {
       if (what === 'start') {
         if (this._waitTimer) return;
-        const label = (opts && opts.label) || 'Loading...';
+        const label = (opts && opts.label) || this.o.loadingLabel || 'Loading...';
         this._waitTimer = setTimeout(() => {
           this._waitTimer = null;
           const c = this._waitCtrl();
