@@ -7310,6 +7310,57 @@ _MET_EVERYONE_RE = re.compile(
 )
 
 
+# ORW-1211: before the board has an outcome, the board-absence check asks one question engine state answers: did the text ASSERT
+# the outcome? A denial ("nobody has been nominated yet"), a future ("who gets nominated tomorrow"), a question ("has anyone been
+# evicted?") or a guess ("I bet she nominates") is not an assertion. A cue governs a match only when it sits right before it (a few
+# plain words between, none of them a clause-joiner), so "Nobody was surprised when she nominated you" is still a claim.
+_ABSENT_CUE_WIDE_RE = re.compile(r"\b(?:no\s+one|nobody|nothing|none|neither)\b", re.IGNORECASE)  # up to 3 words before the match
+_ABSENT_CUE_NEAR_RE = re.compile(  # up to 2 words before the match
+    r"\b(?:not|never|(?:have|has|had|is|are|was|were|do|does|did|wo)n(?:'|\u2019)t|bet|wonder(?:s|ed|ing)?|maybe|perhaps|probably)\b"
+    r"|\bwhom?\s+(?:goes|go|gets|get|ends?\s+up)\b",
+    re.IGNORECASE,
+)
+_ABSENT_CUE_FUTURE_RE = re.compile(r"\b(?:will|going\s+to|gonna|about\s+to)\b|(?:'|\u2019)ll\b", re.IGNORECASE)  # up to 4 words before the match
+_ABSENT_CUE_ZERO_RE = re.compile(r"\bno\b", re.IGNORECASE)  # "There's no veto holder yet." (directly before the match)
+_ABSENT_WH_LEAD_RE = re.compile(r"^\W*(?:who|whom|which)\b", re.IGNORECASE)  # "Who gets nominated tomorrow is anyone's guess."
+_ABSENT_AFTER_RE = re.compile(r"^\s*(?:will|would|shall|won(?:'|\u2019)t|(?:'|\u2019)ll)\b", re.IGNORECASE)  # "The veto holder will be decided later."
+_ABSENT_WHEN_LEAD_RE = re.compile(r"^\W*(?:when|once|whenever|until)\b", re.IGNORECASE)
+_ABSENT_FUTURE_RE = re.compile(r"\b(?:will|going\s+to|gonna)\b|(?:'|\u2019)ll\b", re.IGNORECASE)
+_ABSENT_CLAUSE_JOINERS = frozenset({
+    "and", "but", "when", "while", "because", "since", "after", "before", "that", "though", "although", "so",
+    "told", "said", "says", "say", "tell", "tells", "thought", "knew", "know", "knows", "heard", "saw", "see", "sees", "if", "then"})
+
+
+def _absent_cue_governs(prefix: str) -> bool:
+    """True when a non-assertion cue in `prefix` (the clause text before a claim match) sits close enough to govern the match."""
+    for rx, reach in ((_ABSENT_CUE_WIDE_RE, 3), (_ABSENT_CUE_FUTURE_RE, 4), (_ABSENT_CUE_NEAR_RE, 2), (_ABSENT_CUE_ZERO_RE, 0)):
+        last = None
+        for m in rx.finditer(prefix):
+            last = m
+        if last is not None:
+            gap = re.findall(r"[\w'\u2019]+", prefix[last.end():])
+            if len(gap) <= reach and not any(w.lower() in _ABSENT_CLAUSE_JOINERS for w in gap):
+                return True
+    return False
+
+
+def _asserted_claim(rx, text: str) -> bool:
+    """ORW-1211: `_committed_claim(rx, text)`, except that a match which is a denial, a future, a question or a guess is not a claim."""
+    out = []
+    for sent in re.split(r"(?<=[.!?\n])", text or ""):
+        for m in list(rx.finditer(sent)):
+            clause_start = max([0] + [c.end() for c in _CLAIM_CLAUSE_SPLIT_RE.finditer(sent[:m.start()])])
+            last_clause = not _CLAIM_CLAUSE_SPLIT_RE.search(sent[m.start():])
+            when_future = (_ABSENT_WHEN_LEAD_RE.search(sent) and _ABSENT_FUTURE_RE.search(sent[m.end():])
+                           and not re.search(r"ed\b|\bwon\b", m.group(0), re.IGNORECASE))
+            wh_lead = _ABSENT_WH_LEAD_RE.search(sent[:m.start()]) and not _CLAIM_CLAUSE_SPLIT_RE.search(sent[:m.start()])
+            if ((sent.rstrip().endswith("?") and last_clause) or wh_lead or _absent_cue_governs(sent[clause_start:m.start()])
+                    or _ABSENT_AFTER_RE.search(sent[m.end():]) or when_future):
+                sent = sent[:m.start()] + " " * (m.end() - m.start()) + sent[m.end():]
+        out.append(sent)
+    return _committed_claim(rx, "".join(out))
+
+
 def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
     """Supplementary board-ABSENCE check for the pre-ceremony (premiere-class) phases the phase-gated
     `_narration_claims_outcome` deliberately does NOT police. In those phases NO ceremony outcome can
@@ -7324,7 +7375,7 @@ def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
     t = text or ""
     # ORW-80: a hypothetical ("if he wins HOH tomorrow, we're safe") is premiere talk, not a fabrication.
     def _claims(*regexes) -> bool:
-        return any(_committed_claim(rx, t) for rx in regexes)
+        return any(_asserted_claim(rx, t) for rx in regexes)
     if _claims(_CLAIM_NEW_HOH_RE, _CLAIM_SELF_HOH_WIN_RE) and not live.get("hoh"):
         return "a HEAD OF HOUSEHOLD win (no Head of Household reigns yet)"
     if _claims(_CLAIM_NOMINATED_RE) and not (live.get("noms") or []) and not _nomination_claims_all_hypothetical(t):  # ORW-429: worry about the block is not a nomination here either
