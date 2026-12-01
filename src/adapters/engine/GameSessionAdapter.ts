@@ -53,6 +53,8 @@ import { computePlayerReceipts, type Receipt } from "../../engine/receipts";
 import { nextMilestone, milestoneDue as milestoneDueOf, minutesUntilDue, hoursUntilDue, beatFeltHours, todaysEvent, dueTomorrow, finalHohPartOf } from "../../engine/daySchedule";
 /** ORW-262: an eviction night / finale reveals over ~5 steps; its ~2h budget is spread across them for a played game. */
 const EVENT_SPREAD_STEPS = 5;
+/** S9: a summons that was never settled holds the houseguest's idle moves for at most this many player messages. */
+const SUMMON_HOLD_TURNS = 2;
 import { driveSuspicion } from "../../engine/suspicion";
 import {
   formCampaigns, formGoalCampaigns, advanceCampaign, replan, campaignTilt, campaignPushFor, CAMPAIGN_PUSH_INCLUDES_PLAYER_OWNED, CAMPAIGN, PLAN_FOR, advancePlayerCampaign,
@@ -1464,7 +1466,7 @@ export class GameSessionAdapter implements GameSession {
   private settledViews: Array<{ messageId: string; view: SettleWorldView }> = [];
 
   /** S9 (TC-2.10): a called houseguest's summons that has not been applied yet: `due: "this"` arrives at this message's settle, `"next"` (on the way) at the next one. Memory-only. */
-  private summonPending: Array<{ id: EntityId; messageId: string; due: "this" | "next" }> = [];
+  private summonPending: Array<{ id: EntityId; messageId: string; due: "this" | "next"; turn: number }> = [];
   /** S9: the answers given (the last two), one per message; the world block reads the latest through `summonAnswerFor`. */
   private summonAnswers: Array<{ messageId: string; id: EntityId; outcome: SummonOutcome }> = [];
   /** S9: where the player WATCHED a houseguest step out of their own room into the next one (the player's room at that time, the turn it happened): the only lead a declined call may repeat. */
@@ -1638,14 +1640,16 @@ export class GameSessionAdapter implements GameSession {
     return view;
   }
   /** S9: a houseguest with a summons that has not been applied: an idle engine move of theirs waits. */
-  private summonHeld(id: EntityId): boolean { return this.summonPending.some((p) => p.id === id); }
+  private summonHeld(id: EntityId): boolean { return this.summonPending.some((p) => p.id === id && this.playerTurnNo - p.turn <= SUMMON_HOLD_TURNS); }
   /** S9: move the summons due now into the waiting moves (`messageId` null: all of them, a turn that did not opt in). A summons replaces any idle waiting move of the houseguest; it goes to where the player is at the flush. */
   private promoteSummons(messageId: string | null): void {
     if (this.summonPending.length === 0) return;
+    const stale = this.summonPending.filter((p) => this.playerTurnNo - p.turn > SUMMON_HOLD_TURNS);
+    if (stale.length > 0) { console.warn(`[world-first] summons dropped: never settled (${stale.length})`); this.summonPending = this.summonPending.filter((p) => !stale.includes(p)); } // a settle that never came must not hold a houseguest for ever
     const due = this.summonPending.filter((p) => messageId === null || p.messageId !== messageId || p.due === "this");
     this.summonPending = this.summonPending.filter((p) => !due.includes(p));
     const mine = this.house && this.presence ? this.presence.get(this.house.player.id) : undefined;
-    if (!this.presence || mine === undefined) return;
+    if (!this.presence || mine === undefined) { if (due.length > 0) console.warn(`[world-first] summons dropped: the player is not placed (${due.length})`); return; }
     for (const p of due) {
       this.deferredRoomMoves = this.deferredRoomMoves.filter((d) => d.id !== p.id);
       this.deferredRoomMoves.push({ id: p.id, to: mine as Room, cause: { category: "summoned", source: "summon" }, queuedAt: p.messageId, from: this.presence.get(p.id) as Room | undefined });
@@ -1682,7 +1686,7 @@ export class GameSessionAdapter implements GameSession {
       const room = this.leadRoomFor(id, mine);
       if (room !== undefined) out.lead = { roomName: this.roomRefOf(room) };
     }
-    if (verdict.outcome !== "not-coming") this.summonPending.push({ id, messageId: msg, due: verdict.outcome === "comes" ? "this" : "next" });
+    if (verdict.outcome !== "not-coming") this.summonPending.push({ id, messageId: msg, due: verdict.outcome === "comes" ? "this" : "next", turn: this.playerTurnNo });
     this.summonAnswers = [...this.summonAnswers, { messageId: msg, id, outcome: out }].slice(-2);
     console.warn(`[world-first] summon outcome=${out.outcome} lead=${out.lead ? 1 : 0}`); // measured for S11: the outcome split (counts only)
     return { ...out, ...(out.lead ? { lead: { ...out.lead } } : {}) };

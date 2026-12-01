@@ -48,15 +48,15 @@ const settle = (sess: any, m: string) => sess.settleWorld(open(m));
 describe("the summon rule (pure)", () => {
   const free = { sameRoom: false, playerReachable: true, here: true, awake: true, heldByEvent: false, lockedTalk: false, refuses: false, near: false, visible: false, settled: false };
   it("asleep, held, locked or refusing: not coming; free and near: comes; free and far: on the way", () => {
-    expect(decideSummon({ ...free, awake: false }).outcome).toBe("not-coming");
-    expect(decideSummon({ ...free, heldByEvent: true }).outcome).toBe("not-coming");
-    expect(decideSummon({ ...free, lockedTalk: true }).outcome).toBe("not-coming");
-    expect(decideSummon({ ...free, refuses: true, near: true }).outcome).toBe("not-coming");
-    expect(decideSummon({ ...free, here: false }).outcome).toBe("not-coming");
-    expect(decideSummon({ ...free, playerReachable: false }).outcome).toBe("not-coming");
-    expect(decideSummon({ ...free, near: true }).outcome).toBe("comes");
-    expect(decideSummon(free).outcome).toBe("on-the-way");
-    expect(decideSummon({ ...free, near: true, settled: true }).outcome).toBe("on-the-way"); // the settle already ran: nobody can arrive this turn
+    expect(decideSummon({ ...free, awake: false })?.outcome).toBe("not-coming");
+    expect(decideSummon({ ...free, heldByEvent: true })?.outcome).toBe("not-coming");
+    expect(decideSummon({ ...free, lockedTalk: true })?.outcome).toBe("not-coming");
+    expect(decideSummon({ ...free, refuses: true, near: true })?.outcome).toBe("not-coming");
+    expect(decideSummon({ ...free, here: false })?.outcome).toBe("not-coming");
+    expect(decideSummon({ ...free, playerReachable: false })?.outcome).toBe("not-coming");
+    expect(decideSummon({ ...free, near: true })?.outcome).toBe("comes");
+    expect(decideSummon(free)?.outcome).toBe("on-the-way");
+    expect(decideSummon({ ...free, near: true, settled: true })?.outcome).toBe("on-the-way"); // the settle already ran: nobody can arrive this turn
     expect(decideSummon({ ...free, sameRoom: true })).toBeNull(); // the same room is the zones rule's
   });
   it("every cue is from the fixed table and names no room; the hidden reason never changes the words for someone out of sight", () => {
@@ -243,6 +243,17 @@ describe("a summons outranks an idle move", () => {
     await mcp.callTool("noteMessage", open("m2"));
     settle(sess, "m2");
     expect(room(sess, far)).toBe(room(sess, me));
+  });
+
+  it("a settle that never comes does not hold the houseguest for ever", async () => {
+    const { mcp, sess, far } = await turn(62, "s9-l2");
+    sess.summonHouseguest({ id: far, messageId: "m1" });
+    for (const m of ["m2", "m3", "m4"]) await mcp.callTool("noteMessage", open(m));
+    expect(sess.summonHeld(far)).toBe(false);
+    expect(sess.engineMoveNpc(far, "bathroom", { category: "routine-personality", source: "walk-out" })).toBe(true);
+    settle(sess, "m4");
+    expect(sess.summonPending).toEqual([]);
+    expect(room(sess, far)).toBe("bathroom");
   });
 
   it("a production call outranks the summons", async () => {
