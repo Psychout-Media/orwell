@@ -67,3 +67,11 @@ def test_a_planned_confide_that_landed_is_never_pressed_a_second_time_after_anot
     monkeypatch.setattr(pc, "loop_half", loop_half)
     engine, belts = _go(monkeypatch, model_calls=[("confide", {"npcId": "npc:9"})], extraction='{"npcId":"npc:1"}')
     assert engine["calls"] == [("confide", "npc:9")] and "auto-confide" not in belts   # the planned press already landed for npc:1
+
+
+def test_the_extractor_is_given_the_full_roster_and_its_refused_answer_is_dropped_afterwards(monkeypatch):
+    def next_one(prompt):  # wants npc:2; when npc:2 is not offered it picks the first houseguest listed instead
+        return '{"npcId":"npc:2"}' if "npc:2 = " in prompt else '{"npcId":"npc:1"}'
+    engine, belts = _go(monkeypatch, model_calls=[("confide", {"npcId": "npc:2"})], extraction=next_one, unknown=("npc:2",))
+    assert engine["calls"] == [("confide", "npc:2")]   # npc:1 was never pressed in its place
+    assert engine["told"] == [] and "auto-confide" not in belts

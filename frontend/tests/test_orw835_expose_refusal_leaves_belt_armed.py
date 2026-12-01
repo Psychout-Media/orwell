@@ -58,3 +58,11 @@ def test_a_typed_refusal_with_no_readable_fact_stands_the_expose_belt_down(monke
     engine, belts = _go(monkeypatch, model_calls=[("exposeSecret", {"bluff": True, "subject": "npc:77"})], extraction='{"factId":"fact:a"}')
     assert engine["exposed"] == [] and "auto-expose-secret" not in belts
     assert engine["calls"] == [("expose", ("bluff", "npc:77"))]   # only the model's own refused bluff
+
+
+def test_the_extractor_is_given_the_full_fact_list_and_its_refused_answer_is_dropped_afterwards(monkeypatch):
+    def next_one(prompt):
+        return '{"factId":"fact:a"}' if "fact:a = " in prompt else '{"factId":"fact:b"}'
+    engine, belts = _go(monkeypatch, model_calls=[("exposeSecret", {"factId": "fact:a"})], unlearned=("fact:a",), extraction=next_one)
+    assert engine["calls"] == [("expose", "fact:a")]   # fact:b was never exposed in its place
+    assert engine["exposed"] == [] and "auto-expose-secret" not in belts

@@ -104,7 +104,9 @@ def drive(monkeypatch, *, belt, model_calls, extraction, silent=(), spent=(), ca
 
     async def fake_llm(*a, **k):
         sysmsg = " ".join(str(m.get("content")) for m in (k.get("messages") or []))
-        return extraction if MARKERS[belt] in sysmsg else ""
+        if MARKERS[belt] not in sysmsg:
+            return ""
+        return extraction(sysmsg) if callable(extraction) else extraction  # a callable stub sees the prompt and may pick "the next one" when its choice is missing
 
     monkeypatch.setattr(lc, "llm_call_async", fake_llm)
 

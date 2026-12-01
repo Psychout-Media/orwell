@@ -6836,7 +6836,7 @@ async def _auto_confide(narration, last_user, house, endpoint_url, model, header
         from src import orwell_engine as _oe
         refused_ids = set(refused or ())  # ORW-835: houseguests the engine already refused the model's own confide this turn: never pressed again
         roster = "\n".join(f'{h.get("id")} = {h.get("name")}'
-                           for h in house if h.get("id") and h.get("name") and h.get("id") not in refused_ids)
+                           for h in house if h.get("id") and h.get("name"))  # ORW-835: the extractor sees the FULL roster; its ANSWER is filtered below
         if not roster:
             return False
         # Center the extraction on the press moment: in a multi-round turn the "you can tell me" beat may
@@ -6876,7 +6876,10 @@ async def _auto_confide(narration, last_user, house, endpoint_url, model, header
         npc_id = obj.get("npcId")
         if not isinstance(npc_id, str):
             return False  # null / not pressing anyone → nothing to do
-        valid = {h.get("id") for h in house} - refused_ids
+        if npc_id in refused_ids:
+            logger.info(f"[orwell] auto-confide: npcId {npc_id!r} was refused or already landed this turn - nothing recorded user={owner}")
+            return False
+        valid = {h.get("id") for h in house}
         if npc_id not in valid:
             logger.info(f"[orwell] auto-confide: npcId {npc_id!r} not on roster — skipped user={owner}")
             return False
@@ -7001,7 +7004,6 @@ async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, 
             return False
         vis = await _oe.get_visible_state(user=owner)
         facts = _known_player_fact_index(vis if isinstance(vis, dict) else {})
-        facts = {k: v for k, v in facts.items() if k not in set(refused or ())}  # ORW-835: a fact the engine already refused the model's own expose this turn is never sent again
         if not facts:
             return False  # nothing the player legitimately knows — never invent a secret to expose
         fact_lines = "\n".join(
@@ -7044,6 +7046,9 @@ async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, 
         if fact_id not in facts:
             logger.info(f"[orwell] auto-expose: factId {fact_id!r} not a known fact — skipped user={owner}")
             return False
+        if fact_id in set(refused or ()):
+            logger.info(f"[orwell] auto-expose: factId {fact_id!r} was refused the model this turn - nothing recorded user={owner}")
+            return False  # ORW-835: the extractor saw the full list; a fact the engine already refused (or that already landed) is dropped from its ANSWER
         # ORW-1070: engine-fact check before the one-shot secret is spent (the speaker holds the fact: it is in
         # the player's own knowledge list; an outing needs an audience in the room).
         from src import secret_belt_gates as _sbg
