@@ -16,6 +16,21 @@ def test_wrapper_sends_noteMessage_with_the_id(monkeypatch):
         return {"accepted": True}
 
     monkeypatch.setattr(orwell_engine, "_call", fake_call)
+    monkeypatch.delenv("ORWELL_BED_TRADES", raising=False)
+    asyncio.run(orwell_engine.note_message("m1", user="u"))
+    # ORW-1157: the web tier opts in to bed trades on every message by default
+    assert seen == [("noteMessage", {"messageId": "m1", "bedTrades": True}, "u")]
+
+
+def test_wrapper_omits_the_bed_trades_opt_in_when_the_setting_is_off(monkeypatch):
+    seen = []
+
+    async def fake_call(name, args=None, user=None, timeout=None):
+        seen.append((name, args, user))
+        return {"accepted": True}
+
+    monkeypatch.setattr(orwell_engine, "_call", fake_call)
+    monkeypatch.setenv("ORWELL_BED_TRADES", "0")
     asyncio.run(orwell_engine.note_message("m1", user="u"))
     assert seen == [("noteMessage", {"messageId": "m1"}, "u")]
 
