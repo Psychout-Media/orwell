@@ -55,6 +55,7 @@ export function kindForSource(source: string): PublicKind {
   switch (source) {
     case "ceremony-gather": case "premiere-circle": case "tour": case "tour-hold": return "production";
     case "approach": return "approach";
+    case "summon": return "summoned"; // S9 (TC-2.10): the player called them and they came
     default: return "plain"; // a walk-out when the player walks in, and everything else, looks like any other move
   }
 }

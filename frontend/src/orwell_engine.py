@@ -2024,6 +2024,13 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"worldFirst": True} if world_first is True else {})}, user=user)
 
 
+async def summon_houseguest(houseguest_id: str, message_id: str, user: str | None = None):
+    """ORW-1247 S9 (TC-2.10, world first only): the player called a houseguest who is in ANOTHER room, in the message announced with ``note_message(world_first=True)``. The engine decides whether they come
+    (free and near: an arrival at this turn's settle; free and far: on the way, the arrival at the next settle; otherwise not coming, with only what the player could see or hear). Call BEFORE the settle.
+    Returns ``{outcome, cue, lead?}`` or ``None`` when the rule does not apply. The answer reaches the narrator through the world block's ``summon`` field; nothing here is hidden state."""
+    return await _call("summonHouseguest", {"id": str(houseguest_id), "messageId": str(message_id)}, user=user)
+
+
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:
     """Record a shown portrait/image as a player-witnessed beat (0051): recorded-or-it-didn't-
     happen. `imageRef` is the stored filename/URL the player saw. Player knowledge, never the Vault."""

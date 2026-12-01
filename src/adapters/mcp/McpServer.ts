@@ -265,6 +265,10 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "turnFacts":
       if (!isStr(args["snapshotId"])) refuse("snapshotId", "a non-empty string (the id settleWorld returned)");
       return;
+    case "summonHouseguest":
+      if (!isStr(args["id"])) refuse("id", "a houseguest id (string): the houseguest the player called");
+      if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
+      return;
     case "moveHouseguest":
       // ADR 0009 — record a narrated NPC relocation: a houseguest id + a room name (both strings).
       if (!isStr(args["id"])) refuse("id", "a houseguest id (string)");
@@ -801,6 +805,8 @@ export class McpServer {
         return this.deps.session.settleWorld({ messageId: String(args["messageId"]), ...(args["worldFirst"] === true ? { worldFirst: true } : {}) });
       case "turnFacts":
         return this.deps.session.turnFacts({ snapshotId: String(args["snapshotId"]) });
+      case "summonHouseguest": // World first (ORW-1247, S9)
+        return this.deps.session.summonHouseguest({ id: String(args["id"]) as EntityId, messageId: String(args["messageId"]) });
       case "makeDeal":
         return this.deps.session.makeDeal(args as unknown as MakeDealReq);
       case "formAlliance": // 0107
