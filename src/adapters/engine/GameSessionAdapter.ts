@@ -9765,10 +9765,11 @@ export class GameSessionAdapter implements GameSession {
     const living = new Set(this.livingIds());
     const intent = this.bedIntentOf(text);
     if (!intent) return false;
-    // ORW-672 / 0201: during the bed rush a claim needs the player to actually be in the room, and before the circle closes nobody claims anything.
+    // ORW-1134: before the circle closes nobody claims anything, whatever the bed-rush setting says: the rule belongs to the circle's stage, not to the rush flag.
+    if (this.live?.premiereEntrance && this.live.premiereEntrance.stage !== "done") { this.playerBedNote = "the champagne circle has not closed, so nobody has claimed a bed and the player cannot yet: everyone is still gathered in the common area (engine truth: beds open when the circle closes)"; return false; }
+    // ORW-672 / 0201: during the bed rush a claim needs the player to actually be in the room.
     const rushCtx = this.bedRushEnabled && this.live?.playedGame === true && this.live.premiereEntrance !== undefined && !this.live.bedRush?.done;
     if (rushCtx && intent.kind !== "swap") {
-      if (this.live!.premiereEntrance!.stage !== "done") { this.playerBedNote = "the champagne circle has not closed, so nobody has claimed a bed and the player cannot yet: everyone is still gathered in the common area (engine truth: the bed rush starts when the circle closes)"; return false; }
       const target = intent.kind === "claim" ? intent.room : beds.owner[intent.who] ? roomOfBed(beds.owner[intent.who]!) : undefined;
       if (target !== undefined && this.presence?.get(this.house.player.id) !== target) { this.playerBedNote = `the player has not reached ${this.roomRefOf(target)} yet, so they have not claimed a bed there: a bed is claimed by being in its room (engine truth: they have to get there first, and others may beat them to it)`; return false; }
     }
@@ -9981,7 +9982,9 @@ export class GameSessionAdapter implements GameSession {
   private bedThePlayer(): void {
     const beds = this.ensureBeds();
     if (!beds || !this.presence || !this.live) return;
-    if (!beds.owner[PLAYER] && BED_RULES.leftoverAtFirstBedtime) { // ORW-466 slice 2 (Q4, data): the bed left over at the player's first bedtime
+    // ORW-1134: no bed of any kind (a leftover included) before the circle closes, whichever way the player got to bed (turnIn, or dozing back); the rush that follows the close gives them their chance.
+    const circleOpen = this.live.premiereEntrance !== undefined && this.live.premiereEntrance.stage !== "done";
+    if (!circleOpen && !beds.owner[PLAYER] && BED_RULES.leftoverAtFirstBedtime) { // ORW-466 slice 2 (Q4, data): the bed left over at the player's first bedtime
       const inHouse = new Set(this.livingIds());
       const left = freeBeds(beds, inHouse)[0];
       if (left) { claimBed(beds, PLAYER, left, this.live.dayNumber ?? 1, "leftover", inHouse); this.authorizePlayerBed(beds); this.logBedChange(PLAYER, undefined, left, "leftover", "first-bedtime"); this.resumeBedRush(); }

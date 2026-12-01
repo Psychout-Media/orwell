@@ -6,7 +6,7 @@ import { freeBeds, roomOfBed } from "../../src/engine/beds";
 import { resolvePending } from "../../features/support/answerPending";
 
 /** ORW-1134 (Ryne 2026-11-28): beds open after the circle. Nobody claims during the entrances or the toast, whatever the rush flag; the first claim is the rush; the player can reach a free bed; everyone is bedded at the end. Roles only. */
-type Live = { premiereEntrance?: { stage: string }; beds?: { owner: Record<string, string>; claims: unknown[] }; bedRush?: { done: boolean; windowEnded?: boolean } };
+type Live = { timeOfDay?: string; nightDepth?: number; premiereEntrance?: { stage: string }; beds?: { owner: Record<string, string>; claims: unknown[] }; bedRush?: { done: boolean; windowEnded?: boolean } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
 let n = 0;
 function start(seed: number, rush: boolean): GameSessionAdapter {
@@ -47,4 +47,31 @@ describe("ORW-1134: beds open after the circle", () => {
     expect(liveOf(s).bedRush?.done, "the rush is over").toBe(true);
     for (const h of s.getGameState().house) expect(liveOf(s).beds!.owner[h.id], `${h.id} has a bed`).toBeDefined();
   });
+
+  // Review (L, sec 3): the rule "no bed is claimed before the circle closes" belongs to the circle's stage, not to the rush flag.
+  const toToast = (s: GameSessionAdapter) => { for (let i = 0; i < 80 && liveOf(s).premiereEntrance!.stage !== "toast"; i++) step(s); expect(liveOf(s).premiereEntrance!.stage).toBe("toast"); };
+  const aRoom = (s: GameSessionAdapter): string => {
+    const living = new Set(s.getGameState().house.map((h) => h.id));
+    return roomOfBed(freeBeds(liveOf(s).beds as never, living)[0]!);
+  };
+  for (const rush of [true, false]) {
+    it(`rush ${rush ? "on" : "off"}: a bed claimed in the player's words during the toast is refused`, () => {
+      const s = start(7, rush);
+      toToast(s);
+      (s as unknown as { ensureBeds(): unknown }).ensureBeds(); // the empty table exists before the close; no claim is made
+      const room = aRoom(s);
+      s.resolvePlayerMove({ text: `I run to ${room.replace("-", " ")} and take a bed there` });
+      expect(liveOf(s).beds?.owner["player"], "the player holds no bed while the circle is open").toBeUndefined();
+      expect(held(s), "and nobody else does").toBe(0);
+    });
+    it(`rush ${rush ? "on" : "off"}: turning in or dozing back during the toast hands the player no leftover bed`, () => {
+      const s = start(7, rush);
+      toToast(s);
+      const live = liveOf(s);
+      live.timeOfDay = "night"; live.nightDepth = 1; // the premiere clock has reached the night with the circle still open
+      s.turnIn({});
+      expect(liveOf(s).premiereEntrance?.stage, "the circle is still open").not.toBe("done");
+      expect(liveOf(s).beds?.owner["player"], "no leftover bed before the circle closes").toBeUndefined();
+    });
+  }
 });

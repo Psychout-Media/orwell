@@ -143,6 +143,7 @@ describe("the move-in bed pick (ORW-466 slice 2)", () => {
     try {
       const s = premiere();
       s.setPerConversationClockEnabled(true);
+      circleClosed(s); // ORW-1134: the leftover bed is for a player who goes to bed after the circle has closed (before it, no bed is handed out: bedsAfterCircle1134.test.ts)
       for (let i = 0; i < 80 && liveOf(s).nightDepth === undefined; i++) step(s);
       for (let i = 0; i < 400 && liveOf(s).timeOfDay !== "night"; i++) s.advanceClockPerConversation();
       expect(liveOf(s).beds?.owner["player"], "no bed before bedtime").toBeUndefined();
