@@ -1135,6 +1135,7 @@ def arrival_voice_hold(user, narration: str) -> bool:
         return False
 
 
+_TOAST_PARA_RE = re.compile(r"@\[([^\]\n]{2,60})\]")
 _TOAST_LINE_RE = re.compile(r"@\[([^\]\n]{2,60})\]\s*[\u2014\u2013-]+\s*[\"\u201c]([^\n]{0,260})")
 
 
@@ -1143,6 +1144,12 @@ def toasts_voiced_in(narration: str) -> list:
     A reaction that only names someone else is not a toast. Pure; names as tagged."""
     out = []
     try:
+        for para in re.split(r"\n\s*\n", narration or ""):  # the live shape: the tag opens the paragraph, a glass gesture follows, then the quoted words (the speaker need not say their own name)
+            pm = _TOAST_PARA_RE.match(para.strip())
+            if pm and re.search(r"\b(?:glass|flute|champagne)\b|\b(?:lifts|raises|lifted|raised)\s+(?:his|hers|her|their)\b", para[:pm.end() + 160], re.I) and re.search(r"[\"\u201c][^\"\u201d\n]{8,}", para):
+                full = pm.group(1).strip()
+                if full and full not in out:
+                    out.append(full)
         for m in _TOAST_LINE_RE.finditer(narration or ""):
             full = m.group(1).strip()
             first = full.split()[0] if full.split() else ""
@@ -1156,7 +1163,7 @@ def toasts_voiced_in(narration: str) -> list:
                     out.append(full)
     except Exception:
         return out
-    return out
+    return sorted(out, key=lambda n: (narration or "").find("@[" + n + "]"))  # reading order
 
 
 def note_premiere_narration(user, narration: str) -> None:
@@ -9840,7 +9847,7 @@ async def maybe_release_premiere_arrival(user, game_state, *, retry: bool, playe
             return game_state
         _refresh_beat_seq(user, fresh)
         _st = _SCHEDULE_STEER.get(key) or ""
-        _i = _st.find("ENTRANCES OWED (engine truth)")
+        _i = min([x for x in (_st.find("ENTRANCES OWED (engine truth)"), _st.find("THE TOAST BATCH HAS ALREADY BEEN VOICED")) if x >= 0] or [-1])  # ORW-1130: the old board's "already voiced" line is about the batch this release replaces
         if _i >= 0:  # the first framing call appended the owed-arrivals paragraph off the OLD board; the re-stamp below writes it again off the new one
             _SCHEDULE_STEER[key] = _st[:_i].rstrip()
             if not _SCHEDULE_STEER[key]:

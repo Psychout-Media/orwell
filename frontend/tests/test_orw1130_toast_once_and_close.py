@@ -101,3 +101,36 @@ def test_the_close_carries_the_hosts_call_that_opens_the_bedrooms(monkeypatch):
     steer = ch._SCHEDULE_STEER.get(key, "")
     assert "THE CHAMPAGNE CIRCLE HAS JUST CLOSED" in steer
     assert "bedrooms are open" in steer
+
+
+# The live shape: the tag opens the paragraph, a gesture with the glass follows, then the quoted words (a toast need not say the speaker's own name).
+LIVE = "\n\n".join([
+    '@[Golf Ames] lifts his glass, and the grin is already there before he speaks. "Dayton, Ohio. I fix bicycles. Cheers, everyone."',
+    '@[Hotel Cruz] raises hers without ceremony. "Tulsa. Night nurse. To the house."',
+    '@[India Webb] laughs into her sleeve. "Hotel, you absolute menace," she says, and the room laughs with her.',
+    '"That was a good one," @[Juliet Kane] murmurs, glass on the arm of the sofa.',
+])
+
+
+def test_toasts_voiced_in_reads_the_live_shape_glass_gesture_then_quote():
+    assert ch.toasts_voiced_in(LIVE) == ["Golf Ames", "Hotel Cruz"]
+
+
+def test_a_stale_already_voiced_line_is_not_kept_beside_the_new_batch(monkeypatch):
+    """The first framing of a turn is read off the OLD board; if it said 'the batch is already voiced', that line must go when the release replaces the batch."""
+    async def advance_game(**kw):
+        return {"event": {"beat": "premiere-toast", "detail": {"speakers": [{"id": "x", "name": "Golf Ames"}]}}}
+
+    after = _board({"stage": "toast", "index": 16, "total": 16, "speakers": [{"id": "x", "name": "Golf Ames"}], "toastRemaining": 2})
+
+    async def fetch(user, retry=False):
+        return after
+
+    monkeypatch.setattr(oe, "advance_game", advance_game)
+    monkeypatch.setattr(ch, "_fetch_game_state", fetch)
+    key = ch._runway_key(USER)
+    before = _board({"stage": "toast", "index": 16, "total": 16})
+    ch.note_premiere_turn(USER, before)
+    ch._SCHEDULE_STEER[key] = "THE TOAST BATCH HAS ALREADY BEEN VOICED (engine truth): Alpha Stone have already given their toasts and introduced themselves to the house. The next batch is not committed yet: never voice or name a further speaker."
+    asyncio.run(ch.maybe_release_premiere_arrival(USER, before, retry=False, player_msg="cheers everyone"))
+    assert "ALREADY BEEN VOICED" not in ch._SCHEDULE_STEER.get(key, "")
