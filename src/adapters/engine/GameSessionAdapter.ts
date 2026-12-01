@@ -301,7 +301,7 @@ import { roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
 import { brokenPromiseClaimId, isPromiseWhat, judgePromise, ledgerPlanRetroRows, PROMISE_VETO_LEAN, promiseNote, termAssuranceKind, termIdsKnown, termPlanDealKind, termSubject, uncoveredPlayerAssurances,type PromiseBoardFact, type PromiseTerm, type PromiseWhat, type PromiseWindow } from "../../engine/promiseTerms";
 import { OPEN_LEDGER_BRIEF_MAX, OPEN_LEDGER_PLAYER, openLedgerCommitmentKind,emptyOpenLedger, flagOpenEntriesDue, openLedgerDueEntries, openLedgerLinkable, openLedgerProposal, openLedgerRelevant, openLedgerSameDayDealLine, openLedgerSection, partiesOf, closeOpenEntry, recordDealEntry, recordOpenEntry, resolveOpenEntry, restoreOpenLedger, settleOpenEntryDue, syncOpenLedger, type OpenLedger } from "../../engine/openLedger";
-import { forbiddenFixtureTerm, roomMapEntry } from "../../domain/houseFixtures";
+import { forbiddenCanonTerm, roomMapEntry } from "../../domain/houseFixtures";
 import { notorietyBias, recognitionFor } from "../../engine/notoriety";
 import type { NotorietySummary, OpenSetSeasonOutcome } from "../../engine/notoriety";
 import {
@@ -1381,7 +1381,12 @@ export class GameSessionAdapter implements GameSession {
    */
   private messageMode = false;
   private seenMessageIds: string[] = [];
-  noteMessage(req: { messageId: string; withIds?: readonly string[] }): { accepted: boolean; beatSeq: number; reason?: string } {
+  /**
+   * World first (ORW-1247, slice S0): the per-turn opt-in. The front end passes `worldFirst: true` on the call that opens a turn only when its own setting (ORWELL_WORLD_FIRST) is on; the engine reads no environment.
+   * Holds the id of the message the opt-in came with, or null. Memory-only (never serialized, a restart forgets it until the next announcement), replaced on every accepted announcement, so a turn that does not opt in clears it.
+   */
+  private worldFirstTurn: string | null = null;
+  noteMessage(req: { messageId: string; withIds?: readonly string[]; worldFirst?: boolean }): { accepted: boolean; beatSeq: number; reason?: string } {
     // A message announced before any game exists (the casting interview) steps no in-game clock and changes nothing: refuse it plainly (accepted false + a reason; the transport counts it on /health) instead of
     // answering accepted:true with a small rising counter that makes pre-game chat look like in-game time.
     if (!this.house || !this.live) return { accepted: false, beatSeq: this.beatSeq, reason: "no-game" };
@@ -1389,6 +1394,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.seenMessageIds.includes(id)) return { accepted: false, beatSeq: this.beatSeq };
     this.seenMessageIds.push(id);
     if (this.seenMessageIds.length > 256) this.seenMessageIds.shift();
+    this.worldFirstTurn = req.worldFirst === true ? id : null; // S0: the marker only; nothing in this slice reads it
     this.disclosureEpoch++; // a new player turn: last turn's disclosure events are over
     this.playerTurnNo++; // ORW-877: the turn a held tell belongs to
     if (this.allianceRefusal && this.disclosureEpoch > this.allianceRefusal.epoch + 1) this.allianceRefusal = null; // ORW-913: told for the rest of that turn and the next one, then over
@@ -8044,7 +8050,7 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-1169: who the player is in a private talk with now (a view; null when none). */
   private privateTalkView(): { with: NamedRef; room: string } | null {
     const h = this.live?.playedGame === true ? this.talkHoldNow() : null;
-    if (!h || !h.private) return null;
+    if (!h || !h.private || h.npc === PLAYER) return null; // ORW-1167: the player alone is no talk with anyone
     const w = this.named(h.npc);
     return w ? { with: w, room: h.room } : null;
   }
@@ -8324,8 +8330,10 @@ export class GameSessionAdapter implements GameSession {
     const away = this.notYetArrived();
     const step = `${s!.premiereEntrance!.arrived}:${this.seenMessageIds.length}`;
     const hold = this.talkHoldNow(); // ORW-1194 (plan 3.10 rule 4: the player's own say is not overruled): a private talk in progress is respected by the tour; the partner stays and no one else is placed in the held room
+    const tethered = this.tetheredIds(); // ORW-1228
     for (const n of this.house.npcs) {
       if (this.seatOf(n.id) !== "active" || away?.has(n.id)) continue;
+      if (tethered.has(n.id) && this.presence.get(n.id) === this.presence.get(this.house.player.id)) continue; // ORW-1228: a houseguest the story walked into the player's room and who is in the talk stays; the tour never re-places them
       if (hold && n.id === hold.npc) { if (this.presence.get(n.id) !== hold.room) this.presence.set(n.id, hold.room); continue; }
       let room = tourRoomFor(this.gameSeed ?? 0, n.id, step);
       if (hold?.private && room === hold.room) room = this.presence.get(n.id) !== hold.room ? (this.presence.get(n.id) as Room) : "living-room";
@@ -8707,7 +8715,7 @@ export class GameSessionAdapter implements GameSession {
   private enforceTalkHold(next: Map<EntityId, Room>): void {
     const h = this.talkHoldNow();
     if (!h) return;
-    next.set(h.npc, h.room);
+    if (h.npc !== PLAYER) next.set(h.npc, h.room); // ORW-1167: the player alone holds only the room closed
     if (!h.private) return;
     for (const [id, r] of next) {
       if (id === PLAYER || id === h.npc || r !== h.room) continue;
@@ -8762,6 +8770,7 @@ export class GameSessionAdapter implements GameSession {
     const replay = this.foldReplay<AskToTalkAloneResult | null>(idemKey);
     if (replay.hit) return replay.value;
     this.guardBeatSeq(req.expectedBeatSeq);
+    if (req.alone === true) return this.goOffAlone(req, idemKey);
     const live = this.live;
     const npc = req.npcId;
     if (!live || live.playedGame !== true || !this.house || !this.presence || npc === PLAYER || !this.presenceActive().includes(npc) || !this.presence.has(npc)) return null;
@@ -8797,6 +8806,34 @@ export class GameSessionAdapter implements GameSession {
     this.sendOccupancy = null; this.sendAwake = null; // they are here now: the scene that follows is theirs, not the roster the player spoke to
     if (live.talkAsk?.npc === npc) delete live.talkAsk;
     this.noteConversationPartners([npc]);
+    this.persist();
+    return finish({ outcome: "accepted", room: dest, roomName: this.roomName(dest) });
+  }
+
+  /**
+   * ORW-1167 (season 3, 12-01): the player asked to go somewhere ALONE and named nobody. The nearest EMPTY private room (the one named when it is private and empty; the room the player is in when it already is), the player walks there, and
+   * the room is held closed with the same private hold a one-to-one has (`npc` is the player's own id: the tick, the plans, the approaches, the tour and a narrated arrival all keep everyone else out) until the player leaves or the hold lapses.
+   * Played games only; reads the floor and the clock, draws no rng. `occupied` when every private room has someone in it, `gathered` during a house event: nothing moves.
+   */
+  private goOffAlone(req: AskToTalkAloneReq, idemKey: string | null | undefined): AskToTalkAloneResult | null {
+    const live = this.live;
+    if (!live || live.playedGame !== true || !this.house || !this.presence) return null;
+    const here = this.presence.get(PLAYER);
+    if (here === undefined) return null;
+    const finish = (r: AskToTalkAloneResult): AskToTalkAloneResult => { r.beatSeq = this.beatSeqNow(); return idemKey ? this.rememberFoldIdempotent(idemKey, r) : r; };
+    if (this.houseEventInSession()) return finish({ outcome: "gathered" });
+    const resolved = typeof req.room === "string" && req.room.trim() !== "" ? resolveRoom(req.room, here, this.themedAliases()) : null;
+    if (resolved !== null && resolved.kind !== "ok") {
+      const reason = this.noteRoomRefusal("askToTalkAlone", resolved);
+      return finish({ outcome: reason, ...(resolved.kind === "ambiguous" ? { candidates: [...resolved.candidates] } : {}) });
+    }
+    const dest = talkAloneRoom({ from: here, named: resolved === null ? null : resolved.room, hohInvolved: this.ceremony.hoh === PLAYER, occupiedByOthers: (r) => [...this.presence!].some(([id, where]) => where === r && id !== PLAYER) });
+    if (dest === null) return finish({ outcome: "occupied" });
+    live.talkHold = { npc: PLAYER, room: dest, until: this.absHour() + TALK_ALONE.holdHours, private: true, alone: true }; // written before the walk (ORW-836): the walk's tick must not seat anyone into the room
+    if (dest !== here) this.movePlayer(dest);
+    this.sendOccupancy = null; this.sendAwake = null;
+    this.convoPartners = null; // nobody is in a talk with the player now: the calm-presence hold must not keep a houseguest beside them
+    this.convoTether.clear();
     this.persist();
     return finish({ outcome: "accepted", room: dest, roomName: this.roomName(dest) });
   }
@@ -8923,6 +8960,11 @@ export class GameSessionAdapter implements GameSession {
     if (!WALKABLE_ROOMS.includes(dest)) return { status: "illegal", whereabouts: this.whereabouts() };
     const held = this.talkHoldNow(); // ORW-727b: a narrated move cannot take the held houseguest out of the room they agreed to, or put anyone into a closed private room
     if (held && (id === held.npc ? dest !== held.room : held.private && dest === held.room)) return { status: "illegal", whereabouts: this.whereabouts() };
+    // ORW-1228: the hard reasons a narrated ARRIVAL into the player's room is refused (the narration walked them in, but the engine cannot): asleep, not yet inside the premiere house, or called to the Diary Room by production.
+    if (dest === this.presence.get(this.house.player.id) && here !== dest) {
+      const awake = this.awakeNow();
+      if ((awake && !awake.has(id)) || this.notYetArrived()?.has(id) || here === "diary-room") return { status: "illegal", whereabouts: this.whereabouts() };
+    }
     // ORW-1159: a narrated entrance into the player's room (or the houseguest being voiced there) starts the talk's tether; a narrated exit is the reply voicing their own leaving, so it ends it.
     if (dest === this.presence.get(this.house.player.id)) this.tetherMark([id]); else this.convoTether.delete(id);
     if (here === dest) return { status: "noop", whereabouts: this.whereabouts() };
@@ -10134,7 +10176,8 @@ export class GameSessionAdapter implements GameSession {
   private headCounts(othersHere: number): { room: number; others: number; house: number; voters?: number; asleep?: number } {
     // ORW-447: `livingIds()` keeps the player even after their eviction; the house and voter counts count only people in the house, so an evicted player is not one of them.
     const living = this.live && playerHasLeft(this.live, PLAYER) ? this.livingIds().filter((id) => id !== PLAYER) : this.livingIds();
-    const out: { room: number; others: number; house: number; voters?: number; asleep?: number } = { room: othersHere + 1, others: othersHere, house: living.length };
+    const unarrived = this.notYetArrived(); // ORW-1358: during the staged entrances the cast is seated early, but only those who have walked in are "in the house" (a read-side count; the seating is untouched)
+    const out: { room: number; others: number; house: number; voters?: number; asleep?: number } = { room: othersHere + 1, others: othersHere, house: unarrived ? living.filter((id) => !unarrived.has(id)).length : living.length };
     const asleep = this.asleepNpcs(); // ORW-386: the narrator's "N asleep" is checked against this same number the HUD list carries (absent with the clock off)
     if (asleep) out.asleep = asleep.length;
     if (this.phase === "eviction") {
@@ -10366,6 +10409,7 @@ export class GameSessionAdapter implements GameSession {
       ...this.leadsFoundWrongView(),
       ...this.sinceSendBeat(me, room, presentPlain, isUp, notHere2),
       ...((): { privateTalk?: { with: NamedRef } } => { const t = this.privateTalkView(); return t && t.room === room ? { privateTalk: { with: t.with } } : {}; })(), // ORW-1169
+      ...((): { alone?: true } => { const h = this.live?.playedGame === true ? this.talkHoldNow() : null; return h && h.private && h.npc === PLAYER && h.room === room ? { alone: true } : {}; })(), // ORW-1167
       ...this.themedRoomsView(room),
       ...this.bedLayoutView(room),
       ...(this.live?.beds?.owner[PLAYER] !== undefined ? { playerBed: true } : {}), // ORW-1190: the player holds a bed, so a reference to it is backed
@@ -24020,7 +24064,7 @@ export class GameSessionAdapter implements GameSession {
       idempotencyKey: `room:${p.room}:${canonHash(p.feature)}`, proposals: [p.proposal],
     }, {
       leaksVault: () => false, // the engine-only adapter tier holds no Vault; the lexicon + class fence below is the guard
-      forbiddenTerm: forbiddenFixtureTerm,
+      forbiddenTerm: forbiddenCanonTerm,
       propCategoriesFor: (scope) => (scope.kind === "room" ? roomMapEntry(scope.room)?.allowedProps ?? [] : []),
       isHouseguest: (id) => /^npc:\d+$/.test(id),
     });

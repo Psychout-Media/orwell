@@ -4592,6 +4592,9 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     # Forward only a positive number; the engine clamps it and advances the day clock (pacing-only).
     _felt = args.get("feltMinutes")
     _felt = _felt if isinstance(_felt, (int, float)) and _felt > 0 else None
+    from src.settings import world_first_enabled as _wf_enabled
+    if _wf_enabled():
+        _felt = None  # ORW-1247 (world first): the clock is the engine's alone; a length the model sends anyway is dropped
     # ORW-104: the model-driven path carries the same closed-set casual assurance / heard-about-me descriptors as the belt (validated against the scene's own withIds; no number crosses).
     from src.agent_loop import _validate_actor, _validate_assurance, _validate_heard_about_me
     if isinstance(args.get("withIds"), (str, int)) and not isinstance(args.get("withIds"), bool):
