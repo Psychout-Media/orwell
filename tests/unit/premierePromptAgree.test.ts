@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { renderGameContext, renderHardConstraints } from "../../src/engine/momentPrompts";
+import { upcomingLine } from "../../src/engine/showBrief";
 import type { GameStateView } from "../../src/ports/GameSession";
 
 /** ORW-1219 - the premiere prompt states one set of facts: who is in the house, whether the player is, and what part of the day the next event is. */
@@ -43,10 +44,11 @@ describe("ORW-1219 (b) the player is not seated before they walk in", () => {
 });
 
 describe("ORW-1219 (c) the premiere evening's next event is tomorrow", () => {
-  it("daySchedule.tomorrow with no todaysEvent says TOMORROW, never this afternoon", () => {
-    const v = { ...board(), daySchedule: { headerPhase: "evening", next: "hoh-competition", phase: "afternoon", due: false, tomorrow: true } } as unknown as GameStateView;
-    const ctx = renderGameContext(v);
-    expect(ctx).toContain("TOMORROW afternoon");
-    expect(ctx).not.toContain("this afternoon");
+  it("daySchedule.tomorrow with no todaysEvent says tomorrow, never this afternoon (ORW-1251: said once, in the brief's upcoming line, not in the game context)", () => {
+    const ds = { headerPhase: "evening", next: "hoh-competition", phase: "afternoon", due: false, tomorrow: true } as unknown as GameStateView["daySchedule"];
+    const line = upcomingLine(ds)!;
+    expect(line).toContain("tomorrow afternoon");
+    expect(line).not.toContain("this afternoon");
+    expect(renderGameContext({ ...board(), daySchedule: ds } as unknown as GameStateView)).not.toMatch(/COMING UP|this afternoon/);
   });
 });
