@@ -16,6 +16,10 @@ def _env(monkeypatch):
     monkeypatch.setenv("ORWELL_PREDISPLAY_REWRITE", "0")
     real = st.get_setting
     monkeypatch.setattr(st, "get_setting", lambda k, d=None: True if k == "zero_clocks" else real(k, d))
+    # ORW-1208: the stream now REWORDS a clock reading in place before the guards run; these tests pin what the sentence-DROP backstop leaves behind
+    # (quotes, blanks, dotted times), so the in-place correction is switched off here. It is pinned in test_orw1208_guard_false_positives.py.
+    import src.agent_loop as _al
+    monkeypatch.setattr(_al, "_zero_clock_correct", lambda owner, text: (text, []))
 
 
 def _round(monkeypatch, deltas, **kw):

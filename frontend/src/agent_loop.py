@@ -7514,6 +7514,83 @@ def _lead_closer_stripped(before_part: str, after_part: str) -> bool:
     return after_part in (stripped, stripped.lstrip(" \t"))
 
 
+# ── ORW-1208: scope, correction and the cut ledger ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+# The game-state guards judge claims about the live game. The casting interview has no board, no house and no clock, so on a casting turn they stand down (the leak and
+# hygiene scrubs still run). Set per turn from the turn's call class (`game_mode == "casting"`), never inferred from the text.
+_CASTING_TURN: "dict" = {}
+
+
+def _set_casting_turn(owner, casting: bool) -> None:
+    try:
+        _CASTING_TURN[str(owner)] = bool(casting)
+    except Exception:  # failsoft-ok: scope flag
+        pass
+
+
+def _casting_turn(owner) -> bool:
+    return bool(_CASTING_TURN.get(str(owner)))
+
+
+def _gcut(owner, guard: str, removed, reason: str, *, phrase=None, action: str = "drop", chars=None) -> None:
+    """Report one cut to the ledger (`src/guard_cuts.py`). Never raises."""
+    try:
+        from src import guard_cuts as _gc
+        _gc.record(owner, guard, removed, reason, phrase=(" ".join(str(removed or "").split())[:60] if phrase is None else phrase), action=action, chars=chars)
+    except Exception:  # failsoft-ok: bookkeeping
+        pass
+
+
+def _gcut_mark(owner) -> int:
+    try:
+        from src import guard_cuts as _gc
+        return _gc.mark(owner)
+    except Exception:  # failsoft-ok: bookkeeping
+        return 0
+
+
+def _gcut_stage(owner, name: str, before, after, marker: int) -> None:
+    try:
+        from src import guard_cuts as _gc
+        _gc.stage(owner, name, before, after, marker)
+    except Exception:  # failsoft-ok: bookkeeping
+        pass
+
+
+def _engine_phase_cached(owner):
+    """The engine phase from the cached board (never fetches; None when cold). The vote-result claim check reads it: "that's the majority" is a vote claim in a vote phase."""
+    try:
+        from src import engine_read_cache
+        st = engine_read_cache.peek("getGameState", owner, fields=("phase",))
+        return st.get("phase") if isinstance(st, dict) else None
+    except Exception:  # failsoft-ok: phase unknown => the sentence must name the vote itself
+        return None
+
+
+def _zero_clock_correct(owner, text: str) -> "tuple[str, list]":
+    """ORW-1208 (ORW-1209): the precise correction for a clock reading - "at two in the morning" becomes "in the early hours" in place; the sentence is never deleted for a
+    phrase. Live game only (a casting interview has no house clock). Returns (text, [(old sentence, new sentence)]) so the caller mirrors the rewrite into the stored text.
+    A reading whose part of the day cannot be told is left for the pre-emission backstop (which drops and logs it). Fail-open."""
+    if not text:
+        return text, []
+    if _casting_turn(owner):
+        return text, []  # ORW-1208: the casting interview has no board or house
+    try:
+        from src.zero_clocks import zero_clocks_on, soften_clock_readings
+        if not zero_clocks_on():
+            return text, []
+        ops, out = [], []
+        for part in _split_sentences_keep_dotted_times(text):
+            new, changes = soften_clock_readings(part)
+            if changes and new != part:
+                ops.append((part, new))
+                for old_p, new_p in changes:
+                    _gcut(owner, "zero-clock", old_p, "clock reading reworded to its part of the day", phrase=f"{old_p} -> {new_p}", action="rewrite")
+            out.append(new)
+        return ("".join(out), ops) if ops else (text, [])
+    except Exception:  # failsoft-ok: presentation-only correction
+        return text, []
+
+
 async def _pre_emission_outcome_guard(text: str, owner) -> str:
     """0065 Part C — the PRE-EMISSION outcome guard, applied to already-leak-scrubbed text just
     before it streams to the player. Splits `text` into sentences and, for any sentence that asserts
@@ -7536,15 +7613,18 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
     screening path, so the open set is untouched and a claim-free turn streams byte-identically."""
     if not text:
         return text
+    if _casting_turn(owner):
+        return text  # ORW-1208: no board, house or clock in a casting interview
     try:
         from routes import chat_helpers
     except Exception:
         return text
+    _phase = _engine_phase_cached(owner)  # ORW-1208: a bare "the majority" is a vote claim only in a vote phase (or when its sentence names the vote)
     # Cheap synchronous pass first: if NO sentence even mentions a closed-set outcome OR an
     # out-of-house houseguest (ADR 0009 D3 Part B), emit verbatim without splitting/awaiting (the
     # common case — and the open-set guarantee in the hot path).
     try:
-        if (not chat_helpers._sentence_has_closed_set_claim(text)
+        if (not chat_helpers._sentence_has_closed_set_claim(text, phase=_phase)
                 and not chat_helpers._text_mentions_evicted_houseguest(owner, text)
                 and not chat_helpers._sentence_has_nominee_status(text)
                 and not chat_helpers._sentence_has_met_everyone_claim(text)
@@ -7605,8 +7685,10 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
             _so_far = "".join(out)
             _want = 2 if _so_far.endswith("\n\n") else (1 if _so_far.endswith("\n") else 0)   # newlines to remove: only when the held text started a line
             _drop_blank_after = max(0, _want - (1 if part.endswith("\n") else 0))
+            _gcut(owner, "early-announcement", part, "event announced as starting while the engine says it is minutes away")
             continue  # ORW-479: an announcement that the next event starts now, while the engine says it is minutes away
         if part.strip() and _ann_active and chat_helpers.is_announcement_tail(part):
+            _gcut(owner, "announcement-tail", part, "tail fragment of a held announcement")
             continue  # ORW-479: the rest of the call ("Backyard." "Now.") arriving in the next chunk of the same announcement
         if part.strip():
             _ann_active = False
@@ -7622,40 +7704,50 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
             # ORW-377 (zero clocks in the house): a stated clock time ("6:15", "3am", "quarter past eight") is dropped as a SENTENCE - never the scene. Closed-set only; fail-open.
             if chat_helpers.sentence_states_zero_clock_time(part):
                 # the whole SENTENCE goes (review of #2754): a clause-level cut left "kitchen; and Sam yawned" on screen and the stored-text mirror could not follow it
+                # ORW-1208: only a reading `_zero_clock_correct` could not place in a part of the day reaches here (the stream rewords the rest first); logged, never silent
+                _gcut(owner, "zero-clock", part, "clock reading with no part of the day to reword it to")
                 continue
-            if chat_helpers._sentence_has_chyron_covered_claim(part):
+            if chat_helpers._sentence_has_chyron_covered_claim(part, phase=_phase):
+                _gcut(owner, "chyron-rail", part, "weekly-loop outcome the engine chyron carries")
                 continue  # a chyron already carries this fact — the model's restatement never renders
-            if chat_helpers._sentence_has_closed_set_claim(part):
+            if chat_helpers._sentence_has_closed_set_claim(part, phase=_phase):
                 if not await chat_helpers.screen_streamed_outcome(owner, part):
+                    _gcut(owner, "outcome-verify", part, "closed-set outcome the board does not back")
                     continue  # phantom closed-set outcome — DROP this sentence before emission
             # ADR 0009 (D3 Part B): an evicted/jury houseguest placed back in a house room is an
             # IMPOSSIBLE claim (it can never be folded into a legal move) — DROP it before the player
             # sees it (never a later-turn correction, which would leave the conflict visible).
             if chat_helpers._text_mentions_evicted_houseguest(owner, part):
                 if not await chat_helpers.screen_streamed_location(owner, part):
+                    _gcut(owner, "evicted-in-room", part, "an evicted houseguest placed in a house room")
                     continue
             # #561: a non-nominee staged AS on the block is a false closed-set fact (who is on the
             # block is engine truth) — DROP it before the player sees it and re-ground next turn.
             if chat_helpers._sentence_has_nominee_status(part):
                 if not await chat_helpers.screen_streamed_nominee(owner, part):
+                    _gcut(owner, "wrong-nominee", part, "a non-nominee staged as on the block")
                     continue
             # S7 (2026-07-16): "you've met everyone" while houseguests remain unintroduced is a closed-set
             # overclaim (the meet-set is engine truth) — DROP it before the player sees it (premiere-only).
             if chat_helpers._sentence_has_met_everyone_claim(part):
                 if not await chat_helpers.screen_streamed_met_everyone(owner, part):
+                    _gcut(owner, "met-everyone", part, "met-everyone while houseguests remain unintroduced")
                     continue
             # ORW-310: "morning came / you wake up" while the engine clock still reads night - the model skipped
             # `turnIn`; DROP the phantom morning before emission and re-ground next turn.
             if chat_helpers._sentence_has_unbacked_morning_claim(part):
                 if not await chat_helpers.screen_streamed_unbacked_morning(owner, part):
+                    _gcut(owner, "unbacked-morning", part, "morning narrated while the engine clock reads night")
                     continue
             # ORW-422: "the house is up" / a morning greeting while the engine clock is before the 8am house wake (early bed => wakes alone, house asleep).
             if chat_helpers._sentence_has_house_awake_claim(part):
                 if not await chat_helpers.screen_streamed_house_awake(owner, part):
+                    _gcut(owner, "house-awake", part, "house awake before the engine's wake hour")
                     continue
             # ORW-355: "It's 8:15 in the morning" while the engine clock reads 4:15am - DROP the false clock before emission.
             if chat_helpers._sentence_has_in_the_clock_claim(part):
                 if not await chat_helpers.screen_streamed_clock_time(owner, part):
+                    _gcut(owner, "misstated-clock", part, "stated clock contradicts the engine clock")
                     continue
         except Exception as _fs_exc:
             _failsoft_note("agent_loop:_pre_emission_outcome_guard:1", _fs_exc)
@@ -7671,10 +7763,14 @@ async def _confession_guard(text: str, owner, player_msg=None) -> "tuple[str, li
     replacement into the raw round buffer. Fail-open: any hiccup returns the text unchanged."""
     if not text:
         return text, []
+    if _casting_turn(owner):
+        return text, []  # ORW-1208: the casting interview has no board or house
     try:
         from routes import chat_helpers
         _t, _ops = chat_helpers.screen_invented_confession(owner, text, player_msg)  # ORW-1059: the player's own quoted words are never judged
         _t2, _ops2 = chat_helpers.screen_tell_faithfulness(owner, _t)  # A50
+        for _old, _new in list(_ops) + list(_ops2):
+            _gcut(owner, "confession-tell", _old, "invented confession or a line contradicting a tell, replaced", phrase="", action="rewrite")
         return _t2, list(_ops) + list(_ops2)
     except Exception:
         return text, []
@@ -7699,9 +7795,14 @@ async def _knowledge_wall_guard(text: str, owner) -> str:
     canonical game-session id, NAR-1-safe). Any hiccup returns the text unchanged."""
     if not text:
         return text
+    if _casting_turn(owner):
+        return text  # ORW-1208: the casting interview has no board or house
     try:
         from routes import chat_helpers
-        return await chat_helpers.screen_knowledge_wall(owner, text)
+        out = await chat_helpers.screen_knowledge_wall(owner, text)
+        if out != text:
+            _gcut(owner, "knowledge-wall", None, "sealed Diary-Room content in a houseguest's mouth", phrase="", chars=max(0, len(text) - len(out or "")))
+        return out
     except Exception:
         return text
 
@@ -7721,12 +7822,18 @@ async def _presence_wall_guard(text: str, owner, alt_state=None, carry=None) -> 
     back to the canonical game-session id, NAR-1-safe). Any hiccup returns the text unchanged."""
     if not text:
         return text
+    if _casting_turn(owner):
+        return text  # ORW-1208: the casting interview has no board or house
     try:
         from routes import chat_helpers
         _kw = {"carry": carry} if carry is not None else {}  # ORW-917: the round's state across chunks
         if alt_state is not None:
-            return await chat_helpers.screen_presence_wall(owner, text, alt_state=alt_state, **_kw)
-        return await chat_helpers.screen_presence_wall(owner, text, **_kw)
+            out = await chat_helpers.screen_presence_wall(owner, text, alt_state=alt_state, **_kw)
+        else:
+            out = await chat_helpers.screen_presence_wall(owner, text, **_kw)
+        if out != text:
+            _gcut(owner, "presence-wall", None, "off-scene or evicted houseguest staged as present", phrase="", chars=max(0, len(text) - len(out or "")))
+        return out
     except Exception:
         return text
 
@@ -7756,6 +7863,8 @@ async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: boo
         kept, dropped = _pvg.screen(text, player_msg, state, in_quote=in_quote)
         if dropped:
             _note_belt(owner, "player-voice-withheld", len(dropped))
+            for _f, _sent in dropped:
+                _gcut(owner, "player-voice", _sent, f"narration speaks or decides for the player ({_f})", phrase="")
             logger.info("[player-voice] withheld %d sentence(s): %s", len(dropped), ",".join(sorted({f for f, _ in dropped})))
             return kept, [(sent, "") for _, sent in dropped]
         return text, []
@@ -7797,12 +7906,13 @@ def _mirror_placeholder_cut(round_response: str, text: str):
     return round_response, cut
 
 
-def _turn_seam_apply(seam, pre: str, post: str, round_response: str) -> "tuple[str, str]":
+def _turn_seam_apply(seam, pre: str, post: str, round_response: str, owner=None) -> "tuple[str, str]":
     """ORW-1028 - run the speaker-turn seam over one chunk (`pre` as the guards received it, `post` as they left it). Returns (text to emit, round_response with the seam's whole-part
-    cuts erased, so the stored text equals what is shown). Fail-open: a hiccup emits `post` unchanged."""
+    cuts erased, so the stored text equals what is shown). Fail-open: a hiccup emits `post` unchanged. ORW-1208: every part it removes is reported to the cut ledger."""
     try:
         out = seam.feed(pre, post)
         for cut in seam.take_cuts():
+            _gcut(owner, "speaker-turn-seam", cut, "rest of an @[Name] turn whose head an upstream guard cut")
             idx = round_response.rfind(cut)
             if idx >= 0:
                 round_response = round_response[:idx] + round_response[idx + len(cut):]
@@ -8220,6 +8330,8 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
 
     Jurisdiction is closed-set board claims ONLY (ADR 0005 #1) — creative/social prose never trips the
     breaker (the cheap pre-filter short-circuits before any engine read), so it streams untouched."""
+    if _casting_turn(owner):
+        return _GuardedScene(clean, scene_broken, cutaway_emitted)  # ORW-1208: no board, house or clock in a casting interview: the game-state guards stand down
     try:
         from routes import chat_helpers
     except Exception:
@@ -8254,6 +8366,8 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     try:
         if chat_helpers is not None:
             screened, role_drops = await chat_helpers.screen_role_claims_ex(owner, clean)
+            for _rd in role_drops or ():
+                _gcut(owner, "role-claim", _rd, "name + role the engine has not committed")
     except Exception:
         screened, role_drops = clean, ()
     # ORW-205: a stated premiere headcount the engine's live count contradicts is dropped here, sentence by
@@ -8268,6 +8382,8 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
         screened, _cr_drops = _cr.screen(owner, screened)
         if _cr_drops:
             logger.warning("[orwell] comp-repeat cut %d sentence(s) for user=%s (%s)", len(_cr_drops), owner, ",".join(sorted({r for r, _ in _cr_drops})))
+            for _r, _sent in _cr_drops:
+                _gcut(owner, "comp-repeat", _sent if isinstance(_sent, str) else "", str(_r))
             emptied_by_repeat = bool(_pre_repeat.strip()) and not screened.strip()
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_emit_guarded_scene:comp-repeat", _fs_exc)
@@ -8335,6 +8451,8 @@ async def _screen_aside_text(text: str, owner) -> str:
     healthy turn)."""
     if not text:
         return text
+    if _casting_turn(owner):
+        return text  # ORW-1208: the casting interview has no board or house
     try:
         from routes import chat_helpers
         parts = re.split(r"(?<=[.!?\n])", text)
@@ -8346,9 +8464,11 @@ async def _screen_aside_text(text: str, owner) -> str:
         kept = []
         for p in parts:
             if board and p and chat_helpers._aside_sentence_makes_board_claim(p) and (not live or chat_helpers._aside_claim_contradicts_board(p, live)):
+                _gcut(owner, "aside-screen", p, "production aside contradicts the board" if live else "board claim in an aside while the engine is unreadable")
                 continue
             # ORW-205: a production aside answering "how many are in?" is held to the engine's live headcount too.
             if count and p and chat_helpers._sentence_has_headcount_claim(p) and not await chat_helpers.screen_streamed_headcount(owner, p):
+                _gcut(owner, "aside-screen", p, "production aside headcount contradicts the engine")
                 continue
             kept.append(p)
         return "".join(kept)
@@ -10367,6 +10487,12 @@ async def _stream_agent_loop_impl(
     # keyed by game) sets message forcefulness and carries across turns, so repeated stalls
     # stay maximally forceful instead of resetting to gentle each turn.
     _is_live_game = game_mode in (True, "game")
+    _set_casting_turn(owner, game_mode == "casting")  # ORW-1208: the casting interview runs only the leak/hygiene scrubs, never the game-state guards
+    try:
+        from src import guard_cuts as _gcuts_start
+        _gcuts_start.flush(owner)  # a turn that ended early left its cuts here: they are audited now, never merged into this turn's line
+    except Exception:  # failsoft-ok: bookkeeping
+        pass
     # ADR 0010 slice B: resolve the per-call-class token policy ONCE for game turns (live-game
     # narration or the casting interview). It carries the reasoning budget AND the per-class
     # `max_tokens` output cap — BOTH admin-overridable at runtime (the `reasoning_budget` /
@@ -10644,6 +10770,7 @@ async def _stream_agent_loop_impl(
         # this round — the raw markup must never reach the client. The actual tool call is still
         # parsed post-round from round_response; this only governs what the player SEES mid-stream.
         _visible_halted = False
+        _gc_halt_chars = 0  # ORW-1208: raw text that arrived after a scene cut halted the round (never shown); counted into the cut ledger at round end
         _opener_halted_round = False  # ORW-453: this round's visible stream was cut by a tool-call opener: nothing after it was shown, so nothing after it is stored
         _opener_halt = False  # ORW-453: set only on the delta where the tool-call opener halts the visible stream
         _scene_broken = False  # A2: a phantom board change cut this round's scene (halts visible stream)
@@ -11342,6 +11469,8 @@ async def _stream_agent_loop_impl(
                                 _pd_tail += data["delta"]  # ORW-408: never shown; kept only to see whether it opens a tool call (events like tool_calls/usage are still processed)
                                 continue
                             round_response += data["delta"]
+                            if _scene_broken and _visible_halted:
+                                _gc_halt_chars += len(data["delta"])
                             # DSML/tool-call OPENER guard: once raw tool markup begins in the visible
                             # stream, stop emitting visible content for the round (the post-round
                             # strip still parses the call). round_response keeps the raw text.
@@ -11401,6 +11530,11 @@ async def _stream_agent_loop_impl(
                                     _turn_refusal_withheld = _turn_refusal_withheld or _rf_hit
                                     round_response, _clean, _ = _strip_fourth_wall(owner, round_num, round_response, _clean)  # ORW-1055
                                     round_response, _clean, _ = _strip_leading_recital(owner, round_num, round_response, _clean, _round_emitted_text)
+                                if _clean and not _scene_broken:
+                                    # ORW-1208: a clock reading is reworded in place (shown and stored alike), never a reason to cut its sentence
+                                    _clean, _zc_ops = _zero_clock_correct(owner, _clean)
+                                    round_response = _mirror_confession_replace(round_response, _zc_ops)
+                                _gc_in, _gc_mk = _clean, _gcut_mark(owner)
                                 if _clean:
                                     # A2: run the whole-scene circuit-breaker + 0065 Part C per-sentence
                                     # pre-emission outcome guard (see `_emit_guarded_scene`'s docstring for
@@ -11438,7 +11572,7 @@ async def _stream_agent_loop_impl(
                                         await _pd_check(_guarded_text or "", owner, in_quote=_pd_inq)  # review of #2682: count what the player is shown (post-wall), not the pre-wall text
                                     except Exception:  # failsoft-ok: counter only
                                         pass
-                                    if (not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
+                                    if (not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted and not _casting_turn(owner)
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
                                             from src.predisplay_check import split_at_first_conflict as _pd_split_fn
@@ -11454,6 +11588,8 @@ async def _stream_agent_loop_impl(
                                             _pd_rw_pending = _pd_split
                                             _pd_rewrite_used = True
                                             _pd_rw_round = True
+                                            _gcut(owner, "predisplay-withhold", None, "sentence contradicts an engine hard fact: withheld for one rewrite", phrase="",
+                                                  chars=max(0, len(_guarded_text or "") - len(_pd_split.keep or "")))
                                             _guarded_text = _pd_split.keep
                                     # Greptile P1 (#1746): mirror any DROP back into the raw round
                                     # buffer so a phantom sentence the player never saw also never
@@ -11470,7 +11606,8 @@ async def _stream_agent_loop_impl(
                                         round_response = _round_emitted_text + (_guarded_text or "")
                                         _pd_tail = _game_buf + _pd_tail  # the unterminated remainder of this chunk is also unshown: scan it for a tool opener too
                                         _game_buf = ""
-                                    _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response)  # ORW-1028
+                                    _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response, owner)  # ORW-1028
+                                    _gcut_stage(owner, "reply-guards", _gc_in, _guarded_text or "", _gc_mk)  # ORW-1208: a stage that removed text without reporting it is logged as unattributed
                                     _round_emitted_text += _guarded_text or ""
                                     _shown_piece = _guarded_text or ""
                                     if _guarded_text:
@@ -11713,6 +11850,9 @@ async def _stream_agent_loop_impl(
             if _round_replay:
                 pass  # a dropped replay round: nothing to guard or emit (and no cutaway line — it is not a board fabrication)
             elif _clean or _ooc_open:
+                if _clean and not _scene_broken:
+                    _clean, _zc_ops = _zero_clock_correct(owner, _clean)  # ORW-1208: same in-place clock correction as the mid-loop emit
+                    round_response = _mirror_confession_replace(round_response, _zc_ops)
                 # 0065 Part C + A2 — the SAME scene circuit-breaker + per-sentence guard as the mid-loop
                 # emit (closed-set board claims only; creative prose streams untouched; blank-turn raw
                 # fallback). A phantom that appears ONLY in the trailing unterminated sentence is cut here.
@@ -11754,7 +11894,7 @@ async def _stream_agent_loop_impl(
                     await _pd_check_f(_guarded_text or "", owner, in_quote=_pd_qopen_f(_round_emitted_text))
                 except Exception:  # failsoft-ok: counter only
                     pass
-                if _pd_rw_cont or (not _pd_rw_round and not _visible_halted):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
+                if not _casting_turn(owner) and (_pd_rw_cont or (not _pd_rw_round and not _visible_halted)):  # ORW-1208: no engine hard facts in a casting interview; review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
                     try:  # ORW-408: the redo (or the trailing unterminated sentence) still states a hard-fact conflict -> drop that WHOLE sentence (never part of one), from the stream AND the stored text
                         from src.predisplay_check import drop_conflicting_sentences as _pd_drop_fn
                         from src.predisplay_check import quote_open_after as _pd_qopen2
@@ -11762,12 +11902,13 @@ async def _stream_agent_loop_impl(
                     except Exception:  # failsoft-ok: orw408-drop-call
                         _pd_kept, _pd_dropped = _guarded_text, []
                     for _pd_d in _pd_dropped:
+                        _gcut(owner, "predisplay-drop", _pd_d, "sentence contradicts an engine hard fact")
                         _pd_cut = _pd_d if round_response.rfind(_pd_d) >= 0 else _pd_d.strip()
                         _di = round_response.rfind(_pd_cut)
                         if _di >= 0:
                             round_response = round_response[:_di] + round_response[_di + len(_pd_cut):]
                     _guarded_text = _pd_kept
-                _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response)  # ORW-1028
+                _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response, owner)  # ORW-1028
                 _round_emitted_text += _guarded_text or ""
                 if _guarded_text:
                     full_response += _guarded_text
@@ -11918,6 +12059,8 @@ async def _stream_agent_loop_impl(
         #   cleaned_round    = the persisted/reload text (dataset.raw on the FE)
         # If raw_reply >> emitted_visible the drop is SERVER-side (scrub/guard/buffer ate the tail);
         # if raw_reply == emitted_visible but the bubble is shorter, the drop is CLIENT/CSS-side.
+        if _gc_halt_chars:
+            _gcut(owner, "scene-cut-halt", None, "rest of the round after a scene cut (never shown)", phrase="", chars=_gc_halt_chars, action="cut-scene")
         try:
             _emitted_this_round = len(full_response) - _full_response_len_at_round_start
             logger.info(
@@ -14609,6 +14752,12 @@ async def _stream_agent_loop_impl(
                 _ch_esc2.clear_advance_escalation(owner)
         except Exception as _s1_err:
             logger.debug(f"[orwell] S1b/S1c escalation-arm skipped: {_s1_err}")
+
+    try:  # ORW-1208: one audit line per turn naming every guard that cut or reworded text (after the post-turn checks, which read the turn's cut count)
+        from src import guard_cuts as _gcuts_end
+        _gcuts_end.flush(owner)
+    except Exception:  # failsoft-ok: bookkeeping
+        pass
 
     # NAR-1 (product-review, 2026-07): dropped `and owner` — this block guards two CORRECTNESS
     # belts (surface-the-pending / F14, and the NARR-3 invented-houseguest backstop), not

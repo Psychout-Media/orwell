@@ -121,13 +121,139 @@ _CLOCK_TIME_RES = (
 )
 
 
-def sentence_states_zero_clock_time_raw(text: Any) -> bool:
-    """Does `text` state a clock reading? Pure; independent of the setting (the caller gates on `zero_clocks_on`)."""
-    if not isinstance(text, str) or not text:
+# ORW-1208: "ten to one she folds by Friday" is betting odds, not the clock. A bare to-form ("ten to one") is a clock reading only when nothing marks it as odds:
+# odds are followed by a subject and its verb ("she folds", "Dre walks"), or by "odds/shot/chance/says/on". A time word before it ("at", "it's", "by") always reads as the clock.
+_ODDS_AFTER_CASED_RE = re.compile(r"\s*(?:(?:she|he|they|you|I|we|it|that|this|there)\b|[A-Z][a-z]+\s+[a-z’']+)")
+_TIME_LEAD_RE = re.compile(r"\b(?:at|it(?:'s|’s|\s+is|\s+was)|by|around|about|until|till|since|from|before|after|gone|nearly|almost)\s+$", re.IGNORECASE)
+
+
+def _is_odds(text: str, m) -> bool:
+    if _TIME_LEAD_RE.search(text[:m.start()]):
         return False
+    tail = text[m.end():]
+    if re.match(r"\s*(?:in\s+the\s+(?:morning|afternoon|evening)|o[’']?\s?clock|a\.?m\.?|p\.?m\.?)\b", tail, re.IGNORECASE):
+        return False
+    return bool(re.match(r"\s*(?:odds|shot|chance|says?|on)\b", tail, re.IGNORECASE) or _ODDS_AFTER_CASED_RE.match(tail))
+
+
+def _clock_matches(text: str):
+    """Every clock-reading match in `text` (a tally or betting odds excluded), in order, non-overlapping."""
+    found = []
     for r in _CLOCK_TIME_RES:
         for m in r.finditer(text):
             if r is _TO_FORM_RE and (_TALLY_BEFORE_RE.search(text[:m.start()]) or _TALLY_AFTER_RE.match(text[m.end():])):
                 continue  # "By a vote of five to two, ...": a tally, so the eviction sentence must not be dropped as a clock reading
-            return True
-    return False
+            if r is _TO_FORM_RE and _is_odds(text, m):
+                continue  # ORW-1208: "Ten to one she folds by Friday."
+            found.append((m.start(), m.end()))
+    found.sort()
+    out = []
+    for a, b in found:
+        if out and a < out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+def sentence_states_zero_clock_time_raw(text: Any) -> bool:
+    """Does `text` state a clock reading? Pure; independent of the setting (the caller gates on `zero_clocks_on`)."""
+    if not isinstance(text, str) or not text:
+        return False
+    return bool(_clock_matches(text))
+
+
+# ---- ORW-1208: the precise correction - a clock reading is REWORDED to its part of the day, never a reason to delete the sentence ----
+# "When you're in the kitchen at two in the morning, do you do it?" -> "When you're in the kitchen in the early hours, do you do it?". The band comes from `band_for_minutes`
+# (the engine's own bands). A reading whose half of the day cannot be told ("It's 6:15", "quarter past eight") is left as it is; the pre-emission guard still drops that
+# sentence, and logs it.
+_NUM_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+_HOUR_TOKEN_RE = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|(?<![\d:.])\d{1,2}(?![\d])", re.IGNORECASE)
+_TAIL_RE = re.compile(r"\s*(?:(?P<ap>a\.?\s?m\.?|p\.?\s?m\.?)(?![\w])|in\s+the\s+(?P<part>morning|afternoon|evening)\b|(?P<night>at\s+night|tonight)\b|(?:sharp|exactly|on\s+the\s+dot)\b)", re.IGNORECASE)
+_LEAD_COP_RE = re.compile(r"\b(?P<cop>it(?:'s|’s|\s+is|\s+was))\s+(?:(?:about|around|almost|nearly|just\s+after|past)\s+)?$", re.IGNORECASE)
+_LEAD_PREP_RE = re.compile(r"\b(?P<prep>at|around|about|by|until|till|before|after|since|from|past)\s+$", re.IGNORECASE)
+_INNER_PREP_RE = re.compile(r"^(?P<prep>at|around|about|by)\s+|^(?P<cop>it(?:'s|’s|\s+is))\s+", re.IGNORECASE)
+_AT_FORM = {"late night": "late at night", "early morning": "in the early hours", "morning": "in the morning", "midday": "around midday",
+            "afternoon": "in the afternoon", "evening": "in the evening", "night": "at night"}
+_NOUN_FORM = {"late night": "late night", "early morning": "the early hours", "morning": "morning", "midday": "midday",
+              "afternoon": "the afternoon", "evening": "evening", "night": "night"}
+
+
+def _reading_minutes(span: str) -> Optional[int]:
+    low = span.lower()
+    if re.search(r"\bnoon\b", low):
+        return 12 * 60
+    if re.search(r"\bmidnight\b", low):
+        return 0
+    toks = [t.group(0).lower() for t in _HOUR_TOKEN_RE.finditer(span)]
+    if not toks:
+        return None
+    pick = toks[-1] if re.search(r"\b(?:past|to|till|until|after)\b", low) else toks[0]
+    h = _NUM_WORDS.get(pick) if not pick.isdigit() else int(pick)
+    if h is None or not 0 <= h <= 24:
+        return None
+    if h > 12:
+        return h * 60
+    m = re.search(r"(?<![a-z])(a\.?\s?m\.?|p\.?\s?m\.?)(?![\w])|in\s+the\s+(morning|afternoon|evening)|(at\s+night|tonight)", low)
+    if not m:
+        return None  # half of the day unknown
+    if m.group(1):
+        pm = m.group(1).startswith("p")
+    elif m.group(2):
+        pm = m.group(2) != "morning"
+    else:
+        pm = h >= 6
+    return ((h % 12) + (12 if pm else 0)) * 60
+
+
+def soften_clock_readings(text: Any) -> "tuple[Any, list]":
+    """Reword every clock reading in `text` to its part of the day. Returns (new text, [(old phrase, new phrase), ...]). A reading that cannot be placed in a part of the day
+    leaves the WHOLE text unchanged (empty list), so the sentence-level backstop still sees it. Pure; independent of the setting (the caller gates on `zero_clocks_on`)."""
+    if not isinstance(text, str) or not text:
+        return text, []
+    spans = _clock_matches(text)
+    if not spans:
+        return text, []
+    out, changes, pos = [], [], 0
+    for a, b in spans:
+        tm = _TAIL_RE.match(text, b)
+        if tm:
+            b = tm.end()
+        prep, cop = "", ""
+        core = text[a:b]
+        im = _INNER_PREP_RE.match(core)
+        if im:
+            prep, cop = (im.group("prep") or ""), (im.group("cop") or "")
+            core = core[im.end():]
+        else:
+            cm = _LEAD_COP_RE.search(text[pos:a])
+            lm = _LEAD_PREP_RE.search(text[pos:a])
+            if cm:
+                cop = cm.group("cop")
+                a = pos + cm.start()
+            elif lm:
+                prep = lm.group("prep")
+                a = pos + lm.start()
+        minutes = _reading_minutes(text[a:b])
+        if minutes is None:
+            return text, []
+        band = band_for_minutes(minutes)
+        p = prep.lower()
+        if cop:
+            new = f"{cop} {_NOUN_FORM[band]}"
+        elif p in ("", "at", "around", "about"):
+            new = _AT_FORM[band]
+        else:
+            new = f"{prep} {_NOUN_FORM[band]}"
+        before = text[pos:a]
+        lead = ("".join(out) + before).rstrip(" \t")
+        if not lead or lead[-1] in ".!?\n\"“‘(":
+            new = new[:1].upper() + new[1:]
+        if text[a:b].endswith(".") and not new.endswith("."):
+            new += "."  # "It's 11 p.m." - the reading's own dot also ended the sentence
+        out.append(before)
+        out.append(new)
+        changes.append((text[a:b], new))
+        pos = b
+    out.append(text[pos:])
+    return "".join(out), changes
