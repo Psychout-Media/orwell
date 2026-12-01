@@ -16846,8 +16846,10 @@ export class GameSessionAdapter implements GameSession {
    */
   private noticeDroppedRoutines(playerRoom: Room, tod: LifeTimeOfDay, awakeIds: readonly EntityId[], knowledge: KnowledgeService): void {
     const me = this.house!.player.id;
+    const routines = this.live?.routines ?? {};
+    if (!Object.values(routines).some((rs) => rs.some((r) => r.retiredWeek !== undefined && r.slot === tod && r.place === playerRoom))) return; // nothing set aside here at this time: no read of the player's knowledge
     const known = new Set(knowledge.knownTo(me).map((f) => f.factId).filter((x): x is string => !!x));
-    for (const [actor, rs] of Object.entries(this.live?.routines ?? {}) as Array<[EntityId, Routine[]]>) {
+    for (const [actor, rs] of Object.entries(routines) as Array<[EntityId, Routine[]]>) {
       if (actor === me || this.seatOf(actor) !== "active") continue;
       for (const r of rs) {
         if (r.retiredWeek === undefined || r.slot !== tod || r.place !== playerRoom) continue;

@@ -208,10 +208,12 @@ export function changedRoutine(gone: Routine, c: AgendaCharacter, owner: EntityI
   const act = ROUTINE_ACTIONS.filter((a) => !takenActs.has(a)).map((a) => ({ a, w: (lean.includes(a) ? HOUSE_LIFE.habitLeanBonus : 0) + agendaRoll(seed, owner, `routine-change-act:${k}:${a}`) }))
     .sort((x, y) => y.w - x.w || x.a.localeCompare(y.a))[0]?.a;
   if (!act) return undefined;
+  // the same composition as the first draw (`floorRoutinesFor`): a time the act belongs to, its usual place or a rolled shared room, each its own keyed roll for the week
   const natural = [...new Set(Object.values(HABIT_ACTION).filter((h) => h.action === act).flatMap((h) => h.when))];
-  const slot = pick(natural.length ? natural : TIME_OF_DAY_ORDER.filter((t) => t !== "late-night"), `routine-change-slot:${k}`)!;
-  const place = ACTIONS[act].place ?? pick(ROUTINE_ROOMS, `routine-change-place:${k}`)!;
-  return { slot, place, action: act, ...base, company: ACTIONS[act].partners.max > 0 && gone.company === "alone" ? "whoever" : ACTIONS[act].partners.max === 0 ? "alone" : gone.company };
+  const r = composeFloorRoutine({ slots: natural.length ? natural : TIME_OF_DAY_ORDER.filter((t) => t !== "late-night"), rooms: ROUTINE_ROOMS, actions: [act] }, {
+    slot: agendaRoll(seed, owner, `routine-change-slot:${k}`), place: agendaRoll(seed, owner, `routine-change-place:${k}`), action: 0, company: 0, strength: 0,
+  });
+  return { slot: r.slot, place: ACTIONS[act].place ?? r.place, action: act, ...base, company: ACTIONS[act].partners.max > 0 && gone.company === "alone" ? "whoever" : ACTIONS[act].partners.max === 0 ? "alone" : gone.company };
 }
 
 /** ORW-651 (0209): a save (or a cast-authoring pass) that wrote the old named habits keeps them: each becomes a routine at one of its own times, doing its own act, so no authored habit thins. */
