@@ -8,7 +8,7 @@ import os
 import zlib
 import re
 from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from typing import Any, List, NamedTuple, Optional
 
 from core.models import ChatMessage
 from core.database import SessionLocal
@@ -7290,6 +7290,79 @@ def take_scene_rewrite(user) -> Optional[str]:
     return _SCENE_REWRITE.pop(_desync_key(user), None)
 
 
+def _scene_break_gate(text: str) -> bool:
+    """The breaker's cheap synchronous gate: does `text` carry any closed-set outcome claim at all (A74: the N-16 "competition started" cue counts only with >= 2 cue families)?"""
+    return bool(_sentence_has_closed_set_claim(text) or _comp_started_cue_hit(text) or _comp_live_now_hit(text) or bool(_VETO_POSSESSION_RE.search(text or '')) or bool(_CLOCK_STATEMENT_RE.search(text or '')))
+
+
+SCENE_UNANSWERED = "unanswered"  # ORW-1249 S4: the board is absent or unreadable, so the engine answered nothing
+
+
+class SceneClaim(NamedTuple):
+    """One sentence the scene breaker's verifiers would reject, and the board fact it contradicts. `fact_key` is a one-check whitelist key ("" = none). `answered` is False when only a pattern matched
+    (no named houseguest in an absence verdict); `in_speech` is True when the claim is inside quoted speech only (a character's claim, not the narrator's)."""
+    sentence: str
+    span: "tuple[int, int]"
+    kind: str  # absent | removal | tally | early | phantom
+    fact_key: str
+    answered: bool
+    in_speech: bool
+
+
+def _scene_fact_key(label) -> str:
+    u = str(label or "").upper()
+    for needle, key in (("HEAD OF HOUSEHOLD", "hoh"), ("HOH", "hoh"), ("NOMINAT", "nominees"), ("VETO", "veto_decision"), ("COMPETITION", "competition_result"), ("EVICT", "evicted"), ("VOTE", "evicted")):
+        if needle in u:
+            return key
+    return ""
+
+
+def _scene_unit_verdict(unit: str, before, live):
+    """The breaker's verifiers, in its order, over ONE sentence: (kind, label) or None. Pure; no ledger, re-ground, streak or engine read."""
+    absent = _unbacked_outcome_absent(unit, live)
+    if absent:
+        return "absent", absent
+    removed = _unbacked_player_removal(unit, live)
+    if removed:
+        return "removal", removed
+    if not before:
+        return None  # no baseline: phantom cannot be told from real (as the breaker)
+    d = _narration_claims_outcome(unit, before, live)
+    if not d:
+        return None
+    m = re.search(r"narrated (.+?), but the engine", d)  # the verifier's label for the claim, not the whole re-ground text
+    label = m.group(1) if m else d
+    if "EVICTION VOTE TALLY / RESULT" in d:
+        return "tally", label
+    return ("early" if _is_early_claim_directive(d, unit, live) else "phantom"), label
+
+
+def scene_break_verdict(text: str, before, live):
+    """ORW-1249 S4: what `screen_streamed_scene_break` would reject in `text`, as data. Returns SCENE_UNANSWERED when the board (`live`, a beat signature) is absent or unreadable; else a list of
+    `SceneClaim`, one per rejected sentence (empty when the gate or the verifiers find nothing). An absence verdict (regex-only, pre-ceremony) is `answered` only when the sentence names a
+    houseguest of the board; a claim only inside quoted speech has `in_speech`. Pure: no read, no cut, no ledger line, no re-ground."""
+    if not isinstance(live, dict) or not live or not live.get("phase"):
+        return SCENE_UNANSWERED
+    if not text or not text.strip() or not _scene_break_gate(text):
+        return []
+    from src.predisplay_check import _outside_quotes, quote_open_after
+    names = [n for n in ([live.get("hohName"), live.get("playerName")] + list(live.get("nomNames") or []) + list(live.get("activeNames") or []) + list(live.get("evictedNames") or [])) if n]
+    out = []
+    for m in _SENTENCE_UNIT_RE.finditer(text):
+        unit = m.group(0)
+        if not unit.strip():
+            continue
+        v = _scene_unit_verdict(unit, before, live)
+        if not v:
+            continue
+        narr = _outside_quotes(unit, quote_open_after(text[:m.start()]))
+        lead = len(unit) - len(unit.lstrip())
+        kind, label = v
+        named = kind != "absent" or any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", unit) for n in names)
+        out.append(SceneClaim(unit.strip(), (m.start() + lead, m.start() + len(unit.rstrip())), kind, _scene_fact_key(label), named, not (narr.strip() and _scene_unit_verdict(narr, before, live))))
+    return out
+
+
 async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
     """A2 — decide whether the WHOLE scene in `text` must be cut (a phantom/unverifiable board change).
     Returns the re-ground directive (and stashes it as the next-turn backstop) when the scene must be
@@ -7300,7 +7373,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
         _roll_cut_streak(_desync_key(user), _LAST_BEAT_SIG.get(_desync_key(user)))  # ORW-10: a new turn with no cut resets the streak (runs ahead of the cheap gate so prose-only turns count)
         # Cheap synchronous gate — no closed-set OUTCOME claim ⇒ never read the board, never cut prose.
         # A74: N-16 "the competition has started" prose carries no outcome claim, so it also passes when >= 2 distinct start-cue families match (the live read then decides; one cue never does).
-        if not (_sentence_has_closed_set_claim(text) or _comp_started_cue_hit(text) or _comp_live_now_hit(text) or bool(_VETO_POSSESSION_RE.search(text or '')) or bool(_CLOCK_STATEMENT_RE.search(text or ''))):
+        if not _scene_break_gate(text):
             return None
         _dkey = _desync_key(user)  # #1045: stable single-tenant key too.
         _SCENE_REWRITE.pop(_dkey, None)
