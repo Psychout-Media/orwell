@@ -292,7 +292,7 @@ function reasonOfMove(id: EntityId, here: Room, chosen: Room, intent: MovementIn
   }
   let atHere = 0, atThere = 0;
   if (previous) for (const [other, r] of previous) { if (other === id) continue; if (r === here) atHere++; else if (r === chosen) atThere++; }
-  return classifyMove({ pull: { scheme, routine }, crowded: atHere + 1 >= SCARCE_CROWD && atThere < atHere });
+  return classifyMove({ pull: { scheme, routine }, crowded: atHere + 1 >= SCARCE_CROWD && atThere * 2 < atHere + 1 });
 }
 
 /**

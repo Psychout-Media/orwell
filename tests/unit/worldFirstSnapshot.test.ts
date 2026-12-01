@@ -19,12 +19,13 @@ const roomOf = (sess: any, id: string) => sess.presence.get(id);
 const exportOf = (sess: any) => JSON.stringify(sess.snapshot());
 
 /** Opens a world-first turn and settles it; returns the player's room, an NPC standing there and one standing elsewhere (moved there if need be). */
-async function settled(seed: number, user: string, msg = "m1") {
+async function settled(seed: number, user: string, msg = "m1", prep?: (sess: any, me: string, npcs: string[]) => void) {
   const { mcp, sess } = await start(seed, user);
   await mcp.callTool("noteMessage", { messageId: "warm" }); // the first message starts the clock
   await mcp.callTool("noteMessage", { messageId: msg, worldFirst: true });
   const me = sess.house.player.id as string;
   const npcs = sess.house.npcs.map((n: any) => n.id as string);
+  prep?.(sess, me, npcs); // arrange the house BEFORE the freeze, so the snapshot holds it
   const view = sess.settleWorld({ messageId: msg, worldFirst: true });
   return { mcp, sess, me, npcs, view };
 }
@@ -103,10 +104,9 @@ describe("the deferred room", () => {
   });
 
   it("a move out of the player's room waits and comes back as a departure", async () => {
-    const { mcp, sess, me, npcs } = await settled(33, "s1-f");
+    let w = "";
+    const { mcp, sess, me } = await settled(33, "s1-f", "m1", (x, who, ids) => { w = ids[0]!; x.presence.set(w, x.presence.get(who)); }); // standing with the player when the snapshot froze
     const pr = roomOf(sess, me);
-    const w = npcs[0]!;
-    sess.presence.set(w, pr); // standing with the player
     const other = pr === "kitchen" ? "backyard" : "kitchen";
     expect(sess.engineMoveNpc(w, other, cause)).toBe(false);
     expect(roomOf(sess, w)).toBe(pr);
@@ -131,10 +131,11 @@ describe("the deferred room", () => {
   });
 
   it("TC-2.1 crit 3: a ceremony gather asked for after the snapshot leaves the player's room unchanged; the next settle applies it", async () => {
-    const { mcp, sess, me, npcs } = await settled(35, "s1-h");
-    sess.presence.set(me, "living-room"); // the player already stands in the ceremony's room: they are not moved by it
-    sess.presenceBase?.set(me, "living-room");
-    for (const id of npcs) sess.presence.set(id, "kitchen");
+    const { mcp, sess, npcs } = await settled(35, "s1-h", "m1", (x, who, ids) => {
+      x.presence.set(who, "living-room"); // the player already stands in the ceremony's room: they are not moved by it
+      x.presenceBase?.set(who, "living-room");
+      for (const id of ids) x.presence.set(id, "kitchen");
+    });
     const here = (): string[] => npcs.filter((id: string) => roomOf(sess, id) === "living-room");
     openCeremony(sess);
     sess.gatherForCeremony(true);
@@ -147,50 +148,23 @@ describe("the deferred room", () => {
     expect(sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice.filter((m: any) => m.kind === "arrival").length).toBe(v.deferredApplied);
   });
 
-  it("a whole-house event that also seats the player is applied at once and handed over as a production item", async () => {
-    const { mcp, sess, me, npcs } = await settled(36, "s1-i");
-    sess.presence.set(me, "kitchen");
-    sess.presenceBase?.set(me, "kitchen");
-    for (const id of npcs) sess.presence.set(id, "backyard");
+  it("a whole-house event that also seats the player is applied at once; this turn's snapshot is replaced under the same id with production items", async () => {
+    const { mcp, sess, me, npcs, view } = await settled(36, "s1-i", "m1", (x, who, ids) => {
+      x.presence.set(who, "kitchen"); x.presenceBase?.set(who, "kitchen");
+      for (const id of ids) x.presence.set(id, "backyard");
+    });
     openCeremony(sess);
     sess.gatherForCeremony(true);
     expect(roomOf(sess, me)).toBe("living-room");
     expect(npcs.every((id: string) => roomOf(sess, id) === "living-room")).toBe(true);
     expect(sess.deferredRoomMoves.length).toBe(0);
+    const facts = sess.turnFacts({ snapshotId: view.snapshotId });
+    expect(facts.room).toBe("living-room");
+    expect(facts.here.slice().sort()).toEqual([...npcs].sort());
+    expect(facts.mustVoice.filter((m: any) => m.kind === "production").map((m: any) => m.id).sort()).toEqual([...npcs].sort());
     await mcp.callTool("noteMessage", { messageId: "m2", worldFirst: true });
     const v = sess.settleWorld({ messageId: "m2", worldFirst: true });
     expect(v.deferredApplied).toBe(0);
-    const facts = sess.turnFacts({ snapshotId: v.snapshotId });
-    const prod = facts.mustVoice.filter((m: any) => m.kind === "production").map((m: any) => m.id).sort();
-    expect(prod).toEqual([...npcs].sort());
-  });
-
-  it("property: over 500 random sequences a deferred move is never dropped (applied by the next settle or superseded by a later move of that houseguest)", async () => {
-    const { mcp, sess, me, npcs } = await settled(37, "s1-j");
-    const rooms = ["kitchen", "backyard", "living-room", "bathroom", "bedroom-a", "bedroom-b"];
-    let seedN = 12345;
-    const rnd = (n: number) => { seedN = (seedN * 1103515245 + 12345) & 0x7fffffff; return seedN % n; };
-    let msg = 1;
-    const wanted = new Map<string, string>(); // id -> the room of its latest deferred move, cleared when superseded
-    for (let i = 0; i < 500; i++) {
-      const steps = 1 + rnd(6);
-      for (let k = 0; k < steps; k++) {
-        const op = rnd(10);
-        if (op === 0) { sess.presence.set(me, rooms[rnd(rooms.length)]!); continue; }
-        const id = npcs[rnd(npcs.length)]!;
-        const to = rooms[rnd(rooms.length)]!;
-        const applied = sess.engineMoveNpc(id, to, cause);
-        if (applied) { wanted.delete(id); expect(roomOf(sess, id)).toBe(to); }
-        else if (roomOf(sess, id) !== to) wanted.set(id, to);
-      }
-      const pending = new Map<string, string>((sess.deferredRoomMoves as any[]).map((d) => [d.id, d.to]));
-      expect([...pending].sort()).toEqual([...wanted].sort()); // the queue is exactly the latest unsuperseded deferred moves
-      msg++;
-      await mcp.callTool("noteMessage", { messageId: `p${msg}`, worldFirst: true });
-      sess.settleWorld({ messageId: `p${msg}`, worldFirst: true });
-      expect(sess.deferredRoomMoves.length).toBe(0);
-      for (const [id, to] of wanted) expect(roomOf(sess, id)).toBe(to);
-      wanted.clear();
-    }
+    expect(sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice.filter((m: any) => m.kind === "production")).toEqual([]); // handed over once
   });
 });

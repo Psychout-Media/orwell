@@ -4,7 +4,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { assignRooms } from "../../src/engine/presence";
-import { CUE_TABLE, MOVE_CATEGORIES, classifyMove, classifyPlan, cueFor, renderableCues } from "../../src/engine/roomEvents";
+import { CUE_TABLE, MOVE_CATEGORIES, PUBLIC_KINDS, classifyMove, classifyPlan, cueFor, kindForSource, renderableCues } from "../../src/engine/roomEvents";
 import { roomRef } from "../../src/engine/roomLabels";
 import { HOUSE_ROOMS } from "../../src/domain/house";
 import { endHeldNight } from "../support/heldNight";
@@ -24,17 +24,36 @@ async function start(seed: number, user: string) {
 }
 
 describe("the cue table (pure)", () => {
-  it("has one entry per category and every cue is a render of the table", () => {
-    expect([...MOVE_CATEGORIES].sort()).toEqual(Object.keys(CUE_TABLE).sort());
+  const ref = (r: any) => roomRef(r, undefined);
+  it("has one row per public kind and every cue is a render of the table", () => {
+    expect([...PUBLIC_KINDS].sort()).toEqual(Object.keys(CUE_TABLE).sort());
     const closed = renderableCues(undefined);
-    for (const c of MOVE_CATEGORIES) for (const to of [...HOUSE_ROOMS, undefined]) for (const visible of [true, false]) {
-      expect(closed.has(cueFor(c, visible ? to : undefined, (r) => roomRef(r, undefined)))).toBe(true);
-    }
+    for (const k of PUBLIC_KINDS) for (const to of [...HOUSE_ROOMS, undefined]) expect(closed.has(cueFor(k, to, ref))).toBe(true);
   });
-  it("a scheme cue never names a destination, whether or not it is in view", () => {
-    for (const to of HOUSE_ROOMS) expect(cueFor("scheme", to, (r) => roomRef(r, undefined))).toBe(cueFor("scheme", undefined, (r) => roomRef(r, undefined)));
+  it("one cue per public kind", () => {
+    expect(cueFor("production", "diary-room", ref)).toBe("is called to the diary room");
+    expect(cueFor("production", undefined, ref)).toBe("is called away by production");
+    expect(cueFor("summoned", undefined, ref)).toBe("comes over when you call");
+    expect(cueFor("approach", "living-room", ref)).toBe("comes over to you");
+    expect(cueFor("bedtime", undefined, ref)).toBe("heads to bed");
+    expect(cueFor("wake", undefined, ref)).toBe("gets up");
+    expect(cueFor("routine", "kitchen", ref)).toBe("heads to the kitchen, as they do at this time of day");
+    expect(cueFor("plain", "kitchen", ref)).toBe("heads to the kitchen");
+    expect(cueFor("plain", undefined, ref)).toBe("heads out");
   });
-  it("classifies the winning pull", () => {
+  it("no cue carries a category name or a furtive tell", () => {
+    const all = [...renderableCues(undefined)].join("|").toLowerCase();
+    for (const c of MOVE_CATEGORIES) expect(all).not.toContain(c);
+    for (const w of ["slips", "quieter", "scheme", "as usual", "goes when called"]) expect(all).not.toContain(w);
+  });
+  it("sources map to public kinds; a walk-out and an unknown source are plain", () => {
+    expect(kindForSource("ceremony-gather")).toBe("production");
+    expect(kindForSource("tour")).toBe("production");
+    expect(kindForSource("approach")).toBe("approach");
+    expect(kindForSource("walk-in")).toBe("plain");
+    expect(kindForSource("whatever")).toBe("plain");
+  });
+  it("classifies the winning pull (category, log only)", () => {
     expect(classifyMove({ pull: { scheme: true } })).toBe("scheme");
     expect(classifyMove({ pull: { routine: true } })).toBe("routine-personality");
     expect(classifyMove({ crowded: true })).toBe("scarcity");
@@ -45,6 +64,20 @@ describe("the cue table (pure)", () => {
     expect(classifyPlan({ goalId: "g1" })).toBe("scheme");
     expect(classifyPlan({ drawn: true })).toBe("scheme");
     expect(classifyPlan({})).toBe("routine-personality");
+  });
+  it("scarcity needs a full room left for a much emptier one with no pull", () => {
+    const occ = (n: number, there: number) => { const m = new Map<string, string>(); for (let i = 0; i < n; i++) m.set(`h${i}`, "kitchen"); for (let i = 0; i < there; i++) m.set(`t${i}`, "lounge"); return m as any; };
+    let scarce = 0, total = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const prev = occ(7, 0); const reasons = new Map();
+      const out = assignRooms([...prev.keys()], prev, { rng: new SeededRandom(seed), affinity: () => 0.5, reasonsOut: reasons });
+      for (const [id, r] of reasons) { total++; if (r === "scarcity") scarce++; expect(out.get(id)).not.toBe("kitchen"); }
+    }
+    expect(total).toBeGreaterThan(0);
+    // a half-full house (4 in the room) never reads as scarce
+    const prev4 = occ(4, 0); const r4 = new Map();
+    for (let seed = 1; seed <= 60; seed++) assignRooms([...prev4.keys()], prev4, { rng: new SeededRandom(seed), affinity: () => 0.5, reasonsOut: r4 });
+    expect([...r4.values()]).not.toContain("scarcity");
   });
 });
 
@@ -114,7 +147,7 @@ describe("moves in a world-first played game", () => {
   }, 600_000);
 
   it("a routine move to its room at its time is routine-personality (TC-2.5 crit 2)", async () => {
-    let found: { cat: string; cue: string } | undefined;
+    let found: { cat: string; cue: string; kind: string } | undefined;
     for (const seed of [11, 12, 13, 14, 15, 16]) {
       const { mcp, sess, sb } = await start(seed, `s3-routine-${seed}`);
       await mcp.callTool("noteMessage", { messageId: "warm" });
@@ -132,10 +165,34 @@ describe("moves in a world-first played game", () => {
         sess.houseLifeStretch(sb.engine.events, ids, i);
       }
       const ev = sess.roomEventLog().find((e: any) => e.id === holder && e.to === "kitchen");
-      if (ev) { found = { cat: ev.category, cue: ev.cue }; break; }
+      if (ev) { found = { cat: ev.category, cue: ev.cue, kind: ev.kind }; break; }
     }
     expect(found, "a seed whose routine walked the holder to its room").toBeTruthy();
     expect(found!.cat).toBe("routine-personality");
+    expect(found!.kind).toBe("plain"); // the player has not seen this routine, so the house cannot see it: a plain cue
+  }, 120_000);
+
+  it("a routine the player has seen on enough days is a routine cue", async () => {
+    let kind: string | undefined;
+    for (const seed of [11, 12, 13, 14, 15, 16]) {
+      const { mcp, sess, sb } = await start(seed, `s3-known-${seed}`);
+      await mcp.callTool("noteMessage", { messageId: "warm" });
+      await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
+      const me = sess.house.player.id as string;
+      const ids = sess.livingIds().filter((i: string) => i !== me) as string[];
+      const holder = ids[0]!;
+      for (const id of ids) sess.presence.set(id, "backyard");
+      sess.presence.set(me, "living-room");
+      sess.live.hoh = ids[1]; sess.live.nominees = [ids[2], ids[3]];
+      const tod = sess.live.timeOfDay ?? "afternoon";
+      const r = { slot: tod, place: "kitchen", action: "work-out", company: "alone", strength: 1, source: "authored" };
+      sess.live.routines = { ...(sess.live.routines ?? {}), [holder]: [r] };
+      sess.live.routineSightings = { [holder]: { [`${tod}:kitchen:work-out`]: [1, 2, 3, 4] } };
+      for (let i = 0; i < 12 && !sess.roomEventLog().some((e: any) => e.id === holder); i++) { sess.live.nightDepth = (sess.live.nightDepth ?? 8) + 1; sess.houseLifeStretch(sb.engine.events, ids, i); }
+      const ev = sess.roomEventLog().find((e: any) => e.id === holder && e.to === "kitchen");
+      if (ev) { kind = ev.kind; break; }
+    }
+    expect(kind).toBe("routine");
   }, 120_000);
 
   it("a scheme-driven move's cue holds no hidden field (TC-2.5 crit 3, the Vault wall)", async () => {
@@ -159,9 +216,46 @@ describe("moves in a world-first played game", () => {
     for (const s of secrets) expect(blob).not.toContain(s.toLowerCase());
     expect(blob).not.toContain(String(t2).toLowerCase());
     expect(blob).not.toMatch(/\d\.\d/);
-    expect(ev.cue).not.toContain(sess.roomRefOf(to)); // a scheme move never names where
+    expect(ev.kind).toBe("plain");
+    for (const c of MOVE_CATEGORIES) expect(blob).not.toContain(c); // the category name never appears in a cue
     // the public departure line the narrator reads is built from the cue, not from the source label
-    expect(Object.keys(ev).sort()).toEqual(["atMinute", "category", "cue", "from", "id", "msg", "to"]);
+    expect(Object.keys(ev).sort()).toEqual(["atMinute", "category", "cue", "from", "id", "kind", "msg", "to"]);
+  });
+
+  it("a scheme move and a plain wander between the same rooms read the same", async () => {
+    const { mcp, sess } = await start(15, "s3-same");
+    await mcp.callTool("noteMessage", { messageId: "warm" });
+    await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
+    const [a, b] = sess.house.npcs.map((n: any) => n.id as string);
+    const me = sess.house.player.id as string;
+    for (const to of ["kitchen", "lounge", "backyard"]) {
+      sess.presence.set(a, "dining-room"); sess.presence.set(b, "dining-room");
+      sess.engineMoveNpc(a, to, { category: "scheme", source: "x" });
+      sess.engineMoveNpc(b, to, { category: "routine-personality", source: "y" });
+      const log = sess.roomEventLog();
+      const ca = [...log].reverse().find((e: any) => e.id === a && e.to === to);
+      const cb = [...log].reverse().find((e: any) => e.id === b && e.to === to);
+      expect(ca.cue).toBe(cb.cue);
+      expect(ca.kind).toBe(cb.kind);
+    }
+    expect(sess.presence.get(me)).toBeTruthy();
+  });
+
+  it("a departure never takes a cue from an older turn", async () => {
+    const { mcp, sess } = await start(16, "s3-stale");
+    await mcp.callTool("noteMessage", { messageId: "warm" });
+    await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
+    const me = sess.house.player.id as string;
+    const room = sess.presence.get(me);
+    const t = sess.house.npcs[0].id as string;
+    const to = (["kitchen", "living-room", "lounge"].find((r) => r !== room)) as string;
+    sess.presence.set(t, room); sess.sendOccupancy = new Map(sess.presence);
+    sess.engineMoveNpc(t, to, { category: "routine-personality", source: "test" }); // recorded on m1
+    await mcp.callTool("noteMessage", { messageId: "m2", worldFirst: true }); // a later turn
+    sess.presence.set(t, room); sess.sendOccupancy = new Map(sess.presence);
+    sess.presence.set(t, to); // an unrecorded path moves them to the same room on m2
+    const mine = sess.departuresFromRoom(me, room, sess.sendOccupancy).find((l: any) => l.id === t);
+    expect(mine?.why).toBeUndefined();
   });
 
   it("a move with no valid category stays put and is counted", async () => {
