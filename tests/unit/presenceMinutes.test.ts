@@ -192,6 +192,30 @@ describe("a waiting move's commit survives the minute step (review M)", () => {
 });
 
 describe("the minute step's memory survives a save and reload (review H1)", () => {
+  it("an opted-in turn, a save, a reload and then a message WITHOUT the opt-in gives the same map, waiting moves and room-event log as the same sequence without the reload", async () => {
+    const play = async (reload: boolean) => {
+      const dir = mkdtempSync(join(tmpdir(), "orwell-s4h2-"));
+      let a = await mk(24, "u", dir);
+      await a.mcp.callTool("createCharacter", { playerName: "Wren Alder", seed: 24, archetype: "floater" });
+      await a.mcp.callTool("noteMessage", { messageId: "warm" });
+      for (let i = 0; i < 30; i++) { await a.mcp.callTool("noteMessage", { messageId: `r${i}`, worldFirst: true }); a.sess().settleWorld({ messageId: `r${i}`, worldFirst: true }); }
+      const s0 = a.sess(); const me = s0.house.player.id as string;
+      const w = s0.house.npcs.map((n: any) => n.id as string).find((x: string) => s0.presence.get(x) !== s0.presence.get(me));
+      s0.engineMoveNpc(w, s0.presence.get(me), { category: "routine-personality", source: "walk-in" }); // waits behind the freeze
+      expect(s0.deferredRoomMoves.length).toBeGreaterThan(0);
+      s0.sideSave?.();
+      if (reload) a = await mk(24, "u", dir);
+      await a.mcp.callTool("noteMessage", { messageId: "plain1" }); // no opt-in: the memory ends and the held move is released
+      await a.mcp.callTool("noteMessage", { messageId: "plain2" });
+      const s2 = a.sess();
+      // (the game is reached through a tool call first, as a real resume does; reading the registry before any call would skip the clock's resume)
+      return JSON.stringify({ moved: s2.presence.get(w) === s2.presence.get(me), map: [...s2.presence].sort(), base: [...s2.presenceBase].sort(), waiting: s2.deferredRoomMoves, frozen: s2.frozen, turn: s2.worldFirstTurn, log: s2.roomEventLog(), key: s2.snapshot().worldFirst ?? null });
+    };
+    const direct = await play(false), reloaded = await play(true);
+    expect(JSON.parse(direct).key).toBeNull();
+    expect(reloaded).toBe(direct);
+  }, 240_000);
+
   const mk = async (seed: number, user: string, dir: string) => {
     const rt = composeRuntime({ saveStore: new FileSaveStore(dir), clock: new FakeClock(), seed });
     const mcp = rt.registry.resolver()("player", user);

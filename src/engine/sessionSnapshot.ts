@@ -591,7 +591,7 @@ export interface SessionCore {
   /**
    * World first (ORW-1247, S4) - the memory the minute step and the owners' room-rate bound read, so a game with the setting on continues identically after a reload: the game minute the map was last stepped to,
    * the count of opted-in messages, the opted-in message number of each recent entrance or exit of the player's room, the moves waiting for the next settle, the production items waiting, and the move log.
-   * Written ONLY by a session that has taken an opted-in message; absent otherwise (a setting-off save is byte-identical to before) and absent on an older save (fresh defaults).
+   * Written ONLY while an opted-in message's memory exists (the last message opted in); absent otherwise, so a setting-off save, and one whose last message was not opted in, is byte-identical to before (a setting-off save is byte-identical to before) and absent on an older save (fresh defaults).
    */
   worldFirst?: {
     lastStepAbsMinute: number | null;
@@ -601,6 +601,13 @@ export interface SessionCore {
     pendingProduction?: Array<{ id: EntityId; groupId: string }>;
     roomEvents?: Array<{ id: EntityId; from?: string; to: string; category: string; kind: string; cue: string; atMinute: number; msg: string }>;
     roomEventsRefused?: number;
+    /** The per-turn memory of S0 and S1 (plain data, bounded: the last two facts and settled views, the shown set at most the size of the house): the opted-in message the game stands on, the frozen picture and what the player was shown. */
+    turn: string;
+    frozen?: unknown;
+    shownHere: EntityId[];
+    shownRoom?: string;
+    facts: unknown[];
+    settledViews: unknown[];
   };
   /**
    * B20 - the B10/B11 co-presence TOLD ledger (who already decided to share/slip/hold which fact to which listener), so a restart does not re-decide (and re-roll) a telling the house already saw.

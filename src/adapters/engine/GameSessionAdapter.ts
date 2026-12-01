@@ -1401,6 +1401,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.seenMessageIds.length > 256) this.seenMessageIds.shift();
     this.worldFirstTurn = req.worldFirst === true ? id : null; // S0: the marker; S1: `engineMoveNpc` and `settleWorld` read it
     if (req.worldFirst === true) this.worldFirstMsgNo++; // S4: the count of opted-in messages, only for the "no more than two in ten" bound on the player's room
+    if (req.worldFirst !== true && this.worldFirstMsgNo > 0) { this.worldFirstMsgNo = 0; this.playerRoomTouches = []; this.roomEvents = []; this.roomEventsRefused = 0; this.facts = []; this.settledViews = []; } // a turn that does not opt in ends the world-first memory (what a reload gives: a save of such a turn has no `worldFirst` key). `lastStepAbsMinute` is kept: resetting it changes the first step after the stretch and exposes the settle-commit tick moving people after the snapshot (see ESCALATE.md)
     if (req.worldFirst !== true) this.releaseWorldFirst(); // S1: a turn that does not opt in leaves nothing frozen and nothing waiting (a no-op unless an earlier world-first turn left either)
     const worldFirstHour0 = req.worldFirst === true ? this.inGameAbsHour() : undefined;
     this.disclosureEpoch++; // a new player turn: last turn's disclosure events are over
@@ -6840,7 +6841,9 @@ export class GameSessionAdapter implements GameSession {
        // P0g: the noteMessage dedupe ring survives a restart (a retry then bills nothing). Absent until the first announcement ⇒ old saves round-trip byte-identical.
        ...(this.seenMessageIds.length > 0 ? { seenMessageIds: [...this.seenMessageIds] } : {}),
       // ORW-1247 S4: the world-first memory (minute step, rate bound, waiting moves, move log), written only once a message has opted in, so a setting-off save is byte-identical to main.
-      ...(this.worldFirstMsgNo > 0 ? { worldFirst: {
+      ...(this.worldFirstTurn !== null ? { worldFirst: {
+        turn: this.worldFirstTurn, ...(this.frozen !== null ? { frozen: JSON.parse(JSON.stringify(this.frozen)) as unknown } : {}), shownHere: [...this.shownHere], ...(this.shownRoom !== undefined ? { shownRoom: this.shownRoom } : {}),
+        facts: JSON.parse(JSON.stringify(this.facts)) as unknown[], settledViews: JSON.parse(JSON.stringify(this.settledViews)) as unknown[],
         lastStepAbsMinute: this.lastStepAbsMinute, msgNo: this.worldFirstMsgNo, touches: [...this.playerRoomTouches],
         ...(this.deferredRoomMoves.length > 0 ? { deferredRoomMoves: this.deferredRoomMoves.map((d) => ({ ...d, cause: { ...d.cause } })) as unknown as NonNullable<SessionCore["worldFirst"]>["deferredRoomMoves"] } : {}),
         ...(this.pendingProduction.length > 0 ? { pendingProduction: this.pendingProduction.map((p) => ({ ...p })) } : {}),
@@ -7387,6 +7390,7 @@ export class GameSessionAdapter implements GameSession {
       this.lastStepAbsMinute = wf ? wf.lastStepAbsMinute : null; this.worldFirstMsgNo = wf ? wf.msgNo : 0; this.playerRoomTouches = wf ? [...wf.touches] : [];
       this.deferredRoomMoves = wf?.deferredRoomMoves ? (wf.deferredRoomMoves.map((d) => ({ ...d, cause: { ...d.cause } })) as unknown as GameSessionAdapter["deferredRoomMoves"]) : [];
       this.pendingProduction = wf?.pendingProduction ? wf.pendingProduction.map((p) => ({ ...p })) : [];
+      if (wf) { this.worldFirstTurn = wf.turn; this.frozen = wf.frozen === undefined ? null : (JSON.parse(JSON.stringify(wf.frozen)) as TurnFactsView); this.shownHere = new Set(wf.shownHere); this.shownRoom = wf.shownRoom as Room | undefined; this.facts = JSON.parse(JSON.stringify(wf.facts)) as TurnFactsView[]; this.settledViews = JSON.parse(JSON.stringify(wf.settledViews)) as typeof this.settledViews; }
       this.roomEvents = wf?.roomEvents ? (wf.roomEvents.map((e) => ({ ...e })) as unknown as RoomEvent[]) : []; this.roomEventsRefused = wf?.roomEventsRefused ?? 0;
     }
     const meId = this.house?.player.id;

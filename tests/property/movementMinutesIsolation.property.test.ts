@@ -16,7 +16,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
  * society's base map are not touched by the step. `run` plays opted-in five-minute messages with an advance every 24 (so some settles cover a long span); it records, after every message, the base map and the shared
  * stream's position, a digest of the PLAYER-FACING map and a digest of the room-event log. `restartAt` saves after those messages and continues in a fresh runtime and a fresh adapter built from the save.
  */
-async function run(seed: number, worldFirst: boolean, opts: { messages?: number; restartAt?: number[]; forgetStepMemory?: boolean; carryTurnMemory?: boolean } = {}) {
+async function run(seed: number, worldFirst: boolean, opts: { messages?: number; restartAt?: number[]; forgetStepMemory?: boolean } = {}) {
   const user = `s4-iso-${seed}`; // the same user in every arm (the shared stream is keyed on it)
   const dir = mkdtempSync(join(tmpdir(), "orwell-s4-"));
   const build = () => { const rt = composeRuntime({ saveStore: new FileSaveStore(dir), clock: new FakeClock(), seed }); return { rt, mcp: rt.registry.resolver()("player", user) }; };
@@ -38,9 +38,7 @@ async function run(seed: number, worldFirst: boolean, opts: { messages?: number;
     lastTouches = key;
   };
   const restart = async () => {
-    const old: any = opts.carryTurnMemory ? cur() : null;
     ({ rt, mcp } = build()); // the boot preload resumes the user from the durable save
-    if (old) { const x = cur(); for (const k of ["worldFirstTurn", "frozen", "shownHere", "shownRoom", "facts", "settledViews"]) x[k] = old[k]; }
     if (opts.forgetStepMemory) { const x = cur(); x.lastStepAbsMinute = null; x.worldFirstMsgNo = 0; x.playerRoomTouches = []; } // the control arm: what a reload would give without the save of the step's memory
   };
   await mcp.callTool("noteMessage", { messageId: "warm" });
@@ -117,34 +115,24 @@ describe("world first: with the setting on the game is reproducible, across a re
    * Restart points that BIND: right after a counted entrance or exit of the player's room (the bound's memory), right after an advance and right after a hang-out (the next settle covers more than five
    * minutes). The control arm forgets the step's memory at the restart (what a reload would give without the save) and must differ somewhere, so the test can fail; the real reload must match everywhere.
    */
-  // Binding points: x.25 = right after a hang-out, x.5 = right after an advance, the rest just after a counted entrance or exit of the player's room (picked from the run). Found by running the control arm.
+  // Binding points: x.25 = right after a hang-out, x.5 = right after an advance, the rest just after a counted entrance or exit of the player's room (picked from the run). A real reload: a fresh runtime and adapter
+  // from the durable save, which carries the step's memory and the per-turn memory of an opted-in turn. Both seeds, every point, the full room-event log (production gathers included).
   const points: Array<[number, number[]]> = [[22, [47.5, 71.5, 83.25, 119.5, 143.5]], [31, [83.25, 107.25, 119.5, 131, 143.5]]];
   for (const [seed, at] of points) {
-    it(`seed ${seed}: with the per-turn memory carried over, a reload at binding points continues the same game; without the saved step memory it does not`, async () => {
+    it(`seed ${seed}: a reload at binding points continues the same game (map, base map, shared stream, full room-event log); without the saved step memory it does not`, async () => {
       const a = await run(seed, true, { messages: 432 });
       let controlDiffered = 0;
       for (const p of [...at, ...a.touches.slice(0, 2)]) {
-        const c = await run(seed, true, { messages: 432, restartAt: [p], carryTurnMemory: true });
+        const c = await run(seed, true, { messages: 432, restartAt: [p] });
         expect(c.maps, `restart at ${p}: map`).toEqual(a.maps);
         expect(c.logs, `restart at ${p}: full room-event log`).toEqual(a.logs);
         expect(c.trace, `restart at ${p}: base map and shared stream`).toEqual(a.trace);
-        const ctl = await run(seed, true, { messages: 432, restartAt: [p], carryTurnMemory: true, forgetStepMemory: true });
+        expect(c.beats).toEqual(a.beats);
+        const ctl = await run(seed, true, { messages: 432, restartAt: [p], forgetStepMemory: true });
         if (JSON.stringify(ctl.maps) !== JSON.stringify(a.maps) || JSON.stringify(ctl.logs) !== JSON.stringify(a.logs)) controlDiffered++;
       }
       if (seed === 22) expect(controlDiffered, "the control arm (no saved step memory) diverges at a binding point").toBeGreaterThan(0);
     }, 3_600_000);
-  }
-
-  // ESCALATED (ORW-1247; see ESCALATE.md in the lane's fix folder): the per-turn memory of S0 and S1 (the marker, the frozen picture, what the player was shown, the last facts and settled views) is not in the save, so a
-  // reload between two messages applies at once the moves the uninterrupted game would have held for the next settle. A real reload therefore diverges at these points (map, and at seed 31 the full log). Flip to `it` when
-  // that memory is saved.
-  for (const [seed, at] of [[22, 47.5], [31, 131]] as Array<[number, number]>) {
-    it.fails(`ORW-1247 escalated: seed ${seed} saved and reloaded at message ${at} (the per-turn memory is not saved): map and full room-event log match`, async () => {
-      const a = await run(seed, true, { messages: 432 });
-      const c = await run(seed, true, { messages: 432, restartAt: [at] });
-      expect(c.maps).toEqual(a.maps);
-      expect(c.logs).toEqual(a.logs);
-    }, 1_800_000);
   }
 });
 

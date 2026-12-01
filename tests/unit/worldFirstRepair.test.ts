@@ -149,12 +149,17 @@ describe("review fixes", () => {
     expect(sess.deferredRoomMoves.filter((d: any) => d.id === w)).toEqual([]);
   });
 
-  it("MEDIUM: restore() clears every piece of the world-first memory", async () => {
+  it("MEDIUM: restore() of a save WITHOUT the world-first key clears every piece of the world-first memory; with the key it brings the opted-in turn's memory back (amended: a reload continues the same game)", async () => {
     const { mcp, sess, w } = await queued(32, "r6");
     expect(sess.deferredRoomMoves.length).toBe(1);
-    const waiting = JSON.parse(JSON.stringify(sess.deferredRoomMoves));
-    sess.restore(sess.snapshot());
-    expect(sess.deferredRoomMoves).toEqual(waiting); // S4 (H1): the save of an opted-in game carries the waiting moves, so a reload continues the same game
+    const saved = JSON.parse(JSON.stringify(sess.snapshot()));
+    expect(saved.worldFirst).toBeDefined();
+    const before = { turn: sess.worldFirstTurn, frozen: JSON.stringify(sess.frozen), facts: JSON.stringify(sess.facts), waiting: JSON.stringify(sess.deferredRoomMoves), shown: JSON.stringify([...sess.shownHere]) };
+    sess.restore(JSON.parse(JSON.stringify(saved)));
+    expect({ turn: sess.worldFirstTurn, frozen: JSON.stringify(sess.frozen), facts: JSON.stringify(sess.facts), waiting: JSON.stringify(sess.deferredRoomMoves), shown: JSON.stringify([...sess.shownHere]) }).toEqual(before);
+    delete saved.worldFirst;
+    sess.restore(saved);
+    expect(sess.deferredRoomMoves).toEqual([]);
     expect(sess.frozen).toBeNull();
     expect(sess.facts).toEqual([]);
     expect(sess.pendingProduction).toEqual([]);
@@ -253,7 +258,7 @@ describe("review fixes", () => {
         else if (op === 6) { openCeremony(sess); sess.gatherForCeremony(true); }
         else if (op === 7) { sess.ceremonyBeat = null; sess.ceremonyHeld = null; }
         else if (op === 8) await settle(false);
-        else if (op === 9 && rnd(6) === 0) { { const waiting = JSON.parse(JSON.stringify(sess.deferredRoomMoves)); sess.restore(sess.snapshot()); expect(sess.deferredRoomMoves).toEqual(waiting); } expect(sess.frozen).toBeNull(); sess.live.playedGame = true; }
+        else if (op === 9 && rnd(6) === 0) { { const keyless = JSON.parse(JSON.stringify(sess.snapshot())); delete keyless.worldFirst; sess.restore(keyless); expect(sess.deferredRoomMoves).toEqual([]); } expect(sess.frozen).toBeNull(); sess.live.playedGame = true; }
         else if (op === 10) { const r = rooms[rnd(rooms.length)]!; if (!sess.houseEventInSession()) { sess.presence.set(me, r); sess.presenceBase?.set(me, r); } } // the player walks
         else if (op === 11) sess.noteApproach(id, "bond", false, undefined); // an approach without a question
         else if (op === 12) sess.noteApproach(id, "bond", false, `q${i}`); // an approach with one

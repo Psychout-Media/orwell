@@ -50,11 +50,15 @@ describe("noteMessage worldFirst opt-in", () => {
     expect(sess.worldFirstTurn).toBeNull();
   });
 
-  it("the per-turn marker is never serialized, and a non-boolean worldFirst is refused", async () => {
+  it("the per-turn memory is saved only while an opted-in turn's memory exists (amended: a reload continues the same game); a non-boolean worldFirst is refused", async () => {
     const { mcp, sess } = await start(13, "wf-e");
+    expect(exportOf(sess)).not.toContain('"worldFirst"');
     await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
-    expect(exportOf(sess)).not.toContain("worldFirstTurn");
-    await expect(Promise.resolve(mcp.callTool("noteMessage", { messageId: "m2", worldFirst: "yes" }))).rejects.toThrow();
+    expect(exportOf(sess)).not.toContain("worldFirstTurn"); // the field's name never appears; the marker is the key's `turn`
+    expect(sess.snapshot().worldFirst.turn).toBe("m1");
+    await mcp.callTool("noteMessage", { messageId: "m2" }); // a message that does not opt in ends it: no key again
+    expect(exportOf(sess)).not.toContain('"worldFirst"');
+    await expect(Promise.resolve(mcp.callTool("noteMessage", { messageId: "m3", worldFirst: "yes" }))).rejects.toThrow();
   });
 
   it("TC-2.2 crit 1: three plain messages cost fifteen game minutes, with the setting on and off alike", async () => {
