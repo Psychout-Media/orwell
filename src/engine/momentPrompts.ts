@@ -1861,20 +1861,13 @@ export function renderGameContext(view: GameStateView): string {
     // room tightens as the hour nears). When it is DUE, production calls everyone to the living room — a
     // telegraphed hard interrupt, never a surprise yank. Vault-free: the schedule is public (no secret, no
     // number). Present only when the per-conversation clock is live (absent in the seeded spine / golden).
-    ...(view.daySchedule
+    ...(view.daySchedule?.due
       ? [
           view.daySchedule.due && view.pending && (view.daySchedule.heldTurns ?? 0) > 0
             // ORW-859 (716b): the event is due AND the game already opened it and now waits on the player (the approach card, a ballot, a choice). Production's call has been voiced once; saying "starting NOW, production calls the house" again on every later turn made the narrator re-stage the call scene each time the player spoke (three times in a row) and never reach the event itself.
             ? `- THE ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart).toUpperCase()} HAS ALREADY BEEN CALLED and the house is gathered${view.daySchedule.stagingRoom ? ` in ${roomRefHere(view.daySchedule.stagingRoom)}` : ""}: production's call is voiced, so never voice it again and never stage the gathering again. The game is waiting on the player's own ${view.pending.kind === "ceremony-step" ? "Continue" : "decision card"}. Answer whatever the player says or does in the scene, keep the room tense and in motion, and hold there; the event plays out only after the player decides, and its rounds, drops and winner come from the game, never from you.`
-            : view.daySchedule.due
-            ? `- IT IS TIME: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is starting NOW — production calls the whole house to ${view.daySchedule.stagingRoom ? roomRefHere(view.daySchedule.stagingRoom) : "the living room"}${view.daySchedule.stagingRoom && wa ? ` (you are in ${roomRefHere(wa.room)})` : ""}; the scheming pauses and everyone gathers for the ceremony.`
-            : view.daySchedule.tomorrow && !view.daySchedule.todaysEvent
-              // ORW-1219: the premiere evening has no event of its own and the next one is behind tonight's night: the engine's `tomorrow` flag says so, never "this afternoon"
-              ? `- COMING UP: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is set for TOMORROW ${view.daySchedule.phase} — nothing is called tonight: the house winds down for the night; do not stage the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} today.`
-            : view.daySchedule.todaysEvent
-              // ORW-258: every event gets its own day - while the next one waits behind its night, today belongs to the event just played and the next is TOMORROW
-              ? `- COMING UP: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is set for TOMORROW ${view.daySchedule.phase} — today is the ${MILESTONE_LABEL[view.daySchedule.todaysEvent]}'s day, and nothing else is called tonight: the house talks it over and winds down for the night; do not stage the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} today.`
-              : `- COMING UP: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is set for this ${view.daySchedule.phase} — the house knows it's coming; nobody is surprised when production calls them in.`,
+            // ORW-1251: what is coming up (not yet due) is stated ONCE, in the brief's NOW section (`upcomingLine`), not here.
+            : `- IT IS TIME: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is starting NOW — production calls the whole house to ${view.daySchedule.stagingRoom ? roomRefHere(view.daySchedule.stagingRoom) : "the living room"}${view.daySchedule.stagingRoom && wa ? ` (you are in ${roomRefHere(wa.room)})` : ""}; the scheming pauses and everyone gathers for the ceremony.`,
         ]
       : []),
     // ORW-668 (0210 C2): the Diary Room calls as facts to voice (absent unless a call is live, a return just happened, or the player is invited). Per-turn, never the base prompt.

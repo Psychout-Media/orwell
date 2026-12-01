@@ -170,7 +170,7 @@ BUMPING_WRITES = frozenset({
 NON_BUMPING_WRITES = frozenset({
     "recordRoomCanon", "recordNarrationUse", "recordOpenLedger", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordNpcTraits",
     "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "recordAllianceName", "recordWorldSnapshot", "recordCastProfile", "recordCastIdentity",
-    "recordProducerProfile", "recordCompetitionFiction", "recordOffscreenSceneTexture",
+    "recordProducerProfile", "recordCompetitionFiction", "recordOffscreenSceneTexture", "noteReplyDelivered",
     # ORW-1357: `joinConversation` moves a zone seat inside the player's room; the engine persists it with the next commit, so it bumps no beat
     "joinConversation",
     # admin / sandbox levers and next-season warm-up: not turn-time writes, no beatSeq bump counted

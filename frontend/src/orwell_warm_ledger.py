@@ -13,11 +13,14 @@ reads as empty), one record per user::
     {"<user>": {"season": "<seed>",            # the engine season seed (or "epoch:<cast epoch>" with no warm)
                 "steps": {"genesis": true, "identity": true, "house": true},
                 "zeitgeist": {...},               # the move-in world snapshot captured during the interview
+                "pregame": {...},                 # ORW-1212: producer persona, NPC habits, house culture (adopted at start)
                 "photos": {"count": 14,           # cast photos generated this season (the image budget)
                            "npcs": {"npc_3": {"look": "<hash>", "shots": 1, "approved": true}}}}}
 
 A record for another season is replaced, never merged: a new season starts clean. Vault-free: step names, counts,
-look hashes and the public move-in snapshot only, never cast text.
+look hashes and the public move-in snapshot only, never cast text. ORW-1212: the pre-game buffers hold the same public
+results season start writes to the engine (the producer's voice overlay, each houseguest's habits keyed by a hash of
+their public card, the house culture), never a hidden element; the file stays server-side and is never sent to a browser.
 """
 from __future__ import annotations
 
@@ -172,3 +175,51 @@ def update_photos(user: Optional[str], season_id: str, fn) -> None:
         fn(p)
         rec["photos"] = p
     _mutate(user, season_id, _f)
+
+
+# ── ORW-1212: the pre-game buffers (producer persona, NPC habits, house culture) ────────────
+# Computed during the casting interview and adopted at season start (the engine refuses `recordNpcTraits` and
+# `recordHouseCulture` without a live house, and the producer must not change voice mid-interview). Shape:
+#   "pregame": {"producer": {<overlay>}, "traits": {"npc_3": {"card": "<public card hash>", "traits": {...}}},
+#               "culture": {...}}
+PREGAME_PRODUCER = "producer"
+PREGAME_TRAITS = "traits"
+PREGAME_CULTURE = "culture"
+
+
+def pregame(user: Optional[str]) -> dict:
+    """A copy of the user's pre-game buffers ({} when none)."""
+    p = record(user).get("pregame")
+    return json.loads(json.dumps(p)) if isinstance(p, dict) else {}
+
+
+def put_pregame(user: Optional[str], key: str, value, *, hid: Optional[str] = None) -> None:
+    """Buffer one result for this season: the producer overlay or the house culture (``key``), or one houseguest's
+    traits (``key=PREGAME_TRAITS`` with ``hid``). Written at once, so a restart keeps every finished item."""
+    sid = season(user)
+
+    def _f(rec):
+        p = rec.get("pregame")
+        if not isinstance(p, dict):
+            p = {}
+        if key == PREGAME_TRAITS:
+            t = p.get(PREGAME_TRAITS)
+            if not isinstance(t, dict):
+                t = {}
+            t[str(hid)] = value
+            p[PREGAME_TRAITS] = t
+        else:
+            p[key] = value
+        rec["pregame"] = p
+    _mutate(user, sid, _f)
+
+
+def drop_pregame(user: Optional[str], key: str) -> None:
+    """Forget one buffer once season start has adopted it (never adopted twice)."""
+    sid = season(user)
+
+    def _f(rec):
+        p = rec.get("pregame")
+        if isinstance(p, dict):
+            p.pop(key, None)
+    _mutate(user, sid, _f)
