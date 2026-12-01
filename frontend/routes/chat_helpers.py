@@ -8495,6 +8495,8 @@ _EC_ROOM_ANCHOR_TAIL_RE = re.compile(r"\bof\s+us" + _EC_ROOM_ANCHOR + r"$", re.I
 _EC_SUBGROUP_RE = re.compile(r"^\s*(?:\w+\s+)?(?:should|could|can|will|would|need|needs|have\s+to|gotta|must|better|ought|going\s+to|gonna|might|may|'ll|’ll|against|vs|versus|\bto\b)\b", re.IGNORECASE)
 _EC_OTHER_RE = re.compile(r"\bthe\s+other\s+" + _EC_NUM_RE + r"(?:\s+of\s+you|\s+(?:are\s+)?(?:(?:houseguests|people)\s+)?(?:in\s+here|in\s+the\s+room|here))?(?=\s*(?:$|[,.;:!?)\]\"'“”‘’—–…*_\n]))", re.IGNORECASE)
 _EC_HOUSE_RE = re.compile(r"\b" + _EC_NUM_RE + r"\s+(?P<who>of\s+us|houseguests|people|of\s+you)\s+(?:are\s+)?(?:left(?=\s*(?:$|[,.;:!?)\]\x22'\u201d\u2019\u2014\u2013\u2026*_\n])|\s+(?:in\s+(?:the|this)\s+(?:game|house|running)|now|tonight|today|standing|alive)\b)|remain(?:ing)?|still\s+(?:in\s+(?:the|this)\s+(?:game|house)|standing|alive))\b", re.IGNORECASE)
+# ORW-1175 (Ryne 11-28): "sixteen of you standing and sitting in one loose ring" with the engine holding 7 in the living room. A gathered-room count: the people the narration puts in this room together.
+_EC_GATHERED_RE = re.compile(r"\b" + _EC_NUM_RE + r"\s+of\s+(?:you|us)\s+(?:[\w'\u2019-]+\s+){0,4}?(?:standing|sitting|seated|gathered|crowded|packed|squeezed|huddled|ringed|circled|in\s+(?:one|a|the)\s+(?:[\w-]+\s+){0,2}(?:ring|circle|huddle|semicircle))\b", re.IGNORECASE)
 _EC_VOTES_RE = re.compile(r"\b" + _EC_NUM_RE + r"\s+(?:more\s+)?votes?\b|\b" + _EC_NUM_RE + r"\s*(?:-|–|to)\s*" + _EC_NUM_RE + r"\s+(?:vote|votes|majority|decision)\b|\bby\s+a\s+(?:vote|count)\s+of\s+" + _EC_NUM_RE + r"\s*(?:-|–|to)\s*" + _EC_NUM_RE, re.IGNORECASE)
 _EcClaim = collections.namedtuple("_EcClaim", ["kind", "n", "text", "rooms"], defaults=((),))
 # ORW-386 - two more closed-set claims the engine settles: "N asleep" (the game's asleep list) and "the X is empty" (a room the player can see into, which the engine rosters).
@@ -8613,6 +8615,10 @@ def _engine_count_claims(text: str, room_names=None) -> list:
             continue
         who = re.sub(r"\s+", " ", m.group("who").lower())
         out.append(_EcClaim("house" if who in ("of us", "of you") else "house-loose", n, m.group(0).strip()))  # "of you" says the player is in the count too
+    for m in _EC_GATHERED_RE.finditer(text):
+        n = _ec_num(m.group(1))
+        if n is not None and n >= 3:  # a pair or less is no gathering
+            out.append(_EcClaim("room-gathered", n, m.group(0).strip()))
     for m in _EC_VOTES_RE.finditer(text):
         nums = [x for x in (_ec_num(g) for g in m.groups() if g) if x is not None]
         if nums:
@@ -8650,6 +8656,8 @@ def _engine_count_ok(claim, c: dict) -> bool:
     if claim.kind == "room":
         # ORW-1021: an unanchored "all sixteen of us" at a gathering is the whole house, not a count of this room (a room claim needs the "in here" anchor to bind to the room)
         return n == c["room"] or (n == c["house"] and not _EC_ROOM_ANCHOR_TAIL_RE.search(claim.text))
+    if claim.kind == "room-gathered":
+        return n <= c["room"]  # ORW-1175: more people standing in this room than the engine seats here is wrong; fewer is a subgroup ("three of you standing by the window")
     if claim.kind == "others":
         return n in (c["others"], c["others"] - 1)  # the speaker may be one of the others
     if claim.kind == "house":
@@ -8714,7 +8722,7 @@ def _note_engine_count_hold(user, bad, c: dict) -> None:
 
 
 #: ORW-1094: the claims an entrance or toast turn checks against the engine's counts too (its headcount wall covers the room count only)
-_PREMIERE_COUNT_KINDS = ("empty", "asleep", "asleep-only")
+_PREMIERE_COUNT_KINDS = ("empty", "asleep", "asleep-only", "room-gathered")  # ORW-1175: + the circle's ring count
 
 
 async def screen_headcount_wall(user, text: str) -> str:
