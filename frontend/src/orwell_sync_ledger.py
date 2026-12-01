@@ -628,6 +628,7 @@ def park_pending_unledgered_turn(user: str | None) -> None:
         with _LOCK:
             _WINDOW_DISPATCHED.pop(k, None)  # ORW-439: same span as the FE-write count it sits beside
             _PENDING_CUTS.pop(k, None)  # a casting reply's cuts are not a game turn's
+            _PENDING_COUNTERS.pop(k, None)
         logger.info("[orwell] sync-ledger casting turn user=%s (interview message: not a game turn, not rowed) belts=[%s]", k,
                     ",".join(f"{n}:{c}" for n, c in belts.items()) or "-")
         with _LOCK:
@@ -798,6 +799,25 @@ _GUARD_SAMPLES: list[dict] = []
 # ORW-1252 (turn contract step 7): sentences a guard removed from a shown reply, counted per turn row. `note_guard_sample` feeds this buffer; `record_turn` drains it
 # into the row as `sentencesCut` (total) and `cutsByGuard` ({guard id: sentences}). A counter by guard id, never the text.
 _PENDING_CUTS: dict[str, dict[str, int]] = {}
+
+# ORW-1252: measurements that are NOT belts (a reply written a second time, a plain line shown in place of a reply). Kept apart from `beltsFired` so every reader
+# of "corrective actions that fired this turn" sees exactly what it saw before. `note_counter` buffers; `record_turn` drains into the row's `counters` map.
+_PENDING_COUNTERS: dict[str, dict[str, int]] = {}
+
+
+def note_counter(user: str | None, name: Any, n: Any = 1) -> None:
+    """ORW-1252: count one measurement (name and small count only) for the user's next turn row's ``counters`` map. Never raises."""
+    try:
+        s = str(name).strip()[:_MAX_NAME_LEN]
+        c = _clean_int(n)
+        if not s or c <= 0:
+            return
+        with _LOCK:
+            b = _PENDING_COUNTERS.setdefault(_key(user), {})
+            if s in b or len(b) < _MAX_NAMES:
+                b[s] = b.get(s, 0) + c
+    except Exception:  # pragma: no cover
+        pass
 
 
 def note_guard_sample(user: str | None, guard: Any, reason: Any, sentences: Any = 1, chars: Any = 0) -> None:
@@ -1091,6 +1111,7 @@ def record_turn(
     forced_choice: Any = None,
     turn_token: int | None = None,
     gap_explanation: Any = None,
+    counters: Any = None,
 ) -> None:
     """Append one Vault-free per-turn sync record for ``user`` (``_current_user``-scoped),
     bounded by a per-user ring, and emit one structured ``[orwell]`` log line.
@@ -1116,6 +1137,7 @@ def record_turn(
         drained_fe_writes = _drain_pending_fe_writes(k)
         with _LOCK:
             drained_cuts = _PENDING_CUTS.pop(k, None) or {}
+            drained_counters = _PENDING_COUNTERS.pop(k, None) or {}
         with _LOCK:
             drained_dispatch = _WINDOW_DISPATCHED.pop(k, None)  # ORW-439: the between-turn dispatch record is consumed with the other between-turn buffers
         expl = _clean_gap_explanation(gap_explanation)
@@ -1146,6 +1168,10 @@ def record_turn(
         )
         entry["sentencesCut"] = sum(drained_cuts.values())  # ORW-1252: sentences the guards removed from this turn's reply
         entry["cutsByGuard"] = dict(drained_cuts)
+        merged_counters = _clean_belt_map(counters)
+        for _cn, _cc in drained_counters.items():
+            merged_counters[_cn] = merged_counters.get(_cn, 0) + _cc
+        entry["counters"] = merged_counters  # ORW-1252: measurements, apart from beltsFired
         if turn_token and entry["turnId"] in ("", entry["session"]):
             entry["turnId"] = f"{entry['session'][:60]}#{turn_token}"  # ORW-1225 (b): a real per-turn id; the caller passes the session id as turn_id
         # S6b beat-continuity check: the board must not move MORE than this turn's counted stale
@@ -1211,6 +1237,10 @@ def record_turn(
             # (the baseline stays at the last COMMITTED turn). Merge back (other threads may have buffered
             # new fires meanwhile). Then re-raise for the outer fail-soft handler to log-and-swallow.
             with _LOCK:
+                if drained_counters:
+                    cb = _PENDING_COUNTERS.setdefault(k, {})
+                    for _cn, _cc in drained_counters.items():
+                        cb[_cn] = cb.get(_cn, 0) + _cc
                 if drained_cuts:
                     rc = _PENDING_CUTS.setdefault(k, {})
                     for _g, _n in drained_cuts.items():
@@ -1276,6 +1306,7 @@ def clear(user: str | None) -> None:
         _PENDING_FORCED.pop(k, None)
         _PENDING_FE_WRITES.pop(k, None)
         _PENDING_CUTS.pop(k, None)
+        _PENDING_COUNTERS.pop(k, None)
         _WINDOW_DISPATCHED.pop(k, None)  # ORW-439
         _PARKED_BELTS.pop(k, None)
         _PARKED_FORCED.pop(k, None)

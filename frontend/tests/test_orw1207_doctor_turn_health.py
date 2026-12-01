@@ -82,8 +82,9 @@ def test_accuracy_report_line_from_a_ledger_with_known_counts(tmp_path):
     rows = _turns(1, 4)
     rows[0]["sentencesCut"] = 3
     rows[1]["sentencesCut"] = 2
-    rows[1]["beltsFired"] = {"reply-redo": 1}
-    rows[2]["beltsFired"] = {"fallback-line:cutaway": 1, "exit-unvoiced-reground": 1}
+    rows[1]["counters"] = {"reply-redo": 1}
+    rows[2]["counters"] = {"fallback-line:cutaway": 1}
+    rows[2]["beltsFired"] = {"exit-unvoiced-reground": 1}
     env = _ledger(tmp_path, rows)
     t = tmp_path / "ttfw.jsonl"
     t.write_text("\n".join(json.dumps({"ttfw_ms": v}) for v in (4000, 8000, 6000)) + "\n")

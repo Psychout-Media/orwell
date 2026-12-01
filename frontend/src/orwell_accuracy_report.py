@@ -69,8 +69,12 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     def _belts(e):
         return [str(b) for b in (e.get("beltsFired") or {})] if isinstance(e.get("beltsFired"), dict) else []
 
-    redo = sum(1 for e in rows if any(b.startswith(REDO_BELTS) for b in _belts(e)))
-    fb = sum(1 for e in rows if any(b.startswith(FALLBACK_LINE_BELT_PREFIXES) for b in _belts(e)))
+    def _counters(e):
+        return [str(b) for b in (e.get("counters") or {})] if isinstance(e.get("counters"), dict) else []
+
+    # redo and the plain-line fallback are measurements in the row's own `counters` map; the older forced-tool fallback line is a belt and stays in `beltsFired`
+    redo = sum(1 for e in rows if any(b.startswith(REDO_BELTS) for b in _counters(e)))
+    fb = sum(1 for e in rows if any(b.startswith(FALLBACK_LINE_BELT_PREFIXES) for b in _counters(e) + _belts(e)))
     unv = sum(1 for e in rows if any(UNVOICED_BELT_MARKER in b for b in _belts(e)))
     med = median_ttfw_ms(ttfw_path) if ttfw_path else None
     counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_COUNTED) + len(REMOVAL_SITES_NOT_COUNTED)

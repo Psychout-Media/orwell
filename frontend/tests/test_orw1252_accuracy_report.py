@@ -42,8 +42,8 @@ def test_cut_counter_stores_no_text():
 
 def test_report_from_a_ledger_with_known_counts():
     ledger.note_guard_sample("p", "presence-wall", "x", 4, 100)
-    _turn(desync_detected=True, belts_fired={"reply-redo": 1})
-    _turn(belts_fired={"fallback-line:engine-true": 1, "exit-unvoiced-reground": 1})
+    _turn(desync_detected=True, counters={"reply-redo": 1})
+    _turn(counters={"fallback-line:engine-true": 1}, belts_fired={"exit-unvoiced-reground": 1})
     _turn(belts_fired={"ceremony-unvoiced-reground": 1, "forced-tool-fallback-line:turnIn": 1})
     _turn()
     r = ledger.accuracy_report("p")
@@ -112,7 +112,7 @@ def test_stream_record_carries_the_call_class(monkeypatch):
 
 def _reviewer_ledger(tmp_path):
     rows_a = [
-        {"session": "s1", "sentencesCut": 3, "cutsByGuard": {"presence-wall": 3}, "beltsFired": {"reply-redo": 1}},
+        {"session": "s1", "sentencesCut": 3, "cutsByGuard": {"presence-wall": 3}, "counters": {"reply-redo": 1}},
         {"session": "s1", "sentencesCut": 2, "desyncDetected": True},
         {"session": "s1", "sentencesCut": "7"},          # a string is not an integer: unreadable
         {"session": "s1", "sentencesCut": True},         # a boolean is not a count: unreadable
@@ -284,3 +284,18 @@ def test_a_hung_interpreter_cannot_hang_the_doctor(tmp_path):
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=20).stdout
     assert time.time() - t0 < 10
     assert "info: accuracy: report unavailable\n" in out and "rc=0" in out, out
+
+
+def test_counters_are_a_separate_field_and_never_enter_the_belts():
+    """ORW-1252 repair: a redo or a plain-line fallback is a measurement; the turn's belts stay exactly what fired as a correction."""
+    ledger.note_counter("p", "reply-redo")
+    ledger.note_counter("p", "fallback-line:cutaway")
+    _turn()
+    _turn()
+    a, b = ledger.get_recent("p")
+    assert a["beltsFired"] == {} and a["drivenBy"] == "none"
+    assert a["counters"] == {"reply-redo": 1, "fallback-line:cutaway": 1}
+    assert b["counters"] == {}
+    assert ledger.get_belt_totals("p") == {}
+    r = ledger.accuracy_report("p")
+    assert r["redoTurns"] == 1 and r["fallbackLineTurns"] == 1
