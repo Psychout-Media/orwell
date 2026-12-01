@@ -2485,6 +2485,8 @@ def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean:
             return round_response, clean, False
         round_response = _mirror_wall_drop(round_response, clean, kept)
         _rg.note_withheld()
+        for _sentence in _rg.refusal_sentences(clean):  # ORW-1360: every removed sentence is counted by rule name (hash and chars, never the text)
+            _guard_cuts.record_cut("refusal", _sentence, owner)
         logger.info(f"[orwell] refusal-only round withheld round={round_num} chars={n}")
         _note_belt(owner, "refusal-withheld")
         return round_response, kept, True
@@ -2506,9 +2508,8 @@ def _strip_fourth_wall(owner, round_num: int, round_response: str, clean: str):
         if idx >= 0:
             round_response = round_response[:idx] + kept + round_response[idx + len(clean):]
         _fw.note_withheld()
-        for _m in _fw._SENTENCE.finditer(clean):  # ORW-1208: every removed sentence is recorded (guard id, hash, chars; never the text)
-            if _fw.is_fourth_wall_sentence(_m.group(0)):
-                _guard_cuts.record_cut("fourth-wall", _m.group(0), owner)
+        for _sentence in _fw.fourth_wall_sentences(clean):  # ORW-1208: every removed sentence is recorded (guard id, hash, chars; never the text)
+            _guard_cuts.record_cut("fourth-wall", _sentence, owner)
         logger.info(f"[orwell] fourth-wall sentence dropped round={round_num} chars={n}")
         _note_belt(owner, "fourth-wall-dropped")
         return round_response, kept, True
@@ -2530,6 +2531,7 @@ def _strip_leading_recital(owner, round_num: int, round_response: str, clean: st
         if idx >= 0:
             round_response = round_response[:idx] + kept + round_response[idx + len(clean):]
         _rc.note_stripped()
+        _guard_cuts.record_cut("recital", clean[:n], owner, chars=n)  # ORW-1360: counted by rule name (hash and chars, never the text)
         logger.info(f"[orwell] recital fragment stripped round={round_num} chars={n}")
         _note_belt(owner, "recital-stripped")
         return round_response, kept, True
@@ -7239,10 +7241,17 @@ _SEASON_CONTINUITY_RE = re.compile(
     r"\bBB\s?\d+\b",            # "BB25" or "BB 25"
     re.IGNORECASE,
 )
+# ORW-1360: a machinery NOUN ("the engine/system") is an operator aside only as the SUBJECT of one of these verbs. The JS `_MACHINERY_NOUN_VERBS` (static/js/markdown.js) is the wider browser list.
+_MACHINERY_NOUN_VERBS = (
+    r"decided|decides|deciding|says?|said|thinks?|thought|knows?|knew|"
+    r"handles?|handled|tracks?|tracked|manages?|managed|controls?|controlled|determines?|determined|"
+    r"calculates?|calculated|tallies|tallied|will|would|does|did|can|could|"  # no bare is/was/were/has/had (narrower than the JS copy): "the system was rigged", "the engine was loud" are narration
+    r"ate|froze|crashed|glitche[ds]?|broke|breaks|hung|stalled|lagged|failed|fails|choked|reset|acts?|acted"
+)
 _GAME_LEAK_SENTENCE_RE = re.compile(
     r"(?:" + "|".join(_GAME_TOOL_WORDS) + r")"
     # machinery NOUNS that never appear in in-character narration
-    r"|\bthe (?:engine|system)\b"
+    r"|\bthe (?:engine|system)\b\s+(?:" + _MACHINERY_NOUN_VERBS + r")\b"  # ORW-1360: needs an operator verb, parity with the JS copy (FEDEEP-3): "the engine cover", "the system keeps humming" are scene prose
     # A5 (2026-07-03): the backstage-machinery nouns — defense in depth so even if the momentPrompts
     # instruction regresses, "God Mode" / "the Vault" / an "admin panel/surface/console" never reach the
     # player. NOT bare "admin" (a houseguest can be an "admin assistant"): only the machinery phrasings.
@@ -7437,6 +7446,20 @@ def _cut_markup_keeping_one_space(rx, text: str) -> str:
 _NO_RECORD = object()
 
 
+_TITLE_ABBREV_END_RE = re.compile(r"(?:^|\s)(?:Mr|Mrs|Ms|Mx|Dr|St|Jr|Sr|Prof)\.$")
+
+
+def _join_title_abbreviations(parts: list) -> list:
+    """ORW-1360: re-join a part ending in a title abbreviation ("Mrs.") with the next part; the concatenation is unchanged."""
+    out: list = []
+    for p in parts:
+        if out and _TITLE_ABBREV_END_RE.search(out[-1]) and p[:1] == " ":
+            out[-1] += p
+        else:
+            out.append(p)
+    return out
+
+
 def _scrub_game_leak(text: str, record_owner=_NO_RECORD) -> str:
     """Drop whole sentences that are operator asides / tool-process narration; keep the rest
     verbatim (delimiters preserved). Used both on the live stream and on the saved message.
@@ -7454,7 +7477,7 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD) -> str:
     # ORW-540: stray call-tail closers / DSML tags first (they sit after the envelope's closing bracket), then the result-envelope wrapper.
     text = _cut_markup_keeping_one_space(_STRAY_CALL_CLOSER_RE, text)
     text = _strip_result_envelope(text)
-    parts = re.split(r"(?<=[.!?\n;])", text)
+    parts = _join_title_abbreviations(re.split(r"(?<=[.!?\n;])", text))  # ORW-1360: "Mrs. Lopez ..." is one sentence, so a drop never leaves "Mrs." behind
     def _keep_sentence(p: str) -> bool:
         if _GAME_LEAK_SENTENCE_RE.search(p):
             return False
@@ -7544,8 +7567,17 @@ def _has_dialogue_quote(fragment: str) -> bool:
     return bool(re.search(r'["“”]', fragment))
 
 
+def _record_inline_drops(dropped: list, record_owner) -> None:
+    """ORW-1360: each sentence the inline-planning scrub removes is recorded by rule name (hash and chars, never the text); no owner given (the saved-text pass) records nothing, so a cut is counted once."""
+    if record_owner is _NO_RECORD:
+        return
+    for p in dropped:
+        if p.strip():
+            _guard_cuts.record_cut("inline-planning", p, record_owner)
+
+
 def _scrub_inline_planning_leak(text: str, *, reasoning_empty: bool,
-                                 at_bubble_start: bool = False) -> str:
+                                 at_bubble_start: bool = False, record_owner=_NO_RECORD) -> str:
     """T0-5 — drop an inline planning/debugger-monologue leak from a model whose reasoning
     channel came back EMPTY this round (`reasoning_empty`). A no-op when `reasoning_empty` is
     False — a model WITH a genuine separated reasoning channel is already covered by that
@@ -7573,6 +7605,7 @@ def _scrub_inline_planning_leak(text: str, *, reasoning_empty: bool,
                 continue
             break
         if start:
+            _record_inline_drops(parts[:start], record_owner)  # ORW-1360
             # Greptile P1 (#1774): do NOT `.lstrip()` the remainder — `_mirror_wall_drop` (the
             # durability fix that propagates this scrub's removal into `round_response`, see the
             # call sites below) walks a byte-identical two-pointer match between the pre-scrub
@@ -7584,6 +7617,7 @@ def _scrub_inline_planning_leak(text: str, *, reasoning_empty: bool,
     if not result:
         return result
     parts = re.split(r"(?<=[.!?\n;])", result)
+    _record_inline_drops([p for p in parts if not (_has_dialogue_quote(p) or not _ENGINE_FIELD_JARGON_RE.search(p))], record_owner)  # ORW-1360
     return "".join(
         p for p in parts
         if _has_dialogue_quote(p) or not _ENGINE_FIELD_JARGON_RE.search(p)
@@ -8112,6 +8146,11 @@ def _replay_words(sentence: str) -> list:
     """Lower-cased word tokens of one sentence with speaker tags / markdown stripped (`@[Name] —`, `**`, `*`)."""
     t = re.sub(r"@\[[^\]]*\]\s*[—-]?", " ", sentence or "")
     return _REPLAY_WORD_RE.findall(t.replace("*", " ").lower())
+
+
+def _record_replay_drop(owner, text: str) -> None:
+    """ORW-1360: a later round dropped as a replay of what was shown is counted by rule name (hash and chars, never the text)."""
+    _guard_cuts.record_cut("replay-round", text, owner)
 
 
 def _replays_shown(clean: str, shown: str, *, prefix_words: int = 6, min_words: int = 6) -> bool:
@@ -9498,7 +9537,10 @@ async def _predisplay_redo_text(messages, shown: str, split, endpoint_url, model
         op = tool_call_opener_index(raw)
         if op >= 0:
             raw = raw[:op]
-        text = drop_repeated_prefix(_MOVE_THINK_RE.sub("", strip_tool_blocks(raw)).strip(), shown).strip()
+        _pre = _MOVE_THINK_RE.sub("", strip_tool_blocks(raw)).strip()
+        text = drop_repeated_prefix(_pre, shown).strip()
+        if len(text) < len(_pre):
+            _guard_cuts.record_cut("replay-prefix", _pre, owner, chars=len(_pre) - len(text))  # ORW-1360: counted by rule name
         if not text:
             return ""
         return (" " + text) if (shown or "").strip() and not shown[-1:].isspace() else text
@@ -11556,7 +11598,7 @@ async def _stream_agent_loop_impl(
                                 # docstring — a model WITH a genuine reasoning channel is untouched).
                                 _clean = _scrub_inline_planning_leak(
                                     _clean, reasoning_empty=not round_reasoning.strip(),
-                                    at_bubble_start=not _round_visible_emitted)
+                                    at_bubble_start=not _round_visible_emitted, record_owner=owner)
                                 # Greptile P1 (#1774): mirror the leak-scrub's OWN removal back into
                                 # round_response — the SAME durability fix `_mirror_wall_drop` applies
                                 # to the wall guards below (#1746). Without this, `_complete → _clean`
@@ -11580,6 +11622,7 @@ async def _stream_agent_loop_impl(
                                 if (_clean and not _scene_broken and not _round_visible_emitted
                                         and _replays_shown(_clean, full_response)):
                                     # F-6: this later round opens by re-telling a scene already shown this turn — drop the whole round.
+                                    _record_replay_drop(owner, _clean)  # ORW-1360
                                     logger.info(f"[orwell] replay guard: round {round_num} re-told the shown scene — dropped user={owner}")
                                     _scene_broken = True
                                     _round_replay = True
@@ -11877,7 +11920,7 @@ async def _stream_agent_loop_impl(
             # T0-5: same inline-planning/debugger-monologue scrub as the mid-loop emit above.
             _clean = _scrub_inline_planning_leak(
                 _clean, reasoning_empty=not round_reasoning.strip(),
-                at_bubble_start=not _round_visible_emitted)
+                at_bubble_start=not _round_visible_emitted, record_owner=owner)
             # Greptile P1 (#1774): same mirror fix as the mid-loop emit above — the trailing
             # (possibly unterminated) flush must ALSO propagate its scrub drop into round_response
             # before `cleaned_round` derives from it a few lines down. Same semicolon-aware
@@ -11890,6 +11933,7 @@ async def _stream_agent_loop_impl(
             if _orphan_f:
                 round_response = _apply_mirror_ops(round_response, ((_orphan_f, ""),))
             if (_clean and not _scene_broken and not _round_visible_emitted and _replays_shown(_clean, full_response)):
+                _record_replay_drop(owner, _clean)  # ORW-1360
                 logger.info(f"[orwell] replay guard (flush): round {round_num} re-told the shown scene — dropped user={owner}")
                 _scene_broken = True
                 _round_replay = True

@@ -24,8 +24,12 @@ _OBJECT = re.compile(
     r"\b(?:continu\w*|assist\w*|help\s+(?:you|with|out)|proceed\w*|direction|request|comply|go\s+(?:on|further))\b",
     re.IGNORECASE)
 # a speech tag ("..., he says, then ...") marks in-scene narration of a character's words, never a model refusal (only the screen that reaches past the first sentence uses it)
-_TAG = re.compile(r"\b(?:says?|said|whispers?|whispered|murmurs?|murmured|replies|replied|mutters?|muttered|sighs?|sighed|adds?|added)\b", re.IGNORECASE)
-_QUOTES = ('"', "“", "”")
+# ORW-1360: inner-speech and thought tags too ("I can't continue like this, she thinks"): a character's thought, not the model declining
+_TAG = re.compile(r"\b(?:says?|said|whispers?|whispered|murmurs?|murmured|replies|replied|mutters?|muttered|sighs?|sighed|adds?|added"
+                  r"|thinks?|thought|wonders?|wondered|realis(?:es?|ed)|realiz(?:es?|ed)|decides?|decided|muses?|mused|reflects?|reflected|imagines?|imagined"
+                  r"|mouths?|mouthed|tells?\s+(?:her|him|them)sel(?:f|ves)|to\s+(?:her|him|them)sel(?:f|ves))\b", re.IGNORECASE)
+_QUOTES = ('"', "“", "”", "‘")
+_ITALIC_UNDERSCORE = re.compile(r"(?<!\w)_[^_\s][^_]*_(?!\w)")  # ORW-1360: an _italic_ run is a character's inner speech too
 
 _withheld = 0
 
@@ -40,7 +44,7 @@ def withheld_count() -> int:
 
 def is_refusal_sentence(sentence: str) -> bool:
     s = (sentence or "").strip()
-    if not s or len(s) > _MAX_LEN or any(q in s for q in _QUOTES) or "*" in s:
+    if not s or len(s) > _MAX_LEN or any(q in s for q in _QUOTES) or "*" in s or _ITALIC_UNDERSCORE.search(s):
         return False
     return bool(_START.match(s) and _OBJECT.search(s))
 
@@ -77,3 +81,11 @@ def strip_refusals(text: str) -> "tuple[str, int]":
 def note_withheld() -> None:
     global _withheld
     _withheld += 1
+
+
+def refusal_sentences(text: str) -> "list[str]":
+    """ORW-1360: the sentences `strip_refusals` removes from `text`, for the per-rule drop record (never logged as text)."""
+    try:
+        return [x for x in re.split(r"(?<=[.!?\n])", text or "") if is_refusal_sentence(x) and not _TAG.search(x)]
+    except Exception:  # failsoft-ok: a record error never changes the text
+        return []

@@ -10,12 +10,9 @@ al = importlib.import_module("src.agent_loop")
 SPEECH = 'Ingrid takes her bag. "I have loved this house. This is not the scene we are doing, so restart it elsewhere." She hugs Maya and goes.'
 
 
-def test_a_goodbye_that_names_the_scene_loses_that_sentence_and_keeps_the_quote_closed():
-    kept, n = fw.strip_fourth_wall(SPEECH)
-    assert n > 0
-    assert "scene" not in kept and "restart" not in kept
-    assert "I have loved this house." in kept and "She hugs Maya and goes." in kept
-    assert kept.count('"') % 2 == 0, kept
+def test_a_goodbye_that_names_the_scene_is_speech_and_is_kept_whole():
+    """ORW-1360: a character may SAY it; only the narrator's own voice breaking the wall is dropped (the old expectation dropped quoted speech)."""
+    assert fw.strip_fourth_wall(SPEECH) == (SPEECH, 0)
 
 
 @pytest.mark.parametrize("line", [
@@ -51,7 +48,7 @@ def test_the_round_helpers_screen_a_chunk_after_text_was_emitted_and_log_the_bel
     chunk = "I'm sorry, but I can't continue in this direction. Rain taps the glass."
     resp, clean, hit = al._withhold_leading_refusal("orw1055", 2, "Earlier text. " + chunk, chunk, "Earlier text. ")
     assert hit and "sorry" not in clean and "sorry" not in resp and "Earlier text." in resp
-    chunk2 = 'She says "This is not the scene we are doing." Rain taps the glass.'
+    chunk2 = "This is not the scene we are doing, the narrator admits. Rain taps the glass."
     resp2, clean2, hit2 = al._strip_fourth_wall("orw1055", 2, "Earlier. " + chunk2, chunk2)
     assert hit2 and "not the scene" not in clean2 and "not the scene" not in resp2 and "Earlier." in resp2
     totals = led.get_belt_totals("orw1055")
