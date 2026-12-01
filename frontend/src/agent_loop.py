@@ -4285,7 +4285,7 @@ async def _move_player_extract(narration, last_user, endpoint_url, model, header
     ]
     # Room for a reasoning model to think THEN emit the tiny room JSON (see _auto_record_scene).
     raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                               temperature=0.1, max_tokens=1200, timeout=45,
+                               temperature=0, max_tokens=1200, timeout=45,
                                call_class="utility-extraction", user=_meter_user(owner))
     return raw or ""
 
@@ -4393,7 +4393,7 @@ async def _merged_turn_extract(narration, last_user, house, endpoint_url, model,
                 f"WHAT HAPPENED:\n{(narration or '')[:1500]}\n\nJSON:"},
         ]
         raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0.1, max_tokens=2400, timeout=60,
+                                   temperature=0, max_tokens=2400, timeout=60,
                                    call_class="utility-extraction", user=_meter_user(owner))
         res = _parse_merged_reply(raw or "")
         _bad = [k for k, v in res.items() if v is None]
@@ -4625,7 +4625,7 @@ async def _move_npc_extract(narration, last_user, house, endpoint_url, model, he
     ]
     # Room for a reasoning model to think THEN emit the moves JSON (see _auto_record_scene).
     raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                               temperature=0.1, max_tokens=1500, timeout=45,
+                               temperature=0, max_tokens=1500, timeout=45,
                                call_class="utility-extraction", user=_meter_user(owner))
     return raw or ""
 
@@ -5157,7 +5157,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
         _note_belt_attempt("auto-record-scene")  # ORW-1042: the gate passed; its extraction is next (live, or the turn's prefetched one)
         if raw is None:  # ORW-294: a prefetched scene section (the merged extraction) skips the call
             raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                       temperature=0.2, max_tokens=1500, timeout=45,
+                                       temperature=0, max_tokens=1500, timeout=45,
                                        call_class="utility-extraction", user=_meter_user(owner))
         raw = raw or ""
         # The JSON may sit after a reasoning block OR inside it — take the LAST object carrying
@@ -5421,7 +5421,7 @@ async def _auto_record_promise(last_user, house, endpoint_url, model, headers, o
         msgs = [{"role": "system", "content": _EXTRACTION_UNTRUSTED_FENCE + _PROMISE_EXTRACT_INSTRUCTIONS},
                 {"role": "user", "content": f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S WORDS:\n{(last_user or '')[:800]}\n\nJSON:"}]
         _note_belt_attempt("auto-record-promise")  # ORW-1042: the gate passed; the extraction call is next
-        raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=0.2, max_tokens=1500, timeout=45,
+        raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=0, max_tokens=1500, timeout=45,
                                    call_class="utility-extraction", user=_meter_user(owner))
         obj = _last_json_object_with_key(raw or "", "withIds")
         if obj is None:
@@ -6210,7 +6210,7 @@ async def _auto_record_casting(last_user, narration, endpoint_url, model, header
         # Room for a reasoning model to think THEN emit the tiny JSON (see _auto_record_scene).
         _note_belt_attempt("auto-record-casting")  # ORW-1042: the gate passed; the extraction call is next
         raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0.1, max_tokens=1200, timeout=45,
+                                   temperature=0, max_tokens=1200, timeout=45,
                                    call_class="utility-extraction", user=_meter_user(owner)) or ""
         obj = _last_json_object_with_key(raw, "fields")
         if obj is None:
@@ -6314,7 +6314,7 @@ async def _auto_record_deal(narration, last_user, house, endpoint_url, model, he
         # Room for a reasoning model to think THEN emit the deal JSON (see _auto_record_scene).
         _note_belt_attempt("auto-record-deal")  # ORW-1042: the gate passed; the extraction call is next
         raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0.1, max_tokens=1600, timeout=45,
+                                   temperature=0, max_tokens=1600, timeout=45,
                                    call_class="utility-extraction", user=_meter_user(owner)) or ""
         obj = None
         for cand in reversed(re.findall(r"\{(?:[^{}]|\{[^{}]*\})*\}", raw, re.DOTALL)):
@@ -6439,7 +6439,7 @@ async def _auto_answer_deal_offer(last_user, narration, owner, endpoint_url, mod
         ]
         _note_belt_attempt("auto-answer-deal-offer")  # ORW-1042: the gate passed; the extraction call is next
         raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0.1, max_tokens=600, timeout=45,
+                                   temperature=0, max_tokens=600, timeout=45,
                                    call_class="utility-extraction", user=_meter_user(owner)) or ""
         ans = None
         for cand in reversed(re.findall(r"\{[^{}]*\"answer\"[^{}]*\}", raw, re.DOTALL)):
@@ -6550,7 +6550,7 @@ async def _auto_alliance(narration, last_user, house, endpoint_url, model, heade
         ]
         _note_belt_attempt("auto-alliance")  # ORW-1042: the gate passed; the extraction call is next
         raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0.1, max_tokens=1200, timeout=45,
+                                   temperature=0, max_tokens=1200, timeout=45,
                                    call_class="utility-extraction", user=_meter_user(owner)) or ""
         obj = _last_json_object_with_key(raw, "join")
         if obj is None:
@@ -6681,7 +6681,7 @@ async def _auto_talk_alone(narration, last_user, house, endpoint_url, model, hea
                 + f"\n\nTHE PLAYER'S MOVE:\n{(last_user or '')[:600]}\n\nWHAT HAPPENED:\n{(narration or '')[:3000]}\n\nJSON:"},
         ]
         _note_belt_attempt("auto-talk-alone")  # ORW-1042: the gate passed; the extraction call is next
-        raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=0.1, max_tokens=800, timeout=45,
+        raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=0, max_tokens=800, timeout=45,
                               call_class="utility-extraction", user=_meter_user(owner)) or ""
         obj = _last_json_object_with_key(raw, "agreed")
         if not isinstance(obj, dict) or obj.get("agreed") is not True or obj.get("npc") not in roster:
@@ -6721,7 +6721,7 @@ async def _auto_promise(narration, last_user, house, endpoint_url, model, header
         ]
         _note_belt_attempt("auto-promise")  # ORW-1042: the gate passed; the extraction call is next
         raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0.1, max_tokens=1200, timeout=45,
+                                   temperature=0, max_tokens=1200, timeout=45,
                                    call_class="utility-extraction", user=_meter_user(owner)) or ""
         obj = _last_json_object_with_key(raw, "promises")
         if not isinstance(obj, dict):
@@ -6836,7 +6836,7 @@ async def _auto_confide(narration, last_user, house, endpoint_url, model, header
         # Room for a reasoning model to think THEN emit the tiny npcId JSON (see _auto_record_scene).
         _note_belt_attempt("auto-confide")  # ORW-1042: the gate passed; the extraction call is next
         raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0.1, max_tokens=1200, timeout=45,
+                                   temperature=0, max_tokens=1200, timeout=45,
                                    call_class="utility-extraction", user=_meter_user(owner)) or ""
         # The JSON may sit after a reasoning block — take the LAST object carrying an "npcId" key.
         obj = _last_json_object_with_key(raw, "npcId")
@@ -7001,7 +7001,7 @@ async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, 
         ]
         _note_belt_attempt("auto-expose-secret")  # ORW-1042: the gate passed; the extraction call is next
         raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0.1, max_tokens=1200, timeout=45,
+                                   temperature=0, max_tokens=1200, timeout=45,
                                    call_class="utility-extraction", user=_meter_user(owner)) or ""
         obj = _last_json_object_with_key(raw, "factId")
         if obj is None:
@@ -7099,7 +7099,7 @@ async def _auto_trade_secret(narration, last_user, house, endpoint_url, model, h
         ]
         _note_belt_attempt("auto-trade-secret")  # ORW-1042: the gate passed; the extraction call is next
         raw = await _belt_llm(url=endpoint_url, model=model, messages=msgs, headers=headers,
-                                   temperature=0.1, max_tokens=1200, timeout=45,
+                                   temperature=0, max_tokens=1200, timeout=45,
                                    call_class="utility-extraction", user=_meter_user(owner)) or ""
         obj = _last_json_object_with_key(raw, "factId")
         if obj is None:
