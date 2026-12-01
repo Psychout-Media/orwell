@@ -280,7 +280,7 @@ export const CALM_PRESENCE = { moveScale: 0.58, maxMoverShare: 0.2, holdTicks: 2
  * ORW-87 - how the NPC memory ledger bends MOVEMENT (played games only; headless sims never read it). `tilt` is the signed ledger tilt toward acting against a houseguest (+grudge, -favor;
  * |tilt| is at most ~0.15). A remembered favor draws the NPC toward them, a remembered grudge keeps them away (or sharpens an existing avoid). Below `minTilt` nothing changes.
  */
-export const MOVEMENT_MEMORY = { minTilt: 0.02, gain: 4 } as const;
+export const MOVEMENT_MEMORY = { minTilt: 0.02, gain: 5 } as const;
 
 /**
  * World first (ORW-1247, slice S4 / TC-2.3): with the setting on, houseguests move on GAME MINUTES. The off-screen society tick is still 90 game minutes (SOCIETY_TICK_HOURS = 1.5); the player-facing minute step
@@ -293,4 +293,4 @@ export const MINUTE_STEP_CAP = 4;
  * `reserve` is how many of the `max.moves` the routine minute step leaves free for the other engine movers that cannot wait (a houseguest's approach to ask the player something, a walk-out on the player walking in).
  * `gain` multiplies the minute step's move chance and mover cap to land on `perGameHour` (measured, see the slice notes); set it to 0 for a still house.
  */
-export const WORLD_FIRST_ROOM_RATE = { perGameHour: 1, max: { moves: 2, inMessages: 10 }, reserve: 1, gain: 4 } as const;
+export const WORLD_FIRST_ROOM_RATE = { perGameHour: 1, max: { moves: 2, inMessages: 10 }, reserve: 1, gain: 5 } as const;
