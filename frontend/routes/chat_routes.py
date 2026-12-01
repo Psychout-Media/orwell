@@ -2086,6 +2086,7 @@ def setup_chat_routes(
                                         session_id=session, failed_tools=_agent_tools_failed,
                                     ))
                                     # Retain a strong ref until the task finishes (weak-ref GC guard).
+                                    _turn_inflight.track_tail(_rec_task)  # ORW-1355: the record is part of the turn: the updater's "in flight" stays up until it ends
                                     _BG_TASKS.add(_rec_task)
                                     _rec_task.add_done_callback(_BG_TASKS.discard)
                                     _rec_task.add_done_callback(_push_after_fallback)
