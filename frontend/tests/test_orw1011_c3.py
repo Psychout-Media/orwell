@@ -170,7 +170,8 @@ def test_group_broadcast_is_a_group_scene_of_the_people_present_not_a_partner():
     v = pc.validate(scene(["npc:1"]), "I tell everyone I am done", gview(last_partner="npc:1"))
     assert v["scene"]["withIds"] == ["npc:1", "npc:2", "npc:3"]
     big = gview(present=[{"id": f"npc:{i}", "name": f"N{i}"} for i in range(1, 7)], awake=[f"npc:{i}" for i in range(1, 7)])
-    assert pc.validate(scene(["npc:1"]), "I tell everyone I am done", big)["scene"] is None
+    # ORW-1226: a whole-room line records the whole room at any size (it used to record nothing above MAX_PARTICIPANTS, the gap that card fixed).
+    assert pc.validate(scene(["npc:1"]), "I tell everyone I am done", big)["scene"]["withIds"] == [f"npc:{i}" for i in range(1, 7)]
 
 
 def test_group_scene_null_from_the_model_stays_null_even_with_a_partner():
