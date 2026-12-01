@@ -1,5 +1,7 @@
 # 0206 - The self-guided tour (ORW-654)
 
+> **Superseded in part by [ADR 0025](../decisions/0025-the-premiere-order.md) (2026-12-01):** the house stays gathered until the last arrival (Ryne, 2026-12-01), then the tour spreads people out.
+
 Ryne's ruling (2026-11-18): move-in is a self-guided tour. After walking in, the player explores the house freely and the first time they step into a room they get a card for it; the houseguests mostly gather in the open common area until the champagne circle, with a few wandering, so first impressions happen there. Bed claiming follows the tour as built (0201).
 
 ## The premiere's order

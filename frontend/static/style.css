@@ -21657,6 +21657,13 @@ body.theme-frosted .chat-input-bar .input-icon-btn.tool-indicator {
      (Modern Chromium aliases overlay→auto; the thin pill below makes the gutter a sliver.) */
   .ow-window .ow-body { overflow: overlay; }
 }
+/* ORW-993: the two rules above reset BOTH axes to auto and, at (0,2,0), beat the kit's own
+   `.ow-body { overflow-x: hidden }`, so every kit window grew a sideways scrollbar. Text wraps
+   (overflow-wrap:anywhere in the kit), so the x axis never scrolls. Later and same specificity: wins. */
+.ow-window .ow-body { overflow-x: hidden; overflow-y: auto; }
+@supports (overflow: overlay) {
+  .ow-window .ow-body { overflow-y: overlay; }
+}
 
 /* Firefox (and any engine WITHOUT ::-webkit-scrollbar) */
 @supports not selector(::-webkit-scrollbar) {

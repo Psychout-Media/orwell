@@ -378,6 +378,22 @@ def _isolate_season_checklist_store(tmp_path, monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_warm_ledger_store(tmp_path, monkeypatch) -> None:
+    """ORW-1205: the durable warm + photo ledger (`orwell_warm_ledger.LEDGER_PATH`, under `DATA_DIR`) remembers which
+    casting steps ran and how many cast photos a season paid for, so a shared file would carry one test's season into
+    the next (a "genesis already committed" or a spent image budget). Redirect it per test, with the cast-activity
+    marker the updater reads."""
+    try:
+        import src.orwell_warm_ledger as _wl
+        import src.orwell_prewarm as _pw
+    except Exception:
+        return
+    monkeypatch.setattr(_wl, "LEDGER_PATH", tmp_path / "orwell_warm_ledger.json")
+    monkeypatch.setattr(_pw, "activity_marker_path", lambda: str(tmp_path / "cast-activity"))
+    _pw._WORLD.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_cast_authoring_ledger() -> None:
     mod = sys.modules.get("src.orwell_cast_authoring")
     if mod is not None:

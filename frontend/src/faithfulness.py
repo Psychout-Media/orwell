@@ -445,6 +445,16 @@ class FaithfulnessJudge:
         narr = (narration or "")[: self._MAX_NARRATION]
         proj = serialize_projection(projection, self._MAX_PROJECTION)
         dim_help = self._DIMENSION_HELP.get(context, self._DIMENSION_HELP["in-game"])
+        _t = projection.get("time") if isinstance(projection, dict) else None
+        if context != "casting" and isinstance(_t, dict) and _t.get("asOf") == "turn-start":
+            # ORW-1239: the block is the view the narrator was given at the START of the turn, not the end-of-turn state.
+            dim_help = dim_help.replace(
+                "The `time` block is the state at the END of the turn, and one narration may cover EARLIER moments of the same turn (an earlier part of the day, a "
+                "houseguest speaking just before going to sleep, a day that advanced): flag a time claim only when it "
+                "cannot be true at ANY point of the turn.",
+                "The `time` block is the state at the START of the turn, the view the narrator wrote from; the engine may "
+                "have moved the clock or put houseguests to bed AFTER it, so flag a time claim only when it contradicts this "
+                "start-of-turn view and cannot be explained by a later moment of the same turn.")
         where = ("the CASTING INTERVIEW (before the game starts)" if context == "casting"
                  else "a live Big Brother game")
         return (

@@ -9012,8 +9012,10 @@ export class GameSessionAdapter implements GameSession {
       bedtimeOf: (id) => this.effectiveBedDepth(id), // chronotype bedtime HOUR, conflict-drained (0066 Phase-2)
     });
     // ORW-705 PT-10: before the house's wake-up call, a houseguest who woke early and is still tired (their own hidden rest deficit) dozes back off and stays out of the awake set until the call.
-    if (!this.dozeWindowOpen(live)) return new Set(up);
-    return new Set(up.filter((id) => id === house.player.id || !dozesBackToBed(hour, this.restDeficitOf(id))));
+    // ORW-1233 (Ryne 12-01): a houseguest no longer dozes back off after an early wake - everyone wakes at bed + 8h, so an early sleeper is an early riser
+    // and nobody out-sleeps the player who went to bed after them; tiredness is carried into the day by the rest meter instead. The player's own choice to
+    // go back to bed (turnIn in the pre-dawn window, ORW-705) is unchanged.
+    return new Set(up);
   }
 
   private dozeBackEnabled = flagDefaultOn("ORWELL_DOZE_BACK_TO_BED"); // ORW-705 PT-10
@@ -9679,12 +9681,7 @@ export class GameSessionAdapter implements GameSession {
     const m = this.latestPlayerMeeting();
     if (!m) return undefined;
     if (m.awaitingPlayerAnswer && this.openAccusation() !== m) return undefined; // a lapsed, unanswered accusation is not re-voiced
-    const heard = heardMeeting(m, (id) => this.nameOf(id));
-    const view: HouseMeetingView = {
-      caller: heard.caller, accused: heard.accused,
-      claim: { kind: heard.claim.kind, subject: heard.claim.subject, ...(heard.claim.object !== undefined ? { object: heard.claim.object } : {}) },
-      ...(heard.answer !== undefined ? { answer: heard.answer } : {}), ...(heard.awaitingAnswer ? { awaitingAnswer: true as const } : {}), ...(heard.redirectTo !== undefined ? { redirectTo: heard.redirectTo } : {}),
-    };
+    const view = this.meetingView(m);
     if (m.awaitingPlayerAnswer) return view;
     const msg = this.lastNotedMessageId();
     const shown = live.houseMeetingShown;
@@ -9694,6 +9691,29 @@ export class GameSessionAdapter implements GameSession {
     return view;
   }
 
+
+  /** The names-only view of a meeting the player heard (built field by field: never the truth, intent, ids or any listener's outcome). */
+  private meetingView(m: HouseMeeting): HouseMeetingView {
+    const heard = heardMeeting(m, (id) => this.nameOf(id));
+    return {
+      caller: heard.caller, accused: heard.accused,
+      claim: { kind: heard.claim.kind, subject: heard.claim.subject, ...(heard.claim.object !== undefined ? { object: heard.claim.object } : {}) },
+      ...(heard.answer !== undefined ? { answer: heard.answer } : {}), ...(heard.awaitingAnswer ? { awaitingAnswer: true as const } : {}), ...(heard.redirectTo !== undefined ? { redirectTo: heard.redirectTo } : {}),
+    };
+  }
+
+  /**
+   * ORW-408: this week's meeting the player heard, as a standing fact on `getGameState` (`houseMeetingHeard`) for the front end's pre-display check. A pure read: unlike `houseMeetingForNarrator` it never
+   * marks the meeting shown. Absent when the player is out of the game, heard no meeting this week, or the accusation of the player lapsed unanswered.
+   */
+  private houseMeetingHeardView(): HouseMeetingView | undefined {
+    const live = this.live;
+    if (!live || !this.house || (live.evictionOrder ?? []).includes(this.house.player.id)) return undefined;
+    const m = this.latestPlayerMeeting();
+    if (!m || m.week !== live.week) return undefined;
+    if (m.awaitingPlayerAnswer && this.openAccusation() !== m) return undefined;
+    return this.meetingView(m);
+  }
 
   /** ORW-466 slice 2: this turn's result of the player's own bed claim, for the narrator's BEDS line. Memory-only, replaced by the next `resolvePlayerMove`. */
   private playerBedNote: string | null = null;
@@ -24891,6 +24911,7 @@ export class GameSessionAdapter implements GameSession {
       // Deals the player is party to (0039) — fact + status only; NPC↔NPC deals never appear here.
       deals: this.deals.forParty(PLAYER).map((d) => this.dealView(d)),
       ...(this.alliances.forMember(PLAYER).length ? { alliances: this.playerAllianceViews() } : {}),
+      ...(this.houseMeetingHeardView() ? { houseMeetingHeard: this.houseMeetingHeardView()! } : {}), // ORW-408: the meeting answer as a hard fact for the pre-display check
       // 0059/L40 — only PUBLIC (visible) showmances; sealed ties/showmances never surface here.
       ...(this.visibleShowmances().length ? { showmances: this.visibleShowmances() } : {}),
       // PREMIERE (feature #380 follow-on): the meet-everyone progress — who's met + who's still to

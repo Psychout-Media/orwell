@@ -400,9 +400,31 @@
     }
   }
 
+  // ORW-1232: on the live WebSocket the SSE stream above is torn down, and the server forwards a `message-added` bus event only as a
+  // `state` edge ({reason:"message-added"}). Nothing reconciled history on it, so a message the server saved outside the streamed reply
+  // (the "Day N in review" card written at bedtime) never appeared until a reload. Reconcile through the same coalesced seam.
+  var _wsStateHooked = false;
+  function onWsStateEdge(frame) {
+    var d = frame && frame.d;
+    if (!d || d.reason !== 'message-added') return;
+    var id = canonicalSession() || currentSession();
+    if (id) scheduleReconcile(id);
+  }
+  function hookWsState() {
+    if (_wsStateHooked) return;
+    try {
+      if (window.OrwellWs && typeof window.OrwellWs.onFrame === 'function') {
+        window.OrwellWs.onFrame('state', onWsStateEdge);
+        _wsStateHooked = true;
+      }
+    } catch (_) {}
+  }
+
   function start() {
     setInterval(tick, 1500);
     tick();
+    hookWsState();
+    window.addEventListener('orwell:ws-active', hookWsState);
     window.addEventListener('beforeunload', disconnect);
     // WS Phase-1 (§6): the instant the socket goes live, drop the SSE stream (the tick guard keeps
     // it down while active); on a downgrade to SSE/poll fallback — or flag-off, which also emits

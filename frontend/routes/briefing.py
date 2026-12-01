@@ -113,3 +113,85 @@ def drop_movement_cue(prompt: str) -> str:
     if not isinstance(prompt, str):
         return prompt
     return _MOVE_CUE_RE.sub("", prompt, count=1)
+
+
+# ---- ORW-1156: repair the presence blocks from the turn's ONE snapshot ------------------------------------------------------------------------------------------------------------------
+# The engine's GAME CONTEXT is a SEPARATE read (the moment prompt) from the board the briefing is built on, and during a whole-house event (the premiere champagne circle / toast, a
+# ceremony) the engine's `whereabouts.present` lists the WHOLE living house, sleepers included (GameSessionAdapter.whereaboutsBase, the house-event branch), while `status.asleep` lists the
+# same houseguest as turned in. The "With you" line then named a sleeper. The briefing's `awake_present` is the one list every presence block must agree with: the engine's asleep set wins
+# (a houseguest the engine lists asleep is never "with you"; only the engine waking them puts them back).
+_WITH_LINE_RE = re.compile(r"^([ \t]*With you:[ \t]*)(.+?)(\.?)[ \t]*$", re.MULTILINE)
+_EARSHOT_LINE_RE = re.compile(r"^([ \t]*OUT OF EARSHOT \(engine truth[^)\n]*\)[^:\n]*:[ \t]*)([^.\n]+)(\.[^\n]*)\n?", re.MULTILINE)
+_YOUR_ROOM_RE = re.compile(r"^\s*Your room: (?i:the )?([^\n(]+?) \(", re.MULTILINE)
+_ALONE = "no one — you have this room to yourself"
+
+
+def _split_entries(s: str) -> list:
+    """'A (just arrived), B (lingering, 3 turns)' -> ['A (just arrived)', 'B (lingering, 3 turns)']: split on top-level commas only (an annotation holds commas)."""
+    out, depth, cur = [], 0, ""
+    for ch in s:
+        depth += ch == "("
+        depth -= ch == ")" and depth > 0
+        if ch == "," and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        out.append(cur.strip())
+    return [e for e in out if e]
+
+
+def _entry_name(e: str) -> str:
+    return re.sub(r"\s*\([^)]*\)\s*$", "", e).strip()
+
+
+def _same_room(prompt: str, b: "Briefing") -> bool:
+    """True when the prompt names no room, or names the briefing's room (its id or this season's themed name): the With-you line is only rebuilt for the room the briefing describes."""
+    rooms = {r.strip().lower().replace(" ", "-") for r in _YOUR_ROOM_RE.findall(prompt)}
+    if not rooms:
+        return True
+    same = {b.location.lower()}
+    if b.location_name:
+        same.add(re.sub(r"^the\s+", "", b.location_name, flags=re.IGNORECASE).strip().lower().replace(" ", "-"))
+    return rooms <= same
+
+
+def repair_presence(prompt: str, b: Optional["Briefing"]) -> tuple:
+    """ORW-1156: make the prompt's "With you" (and "OUT OF EARSHOT") lines name exactly the briefing's awake people in the player's room. Returns (prompt, repairs), each repair
+    {"fact": "asleep"|"presence", "detail", "reason"} for the caller to log as auto-corrected. A sleeper is dropped (reason asleep-not-with-you); a name the board does not place here is dropped
+    and an awake houseguest the board does place here is added (reason with-you-from-briefing). Unchanged when there is no briefing room, the prompt names another room (the audit reports that),
+    or the lines already agree. Pure; a caller logs any error (`_repair_framed_presence` records it RED)."""
+    if not isinstance(prompt, str) or b is None or not b.location or not _same_room(prompt, b):
+        return prompt, []
+    m = _WITH_LINE_RE.search(prompt)
+    if not m:
+        return prompt, []
+    target = list(b.awake_present)
+    asleep = set(b.asleep)
+    body = m.group(2).strip()
+    entries = [] if body.lower().startswith("no one") else _split_entries(body)
+    names = [_entry_name(e) for e in entries]
+    kept = [e for e, n in zip(entries, names) if n in target]
+    added = [n for n in target if n not in names]
+    dropped_asleep = [n for n in names if n not in target and n in asleep]
+    dropped_other = [n for n in names if n not in target and n not in asleep]
+    repairs = []
+    if dropped_asleep:
+        repairs.append({"fact": "asleep", "reason": "asleep-not-with-you", "detail": "'With you' named houseguests the engine lists asleep; dropped: " + ", ".join(dropped_asleep)})
+    if dropped_other or added:
+        repairs.append({"fact": "presence", "reason": "with-you-from-briefing", "detail": "'With you' differed from the briefing's awake present list; dropped: " + (", ".join(dropped_other) or "none") + "; added: " + (", ".join(added) or "none")})
+    out = prompt
+    if repairs:
+        new_body = ", ".join(kept + added) or _ALONE
+        out = out[:m.start()] + m.group(1) + new_body + "." + out[m.end():]
+    e = _EARSHOT_LINE_RE.search(out)
+    if e:
+        far = _split_entries(e.group(2))
+        keep_far = [n for n in far if _entry_name(n) in target]
+        if len(keep_far) != len(far):
+            gone = [_entry_name(n) for n in far if _entry_name(n) not in target]
+            repl = (e.group(1) + ", ".join(keep_far) + e.group(3) + ("\n" if e.group(0).endswith("\n") else "")) if keep_far else ""
+            out = out[:e.start()] + repl + out[e.end():]
+            repairs.append({"fact": "asleep" if set(gone) & asleep else "presence", "reason": "earshot-from-briefing", "detail": "'OUT OF EARSHOT' named houseguests not awake here; dropped: " + ", ".join(gone)})
+    return out, repairs

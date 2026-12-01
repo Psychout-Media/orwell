@@ -1493,12 +1493,30 @@ def strict_failed(user: Optional[str]) -> bool:
 def genesis_committed(user: Optional[str], seed) -> bool:
     """True iff genesis already committed a skeleton for this user's CURRENT warmed seed — the
     idempotency guard shared by the pre-warm kick and the pre-finalize belt (no duplicate sketch call)."""
-    return seed is not None and _COMMITTED.get(_key(user)) == seed
+    if seed is None:
+        return False
+    if _COMMITTED.get(_key(user)) == seed:
+        return True
+    # ORW-1205: the latch above is process memory; a restart during casting used to re-author the whole skeleton
+    # for the SAME season (new names and looks, so every approved photo was discarded and shot again).
+    try:
+        from src import orwell_warm_ledger
+        if orwell_warm_ledger.step_done(user, seed, orwell_warm_ledger.GENESIS):
+            _COMMITTED[_key(user)] = seed
+            return True
+    except Exception:  # failsoft-ok: a ledger read failure is the old in-memory behaviour
+        pass
+    return False
 
 
 def _mark_committed(user: Optional[str], seed, committed: int) -> None:
     if seed is not None:
         _COMMITTED[_key(user)] = seed
+        try:  # ORW-1205: durable, so a restart never re-authors this season's skeleton
+            from src import orwell_warm_ledger
+            orwell_warm_ledger.mark_step(user, seed, orwell_warm_ledger.GENESIS)
+        except Exception:  # failsoft-ok: best-effort-persistence
+            pass
 
 
 def reset_state(user: Optional[str] = None) -> None:
@@ -1512,6 +1530,11 @@ def reset_state(user: Optional[str] = None) -> None:
     else:
         _STRICT_FAILED.discard(_key(user))
         _COMMITTED.pop(_key(user), None)
+        try:  # ORW-1205: the durable record of this season's skeleton goes with it (a new season starts clean)
+            from src import orwell_warm_ledger
+            orwell_warm_ledger.clear(user)
+        except Exception:  # failsoft-ok: best-effort (a new season's seed replaces the record anyway)
+            pass
         for k in [k for k in _IN_FLIGHT if k[0] == _key(user)]:
             _IN_FLIGHT.pop(k, None)
 
