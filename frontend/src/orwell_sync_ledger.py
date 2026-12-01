@@ -1132,6 +1132,7 @@ def record_turn(
         # in-memory buffers here, but the persist below (`atomic_write_json`) can still raise — if it
         # does, these counts must go BACK into the buffers, not vanish, or the fold silently loses
         # this turn's belts/stale/forced-choice attempts.
+        drained_ledger: dict = {}
         drained_belts = _drain_pending_belts(k)
         drained_stale = _drain_pending_stale(k)
         drained_forced = _drain_pending_forced(k)
@@ -1173,6 +1174,12 @@ def record_turn(
         for _cn, _cc in drained_counters.items():
             merged_counters[_cn] = merged_counters.get(_cn, 0) + _cc
         entry["counters"] = merged_counters  # ORW-1252: measurements, apart from beltsFired
+        try:  # ORW-1259: the cut ledger's counts for this owner since the last row ({rule: {cuts, chars}}; rule names and numbers only)
+            from src import guard_cuts as _gc
+            drained_ledger = _gc.take_ledger(user, entry["session"])
+            entry["cutLedger"] = dict(drained_ledger)
+        except Exception:  # failsoft-ok: the ledger never blocks a row
+            entry["cutLedger"] = {}
         if turn_token and entry["turnId"] in ("", entry["session"]):
             entry["turnId"] = f"{entry['session'][:60]}#{turn_token}"  # ORW-1225 (b): a real per-turn id; the caller passes the session id as turn_id
         # S6b beat-continuity check: the board must not move MORE than this turn's counted stale
@@ -1237,6 +1244,11 @@ def record_turn(
             # they fold into the NEXT turn instead of vanishing, and leave `_LAST_BEAT_AFTER` un-advanced
             # (the baseline stays at the last COMMITTED turn). Merge back (other threads may have buffered
             # new fires meanwhile). Then re-raise for the outer fail-soft handler to log-and-swallow.
+            try:  # ORW-1259: the cut ledger counts go back too
+                from src import guard_cuts as _gc2
+                _gc2.restore_ledger(user, entry.get("session"), drained_ledger)
+            except Exception:  # failsoft-ok
+                pass
             with _LOCK:
                 if drained_counters:
                     cb = _PENDING_COUNTERS.setdefault(k, {})
@@ -1279,6 +1291,34 @@ def record_turn(
             logger.debug("[orwell] sync-ledger record failed: %s", e)
         except Exception:
             pass
+
+
+def amend_cut_ledger(user: str | None, turn_tok: Any, rule: str, chars: int) -> bool:
+    """ORW-1259: add one cut ledger line's count straight into the user's LAST row, when that row is the turn named by ``turn_tok`` (``t<token>``): the save runs after the turn's row was written, and its
+    lines (round-text mismatch, reasoning split) belong to that same turn. True when the row took it; False (nothing changed) when there is no such row. Never raises."""
+    try:
+        tok = str(turn_tok or "")
+        if not tok.startswith("t") or not tok[1:].isdigit():
+            return False
+        with _LOCK:
+            data = _load()
+            bucket = data.get(_key(user))
+            if not isinstance(bucket, list) or not bucket or not isinstance(bucket[-1], dict):
+                return False
+            last = bucket[-1]
+            if not str(last.get("turnId") or "").endswith("#" + tok[1:]):
+                return False
+            cl = last.get("cutLedger")
+            cl = dict(cl) if isinstance(cl, dict) else {}
+            row = dict(cl.get(rule) or {"cuts": 0, "chars": 0})
+            row["cuts"] = _clean_int(row.get("cuts")) + 1
+            row["chars"] = _clean_int(row.get("chars")) + _clean_int(chars)
+            cl[str(rule)[:_MAX_NAME_LEN]] = row
+            last["cutLedger"] = cl
+            atomic_write_json(str(LEDGER_PATH), data, indent=2)
+        return True
+    except Exception:  # failsoft-ok: the caller falls back to the pending ledger
+        return False
 
 
 def get_recent(user: str | None, limit: int = 50) -> list[dict]:
