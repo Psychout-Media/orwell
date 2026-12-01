@@ -289,8 +289,13 @@ def step_vetoed(text: str, tool: str = "") -> bool:
 # Prod 2026-11-28: the HOH asked the player for a one-to-one, and ten messages of "sure Ill walk with you!", "Yeah Letsd go Kai", "go join Kai", "Follow Kai inside for our chat.", "GO upstairs with Kai." moved the
 # player alone or nobody (the rule above wants every room named in the player's own words, and the model saw only the player's text). A houseguest's invitation IS their consent: the player's yes commits BOTH walks.
 # The invitation is an engine fact first: an open talk ask (`openTalkAsk`), or a houseguest standing in the player's room whose line in the last reply invites the player along. The words only say yes.
-_YES_WORDS = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine please thanks thank you then ahead go lets let's do it sounds good great like a plan of course oh well sir thing why not gladly glad happy love i'd be to certainly".split())
-_YES_HEAD = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine sounds of gladly certainly i'd".split())
+_YES_WORDS = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine please thanks thank you then ahead go lets let's do it sounds good great like a plan oh well sir certainly".split())
+_YES_HEAD = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine sounds certainly".split())
+# Multi-word yes phrases match as whole phrases (never as loose single words): a head may open a reply, a tail may only follow a head.
+_YES_PHRASE_HEAD = re.compile(r"\b(?:sure thing|of course|why not|gladly|i'?d (?:be )?(?:love|glad|happy)(?: to)?|(?:happy|glad|love) to)\b")
+_YES_PHRASE_TAIL = re.compile(r"\b(?:let'?s go|lead the way|after you)\b")
+_WHY_NOT = re.compile(r"\bwhy not\b")
+_NEGATION = re.compile(r"\b(?:not|never|nothing|none|neither|nor|no one|nobody)\b|n't\b")
 _ACC_GO = re.compile(
     r"\blet'?s\w{0,2}\s+(?:go|do it|head|walk|move|talk|chat|get going|follow)\b"
     r"|\blead (?:the way|on)\b|\bafter you\b|\bi'?m (?:right )?behind you\b|\bi'?m (?:in|coming)\b|\bcoming\b"
@@ -304,7 +309,8 @@ _ACC_HEDGE = re.compile(r"\b(?:but|wait|first|hold on|one sec|one second|after|b
 _INVITE_A = re.compile(
     r"\bfollow me\b|\bcome (?:with me|along|on|up|upstairs|inside|outside|in|out|over|here|see|sit|and)\b|\bwalk with me\b|\bwalk and talk\b|\bjoin me\b|\bmeet me\b|\blet'?s (?:go|talk|head|take|step|walk|find|grab|get)\b"
     r"|\b(?:got|have|spare|free) (?:a )?(?:minute|sec|second|moment)\b|\bcan (?:we|i) (?:talk|chat|have a word|steal you|borrow you|grab you|pull you)\b|\b(?:want|wanna) to (?:talk|chat|walk|go)\b|\bwanna (?:talk|chat|walk|go)\b|\bneed (?:to talk|a word|you)\b"
-    r"|\b(?:come|sit|hang(?: out)?|chill|walk|step outside|go)\b[^.?!]{0,30}\bwith me\b|\bcare to (?:step|walk|join|sit|come)\b|\bwanna (?:grab|sit|hang|step)\b|\bsomewhere (?:quiet|private) |\bsomewhere with a door\b|\bwith a door\b", re.I)
+    r"|\b(?:come|go|walk|sit|hang out|chill|step outside) with me\b|\b(?:come|go|walk) (?:to|into|over to|up to) (?:the|my|our) [a-z]+(?: [a-z]+)? with me\b"
+    r"|\b(?:care to|wanna|want to|shall we) (?:step|walk|join|sit|come|hang|grab|head|go)\b|\bsomewhere (?:quiet|private) |\bsomewhere with a door\b|\bwith a door\b", re.I)
 _INVITE_B = re.compile(r"\b(?:upstairs|inside|outside|somewhere|my room|hoh room|up there|private(?:ly)?|alone)\b", re.I)
 _INVITE_C = re.compile(r"\b(?:talk|chat|word|come|follow|go|walk|head|meet|sit|say)\b", re.I)
 
@@ -410,9 +416,12 @@ def accept_intent(text: str, ctx: dict) -> Optional[dict]:
         return None
     toks = re.findall(r"[a-z']+", low)
     first = str(inv.get("name") or "").split()[0].lower() if str(inv.get("name") or "").split() else ""
-    bare = bool(toks) and toks[0] in _YES_HEAD and all(t in _YES_WORDS or t == first for t in toks)
-    if "?" in low and not (toks and toks[0] in _YES_HEAD):
+    if "?" in low or _NEGATION.search(_WHY_NOT.sub(" ", low)):
         return None
+    # whole yes phrases become single marker words, so loose words like why / thing / not / to / love / happy / be / of never count as a yes by themselves
+    marked = _YES_PHRASE_TAIL.sub(" \x01tail ", _YES_PHRASE_HEAD.sub(" \x01head ", low))
+    mtoks = re.findall(r"[a-z'\x01]+", marked)
+    bare = bool(mtoks) and (mtoks[0] in _YES_HEAD or mtoks[0] == "\x01head") and all(t in _YES_WORDS or t in ("\x01head", "\x01tail") or t == first for t in mtoks)
     if bare or _ACC_GO.search(low):
         return {k: inv.get(k) for k in ("id", "name", "room", "source")}
     return None
