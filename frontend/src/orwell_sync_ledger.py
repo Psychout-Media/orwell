@@ -887,81 +887,23 @@ def get_driver_totals(user: str | None) -> dict[str, Any]:
             "planOnly": split["plan"], "planCommitTurns": pt, "actFirstTurns": af, "engineFlowTurns": flow, "unledgeredTurns": unl, "errorTurns": err, "castingTurns": _CASTING_TURNS.get(k, 0), "narratorToolRate": round(nt / n, 3) if n else None, "beltDrivenRate": round(bt / n, 3) if n else None}
 
 
-#: ORW-1252: belt names the report reads. Reply written again (the model was asked for a second try); the plain engine line shown instead of the reply; an engine event
-#: (an exit or a ceremony step in the player's room) the reply did not voice, found and re-grounded after the fact.
-REDO_BELTS = ("reply-redo",)
-FALLBACK_LINE_BELT_PREFIXES = ("fallback-line:", "forced-tool-fallback-line")
-UNVOICED_BELT_MARKER = "unvoiced"
+from src import orwell_accuracy_report as _acc  # ORW-1252: stdlib-only module, the one implementation of the report
+
+REDO_BELTS = _acc.REDO_BELTS
+FALLBACK_LINE_BELT_PREFIXES = _acc.FALLBACK_LINE_BELT_PREFIXES
+UNVOICED_BELT_MARKER = _acc.UNVOICED_BELT_MARKER
+REMOVAL_SITES_COUNTED = _acc.REMOVAL_SITES_COUNTED
+REMOVAL_SITES_NOT_COUNTED = _acc.REMOVAL_SITES_NOT_COUNTED
+_strict_count = _acc.strict_count
 
 
-#: ORW-1252 review fix: every place that removes sentences from a shown reply, by function, and whether it feeds ``sentencesCut`` yet. ``sentencesCut`` is a floor
-#: until the second list is empty; the report says "counted at N of M known removal sites". A site moves to the first list when it calls ``note_guard_sample``.
-REMOVAL_SITES_COUNTED = (
-    "screen_presence_wall", "_confession_guard", "_knowledge_wall_guard",
-    "_player_voice_guard", "_screen_role_claims_core", "_emit_guarded_scene (comp-repeat)",
-)
-REMOVAL_SITES_NOT_COUNTED = (
-    "_scrub_game_leak", "_scrub_inline_planning_leak", "_orphan_continuation_split", "_replays_shown (replay guard)",
-    "_withhold_leading_refusal", "_strip_fourth_wall", "_strip_leading_recital", "screen_streamed_scene_break",
-    "drop_early_claim_sentences", "screen_headcount_wall", "_pre_emission_outcome_guard", "_turn_seam_apply",
-    "split_at_first_conflict (pre-display withhold)", "_aside_matches (aside screen)",
-)
-
-
-def _strict_count(v: Any) -> int | None:
-    """A count as stored: an int that is not a bool and not negative. Anything else is None (unreadable), never coerced."""
-    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+def _ttfw_path() -> str:
+    from src import orwell_ttfw
+    return orwell_ttfw.jsonl_path()
 
 
 def _report_from_rows(raw_rows: list, session: str | None = None) -> dict:
-    """The one implementation of every accuracy number. ``raw_rows`` is a user's stored list; ``session`` cuts it to one season. A row that is not a dict, or whose
-    ``sentencesCut`` / ``cutsByGuard`` counts are not whole non-negative numbers, is an unreadable row: it is skipped and counted in ``unreadableRows``."""
-    rows: list[dict] = []
-    unreadable = 0
-    for e in raw_rows:
-        if not isinstance(e, dict):
-            if session is None:  # a junk row belongs to no season
-                unreadable += 1
-            continue
-        if session is not None and str(e.get("session") or "") != session:
-            continue
-        cuts = e.get("sentencesCut")
-        by = e.get("cutsByGuard")
-        if (cuts is not None and _strict_count(cuts) is None) or (by is not None and (not isinstance(by, dict) or any(_strict_count(v) is None for v in by.values()))):
-            unreadable += 1
-            continue
-        rows.append(e)
-    n = len(rows)
-    cuts = 0
-    cut_replies = 0
-    by_guard: dict[str, int] = {}
-    for e in rows:
-        c = _strict_count(e.get("sentencesCut")) or 0
-        cuts += c
-        cut_replies += 1 if c else 0
-        for g, v in (e.get("cutsByGuard") or {}).items():
-            by_guard[str(g)] = by_guard.get(str(g), 0) + (_strict_count(v) or 0)
-
-    def _belts(e):
-        return [str(b) for b in (e.get("beltsFired") or {})] if isinstance(e.get("beltsFired"), dict) else []
-
-    redo = sum(1 for e in rows if any(b.startswith(REDO_BELTS) for b in _belts(e)))
-    fb = sum(1 for e in rows if any(b.startswith(FALLBACK_LINE_BELT_PREFIXES) for b in _belts(e)))
-    unv = sum(1 for e in rows if any(UNVOICED_BELT_MARKER in b for b in _belts(e)))
-    try:
-        from src import orwell_ttfw
-        med = orwell_ttfw.median_ttfw_ms()
-    except Exception:  # failsoft-ok: timing is optional
-        med = None
-    counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_COUNTED) + len(REMOVAL_SITES_NOT_COUNTED)
-    return {"turns": n, "unreadableRows": unreadable,
-            "sentencesCut": cuts, "repliesWithCuts": cut_replies, "cutsByGuard": by_guard,
-            "removalSitesCounted": counted, "removalSitesKnown": known,
-            "sentencesCutNote": f"counted at {counted} of {known} known removal sites",
-            "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),
-            "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None,
-            "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": "not measured",
-            "ttfwMedianMs": med}
+    return _acc.report_from_rows(raw_rows, session, _ttfw_path())
 
 
 def accuracy_report(user: str | None, session: str | None = None) -> dict:
@@ -977,18 +919,10 @@ def accuracy_report(user: str | None, session: str | None = None) -> dict:
 
 
 def accuracy_reports_all() -> list[tuple[str, str, dict]]:
-    """ORW-1252: ``(user, season session, report)`` for every user and season in the retained ledger, oldest user key first; what the doctor prints."""
+    """ORW-1252: ``(user, season session, report)`` for every user and season in the retained ledger, oldest user key first."""
     with _LOCK:
         data = _load()
-    out = []
-    for user in sorted(data, key=str):
-        bucket = data[user]
-        if not isinstance(bucket, list):
-            continue
-        sessions = sorted({str(e.get("session") or "") for e in bucket if isinstance(e, dict)})
-        for sess in sessions:
-            out.append((str(user), sess, _report_from_rows(bucket, sess)))
-    return out
+    return _acc.reports_all(data, _ttfw_path())
 
 
 def _drain_pending_belts(user_key: str) -> dict[str, int]:

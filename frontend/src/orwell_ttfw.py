@@ -110,36 +110,16 @@ _TAIL_BYTES_PER_LINE = 128
 
 
 def _tail_lines(path: str, max_lines: int) -> "list[bytes]":
-    """The last ``max_lines`` complete lines of ``path``, reading only a bounded tail from the end."""
-    want = max(1, int(max_lines)) * _TAIL_BYTES_PER_LINE
-    with open(path, "rb") as f:
-        f.seek(0, os.SEEK_END)
-        size = f.tell()
-        start = max(0, size - want)
-        f.seek(start)
-        data = f.read(size - start)
-    lines = data.split(b"\n")
-    if start > 0:
-        lines = lines[1:]  # the first piece is a cut line
-    return [ln for ln in lines if ln.strip()][-max_lines:]
+    """The last ``max_lines`` complete lines of ``path`` (one implementation, in the stdlib-only report module)."""
+    from src import orwell_accuracy_report
+    return orwell_accuracy_report.tail_lines(path, max_lines)
 
 
 def median_ttfw_ms(max_lines: int = 2000) -> Optional[int]:
-    """ORW-1252: the median ``ttfw_ms`` of the last ``max_lines`` timing lines (None when there are none), read from a bounded tail of the file. Never raises."""
+    """ORW-1252: the median ``ttfw_ms`` of the last ``max_lines`` timing lines (None when there are none). Never raises."""
     try:
-        vals = []
-        for ln in _tail_lines(jsonl_path(), max_lines):
-            try:
-                v = json.loads(ln).get("ttfw_ms")
-            except Exception:  # failsoft-ok: a torn line is skipped
-                continue
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                vals.append(int(v))
-        if not vals:
-            return None
-        vals.sort()
-        m = len(vals) // 2
-        return vals[m] if len(vals) % 2 else int(round((vals[m - 1] + vals[m]) / 2))
+        from src import orwell_accuracy_report
+        return orwell_accuracy_report.median_ttfw_ms(jsonl_path(), max_lines)
     except Exception:  # failsoft-ok: no timing file yet
         return None
 

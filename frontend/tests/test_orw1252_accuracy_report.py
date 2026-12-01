@@ -227,3 +227,60 @@ def test_the_other_two_wired_sites_call_the_counter():
     assert '_note_cut(owner, "comp-repeat"' in inspect.getsource(agent_loop._emit_guarded_scene)
     for site in ("_player_voice_guard", "_screen_role_claims_core", "_emit_guarded_scene (comp-repeat)"):
         assert site in ledger.REMOVAL_SITES_COUNTED
+
+
+def _doctor_fn():
+    import os
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    src = open(os.path.join(root, "deploy", "orwell-doctor.sh"), encoding="utf-8").read()
+    return root, re.search(r"^accuracy_report_check\(\) \{.*?^\}\n", src, re.S | re.M).group(0)
+
+
+def test_importing_the_report_module_pulls_in_no_app_code_and_creates_no_file(tmp_path):
+    import os
+    import subprocess
+    import sys
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    mod = os.path.join(root, "frontend", "src", "orwell_accuracy_report.py")
+    work = tmp_path / "work"
+    work.mkdir()
+    before = sorted(os.listdir(work))
+    code = ("import importlib.util, sys\n"
+            "spec = importlib.util.spec_from_file_location('acc_probe', sys.argv[1])\n"
+            "m = importlib.util.module_from_spec(spec); sys.modules['acc_probe'] = m; spec.loader.exec_module(m)\n"
+            "bad = [n for n in sys.modules if n.split('.')[0] in ('src', 'core', 'sqlalchemy', 'fastapi')]\n"
+            "print('BAD', bad)\n")
+    r = subprocess.run([sys.executable, "-I", "-c", code, mod], cwd=work, capture_output=True, text=True, timeout=60)
+    assert r.stdout.strip() == "BAD []", r.stdout + r.stderr
+    assert sorted(os.listdir(work)) == before
+    # and running it as the doctor does reads only: nothing is created beside the ledger or in the working directory
+    led = tmp_path / "data"
+    led.mkdir()
+    (led / "orwell_sync_ledger.json").write_text(json.dumps({"alice": [{"session": "s1", "sentencesCut": 2}]}))
+    snap = sorted(os.listdir(led))
+    r = subprocess.run([sys.executable, "-I", mod, str(led / "orwell_sync_ledger.json")], cwd=work, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and r.stdout.startswith("accuracy alice season s1 (1 turns): sentences cut 2"), r.stdout + r.stderr
+    assert sorted(os.listdir(led)) == snap and sorted(os.listdir(work)) == before
+
+
+def test_the_doctor_runs_the_report_by_path_never_importing_the_app():
+    _, fn = _doctor_fn()
+    assert "orwell_accuracy_report.py" in fn and " -I " in fn and "timeout" in fn
+    assert "from src" not in fn and "import " not in fn
+
+
+def test_a_hung_interpreter_cannot_hang_the_doctor(tmp_path):
+    import os
+    import subprocess
+    root, fn = _doctor_fn()
+    fake = tmp_path / "py"
+    fake.write_text("#!/bin/sh\nsleep 30\n")
+    fake.chmod(0o755)
+    led = tmp_path / "l.json"
+    led.write_text("{}")
+    script = 'info() { echo "info: $*"; }\n' + fn + "\naccuracy_report_check\necho rc=$?\n"
+    env = dict(os.environ, APP_DIR=root, ORWELL_PYTHON=str(fake), ORWELL_SYNC_LEDGER=str(led), ORWELL_ACCURACY_TIMEOUT_S="1")
+    t0 = time.time()
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=20).stdout
+    assert time.time() - t0 < 10
+    assert "info: accuracy: report unavailable\n" in out and "rc=0" in out, out
