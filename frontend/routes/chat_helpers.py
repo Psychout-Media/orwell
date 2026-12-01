@@ -12497,6 +12497,11 @@ async def build_chat_context(
             from src import plan_commit as _pc_c3
             if _pc_c3.enabled():
                 await _pc_c3.commit_before_narrator(message, user, sess=sess, previous_reply=_prev_reply)
+            # ORW-1247 S9 (world first only): a houseguest the player CALLS from another room goes through the engine's summon rule, after the player's own act and before the world settles.
+            from src.settings import world_first_enabled as _wf_summon
+            if _wf_summon():
+                from src.summon_call import summon_before_narrator
+                await summon_before_narrator(message, user, client_msg_id)
 
     # Game build (feature 0032): under the game build the front-end's own memory / RAG /
     # skills / web are off, so the engine's moment prompt is the only injected framing — no

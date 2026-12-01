@@ -25,7 +25,8 @@ import type {
   BeatAnnouncementView,
   NotorietyLegendView,
 } from "../../ports/GameSession";
-import type { ShowBriefView, RoomCardView, MoveCause, SettleWorldView, TurnFactsView } from "../../ports/GameSession";
+import type { ShowBriefView, RoomCardView, MoveCause, SettleWorldView, TurnFactsView, SummonOutcome } from "../../ports/GameSession";
+import { decideSummon, SUMMON_CUES } from "../../engine/summonRule";
 import { randomBytes } from "node:crypto";
 import { currentBeatCause } from "../../ports/BeatCause";
 import { applyClosedFacetGuard, monitorLegacyInkGuard } from "../../engine/facetDiff";
@@ -53,6 +54,8 @@ import { computePlayerReceipts, type Receipt } from "../../engine/receipts";
 import { nextMilestone, milestoneDue as milestoneDueOf, minutesUntilDue, hoursUntilDue, beatFeltHours, todaysEvent, dueTomorrow, finalHohPartOf } from "../../engine/daySchedule";
 /** ORW-262: an eviction night / finale reveals over ~5 steps; its ~2h budget is spread across them for a played game. */
 const EVENT_SPREAD_STEPS = 5;
+/** S9: a summons that was never settled holds the houseguest's idle moves for at most this many player messages. */
+const SUMMON_HOLD_TURNS = 2;
 import { driveSuspicion } from "../../engine/suspicion";
 import {
   formCampaigns, formGoalCampaigns, advanceCampaign, replan, campaignTilt, campaignPushFor, CAMPAIGN_PUSH_INCLUDES_PLAYER_OWNED, CAMPAIGN, PLAN_FOR, advancePlayerCampaign,
@@ -84,7 +87,7 @@ import type { TimeOfDay as LifeTimeOfDay } from "../../engine/timeOfDay";
 import { diaryWalkOrder, walkersForPress } from "../../engine/voteBeat";
 import { PRESENCE, PRIVACY, MOVEMENT_INTENT, MOVEMENT_MEMORY, CALM_PRESENCE, SOCIETY_TICK_MINUTES, MINUTE_STEP_CAP, WORLD_FIRST_ROOM_RATE } from "../../engine/presenceConstants";
 import { dayOfWeek } from "../../engine/houseEvents";
-import { HOUSE_ADJACENCY, HOUSE_SIGHTLINE, roomsBetween, areVisible, canWitnessDeparture, isPrivateRoom, roomDisplayName, resolveRoom, WALKABLE_ROOMS, zonesFor, isZonedRoom, zonesSameEarshot } from "../../domain/house";
+import { HOUSE_ADJACENCY, HOUSE_SIGHTLINE, roomsBetween, areVisible, areAdjacent, canWitnessDeparture, isPrivateRoom, roomDisplayName, resolveRoom, WALKABLE_ROOMS, zonesFor, isZonedRoom, zonesSameEarshot } from "../../domain/house";
 import type { Room, Zone, Occupancy } from "../../domain/house";
 import { parsePlayerMoveIntent, parsePlayerOwnBedMove, parsePlayerPersonIntent, parseSearchIntent, parseVagueGo, matchHouseguestName } from "../../engine/playerMoveIntent";
 import type { RandomnessSource } from "../../ports/RandomnessSource";
@@ -1527,12 +1530,18 @@ export class GameSessionAdapter implements GameSession {
   /** The last two snapshots (`turnFacts` reads them). */
   private facts: TurnFactsView[] = [];
   /** Engine moves into or out of the player's room that came due after the freeze; the next `settleWorld` applies them first. At most one per houseguest (a later move supersedes, logged). */
-  private deferredRoomMoves: Array<{ id: EntityId; to: Room; cause: MoveCause; queuedAt: string; from: Room | undefined; bare?: boolean }> = [];
+  private deferredRoomMoves: Array<{ id: EntityId; to: Room; cause: MoveCause; queuedAt: string; from: Room | undefined; bare?: boolean; promised?: true }> = [];
   /** Houseguests a whole-house event that also seated the player moved at once; the next `settleWorld` hands them over as production items. */
   private pendingProduction: Array<{ id: EntityId; groupId: string }> = [];
   /** The view each settled message got (the last two), so a retried id returns it unchanged. */
   private settledViews: Array<{ messageId: string; view: SettleWorldView }> = [];
 
+  /** S9 (TC-2.10): a called houseguest's summons that has not been applied yet: `due: "this"` arrives at this message's settle, `"next"` (on the way) at the next one. Memory-only. */
+  private summonPending: Array<{ id: EntityId; messageId: string; due: "this" | "next"; turn: number }> = [];
+  /** S9: the answers given (the last two), one per message; the world block reads the latest through `summonAnswerFor`. */
+  private summonAnswers: Array<{ messageId: string; id: EntityId; outcome: SummonOutcome }> = [];
+  /** S9: where the player WATCHED a houseguest step out of their own room into the next one (the player's room at that time, the turn it happened): the only lead a declined call may repeat. */
+  private watchedLeaves = new Map<EntityId, { to: Room; from: Room; turn: number }>();
   /** S3 (TC-2.5): the latest engine moves with their reason category and public cue (memory-only, bounded; recorded only while a world-first message is open, so a game without the setting keeps no log). */
   private roomEvents: RoomEvent[] = [];
   private roomEventsRefused = 0;
@@ -1550,6 +1559,7 @@ export class GameSessionAdapter implements GameSession {
     for (const [id, room] of next) {
       const was = prev.get(id);
       if (id === me || was === undefined || was === room) continue;
+      if (this.summonHeld(id)) { next.set(id, was); zones.delete(id); continue; } // S9: a summons outranks the houseguest's idle wander in the same step
       const category: MoveCategory | undefined = reasons.get(id) ?? (hold && id === hold.npc ? "summoned" : hold?.private && was === hold.room ? "scarcity" : undefined);
       if (!category) { next.set(id, was); zones.delete(id); this.roomEventsRefused++; console.warn("[world-first] move refused: no reason category"); continue; }
       this.recordRoomMove(id, was, room, category, hold && id === hold.npc ? "summoned" : "plain");
@@ -1561,6 +1571,7 @@ export class GameSessionAdapter implements GameSession {
     const mine = this.house ? this.presence?.get(this.house.player.id) : undefined;
     const inView = mine !== undefined && (to === mine || (HOUSE_ADJACENCY.get(mine) ?? []).includes(to) || areVisible(mine, to));
     const msg = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1]! : "";
+    if (mine !== undefined && from === mine && to !== mine && (HOUSE_ADJACENCY.get(mine) ?? []).includes(to)) this.watchedLeaves.set(id, { to, from: mine, turn: this.playerTurnNo }); // S9: the player saw them step next door
     const at = this.inGameAbsHour();
     if (mine !== undefined && (from === mine || to === mine) && this.countsAgainstRoomRate(category, kind)) this.playerRoomTouches = [...this.playerRoomTouches, this.worldFirstMsgNo].slice(-WORLD_FIRST_ROOM_RATE.max.moves * 8); // S4: an entrance or exit of the player's room that the engine started and the player perceives, by opted-in message number
     this.roomEvents = [...this.roomEvents, { id, from, to, category, kind, cue: cueOverride ?? cueFor(kind, inView ? to : undefined, (r) => this.roomRefOf(r)), atMinute: at === undefined ? 0 : Math.round(at * 60), msg }].slice(-ROOM_EVENTS_MAX);
@@ -1574,6 +1585,7 @@ export class GameSessionAdapter implements GameSession {
     const presence = this.presence;
     if (!presence) return false;
     if (this.worldFirstTurn !== null && !isMoveCategory(cause?.category)) { this.roomEventsRefused++; console.warn("[world-first] move refused: no reason category"); return false; } // S3: a move with no category stays put and is counted
+    if (this.worldFirstTurn !== null && this.summonHeld(id) && kindForSource(cause.source) !== "production") { console.warn(`[world-first] idle move refused: a summons stands (${cause.source})`); return false; } // S9: a summons outranks an idle move; production's call outranks the summons
     if (this.worldFirstTurn !== null && cause.category !== "show-pacing") { const locked = this.privateTalkRoom(); if (locked !== undefined && to === locked && presence.get(id) !== locked && id !== this.talkHoldNow()?.npc) return false; } // S5 (TC-2.7): nobody else is placed in a private talk's room by the engine; only production (a gather, which ends the talk) is let in
     const wf = this.worldFirstTurn !== null && (this.frozen !== null || this.settling);
     if (this.minuteMapOn() && !opts.atOnce && this.holdsForRoomRate(id, to, cause)) { // S4 (the owners' bound): an optional entrance or exit of the player's room waits when the room has had its two in ten messages
@@ -1620,8 +1632,9 @@ export class GameSessionAdapter implements GameSession {
     const awake = this.awakeNow();
     const tethered = this.tetheredIds();
     const hold = this.talkHoldNow();
-    const drop = (d: { id: EntityId; cause: MoveCause }, why: string): void => {
+    const drop = (d: { id: EntityId; cause: MoveCause; promised?: true }, why: string): void => {
       console.warn(`[world-first] waiting move dropped: ${why} (${d.cause.source})`);
+      if (d.promised && why !== "already-there") this.retractSummons(d.id); // S9: the player was told they were coming
       if (d.cause.source === "approach" && this.live) { // the asker never came: nothing the approach set up for the narrator or the player is left standing without them
         if (this.live.approachAsked) delete this.live.approachAsked[d.id]; // the question
         if (this.live.interruption?.npc === d.id) delete this.live.interruption; // "steps into your conversation: voice the entrance"
@@ -1630,12 +1643,12 @@ export class GameSessionAdapter implements GameSession {
     };
     for (const d of queue) {
       let to = d.to;
-      if (d.cause.source === "approach") { const now = this.presence.get(me); if (now === undefined || now === "diary-room") { drop(d, "player-not-reachable"); continue; } to = now as Room; } // an approach goes to where the player is now
+      if (d.cause.source === "approach" || d.cause.source === "summon") { const now = this.presence.get(me); if (now === undefined || now === "diary-room") { drop(d, "player-not-reachable"); continue; } to = now as Room; } // an approach goes to where the player is now
       if (!active.has(d.id)) { drop(d, "left-the-game"); continue; }
       if (awake && !awake.has(d.id)) { drop(d, "asleep"); continue; }
       if (d.cause.source !== "approach" && (tethered.has(d.id) || (hold && hold.npc === d.id))) { drop(d, "held-in-talk"); continue; } // an approach's own question ties the asker to the talk: that tie is the move's, not a reason to hold it back
       if (hold?.private && to === hold.room && d.id !== hold.npc) { drop(d, "private-talk-room"); continue; }
-      if (this.presence.get(d.id) !== d.from) { drop(d, "moved-since"); continue; }
+      if (d.cause.source !== "summon" && this.presence.get(d.id) !== d.from) { drop(d, "moved-since"); continue; } // S9: a summons goes from wherever they are now
       if (this.presence.get(d.id) === to) { drop(d, "already-there"); continue; }
       if (this.minuteMapOn() && this.holdsForRoomRate(d.id, to, d.cause)) { // S4: the room has had its two in ten messages; an approach is let go the way a dropped one is (its question and interruption cleared), any other waiting move stays held for the next settle
         if (d.cause.source === "approach") drop(d, "room-rate"); else this.deferredRoomMoves.push(d);
@@ -1666,7 +1679,8 @@ export class GameSessionAdapter implements GameSession {
   }
   /** A turn that does not opt in: whatever an earlier world-first turn froze or deferred is released (applied, never dropped). */
   private releaseWorldFirst(): void {
-    if (this.frozen === null && this.deferredRoomMoves.length === 0 && this.pendingProduction.length === 0) return;
+    if (this.frozen === null && this.deferredRoomMoves.length === 0 && this.pendingProduction.length === 0 && this.summonPending.length === 0) return;
+    this.promoteSummons(null); // S9: a houseguest called and on the way arrives now, never dropped
     this.flushDeferredRoomMoves();
     this.frozen = null;
     this.shownHere = new Set();
@@ -1843,6 +1857,7 @@ export class GameSessionAdapter implements GameSession {
     if (seen) return seen.view;
     if (req.worldFirst !== true || this.worldFirstTurn !== id) return { snapshotId: "", minutes: 0, deferredApplied: 0, reason: "not-opted-in" };
     const me = this.house.player.id;
+    this.promoteSummons(id); // S9: the summons due at this settle join the waiting moves (and outrank any idle one)
     const wasHere = new Map<EntityId, Room>(this.deferredRoomMoves.map((d) => [d.id, this.presence!.get(d.id) as Room] as const));
     const roomBefore = this.presence.get(me);
     const partnersBefore = this.minuteMapOn() && roomBefore !== undefined ? this.partnerIdsHere(roomBefore, true) : new Set<EntityId>(); // S5: who the player was talking to before this settle moved anyone
@@ -1908,6 +1923,81 @@ export class GameSessionAdapter implements GameSession {
     const rs = this.roomEventStats(); console.warn(`[world-first] moves byCategory=${JSON.stringify(rs.byCategory)} refused=${rs.refused}`); // S3: measured for S4/S11 (counts of the latest 64 moves)
     console.warn(`[world-first] settle deferredApplied=${moved.length} waitTurns=${moved.length > 0 ? 1 : 0}`); // measured for slice S2: every deferred move waits exactly one turn by construction
     return view;
+  }
+  /** S9: a promised arrival failed at the settle: this turn's `summon` answer becomes one fixed public line (no reason, no room), so the narrator voices that they did not come after all. */
+  private retractSummons(id: EntityId): void {
+    const msg = this.worldFirstTurn;
+    if (msg === null) return; // a message that did not opt in carries no world block
+    const own = this.summonAnswers.find((a) => a.messageId === msg);
+    if (own && own.id !== id) { console.warn("[world-first] summons retraction not told: this message has its own answer"); return; }
+    const outcome: SummonOutcome = { outcome: "not-coming", cue: SUMMON_CUES.notAfterAll };
+    this.summonAnswers = [...this.summonAnswers.filter((a) => a.messageId !== msg), { messageId: msg, id, outcome }].slice(-2);
+    console.warn("[world-first] summon retracted: the promised arrival failed");
+  }
+  /** S9: a houseguest with a summons that has not been applied: an idle engine move of theirs waits. */
+  private summonHeld(id: EntityId): boolean { return this.summonPending.some((p) => p.id === id && this.playerTurnNo - p.turn <= SUMMON_HOLD_TURNS); }
+  /** S9: move the summons due now into the waiting moves (`messageId` null: all of them, a turn that did not opt in). A summons replaces any idle waiting move of the houseguest; it goes to where the player is at the flush. */
+  private promoteSummons(messageId: string | null): void {
+    if (this.summonPending.length === 0) return;
+    const stale = this.summonPending.filter((p) => this.playerTurnNo - p.turn > SUMMON_HOLD_TURNS);
+    if (stale.length > 0) { console.warn(`[world-first] summons dropped: never settled (${stale.length})`); this.summonPending = this.summonPending.filter((p) => !stale.includes(p)); } // a settle that never came must not hold a houseguest for ever
+    const due = this.summonPending.filter((p) => messageId === null || p.messageId !== messageId || p.due === "this");
+    this.summonPending = this.summonPending.filter((p) => !due.includes(p));
+    const mine = this.house && this.presence ? this.presence.get(this.house.player.id) : undefined;
+    if (!this.presence || mine === undefined) { if (due.length > 0) console.warn(`[world-first] summons dropped: the player is not placed (${due.length})`); return; }
+    for (const p of due) {
+      this.deferredRoomMoves = this.deferredRoomMoves.filter((d) => d.id !== p.id);
+      this.deferredRoomMoves.push({ id: p.id, to: mine as Room, cause: { category: "summoned", source: "summon" }, queuedAt: p.messageId, from: this.presence.get(p.id) as Room | undefined, promised: true });
+    }
+  }
+  /**
+   * World first (ORW-1247, S9 / TC-2.10): the player called houseguest `id`, who is in another room, in the opted-in message `messageId`. The engine decides (`decideSummon`): free and near -> they come at this message's settle
+   * (an arrival, public cue "comes over when you call"); free and far, or the settle already ran -> on the way, the arrival at the next settle; otherwise not coming, with only what the player could perceive and, when the
+   * player watched them step away this turn or last, that lead. Reads: the clock, the beds, the held talk, the ceremony, the talk-alone consent (keyed, no draw). Writes: only the summons list here; the arrival is a waiting move
+   * (`engineMoveNpc` rules: the player-facing room, tenure and zone; never the society's base map, never a random draw).
+   */
+  summonHouseguest(req: { id: EntityId; messageId: string }): SummonOutcome | null {
+    const id = String(req.id) as EntityId, msg = String(req.messageId);
+    if (!this.house || !this.live || !this.presence || this.live.playedGame !== true) return null;
+    const prior = this.summonAnswers.find((a) => a.messageId === msg);
+    if (prior) return prior.id === id ? { ...prior.outcome, ...(prior.outcome.lead ? { lead: { ...prior.outcome.lead } } : {}) } : null;
+    if (this.worldFirstTurn !== msg) return null;
+    const me = this.house.player.id;
+    const mine = this.presence.get(me), theirs = this.presence.get(id);
+    if (id === me || mine === undefined || theirs === undefined || !this.presenceActive().includes(id)) return null;
+    const away = this.notInHouseNow();
+    const awake = this.awakeNow();
+    const hold = this.talkHoldNow();
+    const visible = theirs !== mine && areVisible(mine, theirs) && !away?.has(id); // a stale seat of someone not in the house is no sighting
+    const base = {
+      sameRoom: theirs === mine, playerReachable: mine !== "diary-room", here: !away?.has(id), awake: !awake || awake.has(id), heldByEvent: this.houseEventInSession() !== null,
+      lockedTalk: hold?.private === true && hold.npc !== id, near: visible || areAdjacent(mine, theirs), visible, settled: this.settledViews.some((v) => v.messageId === msg),
+    };
+    const free = base.here && base.playerReachable && base.awake && !base.heldByEvent && !base.lockedTalk;
+    const verdict = decideSummon({ ...base, refuses: free && !this.talkAloneConsent(id) });
+    if (!verdict) return null;
+    const out: SummonOutcome = { outcome: verdict.outcome, cue: verdict.cue };
+    if (verdict.outcome === "not-coming" && !visible) {
+      const room = this.leadRoomFor(id, mine);
+      if (room !== undefined) out.lead = { roomName: this.roomRefOf(room) };
+    }
+    if (verdict.outcome !== "not-coming") this.summonPending.push({ id, messageId: msg, due: verdict.outcome === "comes" ? "this" : "next", turn: this.playerTurnNo });
+    this.summonAnswers = [...this.summonAnswers, { messageId: msg, id, outcome: out }].slice(-2);
+    console.warn(`[world-first] summon outcome=${out.outcome} lead=${out.lead ? 1 : 0}`); // measured for S11: the outcome split (counts only)
+    return { ...out, ...(out.lead ? { lead: { ...out.lead } } : {}) };
+  }
+  /** S9: the one room a declined call may name: where the player watched the houseguest step this turn or last (next door from the player's room, still where the player stands), or a closed room they were tracked into a moment ago. */
+  private leadRoomFor(id: EntityId, mine: Room): Room | undefined {
+    const w = this.watchedLeaves.get(id);
+    if (w && w.from === mine && this.playerTurnNo - w.turn <= 1) return w.to;
+    const t = this.trackedSightings?.get(id);
+    if (t && this.presenceTickCount - t.tick <= 1) return t.room;
+    return undefined;
+  }
+  /** S9: the answer to the player's call in `messageId`, in the shape the world block's `summon` field takes (slice S6): name, outcome, the public cue, and the lead as a short phrase. Null when there was none. */
+  summonAnswerFor(messageId: string): { name: string; outcome: SummonOutcome["outcome"]; cue: string; lead?: string } | null {
+    const a = this.summonAnswers.find((x) => x.messageId === String(messageId));
+    return a ? { name: this.nameOf(a.id), outcome: a.outcome.outcome, cue: a.outcome.cue, ...(a.outcome.lead ? { lead: `last seen heading for ${a.outcome.lead.roomName}` } : {}) } : null;
   }
   /** The picture of the house as of now, ids and public words only. */
   private buildSnapshot(messageId: string, mustVoice: TurnFactsView["mustVoice"]): TurnFactsView {
@@ -7558,7 +7648,7 @@ export class GameSessionAdapter implements GameSession {
     // had; rebuild the hold from that so a resumed tick keeps the base exactly as uninterrupted play would.
     this.ceremonyHeld = null; this.ceremonyBasePlayerRoom = null;
     this.ceremonyBeat = null; // memory-only: a restore into a live adapter must not read the previous game's scene
-    this.worldFirstTurn = null; this.frozen = null; this.shownHere = new Set(); this.shownRoom = undefined; this.facts = []; this.deferredRoomMoves = []; this.pendingProduction = []; this.settledViews = []; this.worldFirstMinutes = 0; // ORW-1247 S1: the world-first memory belongs to the game that was running
+    this.worldFirstTurn = null; this.frozen = null; this.shownHere = new Set(); this.shownRoom = undefined; this.facts = []; this.deferredRoomMoves = []; this.pendingProduction = []; this.settledViews = []; this.summonPending = []; this.summonAnswers = []; this.watchedLeaves = new Map(); this.worldFirstMinutes = 0; // ORW-1247 S1: the world-first memory belongs to the game that was running
     { // S4: the step's counters and, for an opted-in turn in progress, the per-turn memory come back from the save. Tolerant: every field defaults, a key without a turn marker means no opted-in turn in progress, unknown fields are ignored.
       const wf = core.worldFirst;
       const usedWorldFirst = this.worldFirstMsgNo > 0 || this.lastPartnerPullMinute !== null || this.diaryAwayPartners.size > 0; // read before the counters below are replaced
