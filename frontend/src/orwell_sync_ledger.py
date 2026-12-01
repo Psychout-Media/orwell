@@ -162,6 +162,7 @@ BUMPING_WRITES = frozenset({
     "accuseTie", "callInFavor", "askToTalkAlone", "confront", "askJuror", "submitDecision", "hangOut", "nap", "requestSelfEviction", "cancelSelfEviction",
     "raiseSpectatorChoice", "formAlliance", "joinAlliance", "createCharacter", "preSeedCast", "recordCastGenesis", "advanceToFinale",
     "runCompetition",
+    "settleWorld",  # ORW-1247 (world first): applies the turn's moves and the freeze, persists
 })
 
 #: Engine calls that are NOT reads but do not bump beatSeq: the "backgroundPersist" enrichments (durable save, no commit, no beatSeq
@@ -176,7 +177,7 @@ NON_BUMPING_WRITES = frozenset({
     # reads that are not in the read cache's PURE_READS
     "getOffscreenSceneSkeletons", "recordPromiseTerm", "dayLedger", "openLedgerHere", "groupsAwaitingWords", "allianceNameTickets", "recallSceneMemories", "seasonRetrospective", "sealedFromHouse",
     "knowledgeScopeManifest", "producerVault", "premiereIntros", "finaleView", "getPortraitPrompt", "sandboxHealth",
-    "inspectNonVaultState", "getBehavioralFlags", "playerTagline", "worldSnapshotView", "endOfSessionSummary", "askProducers",
+    "turnFacts", "inspectNonVaultState", "getBehavioralFlags", "playerTagline", "worldSnapshotView", "endOfSessionSummary", "askProducers",
 })
 
 # ── ORW-1014: who made the turn's engine change - the narrator's tool call, or a belt? ──

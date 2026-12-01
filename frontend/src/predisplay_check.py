@@ -683,7 +683,51 @@ def _claim_stats() -> "dict[str, Any]":
         return {}
 
 
+def with_turn_facts(state: Any, facts: Any) -> Any:
+    """ORW-1247 (world first): `state` with the player's room, who is in it and who sleeps taken from the turn's frozen snapshot (`turnFacts`), so the check reads the SAME facts the narrator's prompt was
+    built from, not a board the engine has moved since. A NEW dict (inputs unchanged). Entries are matched by id; a houseguest the snapshot names but the live board cannot name stays out (the check works
+    from names). No facts, or an unreadable shape => `state` as it is."""
+    try:
+        if not isinstance(state, dict) or not isinstance(facts, dict):
+            return state
+        out = dict(state)
+        wh = dict(state.get("whereabouts")) if isinstance(state.get("whereabouts"), dict) else None
+        here = facts.get("here")
+        if wh is not None:
+            if isinstance(facts.get("room"), str) and facts["room"]:
+                wh["room"] = facts["room"]
+            if isinstance(here, list):
+                keep = {str(i) for i in here}
+                wh["present"] = [p for p in (wh.get("present") or []) if isinstance(p, dict) and str(p.get("id")) in keep]
+            out["whereabouts"] = wh
+        asleep = facts.get("asleep")
+        if isinstance(asleep, list) and isinstance(state.get("asleep"), list):
+            sleepers = {str(i) for i in asleep}
+            out["asleep"] = [a for a in state["asleep"] if isinstance(a, dict) and str(a.get("id")) in sleepers]
+        return out
+    except Exception:  # failsoft-ok: an unreadable snapshot never changes the check
+        return state
+
+
+def _turn_facts_of(owner: Any) -> Any:
+    try:
+        from src import world_first_turn
+        return world_first_turn.facts_for_owner(owner)
+    except Exception:  # failsoft-ok: no snapshot module state means no overlay
+        return None
+
+
 async def _usable_state(owner: Any) -> "tuple[Any, str]":
+    """The board the check reads. With a world-first snapshot for this turn the room, the company and the sleepers come from it (`with_turn_facts`); otherwise exactly `_live_state`."""
+    state, why = await _live_state(owner)
+    if state is not None:
+        facts = _turn_facts_of(owner)
+        if facts is not None:
+            state = with_turn_facts(state, facts)
+    return state, why
+
+
+async def _live_state(owner: Any) -> "tuple[Any, str]":
     """(state, "") or (None, skip reason). The cached state when fresh; otherwise ONE bounded getGameState read (ORW-408: a narrator turn writes, which drops the cache, so a
     peek-only check skipped almost every reply). The read is single-flight and stored by `engine_read_cache`, so the rewrite's synchronous `peek` right after sees it too. Never
     waits longer than `predisplay_read_timeout_s()`; a timeout or failure is a counted skip and backs off 10 s so a slow engine cannot tax every chunk."""
@@ -938,7 +982,9 @@ def _parts(text: str) -> "list[str]":
 def _fresh_state(owner: Any):
     from src import engine_read_cache
     from src.zero_clocks import zero_clocks_on
-    return engine_read_cache.peek("getGameState", owner, fields=_STATE_FIELDS), zero_clocks_on()
+    st = engine_read_cache.peek("getGameState", owner, fields=_STATE_FIELDS)
+    facts = _turn_facts_of(owner)
+    return (with_turn_facts(st, facts) if st is not None and facts is not None else st), zero_clocks_on()
 
 
 def split_at_wall_drop(before: str, after: str, owner: Any) -> "Optional[RewriteSplit]":

@@ -5781,7 +5781,19 @@ async def _faith_build_start_snapshot(owner):
             return None
         t = _faith_time_block(gs)
         t["asOf"] = "turn-start"
-        return {"time": t, "board": {k: gs.get(k) for k in _FAITH_PRESENCE_FIELDS if k in gs}}
+        board = {k: gs.get(k) for k in _FAITH_PRESENCE_FIELDS if k in gs}
+        try:  # ORW-1247 (world first): the room and company the narrator's prompt was built from are the turn's frozen snapshot, not a read taken after the engine moved on
+            from src import world_first_turn as _wft
+            _facts = _wft.facts_for_owner(owner)
+            if _facts is not None:
+                if isinstance(_facts.get("room"), str) and _facts["room"] and "room" in board:
+                    board["room"] = _facts["room"]
+                if isinstance(_facts.get("here"), list) and isinstance(board.get("present"), list):
+                    _keep = {str(i) for i in _facts["here"]}
+                    board["present"] = [p for p in board["present"] if isinstance(p, dict) and str(p.get("id")) in _keep]
+        except Exception as _fs_exc:
+            _failsoft_note("agent_loop:_faith_build_start_snapshot:world-first", _fs_exc)
+        return {"time": t, "board": board}
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_faith_build_start_snapshot", _fs_exc)
         return None

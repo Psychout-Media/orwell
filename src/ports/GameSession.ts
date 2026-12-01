@@ -1325,6 +1325,10 @@ export interface MomentPromptReq {
    * the entrance `voiced` and the prompt says so (no re-voicing, no upcoming speaker). Presentation only; absent/false => byte-identical.
    */
   entranceVoiced?: boolean;
+  /** ORW-1247 (world first, S2): the front end's per-turn opt-in (only sent under ORWELL_WORLD_FIRST). The narrator prompt stops inviting `feltMinutes`. Absent/false => byte-identical. */
+  worldFirst?: boolean;
+  /** ORW-1247 (world first): the `snapshotId` `settleWorld` returned for this turn, sent with `worldFirst`. Carried for the world block; ignored while the engine builds none. */
+  snapshotId?: string;
 }
 
 /**

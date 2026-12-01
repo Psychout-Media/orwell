@@ -140,7 +140,7 @@ def _clear_error() -> None:
 # anti-stale ladders do not climb against it.
 _INTEGRITY_REFUSAL: dict = {}
 _REFUSED_TURN: dict = {}
-_MUTATING_OK_CLEARS = frozenset({"advanceGame", "submitDecision", "turnIn", "nap", "createCharacter", "noteMessage", "runCompetition"})
+_MUTATING_OK_CLEARS = frozenset({"advanceGame", "submitDecision", "turnIn", "nap", "createCharacter", "noteMessage", "runCompetition", "settleWorld"})  # ORW-1247 (world first): settleWorld is a committing write like noteMessage
 
 
 def _is_structured_nap_refusal(name: str, data) -> bool:
@@ -1210,14 +1210,20 @@ def set_entrance_voiced(user, voiced: bool) -> None:
 
 
 async def get_moment_prompt(moment: str | None = None, user: str | None = None, timeout: float | None = None,
-                            brief: dict | None = None) -> dict:
+                            brief: dict | None = None, world_first: bool = False, snapshot_id: str | None = None) -> dict:
     """The managed system prompt to inject for this user's current (or given) moment.
 
     ``brief`` (Showrunner memory, ORWELL_SHOW_BRIEF): when given, the engine also returns ``showBrief`` — the
-    terminal Show Brief for this turn. Omitted (the default) ⇒ the call and its response are byte-identical."""
+    terminal Show Brief for this turn. Omitted (the default) ⇒ the call and its response are byte-identical.
+    ORW-1247 (world first): ``world_first=True`` (only ever passed under ``settings.world_first_enabled()``) sends ``worldFirst`` (the narrator prompt stops inviting ``feltMinutes``) and ``snapshot_id`` sends the
+    ``snapshotId`` ``settleWorld`` returned for this turn; False / None send nothing, so the request is exactly main's."""
     args: dict = {}
     if moment:
         args["moment"] = moment
+    if world_first is True:
+        args["worldFirst"] = True
+        if isinstance(snapshot_id, str) and snapshot_id:
+            args["snapshotId"] = snapshot_id
     if brief is not None:
         args["brief"] = brief
     if _ENTRANCE_VOICED.get(str(user or "")):
@@ -2022,6 +2028,20 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     ORW-1247 (world first): ``world_first=True`` (only ever passed when ``settings.world_first_enabled()``) sends the per-turn opt-in ``worldFirst``; False sends nothing, so the request is exactly main's."""
     ids = [str(i) for i in (with_ids or []) if isinstance(i, str) and i]
     return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"worldFirst": True} if world_first is True else {})}, user=user)
+
+
+async def settle_world(message_id: str, user: str | None = None, world_first: bool = True, timeout: float | None = None) -> dict:
+    """ORW-1247 (world first, S2): ask the engine to settle the world for ONE player message, once, after every engine write that comes before the narrator. Idempotent per ``message_id`` (a retry returns the
+    stored view). Returns ``{ snapshotId, minutes, deferredApplied }``; ``snapshotId`` names the frozen view the prompt and the reply check both read. Public facts only, no Vault."""
+    return await _call("settleWorld", {"messageId": str(message_id), **({"worldFirst": True} if world_first is True else {})}, user=user,
+                       timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
+
+
+async def turn_facts(snapshot_id: str, user: str | None = None, timeout: float | None = None) -> dict | None:
+    """ORW-1247 (world first, S2): what ``settleWorld`` froze under ``snapshot_id``: ``{ snapshotId, room, here, awake, asleep, partOfDay, mustVoice }`` (ids, public facts only), or None when the engine no
+    longer holds it (a restart: snapshots are memory-only). A pure read."""
+    res = await _call("turnFacts", {"snapshotId": str(snapshot_id)}, user=user, timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
+    return res if isinstance(res, dict) and res.get("snapshotId") else None
 
 
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:
