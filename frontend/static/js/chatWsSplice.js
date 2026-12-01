@@ -120,7 +120,18 @@ export function _wsResetRound() { _wsRound = null; _wsRichRun = false; }
 // handleChatSubmit calls this (an ES imported binding is read-only, so it can't reassign _wsRound
 // itself). The inbound consumer then renders reply frames into the pinned holder and runs the
 // settle on `done`.
-export function _wsPinRound(round) { _wsRound = round; }
+export function _wsPinRound(round) {
+  // ORW-1235: a window reloaded during a held reply mounts an OBSERVER waiting holder (the in-flight signal) and, on a slow boot, its outbox can then re-send the
+  // same turn, which pins a SENDER holder: two waiting bubbles for one reply. An observer round that has shown nothing yet gives way to the pinned one (its
+  // spinner and holder go, its render lock is released); one with text is left alone.
+  const prior = _wsRound;
+  if (prior && prior !== round && !prior.clientMsgId && !prior.reply && !prior.reasoning) {
+    try { if (prior._spinner) prior._spinner.destroy(); } catch (_) { /* best-effort */ }
+    try { if (prior.holder) prior.holder.remove(); } catch (_) { /* best-effort DOM cleanup */ }
+    try { if (prior.sessionId) chatState._resumingStreams.delete(prior.sessionId); } catch (_) { /* Set may be absent in a bare import */ }
+  }
+  _wsRound = round;
+}
 
 export function _wsEnsureRound() {
   if (_wsRound && _wsRound.holder && _wsRound.holder.isConnected) return _wsRound;
@@ -272,6 +283,17 @@ export function _onWsRunBoundary() {
   // feedback instead of a blank window; the new run's deltas then render into this same holder.
   const round = _wsEnsureRound();
   if (round && round.holder && !round._spinner) {
+    try { round._spinner = _mountThinkingSpinner(round.holder); } catch (_) { /* best-effort UX only */ }
+  }
+}
+
+// ORW-1235 (hold until checked): a window that joins, reloads or reconnects while a game reply is being written gets no delta until the whole checked
+// reply lands, so the chat subscribe ack's `running` flag (orwellWs → `orwell:ws-run-inflight`) is its only sign a reply is coming. Mount the observer's
+// holder + the same "Responding" spinner the run boundary mounts; the first delta destroys it as usual. The sender keeps its own spinner (guard as above).
+export function _onWsRunInFlight() {
+  try { if (chatState._streamSessionId) return; } catch (_) { /* observer path only */ }
+  const round = _wsEnsureRound();
+  if (round && round.holder && !round._spinner && !round.reply) {
     try { round._spinner = _mountThinkingSpinner(round.holder); } catch (_) { /* best-effort UX only */ }
   }
 }

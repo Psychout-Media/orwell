@@ -68,6 +68,8 @@ def _drive(monkeypatch, *, rounds_scripts, redo="", state=STATE, tool_calls=None
             yield f'data: {json.dumps({"type": "tool_calls", "calls": sc["calls"]})}\n\n'
         if sc.get("usage"):
             yield f'data: {json.dumps({"type": "usage", "data": sc["usage"]})}\n\n'
+        if sc.get("finish"):  # ORW-1235: a round's terminal finish_reason ("length" = cut off by the token cap)
+            yield f'data: {json.dumps({"type": "finish", "reason": sc["finish"]})}\n\n'
         yield "data: [DONE]\n\n"
     monkeypatch.setattr(al, "stream_llm_with_fallback", fake_stream)
 

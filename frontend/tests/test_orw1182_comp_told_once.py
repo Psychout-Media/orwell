@@ -73,3 +73,71 @@ def test_the_competition_steer_says_the_player_is_reported_never_acted_out():
     t = ch._competition_scene_steer([("comp-elimination", "Houseguest One is out; 3 remain")])
     low = t.lower()
     assert "never write the player's own fall" in low and "earlier replies" in low
+
+
+# ---- ORW-1189: told exits persist in the engine; the player's own fall is reported, never acted out ----
+def test_restart_mid_competition_reseeds_the_told_exits_from_the_engine():
+    u = _fresh("u1189a")
+    engine_state = {"ceremony": {"competition": {"out": STATE["ceremony"]["competition"]["out"], "stillIn": [], "told": [{"id": "npc:1", "name": "Vanessa Cole"}]}}}
+    calls = []
+
+    async def fake_state(user=None, timeout=None):
+        calls.append(user)
+        return engine_state
+
+    oe = importlib.import_module("src.orwell_engine")
+    orig = oe.get_game_state
+    oe.get_game_state = fake_state
+    try:
+        text = "Vanessa wobbles and falls out of the round again. Kai laughs at the wall."
+        assert cr.screen(u, text) == (text, []), "a restarted process has no ledger: nothing is cut until it is re-seeded"
+        asyncio.run(cr.ensure(u))
+        kept, dropped = cr.screen(u, text)
+    finally:
+        oe.get_game_state = orig
+    assert "Vanessa" not in kept and "Kai laughs" in kept
+    assert [r for r, _ in dropped] == ["told-exit"]
+    assert len(calls) == 1
+
+
+def test_after_turn_marks_the_engine_before_reading_the_floor():
+    u = _fresh("u1189b")
+    order = []
+
+    async def fake_mark(user=None):
+        order.append("mark")
+        return {"marked": ["npc:1"]}
+
+    async def fake_state(user=None, timeout=None):
+        order.append("state")
+        return STATE
+
+    oe = importlib.import_module("src.orwell_engine")
+    o1, o2 = oe.mark_competition_voiced, oe.get_game_state
+    oe.mark_competition_voiced, oe.get_game_state = fake_mark, fake_state
+    try:
+        asyncio.run(cr.after_turn(R1, u))
+    finally:
+        oe.mark_competition_voiced, oe.get_game_state = o1, o2
+    assert order == ["mark", "state"]
+    kept, _ = cr.screen(u, "Vanessa falls again. Kai waves.")
+    assert "Vanessa" not in kept
+
+
+def test_the_players_own_fall_is_cut_but_the_plain_report_stays():
+    u = _fresh("u1189c")
+    cr.record_turn(u, "The horn sounds over the course today.", {"ceremony": {"competition": {"out": [], "stillIn": [{"id": "player", "name": "Kai"}]}}})
+    text = ("You slip on the second wall and tumble into the mud. You lose your grip on the rope. "
+            "The game says you are out of the round. Vanessa says \"you fell hard\" with a grin.")
+    kept, dropped = cr.screen(u, text)
+    assert "slip" not in kept and "lose your grip" not in kept
+    assert "you are out of the round" in kept and "you fell hard" in kept
+    assert [r for r, _ in dropped] == ["player-fall", "player-fall"]
+
+
+def test_the_player_fall_cut_is_off_outside_a_live_competition():
+    u = _fresh("u1189d")
+    t = "You slip on the wet tiles by the pool and catch the rail."
+    assert cr.screen(u, t) == (t, [])
+    cr.record_turn(u, t, {"ceremony": {}})
+    assert cr.screen(u, t) == (t, [])
