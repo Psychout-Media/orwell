@@ -1,5 +1,7 @@
 # 0102 — Weekly recap + cliffhanger (each HOH-week is an episode)
 
+> **Superseded in part by [ADR 0025](../decisions/0025-the-premiere-order.md) (2026-12-01):** the premiere order (opening mingle, circle, second mingle, first HOH) described in the Day-1 entry of the product-owner log is replaced by the single order in ADR 0025.
+
 > **Status:** ✅ **BUILT (engine side), 2026-07-05 — the REDESIGNED daily recap (#884).** Per the owner's
 > 2026-06-27 redesign below, this shipped as a **daily "day in review" digest** fired at the player's own
 > in-game **bedtime** (`turnIn`, ADR 0006) — REPLACING the weekly-recap mechanic this file originally

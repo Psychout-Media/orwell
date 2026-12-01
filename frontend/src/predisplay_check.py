@@ -13,6 +13,10 @@ Pure functions, fail-open, no rng.
 
 ORW-715 adds two more, from the engine's own ceremony facts (`ceremony.veto.decision`, `eviction.evictee`), checked INCLUDING quoted speech (a houseguest voicing the result is how an invented one reaches the
 player): veto-decision (a veto decision stated before the engine made one, or the wrong one: use / not use / who came down / the replacement) and evictee-named (a different houseguest named as evicted).
+
+ORW-408 adds binding-deal (a deal with a houseguest the player holds none with, or a standing deal narrated as broken; `deals`) and meeting-answer (this week's house meeting's accused voiced answering
+other than the engine's fixed answer, or the player's answer given for them; `houseMeetingHeard`). Where the player is (player-room) and who is in the room (absent-present, via the presence wall) were
+added earlier (#3427, #3435).
 """
 from __future__ import annotations
 
@@ -23,7 +27,9 @@ from typing import Any, Iterable, NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
-_STATE_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "earlyMorning")  # the only parts of the cached board the checks read
+# the only parts of the cached board the checks read. ORW-408: "deals" and "houseMeetingHeard" (binding deals, a house meeting's answer); "alliances", "alliancePitches" and "house" because
+# claim_commit (ORW-1156/1178/1190) reads them from this same state and was handed a copy without them (every standing deal or alliance read as absent).
+_STATE_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "earlyMorning", "deals", "houseMeetingHeard", "alliances", "alliancePitches", "house")
 FACT_ASLEEP = "asleep-speaks"
 FACT_CLOCK = "clock-time"
 FACT_SCHEDULE = "schedule-words"
@@ -36,6 +42,8 @@ FACT_TIME_JUMP = "time-jump"  # ORW-1150: the narration passes the night (mornin
 FACT_BED_WORD = "bed-word"  # ORW-1150: a bed word the room's real beds do not have ("double" in a room of singles)
 FACT_SLEEPER_ROOM = "sleeper-room"  # ORW-1150: a sleeping houseguest the engine does not have in the player's room is narrated in a bed there
 FACT_ABSENT = "absent-present"  # ORW-408: someone who is not in the room speaks or acts there (the presence wall detects it)
+FACT_DEAL = "binding-deal"  # ORW-408: a deal with a houseguest the player holds no deal with, or a standing deal narrated as broken
+FACT_MEETING = "meeting-answer"  # ORW-408 (ORW-562): the accused at this week's house meeting voiced answering other than the engine's fixed answer, or the player's answer given for them
 
 # The sleeper is only MENTIONED (asleep, snoring, in bed, dreaming): allowed. Anything else near their name with a voice or a movement is a conflict.
 _SLEEP_OK_RE = re.compile(r"\b(?:asleep|sleep\w*|snor\w+|slumber\w*|dream\w*|turned\s+in|in\s+(?:his|her|their)\s+bed|in\s+bed|under\s+the\s+covers|out\s+cold|fast\s+asleep)\b", re.IGNORECASE)
@@ -418,6 +426,139 @@ def player_room_conflict(text: str, whereabouts: Any, *, in_quote: bool = False)
         return None
 
 
+# ── ORW-408: binding deals the player holds ────────────────────────────────────────────────────────────────────────
+# `getGameState.deals` lists every deal the player is party to with its status (open / kept / broken; a lapsed deal is not listed). Two narration shapes contradict it:
+#   * a deal WITH a named houseguest the player holds no deal with at all ("your deal with Mara", "the deal you struck with Mara", "you and Mara shook on a deal");
+#   * a standing (open or kept) deal narrated as broken ("Mara broke your deal", "your deal with Mara is off").
+# Only narration (quoted talk can be a lie or a bluff), only houseguests the board names (case-sensitive whole names), never a modal, conditional, future or question. A deal the turn itself committed
+# (makeDeal / submitDecision) is backed even before the board shows it.
+_DEAL_NOUN = r"(?:deal|agreement|bargain|arrangement)"
+_DEAL_NOT_NOW_RE = re.compile(r"\b(?:if|unless|whether|would|could|might|may|maybe|perhaps|should|suppose|wonder\w*|what\s+if|will|won't|going\s+to|about\s+to|want\w*|hope\w*|offer\w*|propos\w*|pitch\w*|"
+                              r"no|not|never|without)\b|n't\b|\?", re.IGNORECASE)
+_DEAL_BROKEN_VERB = r"(?:broke|breaks|has\s+broken|had\s+broken|went\s+back\s+on|goes\s+back\s+on|reneged\s+on|reneges\s+on|tore\s+up|walked\s+away\s+from)"
+_DEAL_OFF = r"(?:broken|off|dead|over|void|finished|done\s+for)"
+
+
+def _people(state: dict) -> "list[str]":
+    names = {str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("name")}
+    for d in state.get("deals") or []:
+        for p in (d.get("parties") or []) if isinstance(d, dict) else []:
+            if isinstance(p, dict) and p.get("name") and p.get("id") != "player":
+                names.add(str(p.get("name")))
+    return sorted(names)
+
+
+def _deal_status_with(state: dict, person: str) -> "list[str]":
+    forms = set(_name_forms(person))
+    out = []
+    for d in state.get("deals") or []:
+        if not isinstance(d, dict):
+            continue
+        if any(isinstance(p, dict) and p.get("id") != "player" and (str(p.get("name") or "") in forms or set(_name_forms(p.get("name"))) & forms) for p in d.get("parties") or []):
+            out.append(str(d.get("status") or "open"))
+    return out
+
+
+def _deals_held_line(state: dict) -> str:
+    who = []
+    for d in state.get("deals") or []:
+        if isinstance(d, dict) and str(d.get("status") or "open") in ("open", "kept"):
+            who += [str(p.get("name")) for p in d.get("parties") or [] if isinstance(p, dict) and p.get("name") and p.get("id") != "player"]
+    who = sorted(set(who))
+    return ("the player's standing deals are with " + " and ".join(who)) if who else "the player holds no standing deal with anyone"
+
+
+def deal_conflict(text: str, state: Any, owner: Any = None, *, in_quote: bool = False) -> Optional[str]:
+    """The correction detail for the first deal the narration gets wrong against `state["deals"]`, or None. Pure apart from the turn-commit read; fail-open."""
+    try:
+        if not text or not isinstance(state, dict) or "deals" not in state:
+            return None  # no deals read on this board: nothing to hold the narration to
+        people = _people(state)
+        if not people:
+            return None
+        forms = sorted({f for n in people for f in _name_forms(n)}, key=len, reverse=True)
+        nm = r"(?-i:(?P<who>" + "|".join(re.escape(f) for f in forms) + r"))(?!\w)"
+        has = [
+            re.compile(r"\byour\s+(?:\w+\s+){0,2}?" + _DEAL_NOUN + r"\s+with\s+" + nm, re.IGNORECASE),
+            re.compile(r"\bthe\s+(?:\w+\s+){0,2}?" + _DEAL_NOUN + r"\s+(?:that\s+)?you(?:['\u2019]ve|\s+have|\s+had)?\s+(?:\w+\s+)?(?:made|struck|cut|sealed|shook\s+on|have|had|share|shared|hold|held)\s+with\s+" + nm, re.IGNORECASE),
+            re.compile(r"(?<!\w)" + nm + r"['\u2019]s\s+(?:\w+\s+){0,2}?" + _DEAL_NOUN + r"\s+with\s+you\b", re.IGNORECASE),
+            re.compile(r"\byou\s+and\s+" + nm + r"\s+(?:\w+\s+)?(?:have|had|made|struck|cut|sealed|shook\s+on|share|shared|hold|held)\s+(?:a|the|your|that|this|an)\s+(?:\w+\s+){0,2}?" + _DEAL_NOUN + r"\b", re.IGNORECASE),
+        ]
+        broken = [
+            re.compile(r"(?<!\w)" + nm + r"\s+(?:\w+ly\s+)?" + _DEAL_BROKEN_VERB + r"\s+(?:your|the|their|his|her|that|our)\s+(?:\w+\s+){0,2}?" + _DEAL_NOUN + r"\b", re.IGNORECASE),
+            re.compile(r"\b(?:your|the)\s+(?:\w+\s+){0,2}?" + _DEAL_NOUN + r"\s+with\s+" + nm + r"\s+(?:is|was|has\s+been)\s+(?:now\s+)?" + _DEAL_OFF + r"\b", re.IGNORECASE),
+        ]
+        committed = None
+        for sent in _sentences(_outside_quotes(text, in_quote)):
+            if _DEAL_NOT_NOW_RE.search(sent):
+                continue
+            for rx in broken:
+                m = rx.search(sent)
+                if m:
+                    st = _deal_status_with(state, m.group("who"))
+                    if st and "broken" not in st:
+                        return f"the deal with {m.group('who')} is still standing; it was not broken"
+            for rx in has:
+                m = rx.search(sent)
+                if m and not _deal_status_with(state, m.group("who")):
+                    if committed is None:
+                        try:
+                            from src import claim_commit
+                            committed = owner is not None and claim_commit.committed(owner, ("makeDeal", "submitDecision"))
+                        except Exception:  # failsoft-ok: no commit read means the board decides
+                            committed = False
+                    if not committed:
+                        return f"the player has no deal with {m.group('who')}; {_deals_held_line(state)}"
+        return None
+    except Exception:  # failsoft-ok: orw408-deal (an unreadable check never holds narration)
+        return None
+
+
+# ── ORW-408 (ORW-562): a house meeting's answer ────────────────────────────────────────────────────────────────────
+# `getGameState.houseMeetingHeard` is this week's house meeting the player heard: who called it, who was accused, and the accused's answer (deny / admit / redirect), which the engine fixes "now and in later
+# turns". Absent the answer, the accused is the player and has not answered. A narration sentence whose subject is the accused and that voices another answer contradicts it; while the player's answer is
+# outstanding, narration that answers for them ("you deny it") does. Negated, hedged, future and question sentences say nothing about what was answered.
+_ADMIT = (r"(?:admit(?:s|ted)?|confess(?:es|ed)?|owns?\s+up|owned\s+up|comes?\s+clean|came\s+clean|concede[sd]?|cop(?:s|ped)?\s+to|fess(?:es|ed)?\s+up|pleads?\s+guilty|pleaded\s+guilty|"
+          r"(?:says|said)\s+(?:\w+\s+)?did\s+it|takes?\s+(?:the\s+)?(?:blame|responsibility)|took\s+(?:the\s+)?(?:blame|responsibility))")
+_DENY = (r"(?:den(?:y|ies|ied)|(?:flatly|firmly)\s+den(?:y|ies|ied)|insist(?:s|ed)?\s+(?:that\s+)?(?:\w+\s+){0,2}?(?:never|didn['\u2019]t|did\s+not)|swears?\s+(?:that\s+)?(?:\w+\s+){0,2}?(?:never|didn['\u2019]t|did\s+not)|"
+         r"swore\s+(?:that\s+)?(?:\w+\s+){0,2}?(?:never|didn['\u2019]t|did\s+not)|rejects?\s+(?:the|it|every)|rejected\s+(?:the|it|every))")
+_MEET_NOT_NOW_RE = re.compile(r"\b(?:if|unless|whether|would|could|might|may|maybe|perhaps|should|suppose|wonder\w*|what\s+if|will|won't|going\s+to|about\s+to|want\w*|hope\w*|refus\w+|"
+                              r"instead\s+of|rather\s+than|tries?\s+to|tried\s+to|urge\w*|ask\w*|wait\w*|expect\w*)\b|\?", re.IGNORECASE)  # a negation sits between the subject and the verb, which `lead` never spans
+
+
+def meeting_answer_conflict(text: str, meeting: Any, *, in_quote: bool = False) -> Optional[str]:
+    """The correction detail when the narration voices the accused's answer other than the engine's (or answers for the player), else None. Pure, fail-open."""
+    try:
+        if not text or not isinstance(meeting, dict) or not meeting.get("accused"):
+            return None
+        accused = str(meeting["accused"])
+        answer = meeting.get("answer")
+        awaiting = bool(meeting.get("awaitingAnswer")) and answer is None
+        if answer not in ("deny", "admit", "redirect") and not awaiting:
+            return None
+        forms = [re.escape(f) for f in _name_forms(accused)]
+        subj = r"(?:(?-i:" + "|".join(forms) + r")(?!\w)" + (r"|\byou" if awaiting else "") + r")"
+        lead = r"(?:,[^,.!?]{0,40},)?\s+(?:\w+ly\s+|just\s+|simply\s+|finally\s+|then\s+|instead\s+)*"
+        admit_rx = re.compile(subj + lead + _ADMIT + r"\b", re.IGNORECASE)
+        deny_rx = re.compile(subj + lead + _DENY + r"\b", re.IGNORECASE)
+        for sent in _sentences(_outside_quotes(text, in_quote)):
+            if _MEET_NOT_NOW_RE.search(sent):
+                continue
+            a, d = admit_rx.search(sent), deny_rx.search(sent)
+            if awaiting and (a or d):
+                return "the player has not answered the accusation; it stands unanswered until the player answers in their own words, so never deny, admit or deflect for them"
+            if answer == "deny" and a:
+                return f"{accused} DENIED it at the house meeting; that answer is fixed, so {accused} does not admit, confess or concede it"
+            if answer == "admit" and d:
+                return f"{accused} ADMITTED it at the house meeting; that answer is fixed, so {accused} does not deny it"
+            if answer == "redirect" and (a or d):
+                to = str(meeting.get("redirectTo") or meeting.get("caller") or "the caller")
+                return f"{accused} turned it back on {to} at the house meeting; that answer is fixed, so {accused} neither admits it nor flatly denies it"
+        return None
+    except Exception:  # failsoft-ok: orw408-meeting (an unreadable check never holds narration)
+        return None
+
+
 def find_conflicts(text: str, state: Any, *, zero_clocks: bool, in_quote: bool = False, owner: Any = None) -> "list[str]":
     """The hard-fact conflicts in `text` against the Vault-free `getGameState` dict. Returns fact ids, e.g. ["clock-time"]. Fail-open: any hiccup => [].
     Derived from `conflict_details` (review of #2723) so a hard fact is defined in one place."""
@@ -438,6 +579,8 @@ def correction_for(fact: str) -> str:
         FACT_SLEEPER_ROOM: "A sleeping houseguest was put in a bed in the player's room; narrate sleepers only where the game has them.",
         FACT_PLAYER_ROOM: "The narration put the player in a room they are not in; keep them where the game has them.",
         FACT_EVENT_ROOM: "The house is called to, or gathered in, a room other than the one the game staged the event in; name only the engine's room.",
+        FACT_DEAL: "A deal was narrated that the player does not hold, or a standing deal was narrated as broken; name only the deals the game lists.",
+        FACT_MEETING: "The house meeting's accused was voiced answering other than the game's fixed answer; voice only the engine's answer.",
     }.get(fact, "")
 
 
@@ -769,6 +912,12 @@ def conflict_details(text: str, state: Any, *, zero_clocks: bool, in_quote: bool
         mine = player_room_conflict(text, state.get("whereabouts"), in_quote=in_quote)
         if mine:
             out.append(Conflict(FACT_PLAYER_ROOM, mine))
+        deal = deal_conflict(text, state, owner, in_quote=in_quote)
+        if deal:
+            out.append(Conflict(FACT_DEAL, deal))
+        meet = meeting_answer_conflict(text, state.get("houseMeetingHeard"), in_quote=in_quote)
+        if meet:
+            out.append(Conflict(FACT_MEETING, meet))
         if owner is not None:  # ORW-1156: a claim of a bed, an alliance or a deal with no commit behind it (needs the turn's commits, so only with an owner)
             from src import claim_commit
             for fact, detail in claim_commit.claim_conflicts(text, state, owner, in_quote=in_quote):
@@ -920,6 +1069,8 @@ def _correction_line(c: Conflict) -> str:
         return f"{who} in the room with the player; no one else speaks or acts here."
     if c.fact == FACT_PLAYER_ROOM:
         return f"The player is in {c.detail}; do not move or place them anywhere else."
+    if c.fact in (FACT_DEAL, FACT_MEETING):
+        return (c.detail[:1].upper() + c.detail[1:] + ".") if c.detail else correction_for(c.fact)
     from src import claim_commit
     if c.fact in claim_commit.FACTS:  # ORW-1156
         return claim_commit.correction_for(c.fact, c.detail)

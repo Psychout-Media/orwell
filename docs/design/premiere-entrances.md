@@ -1,5 +1,7 @@
 # A9 - Premiere entrances + the champagne toast (`ORWELL_PREMIERE_ENTRANCES`, default OFF)
 
+> **Superseded in part by [ADR 0025](../decisions/0025-the-premiere-order.md) (2026-12-01):** the premiere order, the toast batch of two and the walk-in bed claims here are replaced by the single order in ADR 0025.
+
 PO (Ryne 2026-11-04, brief: orwell-playtest/bdd-audit/design/premiere-entrances-and-toast-brief.md). Coordinator rulings: ONE houseguest at a time (15 individual entrances, no groups); each entrance a SHORT vignette; the next arrival comes after 1-2 player messages of lull, or immediately on "next"/watching; NEVER gate on talking to them; the player's own toast speech is chat-authored, never forced. Old premiere (0111 champagne circle) stays BYTE-IDENTICAL when the flag is off (nothing new written to live state).
 
 ## Engine contract (H1)

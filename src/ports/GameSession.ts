@@ -667,6 +667,11 @@ export interface GameStateView {
   sourceNote?: string;
   /** 0156 (theme 2, slice 7b): the house meeting the player was in the house and awake to hear, as the speakers' words (moment prompt only, one turn). Names only; never whether anything said is true, why it was called, ids, or how any houseguest took it. Absent otherwise. */
   houseMeeting?: HouseMeetingView;
+  /**
+   * ORW-408 (getGameState): THIS WEEK's house meeting the player was in the house and awake to hear, as a standing fact (the same names-only view as `houseMeeting`, on every read, never marked shown), so
+   * the front end's pre-display check can hold a reply that voices the accused answering otherwise. Absent when the player heard none this week or is out of the game.
+   */
+  houseMeetingHeard?: HouseMeetingView;
   /** ORW-743 (0204 part 2, moment prompt only): people in the house are talking about the player - ONE bit, never what, who or how many. The player may get ahead of it in their own words. */
   talkedAboutYou?: true;
   /** ORW-593 (moment prompt only, one turn): the player's call for a house meeting was refused, and why in the world's terms. Never a number or a hidden reason. */
@@ -880,6 +885,16 @@ export interface UpdateCastingReq {
    * Never gates `ready`/`finalizable` — a player may decline to answer.
    */
   genderPresentation?: string;
+  /**
+   * ORW-1176: the player's age, as they said it (digits, e.g. "34"), or `"unstated"` when they chose not to say. Asked during
+   * casting; `finalize` seats the player with it (an "unstated" or unreadable age takes a seeded producer-assigned age, never 0).
+   */
+  playerAge?: string;
+  /**
+   * ORW-1176: the player's look in their own words (build, hair, what they wear), or `"unstated"` when they chose not to say.
+   * Asked during casting; `finalize` seats the player with it (an "unstated" look takes a seeded producer-assigned look, never blank).
+   */
+  playerAppearance?: string;
 }
 
 /** Where the casting interview stands (0050) — Vault-free; it echoes only the player's own words. */
@@ -899,6 +914,11 @@ export interface CastingStatusView {
    * circuit minted a default-archetype "floater with no stats" after only name+photo. Vault-free.
    */
   finalizable: boolean;
+  /**
+   * ORW-1176: true once the player's age AND look are on file (a recorded "unstated" counts: they were asked). The front end's
+   * automatic finalize waits for it so no player reaches the game with age 0 or a blank look. Never gates `ready`/`finalizable`.
+   */
+  identityOnFile?: boolean;
   /**
    * Scalar fields this update OVERWROTE — an already-captured value replaced by a different one
    * (audit C8's third sub-item). Present only on the `updateCasting` that caused it, so the
@@ -2388,7 +2408,7 @@ export interface WhereaboutsView {
    * ORW-249 - who walked into / out of the player's room SINCE THE PLAYER LAST SENT (the engine re-seats the house after the send; the narrator was handed the send-time roster). Names only, Vault-free;
    * present only when someone changed - so the story can voice a short arrival/departure beat and story and widget move together. Absent when nothing changed or the player changed rooms.
    */
-  sinceSend?: { arrived: string[]; departed: string[] };
+  sinceSend?: { arrived: string[]; departed: string[]; /** ORW-1160: each houseguest who left the player's room since the last send, with the room they went to (only when it is next door) and the engine's reason when it has one. */ left?: Array<{ id: string; name: string; to?: string; toName?: string; why?: string }> };
   /** ORW-1169: the player is in a private talk with this houseguest (both are busy until it ends: no move, no plan, nobody walks in). Absent otherwise. */
   privateTalk?: { with: NamedRef };
   /**
@@ -3559,7 +3579,7 @@ export interface GameSession {
    * Clock-per-message (2026-11-05): the front-end announces ONE player message ({messageId}, its stable id); the announcement steps the in-game clock one message-step (~5 minutes), idempotent per id
    * (`accepted: false` for a repeat). From the first announcement on, commits bill the clock nothing - the clock is paid per PLAYER MESSAGE, not per engine mutation. FE clock infra, not a model lever.
    */
-  noteMessage(req: { messageId: string }): { accepted: boolean; beatSeq: number; reason?: string };
+  noteMessage(req: { messageId: string; withIds?: readonly string[] }): { accepted: boolean; beatSeq: number; reason?: string };
   /** Resolve the current pending decision and continue the loop (validated; 0011). `req` may carry the
    *  optional 0065 `expectedBeatSeq` / `idempotencyKey` (absent ⇒ byte-identical to today). */
   submitDecision(req: SubmitDecisionReq): AdvanceView;

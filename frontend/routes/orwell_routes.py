@@ -141,6 +141,13 @@ def _forget_roster(user: Optional[str]) -> None:
     _LAST_ROSTER.pop(user or "", None)
 
 
+try:  # ORW-1206: the last-good roster is last season's cast; a new season never serves it as "stale" (old names and faces)
+    from src import orwell_engine as _oe_roster_reset
+    _oe_roster_reset.on_season_reset(_forget_roster)
+except Exception:  # failsoft-ok: the cache's own 90 s TTL still ends it
+    logging.getLogger(__name__).debug("ORW-1206: roster season-reset listener not registered", exc_info=True)
+
+
 def _current_user(request: Request) -> Optional[str]:
     """The authenticated user the front-end asserts to the engine (per-user sandbox, 0021).
 
@@ -722,10 +729,12 @@ _BROWSER_DOSSIER_SHAPE = {
 }
 _BROWSER_SEASON_SHAPE = {"season": _T}
 #   ORW-965 (wall audit 3c): the three small routes outside the ORW-768 audit.
-#   /cast-progress (orwellOnboarding `_castCueText`): reads `phase`, `total`, `faces` and `facesRetrying`; NOT read: `authored` and `attempts` (the warm's own bookkeeping).
+#   /cast-progress (orwellOnboarding `_castCueText`): reads `phase`, `total`, `faces` and `facesRetrying`; ORW-1205 adds `readiness` {stage, done, total, pending} for the casting status component (ORW-1204); NOT read: `authored` and `attempts` (the warm's own bookkeeping).
 #   /hall-of-fame (orwellHallOfFame): each season's season, placement, result, castSize, winnerName, runnerUpName, compWins and the bestMove / worstBetrayal facts (kind, actor, subject names).
 #   /knowledge (orwellMemoryWall): started, and each item's content, its qualitative source (kind, who, firsthand) and the houseguest it is about; never a number or the undistorted origin of a belief.
-_BROWSER_CAST_PROGRESS_SHAPE = {"phase": _T, "total": _T, "faces": _T, "facesRetrying": _T}
+_BROWSER_CAST_PROGRESS_SHAPE = {"phase": _T, "total": _T, "faces": _T, "facesRetrying": _T,
+                                "stage": {"type": _T, "v": _T, "job": _T, "stage": _T, "state": _T, "label": _T, "n": _T, "of": _T, "message": _T},  # ORW-1204: the stage event (src/stage_events.py), counts and plain words only
+                                "readiness": {"stage": _T, "done": _T, "total": _T, "pending": [_T]}}  # ORW-1205: the named move-in stage (counts only)
 _HALL_FACT = {"kind": _T, "actor": _T, "subject": _T}
 _BROWSER_HALL_SHAPE = {"seasons": [{"season": _T, "placement": _T, "result": _T, "castSize": _T, "winnerName": _T, "runnerUpName": _T, "compWins": _T, "bestMove": _HALL_FACT, "worstBetrayal": _HALL_FACT}]}
 _BROWSER_KNOWLEDGE_SHAPE = {"started": _T, "items": [{"content": _T, "source": {"kind": _T, "who": _T, "firsthand": _T}, "subject": _NAMED}]}
@@ -1645,7 +1654,10 @@ def setup_orwell_routes() -> APIRouter:
         user = _current_user(request)
         try:
             from src import orwell_prewarm
-            return await orwell_prewarm.prewarm_cast(user)
+            res = await orwell_prewarm.prewarm_cast(user)
+            if isinstance(res, dict) and res.get("warmed"):
+                orwell_prewarm.start_world_capture(user)  # ORW-1205: the move-in snapshot starts with the cast
+            return res
         except Exception as e:  # never block onboarding on a pre-warm hiccup
             logger.info(f"[orwell] prewarm-cast failed: {e}")
             return {"warmed": False, "count": 0}
@@ -1657,7 +1669,16 @@ def setup_orwell_routes() -> APIRouter:
         user = _current_user(request)
         try:
             from src import orwell_prewarm
-            return _project_for_browser(orwell_prewarm.cast_progress(user), _BROWSER_CAST_PROGRESS_SHAPE)  # ORW-965
+            raw = orwell_prewarm.cast_progress(user)
+            try:
+                from src import stage_events  # ORW-1204: the shared status line's stage event (counts and plain words only)
+                ev = stage_events.cast_stage(raw)
+                if ev and isinstance(raw, dict):
+                    raw = dict(raw, stage=ev)
+            except Exception as e:  # failsoft-ok: observability (no stage line, the counts still ship)
+                logger.info(f"[orwell] cast stage event failed: {e}")
+            out = _project_for_browser(raw, _BROWSER_CAST_PROGRESS_SHAPE)  # ORW-965
+            return out
         except Exception as e:
             logger.info(f"[orwell] cast-progress failed: {e}")
             return {"phase": "none"}
@@ -1775,12 +1796,12 @@ def setup_orwell_routes() -> APIRouter:
             return JSONResponse(status_code=502, content={"error": f"engine unreachable: {e}"})
 
     @router.post("/portrait/studio/generate")
-    async def orwell_portrait_studio_generate(request: Request):
+    async def orwell_portrait_studio_generate(request: Request, reuse: bool = False):
         """Generate up to 3 AI studio OPTIONS off the uploaded photo (image-to-image). Call it
         again for a fresh set (back-and-forth, indefinitely)."""
         user = _current_user(request)
         try:
-            res = await orwell_portraits.generate_studio_candidates(user, 3)
+            res = await orwell_portraits.generate_studio_candidates(user, 3, reuse=reuse)
         except Exception as e:
             logger.warning(f"[orwell] studio generate failed: {e}")
             return {"generated": 0, "reason": "the photo service is offline"}
@@ -2023,7 +2044,7 @@ def setup_orwell_routes() -> APIRouter:
             try:
                 from routes.chat_helpers import _is_stale_beat_error, _handle_stale_beat
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="http_decision")
                     _cur = await orwell_engine.get_game_state(user=user)
                     orwell_engine.remember_pending(_cur, user=user)
                     _publish_game_updated(user)
@@ -2096,7 +2117,7 @@ def setup_orwell_routes() -> APIRouter:
             try:
                 from routes.chat_helpers import _is_stale_beat_error, _handle_stale_beat
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="ceremony_continue")
                     cur = await orwell_engine.get_game_state(user=user)
                     orwell_engine.remember_pending(cur, user=user)
                     _publish_game_updated(user)

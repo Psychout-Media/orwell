@@ -69,7 +69,8 @@ _CUE = re.compile(
     r"slip|slipping|duck|ducking|retreat|retreating|off to|over to|back to|into|out to|lets|let's|let us|make my way|me to|take me|lead me|bring me|show me|"
     r"get out|come|follow|bed|bunk|sleep|asleep|nap|rest|turn in|night|continue|next|proceed|carry on|keep going|on with|move on|hang|wait|chill|"
     r"search|look for|find|seek|hunt|locate|track down|where is|where's|where are|where did|check|upstairs|downstairs|outside|inside|room|rooms|bedrooms|bunkroom|bunkrooms|kitchen|bathroom|backyard|yard|lounge|hallway|landing|diary|"
-    r"compete|win|throw|safe|deal|accept|decline|agree|yes|no|yeah|nope|ok|okay|sure|pass|refuse)\b", re.I)
+    r"compete|win|throw|safe|deal|accept|decline|agree|yes|no|yeah|nope|ok|okay|sure|pass|refuse|"
+    r"one on one|one-on-one|1 on 1|1:1|alone|private|privately|aside|word with)\b", re.I)
 
 _ALIASES = {
     "kitchen": ("kitchen",), "living-room": ("living room", "livingroom", "living-room", "couch", "sitting room"), "dining-room": ("dining",),
@@ -172,7 +173,7 @@ def has_cue(text: str, room_names=None) -> bool:
 # ── precision vetoes: the model proposes, plain words must also agree before a MOVE or a BED CLAIM is committed ────────────────
 # A miss costs a fallback (the after-reply belts still run); a wrong commit moves the player to a wrong room. So the model's move is committed only when no cue below says
 # the message is speech, a plan, a refusal, a question, a state, a past act, another person's move, a carried object, or an attempt.
-_NEG = re.compile(r"\b(don'?t|do not|won'?t|will not|not going|not gonna|never|refuse|refusing|stay(?:ing)? (?:out|put)|instead of|rather than|can'?t|cannot|no longer|without|ignore|forget|wasn'?t|didn'?t|nobody|nowhere|nope|no way|not heading|not leaving|stop myself|avoid)\b", re.I)
+_NEG = re.compile(r"\b(let['’]?s not|lets not|let s not|let us not|don'?t|do not|won'?t|will not|not going|not gonna|never|refuse|refusing|stay(?:ing)? (?:out|put)|instead of|rather than|can'?t|cannot|no longer|without|ignore|forget|wasn'?t|didn'?t|nobody|nowhere|nope|no way|not heading|not leaving|stop myself|avoid)\b", re.I)
 _FUTURE = re.compile(r"\b(later|after|before|tomorrow|tonight|soon|eventually|once|when|until|at \d|\d ?(?:am|pm)|will|i'll|i think|i guess|i hope|would(?! like)|i'd(?! like| love)|should|might|maybe|about to|someday|plan to|thinking of|could|next (?:week|day|time)|in an hour|if)\b", re.I)
 _SPEECH = re.compile(r"\b(shout(?:ed|ing)?|yell(?:ed|ing)?|say|says|said|tell|told|type|typed|whisper(?:ed)?|ask(?:ed)?|text(?:ed)?|write|wrote|call(?:ed)?|scream(?:ed)?|announce|suggest|propose|invite|sing|sang|read|wave|wonder)\b", re.I)
 _SARC = re.compile(r"\b(oh sure|obviously|as if|yeah right|sarcas\w*|great idea|how helpful|that's helpful|/s|not\.|what a (?:time|great|lovely|perfect))\b|\bhelpful\b", re.I)
@@ -184,7 +185,7 @@ _NOT_A_MOVE = re.compile(
     r"|\bmeet\s+(?:me|us)\b|\bcome\s+(?:to|here|over)\b"  # ORW-1156: an invitation to someone else is not the player's move
     r"|\bgo (?:and|to) (?:sit|eat|sleep|lie|lay)\b|\bgo (?:meet|visit|talk|look)\b"
     r"|\b(?:what if|do i|should i|can i|may i|shall i|could i|am i)\b|\w+'s (?:room|bedroom|bed)\b|\b(?:want|need)\s+(?:the|a)\b|\bdown\b|\blook(?:ing)? around\b|\bi mean\b|\b(?:or|whichever|look(?:ing)? (?:in|for|at)|peek|glance|check|scan|point me|find)\b", re.I)
-_FIRSTPERSON = re.compile(r"^\W*(?:(?:ok(?:ay)?|yeah|yes|sure|so|well|alright|then|fine|now|and|but|hey|also|copy that|haha|lol)[\s,.!]+)*(?:i\b|i'|i’|let'?s|lets|let us|we\b|me\b|my\b|go\b|going\b|heading\b|head\b|walking\b|walk\b|run\b|off\b|move\b|dibs\b|claim\b|taking\b|take\b|grab\b|take me|lead me|bring me|enter\b|time to|\*)", re.I)
+_FIRSTPERSON = re.compile(r"^\W*(?:(?:ok(?:ay)?|yeah|yes|sure|so|well|alright|then|fine|now|and|but|hey|also|copy that|haha|lol|please|um+|uh+|hmm+|er)[\s,.!]+)*(?:i\b|i'|i’|let['’]?s|lets|let\s+s\b|let us|we\b|me\b|my\b|go\b|going\b|heading\b|head\b|walking\b|walk\b|run\b|off\b|move\b|dibs\b|claim\b|taking\b|take\b|grab\b|take me|lead me|bring me|enter\b|time to|\*|(?:back |over |out |up )?(?:to|into) the\b|(?:sneak|step|slip|wander|stroll|dash|sprint|tiptoe)\b)", re.I)
 _PLURAL_MOVE = re.compile(r"\b(and|then|,)\b", re.I)
 
 
@@ -193,9 +194,17 @@ _SPLIT = re.compile(r"(?<=[.!;\n])\s+|\s*[;/]\s*|,?\s+(?:and then|and|then|but|s
 _THIRD = re.compile(r"^\W*(?:she|he|they|you|it|dana|jake|everyone|nobody)\b|^\W*(?-i:[A-Z][a-z]+)\s+(?:goes|walks|heads|runs|says|said|is|was|will)\b", re.I)
 
 
+_TAG_Q = re.compile(r"[,.\s]+(?:ok(?:ay)?|k|right|yeah|yea|alright|please)\s*\?+\s*$", re.I)
+
+
+def strip_tag_question(text: str) -> str:
+    """ORW-1184: a closing tag ('..., ok?') asks for no answer; the statement before it is still the player's act. Only the trailing tag goes; a real question keeps its mark."""
+    return _TAG_Q.sub("", text or "") if "?" in (text or "") else (text or "")
+
+
 def clauses(text: str) -> list:
     """The message split at sentence ends and conjunctions; a piece with no motion word joins the clause before it (so a second room in 'the kitchen and the backyard' keeps its verb)."""
-    t = strip_quotes(text).replace('"', " ").replace("“", " ").replace("”", " ")
+    t = strip_quotes(strip_tag_question(text)).replace('"', " ").replace("“", " ").replace("”", " ")
     out: list = []
     for c in _SPLIT.split(t):
         c = (c or "").strip()
@@ -208,7 +217,13 @@ def clauses(text: str) -> list:
     return out
 
 
+# ORW-1184b (prod 2026-11-28 replay): a "let's ...?" is a proposal, the player's own act said with a rising tone, not a question to answer.
+_PROPOSAL = re.compile(r"^\W*(?:(?:ok(?:ay)?|yeah|so|well|alright|hey|come on)[\s,.!]+)*(?:let['\u2019]?s|lets|let\s+s|let us)\b", re.I)
+
+
 def clause_vetoed(c: str, first: bool) -> bool:
+    if _PROPOSAL.search(c or ""):
+        c = c.replace("?", "")
     if "?" in c:
         return True
     if first and not _FIRSTPERSON.search(c.strip()):
@@ -230,7 +245,7 @@ def room_vetoed(room: str, text: str, ctx: dict) -> bool:
 
 @gate_log.logged("move-veto", fired=lambda r: not r)
 def move_vetoed(text: str) -> bool:
-    out = strip_quotes(text)
+    out = strip_quotes(strip_tag_question(text))
     if "?" in out:
         return True  # a question is not an act
     if not _FIRSTPERSON.search(out.strip()):
@@ -250,7 +265,11 @@ def bed_vetoed(text: str) -> bool:
 _ADV_Q = re.compile(r"^\W*(?:who|what|where|when|why|how|which|is|are|do|does|can|could|should)\b", re.I)
 
 
-_SLEEP_CUE = re.compile(r"\b(bed|sleep|asleep|night|turn(?:ing)? in|lights|nap|rest|tired|exhausted)\b", re.I)
+_SLEEP_CUE = re.compile(r"\b(bed|bedtime|goodnight|nite|gn|sleep|asleep|night|turn(?:ing)? in|lights|nap|rest|tired|exhausted)\b", re.I)
+
+
+# ORW-1187: the player's own plain sleep lines that open on the act itself, not on "I". A third-person line starts on the person, and _PLAIN_BLOCK / the negation veto still apply.
+_SLEEP_LEAD = re.compile(r"^\W*(?:(?:ok(?:ay)?|alright|well|so|right)[\s,.!]+)*(?:off\s+to\s+(?:bed|sleep)|(?:good\s*night|night\s*night|nighty\s*night|nite\s*nite|night|nite|gn)\b|bed\s*time|calling\s+it\s+a\s+night|call\s+it\s+a\s+night|sleepy\s+time)", re.I)
 
 
 @gate_log.logged("step-veto", fired=lambda r: not r)
@@ -261,7 +280,7 @@ def step_vetoed(text: str, tool: str = "") -> bool:
         return True
     if tool == "turnIn":  # ORW-1156: the player's OWN act. A sleep word about someone else ("Rowan is asleep", "Rowan says good night") ends nobody's night
         from src.claim_commit import _BARE_SLEEP
-        if not (_P1.search(out) or _BARE_SLEEP.match(out) or re.match(r"^\W*time\s+for\s+(?:bed|sleep)\b", out, re.I)) or _PLAIN_BLOCK.search(out):
+        if not (_P1.search(out) or _BARE_SLEEP.match(out) or _SLEEP_LEAD.match(out) or re.match(r"^\W*time\s+for\s+(?:bed|sleep)\b", out, re.I)) or _PLAIN_BLOCK.search(out):
             return True
     return "?" in out or bool(_ADV_Q.search(out) or _NEG.search(out) or _SARC.search(out))
 
@@ -270,8 +289,13 @@ def step_vetoed(text: str, tool: str = "") -> bool:
 # Prod 2026-11-28: the HOH asked the player for a one-to-one, and ten messages of "sure Ill walk with you!", "Yeah Letsd go Kai", "go join Kai", "Follow Kai inside for our chat.", "GO upstairs with Kai." moved the
 # player alone or nobody (the rule above wants every room named in the player's own words, and the model saw only the player's text). A houseguest's invitation IS their consent: the player's yes commits BOTH walks.
 # The invitation is an engine fact first: an open talk ask (`openTalkAsk`), or a houseguest standing in the player's room whose line in the last reply invites the player along. The words only say yes.
-_YES_WORDS = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine please thanks thank you then ahead go lets let's do it sounds good great like a plan of course oh well sir".split())
-_YES_HEAD = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine sounds".split())
+_YES_WORDS = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine please thanks thank you then ahead go lets let's do it sounds good great like a plan oh well sir certainly".split())
+_YES_HEAD = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine sounds certainly".split())
+# Multi-word yes phrases match as whole phrases (never as loose single words): a head may open a reply, a tail may only follow a head.
+_YES_PHRASE_HEAD = re.compile(r"\b(?:sure thing|of course|why not|gladly|i'?d (?:be )?(?:love|glad|happy)(?: to)?|(?:happy|glad|love) to)\b")
+_YES_PHRASE_TAIL = re.compile(r"\b(?:let'?s go|lead the way|after you)\b")
+_WHY_NOT = re.compile(r"\bwhy not\b")
+_NEGATION = re.compile(r"\b(?:not|never|nothing|none|neither|nor|no one|nobody)\b|n't\b")
 _ACC_GO = re.compile(
     r"\blet'?s\w{0,2}\s+(?:go|do it|head|walk|move|talk|chat|get going|follow)\b"
     r"|\blead (?:the way|on)\b|\bafter you\b|\bi'?m (?:right )?behind you\b|\bi'?m (?:in|coming)\b|\bcoming\b"
@@ -279,13 +303,14 @@ _ACC_GO = re.compile(
     r"|\b(?:follow|go with|walk with|come with|go join|join|tag along|go along with|go along)\b"
     r"|\bgo\s+(?:\w+\s+){0,3}?with\b", re.I)
 _PLAYER_INVITES = re.compile(r"\b(?:join|follow|come|walk|go) (?:with )?(?:me|us)\b|\bcome here\b|\bmeet me\b|\bfollow me\b", re.I)
-_ACC_REFUSE = re.compile(r"\b(?:no|nah|nope|nvm|never ?mind|not now|not yet|not really|rather not|pass|can'?t|cannot|don'?t|do not|won'?t|will not|not going|not gonna|not coming|stay|later|busy|sorry|decline|refuse|leave me alone)\b", re.I)
+_ACC_REFUSE = re.compile(r"\b(?:of course not|certainly not|no|nah|nope|nvm|never ?mind|not now|not yet|not really|rather not|pass|can'?t|cannot|don'?t|do not|won'?t|will not|not going|not gonna|not coming|stay|later|busy|sorry|decline|refuse|leave me alone)\b", re.I)
 _ACC_HEDGE = re.compile(r"\b(?:but|wait|first|hold on|one sec|one second|after|before|maybe|might|unless|except|if)\b", re.I)
 # What an invitation in a houseguest's own line looks like (read on the line of a houseguest who is standing in the player's room; the engine fact is their presence, the words only say they asked).
 _INVITE_A = re.compile(
     r"\bfollow me\b|\bcome (?:with me|along|on|up|upstairs|inside|outside|in|out|over|here|see|sit|and)\b|\bwalk with me\b|\bwalk and talk\b|\bjoin me\b|\bmeet me\b|\blet'?s (?:go|talk|head|take|step|walk|find|grab|get)\b"
     r"|\b(?:got|have|spare|free) (?:a )?(?:minute|sec|second|moment)\b|\bcan (?:we|i) (?:talk|chat|have a word|steal you|borrow you|grab you|pull you)\b|\b(?:want|wanna) to (?:talk|chat|walk|go)\b|\bwanna (?:talk|chat|walk|go)\b|\bneed (?:to talk|a word|you)\b"
-    r"|\bsomewhere (?:quiet|private) |\bsomewhere with a door\b|\bwith a door\b", re.I)
+    r"|\b(?:come|go|walk|sit|hang out|chill|step outside) with me\b|\b(?:come|go|walk) (?:to|into|over to|up to) (?:the|my|our) [a-z]+(?: [a-z]+)? with me\b"
+    r"|\b(?:care to|wanna|want to|shall we) (?:step|walk|join|sit|come|hang|grab|head|go)\b|\bsomewhere (?:quiet|private) |\bsomewhere with a door\b|\bwith a door\b", re.I)
 _INVITE_B = re.compile(r"\b(?:upstairs|inside|outside|somewhere|my room|hoh room|up there|private(?:ly)?|alone)\b", re.I)
 _INVITE_C = re.compile(r"\b(?:talk|chat|word|come|follow|go|walk|head|meet|sit|say)\b", re.I)
 
@@ -391,9 +416,12 @@ def accept_intent(text: str, ctx: dict) -> Optional[dict]:
         return None
     toks = re.findall(r"[a-z']+", low)
     first = str(inv.get("name") or "").split()[0].lower() if str(inv.get("name") or "").split() else ""
-    bare = bool(toks) and toks[0] in _YES_HEAD and all(t in _YES_WORDS or t == first for t in toks)
-    if "?" in low and not (toks and toks[0] in _YES_HEAD):
+    if "?" in low or _NEGATION.search(_WHY_NOT.sub(" ", low)):
         return None
+    # whole yes phrases become single marker words, so loose words like why / thing / not / to / love / happy / be / of never count as a yes by themselves
+    marked = _YES_PHRASE_TAIL.sub(" \x01tail ", _YES_PHRASE_HEAD.sub(" \x01head ", low))
+    mtoks = re.findall(r"[a-z'\x01]+", marked)
+    bare = bool(mtoks) and (mtoks[0] in _YES_HEAD or mtoks[0] == "\x01head") and all(t in _YES_WORDS or t in ("\x01head", "\x01tail") or t == first for t in mtoks)
     if bare or _ACC_GO.search(low):
         return {k: inv.get(k) for k in ("id", "name", "room", "source")}
     return None
@@ -769,6 +797,48 @@ def escort_intent(text: str, ctx: dict) -> Optional[dict]:
 
 
 
+# ── ORW-1201: a PRIVATE TALK, read without the model ──────────────────────────────────────────────────────────────────────
+# Prod 2026-11-30: "start my one on one with Kai." -> act-first-no-cue skip, a scene with 0 moves, the narrator called no tool: no private talk began and three others kept talking in the dining room. The
+# engine's `askToTalkAlone` (private:true: the ENGINE picks the private room, asks the houseguest's own consent, holds both) is the one lever; the words only say who. The houseguest may DECLINE.
+_PT_PHRASE = re.compile(
+    r"\bone[\s-]+on[\s-]+one\b|\b1[\s-]*on[\s-]*1\b|\b1:1\b|\b(?:talk|chat|speak|meet)(?:ing)?\s+(?:alone|privately|in private)\b|\b(?:alone|privately|in private)\s+with\b"
+    r"|\bprivate\s+(?:word|talk|chat|conversation|moment)\b|\ba\s+(?:quick\s+|private\s+)?word\s+with\b|\b(?:pull|take|grab|steal)\s+[\w'\-]+(?:\s+[\w'\-]+)?\s+aside\b", re.I)
+_PT_VETO = re.compile(r"\b(?:should i|what if|if\b|i wish|never ?mind|wonder|whether|would it|would that|why|had|have had|was|were|did|yesterday|last (?:night|week|time)|earlier|used to|after|before|when|stay (?:here|put)|without|instead)\b", re.I)
+
+
+def private_talk_cue(text: str) -> bool:
+    """Cheap gate: do the plain words ask for a private talk now ('start my one on one with Kai')? A refusal, a hypothetical ('should I ask for a one on one?'), sarcasm or a past talk is not one."""
+    t = clean_text(text).replace("\u2019", "'")
+    if not t or _PT_VETO.search(t) or _NEG.search(t) or _SARC.search(t):
+        return False
+    return bool(_PT_PHRASE.search(t))
+
+
+def private_talk_intent(text: str, ctx: dict) -> Optional[dict]:
+    """{id, name} when the player's plain words ask ONE houseguest for a private talk: a name in the words, else her / him / them (the houseguest last spoken of), else the one just addressed. Two names, or none: None.
+    ctx: roster {id: name}, recent_ids (most recent first), addressee."""
+    if not private_talk_cue(text):
+        return None
+    t = clean_text(text).replace("\u2019", "'")
+    roster = ctx.get("roster") or {}
+    low = t.lower()
+    said: list = []
+    for nm, hid in _first_names(roster).items():
+        if re.search(r"(?<![\w'])" + re.escape(nm) + r"(?![\w'])", low) and hid not in said:
+            said.append(hid)
+    if len(said) == 1:
+        who = said[0]
+    elif said:
+        return None
+    elif re.search(r"\b(?:her|him|them)\b", low):
+        who = next((i for i in (ctx.get("recent_ids") or []) if i in roster), None)
+    else:
+        who = ctx.get("addressee")
+    if who is None or who not in roster:
+        return None
+    return {"id": who, "name": roster[who]}
+
+
 @gate_log.logged("search-cue")
 def search_cue(text: str, people) -> bool:
     """The search cue: a houseguest in the house is named in the player's own words (the validator's own floor for a `search` act)."""
@@ -787,6 +857,7 @@ def can_commit_nothing(text: str, rooms, ctx: dict) -> bool:
     a move or a bed claim needs a room the player's own words ground (`grounded_ctx`), a search needs an active houseguest's name in the words, a sleep needs a sleep word, and a step
     answer (advance, comp, deal) has no such floor, so any of those offered keeps the call."""
     o = offered(ctx)
+    gate_log.note_ctx(text, people=ctx.get("people"), rooms=rooms, here=ctx.get("here"), offered=o)  # ORW-1185/1186: the live roster and rooms beside the code, for an exact corpus
     if o["advance"] or o["comp"] or o["deal"]:
         return False
     if o["follow"] and (accept_intent(text, ctx) or _CUE.search(strip_quotes(text))):
