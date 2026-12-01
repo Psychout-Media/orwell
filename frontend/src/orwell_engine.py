@@ -2021,16 +2021,17 @@ def mark_zone_aware(user: str | None) -> None:
     _ZONE_AWARE_NEXT.add(user or "")
 
 
-async def note_message(message_id: str, user: str | None = None, with_ids: list | None = None) -> dict:
+async def note_message(message_id: str, user: str | None = None, with_ids: list | None = None, world_first: bool = False) -> dict:
     """Announce ONE player message to the engine clock (per-message pacing): the engine steps
     the in-game clock one message-step, idempotent per ``message_id`` (a retry / two-window
     re-drive bills nothing). Returns ``{ accepted }``. Closed-set time only, no Vault.
     ORW-1159: ``with_ids`` names the houseguests of a scene fold still staged from the last reply; they are
-    in the conversation, so the engine keeps them in the player's room through the tick this message steps."""
+    in the conversation, so the engine keeps them in the player's room through the tick this message steps.
+    ORW-1247 (world first): ``world_first=True`` (only ever passed when ``settings.world_first_enabled()``) sends the per-turn opt-in ``worldFirst``; False sends nothing, so the request is exactly main's."""
     ids = [str(i) for i in (with_ids or []) if isinstance(i, str) and i]
     zone = (user or "") in _ZONE_AWARE_NEXT
     _ZONE_AWARE_NEXT.discard(user or "")
-    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"zoneAware": True} if zone else {})}, user=user)
+    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"worldFirst": True} if world_first is True else {}), **({"zoneAware": True} if zone else {})}, user=user)
 
 
 async def join_conversation(message_id: str, user: str | None = None, text: str | None = None, call_over: list | None = None, addressed: str | None = None) -> dict:

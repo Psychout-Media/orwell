@@ -256,6 +256,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "noteMessage":
       if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
       if (args["withIds"] !== undefined && (!Array.isArray(args["withIds"]) || !(args["withIds"] as unknown[]).every((x) => typeof x === "string"))) refuse("withIds", "an array of houseguest ids when present (those in a scene fold still staged from the last reply)");
+      if (args["worldFirst"] !== undefined && typeof args["worldFirst"] !== "boolean") refuse("worldFirst", "a boolean when present (the front end's per-turn world-first opt-in)");
       return;
     case "joinConversation":
       if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
@@ -794,7 +795,7 @@ export class McpServer {
         return this.deps.session.hangOut(args as { expectedBeatSeq?: number; maxBeats?: number; maxMinutes?: number; untilBandEnd?: boolean; untilClock?: number; untilEvent?: boolean });
       case "noteMessage":
         // Clock-per-message (Coordinator 2026-11-05): the FE announces each PLAYER MESSAGE once (idempotent per messageId); the announcement steps the in-game clock one message-step.
-        return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}), ...(args["zoneAware"] === true ? { zoneAware: true } : {}) });
+        return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}), ...(args["worldFirst"] === true ? { worldFirst: true } : {}), ...(args["zoneAware"] === true ? { zoneAware: true } : {}) });
       case "joinConversation":
         return this.deps.session.joinConversation({ messageId: String(args["messageId"]), ...(typeof args["text"] === "string" ? { text: args["text"] } : {}), ...(Array.isArray(args["callOver"]) ? { callOver: (args["callOver"] as unknown[]).map(String) } : {}), ...(typeof args["addressed"] === "string" ? { addressed: args["addressed"] } : {}) });
       case "makeDeal":
