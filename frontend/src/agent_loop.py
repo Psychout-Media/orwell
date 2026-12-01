@@ -13186,13 +13186,17 @@ async def _stream_agent_loop_impl(
                         try:
                             from src.overseer import overseer_mode as _ov_mode
                             if _ov_mode() == "active":
+                                # ORW-1238: the lever never depends on a model. A model is resolved
+                                # ONLY when the explain setting is on (log text only).
                                 _ov_llm_a = None
                                 try:
-                                    from src.orwell_cast_authoring import _resolve_llm_fn as _ov_resolve
-                                    _ov_llm_a = await _ov_resolve(owner)
+                                    from src.overseer import overseer_explain_enabled as _ov_expl
+                                    if _ov_expl():
+                                        from src.orwell_cast_authoring import _resolve_llm_fn as _ov_resolve
+                                        _ov_llm_a = await _ov_resolve(owner)
                                 except Exception:
                                     _ov_llm_a = None
-                                if _ov_llm_a is not None:
+                                if True:  # ORW-1238: the rule table decides; no model needed
                                     # Build the SAME Vault-free Signals the post-turn hook implies for this
                                     # stall: parked at an advance phase, the play was quiet, no progression
                                     # tool fired (we are in the _want_advance block precisely because of
@@ -13201,8 +13205,7 @@ async def _stream_agent_loop_impl(
                                     # the overseer can pick propose-record / reinject-delta when warranted.
                                     from src.overseer import (Signals as _OvSignals,
                                                               should_assess as _ov_should,
-                                                              LlmOverseer as _OvLlm,
-                                                              DeterministicOverseer as _OvDet)
+                                                              decide_verdict as _ov_decide)
                                     _ov_after_a, _ov_desync_a = _ledger_beat_seq_before, False
                                     try:
                                         from routes import chat_helpers as _ov_cha
@@ -13232,26 +13235,9 @@ async def _stream_agent_loop_impl(
                                         # model call is BOUNDED (a slow overseer must not stall the turn —
                                         # on timeout we drop to the heuristic verdict, which itself maps to
                                         # nudge/force here so the floor still fires).
-                                        _ov_inst = _OvLlm(_ov_llm_a)
-                                        _ov_verdict_a = None
-                                        try:
-                                            import inspect as _ov_insp
-                                            _ov_rawc = _ov_llm_a(_ov_inst.build_prompt(_ov_sig_a))
-                                            if _ov_insp.isawaitable(_ov_rawc):
-                                                _ov_rawc = await asyncio.wait_for(_ov_rawc, timeout=12)
-                                            _ov_verdict_a = _ov_inst.verdict_from_reply(_ov_rawc, _ov_sig_a)
-                                        except Exception as _ov_judge_err:
-                                            # #1599: the active-mode LLM judge call failed — LOUD
-                                            # (RED + WARN), then fall to the deterministic floor.
-                                            try:
-                                                from src import log_rings as _ov_lrf
-                                                _ov_lrf.record_soft_failure(
-                                                    "overseer:judge-call-failed", _ov_judge_err,
-                                                    corrected="deterministic-floor", user=owner)
-                                            except Exception as _fs_exc:
-                                                _failsoft_note("agent_loop:_stream_agent_loop_impl:17", _fs_exc)
-                                                pass
-                                            _ov_verdict_a = _OvDet().assess(_ov_sig_a)
+                                        # ORW-1238: the lever is ALWAYS the rule table's; the model
+                                        # (explain setting, default off) only adds log text.
+                                        _ov_verdict_a = await _ov_decide(_ov_sig_a, _ov_llm_a)
                                         # `hold` (and a None verdict) take NO action ⇒ fall through to the
                                         # heuristic floor unchanged. Only an ACTIONABLE lever dispatches.
                                         if _ov_verdict_a is not None and _ov_verdict_a.lever != "hold":
@@ -14787,17 +14773,17 @@ async def _stream_agent_loop_impl(
         # 0079 — the runtime loop overseer (DEFAULT ACTIVE since the owner ruling 2026-07-13; still
         # fully controllable via the admin dial / ORWELL_OVERSEER_MODE, and an explicit `off` disables).
         # One holistic, Vault-free, post-turn diagnosis of the engine<->LLM loop. The symptom-gate is
-        # SPARSE (a healthy turn trips nothing). On a symptom it runs the REASONING tier (LlmOverseer
-        # over the user's utility model) for a wide-eyed root-cause read, FAIL-SOFT to the deterministic
-        # verdict when no model resolves or the call errors, and logs the verdict to the OVERSEER ring.
+        # SPARSE (a healthy turn trips nothing). On a symptom the verdict comes from the fixed rule table
+        # (ORW-1238); a utility model is consulted only when ORWELL_OVERSEER_EXPLAIN is on, to add a
+        # note to the log text. It never picks the lever. The verdict is logged to the OVERSEER ring.
         # It does NOT pull levers here: the inline guardrails above ARE the overseer's deterministic
         # hands (they already nudged / advanced / backfilled this turn), so the post-turn tier is the
         # intelligent DIAGNOSIS + audit layer over them — re-acting here would double-fire or override
         # the tuned pacing grace. Fail-soft throughout; a healthy turn still logs nothing (sparse gate),
-        # and with no model resolved the deterministic verdict keeps the loop byte-identical.
+        # and the rule table keeps the loop byte-identical.
         try:
             from src.overseer import (overseer_enabled, should_assess, Signals,
-                                      DeterministicOverseer, LlmOverseer)
+                                      decide_verdict, overseer_explain_enabled)
             if overseer_enabled():
                 _ov_names = {ev.get("tool") for ev in (tool_events or []) if isinstance(ev, dict)}
                 _ov_beat_after, _ov_desync = None, False
@@ -14827,7 +14813,8 @@ async def _stream_agent_loop_impl(
                     _ov_llm = None
                     try:
                         from src.orwell_cast_authoring import _resolve_llm_fn
-                        _ov_llm = await _resolve_llm_fn(owner)
+                        if overseer_explain_enabled():  # ORW-1238: model only to explain, default off
+                            _ov_llm = await _resolve_llm_fn(owner)
                     except Exception as _ov_resolve_err:
                         # #1599: a genuine RAISE while resolving the utility model is a real fault —
                         # be LOUD (RED + WARN), then fall to the deterministic floor. (A `None`
@@ -14842,29 +14829,8 @@ async def _stream_agent_loop_impl(
                             _failsoft_note("agent_loop:_stream_agent_loop_impl:26", _fs_exc)
                             pass
                         _ov_llm = None
-                    _ov_verdict = None
-                    if _ov_llm is not None:
-                        _ov = LlmOverseer(_ov_llm)  # reuse its Vault-free prompt + strict validation
-                        try:
-                            import inspect as _ov_inspect
-                            _ov_raw = _ov_llm(_ov.build_prompt(_ov_sig))
-                            if _ov_inspect.isawaitable(_ov_raw):
-                                _ov_raw = await asyncio.wait_for(_ov_raw, timeout=15)
-                            _ov_verdict = _ov.verdict_from_reply(_ov_raw, _ov_sig)
-                        except Exception as _ov_judge_err2:
-                            # #1599: the live overseer judge call failed — LOUD (RED + WARN), then
-                            # fall to the deterministic floor.
-                            try:
-                                from src import log_rings as _ov_lrf2
-                                _ov_lrf2.record_soft_failure(
-                                    "overseer:judge-call-failed", _ov_judge_err2,
-                                    corrected="deterministic-floor", user=owner)
-                            except Exception as _fs_exc:
-                                _failsoft_note("agent_loop:_stream_agent_loop_impl:27", _fs_exc)
-                                pass
-                            _ov_verdict = DeterministicOverseer().assess(_ov_sig)
-                    else:
-                        _ov_verdict = DeterministicOverseer().assess(_ov_sig)
+                    # ORW-1238: the rule table decides; the model only explains (default off).
+                    _ov_verdict = await decide_verdict(_ov_sig, _ov_llm)
                     if _ov_verdict is not None:
                         from src import log_rings as _lr
                         _lr.record_overseer(
