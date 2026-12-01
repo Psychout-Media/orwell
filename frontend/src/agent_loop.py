@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 from src.llm_core import stream_llm, stream_llm_with_fallback, _is_ollama_native_url
 from src.model_context import estimate_tokens
-from src.settings import get_setting
+from src.settings import get_setting, world_first_enabled, without_felt_minutes_text
 from src import guard_cuts as _guard_cuts  # ORW-1208: every guard cut is recorded and counted
 from src.failsoft_counter import note as _failsoft_note  # ORW-1026: a swallowed failure is counted, not silent
 from src import agent_gates as _gates  # A60: the nudge gates as pure functions (verbatim extraction)
@@ -43,6 +43,7 @@ from src.agent_tools import (
     FUNCTION_TOOL_SCHEMAS,
     with_deal_depth_kinds,
     without_flagged_off_diary_tools,
+    without_felt_minutes,
     current_deal_kinds,
     TOOL_TAGS,
     ToolBlock,
@@ -4365,7 +4366,7 @@ def _merged_extract_instructions(room_names=None) -> str:
         '"playerRoom":<the JSON object described in SECTION 3>}\n'
         "Decide each section on its own, from its own instructions; each section's value is the whole object that section describes "
         "(an empty answer is still that object, e.g. {\"withIds\":[]}, {\"moves\":[]}, {\"room\":null}).\n\n"
-        "=== SECTION 1 (key \"scene\") ===\n" + _SCENE_EXTRACT_INSTRUCTIONS + "\n\n"
+        "=== SECTION 1 (key \"scene\") ===\n" + _scene_extract_instructions() + "\n\n"
         "=== SECTION 2 (key \"npcMoves\") ===\n" + _npc_move_instructions(room_names) + "\n\n"
         "=== SECTION 3 (key \"playerRoom\") ===\n" + _player_move_instructions(room_names))
 
@@ -5082,6 +5083,11 @@ _SCENE_EXTRACT_INSTRUCTIONS = (
 )
 
 
+def _scene_extract_instructions() -> str:
+    """ORW-1247 (world first): the scene extraction text; under the setting the `feltMinutes` field is not asked for. Off: the constant itself, byte for byte."""
+    return without_felt_minutes_text(_SCENE_EXTRACT_INSTRUCTIONS)
+
+
 async def _scene_check_gate(owner, ids, kind, content, consequence, present_ids, valid, last_user):
     """ORW-223 C5: build the C1 view from the SAME engine reads the belts use (whereabouts' present set, already read by the
     caller; the game state's asleep list + open pending) and gate the extraction. None => no gate (a read or checker fault
@@ -5195,7 +5201,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
             return False
         msgs = [
             {"role": "system", "content":
-                _EXTRACTION_UNTRUSTED_FENCE + _SCENE_EXTRACT_INSTRUCTIONS},
+                _EXTRACTION_UNTRUSTED_FENCE + _scene_extract_instructions()},
             {"role": "user", "content":
                 f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S MOVE:\n{(last_user or '')[:800]}\n\n"
                 f"WHAT HAPPENED:\n{(narration or '')[:1500]}\n\nJSON:"},
@@ -5320,7 +5326,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
         # Bounded-finite guard: reject non-positive, non-finite (Infinity/NaN — json.loads parses `Infinity`
         # by default, and `int(inf)` would RAISE inside this record `try` and silently drop the scene's fold),
         # and absurd values. A finite float truncates harmlessly (the engine clamps 15-240 regardless).
-        _felt = obj.get("feltMinutes")
+        _felt = None if world_first_enabled() else obj.get("feltMinutes")  # ORW-1247: under world first the clock is the engine's alone; a length the model sends anyway is dropped
         felt_minutes = int(_felt) if isinstance(_felt, (int, float)) and not isinstance(_felt, bool) and 0 < _felt < 1_000_000 else None
         # ADR 0005: validate the proposed descriptor against the SAME roster id-set used for withIds;
         # a None result (nothing valid) means we forward NOTHING — exactly the kind-only path.
@@ -7789,6 +7795,8 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
         from routes import chat_helpers
     except Exception:
         return text
+    if _TURN_IS_CASTING.get():
+        return text  # ORW-1208: the casting interview has no game yet: no board, clock or vote to guard
     # Cheap synchronous pass first: if NO sentence even mentions a closed-set outcome OR an
     # out-of-house houseguest (ADR 0009 D3 Part B), emit verbatim without splitting/awaiting (the
     # common case — and the open-set guarantee in the hot path).
@@ -11025,6 +11033,7 @@ async def _stream_agent_loop_impl(
         if all_tool_schemas:
             all_tool_schemas = with_deal_depth_kinds(all_tool_schemas)
             all_tool_schemas = without_flagged_off_diary_tools(all_tool_schemas)  # a flag-off diary tool is dead: never send it
+            all_tool_schemas = without_felt_minutes(all_tool_schemas)  # ORW-1247 (world first): the model never proposes the clock; setting off: the same list
             if "nap" in _rejecter_fallback_sent:  # ORW-417: the FE already ran (or the engine refused) this turn's nap - the model cannot nap the player twice in one turn
                 all_tool_schemas = [t for t in all_tool_schemas if t.get("function", {}).get("name") != "nap"]
 

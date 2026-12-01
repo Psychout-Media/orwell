@@ -2148,6 +2148,23 @@ def with_deal_depth_kinds(schemas: list) -> list:
     return out
 
 
+def without_felt_minutes(schemas: list) -> list:
+    """World first (TC-2.2): under ``ORWELL_WORLD_FIRST`` the model is not offered `feltMinutes` on any tool (the clock is the engine's alone). OFF (default) => the SAME list object, so every
+    setting-off request is byte-identical; ON => a copy with the property removed from a deep copy of each tool that has it; the shared base is never mutated."""
+    from src.settings import world_first_enabled
+    if not world_first_enabled():
+        return schemas
+    import copy
+    out = []
+    for s in schemas:
+        props = s.get("function", {}).get("parameters", {}).get("properties") if isinstance(s, dict) else None
+        if isinstance(props, dict) and "feltMinutes" in props:
+            s = copy.deepcopy(s)
+            s["function"]["parameters"]["properties"].pop("feltMinutes", None)
+        out.append(s)
+    return out
+
+
 # The Diary-Room reads are flag-gated engine tools (ORWELL_PLAYER_DOSSIER → `playerDossier`, ORWELL_BOOTH_RECEIPTS →
 # `boothReceipts`): with the flag OFF the engine returns an empty result — a DEAD tool — so the model is not sent a
 # schema for it. Only an EXPLICIT False (a probed flag) drops the tool: unprobed / unknown / ON keep today's list.

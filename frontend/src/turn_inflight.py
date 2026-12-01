@@ -70,6 +70,9 @@ _EXPIRED_KEEP_S = 600.0
 # ahead of it takes, and is released by the run's own end (admit_release_pinned). The TTL is only the backstop for an admission with no live queued run behind it.
 _pinned: set = set()   # (key, stamp) of pinned admissions
 _registry_size = 0
+# ORW-1355: after-reply work (the turn's record, its fold settle) outlives the reply stream: it runs as a task after the stream registry entry is gone. It counts as in flight until it ends,
+# so the updater never reads "0" while the bookkeeping of a reply the player has just read is still running.
+_tail_count = 0
 _lock = threading.Lock()
 
 
@@ -92,7 +95,7 @@ def _total_locked() -> int:
             del _expired[k]
     for pk in [p for p in _pinned if p[1] not in _admitting.get(p[0], ())]:
         _pinned.discard(pk)
-    return _registry_size + sum(len(v) for v in _admitting.values())
+    return _registry_size + _tail_count + sum(len(v) for v in _admitting.values())
 
 
 def admit_begin(token: Optional[str]) -> str:
@@ -176,6 +179,42 @@ def check_and_admit(token: Optional[str]) -> Optional[float]:
         _admit_cancel(key)
         return until
     return None
+
+
+def track_tail(task: Any) -> None:
+    """Count `task` (an asyncio task of a turn's after-reply work) as in flight until it ends, however it ends (done, failed, cancelled)."""
+    global _tail_count
+    with _lock:
+        _tail_count += 1
+        publish_inflight(_total_locked())
+
+    def _end(_t: Any) -> None:
+        global _tail_count
+        with _lock:
+            _tail_count = max(0, _tail_count - 1)
+            publish_inflight(_total_locked())
+    task.add_done_callback(_end)
+
+
+def shutdown_grace_s() -> float:
+    """How long the stop handler lets running turns finish their work (seconds). ORWELL_SHUTDOWN_GRACE_S, clamped 0..15; default 12, so uvicorn's graceful window (10 s) plus this stays under TimeoutStopSec (30 s)."""
+    try:
+        v = float(os.environ.get("ORWELL_SHUTDOWN_GRACE_S", "12"))
+    except ValueError:
+        v = 12.0
+    return min(15.0, max(0.0, v)) if math.isfinite(v) else 12.0
+
+
+async def wait_idle(grace_s: float, poll_s: float = 0.1) -> int:
+    """Wait up to `grace_s` seconds for every turn and its after-reply work to end. Returns how many are still counted when it gives up (0 = idle)."""
+    import asyncio
+    deadline = time.monotonic() + max(0.0, grace_s)
+    while True:
+        with _lock:
+            n = _total_locked()
+        if n <= 0 or time.monotonic() >= deadline:
+            return n
+        await asyncio.sleep(poll_s)
 
 
 def publish_inflight(count: int) -> None:

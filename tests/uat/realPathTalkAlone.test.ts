@@ -24,7 +24,8 @@ const freeMoment = (s: Stop, minCompany = 2): boolean => {
     && !s.sess.live?.talkHold && !s.sess.live?.ceremony && company(s).length >= minCompany;
 };
 const ask = async (s: Stop, args: Record<string, unknown>) => (await s.call("askToTalkAlone", args)) as AskToTalkAloneResult | null;
-type Yes = { at: Stop; npc: string; r: AskToTalkAloneResult; witnesses: string[]; from: string; expectedRoom: Room | null; key?: string };
+type Yes = { at: Stop; npc: string; r: AskToTalkAloneResult; witnesses: string[]; from: string; expectedRoom: Room | null; key?: string; evBefore: number };
+const asleepNow = (s: Stop): Set<string> => new Set(((s.sess.getGameState() as { asleep?: Array<{ id: string }> }).asleep ?? []).map((x) => x.id));
 type No = { bond: number; keys: string[]; moved: boolean; held: boolean; again: string | undefined };
 /**
  * ORW-894: the seed is PICKED, not pinned: `untilYes(hint, ...)` scans seeds 1..12 (the hint first) for a played season where someone says yes, then asserts on what happened there. `playOne` is the single-seed drive.
@@ -32,19 +33,32 @@ type No = { bond: number; keys: string[]; moved: boolean; held: boolean; again: 
  * Every no is recorded with what it changed (nothing, it must be) and the answer to the same ask again that hour. The room the engine's own picker would choose for the live house is
  * read just before each ask. The player asking around is the player's own act through the channel; nothing is set.
  */
-async function playOne(seed: number, args: Record<string, unknown> = {}, opts: { who?: (s: Stop) => string[]; when?: (s: Stop) => boolean; minCompany?: number; keyed?: boolean } = {}): Promise<{ yes: Yes; nos: No[] }> {
+/**
+ * ORW-1198 - the moment is BUILT in one season, not hunted across seeds. `allAwake`: the player asks only when everyone in their room is up (a sleeper sees nothing, so a yes then has
+ * every roommate as a witness by construction). `accept`: the rest of the precondition (a deal the houseguest agrees to, say); a yes that does not meet it is not the moment, so the
+ * player walks out (which ends the hold, their own act) and the SAME season goes on to the next free moment. A season holds dozens of free moments, so a gameplay change that moves
+ * one of them no longer turns the test red.
+ */
+async function playOne(seed: number, args: Record<string, unknown> = {}, opts: { who?: (s: Stop) => string[]; when?: (s: Stop) => boolean; minCompany?: number; keyed?: boolean; allAwake?: boolean; accept?: (y: Yes) => boolean | Promise<boolean> } = {}): Promise<{ yes: Yes; nos: No[] }> {
   const nos: No[] = [];
   let yes: Yes | undefined;
   await playUntil(seed, async (s) => {
     if (!freeMoment(s, opts.minCompany ?? 1) || (opts.when && !opts.when(s))) return false;
+    if (opts.allAwake) { const z = asleepNow(s); if (company(s).some((id) => z.has(id))) return false; }
     const witnesses = company(s);
     const from = roomOf(s, PLAYER)!;
     for (const npc of (opts.who ?? company)(s)) {
       const before = JSON.stringify([...presence(s)]);
       const expectedRoom = talkAloneRoom({ from: from as Room, named: null, hohInvolved: false, occupiedByOthers: (room) => inRoom(s, room).some((id) => id !== PLAYER && id !== npc) });
       const key = opts.keyed ? `k-${npc}-${s.msg}` : undefined;
+      const evBefore = s.engine.events.queryAll().length;
       const r = await ask(s, { npcId: npc, ...args, ...(key ? { idempotencyKey: key } : {}) });
-      if (r?.outcome === "accepted") { yes = { at: s, npc, r, witnesses, from, expectedRoom, ...(key ? { key } : {}) }; return true; }
+      if (r?.outcome === "accepted") {
+        const y: Yes = { at: s, npc, r, witnesses, from, expectedRoom, evBefore, ...(key ? { key } : {}) };
+        if (!opts.accept || (await opts.accept(y))) { yes = y; return true; }
+        await s.call("moveTo", { room: from }); // not the moment: the player walks back out (the hold ends) and the season goes on
+        return false;
+      }
       if (r?.outcome === "declined") {
         const again = (await ask(s, { npcId: npc, ...args }))?.outcome;
         nos.push({ bond: s.sess.rel.edge(npc, PLAYER).trust + s.sess.rel.edge(npc, PLAYER).affinity, keys: Object.keys(r).sort(), moved: JSON.stringify([...presence(s)]) !== before, held: !!s.sess.live?.talkHold, again });
@@ -55,6 +69,29 @@ async function playOne(seed: number, args: Record<string, unknown> = {}, opts: {
   if (!yes) throw new NotReached(`seed ${seed}: nobody said yes in play`);
   return { yes, nos };
 }
+/** ORW-1198: one season in which the player asks each houseguest in their room for a private word at most once a day, at every free moment, until `need` yeses and `need` noes are in. A yes ends with the player walking back out (their act; the hold ends). */
+async function survey(seed: number, need: number): Promise<{ yesBonds: number[]; nos: No[] }> {
+  const nos: No[] = [], yesBonds: number[] = [], asked = new Set<string>();
+  await playUntil(seed, async (s) => {
+    if (!freeMoment(s, 1)) return false;
+    const from = roomOf(s, PLAYER)!;
+    for (const npc of company(s)) {
+      const k = `${s.sess.live?.dayNumber ?? 0}-${npc}`;
+      if (asked.has(k)) continue;
+      asked.add(k);
+      const before = JSON.stringify([...presence(s)]);
+      const bond = s.sess.rel.edge(npc, PLAYER).trust + s.sess.rel.edge(npc, PLAYER).affinity;
+      const r = await ask(s, { npcId: npc });
+      if (r?.outcome === "accepted") { yesBonds.push(bond); await s.call("moveTo", { room: from }); break; }
+      if (r?.outcome === "declined") {
+        const again = (await ask(s, { npcId: npc }))?.outcome;
+        nos.push({ bond, keys: Object.keys(r).sort(), moved: JSON.stringify([...presence(s)]) !== before, held: !!s.sess.live?.talkHold, again });
+      }
+    }
+    return yesBonds.length >= need && nos.length >= need;
+  }, { user: `wf-${seed}`, maxMessages: 3000 });
+  return { yesBonds, nos };
+}
 type UntilOpts = Parameters<typeof playOne>[2];
 const untilYes = async (hint: number, args: Record<string, unknown> = {}, opts: UntilOpts = {}): Promise<{ yes: Yes; nos: No[]; seed: number }> => {
   const f = await firstSeedWhere((seed) => playOne(seed, args, opts), wfScan(hint, "a free moment where a houseguest says yes to the ask"));
@@ -63,28 +100,30 @@ const untilYes = async (hint: number, args: Record<string, unknown> = {}, opts: 
 
 describe("ORW-727b: asking for a private word, in a played season", () => {
   it("an accepting houseguest and the player end up alone in a private room; the scene and a deal there are witnessed by exactly the two; the others saw them leave together", async () => {
-    // ORW-1159 on the ORW-995 cast: probe found 1, 3, 5, 6, 9, 10, 13-19, 23-25, 28 pass whole (seeds 1-30); 2 and 11 reach the yes but the houseguest then refuses the safety deal on their own read, so they no longer lead.
-    // The precondition: a yes where EVERYONE in the room is awake to see the pair go (a roommate already asleep sees nothing and is not a witness). ORW-1159: the conversation tether pins people in the player's room, which moved which seasons give that.
-    const sawAll = (y: Yes) => y.at.engine.events.queryAll().some((e) => /left the .* together for the/.test(String(e.content)) && JSON.stringify([...e.witnessSet].sort()) === JSON.stringify([PLAYER, ...y.witnesses].sort()));
-    const { at: { yes: { at, npc, r, witnesses } } } = await firstSeedWhere(async (seed) => { const p = await playOne(seed, {}, { minCompany: 2 }); if (!sawAll(p.yes)) throw new NotReached(`seed ${seed}: someone in the room was not awake to see the pair go`); return p; }, wfScan([3, 5, 6, 1], "a free moment where a houseguest says yes to the ask with every roommate awake to see"));
+    // ORW-1198: BUILT, not hinted. The player asks only when every roommate is awake (so all of them can see the pair go), and a yes counts only when the houseguest then agrees to the
+    // safety deal in private (11-28: on seeds 2 and 11 the first yes refused the deal on their own read and the test went red). A yes short of that and the player walks out and the same
+    // season goes on. The deal's consent is the precondition; the claims are who witnessed the walk-out, the scene and the deal.
+    let deal: { id?: string } | null = null;
+    const sawAll = (y: Yes) => y.at.engine.events.queryAll().slice(y.evBefore).some((e) => /left the .* together for the/.test(String(e.content)) && JSON.stringify([...e.witnessSet].sort()) === JSON.stringify([PLAYER, ...y.witnesses].sort()));
+    const formsDeal = async (y: Yes) => { if (!sawAll(y)) return false; deal = (await y.at.call("makeDeal", { with: y.npc, kind: "safety", terms: "we keep each other safe" })) as { id?: string } | null; return !!deal?.id; };
+    const { at: { yes: { at, npc, r, witnesses, evBefore } } } = await firstSeedWhere((seed) => playOne(seed, {}, { minCompany: 2, allAwake: true, accept: formsDeal }), wfScan([], "a free moment, everyone in the room awake, where a houseguest says yes to the ask and then to a safety deal in private"));
     expect(roomOf(at, PLAYER)).toBe(r.room);
     expect(roomOf(at, npc)).toBe(r.room);
     expect(isPrivateRoom(r.room as Room)).toBe(true);
     expect(["diary-room", "landing", "hoh-room"]).not.toContain(r.room);
     expect(inRoom(at, r.room!)).toEqual([PLAYER, npc].sort());
-    const left = at.engine.events.queryAll().filter((e) => /left the .* together for the/.test(String(e.content)));
+    const left = at.engine.events.queryAll().slice(evBefore).filter((e) => /left the .* together for the/.test(String(e.content)));
     expect(left.length).toBe(1);
     expect([...left[0]!.witnessSet].sort()).toEqual([PLAYER, ...witnesses].sort()); // everyone who was in the room watched the two go
     expect(left[0]!.hidden).toBe(false);
     await at.call("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, ...witnesses], content: "a quiet word about the week" });
     const scene = at.engine.events.queryAll().filter((e) => e.content === "a quiet word about the week");
     expect([...scene[0]!.witnessSet].sort()).toEqual([PLAYER, npc].sort());
-    const d = await at.call("makeDeal", { with: npc, kind: "safety", terms: "we keep each other safe" });
-    expect(d?.id, "the deal formed in private").toBeTruthy();
-    const deal = at.engine.events.queryAll().filter((e) => e.type === "deal" && e.witnessSet.includes(npc));
-    expect(deal.length).toBeGreaterThan(0);
-    for (const x of deal) expect([...x.witnessSet].sort()).toEqual([PLAYER, npc].sort());
-  }, 120_000);
+    expect(deal!.id, "the deal formed in private").toBeTruthy();
+    const dealEvents = at.engine.events.queryAll().slice(evBefore).filter((e) => e.type === "deal" && e.witnessSet.includes(npc));
+    expect(dealEvents.length).toBeGreaterThan(0);
+    for (const x of dealEvents) expect([...x.witnessSet].sort()).toEqual([PLAYER, npc].sort());
+  }, 300_000);
 
   it("the room is the engine's own choice for the live house: private, empty, never the diary room or the landing; a named public room (the kitchen) falls back to it", async () => {
     const when = (s: Stop) => roomOf(s, PLAYER) !== "kitchen";
@@ -96,11 +135,9 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
   }, 300_000);
 
   it("a houseguest who says no: nobody moves, no hold, the answer is typed with nothing else, and the same hour gives the same answer; yes comes from a stronger bond than no", async () => {
-    const all: No[] = []; const yesBonds: number[] = [];
-    for (const { at: { yes, nos } } of await firstSeedsWhere(3, (s) => playOne(s, {}, {}), wfScan([3, 5, 11], "a free moment where a houseguest says yes to the ask"))) {
-      all.push(...nos);
-      yesBonds.push(yes.at.sess.rel.edge(yes.npc, PLAYER).trust + yes.at.sess.rel.edge(yes.npc, PLAYER).affinity);
-    }
+    // ORW-1198: BUILT, not hinted. One season, the player asks around (each houseguest at most once a day) until they have heard both answers several times: the bond claim is a mean
+    // over many asks, not over the first yes of three hinted seasons (a gameplay merge that moved those three seasons turned it red at 0.687 vs 0.696).
+    const { at: { yesBonds, nos: all } } = await firstSeedWhere((seed) => survey(seed, 8), wfScan([], "a season where the player hears eight yeses and eight noes to the ask"));
     expect(all.length, "a no happened in play").toBeGreaterThan(0);
     for (const n of all) {
       expect(n.keys).toEqual(["beatSeq", "outcome"]); // no room, no reason, no number
@@ -110,7 +147,7 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
     }
     const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
     expect(mean(yesBonds), "the bond is what decides").toBeGreaterThan(mean(all.map((n) => n.bond)));
-  }, 300_000);
+  }, 600_000);
 
   it("'come here': the houseguest comes to the player's room and the player does not move; the hold keeps them there, then lapses as the hours pass and they wander again", async () => {
     const away = (s: Stop) => (s.sess.livingIds() as string[]).filter((id) => id !== PLAYER && roomOf(s, id) !== roomOf(s, PLAYER) && roomOf(s, id) !== "diary-room");
@@ -122,6 +159,9 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
     let m = 0;
     while (at.sess.live.talkHold && m < 200) { await at.call("noteMessage", { messageId: `hold-${m++}` }); if (at.sess.live.talkHold) expect(roomOf(at, npc), "held while it lasts").toBe(from); }
     expect(at.sess.live.talkHold, "the hold is bounded").toBeUndefined();
+    // ORW-1198: BUILT. The player now walks off (their act): a player who stays and keeps talking holds the houseguest by the conversation tether (ORW-1159), a separate rule, and
+    // whether the season happened to end that conversation was luck of the seed (#3543 kept the houseguest in the room all day). The claim is that the lapsed hold no longer pins them.
+    await at.call("moveTo", { room: from === "kitchen" ? "living room" : "kitchen" });
     let moved = false; for (let i = 0; i < 200 && !moved; i++) { await at.call("noteMessage", { messageId: `free-${i}` }); moved = roomOf(at, npc) !== from; }
     expect(moved, "released: they wander again").toBe(true);
   }, 120_000);
