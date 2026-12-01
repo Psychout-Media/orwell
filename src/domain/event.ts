@@ -71,3 +71,11 @@ export function validateEvent(event: GameEvent): void {
     throw new Error(`Invariant violation: an unwitnessed event must be hidden (${event.id})`);
   }
 }
+
+/**
+ * ORW-833: the KIND of scene an event is. An off-screen scene is filed under its kind as its `type` (bonding, conflict, ...); a recorded player scene is filed as a
+ * `conversation` with the same kind in `interactionKind`. Readers that judge scenes by kind use this so the player's scenes count under the same rule as NPC pairs'.
+ */
+export function sceneKindOf(e: { type: string; interactionKind?: string }): string {
+  return e.type === "conversation" && e.interactionKind ? e.interactionKind : e.type;
+}
