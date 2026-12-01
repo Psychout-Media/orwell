@@ -133,6 +133,11 @@ def reset(user: Optional[str] = None) -> None:
         _old = _STATE.pop(_key(user), None)
         if _old is not None:
             _cancel_retry(_old)
+    try:  # ORW-1212: the pre-game buffer jobs belong to the season being dropped
+        from src import orwell_pregame_buffer
+        orwell_pregame_buffer.reset(user)
+    except Exception:  # failsoft-ok: best-effort
+        pass
 
 
 def reset_user_season(user: Optional[str]) -> None:
@@ -203,6 +208,35 @@ def start_world_capture(user: Optional[str]) -> None:
             _WORLD[k] = "failed"
 
     loop.create_task(_run())
+
+
+def _start_pregame_producer(user: Optional[str]) -> None:
+    """ORW-1212: the producer persona is deepened during the interview (it needs nothing from the cast) and held for
+    season start. Idempotent; never raises."""
+    try:
+        from src import orwell_pregame_buffer
+        orwell_pregame_buffer.start_producer(user)
+    except Exception as e:  # failsoft-ok: season start deepens it live, as before
+        logger.info("[prewarm] producer persona buffer not started: %s", e)
+
+
+def _start_pregame_habits(user: Optional[str], st: "_Warm") -> None:
+    """ORW-1212: once the cast is authored (and its post-pass done), the habits and house culture are made from the
+    authored pre-game cards and held for season start. Idempotent; never raises."""
+    async def _fetch():
+        eng = st.deps.get("engine")
+        if eng is None:
+            from src import orwell_engine as eng
+        res = await eng.pre_seed_cast(user=user)
+        if _STATE.get(_key(user)) is not st or not isinstance(res, dict) or res.get("seed") != st.seed:
+            return None  # another season took over
+        return res.get("house") or []
+
+    try:
+        from src import orwell_pregame_buffer
+        orwell_pregame_buffer.start_habits_after(user, _fetch)
+    except Exception as e:  # failsoft-ok: season start does it live, as before
+        logger.info("[prewarm] habits buffer not started: %s", e)
 
 
 def _card_done(card: dict) -> bool:
@@ -315,6 +349,7 @@ async def prewarm_cast(user: Optional[str] = None, *, engine=None, authoring=Non
     seed = res.get("seed")
     _note_activity()
     _resume_from_engine(user, seed, res.get("house") or [])
+    _start_pregame_producer(user)  # ORW-1212: held for season start, so the casting voice never changes mid-interview
     st = _state(user)
     if st.author_started and st.seed == seed:
         if st.ok or st.interview_over or not _warm_failed(user, st):
@@ -569,6 +604,7 @@ async def _run_stages(user: Optional[str], st: "_Warm", seed, cast: list, *, ret
             _ensure_retry(user, st)  # self-healing: retry with backoff until it lands or the interview ends
         else:
             st.ok = True
+            _start_pregame_habits(user, st)  # ORW-1212: the habits and house culture, from the finished cards
         if st.deps.get("server_portraits", True):
             _start_portraits(user, st)  # the server owns the portrait start (the browser call is a harmless duplicate)
 
@@ -846,13 +882,15 @@ def cast_progress(user: Optional[str] = None, *, portraits=None) -> dict:
 
 
 # ORW-1205: the named stage the casting status shows while move-in work is pending, in pipeline order.
-READINESS_STAGES = ("cast", "profiles", "photos", "world", "ready")
+READINESS_STAGES = ("cast", "profiles", "photos", "world", "persona", "habits", "ready")
 
 
 def _readiness(user: Optional[str], st: "_Warm", phase: str, authored: int, faces: int, total: int) -> dict:
     """``{stage, done, total, pending}``: the first unfinished move-in stage and its own counts. ``cast`` is the
     skeleton, house and identity (steps of 3); ``profiles`` the deep authoring and ``photos`` the cast photos (per
-    houseguest); ``world`` the move-in snapshot (1 item). ``pending`` lists every stage still running."""
+    houseguest); ``world`` the move-in snapshot (1 item); ORW-1212: ``persona`` the producer persona (1 item) and
+    ``habits`` the NPC habits plus the house culture (one per houseguest, plus one), both held for season start.
+    ``pending`` lists every stage still running."""
     pending = []
     steps_done = 0
     try:
@@ -868,6 +906,11 @@ def _readiness(user: Optional[str], st: "_Warm", phase: str, authored: int, face
         pending.append(("photos", faces, total))
     if _WORLD.get(_key(user)) == "running":
         pending.append(("world", 0, 1))
+    try:  # ORW-1212: the producer persona (1) and the habits + house culture (one per houseguest, plus one)
+        from src import orwell_pregame_buffer
+        pending.extend(orwell_pregame_buffer.pending(user, total))
+    except Exception:  # failsoft-ok: observability
+        pass
     if not pending:
         return {"stage": "ready", "done": total, "total": total, "pending": []}
     stage, done, tot = pending[0]
@@ -887,6 +930,7 @@ async def ensure_ready(user: Optional[str] = None) -> dict:
                 _ensure_retry(user, st, immediate=True)
             if st.author_done.is_set() and not st.portraits_started:
                 await warm_portraits(user)
+            _start_pregame_producer(user)  # ORW-1212: idempotent; a job lost to a restart is resumed here at the latest
         prog = cast_progress(user)
         r = prog.get("readiness") or {"stage": prog.get("phase", "none"), "done": 0, "total": 0, "pending": []}
         if r.get("stage") != "ready":
