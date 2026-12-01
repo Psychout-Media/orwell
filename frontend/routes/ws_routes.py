@@ -357,8 +357,8 @@ def _ws_owns(user: Optional[str], session_id: str) -> bool:
 
 
 # ORW-941: the turns admitted and still RUNNING, per user (clientMsgId -> admitted at), so a double send of the same turn never starts a second run alongside it. The entry is dropped
-# when that run ends: a re-send AFTER the run finished keeps the existing contract (B15 / p0h: it runs again, and the data layer already keeps it idempotent by clientMsgId - the line
-# is recorded once and the clock bills once). Bounded, with a TTL as a safety net.
+# when that run ends; from then on the persisted row is the record (ORW-1223 `_persisted_turn`: an answered line, or one stored in another chat, is never run again). Bounded, with a
+# TTL as a safety net.
 _ADMITTED_TURNS: "dict[tuple, float]" = {}
 _ADMITTED_TTL_S = 30 * 60
 _ADMITTED_MAX = 4096
@@ -383,6 +383,43 @@ def _note_admitted(user, client_msg_id: str) -> None:
             _ADMITTED_TURNS.pop(k, None)
         for k in [k for k, v in _ADMITTED_TURNS.items() if now - v >= _ADMITTED_TTL_S]:
             _ADMITTED_TURNS.pop(k, None)
+
+
+def _persisted_turn(user: Optional[str], client_msg_id: str) -> Optional[dict]:
+    """ORW-1223: the player line this user already stored under ``client_msg_id``, in ANY of their chats, with the reply that answered it.
+
+    The in-process ``_ADMITTED_TURNS`` forgets a turn when its run ends (and on every restart), so a browser that re-sent an
+    answered message 30 minutes and one restart later (its outbox record was keyed to the chat the window showed, not the chat
+    the turn ran in) started a second run in a different chat (prod 12-01 01:30Z, and 11-28 00:39Z). The persisted row is the
+    durable record of "already handled". Returns ``{"sessionId", "id", "seq", "reply": {"id", "seq"} | None}`` or None. Fail-soft:
+    a DB error returns None (the turn runs, as before)."""
+    if not client_msg_id:
+        return None
+    try:
+        from sqlalchemy import text as _sql
+        from core.database import SessionLocal
+        db = SessionLocal()
+        try:
+            owner_clause = "" if (_auth_disabled() or not user) else " AND s.owner = :owner"
+            row = db.execute(_sql(
+                "SELECT m.session_id, m.id, m.seq FROM chat_messages m JOIN sessions s ON s.id = m.session_id"
+                " WHERE m.client_msg_id = :cmid AND m.role = 'user'" + owner_clause +
+                " ORDER BY m.timestamp ASC LIMIT 1"), {"cmid": client_msg_id, "owner": user}).first()
+            if row is None:
+                return None
+            reply = None
+            if row[2] is not None:
+                rep = db.execute(_sql(
+                    "SELECT id, seq FROM chat_messages WHERE session_id = :sid AND role = 'assistant' AND seq > :seq"
+                    " ORDER BY seq ASC LIMIT 1"), {"sid": row[0], "seq": row[2]}).first()
+                if rep is not None:
+                    reply = {"id": rep[0], "seq": rep[1]}
+            return {"sessionId": row[0], "id": row[1], "seq": row[2], "reply": reply}
+        finally:
+            db.close()
+    except Exception:
+        logger.debug("[ws] persisted-turn lookup failed for %s", client_msg_id, exc_info=True)
+        return None
 
 
 async def _engine_state(user: Optional[str]) -> dict:
@@ -760,6 +797,17 @@ async def ws_session(websocket: WebSocket) -> None:
             if _tok and _admitted_before(user, _tok):
                 logger.info("[ws] duplicate turn acked without a run cid=%s clientMsgId=%s user=%s", cid, _tok, user)
                 await send({"t": "ack", "ch": "chat", "cid": cid, "d": {"accepted": True, "duplicate": True, "beatSeq": sock.get("beatSeq")}})
+                return
+            # ORW-1223: idempotent across runs, restarts and chats. A clientMsgId this user already stored is handled: when it was answered, or it was stored in ANOTHER
+            # chat, the repeat is acked `duplicate` + `finished` (with where the line and its reply live) and never starts a run. A line stored in THIS chat with no reply
+            # yet (its run died with a restart) keeps the B15 retry: it runs again and adopts the recorded line.
+            _done = _persisted_turn(user, _tok) if _tok else None
+            if _done is not None and (_done.get("reply") is not None or _done.get("sessionId") != sock["canonical"]):
+                logger.info("[ws] duplicate turn (already stored) acked without a run cid=%s clientMsgId=%s stored_in=%s answered=%s socket=%s user=%s",
+                            cid, _tok, _done.get("sessionId"), _done.get("reply") is not None, sock["canonical"], user)
+                await send({"t": "ack", "ch": "chat", "cid": cid, "d": {
+                    "accepted": True, "duplicate": True, "finished": True, "sessionId": _done.get("sessionId"),
+                    "messageId": _done.get("id"), "seq": _done.get("seq"), "reply": _done.get("reply"), "beatSeq": sock.get("beatSeq")}})
                 return
             _adm_key = _tok or (str(cid) if cid is not None else f"ws-{id(frame)}")
             _held_until = _turn_inflight.check_and_admit(_adm_key)

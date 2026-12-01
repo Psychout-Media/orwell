@@ -152,6 +152,10 @@ export function _setOutboxDeps(deps) {
   const _OUTBOX_RETRY_MAX_MS = 60000;
   const _OUTBOX_MAX_RETRIES = 4;      // per-item network-requeue cap — beyond it the normal error surface speaks
   const _OUTBOX_BOOT_RETRY_MS = [600, 1400, 2600, 4200]; // restore attempts (idempotent) past the boot renders
+  // ORW-1223: a restored IN-FLIGHT record (already dispatched once) older than this is never auto-sent again: it repaints as
+  // 'failed' with its Retry. Prod 12-01: a record whose turn had run (and been answered) in another chat sat 30 min and was
+  // re-sent on a reload. Never-dispatched 'queued' items (offline) keep draining on their own.
+  const _OUTBOX_INFLIGHT_TTL_MS = 10 * 60 * 1000;
   function _outboxKey() {
     // E71 pattern (same as the composer draft): scoped per user so one account's queue never
     // bleeds into another's. Read lazily — body/data-user exist by the time any send runs.
@@ -287,6 +291,19 @@ export function _setOutboxDeps(deps) {
     if (hit) _persistOutbox();
   }
 
+  /** ORW-1223: the server ACKNOWLEDGED this turn (an accepted `turn` ack, a duplicate included): it owns the message from here, so
+   *  the durable in-flight copy is released. Keeping it until a row with the clientMsgId showed up in the chat the WINDOW renders
+   *  meant a turn that ran in another chat was never released, and a reload re-sent it. The bubble's chrome is left to the
+   *  render path (the reply settles it). */
+  function _outboxServerAccepted(clientMsgId) {
+    if (!clientMsgId) return false;
+    const i = chatState._outboxAwaitingConfirm.findIndex((it) => it && it.clientMsgId === clientMsgId);
+    if (i < 0) return false;
+    chatState._outboxAwaitingConfirm.splice(i, 1);
+    _persistOutbox();
+    return true;
+  }
+
   /** #891 order-stability (FIFO across a reload): is there an OLDER, still-undispatched send this
    *  session must drain BEFORE a fresh composer send may dispatch? True when the in-memory queue
    *  holds an item bound to `sessionId` (or session-less — eligible everywhere), OR — the boot
@@ -387,7 +404,9 @@ export function _setOutboxDeps(deps) {
       // #891 F-A7: a persisted `state:'failed'` item restores into the DURABLE-FAILED bucket — its
       // bubble repaints as 'failed' + Retry, and it is NOT re-queued for the auto-drain (retries were
       // exhausted; only an explicit Retry, or a proven-delivered server row, moves it).
-      if (it.state === 'failed') {
+      // ORW-1223: a stale in-flight record is not re-sent by itself (it may have run in another chat); it waits for an explicit Retry.
+      const _staleInflight = it.state === 'inflight' && (Date.now() - (Number(it.ts) || 0)) > _OUTBOX_INFLIGHT_TTL_MS;
+      if (it.state === 'failed' || _staleInflight) {
         const failedItem = {
           clientMsgId: it.clientMsgId,
           text: it.text,
@@ -1044,6 +1063,7 @@ export {
   _outboxConfirmDelivery,
   _outboxTrackInflightSend,
   _outboxReleaseInflightSend,
+  _outboxServerAccepted,
   _outboxHasBlockingSendFor,
   _requeueOutboxItem,
   _isNetworkSendFailure,
