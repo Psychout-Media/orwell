@@ -273,14 +273,16 @@ describe("the cue comes from slice S3's room event log (review Q)", () => {
     await mcp.callTool("createCharacter", { playerName: "The Player", seed: 23, archetype: "floater" });
     const sess = reg.sandboxFor("s6-cue").session as any;
     await mcp.callTool("noteMessage", { messageId: "warm" });
-    await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
-    sess.settleWorld({ messageId: "m1", worldFirst: true });
     const me = sess.house.player.id as string;
+    await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
+    const live = sess.live; // no whole-house event in session (the game starts inside the premiere entrances, where the board lists everyone as present)
+    live.premiereEntrance = undefined; live.champagneCircle = undefined; live.pending = undefined; live.competition = undefined; live.ceremony = undefined; sess.ceremonyBeat = null;
+    sess.settleWorld({ messageId: "m1", worldFirst: true });
+    const npc = sess.house.npcs.map((n: any) => n.id as string).find((id: string) => sess.presence.get(id) !== sess.presence.get(me) && !sess.notYetArrived?.()?.has(id));
     const mine = sess.presence.get(me);
-    const npc = sess.house.npcs.map((n: any) => n.id as string).find((id: string) => sess.presence.get(id) !== mine && !sess.notYetArrived?.()?.has(id))!;
     expect(sess.engineMoveNpc(npc, mine, { category: "summoned", source: "approach" })).toBe(false); // deferred: the room is frozen
-    await mcp.callTool("noteMessage", { messageId: "m2", worldFirst: true });
-    const v = sess.settleWorld({ messageId: "m2", worldFirst: true });
+    await mcp.callTool("noteMessage", { messageId: "mNext", worldFirst: true });
+    const v = sess.settleWorld({ messageId: "mNext", worldFirst: true });
     expect(v.deferredApplied).toBe(1);
     const ev = sess.roomEventLog().filter((e: any) => e.id === npc).pop();
     expect(ev).toBeDefined();
