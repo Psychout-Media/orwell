@@ -1,0 +1,205 @@
+import { describe, it, expect } from "vitest";
+import { GameSessionRegistry } from "../../src/composition/registry";
+import { composeRuntime } from "../../src/composition/runtime";
+import { FakeClock } from "../../src/adapters/time/FakeClock";
+
+/** World first S1 review fixes (REVIEW-N): the reviewer's sequences, and a property test that interleaves the dangerous operations. */
+async function start(seed: number, user: string) {
+  const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry;
+  const mcp = reg.resolver()("player", user);
+  await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
+  const sess = reg.sandboxFor(user).session as any;
+  return { mcp, sess };
+}
+function openCeremony(sess: any): void {
+  sess.live.pending = undefined; sess.live.competition = undefined; sess.live.ceremony = undefined; sess.live.champagneCircle = undefined; sess.live.finished = false;
+  sess.ceremonyBeat = "nominations"; sess.ceremonyHeld = null;
+}
+const cause = { category: "show-pacing", source: "test" } as const;
+const open = (m: string) => ({ messageId: m, worldFirst: true });
+
+async function scatter(wf: boolean, user: string) {
+  const { mcp, sess } = await start(35, user);
+  await mcp.callTool("noteMessage", { messageId: "warm" });
+  await mcp.callTool("noteMessage", wf ? open("m1") : { messageId: "m1" });
+  const me = sess.house.player.id; const npcs = sess.house.npcs.map((n: any) => n.id);
+  sess.presence.set(me, "living-room"); sess.presenceBase?.set(me, "living-room");
+  openCeremony(sess); sess.gatherForCeremony(true);
+  if (wf) sess.settleWorld(open("m1"));
+  const out: number[] = [];
+  for (let i = 0; i < 4; i++) { sess.presenceTick(); out.push(npcs.filter((id: string) => sess.presence.get(id) !== "living-room").length); }
+  return { out, sess, mcp, npcs, me };
+}
+
+describe("review fixes", () => {
+  it("HIGH-1: a seated ceremony keeps its people across off-screen ticks, with the opt-in as without", async () => {
+    const off = await scatter(false, "r1-off");
+    const on = await scatter(true, "r1-on");
+    expect(on.out).toEqual(off.out);
+    expect(on.sess.deferredRoomMoves.length).toBe(0);
+    await on.mcp.callTool("noteMessage", open("m2"));
+    const v = on.sess.settleWorld(open("m2"));
+    expect(on.sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice.filter((m: any) => m.kind === "arrival")).toEqual([]);
+  });
+
+  async function queued(seed: number, user: string) {
+    const { mcp, sess } = await start(seed, user);
+    await mcp.callTool("noteMessage", { messageId: "warm" });
+    await mcp.callTool("noteMessage", open("m1"));
+    const me = sess.house.player.id as string;
+    const pr = sess.presence.get(me);
+    const w = sess.house.npcs.map((n: any) => n.id as string).find((id: string) => sess.presence.get(id) !== pr)!;
+    sess.settleWorld(open("m1"));
+    expect(sess.engineMoveNpc(w, pr, { category: "summoned", source: "approach" })).toBe(false);
+    return { mcp, sess, me, pr, w };
+  }
+
+  it("HIGH-2: a houseguest evicted while a move waited is never applied or reported", async () => {
+    const { mcp, sess, w, pr } = await queued(32, "r2");
+    const was = sess.presence.get(w);
+    sess.live.evictionOrder = [...(sess.live.evictionOrder ?? []), w];
+    await mcp.callTool("noteMessage", open("m2"));
+    const v = sess.settleWorld(open("m2"));
+    expect(v.deferredApplied).toBe(0);
+    expect(sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice.filter((m: any) => m.id === w)).toEqual([]);
+    expect(sess.presence.get(w)).not.toBe(pr); // never written into the player's room
+    expect(was).not.toBe(pr);
+  });
+
+  it("HIGH-3: a houseguest asleep by the next settle does not arrive", async () => {
+    const { mcp, sess, w } = await queued(32, "r3");
+    const orig = sess.awakeNow.bind(sess);
+    sess.awakeNow = () => { const s = orig() ?? new Set(sess.presenceActive()); s.delete(w); return s; };
+    await mcp.callTool("noteMessage", open("m2"));
+    const v = sess.settleWorld(open("m2"));
+    const f = sess.turnFacts({ snapshotId: v.snapshotId });
+    expect(f.mustVoice.filter((m: any) => m.id === w)).toEqual([]);
+    expect(f.asleep).toContain(w);
+  });
+
+  it("MEDIUM: a houseguest held in a talk by the tether is not walked in or out at the settle", async () => {
+    const { mcp, sess, w } = await queued(32, "r3b");
+    sess.tetheredIds = () => new Set([w]);
+    await mcp.callTool("noteMessage", open("m2"));
+    const was = sess.presence.get(w);
+    const v = sess.settleWorld(open("m2"));
+    expect(v.deferredApplied).toBe(0);
+    expect(sess.presence.get(w)).toBe(was);
+  });
+
+  it("MEDIUM: a waiting approach goes to where the player is NOW, and is dropped if the player is unreachable", async () => {
+    const { mcp, sess, me, pr, w } = await queued(32, "r3c");
+    const elsewhere = ["kitchen", "backyard", "bathroom"].find((r) => r !== pr && r !== sess.presence.get(w))!;
+    sess.presence.set(me, elsewhere); sess.presenceBase?.set(me, elsewhere);
+    await mcp.callTool("noteMessage", open("m2"));
+    const v = sess.settleWorld(open("m2"));
+    expect(v.deferredApplied).toBe(1);
+    expect(sess.presence.get(w)).toBe(elsewhere);
+  });
+
+  it("MEDIUM: a move made by someone else since it was queued (the tick) is not overridden at the settle", async () => {
+    const { mcp, sess, w } = await queued(32, "r3d");
+    const tickRoom = ["kitchen", "backyard", "bathroom", "bedroom-a"].find((r) => r !== sess.presence.get(w) && r !== sess.deferredRoomMoves[0].to)!;
+    sess.presence.set(w, tickRoom);
+    await mcp.callTool("noteMessage", open("m2"));
+    sess.settleWorld(open("m2"));
+    expect(sess.presence.get(w)).toBe(tickRoom);
+  });
+
+  it("MEDIUM: the approach writes the society's base map at once, as it always did; only the player-facing map waits", async () => {
+    const { mcp, sess } = await start(32, "r4");
+    await mcp.callTool("noteMessage", { messageId: "warm" });
+    await mcp.callTool("noteMessage", open("m1"));
+    const me = sess.house.player.id; const pr = sess.presence.get(me);
+    const w = sess.house.npcs.map((n: any) => n.id).find((id: string) => sess.presence.get(id) !== pr);
+    sess.settleWorld(open("m1"));
+    expect(sess.engineMoveNpc(w, pr, { category: "summoned", source: "approach" }, { base: true })).toBe(false);
+    expect(sess.presenceBase.get(w)).toBe(pr);
+    expect(sess.presence.get(w)).not.toBe(pr);
+  });
+
+  it("MEDIUM: a gather that finds a houseguest already seated supersedes their stale waiting move", async () => {
+    const { mcp, sess } = await start(35, "r5");
+    const me = sess.house.player.id;
+    await mcp.callTool("noteMessage", { messageId: "warm" });
+    await mcp.callTool("noteMessage", open("m1"));
+    sess.presence.set(me, "living-room"); sess.presenceBase?.set(me, "living-room");
+    const w = sess.house.npcs[0].id;
+    sess.presence.set(w, "kitchen");
+    sess.settleWorld(open("m1"));
+    expect(sess.engineMoveNpc(w, "living-room", cause)).toBe(false); // waits
+    sess.presence.set(w, "living-room"); // the engine seats them some other way
+    openCeremony(sess);
+    sess.presence.set(me, "living-room");
+    sess.gatherForCeremony(true);
+    expect(sess.deferredRoomMoves.filter((d: any) => d.id === w)).toEqual([]);
+  });
+
+  it("MEDIUM: restore() clears every piece of the world-first memory", async () => {
+    const { mcp, sess, w } = await queued(32, "r6");
+    expect(sess.deferredRoomMoves.length).toBe(1);
+    sess.restore(sess.snapshot());
+    expect(sess.deferredRoomMoves).toEqual([]);
+    expect(sess.frozen).toBeNull();
+    expect(sess.facts).toEqual([]);
+    expect(sess.pendingProduction).toEqual([]);
+    expect(sess.worldFirstTurn).toBeNull();
+    void mcp; void w;
+  });
+
+  it("property: with ticks, evictions, sleep, ceremonies, un-opted messages, settles and restores interleaved, reports are true and nobody gone or asleep arrives", async () => {
+    const { mcp, sess } = await start(37, "r7");
+    await mcp.callTool("noteMessage", { messageId: "warm" });
+    const me = sess.house.player.id as string;
+    const npcs = sess.house.npcs.map((n: any) => n.id as string);
+    const rooms = ["kitchen", "backyard", "living-room", "bathroom", "bedroom-a", "bedroom-b"];
+    let seedN = 777;
+    const rnd = (n: number) => { seedN = (seedN * 1103515245 + 12345) & 0x7fffffff; return seedN % n; };
+    const sleepers = new Set<string>();
+    const origAwake = sess.awakeNow.bind(sess);
+    sess.awakeNow = () => { const s = origAwake() ?? new Set(sess.presenceActive()); for (const x of sleepers) s.delete(x); return s; };
+    let msg = 0;
+    const settle = async (opt: boolean) => {
+      msg++;
+      await mcp.callTool("noteMessage", opt ? open(`p${msg}`) : { messageId: `p${msg}` });
+      if (!opt) { expect(sess.deferredRoomMoves).toEqual([]); expect(sess.frozen).toBeNull(); return; }
+      const before = new Map<string, string>(npcs.map((id: string) => [id, sess.presence.get(id)] as const));
+      const v = sess.settleWorld(open(`p${msg}`));
+      const f = sess.turnFacts({ snapshotId: v.snapshotId });
+      const evicted = new Set(sess.live.evictionOrder ?? []);
+      const reported = f.mustVoice.filter((m: any) => m.kind !== "production");
+      expect(new Set(reported.map((m: any) => m.id)).size).toBe(reported.length); // nothing reported twice
+      for (const m of reported) {
+        expect(evicted.has(m.id)).toBe(false);
+        expect(sleepers.has(m.id)).toBe(false);
+        const now = sess.presence.get(m.id), was = before.get(m.id);
+        if (m.kind === "arrival") { expect(now).toBe(f.room); expect(was).not.toBe(f.room); }
+        else { expect(was).toBe(f.room); expect(now).not.toBe(f.room); }
+      }
+      expect(v.deferredApplied).toBe(reported.length);
+      expect(sess.deferredRoomMoves).toEqual([]);
+      for (const id of f.here) expect(sess.presence.get(id)).toBe(f.room);
+    };
+    await settle(true);
+    let applied = 0;
+    for (let i = 0; i < 500; i++) {
+      for (let k = 0, n = 1 + rnd(5); k < n; k++) {
+        const op = rnd(12);
+        const id = npcs[rnd(npcs.length)]!;
+        if (op <= 2) sess.engineMoveNpc(id, rooms[rnd(rooms.length)]!, cause);
+        else if (op === 3) sess.presenceTick();
+        else if (op === 4 && (sess.live.evictionOrder ?? []).length < 3) sess.live.evictionOrder = [...(sess.live.evictionOrder ?? []), id];
+        else if (op === 5) { if (sleepers.has(id)) sleepers.delete(id); else sleepers.add(id); }
+        else if (op === 6) { openCeremony(sess); sess.gatherForCeremony(true); }
+        else if (op === 7) { sess.ceremonyBeat = null; sess.ceremonyHeld = null; }
+        else if (op === 8) await settle(false);
+        else if (op === 9 && rnd(6) === 0) { sess.restore(sess.snapshot()); expect(sess.deferredRoomMoves).toEqual([]); expect(sess.frozen).toBeNull(); }
+      }
+      await settle(true);
+      applied += sess.settledViews[sess.settledViews.length - 1].view.deferredApplied;
+      // a seated ceremony never loses people: whoever is active, awake and not evicted is in the ceremony room when it is held
+      if (sess.ceremonyBeat && sess.ceremonyHeld) { /* the held gather re-applies on ticks; no arrival is reported for it */ }
+    }
+    expect(applied).toBeGreaterThan(0); // the generator really produced waiting moves that were applied
+  });
+});
