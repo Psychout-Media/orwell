@@ -46,6 +46,9 @@ DEFAULT_SETTINGS = {
     # falling back to the spontaneous call + the reactive belts (stall-nudge, forced advanceGame,
     # _auto_record_scene) exactly as before this feature.
     "force_tool_choice_at_beats": True,
+    # ORW-1235 (owner ruling 2026-12-01, "hold until checked"): a game turn's narrator prose is held server-side until the whole reply has passed the pre-display checks, then delivered
+    # whole (nothing the player reads is later cut or swapped). ON by default; OFF streams prose as it is generated (the fallback, one step, read per turn).
+    "game_hold_until_checked": True,
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
     # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
     "act_first_enabled": True,
