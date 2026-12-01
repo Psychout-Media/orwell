@@ -676,6 +676,10 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
     from src import log_rings as _rings
     t0 = _t.monotonic()
     res = None
+    # ORW-1206 Fix B: a write whose text names someone outside this season's house is refused before it reaches the engine
+    # (the engine checks the ids a write carries, not the names in its text). Raises UnknownHouseguestError; logged as a soft-fail.
+    from src import orwell_roster_guard
+    await orwell_roster_guard.check_write(name, args, user)
     if name not in engine_read_cache.PURE_READS:
         engine_read_cache.invalidate(user)  # ORW-166: a possible mutation starts - nothing cached for this user may be served or joined
     if name in _DISCLOSURE_TOOLS:
