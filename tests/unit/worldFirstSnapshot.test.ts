@@ -25,6 +25,7 @@ async function settled(seed: number, user: string, msg = "m1", prep?: (sess: any
   await mcp.callTool("noteMessage", { messageId: msg, worldFirst: true });
   const me = sess.house.player.id as string;
   const npcs = sess.house.npcs.map((n: any) => n.id as string);
+  calm(sess);
   prep?.(sess, me, npcs); // arrange the house BEFORE the freeze, so the snapshot holds it
   const view = sess.settleWorld({ messageId: msg, worldFirst: true });
   return { mcp, sess, me, npcs, view };
@@ -34,6 +35,11 @@ async function settled(seed: number, user: string, msg = "m1", prep?: (sess: any
 function openCeremony(sess: any): void {
   sess.live.pending = undefined; sess.live.competition = undefined; sess.live.ceremony = undefined; sess.live.champagneCircle = undefined; sess.live.finished = false;
   sess.ceremonyBeat = "nominations"; sess.ceremonyHeld = null;
+}
+
+/** No whole-house event in session (the game starts inside the premiere entrances, where the board lists everyone as present). */
+function calm(sess: any): void {
+  sess.live.premiereEntrance = undefined; sess.live.champagneCircle = undefined; sess.live.pending = undefined; sess.live.competition = undefined; sess.live.ceremony = undefined; sess.ceremonyBeat = null;
 }
 
 describe("settleWorld / turnFacts", () => {
@@ -148,23 +154,23 @@ describe("the deferred room", () => {
     expect(sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice.filter((m: any) => m.kind === "arrival").length).toBe(v.deferredApplied);
   });
 
-  it("a whole-house event that also seats the player is applied at once; this turn's snapshot is replaced under the same id with production items", async () => {
+  it("a whole-house event that also seats the player is applied at once; this turn's snapshot stays as settled and the next settle hands over the production items", async () => {
     const { mcp, sess, me, npcs, view } = await settled(36, "s1-i", "m1", (x, who, ids) => {
       x.presence.set(who, "kitchen"); x.presenceBase?.set(who, "kitchen");
       for (const id of ids) x.presence.set(id, "backyard");
     });
+    const before = sess.turnFacts({ snapshotId: view.snapshotId });
     openCeremony(sess);
     sess.gatherForCeremony(true);
     expect(roomOf(sess, me)).toBe("living-room");
     expect(npcs.every((id: string) => roomOf(sess, id) === "living-room")).toBe(true);
     expect(sess.deferredRoomMoves.length).toBe(0);
-    const facts = sess.turnFacts({ snapshotId: view.snapshotId });
-    expect(facts.room).toBe("living-room");
-    expect(facts.here.slice().sort()).toEqual([...npcs].sort());
-    expect(facts.mustVoice.filter((m: any) => m.kind === "production").map((m: any) => m.id).sort()).toEqual([...npcs].sort());
+    expect(sess.turnFacts({ snapshotId: view.snapshotId })).toEqual(before); // exactly what the settle returned, for the whole turn
     await mcp.callTool("noteMessage", { messageId: "m2", worldFirst: true });
     const v = sess.settleWorld({ messageId: "m2", worldFirst: true });
     expect(v.deferredApplied).toBe(0);
-    expect(sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice.filter((m: any) => m.kind === "production")).toEqual([]); // handed over once
+    const facts = sess.turnFacts({ snapshotId: v.snapshotId });
+    expect(facts.mustVoice.filter((m: any) => m.kind === "production").map((m: any) => m.id).sort()).toEqual([...npcs].sort());
   });
+
 });
