@@ -437,7 +437,10 @@
       // skip). Nothing else reads window.__ORWELL_NO_AUTH__ / 'orwell-no-auth'.
       try { if (sessionStorage.getItem('orwell-no-auth') === '1') window.__ORWELL_NO_AUTH__ = true; } catch(_){}
       fetch('/api/auth/status', { credentials: 'same-origin' })
-        .then(function(r){ return r.json(); })
+        .then(function(r){ return r.json(); }, function(e){ // ORW-1204: only a network failure of THIS request fails the boot (a bad body or a later handler error does not)
+          try { window.__orwellBootFailed = "Couldn't reach the server."; if (window.OrwellBoot) window.OrwellBoot.fail(window.__orwellBootFailed); } catch(_){}
+          throw e;
+        })
         .then(function(d){
           var u = (d && d.username) ? String(d.username) : '';
           // auth_enabled === false ⇒ the single-user / no-auth posture ⇒ the helper's ":local".
@@ -473,7 +476,7 @@
         i++;
       },150);
     }
-    setTimeout(function(){var l=document.getElementById('app-loader');if(l){l.style.opacity='0';setTimeout(function(){l.remove()},300)}},5000);
+    setTimeout(function(){var l=document.getElementById('app-loader');if(l&&window.OrwellBoot&&window.OrwellBoot.failed()){return}if(l){try{if(window.OrwellBoot&&window.OrwellBoot.done)window.OrwellBoot.done()}catch(_){}l.style.opacity='0';setTimeout(function(){l.remove()},300)}},5000);
   })();
   </script>
   <!-- Memory Management Modal -->
@@ -2781,6 +2784,7 @@
 <script src="/static/js/orwellChatGate.js"></script>  <!-- P1 OOBE: the "secure your cast photo first" HARD GATE — locks chat send pre-game until an image is secured (fails open) -->
 <script type="module" src="/static/js/orwellOnboarding.js"></script>  <!-- BB onboarding: one guided flow — model gate → welcome modal → image step → producers reach out first -->
 <script src="/static/js/orwellProgress.js"></script>  <!-- ORW-1204: THE shared status component (working / stage / slow / queued / reconnecting / error + Retry) every wait uses -->
+<script src="/static/js/orwellBootStatus.js"></script>  <!-- ORW-1204: the boot wait (#app-loader) on the shared status component: "Loading the house", slow note, and a plain error + Reload if the page cannot finish loading -->
 <script src="/static/js/orwellProgressWire.js"></script>  <!-- ORW-1204: observes the live turn (send, ack, stage frames, drops) and drives the status line; changes nothing sent or rendered -->
 <script src="/static/js/orwellFinalizing.js"></script>  <!-- P1 OOBE: inline "Production is finalizing your casting…" indicator across the createCharacter → house-entry cutover (fails open) -->
 <script src="/static/js/orwellSlots.js"></script>  <!-- BB anchor slots: floaters position by slot, never coordinate (E91/S11) -->

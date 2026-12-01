@@ -534,18 +534,23 @@ import * as modalManager from "./modalManager.js";
       return;
     }
     let finale = null;
-    if (_win && _win.setLoading) _win.setLoading(true); // non-blocking refresh hint over the last reveals
+    if (_win && _win.setLoading) _win.setLoading(true, { label: "Loading the finale..." }); // non-blocking refresh hint over the last reveals
+    let _kept = false;
     try {
       const data = await getJSON("/api/orwell/finale");
       finale = data && data.finale;
       _failures = 0;
+      if (_win && _win.clearLoadError) _win.clearLoadError(); // ORW-1204
     } catch (_) {
       _failures += 1; // engine down → fail open (hide) + back the poll off (E67)
       if (window.OrwellReport) window.OrwellReport.fail("finale", "finale-poll", _); // G11: fail open, never silent
       finale = null;
+      // ORW-1204: a finale already on screen is NOT hidden by a failed refresh: it keeps its last-good reveals and says so, with Retry.
+      if (_staging && _win && _win.setFailed) { _kept = true; _win.setFailed("The finale didn't refresh.", () => refresh()); }
     } finally {
       if (_win && _win.setLoading) _win.setLoading(false);
     }
+    if (_kept) return; // ORW-1204: last-good finale stays up, with its error line
     _staging = !!finale;
     // 0065 Phase 1 — FINALE DAY BEGINS: the instant a finale starts staging (the current season is
     // nearing its close), kick the NEXT season's char-data warm so the deep cast profiles are warming

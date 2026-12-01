@@ -70,6 +70,9 @@ Then("every staged eviction has a recorded exit interview", function (this: BbWo
   // one per evicted houseguest — none skipped (ORW-1116: a battle-back returnee evicted a second time has the one interview, the latest; the voided first eviction's record is gone)
   const evicted = new Set((r.evictionVotes ?? []).map((v) => v.evictee.id));
   assert.equal(new Set(interviews.map((x) => x.evictee.id)).size, interviews.length, "no houseguest is interviewed twice");
+  // ORW-1195 (Ryne 2026-12-01): the Final HOH's eviction (third place) has no ballots but gets the same exit interview, so it joins the voted evictees.
+  const order = ((this.xiSession!.snapshot() as { live?: { evictionOrder?: string[] } }).live?.evictionOrder ?? []) as string[];
+  evicted.add(order[order.length - 1]!);
   assert.deepEqual([...new Set(interviews.map((x) => x.evictee.id))].sort(), [...evicted].sort());
 });
 Then("each is a first-person account with a legal posture", function (this: BbWorld) {

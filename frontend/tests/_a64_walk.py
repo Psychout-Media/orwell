@@ -32,7 +32,20 @@ from _a64_decisions import answer_for
 # (until ORW-921 the engine kept earlier seasons' houseguest names, house themes and world picks out of a seeded restart's cast, which shifted the seeded draws; the door now tells the engine to carry none for an explicit seed) the FE's per-user loop state (e.g. the silent-advance streak) outlives a
 # /new-game. So a rerun, a -k selection or an engine change can still move a seed onto another path. Each test walks its list in order and takes the first seed whose season keeps to its path,
 # dropping a seed as soon as the engine reports that path ruled out (a dropped walk is still held to the clock). Only when NO seed takes the path does the test fail - re-pick the list then.
-NOMINEE_SEEDS = (32,)   # an NPC HOH nominates the player: no eviction-vote card is theirs. Re-picked for ORW-979 (the morning anchor moves the seeded week-1 path: 6 no longer reaches the block; a walk of seeds 1-32 one per process found 32, which also evicts the player). Earlier: Re-picked for ORW-1175 (the champagne circle seats the whole house at the premiere, which moves the seeded week-1 path: 5, 27, 32 and 36 no longer reach the block; a walk of seeds 1-31 and 36 one per process found only 6). Earlier: Re-picked for ORW-711 (the new floor plan shifts the seeded week-1 path: 16 and 31 no longer reach the block; a 40-seed scan found 5, 27, 32 and 36 that do). Earlier, ORW-705 re-picked (16, 31, 32): the one-step premiere pacing shifts the seeded week-1 path (seeds 5 and 17 no longer reach the block; seeds 1-15 and 17-30 do not either). Earlier re-pick: ORW-656.
+# ORW-480 (the ORW-1198 way): the "block" path is BUILT, not hunted. Before the week is walked the player betrays every houseguest on record (`_turn_the_house`), so an NPC HOH puts them on the
+# block; a seed only decides who wins HOH (a player HOH is never on the block), so the first seed of the list where an NPC won is taken. The pinned list (6; before it 5, 27, 32, 36) moved with every cast or
+# gameplay change.
+NOMINEE_SEEDS = tuple(range(1, 9))
+BETRAYALS = 3  # rounds of a betrayal scene toward every living houseguest
+
+
+def _turn_the_house(stack, seed):
+    """The built precondition: the player betrays every living houseguest on record (the player channel's own recordInteraction, kind "betrayal"), BETRAYALS times; the engine decides what that costs."""
+    st = _engine(stack, "getGameState")
+    others = [h["id"] for h in st.get("house") or [] if h.get("status") in (None, "active") and h.get("id") != "player"]
+    for r in range(BETRAYALS):
+        _engine(stack, "recordInteraction", {"initiator": "player", "witnessSet": ["player"], "toward": others, "kind": "betrayal",
+                                              "content": "The player tells the house they will cut every one of them the first chance they get.", "idempotencyKey": f"turn-house-{seed}-{r}"})
 VOTER_SEEDS = (30012, 2, 4)      # an NPC HOH, the player is not on the block: week 1 ends on the player's own eviction-vote card
 
 
@@ -211,6 +224,8 @@ def _walk_seeded_week(stack, seeds, want, label, stop_at_eviction_ceremony=False
         _fresh(stack, seed)
         sid = _session(stack, f"{label}-{seed}")
         _start_day(stack, sid)
+        if want == "block":
+            _turn_the_house(stack, seed)
         obs = _walk_week_one(stack, sid, want=want, stop_at_eviction_ceremony=stop_at_eviction_ceremony)
         path = _path(obs)
         if path in _PATHS[want]:

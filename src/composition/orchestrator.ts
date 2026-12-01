@@ -996,6 +996,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
       rollOverhears({
         eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet, heard: overheardLine(s.event), // ORW-579
         occupancy, knowledge: sandbox.engine.knowledge, rng,
+        ...(sandbox.session.privateTalkRoom() !== undefined ? { lockedRoom: sandbox.session.privateTalkRoom() } : {}), // S5 (TC-2.7): nothing is overheard from a private talk the game granted
       });
     }
   }

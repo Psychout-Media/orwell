@@ -1826,6 +1826,7 @@ def setup_chat_routes(
                                     # what the narrator last saw rides on its reply's row, so a restart or another
                                     # window briefs "changed since your last turn" from here (K6 §5.1).
                                     brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
+                                    owner=ctx.user,  # ORW-1259: the cut ledger keys its counts by the owner
                                 )
                                 _final_saved = True
                                 if _saved_id and ctx.game_active:
@@ -1878,6 +1879,7 @@ def setup_chat_routes(
                             game_week=(current_game_week(ctx.user) if ctx.game_active else None),
                             game_day=(current_game_day(ctx.user) if ctx.game_active else None),
                             incognito=incognito,
+                            owner=ctx.user, session_id=session,  # ORW-1259: the cut ledger keys its counts by owner and session
                         )
                     raise
                 finally:
@@ -1892,6 +1894,7 @@ def setup_chat_routes(
                 # end-of-turn HUD-parity push can tell a committed mutation from a no-op/OOC turn.
                 _beat_seq_before = last_beat_seq(ctx.user)
                 _narrator_paused_turn = False  # ORW-133: set when the agent loop reports the show paused (outage / account fault)
+                _no_row_pause = False  # ORW-1249: the one check could not judge the reply (game state unreadable): the pause line is shown, no narrator row is saved
                 try:  # ORW-507: a stale "nobody engaged" verdict from an earlier turn whose E22 guard never ran must not stand down THIS turn's genuine under-call
                     from src import fold_ledger as _fl_ts
                     _fl_ts.consume_scene_nobody(ctx.user)
@@ -1973,6 +1976,7 @@ def setup_chat_routes(
                                 ):
                                     if data.get("type") == "narrator_paused":
                                         _narrator_paused_turn = True  # the failed scene aired nothing: the [DONE] fallback must not record it
+                                        _no_row_pause = _no_row_pause or bool(data.get("no_row"))
                                     if data.get("type") == "agent_step":
                                         _agent_rounds = max(_agent_rounds, data.get("round", 1))
                                         # ORW-153: each round's text arrives as its own deltas, so the
@@ -2073,6 +2077,8 @@ def setup_chat_routes(
                             if _upstream_dropped:
                                 logger.warning("[orwell] upstream dropped mid-reply (stream_dropped): the partial narration is NOT saved as a complete turn and records no consequence fallback user=%s", ctx.user)
                                 full_response = ""  # A57c: an interrupted turn leaves no saved narrator message (the client shows the interruption + retry)
+                            if _no_row_pause:
+                                full_response = ""  # ORW-1249: the pause line was shown live and is not saved as a narrator reply (nothing stored, nothing recorded)
                             if ctx.game_active and full_response:
                                 # 0064 §B/D / ship-gate F5 (status/gadget half): when THIS turn already
                                 # committed a mutation (a game-engine write tool ran, or the beatSeq
@@ -2135,6 +2141,7 @@ def setup_chat_routes(
                                     # what the narrator last saw rides on its reply's row, so a restart or another
                                     # window briefs "changed since your last turn" from here (K6 §5.1).
                                     brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
+                                    owner=ctx.user,  # ORW-1259: the cut ledger keys its counts by the owner
                                 )
                                 _final_saved = True
                                 if _saved_id and ctx.game_active:
@@ -2203,6 +2210,7 @@ def setup_chat_routes(
                                 game_day=(current_game_day(ctx.user) if ctx.game_active else None),
                                 announcements=_owed_anns,
                                 incognito=incognito,
+                                owner=ctx.user, session_id=session,  # ORW-1259
                             )
                     except Exception:
                         logger.exception("Failed to save partial response on disconnect (session %s)", session)

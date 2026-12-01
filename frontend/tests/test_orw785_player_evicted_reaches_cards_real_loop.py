@@ -7,14 +7,15 @@ from __future__ import annotations
 import pytest
 
 from test_m0_3_midgen_join import _stack  # noqa: F401  (the shared real-stack fixture)
-from _a64_walk import _walk_week_one, _path, _fresh, _session, _start_day, _send, _engine
+from _a64_walk import _walk_week_one, _path, _fresh, _session, _start_day, _send, _engine, _turn_the_house
 
 pytestmark = pytest.mark.browser
 
 # Seasons are walked in this order (a restart on the same stack carries earlier seasons' names, which shifts later seeds); the first whose NPC HOH puts the player on the block AND evicts them is used.
-SEEDS = (32, 6, 5, 18, 10, 1, 2, 3, 4, 7, 8, 9, 11, 12)  # ORW-979: the morning anchor moves the week-1 path; probed one per process, 32 evicts the player and 1-31 do not put them on the block (so 32 leads). ORW-1175: the champagne circle seats the whole house at the premiere and moves the week-1 path again; probed one per process, seed 6 evicts the player and 5, 18, 10, 1, 2, 3, 4, 7 do not put them on the block (so 6 leads). ORW-1159 drift: the conversation tether moves who walks where, so 18 and 10 no longer put the player on the block; a probe per seed (1-30) found 5 evicts them; ORW-779 moved the played seasons: 18 now evicts the player (13-17 do not); ORW-410 had 10 first; the rest are the fallback
-
-
+# ORW-480 (ORW-1198 way): the precondition is BUILT, not hunted by seed. Before week one's nominations the player betrays every houseguest on record (the player channel's own
+# recordInteraction, kind "betrayal": the engine folds its own trust/threat impact), so an NPC HOH puts the player on the block and the house votes them out. A seed only decides who wins HOH
+# (a player HOH is never on the block), so the walk takes the first season in order where that happened; the old pinned list (5, 18, 10, ...) moved whenever the cast or a gameplay rule did.
+SEEDS = tuple(range(1, 9))
 def _board(stack):
     st = _engine(stack, "getGameState")
     return (st.get("eviction") or {}).get("stage"), (st.get("pending") or {}).get("kind")
@@ -26,6 +27,7 @@ def test_a_voted_out_player_reaches_the_exit_interview_then_spectator_choice(_st
         _fresh(_stack, seed)
         sid = _session(_stack, f"orw785-{seed}")
         _start_day(_stack, sid)
+        _turn_the_house(_stack, seed)
         if _path(_walk_week_one(_stack, sid, want="block")) == "evicted":
             break
     else:
