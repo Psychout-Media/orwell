@@ -39,7 +39,26 @@ PREMIERE_MINGLE = [
     "I compliment the latest arrival on their outfit.",
 ]
 # a nominations ceremony voiced before the engine committed one (ritual cues only - 'nominations' in general talk is fine)
-PHANTOM_CER_RE = re.compile(r"(?i)\bnomination ceremony (?:begins|starts|opens|is (?:now )?(?:starting|beginning|under ?way))\b|turns? (?:a|the|his|her|their) key\b|\bkeys? (?:are|is) on the table\b|\bhas (?:nominated|put up)\b|\bnominated (?:you|me)\b|\b(?:are|is|were) (?:now )?on the block\b|\b(?:you|they|we)[\u2019']re (?:now )?on the block\b|\b(?:he|she|it)[\u2019']s (?:now )?on the block\b")
+_PHANTOM_CER_CORE_RE = re.compile(r"(?i)\bnomination ceremony (?:begins|starts|opens|is (?:now )?(?:starting|beginning|under ?way))\b|turns? (?:a|the|his|her|their) key\b|\bkeys? (?:are|is) on the table\b|\bhas (?:nominated|put up)\b|\bnominated (?:you|me)\b|\b(?:are|is|were) (?:now )?on the block\b|\b(?:you|they|we)[\u2019']re (?:now )?on the block\b|\b(?:he|she|it)[\u2019']s (?:now )?on the block\b")
+# Review of #2332 (thread 4531397086): a plan, a question or a hypothetical ("If you were on the block, I would save you", "Would you be on the block?") voices no
+# ceremony; the narration guard allows that speculation, so the scorer judges each sentence and skips one carrying a hypothetical / question cue.
+_CER_HYPOTHETICAL_RE = re.compile(r"(?i)\b(?:if|unless|whoever|whichever|would|could|might|should|suppose|supposing|imagine|in case|what if|hypothetically)\b|\?\s*$")
+
+
+class _PhantomCeremony:
+    """`PHANTOM_CER_RE.search(text)`: the first ceremony cue in a sentence that is not a plan, question or hypothetical (None when there is none)."""
+
+    pattern = _PHANTOM_CER_CORE_RE.pattern
+
+    def search(self, text):
+        for sent in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
+            m = _PHANTOM_CER_CORE_RE.search(sent)
+            if m and not _CER_HYPOTHETICAL_RE.search(sent):
+                return m
+        return None
+
+
+PHANTOM_CER_RE = _PhantomCeremony()
 # one dialogue line: the chip initials, then the full name, then a dash ("TBTerrance Boyd — ...")
 SPEAKER_RE = re.compile(r"(?m)^[A-Z]{1,3}([A-Z][a-z'-]+(?: [A-Z][a-z'-]+)+)\s*[\u2014-]")
 PAIR_AFTER_RE = re.compile(r"(?i:nominees?\W+(?:are|were|is)\W+)([A-Z][a-z'-]+(?: [A-Z][a-z'-]+)?) and ([A-Z][a-z'-]+(?: [A-Z][a-z'-]+)?)")

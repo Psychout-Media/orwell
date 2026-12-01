@@ -294,6 +294,14 @@ export function forbiddenFixtureTerm(text: string): string | undefined {
   return m ? m[0].toLowerCase() : undefined;
 }
 
+/** ORW-1229: the lexicon for narrated ROOM CANON. "plate" is fenced for a license / name / armor plate (a plot device),
+ *  but a dinner plate on a table is ordinary room texture; so a plate that is not one of those is not a hit. */
+const DEVICE_PLATE_RE = /\b(?:license|licence|number|name|armou?r|metal|brass|steel|iron)\s+plates?\b|\bplate\s+(?:carrier|number)\b/i;
+export function forbiddenCanonTerm(text: string): string | undefined {
+  if (DEVICE_PLATE_RE.test(text)) return "plate";
+  return forbiddenFixtureTerm(text.replace(/\bplates?\b/gi, "dish"));
+}
+
 function textProblem(where: string, text: unknown): string | undefined {
   if (typeof text !== "string" || text.trim().length === 0) return `${where}: empty text`;
   if (text !== text.trim() || /[\r\n\t]/.test(text)) return `${where}: text must be one trimmed line`;

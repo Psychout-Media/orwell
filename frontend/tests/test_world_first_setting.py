@@ -1,0 +1,139 @@
+"""World first, slice S0 (ORW-1247 / TC-2.2): the setting ORWELL_WORLD_FIRST (off by default), the per-turn opt-in carried to the engine, and no felt minutes under the setting.
+Invented names only; no model is called."""
+import asyncio
+import importlib
+import inspect
+import json
+
+import pytest
+
+settings = importlib.import_module("src.settings")
+pc = importlib.import_module("src.plan_commit")
+al = importlib.import_module("src.agent_loop")
+oe = importlib.import_module("src.orwell_engine")
+ts = importlib.import_module("src.tool_schemas")
+ch = importlib.import_module("routes.chat_helpers")
+
+ROOMS = ["kitchen", "living-room", "backyard", "hallway", "diary-room"]
+CAST = [{"id": "npc:1", "name": "Wren Alder"}, {"id": "npc:2", "name": "Bo Kestrel"}]
+
+
+def _view():
+    people = [CAST[0]]
+    return {"present": people, "awake": ["npc:1"], "asleep": [], "known": CAST, "rooms": ROOMS, "room_names": None, "here": "living-room", "prev": None, "pending": None}
+
+
+def _scene_obj():
+    return {"act": "talk", "scene": {"withIds": ["npc:1"], "kind": "bonding", "content": "The player spoke with Wren.", "feltMinutes": 30}, "moves": []}
+
+
+def _walk(x):
+    """Every string key and value in a nested structure."""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield str(k)
+            yield from _walk(v)
+    elif isinstance(x, (list, tuple)):
+        for v in x:
+            yield from _walk(v)
+    elif isinstance(x, str):
+        yield x
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch):
+    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
+
+
+def test_default_off_and_on_values(monkeypatch):
+    assert settings.world_first_enabled() is False
+    for v in ("1", "true", "yes", "on", "ON"):
+        monkeypatch.setenv("ORWELL_WORLD_FIRST", v)
+        assert settings.world_first_enabled() is True
+    for v in ("0", "false", "no", "off", "", "banana"):
+        monkeypatch.setenv("ORWELL_WORLD_FIRST", v)
+        assert settings.world_first_enabled() is False
+
+
+def test_flags_off_profile_wins(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
+    assert settings.world_first_enabled() is False
+
+
+def test_note_message_sends_the_opt_in_only_when_asked(monkeypatch):
+    sent = []
+
+    async def fake_call(name, args, user=None, **kw):
+        sent.append((name, dict(args)))
+        return {"accepted": True}
+
+    monkeypatch.setattr(oe, "_call", fake_call)
+    asyncio.run(oe.note_message("m1", user="u"))
+    asyncio.run(oe.note_message("m2", user="u", world_first=False))
+    asyncio.run(oe.note_message("m3", user="u", world_first=True))
+    assert sent[0] == ("noteMessage", {"messageId": "m1"})  # byte-identical to main
+    assert sent[1] == ("noteMessage", {"messageId": "m2"})
+    assert sent[2] == ("noteMessage", {"messageId": "m3", "worldFirst": True})
+
+
+def test_chat_helper_passes_the_setting(monkeypatch):
+    seen = []
+
+    async def fake_note(mid, user=None, **kw):
+        seen.append(dict(kw))
+        return {"accepted": True, "beatSeq": 1}
+
+    monkeypatch.setattr(oe, "note_message", fake_note)
+    asyncio.run(ch.note_player_message("a", "u"))
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    asyncio.run(ch.note_player_message("b", "u"))
+    assert "world_first" not in seen[0] or seen[0]["world_first"] is False
+    assert seen[1].get("world_first") is True
+
+
+# ---- TC-2.2 crit 1 and 2: no felt minutes under the setting -------------------------------------------------------------------------------------------------------
+
+def test_setting_off_prompts_and_schemas_are_unchanged():
+    msgs = pc.build_messages("I ask Wren how she is", _view())
+    assert "feltMinutes" in msgs[0]["content"]  # main's text, unchanged
+    assert pc.SYSTEM in msgs[0]["content"]
+    assert msgs[0]["content"] == pc.SYSTEM
+    assert al._scene_extract_instructions() is al._SCENE_EXTRACT_INSTRUCTIONS or al._scene_extract_instructions() == al._SCENE_EXTRACT_INSTRUCTIONS
+    assert "feltMinutes" in al._merged_extract_instructions()
+    assert ts.without_felt_minutes(ts.FUNCTION_TOOL_SCHEMAS) is ts.FUNCTION_TOOL_SCHEMAS  # the same list object: off is byte-identical
+
+
+def test_setting_on_no_schema_sent_to_a_model_names_felt_minutes(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    texts = []
+    texts += [m["content"] for m in pc.build_messages("I ask Wren how she is", _view())]
+    texts.append(al._scene_extract_instructions())
+    texts.append(al._merged_extract_instructions())
+    texts.append(json.dumps(ts.without_felt_minutes(ts.FUNCTION_TOOL_SCHEMAS)))
+    for t in texts:
+        assert "feltMinutes" not in t
+    # the shared base list is never mutated (a later setting-off request must see main's schema)
+    assert "feltMinutes" in json.dumps(ts.FUNCTION_TOOL_SCHEMAS)
+    # the rest of each text survives: the scene object is still asked for, closed and well formed
+    assert '"content":"<one past-tense sentence of what the PLAYER said or did toward them>"}' in pc.build_messages("x", _view())[0]["content"]
+    assert '"kind":"<one of: bonding' in al._scene_extract_instructions()
+
+
+def test_setting_on_ignores_a_felt_minutes_the_model_sends_anyway(monkeypatch):
+    assert pc.validate(_scene_obj(), "I ask Wren how she is", _view())["scene"]["feltMinutes"] == 30  # off: as main
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    v = pc.validate(_scene_obj(), "I ask Wren how she is", _view())
+    assert v["scene"]["withIds"] == ["npc:1"]
+    assert v["scene"]["feltMinutes"] is None
+
+
+def test_every_extraction_call_site_goes_through_the_setting_aware_text():
+    src = inspect.getsource(al)
+    body = src.replace("_SCENE_EXTRACT_INSTRUCTIONS = (", "", 1)
+    uses = [ln for ln in body.splitlines() if "_SCENE_EXTRACT_INSTRUCTIONS" in ln and "def _scene_extract_instructions" not in ln]
+    # only the accessor itself may read the constant
+    assert len(uses) <= 2, uses
+    assert "_SCENE_EXTRACT_INSTRUCTIONS" not in inspect.getsource(al._merged_extract_instructions)
+    assert "_SCENE_EXTRACT_INSTRUCTIONS" not in inspect.getsource(al._auto_record_scene)
