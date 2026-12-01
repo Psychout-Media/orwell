@@ -2876,16 +2876,20 @@ export function spreadClockHours(s: LiveSeasonState, slot: "comp" | "event", key
 
 /**
  * ORW-232 slice 3 (Ryne 2026-11-10: "Comps should take several hours. They should never be one message and should always be a full play by play"): a staged competition's
- * hours are SPREAD over its rounds instead of landing as one jump at the crown. A non-final round charges its share (the comp's felt hours / its expected rounds); the crown
+ * hours are SPREAD over its rounds instead of landing as one jump at the crown. A non-final round charges its share (the hours still unpaid / the reveals still to come,
+ * itself and the crown included - ORW-838: rounds played before the clock started are never charged, and their share must not pile onto the crown); the crown
  * charges only what is left, so the whole competition still costs `feltHours` in total (a save with no rounds charged still pays all of it at the crown, as before). Tracked
  * on `s.compClock` (key `comp:w<week>:<beat>`), its own slot beside the eviction budget. Clock path only: no rng, no fold; the outcome and the drop order are untouched.
  */
 export function competitionRoundHours(s: LiveSeasonState, beat: Beat, feltHours: number): number | null {
   const c = s.competition;
   if (!c || feltHours <= 0) return null;
-  const rounds = Math.max(2, Math.ceil((c.field.length - 1) / stagedBatchSize(c.field.length)));
   const key = `comp:w${s.week}:${beat}`;
-  return spreadClockHours(s, "comp", key, feltHours, rounds, false);
+  const spent = s.compClock?.key === key ? s.compClock.spent : 0;
+  const toCome = Math.max(1, Math.ceil((c.stillIn.length - 1) / stagedBatchSize(c.field.length))); // the later reveals, the crown among them
+  const hours = Math.max(0, feltHours - spent) / (toCome + 1);
+  s.compClock = { key, spent: spent + hours };
+  return hours;
 }
 
 /** The crown's share: whatever the rounds left of the competition's felt hours (all of it when no round was charged). */
