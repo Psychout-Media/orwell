@@ -68,6 +68,14 @@ _run_tmp.start_heartbeat(_RUN_TMP)
 if not os.environ.get("PYTEST_XDIST_WORKER"):  # the controller sweeps folders an earlier killed run left behind (same owner, older than 20 minutes, not in use); workers never do
     _run_tmp.sweep_stale(_REAL_TMP, keep=_RUN_TMP)
 
+# ORW-1378: the LLM I/O archive (src/llm_trace.py: `llm-io.jsonl`), the bg-job files and every other `DATA_DIR`-relative log or ring the suite writes go to a
+# per-process dir INSIDE the private run folder (removed at exit with it), never <checkout>/frontend/data (0.4-1.5 GB per run filled the server's /data).
+# Set unconditionally: a DATA_DIR inherited from a dev shell or the xdist controller must not be shared or point at real data. Tests that need their own
+# data dir still monkeypatch `DATA_DIR` themselves. Production is unchanged (the code reads the same env var).
+_TEST_DATA_DIR = os.path.join(_RUN_TMP, "data")
+os.makedirs(_TEST_DATA_DIR, exist_ok=True)
+os.environ["DATA_DIR"] = _TEST_DATA_DIR
+
 if not _current_db_url or _AUTO_TEST_DB_MARKER in _current_db_url:
     os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(
         tempfile.mkdtemp(prefix=_AUTO_TEST_DB_MARKER), "app.db"
@@ -92,6 +100,7 @@ os.environ.setdefault("ORWELL_STATE_CACHE_TTL_MS", "0")
 # like the floor-start hatch above. The dedicated strict tests (test_enrichment_policy.py) set the
 # `enrichment_policy` setting / env explicitly to exercise `strict`.
 os.environ.setdefault("ORWELL_ENRICHMENT_POLICY", "soft")
+os.environ.setdefault("ORWELL_PREGAME_BUFFER", "0")  # ORW-1212: the interview-time producer/habits jobs are OFF for the suite (no stray background model resolve); ORW-1212 tests switch it on
 os.environ.setdefault("ORWELL_CAST_GATE", "0")  # ORW-431: the end-of-creation gate is ON in product; the older stub-writer fixtures are minimal, ORW-431 tests switch it on
 
 # Replace `core` with a lightweight package stub pointing at the real core/ dir, so
@@ -274,6 +283,8 @@ def _reset_portrait_billing_breaker() -> None:
         orwell_portraits._IMAGE_GATES.clear()
         for _st in list(orwell_prewarm._STATE.values()):
             orwell_prewarm._cancel_retry(_st)
+        from src import orwell_pregame_buffer
+        orwell_pregame_buffer.reset(None)
     except Exception:  # failsoft-ok: test-hygiene
         pass
 
@@ -378,6 +389,22 @@ def _isolate_season_checklist_store(tmp_path, monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_warm_ledger_store(tmp_path, monkeypatch) -> None:
+    """ORW-1205: the durable warm + photo ledger (`orwell_warm_ledger.LEDGER_PATH`, under `DATA_DIR`) remembers which
+    casting steps ran and how many cast photos a season paid for, so a shared file would carry one test's season into
+    the next (a "genesis already committed" or a spent image budget). Redirect it per test, with the cast-activity
+    marker the updater reads."""
+    try:
+        import src.orwell_warm_ledger as _wl
+        import src.orwell_prewarm as _pw
+    except Exception:
+        return
+    monkeypatch.setattr(_wl, "LEDGER_PATH", tmp_path / "orwell_warm_ledger.json")
+    monkeypatch.setattr(_pw, "activity_marker_path", lambda: str(tmp_path / "cast-activity"))
+    _pw._WORLD.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_cast_authoring_ledger() -> None:
     mod = sys.modules.get("src.orwell_cast_authoring")
     if mod is not None:
@@ -396,6 +423,32 @@ def _reset_cast_authoring_ledger() -> None:
     if pw is not None:
         with contextlib.suppress(Exception):
             pw.reset(None)
+
+
+@pytest.fixture(autouse=True)
+def _reset_player_line_stash():
+    """ORW-1336: the player line for getMomentPrompt is process-global state keyed by user. A chat-flow test stashes it for its user, and a later test that pins the
+    exact getMomentPrompt args for the SAME user then sees playerLine/previousReply ride along. Reset it per test."""
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
+        oe._PLAYER_LINE.clear()
+    yield
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
+        oe._PLAYER_LINE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_zone_aware_marker():
+    """ORW-1357: `orwell_engine._ZONE_AWARE_NEXT` (users whose next noteMessage opts into the zone-aware reading) is process-global and is consumed only by the real note_message.
+    A test that stubs note_message after the web tier marks a user leaves the mark set, and a later test that pins the exact noteMessage request for the same user then sees zoneAware ride along. Reset it per test."""
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_ZONE_AWARE_NEXT"):
+        oe._ZONE_AWARE_NEXT.clear()
+    yield
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_ZONE_AWARE_NEXT"):
+        oe._ZONE_AWARE_NEXT.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -581,3 +634,15 @@ def pytest_runtest_teardown(item, nextitem):
                     fd.finish(request)  # runs the fixture's teardown (stops the stack) and clears its cached result: the rerun's setup boots a new one
                 except Exception:  # a stack that will not stop cleanly must not hide the test's own failure
                     pass
+
+
+@pytest.fixture(autouse=True)
+def _season_boundary_marker_never_leaks_between_tests():
+    """ORW-1051: a season created or reset for an owner leaves a one-shot marker that the owner's NEXT chat turn consumes (routes.chat_helpers._PENDING_SEASON_BOUNDARY).
+    A test that creates a season must not hand its marker to a later test that happens to use the same owner name."""
+    try:
+        from routes import chat_helpers
+        chat_helpers._PENDING_SEASON_BOUNDARY.clear()
+    except Exception:
+        pass
+    yield

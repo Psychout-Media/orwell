@@ -61,6 +61,8 @@ const TAKE_VERB = /^(?:take|bring|lead|walk|carry|guide)\s+me\b\s*/;
 const LEAVE_VERB = /^(?:leave|leaves|leaving|exit|exits|exiting|get out of|getting out of|walk out of|walking out of|step out of|stepping out of|head out of|heading out of|go out of|going out of|go out from|walk out from)\b\s*/;
 // Prepositions (and a few adverbs) between the verb and the destination.
 const PREP = /^(?:(?:back|right|straight|over|down|up|out|on)\s+)*(?:(?:in\s*to|into|to|toward|towards|through|in|inside)\b\s*)?(?:(?:back|right|straight|over|down|up)\s+)*(?:(?:to|into)\s+)?/;
+// ORW-1180: a thing IN a room is no room. "get out of the pool" / "get off the sofa" leaves the thing, never the room: the player stays where they are. ("pool" is also a backyard alias, so "leave the pool" read as leaving the backyard.)
+const FEATURE_WORDS = /^(?:(?:the|my|our|a|an|this|that)\s+)?(?:(?:hot|cold|swimming|plunge|kiddie|inflatable)\s+)?(?:pool|tub|bathtub|bath|jacuzzi|spa|hammock|sofa|couch|chair|armchair|lounger|sun ?lounger|deck ?chair|bunk|bed|beds|water|shower)$/;
 const ARTICLE = /^(?:the|my|our|your|this|that|a|an)\s+/;
 // The destination phrase ends at the first of these joiners ("to the kitchen and say hi", "... to talk to X").
 const PHRASE_END = /\s+(?:and|to|so|with|then|because|but|for|while|where|now|please|again|real quick|quickly|slowly|quietly|carefully|silently|alone|together|too|also|first|next|just)\b.*$/;
@@ -119,6 +121,7 @@ function roomFromPhrase(phrase: string, current: Room | null, themed?: Themed): 
   if (p === "" || /^(?:bed|beds|room|sleep)$/.test(p)) return null; // "go to bed" is sleep; a bare "room" is no place
   if (/^(?:back|out|up|down|over|away|off|there|here|around|home|in|on|forward|ahead)$/.test(p)) return null; // ORW-1035: a direction word is no room ("step back", "go back", "walk out")
   if (STUBS.test(p)) return null; // ORW-1039: a houseguest's first name or a stub is no room ("Kit", "Hal", "Dia", "Liv", "Lou"): only a real room word counts as a destination
+  if (p === "dr") return "diary-room"; // ORW-1082: the house's own shorthand
   if (/^(?:down\s*stairs|down\s+(?:the\s+)?stairs?)$/.test(p)) return current === "landing" ? "living-room" : current === "hoh-room" ? "landing" : null; // ORW-1035: down is a way out of the upper rooms only
   if (/^(?:up\s+(?:the\s+)?stairs?|(?:the\s+)?stairs?)$/.test(p)) return current === "landing" || current === "hoh-room" ? null : "landing";
   const res = resolveRoom(p, current, themed); // ORW-466: the season's themed room names resolve too
@@ -235,6 +238,7 @@ function parseClauseText(raw: string, current: Room | null, themed?: Themed): Ro
     const via = /\s+(?:in\s*to|into|to|for|toward|towards)\s+(.+)$/.exec(s.slice(m[0].length)); // "I leave the kitchen for the backyard": the room named after the door is the move
     if (via) { const to = roomFromPhrase(via[1]!, current, themed); if (to !== null) return to; }
     const rest = s.slice(m[0].length).replace(PHRASE_END, "").trim().replace(ARTICLE, "").trim();
+    if (FEATURE_WORDS.test(rest)) return null; // ORW-1180: stepping out of the pool / off the sofa is not leaving the room
     if (rest === "" || /^(?:here|room|the room|this room)$/.test(rest)) return exitRoomFrom(current);
     const named = roomFromPhrase(rest, current, themed);
     // Only "leave the room you are in" is a clear exit; leaving a room you are not in is unsure.
@@ -297,8 +301,26 @@ export function parsePlayerOwnBedMove(text: string): boolean {
  * when there is no clear move (unsure parses never guess). When several clauses move, the LAST one wins
  * (it is where the player ends up). Quoted speech is ignored.
  */
+// ORW-1082, settled by the movement rulings (the engine moves the player on their own stated move, 2026-11-15; a room's name alone moves nobody, 2026-11-26):
+const SARCASM = /^\s*(?:oh,?\s+sure|yeah,?\s+right)\b[^]*\bbecause\s+that(?:'|\u2019)?s\b/i; // "oh sure, I'll just go to the kitchen, because that's helpful": mocking the idea is not going
+const AND_GO_THERE = /\b(?:and|then)\s+(?:i\s+)?(?:then\s+)?(?:go|head|walk)\s+there\b/i;
+const GO_SEE = /^(?:i\s+)?(?:go|head|walk|going|heading|walking)\s+(?:and\s+|to\s+)?see\s+the\s+([a-z][a-z -]{1,24})$/; // with "the": a bare "go see Pool" may be a person, so it is left to the person parser
+
+/** "... and go there": "there" is the one room named earlier in the same message (quoted words included: "I'll meet you in the kitchen"). Two rooms named, or none: no guess. */
+function roomNamedForThere(text: string, current: Room | null, themed?: Themed): Room | null {
+  const m = AND_GO_THERE.exec(text);
+  if (!m) return null;
+  const rooms = new Set<Room>();
+  for (const hit of text.slice(0, m.index).matchAll(/\b(?:to|in|into|at)\s+(?:the\s+)?([a-z]+(?:[ -](?:room|a|b|c))?)\b/gi)) {
+    const r = roomFromPhrase(hit[1]!.toLowerCase(), current, themed);
+    if (r !== null) rooms.add(r);
+  }
+  return rooms.size === 1 ? [...rooms][0]! : null;
+}
+
 export function parsePlayerMoveIntent(text: string, current: Room | null, themed?: Themed): Room | null {
   if (typeof text !== "string" || text.trim() === "") return null;
+  if (SARCASM.test(text)) return null;
   const unquoted = stripNonActs(text);
   const clauses = unquoted.match(/[^.!?;\n]+[.!?;\n]*/g) ?? [];
   let dest: Room | null = null;
@@ -314,9 +336,11 @@ export function parsePlayerMoveIntent(text: string, current: Room | null, themed
       if (rest === "") continue;
       cText = rest;
     }
-    const room: Room | null = fix ?? parseClause(cText, at, themed);
+    const see = GO_SEE.exec(clean(cText)); // ORW-1082: "I go see the bathroom" (a room, not a person)
+    const room: Room | null = fix ?? parseClause(cText, at, themed) ?? (see ? roomFromPhrase(see[1]!, at, themed) : null);
     if (room !== null) { dest = room; at = room; }
   }
+  dest ??= roomNamedForThere(text, current, themed);
   return dest === current ? null : dest;
 }
 
@@ -325,7 +349,18 @@ export function parsePlayerMoveIntent(text: string, current: Room | null, themed
 const FIND_VERB = /^(?:try to find|trying to find|find|finds|finding|look for|looks for|looking for|seek out|seeking out|search for|searching for|track down|tracking down|locate|go find|go look for|go see|go and find)\b\s*/;
 
 const FOLLOW_VERB = /^(?:follow|follows|following|trail|trails|trailing)\b\s*/;
+const JOIN_VERB = /^(?:(?:go|head|come)\s+(?:and\s+)?join|walk(?:ing)? with|walk(?:ing)? along with|meet up with)\s+(?!me\b|us\b|the\b|in\b|them\b|her\b|him\b|my\b|our\b)/; // ORW-1181: "walk with <X>", "go join <X>": a plain walk to the named houseguest (a room or place named after it is the move parser's)
 const FOLLOW_TAIL = /\s+(?:inside|outside|indoors|back|in|out|into|to|and|then|wherever|where|so|with|through)\b.*$/;
+
+const TAIL_FILLER = /\s+(?:lol|lmao|haha+|heh|everyday|every day|today|tonight|always|anyway|though|ok|okay|pls|plz|buddy|he|she|they|i|we|you)\b.*$/; // a filler or the start of a tag ("Dana lol", "Dana he whispered") is not part of the name
+const WAIT_VERB = /^wait\s+(?:for|until|till|here|there|and|a|an|the|at|in|on|with|up|outside|inside|around|it|my|him|her|them)\b/; // "wait for her" is waiting, not a take-back
+/** ORW-1181 review: the room parser's CANCEL_SEG, reused for people. The text after the take-back ("actually no, go find Jake"), or "" when there is none; null when the piece is not a take-back. */
+function personTakeback(piece: string): string | null {
+  const s = clean(piece).replace(/^no\s+(?=(?:forget|never ?mind|nvm|scratch)\b)/, "");
+  const m = CANCEL_SEG.exec(s);
+  if (!m || WAIT_VERB.test(s)) return null;
+  return s.slice(m[0].length).replace(/^[,\s]+/, "");
+}
 
 function personFromClause(raw: string, current: Room | null, themed?: Themed): string | null {
   if (/\?\s*$/.test(raw.trim())) return null;
@@ -337,11 +372,13 @@ function personFromClause(raw: string, current: Room | null, themed?: Themed): s
   s = s.replace(/^(?:try to|trying to)\s+(?=find\b)/, "try to ");
   let rest: string | null = null;
   const f = FIND_VERB.exec(s);
+  const jn = JOIN_VERB.exec(s); // a place after the person ("walk with Dana in the hallway", "to the kitchen") is cut off below: the person is still the target
   const fo = FOLLOW_VERB.exec(s); // ORW-926: "I follow <X> inside to wherever they went": walking after a person is a move to where that person is (when the player can see them)
   const tk = /^(?:take|bring|lead|walk|guide)\s+me\s+(?:over\s+)?to\s+(.+)$/.exec(s);
   if (f) rest = s.slice(f[0].length);
   else if (tk) rest = tk[1]!;
   else if (fo) rest = s.slice(fo[0].length).replace(FOLLOW_TAIL, "");
+  else if (jn) rest = s.slice(jn[0].length).replace(FOLLOW_TAIL, "").replace(/\s+(?:at|for|about)\b.*$/, "");
   else {
     const g = GO_VERB.exec(s);
     if (g) {
@@ -351,7 +388,7 @@ function personFromClause(raw: string, current: Room | null, themed?: Themed): s
   }
   if (rest === null) return null;
   rest = rest.replace(/^(?:me\s+)?(?:to\s+)?/, "");
-  const p = rest.replace(PHRASE_END, "").replace(/\s+(?:in|inside|at)\b.*$/, "").replace(/'s$/, "").trim(); // "go find Dana in the backyard": the person is Dana; "Dana's" is Dana
+  const p = rest.replace(PHRASE_END, "").replace(TAIL_FILLER, "").replace(/\s+(?:in|inside|at)\b.*$/, "").replace(/'s$/, "").trim(); // "go find Dana in the backyard": the person is Dana; "Dana's" is Dana
   const pre = rest.replace(/\s+(?:in|inside|at)\b.*$/, "");
   const andAt = /^(.+?)\s+and\s+([a-z' -]+)$/.exec(pre);
   if (andAt && andAt[2]!.trim().split(" ").length <= 2 && !/\b(?:put|offer|give|propose|pitch|show|let|invite|confront|apologi[sz]e|ask|tell|talk|say|see|find|look|grab|get|have|make|take|bring|go|head|walk|then|chat|check)\b/.test(andAt[2]!)) return null; // two people ("Dana and Jake"): no one to go to
@@ -366,7 +403,17 @@ export function parsePlayerPersonIntent(text: string, current: Room | null, them
   const unquoted = stripNonActs(text);
   const clauses = unquoted.match(/[^.!?;\n]+[.!?;\n]*/g) ?? [];
   let out: string | null = null;
-  for (const c of clauses) { if (c.trim() === "") continue; const r = personFromClause(c, current, themed); if (r !== null) out = r; }
+  for (const c of clauses) {
+    if (c.trim() === "") continue;
+    let text = c;
+    const parts = c.split(SEG_SPLIT); // pieces at even indexes, separators between
+    let k = -1;
+    for (let i = 0; i < parts.length; i += 2) if (personTakeback(parts[i]!) !== null) k = i; // the LAST take-back in the clause wins
+    if (k >= 0) { out = null; text = (personTakeback(parts[k]!) ?? "") + parts.slice(k + 1).join(""); text = text.replace(/^[,;\s]+/, ""); } // what is stated AFTER the last take-back is the move; nothing after it is no move
+    if (text.trim() === "") continue;
+    const r = personFromClause(text, current, themed);
+    if (r !== null) out = r;
+  }
   return out;
 }
 
@@ -404,6 +451,8 @@ export function parseVagueGo(text: string): VagueGo | null {
 // ORW-934 - "look for X / find X / search the house for X / where is X": the player is SEARCHING for a houseguest. The parser only extracts the name phrase; the engine decides what the search can reveal (the
 // route follows recorded sightings, never the hidden whereabouts) and the phrase must still match one active houseguest. Hedged or future phrasing ("maybe I'll look for", "later") is not a search.
 const SEARCH_WHERE = /^(?:(?:and|so|ok|okay|hey|wait|um|well|now|hmm)\b[,\s]*)*where(?:'s| is| are| was| did| has)\s+(.+)$/;
+// ORW-1135: "where is X sleeping / going to sleep / X's bed" asks about a bed, not for X: no walk.
+const SEARCH_BED_QUESTION = /\b(?:sleep\w*|slept|beds?|bunks?|bunking|snor\w+|nap\w*)\b/;
 const SEARCH_FIND = /(?:^|\s)(?:go\s+|and\s+|to\s+|try\s+to\s+|help\s+me\s+)?(?:find|look for|looking for|search for|searching for|search (?:the )?(?:whole |entire )?house for|searching (?:the )?(?:whole |entire )?house for|hunt for|hunting for|seek out|seeking out|track down|tracking down|locate)\s+(.+)$/;
 const SEARCH_NOT_A_NAME = new Set(["he", "she", "they", "him", "her", "them", "it", "everyone", "everybody", "anyone", "anybody", "someone", "somebody", "no one", "nobody", "a", "an", "some", "the", "my", "out", "us", "you", "me", "something", "anything", "everything", "the others", "the rest", "answers", "a way", "the exit"]);
 const SEARCH_TAIL = /\s+(?:go|goes|going|went|gone|get|got|disappear(?:ed)?|run off|ran off|end up|ended up|now|today|anywhere|right now|and|to|so|with|then|because|but|for|while|please|again|real quick|quickly|first|next|just|in the|in|at|on|until|before|after)\b.*$/;
@@ -420,7 +469,7 @@ export function parseSearchIntent(text: string, current: Room | null, themed?: T
     s = s.replace(LEAD_IN, "").replace(/^.*\buntil i\s+(?=find|locate)/, "i ");
     let rest: string | null = null;
     const w = SEARCH_WHERE.exec(s);
-    if (w) rest = w[1]!;
+    if (w) { if (SEARCH_BED_QUESTION.test(w[1]!)) continue; rest = w[1]!; }
     else {
       if (NOT_A_MOVE.test(moveHead(asNow(s))) || QUESTION_START.test(s)) continue;
       const f = SEARCH_FIND.exec(asNow(s));

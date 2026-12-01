@@ -162,6 +162,7 @@ BUMPING_WRITES = frozenset({
     "accuseTie", "callInFavor", "askToTalkAlone", "confront", "askJuror", "submitDecision", "hangOut", "nap", "requestSelfEviction", "cancelSelfEviction",
     "raiseSpectatorChoice", "formAlliance", "joinAlliance", "createCharacter", "preSeedCast", "recordCastGenesis", "advanceToFinale",
     "runCompetition",
+    "settleWorld",  # ORW-1247 (world first): applies the turn's moves and the freeze, persists
 })
 
 #: Engine calls that are NOT reads but do not bump beatSeq: the "backgroundPersist" enrichments (durable save, no commit, no beatSeq
@@ -170,13 +171,18 @@ BUMPING_WRITES = frozenset({
 NON_BUMPING_WRITES = frozenset({
     "recordRoomCanon", "recordNarrationUse", "recordOpenLedger", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordNpcTraits",
     "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "recordAllianceName", "recordWorldSnapshot", "recordCastProfile", "recordCastIdentity",
-    "recordProducerProfile", "recordCompetitionFiction", "recordOffscreenSceneTexture",
+    "recordProducerProfile", "recordCompetitionFiction", "recordOffscreenSceneTexture", "noteReplyDelivered",
+    # ORW-1189: FE bookkeeping at the end of a turn; marks the told competition exits on the live competition, no commit and no beatSeq bump
+    "markCompetitionVoiced",
+    # ORW-1357: `joinConversation` moves a zone seat inside the player's room; the engine persists it with the next commit, so it bumps no beat
+    "joinConversation",
     # admin / sandbox levers and next-season warm-up: not turn-time writes, no beatSeq bump counted
     "configure", "overrideMechanic", "manageSandbox", "setTimeOfDay", "setBehavioralFlags", "preSeedNextSeason",
     # reads that are not in the read cache's PURE_READS
     "getOffscreenSceneSkeletons", "recordPromiseTerm", "dayLedger", "openLedgerHere", "groupsAwaitingWords", "allianceNameTickets", "recallSceneMemories", "seasonRetrospective", "sealedFromHouse",
+    "summonHouseguest",  # ORW-1247 S9: queues the arrival (applied and persisted by the settle that follows); the call itself bumps no beat
     "knowledgeScopeManifest", "producerVault", "premiereIntros", "finaleView", "getPortraitPrompt", "sandboxHealth",
-    "inspectNonVaultState", "getBehavioralFlags", "playerTagline", "worldSnapshotView", "endOfSessionSummary", "askProducers",
+    "turnFacts", "inspectNonVaultState", "getBehavioralFlags", "playerTagline", "worldSnapshotView", "endOfSessionSummary", "askProducers",
 })
 
 # ── ORW-1014: who made the turn's engine change - the narrator's tool call, or a belt? ──
@@ -191,15 +197,46 @@ _BELT_RUN_TOOLS = {"bedtime-turn-in-direct": "turnIn", "nap-direct": "nap"}
 _NOT_A_NARRATOR_ACT = frozenset({"noteMessage"})
 
 
+#: ORW-1011 C3: a commit the front end made from the pre-reply plan (`plan-commit:<tool>`). It is not a narrator call and not a belt: it is counted under its own label,
+#: and the tool event it leaves behind (so the scene belt stands down) is not read as the narrator's.
+PLAN_COMMIT_PREFIX = "plan-commit:"
+
+
 def classify_driver(tools_called: Any, belts_fired: Any) -> str:
-    """'narrator' (a game tool call only), 'belt' (a belt-committed change only), 'both', or 'none' (no engine change this turn)."""
+    """'narrator' (a game tool call only), 'belt' (a belt-committed change only), 'both', 'plan' (only commits from the plan), or 'none' (no engine change this turn).
+    A plan commit never counts as the narrator and never as a belt; beside a narrator call or a belt the turn keeps that label (the plan turn count is reported on its own)."""
     belts = {str(n): c for n, c in (belts_fired or {}).items()} if isinstance(belts_fired, dict) else {}
     belt_names = [n for n in belts if n.startswith(ENGINE_CHANGE_BELT_PREFIXES)]
+    plan_names = [n for n in belts if n.startswith(PLAN_COMMIT_PREFIX)]
     belt_ran = {t for b, t in _BELT_RUN_TOOLS.items() if any(n.startswith(b) for n in belt_names)}
+    plan_ran = {n[len(PLAN_COMMIT_PREFIX):] for n in plan_names}
     tools = [t for t in (tools_called or []) if isinstance(t, str)]
-    narrator = any(t in BUMPING_WRITES and t not in _NOT_A_NARRATOR_ACT and t not in belt_ran for t in tools)
+    narrator = any(t in BUMPING_WRITES and t not in _NOT_A_NARRATOR_ACT and t not in belt_ran and t not in plan_ran for t in tools)
     belt = bool(belt_names)
-    return "both" if narrator and belt else "narrator" if narrator else "belt" if belt else "none"
+    plan = bool(plan_names)
+    if belt and narrator:
+        return "both"
+    if narrator:
+        return "narrator"
+    if belt:
+        return "belt"  # a belt that fired is counted even beside a plan commit (the plan did not cover that change)
+    return "plan" if plan else "none"
+
+
+#: ORW-1014 (written definition, design doc 2026-11-13 "Revision 2026-11-28"): SCHEDULED ENGINE FLOW is a commit the show's own staged schedule makes, with no player act and no
+#: narrator omission behind it: the premiere entrance and toast arrivals, released by the engine before the reply (`premiere-arrival-pre-release`) or deferred to the next
+#: turn's release (`premiere-arrival-postreply-deferred`). It is reported on its own (`engineFlowTurns`) and is NOT a narrator failure. It is NOT in ENGINE_CHANGE_BELT_PREFIXES, so it
+#: never counted as belt-driven: the recount under this definition leaves `drivenBy` and both rates exactly as they were, and only adds the visible count. Advisory belts
+#: stay advisory. Nothing that replaces a player act or a narrator call (`auto-*`, `forced-advance*`, `player-move-intent`, the direct belts) is ever listed here.
+SCHEDULED_FLOW_BELT_PREFIXES = ("premiere-arrival-",)
+#: The act-first round's own commits are model tool calls (`act-first:<tool>`): a turn the ledger could not row still counts them as tool calls.
+_ACT_FIRST_PREFIX = "act-first:"
+
+
+def scheduled_flow_belts(belts_fired: Any) -> list[str]:
+    """The scheduled-engine-flow belt names that fired (see SCHEDULED_FLOW_BELT_PREFIXES)."""
+    belts = belts_fired if isinstance(belts_fired, dict) else {}
+    return sorted(str(n) for n in belts if str(n).startswith(SCHEDULED_FLOW_BELT_PREFIXES))
 
 
 _UNKNOWN_LOGGED: dict[str, float] = {}
@@ -226,6 +263,12 @@ _MAX_GAP_BUMPS = 16
 # sent investigators to a turn where nothing fired. `park_pending_unledgered_turn` moves them here instead:
 # they stay in the playtest totals (`get_belt_totals` / `get_forced_choice_totals`) but never on a game-turn row.
 _PARKED_BELTS: dict[str, dict[str, int]] = {}
+#: ORW-1014 metric gap (prod 2026-11-28: 26 player messages, 12 `driver=` lines): every player message is now accounted for. `_RECORDED` counts the rows `record_turn` wrote
+#: (the agent loop compares it across a turn to see a turn that never reached its row); `_CASTING_TURNS` counts the casting-interview messages (never game turns, never rowed).
+_RECORDED: dict[str, int] = {}
+#: ORW-1143: how many unledgered rows `record_unledgered_turn` wrote per user this process (a failed turn is accounted once, by whichever layer saw it first).
+_UNLEDGERED: dict[str, int] = {}
+_CASTING_TURNS: dict[str, int] = {}
 _PARKED_FORCED: dict[str, dict[str, dict[str, int]]] = {}
 
 
@@ -391,6 +434,8 @@ def note_belt_fire(user: str | None, belt: Any, n: Any = 1) -> None:
             return
         k = _key(user)
         with _LOCK:
+            if name in _BELT_APPLIED or len(_BELT_APPLIED) < _MAX_STEER_NAMES:  # ORW-1042: the process-wide applied count beside the attempts
+                _BELT_APPLIED[name] = _BELT_APPLIED.get(name, 0) + count
             bucket = _PENDING_BELTS.setdefault(k, {})
             if name not in bucket and len(bucket) >= _MAX_NAMES:
                 return  # bounded: never grow past the name cap
@@ -581,12 +626,17 @@ def park_pending_unledgered_turn(user: str | None) -> None:
         k = _key(user)
         with _LOCK:
             _IN_TURN.pop(k, None)
+            _CASTING_TURNS[k] = _CASTING_TURNS.get(k, 0) + 1
         belts = _drain_pending_belts(k)
         forced = _drain_pending_forced(k)
         _drain_pending_stale(k)
         _drain_pending_fe_writes(k)
         with _LOCK:
             _WINDOW_DISPATCHED.pop(k, None)  # ORW-439: same span as the FE-write count it sits beside
+            _PENDING_CUTS.pop(k, None)  # a casting reply's cuts are not a game turn's
+            _PENDING_COUNTERS.pop(k, None)
+        logger.info("[orwell] sync-ledger casting turn user=%s (interview message: not a game turn, not rowed) belts=[%s]", k,
+                    ",".join(f"{n}:{c}" for n, c in belts.items()) or "-")
         with _LOCK:
             if belts:
                 pb = _PARKED_BELTS.setdefault(k, {})
@@ -598,6 +648,57 @@ def park_pending_unledgered_turn(user: str | None) -> None:
                     e = pf.setdefault(name, {"honored": 0, "ignored": 0})
                     e["honored"] += counts.get("honored", 0)
                     e["ignored"] += counts.get("ignored", 0)
+    except Exception:  # pragma: no cover - defence in depth
+        pass
+
+
+def recorded_count(user: str | None) -> int:
+    """How many rows `record_turn` has written for the user this process (the agent loop compares it across a turn). Never raises."""
+    try:
+        with _LOCK:
+            return _RECORDED.get(_key(user), 0)
+    except Exception:  # pragma: no cover
+        return 0
+
+
+def unledgered_count(user: str | None) -> int:
+    """How many unledgered rows `record_unledgered_turn` wrote for the user this process. Never raises."""
+    try:
+        with _LOCK:
+            return _UNLEDGERED.get(_key(user), 0)
+    except Exception:  # pragma: no cover
+        return 0
+
+
+def record_unledgered_turn(user: str | None, *, session: Any = None, reason: str = "no-record") -> None:
+    """ORW-1014 metric gap: a live-game turn that never reached `record_turn` (prod 2026-11-28 01:48Z: the act-first turn died with an UnboundLocalError, no `driver=` line, and its belts
+    landed on the NEXT turn's row). Writes its own row so the turn is counted: `unledgered` names why (failed / closed / no-record), the buffered belts drain onto THIS row, and the
+    driver is read from them (an `act-first:<tool>` belt is the model's own tool call). The beat baseline and the gap check are left alone (nothing here is a beat reading). Never raises."""
+    try:
+        k = _key(user)
+        with _LOCK:
+            _IN_TURN.pop(k, None)
+        belts = _drain_pending_belts(k)
+        forced = _drain_pending_forced(k)
+        _drain_pending_stale(k)
+        _drain_pending_fe_writes(k)
+        with _LOCK:
+            _WINDOW_DISPATCHED.pop(k, None)
+        tools = [n[len(_ACT_FIRST_PREFIX):] for n in belts if str(n).startswith(_ACT_FIRST_PREFIX)]
+        entry = _entry(session=session, turn_id=session, beat_seq_before=0, beat_seq_after=0, tools_called=tools, nudges_fired=0, auto_backfills=0,
+                       desync_detected=False, stale_rejections=0, idempotency_hits=0, belts_fired=belts, forced_choice=forced)
+        entry["unledgered"] = _clean_id(reason) or "no-record"
+        if entry["unledgered"] == "failed":
+            entry["drivenBy"] = "error"  # ORW-1143: a turn that died is its own driver, never read as narrator / belt / none
+        with _LOCK:
+            _UNLEDGERED[k] = _UNLEDGERED.get(k, 0) + 1
+            data = _load()
+            bucket = data.get(k)
+            bucket = bucket if isinstance(bucket, list) else []
+            bucket.append(entry)
+            data[k] = bucket[-_MAX_PER_USER:]
+            atomic_write_json(str(LEDGER_PATH), data, indent=2)
+        _log_line(k, entry)
     except Exception:  # pragma: no cover - defence in depth
         pass
 
@@ -695,6 +796,92 @@ def get_steer_counts() -> dict[str, int]:
         return dict(_STEER_COUNTS)
 
 
+# ORW-1061: a bounded audit ring of the editing guards' applied drops (knowledge wall, presence wall, N-17 confession): which guard, why, for whom,
+# how much it removed, and when. Never the sentence text (the narration stays out of the ledger); enough to sample a guard's false positives by
+# turn and user. Process-wide, newest last, the oldest dropped past the cap.
+_GUARD_SAMPLES_MAX = 200
+_GUARD_SAMPLES: list[dict] = []
+
+# ORW-1252 (turn contract step 7): sentences a guard removed from a shown reply, counted per turn row. `note_guard_sample` feeds this buffer; `record_turn` drains it
+# into the row as `sentencesCut` (total) and `cutsByGuard` ({guard id: sentences}). A counter by guard id, never the text.
+_PENDING_CUTS: dict[str, dict[str, int]] = {}
+
+# ORW-1252: measurements that are NOT belts (a reply written a second time, a plain line shown in place of a reply). Kept apart from `beltsFired` so every reader
+# of "corrective actions that fired this turn" sees exactly what it saw before. `note_counter` buffers; `record_turn` drains into the row's `counters` map.
+_PENDING_COUNTERS: dict[str, dict[str, int]] = {}
+
+
+def note_counter(user: str | None, name: Any, n: Any = 1) -> None:
+    """ORW-1252: count one measurement (name and small count only) for the user's next turn row's ``counters`` map. Never raises."""
+    try:
+        s = str(name).strip()[:_MAX_NAME_LEN]
+        c = _clean_int(n)
+        if not s or c <= 0:
+            return
+        with _LOCK:
+            b = _PENDING_COUNTERS.setdefault(_key(user), {})
+            if s in b or len(b) < _MAX_NAMES:
+                b[s] = b.get(s, 0) + c
+    except Exception:  # pragma: no cover
+        pass
+
+
+def note_guard_sample(user: str | None, guard: Any, reason: Any, sentences: Any = 1, chars: Any = 0) -> None:
+    """ORW-1061: one applied guard drop into the audit ring (names and small numbers only). Never raises."""
+    try:
+        row = {
+            "ts": round(time.time(), 1),
+            "user": _key(user),
+            "guard": str(guard).strip()[:_MAX_NAME_LEN],
+            "reason": str(reason).strip()[:_MAX_NAME_LEN],
+            "sentences": _clean_int(sentences),
+            "chars": _clean_int(chars),
+        }
+        with _LOCK:
+            _GUARD_SAMPLES.append(row)
+            del _GUARD_SAMPLES[:-_GUARD_SAMPLES_MAX]
+            if row["sentences"] and row["guard"]:
+                pc = _PENDING_CUTS.setdefault(_key(user), {})
+                if row["guard"] in pc or len(pc) < _MAX_NAMES:
+                    pc[row["guard"]] = pc.get(row["guard"], 0) + row["sentences"]
+    except Exception:  # pragma: no cover
+        pass
+
+
+# ORW-1042: per belt, how often its gate passed and it made its extraction call (ATTEMPTS), beside how often it applied a correction (APPLIED,
+# counted inside `note_belt_fire`). Misses are attempts minus applied: the extraction found nothing, or the engine refused. Process-wide since start,
+# names and counts only. A belt counted only as applied (a steer drained, a forced advance) simply has no attempts row.
+_BELT_ATTEMPTS: dict[str, int] = {}
+_BELT_APPLIED: dict[str, int] = {}
+
+
+def note_belt_attempt(name: Any) -> None:
+    """ORW-1042: count one belt attempt (its gate passed, its extraction call is next). Bounded; never raises."""
+    try:
+        n = str(name).strip()[:_MAX_NAME_LEN]
+        with _LOCK:
+            if n and (n in _BELT_ATTEMPTS or len(_BELT_ATTEMPTS) < _MAX_STEER_NAMES):
+                _BELT_ATTEMPTS[n] = _BELT_ATTEMPTS.get(n, 0) + 1
+    except Exception:  # pragma: no cover
+        pass
+
+
+def get_guard_samples(limit: int = 50) -> list[dict]:
+    """ORW-1061: the newest guard drops (at most ``limit``), newest last."""
+    with _LOCK:
+        return [dict(r) for r in _GUARD_SAMPLES[-max(0, int(limit)):]]
+
+
+def get_belt_precision() -> dict[str, dict[str, int]]:
+    """ORW-1042: ``{belt: {attempts, applied, missed}}`` for every belt that counts attempts (missed = attempts - applied, never below 0)."""
+    with _LOCK:
+        out = {}
+        for n, a in _BELT_ATTEMPTS.items():
+            ap = _BELT_APPLIED.get(n, 0)
+            out[n] = {"attempts": a, "applied": ap, "missed": max(0, a - ap)}
+        return out
+
+
 def get_driver_totals(user: str | None) -> dict[str, Any]:
     """ORW-1014 - who drove the engine changes, over the retained ring: ``turns``, ``narratorToolTurns`` (a narrator game-tool call this turn),
     ``beltDrivenTurns`` (a belt committed a change this turn), the split ``narratorOnly`` / ``beltOnly`` / ``both`` / ``none``, and the two rates
@@ -702,20 +889,66 @@ def get_driver_totals(user: str | None) -> dict[str, Any]:
     k = _key(user)
     with _LOCK:
         bucket = _load().get(k)
-    split = {"narrator": 0, "belt": 0, "both": 0, "none": 0}
-    n = af = 0
+    split = {"narrator": 0, "belt": 0, "both": 0, "none": 0, "plan": 0}
+    n = af = flow = unl = pt = err = 0
     if isinstance(bucket, list):
         for e in bucket:
             if isinstance(e, dict):
                 n += 1
                 if any(str(b).startswith("act-first:") for b in (e.get("beltsFired") or {})):
                     af += 1  # ORW-1014 PR 2: the act-first round committed an act this turn (counted as a tool call: the model made it)
+                if scheduled_flow_belts(e.get("beltsFired")):
+                    flow += 1
+                if any(str(b).startswith(PLAN_COMMIT_PREFIX) for b in (e.get("beltsFired") or {})):
+                    pt += 1
+                if e.get("unledgered"):
+                    unl += 1
+                if e.get("drivenBy") == "error":
+                    err += 1
                 split[classify_driver(e.get("toolsCalled"), e.get("beltsFired"))] += 1
     nt = split["narrator"] + split["both"]
     bt = split["belt"] + split["both"]
     return {"turns": n, "narratorToolTurns": nt, "beltDrivenTurns": bt,
             "narratorOnly": split["narrator"], "beltOnly": split["belt"], "both": split["both"], "none": split["none"],
-            "actFirstTurns": af, "narratorToolRate": round(nt / n, 3) if n else None, "beltDrivenRate": round(bt / n, 3) if n else None}
+            "planOnly": split["plan"], "planCommitTurns": pt, "actFirstTurns": af, "engineFlowTurns": flow, "unledgeredTurns": unl, "errorTurns": err, "castingTurns": _CASTING_TURNS.get(k, 0), "narratorToolRate": round(nt / n, 3) if n else None, "beltDrivenRate": round(bt / n, 3) if n else None}
+
+
+from src import orwell_accuracy_report as _acc  # ORW-1252: stdlib-only module, the one implementation of the report
+
+REDO_BELTS = _acc.REDO_BELTS
+FALLBACK_LINE_BELT_PREFIXES = _acc.FALLBACK_LINE_BELT_PREFIXES
+UNVOICED_BELT_MARKER = _acc.UNVOICED_BELT_MARKER
+REMOVAL_SITES_COUNTED = _acc.REMOVAL_SITES_COUNTED
+REMOVAL_SITES_NOT_COUNTED = _acc.REMOVAL_SITES_NOT_COUNTED
+_strict_count = _acc.strict_count
+
+
+def _ttfw_path() -> str:
+    from src import orwell_ttfw
+    return orwell_ttfw.jsonl_path()
+
+
+def _report_from_rows(raw_rows: list, session: str | None = None) -> dict:
+    return _acc.report_from_rows(raw_rows, session, _ttfw_path())
+
+
+def accuracy_report(user: str | None, session: str | None = None) -> dict:
+    """ORW-1252 - the season accuracy numbers of the turn contract, from the retained ledger rows (optionally one ``session``, the season's game session id).
+    Numbers only, no thresholds. ``sentencesCut`` / ``repliesWithCuts`` / ``cutsByGuard``: text the guards removed from shown replies, at ``removalSitesCounted`` of
+    ``removalSitesKnown`` known removal sites (a floor, see ``sentencesCutNote``); ``desyncTurns``; ``redoTurns`` / ``redoRate``; ``fallbackLineTurns``;
+    ``unvoicedEngineEventTurns`` (the existing 'not voiced' re-ground belts; the share voiced the same turn is NOT measured, because the number of engine events in the
+    player's room is not recorded, so ``voicedRate`` says so); ``ttfwMedianMs`` from the timing file (all users: it is not recorded per user); ``unreadableRows``.
+    Rows written before a field existed count as zero for it."""
+    with _LOCK:
+        bucket = _load().get(_key(user))
+    return _report_from_rows(bucket if isinstance(bucket, list) else [], session)
+
+
+def accuracy_reports_all() -> list[tuple[str, str, dict]]:
+    """ORW-1252: ``(user, season session, report)`` for every user and season in the retained ledger, oldest user key first."""
+    with _LOCK:
+        data = _load()
+    return _acc.reports_all(data, _ttfw_path())
 
 
 def _drain_pending_belts(user_key: str) -> dict[str, int]:
@@ -884,6 +1117,7 @@ def record_turn(
     forced_choice: Any = None,
     turn_token: int | None = None,
     gap_explanation: Any = None,
+    counters: Any = None,
 ) -> None:
     """Append one Vault-free per-turn sync record for ``user`` (``_current_user``-scoped),
     bounded by a per-user ring, and emit one structured ``[orwell]`` log line.
@@ -903,10 +1137,14 @@ def record_turn(
         # in-memory buffers here, but the persist below (`atomic_write_json`) can still raise — if it
         # does, these counts must go BACK into the buffers, not vanish, or the fold silently loses
         # this turn's belts/stale/forced-choice attempts.
+        drained_ledger: dict = {}
         drained_belts = _drain_pending_belts(k)
         drained_stale = _drain_pending_stale(k)
         drained_forced = _drain_pending_forced(k)
         drained_fe_writes = _drain_pending_fe_writes(k)
+        with _LOCK:
+            drained_cuts = _PENDING_CUTS.pop(k, None) or {}
+            drained_counters = _PENDING_COUNTERS.pop(k, None) or {}
         with _LOCK:
             drained_dispatch = _WINDOW_DISPATCHED.pop(k, None)  # ORW-439: the between-turn dispatch record is consumed with the other between-turn buffers
         expl = _clean_gap_explanation(gap_explanation)
@@ -935,6 +1173,20 @@ def record_turn(
             belts_fired=merged_belts,
             forced_choice=merged_forced,
         )
+        entry["sentencesCut"] = sum(drained_cuts.values())  # ORW-1252: sentences the guards removed from this turn's reply
+        entry["cutsByGuard"] = dict(drained_cuts)
+        merged_counters = _clean_belt_map(counters)
+        for _cn, _cc in drained_counters.items():
+            merged_counters[_cn] = merged_counters.get(_cn, 0) + _cc
+        entry["counters"] = merged_counters  # ORW-1252: measurements, apart from beltsFired
+        try:  # ORW-1259: the cut ledger's counts for this owner since the last row ({rule: {cuts, chars}}; rule names and numbers only)
+            from src import guard_cuts as _gc
+            drained_ledger = _gc.take_ledger(user, entry["session"])
+            entry["cutLedger"] = dict(drained_ledger)
+        except Exception:  # failsoft-ok: the ledger never blocks a row
+            entry["cutLedger"] = {}
+        if turn_token and entry["turnId"] in ("", entry["session"]):
+            entry["turnId"] = f"{entry['session'][:60]}#{turn_token}"  # ORW-1225 (b): a real per-turn id; the caller passes the session id as turn_id
         # S6b beat-continuity check: the board must not move MORE than this turn's counted stale
         # rejections explain. `beatSeqBefore` should pick up where the last turn's `beatSeqAfter`
         # left off; a positive gap beyond `staleRejections` is an UNACCOUNTED board move — a fold
@@ -997,7 +1249,20 @@ def record_turn(
             # they fold into the NEXT turn instead of vanishing, and leave `_LAST_BEAT_AFTER` un-advanced
             # (the baseline stays at the last COMMITTED turn). Merge back (other threads may have buffered
             # new fires meanwhile). Then re-raise for the outer fail-soft handler to log-and-swallow.
+            try:  # ORW-1259: the cut ledger counts go back too
+                from src import guard_cuts as _gc2
+                _gc2.restore_ledger(user, entry.get("session"), drained_ledger)
+            except Exception:  # failsoft-ok
+                pass
             with _LOCK:
+                if drained_counters:
+                    cb = _PENDING_COUNTERS.setdefault(k, {})
+                    for _cn, _cc in drained_counters.items():
+                        cb[_cn] = cb.get(_cn, 0) + _cc
+                if drained_cuts:
+                    rc = _PENDING_CUTS.setdefault(k, {})
+                    for _g, _n in drained_cuts.items():
+                        rc[_g] = rc.get(_g, 0) + _n
                 if drained_fe_writes:
                     _PENDING_FE_WRITES[k] = _PENDING_FE_WRITES.get(k, 0) + drained_fe_writes
                 if drained_dispatch:  # ORW-439: the dispatch record goes back with the FE-write count it explains
@@ -1020,6 +1285,8 @@ def record_turn(
         # RC6 (write-durability): the write COMMITTED — now it is safe to advance the beat baseline.
         # Only baseline off a real (tracked, non-zero) beat — an untracked 0/0 turn (the inert spine
         # posture) must never seed a phantom gap for the next real turn.
+        with _LOCK:
+            _RECORDED[k] = _RECORDED.get(k, 0) + 1
         if entry["beatSeqAfter"] > 0:
             with _LOCK:
                 _LAST_BEAT_AFTER[k] = entry["beatSeqAfter"]
@@ -1029,6 +1296,34 @@ def record_turn(
             logger.debug("[orwell] sync-ledger record failed: %s", e)
         except Exception:
             pass
+
+
+def amend_cut_ledger(user: str | None, turn_tok: Any, rule: str, chars: int) -> bool:
+    """ORW-1259: add one cut ledger line's count straight into the user's LAST row, when that row is the turn named by ``turn_tok`` (``t<token>``): the save runs after the turn's row was written, and its
+    lines (round-text mismatch, reasoning split) belong to that same turn. True when the row took it; False (nothing changed) when there is no such row. Never raises."""
+    try:
+        tok = str(turn_tok or "")
+        if not tok.startswith("t") or not tok[1:].isdigit():
+            return False
+        with _LOCK:
+            data = _load()
+            bucket = data.get(_key(user))
+            if not isinstance(bucket, list) or not bucket or not isinstance(bucket[-1], dict):
+                return False
+            last = bucket[-1]
+            if not str(last.get("turnId") or "").endswith("#" + tok[1:]):
+                return False
+            cl = last.get("cutLedger")
+            cl = dict(cl) if isinstance(cl, dict) else {}
+            row = dict(cl.get(rule) or {"cuts": 0, "chars": 0})
+            row["cuts"] = _clean_int(row.get("cuts")) + 1
+            row["chars"] = _clean_int(row.get("chars")) + _clean_int(chars)
+            cl[str(rule)[:_MAX_NAME_LEN]] = row
+            last["cutLedger"] = cl
+            atomic_write_json(str(LEDGER_PATH), data, indent=2)
+        return True
+    except Exception:  # failsoft-ok: the caller falls back to the pending ledger
+        return False
 
 
 def get_recent(user: str | None, limit: int = 50) -> list[dict]:
@@ -1056,6 +1351,8 @@ def clear(user: str | None) -> None:
         _PENDING_STALE.pop(k, None)
         _PENDING_FORCED.pop(k, None)
         _PENDING_FE_WRITES.pop(k, None)
+        _PENDING_CUTS.pop(k, None)
+        _PENDING_COUNTERS.pop(k, None)
         _WINDOW_DISPATCHED.pop(k, None)  # ORW-439
         _PARKED_BELTS.pop(k, None)
         _PARKED_FORCED.pop(k, None)
@@ -1079,7 +1376,7 @@ def _log_line(user_key: str, entry: dict) -> None:
         ) or "-"
         logger.info(
             "[orwell] sync-ledger turn user=%s session=%s turn=%s beat=%s→%s "
-            "tools=[%s] nudges=%s backfills=%s desync=%s stale=%s idem=%s belts=[%s] forced=[%s] driver=%s",
+            "tools=[%s] nudges=%s backfills=%s desync=%s stale=%s idem=%s belts=[%s] forced=[%s] driver=%s flow=[%s] unledgered=%s",
             user_key,
             entry.get("session") or "-",
             entry.get("turnId") or "-",
@@ -1094,6 +1391,8 @@ def _log_line(user_key: str, entry: dict) -> None:
             belts,
             forced,
             entry.get("drivenBy") or "-",
+            ",".join(scheduled_flow_belts(entry.get("beltsFired"))) or "-",
+            entry.get("unledgered") or "-",
         )
     except Exception:  # pragma: no cover
         pass

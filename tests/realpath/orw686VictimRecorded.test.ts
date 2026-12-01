@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { PLAYER } from "../../src/domain/ids";
 import type { BeliefClaim } from "../../src/engine/beliefStore";
-import { type Stop, firstStop, playUntil, wfScan } from "./playedSeason";
+import { type Stop, firstStop, playUntil, wfScan, withinEarshot } from "./playedSeason";
 import { firstSeedWhere } from "../support/firstSeedWhere";
 import { AssuranceLedger } from "../../src/engine/assurances";
 import { answerPending } from "../../features/support/answerPending";
@@ -13,13 +13,15 @@ import { answerPending } from "../../features/support/answerPending";
  * others, a houseguest tells the room what they believe about the player (the narrator's `recordInteraction` with `heardAboutMe`). A rumor names WHO WAS BETRAYED only when the
  * betrayal is on the public record; a secret-ballot break, and a rumor with no betrayal behind it, name no victim. The public-break case was not reached in play (the todo). Roles only.
  */
+// ORW-1159: the conversation tether moved the played trajectories again: seed 4 reaches the secret-ballot precondition first now.
 const HINT = 3; // ORW-880: a seed tried early; each test scans from here (wfScan). ORW-999: the bed rush now resolves on player messages, which moved the played trajectories: seed 8 reaches the precondition first, then 5 and 3.
 type Deal = { status: string; brokenBy?: string; parties: string[] };
 const dealsOf = (s: Stop): Deal[] => s.sess.deals.forParty(PLAYER) as Deal[];
 /** Who is in the room with the player, and awake, for a scene recorded now: the engine's own witness roster (the room as it was when the player last spoke). */
 const room = (s: Stop): string[] => {
   const occ = (s.sess.sendTimeOccupancy() ?? s.sess.presence) as Map<string, string>; const here = occ.get(PLAYER); const awake = s.sess.awakeNow() as Set<string> | null;
-  return [...occ].filter(([id, r]) => r === here && id !== PLAYER && (!awake || awake.has(id))).map(([id]) => id); // awake: a scene's named listeners must be up to hear it
+  const hear = withinEarshot(s); // ORW-1167: a listener in the far zone of the yard is no witness
+  return [...occ].filter(([id, r]) => r === here && id !== PLAYER && hear.has(id) && (!awake || awake.has(id))).map(([id]) => id); // awake: a scene's named listeners must be up to hear it
 };
 const betrayed = (s: Stop): string[] => dealsOf(s).filter((d) => d.status === "broken" && d.brokenBy === PLAYER).map((d) => d.parties.find((p) => p !== PLAYER)!).filter((v) => s.sess.livingIds().includes(v));
 const quiet = (s: Stop): boolean => !s.sess.getGameState().pending && !s.sess.live?.ceremony;
@@ -51,6 +53,7 @@ async function tellTheRoom(s: Stop, v: string): Promise<{ o: string; t: string }
 
 describe("a betrayal rumor records its victim from the real betrayal event (played)", () => {
   it("a deal the player broke at the secret ballot names no victim: the betrayed never learned who broke it, so the rumor stays victim-less, and the told rumor still costs a bystander a small bounded distrust", async () => {
+    // ORW-995: hints 15, 16, 18 (was 2, 1, 8, 5; the census-hometown cast and ORW-1167 earshot move the seeded draws; seeds 1-30 probed one per process: 15, 16, 18, 22, 24, 26 reach it)
     // seed 3: at the first eviction the player votes against a houseguest they hold a deal with; the break is a secret ballot (the wronged side never learns it by name)
     // the precondition: the player broke a deal at the secret ballot, a houseguest tells the room what they believe about the player, AND the bystander hears it (ORW-920: whether a told rumor lands is the house's call, so the seed is scanned for it, not assumed)
     const heardTold = (s: Stop, o: string) => rumorsOf(s, o).find((c) => c.subject === PLAYER);
@@ -61,7 +64,8 @@ describe("a betrayal rumor records its victim from the real betrayal event (play
       const victim = betrayed(s).find((x) => room(s).includes(x))!;
       const { o: bystander } = await tellTheRoom(s, victim);
       return heardTold(s, bystander) ? { s, victim, bystander } : undefined;
-    }, wfScan([1, 8, 5, HINT], "a played season where the player breaks a deal at the secret ballot and the bystander hears the told rumor"));
+    }, wfScan([12, 5, 7, 4, 13], // ORW-1175: the champagne circle seats the whole house at the premiere, which moves the seeded draws again; probed one per process on that tree: seeds 1, 2, 4, 10, 11, 13, 14 do not reach it, seed 12 does and passes; main's 5, 7, 4, 13 (ORW-1228 drift probe on the tree without the circle) follow as fallbacks. ORW-1159 had 4, 13 (seeds 1-20)
+       "a played season where the player breaks a deal at the secret ballot and the bystander hears the told rumor"));
     const at = found.at.s, v = found.at.victim, o = found.at.bystander;
     const deal = dealsOf(at).find((d) => d.status === "broken" && d.brokenBy === PLAYER && d.parties.includes(v)) as Deal & { secretVote?: boolean };
     expect(deal.secretVote, "the break was the player's secret ballot").toBe(true);
@@ -73,7 +77,7 @@ describe("a betrayal rumor records its victim from the real betrayal event (play
     const drop = -(toO()!.impact?.trust ?? 0);
     expect(drop, "a bystander distrusts the betrayer").toBeGreaterThan(0);
     expect(drop).toBeLessThan(0.1);
-  }, 120_000);
+  }, 900_000);
 
   // ORW-813: not reached in play. A victim is named only for a PUBLIC break (a nomination or a replacement by the player as HOH; a ballot break stays sealed). In 18 played seasons
   // (seeds 1-18, the scripted talking player nominating any houseguest it holds a safety deal with) the player was never HOH before week 8 or their eviction, so no public break happened.

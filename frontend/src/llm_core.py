@@ -1311,6 +1311,8 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
     """
     allowed = {"role", "content", "name", "tool_call_id", "tool_calls", "function_call"}
     cleaned = []
+    _blank_dropped_since_last_kept = False  # ORW-1359 (row 12): measurement only
+    _merged_by_blank_row = 0
     for msg in messages or []:
         if not isinstance(msg, dict):
             continue
@@ -1328,11 +1330,21 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
             # A blank-content assistant with no tool_calls is the empty-message leak.
             if item.get("tool_calls") or not _is_blank_content(item.get("content")):
                 cleaned.append(item)
+                _blank_dropped_since_last_kept = False
+            else:
+                _blank_dropped_since_last_kept = True
         elif role == "tool":
             if "content" in item and "tool_call_id" in item:
                 cleaned.append(item)
         elif not _is_blank_content(item.get("content")):
+            if role == "user" and _blank_dropped_since_last_kept and cleaned and cleaned[-1].get("role") == "user":
+                _merged_by_blank_row += 1
             cleaned.append(item)
+            _blank_dropped_since_last_kept = False
+
+    if _merged_by_blank_row:
+        # ORW-1359 (row 12): a measurement for the season report. Counts only, never text.
+        logger.info("[measure] blank_assistant_row_merged_player_turns count=%d", _merged_by_blank_row)
 
     # Repair tool-call adjacency before sending to any OpenAI-compatible
     # provider. Trimming/compaction/retries can leave `role:"tool"` messages
@@ -2957,6 +2969,7 @@ async def _stream_llm_with_fallback_traced(candidates, messages, **kwargs):
     trace is disabled this is a near-zero passthrough."""
     from src import llm_trace
     _obs_session = kwargs.get("session_id")
+    _trace_class = kwargs.pop("call_class", None)  # ORW-1225 (a): the record's call class; never forwarded to the provider call
     # 0112: attach the Vault-free correlation metadata to the OpenRouter request (only when
     # observability is enabled; None ⇒ the key is never threaded ⇒ byte-identical). Independent of
     # the I/O-trace gate below, so tagging works even with the I/O trace off.
@@ -3004,7 +3017,7 @@ async def _stream_llm_with_fallback_traced(candidates, messages, **kwargs):
             messages=messages, tools=kwargs.get("tools"),
             temperature=kwargs.get("temperature"), max_tokens=kwargs.get("max_tokens"),
             response=resp, ok=resp.get("error") is None,
-            duration_ms=int((time.time() - started) * 1000),
+            duration_ms=int((time.time() - started) * 1000), call_class=_trace_class,
         )
         await _emit_obs_stream(resp, int((time.time() - started) * 1000))
 

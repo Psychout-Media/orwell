@@ -368,6 +368,8 @@ def _schedule_face_retry(user: Optional[str], hid, reason: Optional[str], detail
             return False
         if is_billing_error(reason, detail) and not is_inflight_credit_error(reason, detail):
             return False  # out of credits / bad key: the breaker owns this wait, not a per-face timer
+        if reason in PHOTO_GUARD_REASONS:
+            return False  # ORW-1205: the season's photo ledger or budget refused it; a timer would only be refused again
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return False
@@ -542,6 +544,14 @@ def _note_gen_cost(cost) -> None:
         _LAST_COST = (_LAST_COST or 0.0) + float(cost)
 
 
+def _peek_gen_cost() -> Optional[float]:
+    """The summed cost noted for the current task so far, without resetting it (None when the provider returned none)."""
+    t = _gen_task()
+    if t is not None and t in _TASK_COST:
+        return round(_TASK_COST[t], 6)
+    return None if _LAST_COST is None else round(_LAST_COST, 6)
+
+
 def _consume_gen_cost() -> Optional[float]:
     """The summed cost noted since the last consume (None when the provider returned none), then reset."""
     global _LAST_COST
@@ -598,6 +608,140 @@ _CURRENT_HID: contextvars.ContextVar = contextvars.ContextVar("orwell_portrait_h
 
 def _hid_tag() -> str:
     return str(_CURRENT_HID.get() or "-")
+
+
+# ── ORW-1205: the per-season photo ledger and image budget (the hard guard on image spend) ──────────────────────────
+# On 2026-12-01 one season paid for 50 cast photos ($2.32) where one set of 15 was needed; npc_11 was shot 5 times.
+# Every provider call for a cast photo passes `_photo_admit` (in `_generate_one_gated`, the one choke point every path
+# reaches: the prewarm, backfills, warm-portraits, casting tool calls, the upgrader, the look-alike and cast-look
+# passes). The record lives in the durable warm ledger (`orwell_warm_ledger`), so a restart never resets it:
+#   (1) an NPC whose photo was approved this season for the SAME look is never shot again, by any path;
+#   (2) at most one retry per NPC per look per season (the first shot plus one), then the photo is kept and a
+#       soft-fail is logged;
+#   (3) at most `portrait_season_image_budget` (default 20) cast photos per season; past it generation is refused
+#       with a WARNING "[portraits] budget" line and the season keeps the photos it has.
+# The player's own photo (the casting studio, their headshot) is outside it: it is not a cast photo.
+_CURRENT_LOOK: contextvars.ContextVar = contextvars.ContextVar("orwell_portrait_look", default=None)
+SEASON_IMAGE_BUDGET_DEFAULT = 20
+SHOTS_PER_LOOK = 2  # the first shot plus one retry
+PHOTO_GUARD_REASONS = ("season-budget", "photo-approved", "photo-retry-cap")
+
+
+def season_image_budget(user: Optional[str] = None) -> int:
+    try:
+        from src.settings import get_setting
+        n = int(get_setting("portrait_season_image_budget", SEASON_IMAGE_BUDGET_DEFAULT))
+    except Exception:  # failsoft-ok: expected-empty (a bad setting means the default)
+        n = SEASON_IMAGE_BUDGET_DEFAULT
+    return max(0, min(200, n))
+
+
+def _photo_season(user: Optional[str]) -> str:
+    """The season the photo ledger counts against: the engine seed the cast warm recorded, else the cast epoch."""
+    try:
+        from src import orwell_warm_ledger
+        s = orwell_warm_ledger.season(user)
+        if s:
+            return s
+    except Exception:  # failsoft-ok: fall back to the cast epoch
+        pass
+    return "epoch:" + str(_load_cast_epoch(user) or "none")
+
+
+def _guarded_npc(hid) -> Optional[str]:
+    if not hid:
+        return None
+    sid = _safe_id(str(hid))
+    return None if sid == PLAYER_PORTRAIT_ID else sid
+
+
+def photo_ledger(user: Optional[str]) -> dict:
+    """The season's photo record (introspection for tests and the admin page): {season, count, budget, npcs}."""
+    from src import orwell_warm_ledger
+    season = _photo_season(user)
+    p = orwell_warm_ledger.photos(user, season)
+    return {"season": season, "count": int(p.get("count") or 0), "budget": season_image_budget(user),
+            "npcs": dict(p.get("npcs") or {})}
+
+
+def _photo_admit(user: Optional[str]) -> Optional[str]:
+    """None when this cast photo may be generated now, else the refusal reason (see the block above)."""
+    sid = _guarded_npc(_CURRENT_HID.get())
+    if sid is None:
+        return None
+    led = photo_ledger(user)
+    look = _CURRENT_LOOK.get()
+    rec = led["npcs"].get(sid) if isinstance(led["npcs"].get(sid), dict) else None
+    same_look = rec is not None and (look is None or rec.get("look") in (None, look))
+    if same_look and rec.get("approved"):
+        logger.info("[portraits] %s already has an approved photo for this season and look: not shot again", sid)
+        return "photo-approved"
+    if same_look and int(rec.get("shots") or 0) >= SHOTS_PER_LOOK:
+        logger.info("[portraits] %s used its one retry this season: the photo it has is kept", sid)
+        return "photo-retry-cap"
+    if led["count"] >= led["budget"]:
+        logger.warning("[portraits] budget: season %s used %d of %d cast photos; %s is not generated (the season keeps "
+                       "the photos it has)", led["season"], led["count"], led["budget"], sid)
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("portraits:season-budget", f"{led['count']} of {led['budget']} cast photos used",
+                                          corrected="kept-existing-photos", user=user)
+        except Exception:  # failsoft-ok: the health record must never break the portrait run
+            pass
+        return "season-budget"
+    return None
+
+
+def _photo_generated(user: Optional[str]) -> None:
+    """Count one paid cast photo against the season and its NPC's look."""
+    sid = _guarded_npc(_CURRENT_HID.get())
+    if sid is None:
+        return
+    look = _CURRENT_LOOK.get()
+    from src import orwell_warm_ledger
+
+    def _f(p):
+        p["count"] = int(p.get("count") or 0) + 1
+        rec = p["npcs"].get(sid)
+        if not isinstance(rec, dict) or (look is not None and rec.get("look") not in (None, look)):
+            rec = {"look": look, "shots": 0, "approved": False}  # a new look starts its own count
+        if rec.get("look") is None and look is not None:
+            rec["look"] = look
+        rec["shots"] = int(rec.get("shots") or 0) + 1
+        p["npcs"][sid] = rec
+    orwell_warm_ledger.update_photos(user, _photo_season(user), _f)
+
+
+def _photo_settled(user: Optional[str], houseguest_id: str, fingerprint: Optional[str], check: Optional[dict]) -> None:
+    """A cast photo was stored: approve it when its check passed, or when its one retry is spent (the best photo is
+    kept; a failed verdict is then a logged soft-fail, never another paid shot)."""
+    sid = _guarded_npc(houseguest_id)
+    if sid is None:
+        return
+    from src import orwell_warm_ledger
+    passed = isinstance(check, dict) and check.get("ok") is True
+    state = {"locked_failed": False}
+
+    def _f(p):
+        rec = p["npcs"].get(sid)
+        if not isinstance(rec, dict) or (fingerprint and rec.get("look") not in (None, fingerprint)):
+            rec = {"look": fingerprint, "shots": 1, "approved": False}
+        if fingerprint and rec.get("look") is None:
+            rec["look"] = fingerprint
+        if passed:
+            rec["approved"] = True
+        elif int(rec.get("shots") or 0) >= SHOTS_PER_LOOK and isinstance(check, dict):
+            rec["approved"] = True
+            state["locked_failed"] = not check.get("ok", False)
+        p["npcs"][sid] = rec
+    orwell_warm_ledger.update_photos(user, _photo_season(user), _f)
+    if state["locked_failed"]:
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("portraits:check-retry-spent", f"{sid}: photo check still failing after one retry",
+                                          corrected="kept-best-photo", user=user)
+        except Exception:  # failsoft-ok: the health record must never break the portrait run
+            pass
 
 
 PORTRAIT_PARALLEL_DEFAULT = 3
@@ -989,6 +1133,12 @@ def portrait_ref(user: Optional[str], houseguest_id: str) -> Optional[str]:
     # browser-cached face from the prior cast (root cause #1/#2). Stable within a season.
     epoch = _load_cast_epoch(user)
     return f"{ref}?v={epoch}" if epoch else ref
+
+
+def _shown_ref(user: Optional[str], houseguest_id) -> str:
+    """ORW-1206: the ref an image-shown beat records (it lands in the engine's events and the chat), stamped with the
+    cast epoch like `portrait_ref`, so a later season's reused id (`npc:3`) never points a browser at a cached old face."""
+    return f"/api/orwell/portrait/{_safe_id(str(houseguest_id))}?v={_ensure_cast_epoch(user)}"
 
 
 def portrait_file(user: Optional[str], houseguest_id: str) -> Optional[Path]:
@@ -1696,6 +1846,15 @@ async def _generate_one_gated(prompt: str, user: Optional[str],
     while the provider's breaker is open; a 401/402/403 opens it; a success closes it. The in-flight-credits
     402 is back-pressure, not billing: it never opens the breaker."""
     ctx: dict = {}
+    refused = _photo_admit(user)  # ORW-1205: the per-season photo ledger and image budget, before any spend
+    if refused:
+        _note_gen_error(refused)
+        return None
+    from src import orwell_image_spend  # ORW-1146: the deployment's daily image-spend cap, asked before every provider call
+    if not orwell_image_spend.allow():
+        _note_gen_error("daily-cap")
+        return None
+    cost_before = _peek_gen_cost() or 0.0
     for attempt in range(len(INFLIGHT_RETRY_WAITS) + 1):
         ctx = {}
         if _PROVIDER_PROVEN["ok"]:
@@ -1713,6 +1872,18 @@ async def _generate_one_gated(prompt: str, user: Optional[str],
             break
         await asyncio.sleep(INFLIGHT_RETRY_WAITS[attempt])
     host = ctx.get("host")
+    if png:
+        after = _peek_gen_cost()
+        orwell_image_spend.record(None if after is None else max(0.0, after - cost_before))
+        try:
+            _photo_generated(user)  # ORW-1205
+        except Exception as e:  # failsoft-ok: best-effort-persistence (the next shot is still admitted against the old count)
+            logger.info("[portraits] photo ledger not updated: %s", e)
+        try:
+            from src import orwell_prewarm
+            orwell_prewarm.note_activity()  # ORW-1205: photo work counts as a live game for the updater
+        except Exception:  # failsoft-ok: observability
+            pass
     if host and not ctx.get("skipped"):
         if png:
             _PROVIDER_PROVEN["ok"] = True
@@ -2045,7 +2216,7 @@ PHOTO_CHECK_RETRY_BOUND = 2
 # The setting `portrait_check_reshoot_cap` is the TOTAL number of check-driven re-shoots one face may get: the one
 # in-pass re-shoot plus the upgrader passes. The default (3) is today's behaviour exactly (1 + PHOTO_CHECK_RETRY_BOUND);
 # 1 keeps only the in-pass re-shoot, 0 turns check-driven re-shoots off (the owners have not chosen a different cap).
-PHOTO_CHECK_RESHOOT_CAP_DEFAULT = 1 + PHOTO_CHECK_RETRY_BOUND
+PHOTO_CHECK_RESHOOT_CAP_DEFAULT = 1  # ORW-1205 (Kevin 2026-12-01): one retry per NPC per season, the in-pass re-shoot; was 1 + PHOTO_CHECK_RETRY_BOUND
 
 
 def check_reshoot_cap(user: Optional[str] = None) -> int:
@@ -2222,6 +2393,11 @@ def _write_portrait(user: Optional[str], houseguest_id: str, png: bytes, name: s
             entry["checkRetries"] = int(check["retry"])
     manifest[_safe_id(houseguest_id)] = entry
     _save_manifest(user, manifest)
+    if source != "upload":
+        try:
+            _photo_settled(user, houseguest_id, fingerprint, check)  # ORW-1205
+        except Exception as e:  # failsoft-ok: best-effort-persistence
+            logger.info("[portraits] photo ledger not settled: %s", e)
     if replaced_in_place:
         # Rotate the cast cache epoch so EVERY portrait URL changes (`?v=<new>`) and the re-shot
         # face is fetched fresh on every session/device. The other portraits' bytes are unchanged,
@@ -2547,10 +2723,27 @@ def studio_generating(user: Optional[str]) -> bool:
     return bool(t is not None and not t.done())
 
 
-async def generate_studio_candidates(user: Optional[str], n: int = 3) -> dict:
-    """Single-flight wrapper (ORW-950): a second call for the same player awaits the run in flight."""
+def _fresh_candidates(user: Optional[str]) -> int:
+    """ORW-1213: how many finished options exist that were made from the CURRENT uploaded photo."""
+    try:
+        d = _intake_dir(user)
+        src = (d / "source.png").stat().st_mtime
+        c = list(d.glob("cand-*.png"))
+        return len(c) if c and min(p.stat().st_mtime for p in c) >= src else 0
+    except OSError:
+        return 0
+
+
+async def generate_studio_candidates(user: Optional[str], n: int = 3, reuse: bool = False) -> dict:
+    """Single-flight wrapper (ORW-950): a second call for the same player awaits the run in flight.
+    ORW-1213: with `reuse`, a call that finds finished options for the current photo returns them and
+    spends no image (a lost response, a reload or a second tab must never buy a second set)."""
     k = _safe_user(user)
     task = _STUDIO_RUNS.get(k)
+    if reuse and (task is None or task.done()):
+        have = _fresh_candidates(user)
+        if have:
+            return {"generated": have}
     if task is None or task.done():
         task = asyncio.ensure_future(_generate_studio_candidates(user, n))
         _STUDIO_RUNS[k] = task
@@ -2691,7 +2884,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
                 log_attempt(str(hid), True, None, 0)
                 generated += 1
                 prepass_applied.add(_safe_id(str(hid)))  # counted here — the main loop must not re-count it
-                newly_shown.append((str(hid), f"/api/orwell/portrait/{_safe_id(hid)}"))
+                newly_shown.append((str(hid), _shown_ref(user, hid)))
             except Exception as e:
                 # #1599 (CodeRabbit finding b): a broken chosen-headshot fallback must show RED on
                 # /admin/status, not silently leave the player on a placeholder.
@@ -2880,6 +3073,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
 
         _consume_gen_error(); _consume_gen_detail()  # clear any stale reason/detail
         _hid_token = _CURRENT_HID.set(sid)  # ORW-389: provider log lines name this houseguest (reset in the finally, ORW-437)
+        _look_token = _CURRENT_LOOK.set(fp)  # ORW-1205: the photo ledger counts shots per NPC per look
         # #998: CLAIM the id immediately before the (slow) generate, release in `finally` after the
         # write/failure — an overlapping run that reaches the in-flight check above now skips it,
         # so each id is generated exactly once even while its image is in flight (not yet on disk).
@@ -2906,6 +3100,12 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
                 if reason == "gpt-image-failed" and _detail and (_http_status_of(_detail) is not None
                                                                  or _is_transient_gen_error(_detail)):
                     reason = f"{reason}: {_detail}"
+                if reason in PHOTO_GUARD_REASONS:
+                    # ORW-1205: the season's photo ledger or budget refused the shot before any spend. Not a provider
+                    # failure: no RED, no retry timer; the photo the NPC has (if any) stays.
+                    log_attempt(str(hid), False, reason, duration_ms)
+                    skipped += 1
+                    return
                 if is_rate_limited(reason):
                     run["rate_limited"] = True  # ORW-378: the rest of this run goes one at a time
                 log_attempt(str(hid), False, reason, duration_ms, detail=_detail, cost=_consume_gen_cost())
@@ -2937,7 +3137,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
                 if not silent:
                     _progress_tick(user)  # L15: one more face landed — the panel sees the live count move
                 _push_portrait_arrival(user)  # WS push edge: refresh the (poll-stood-down) cast panel now
-                newly_shown.append((str(hid), f"/api/orwell/portrait/{_safe_id(hid)}"))
+                newly_shown.append((str(hid), _shown_ref(user, hid)))
             except Exception as e:
                 logger.info("[portraits] failed to persist %s: %s", hid, e)
                 log_attempt(str(hid), False, "persist-failed", duration_ms)
@@ -2948,6 +3148,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
             _INFLIGHT.get(_safe_user(user), set()).discard(sid)
             try:
                 _CURRENT_HID.reset(_hid_token)
+                _CURRENT_LOOK.reset(_look_token)
             except (ValueError, RuntimeError):  # failsoft-ok: a token from another context; the value dies with the task
                 pass
 
@@ -2971,7 +3172,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
                 # regen is a RE-generation, so its beat is engine-METERED (S8): mark it so the
                 # burst's budget pre-check gates it and never over-fires into the per-turn cap.
                 for hid in dedup.get("regeneratedIds", []):
-                    newly_shown.append((str(hid), f"/api/orwell/portrait/{_safe_id(hid)}"))
+                    newly_shown.append((str(hid), _shown_ref(user, hid)))
                     reshoot_ids.add(_safe_id(str(hid)))
         except Exception as e:  # failsoft-ok: best-effort-enrichment (the L17 distinctness pass is a refinement; the as-generated cast portraits stand)
             logger.info("[portraits] L17 distinctness pass failed: %s", e)
@@ -2982,7 +3183,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
         try:
             look = await cast_look_pass(prompts, user)
             for hid in look.get("reshotIds", []):
-                newly_shown.append((str(hid), f"/api/orwell/portrait/{_safe_id(hid)}"))
+                newly_shown.append((str(hid), _shown_ref(user, hid)))
                 reshoot_ids.add(_safe_id(str(hid)))
         except Exception as e:  # failsoft-ok: best-effort-enrichment (the cast-level look is a refinement; the shot cast stands)
             logger.info("[portraits] cast look failed: %s", e)
@@ -3124,8 +3325,17 @@ async def dedupe_lookalikes(prompts: list, user: Optional[str],
             ref_png = None
         _consume_gen_error(); _consume_gen_detail()
         t0 = time.monotonic()
-        png = await _generate_one(_VARIETY_DIRECTIVE + base_prompt, user,
-                                  reference_png=ref_png, keep_identity=False)
+        _tok = _CURRENT_HID.set(_safe_id(str(hid)))  # ORW-1205: the photo ledger guards this re-roll too
+        _ltok = _CURRENT_LOOK.set(_look_fingerprint(entry))
+        try:
+            png = await _generate_one(_VARIETY_DIRECTIVE + base_prompt, user,
+                                      reference_png=ref_png, keep_identity=False)
+        finally:
+            try:
+                _CURRENT_HID.reset(_tok)
+                _CURRENT_LOOK.reset(_ltok)
+            except (ValueError, RuntimeError):  # failsoft-ok: a token from another context
+                pass
         duration_ms = int((time.monotonic() - t0) * 1000)
         if not png:
             log_attempt(str(hid), False, (_consume_gen_error() or "lookalike-regen-failed"),
@@ -3185,6 +3395,7 @@ async def cast_look_pass(prompts: list, user: Optional[str]) -> dict:
             _consume_gen_error(); _consume_gen_detail(); _consume_gen_cost()
             t0 = time.monotonic()
             token = _CURRENT_HID.set(hid)
+            look_token = _CURRENT_LOOK.set(_look_fingerprint({**entry, "prompt": prompt}))  # ORW-1205
             try:
                 png2 = await _generate_one(fix, user)  # no reference image: the reference would carry the face being replaced
                 if not png2:
@@ -3206,6 +3417,7 @@ async def cast_look_pass(prompts: list, user: Optional[str]) -> dict:
             finally:
                 try:
                     _CURRENT_HID.reset(token)
+                    _CURRENT_LOOK.reset(look_token)
                 except (ValueError, RuntimeError):  # failsoft-ok: a token from another context; the value dies with the task
                     pass
     except Exception as e:  # failsoft-ok: fail-open (the cast stands as shot)

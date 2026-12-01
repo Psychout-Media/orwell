@@ -2815,21 +2815,27 @@ body.bg-pattern-perlin-flow {
       max-height: 200px;
       padding: 0;
       font-family: inherit;
-      transition: height 0.12s ease-out;
+      /* ORW-1142: no height transition: under heavy backdrop-filter (4K TV) the tween stalled and the box sat at one line while text wrapped. */
     }
     /* ORW-268 (WCAG 2.4.7, found by ORW-27's keyboard pass): the composer's own `outline: none` hid ALL keyboard focus. A subtle glass-style ring, keyboard-only
        (:focus-visible), drawn as an OUTLINE so it never shifts layout (offset clear of the text). Light on dark themes; the frosted override below is dark ink on light glass. */
-    .chat-input-bar textarea#message:focus-visible {
+    /* ORW-1142: the ring is drawn on the BAR (one composer), never on the textarea, where a
+       6px-offset ring inside the bar read as a second stacked box (Firefox matches
+       :focus-visible on every click into a text field). */
+    .chat-input-bar:has(textarea#message:focus-visible) {
       outline: 2px solid color-mix(in srgb, var(--fg) 72%, transparent);
-      outline-offset: 6px;
-      border-radius: 4px;
+      outline-offset: 2px;
     }
-    body.theme-frosted .chat-input-bar textarea#message:focus-visible {
+    body.theme-frosted .chat-input-bar:has(textarea#message:focus-visible) {
       outline-color: rgba(22, 25, 31, 0.68);
     }
     @media (forced-colors: active) {
-      .chat-input-bar textarea#message:focus-visible { outline: 2px solid Highlight; }
+      .chat-input-bar:has(textarea#message:focus-visible) { outline: 2px solid Highlight; }
     }
+    /* ORW-1142: the placeholder never shows beside typed or composing text (Firefox keeps it
+       up during IME / dictation composition until commit). */
+    .chat-input-bar textarea#message.is-composing::placeholder,
+    .chat-input-bar textarea#message:not(:placeholder-shown)::placeholder { opacity: 0; }
     .chat-input-bar textarea#message::placeholder {
       /* UX audit J1-21: was 35% alpha (~2.79:1, WCAG 1.4.3 fail) — the one hint telling the
          player where to type. Lift to ~4.7:1 while staying visibly secondary. */
@@ -21651,6 +21657,13 @@ body.theme-frosted .chat-input-bar .input-icon-btn.tool-indicator {
      (Modern Chromium aliases overlay→auto; the thin pill below makes the gutter a sliver.) */
   .ow-window .ow-body { overflow: overlay; }
 }
+/* ORW-993: the two rules above reset BOTH axes to auto and, at (0,2,0), beat the kit's own
+   `.ow-body { overflow-x: hidden }`, so every kit window grew a sideways scrollbar. Text wraps
+   (overflow-wrap:anywhere in the kit), so the x axis never scrolls. Later and same specificity: wins. */
+.ow-window .ow-body { overflow-x: hidden; overflow-y: auto; }
+@supports (overflow: overlay) {
+  .ow-window .ow-body { overflow-y: overlay; }
+}
 
 /* Firefox (and any engine WITHOUT ::-webkit-scrollbar) */
 @supports not selector(::-webkit-scrollbar) {
@@ -22181,6 +22194,20 @@ button.ow-history-more {
 .ow-week-card { padding: .6rem .8rem; border-radius: 10px; border: 1px solid var(--border, rgba(255,255,255,.25)); background: var(--panel, rgba(0,0,0,.2)); }
 .ow-week-card-title { font-weight: 700; font-size: 1.05rem; margin-bottom: .25rem; }
 .ow-week-card-line { margin: .1rem 0; }
+
+/* ORW-1165: the day-in-review card - the day's summary as its own message, set apart from the turn replies (a dusk-toned frame, a title, grouped lines). Scales up for a TV (4K) and stays one column on a phone. */
+.msg[data-kind="day-recap"] .msg-footer { display: none; }
+.msg[data-kind="day-recap"] { max-width: 100%; }
+.ow-day-recap { padding: 1rem 1.2rem; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent, #8aa) 55%, transparent); border-left-width: 6px;
+  background: color-mix(in srgb, var(--accent, #8aa) 10%, var(--panel, rgba(0,0,0,.25))); font-size: clamp(1rem, calc(.45vw + .5rem), 1.9rem); line-height: 1.45; } /* fluid: a 4K TV reads about 25px, a desktop 16px */
+.ow-day-recap-eyebrow { font-size: .75em; letter-spacing: .12em; text-transform: uppercase; opacity: .7; }
+.ow-day-recap-title { font-weight: 800; font-size: 1.4em; margin: .1rem 0 .6rem 0; }
+.ow-day-recap-group { margin: .5rem 0; }
+.ow-day-recap-label { font-weight: 700; font-size: .85em; opacity: .85; margin-bottom: .1rem; }
+.ow-day-recap-group ul { margin: 0; padding-left: 1.2rem; }
+.ow-day-recap-group li { margin: .12rem 0; overflow-wrap: anywhere; }
+.ow-day-recap-hook { margin-top: .7rem; padding-top: .5rem; border-top: 1px dashed color-mix(in srgb, currentColor 30%, transparent); font-style: italic; }
+@media (max-width: 480px) { .ow-day-recap { padding: .8rem .9rem; } }
 
 /* ORW-44 S3: persistent notice when the network cannot carry the live (WebSocket) connection. */
 .ow-ws-blocked {

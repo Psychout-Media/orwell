@@ -150,3 +150,7 @@ def test_orw437_game_context_schedule_lines_are_audited_too():
     assert [f["fact"] for f in audit_briefing([{"role": "system", "content": coming + steer_on_now}])] == ["event-due"]
     assert audit_briefing([{"role": "system", "content": coming + steer_not_yet}]) == []
     assert audit_briefing([{"role": "system", "content": due + steer_on_now}]) == []
+    # ORW-1251: the engine's one upcoming line now sits in the brief's NOW section ("Coming up: ... not announced yet")
+    brief = "\nComing up: the nominations, this evening, soon. Production has not announced it yet.\n"
+    assert [f["fact"] for f in audit_briefing([{"role": "system", "content": brief + steer_on_now}])] == ["event-due"]
+    assert audit_briefing([{"role": "system", "content": brief + steer_not_yet}]) == []

@@ -738,6 +738,7 @@ function seedLayout(windows) {
 try { window._orwellSeedLayout = seedLayout; } catch (_) {}
 
 export class OrwellWindow {
+  static _waitSeq = 0; // ORW-1204: unique status-line ids per window
   /**
    * opts: { id, title, icon, slot='top-right', slotKey=null, role='complementary',
    *         draggable=true, minimizable=true, closable=true, resizable=true,
@@ -1105,7 +1106,12 @@ export class OrwellWindow {
     const vb = window.OrwellSlots && window.OrwellSlots.visibleBottom;
     const bottomLimit = vb ? vb(r0.left, r0.width) : window.innerHeight;
     const maxH = Math.min(window.innerHeight - inset - 8, bottomLimit - inset - 8);
-    const widthCeil = windowMaxWidth(this.el, this.o.minWidth);
+    // ORW-993: the ceiling is the VIEWPORT only. It used to be windowMaxWidth() (the content's
+    // max-content width), which is tiny while a window's content is still loading (the dossier's
+    // fetch lands after open): the window was shrunk to its 240px minimum and the photo then sat wider
+    // than the window's body. A window never shrinks below what it was given just because its content is
+    // briefly short; a pointer/keyboard resize still bounds by content (windowResize.js).
+    const widthCeil = Math.max(this.o.minWidth, maxW);
     if (r0.width > widthCeil) {
       this.el.style.maxWidth = 'none';
       this.el.style.width = Math.max(this.o.minWidth, widthCeil) + 'px';
@@ -1629,8 +1635,9 @@ export class OrwellWindow {
    *  flight the body shows a thin top sliver and the titlebar a quiet "·refreshing" hint —
    *  the underlying content is NEVER hidden, so a reused last-good snapshot stays readable.
    *  Idempotent and safe before/after open() (it no-ops if the chrome isn't built yet). */
-  setLoading(on) {
+  setLoading(on, opts) {
     if (!this.el) return;
+    this._waitLine(on ? 'start' : 'done', opts); // ORW-1204: the same wait on the shared status line (after the same 200 ms threshold)
     this.el.classList.toggle('ow-loading', !!on);
     const title = this.titlebar && this.titlebar.querySelector('.ow-title');
     if (!title) return;
@@ -1659,6 +1666,51 @@ export class OrwellWindow {
       dropHint();
     }
   }
+
+  // ORW-1204: THE shared status line for a window's wait (OrwellProgress), hosted at the top of the window body. `setLoading(true, {label, onRetry})`
+  // starts it after the 200 ms threshold (a fast poll never flashes it), a slow load says so, `setLoading(false)` clears it, and `setFailed(text,
+  // onRetry)` shows a plain error with Retry that stays until the next successful load. The window's content is never hidden by it.
+  _waitCtrl() {
+    const P = typeof window !== 'undefined' && window.OrwellProgress;
+    if (!P || !this.body) return null;
+    if (!this._waitHost) { this._waitHost = document.createElement('div'); this._waitHost.className = 'ow-wait-host'; }
+    if (!this._waitC) {
+      const host = this._waitHost, body = this.body;
+      this._waitC = P.create({ id: 'win-' + this.o.id + '-' + (++OrwellWindow._waitSeq), slowMs: 8000,
+        host: () => { if (host.parentNode !== body || body.firstChild !== host) body.insertBefore(host, body.firstChild); return host; } });
+    }
+    return this._waitC;
+  }
+
+  _waitLine(what, opts) {
+    try {
+      if (what === 'start') {
+        if (this._waitTimer) return;
+        const label = (opts && opts.label) || this.o.loadingLabel || 'Loading...';
+        this._waitTimer = setTimeout(() => {
+          this._waitTimer = null;
+          const c = this._waitCtrl();
+          if (c && this.el && this.el.classList.contains('ow-loading') && c.state() !== 'error') c.start(label);
+        }, 200);
+      } else {
+        if (this._waitTimer) { clearTimeout(this._waitTimer); this._waitTimer = null; }
+        const c = this._waitC;
+        if (c && c.state() !== 'error') c.done();
+      }
+    } catch (_) {}
+  }
+
+  /** A load that failed: a plain error + Retry in the window, kept until the next load succeeds (clearLoadError). Fail-open. */
+  setFailed(text, onRetry) {
+    try {
+      if (this._waitTimer) { clearTimeout(this._waitTimer); this._waitTimer = null; }
+      const c = this._waitCtrl();
+      if (c) c.fail(text || "That didn't load.", { onRetry: onRetry || null });
+    } catch (_) {}
+  }
+
+  /** The load worked: drop any error line. */
+  clearLoadError() { try { if (this._waitC) this._waitC.done(); } catch (_) {} }
 
   /** Toggle docked↔floating: persist the flag, tear down, and re-open in the new
    *  mode. ONE position system (F5) — a mode change is a rebuild, never a live

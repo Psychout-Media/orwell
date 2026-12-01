@@ -709,6 +709,8 @@ app.include_router(setup_admin_calibration_routes())
 from routes.admin_health_routes import setup_admin_health_routes, setup_admin_status_page
 app.include_router(setup_admin_health_routes())
 app.include_router(setup_admin_status_page())  # G1b: the self-contained ops page at /admin/status
+from routes.admin_live_check_routes import setup_admin_live_check_routes  # ORW-1145: deploy hold + pre-cast test account for a dev live check
+app.include_router(setup_admin_live_check_routes())
 
 # Admin one-click Update — pull latest → rebuild engine → refresh FE deps → restart both. The
 # operator's deploy-merged-fixes button on the admin status page. Behind require_admin; the
@@ -1543,6 +1545,13 @@ async def _startup_event():
 
 async def _shutdown_event():
     logger.info("Application shutting down...")
+    try:  # ORW-1355: running turns and their after-reply work get a bounded grace (not cancelled at once), so the stop never stores a half-processed turn
+        from src import turn_inflight as _ti_stop
+        _left = await _ti_stop.wait_idle(_ti_stop.shutdown_grace_s())
+        if _left:
+            logger.warning("shutdown grace over with %d turn(s)/task(s) still running", _left)
+    except Exception:  # failsoft-ok: the stop must always proceed
+        pass
     try:  # ORW-954: flush the pacing counters (the entrance cadence) now - the debounced turn-end save may still be waiting on its timer
         from src import belt_state_persist as _bsp_shutdown
         _bsp_shutdown.save_now()

@@ -321,7 +321,7 @@ def serialize_projection(projection: Any, cap: int) -> str:
             out = _dump(work)
             if len(out) <= cap:
                 return out
-        core = {k: work[k] for k in ("board", "time") if k in work}
+        core = {k: work[k] for k in ("board", "time", "committedThisTurn") if k in work}
         out = _dump(core)
         return out if len(out) <= cap else "{}"
     except Exception:
@@ -445,6 +445,23 @@ class FaithfulnessJudge:
         narr = (narration or "")[: self._MAX_NARRATION]
         proj = serialize_projection(projection, self._MAX_PROJECTION)
         dim_help = self._DIMENSION_HELP.get(context, self._DIMENSION_HELP["in-game"])
+        _t = projection.get("time") if isinstance(projection, dict) else None
+        if context != "casting" and isinstance(_t, dict) and _t.get("asOf") == "turn-start":
+            # ORW-1239: the block is the view the narrator was given at the START of the turn, not the end-of-turn state.
+            dim_help = dim_help.replace(
+                "The `time` block is the state at the END of the turn, and one narration may cover EARLIER moments of the same turn (an earlier part of the day, a "
+                "houseguest speaking just before going to sleep, a day that advanced): flag a time claim only when it "
+                "cannot be true at ANY point of the turn.",
+                "The `time` block is the state at the START of the turn, the view the narrator wrote from; the engine may "
+                "have moved the clock or put houseguests to bed AFTER it, so flag a time claim only when it contradicts this "
+                "start-of-turn view and cannot be explained by a later moment of the same turn.")
+        if context != "casting" and isinstance(projection, dict) and projection.get("committedThisTurn"):
+            # ORW-1239 review: the engine committed these during the turn, AFTER the start view above was taken.
+            dim_help += (
+                " `committedThisTurn` lists the changes the engine committed DURING this turn (a move of the player, a clock step with "
+                "arrivals, exits or bedtimes): the narration may be set after them, so a reply consistent with the start view plus those changes is consistent, "
+                "and `board` or `persona` must not flag a room or a set of people that a listed change explains. If the clock moved, judge a time claim against the LATER moment "
+                "(any part of day from the start view onward) and do not flag it.")
         where = ("the CASTING INTERVIEW (before the game starts)" if context == "casting"
                  else "a live Big Brother game")
         return (

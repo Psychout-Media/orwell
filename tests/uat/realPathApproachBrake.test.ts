@@ -49,6 +49,7 @@ describe("B3-4: only a genuinely hostile approach folds a fight; a kind answer f
   it("ORW-839: a milestone ask by a houseguest who holds an open record of their own leaves that record open (the scripted talking player, the first seed that gets there)", async () => {
     // PRECONDITION (the scan): a houseguest steps up to the player with a milestone question (not their goal's) while holding an open record aimed at the player. The house-mix
     // games above (seeds 11-13, 700 messages) never got there; with the scripted talking player a 2026-11-24 search found it in 18 of 40 seeds, so the scan finds one in 1..12.
+    // ORW-1159 drift: the conversation tether moves who walks where, so the seasons moved (5, 6, 2, 1 no longer reach it: those seasons end after 420-1500 messages without the ask); probe found 7, 10, 11, 12 reach it and pass every assertion.
     type Seen = { npc: string; asked: string; open: string[] };
     const memo = new WeakMap<object, { last: string; open: Map<string, string[]>; goal: Set<string> }>();
     let seen: Seen | undefined;
@@ -79,7 +80,7 @@ describe("B3-4: only a genuinely hostile approach folds a fight; a kind answer f
       m.goal = new Set(Object.keys(s.live.goalApproaches ?? {}));
       return hit;
     };
-    const at = await firstStop(milestoneAskOnOpenRecord, wfScan([2, 1], "a milestone ask by a houseguest who holds an open record"));
+    const at = await firstStop(milestoneAskOnOpenRecord, wfScan([7, 10, 11, 12], "a milestone ask by a houseguest who holds an open record"));
     expect(seen, "the stop recorded the ask").toBeDefined();
     const recs = ((at.sess as Sess).live.aimedAtPlayer ?? []).filter((r) => seen!.open.includes(r.id));
     expect(recs.length).toBe(seen!.open.length);
@@ -109,9 +110,13 @@ describe("B3-4: only a genuinely hostile approach folds a fight; a kind answer f
       const fights = events(s).filter((e) => e.type === "conflict" && /steps up to/.test(String(e.content)) && e.initiator === target);
       return { shownId, ...(status ? { status } : {}), own: fights.filter((e) => String((e as { id?: string }).id ?? "").startsWith(`${shownId}:`)).length, all: fights.length };
     };
-    const found = await firstSeedWhere(async (seed, sandbox) => { const k = await play(seed, sandbox, true); return k.status === "answered" ? { seed, kind: k } : undefined; },
-      { from: 1, to: 12, hint: [HOSTILE_HINT, 1, 11], sandbox: (x) => `mixdrv-${x}`, what: "a hostile approach shown to the player that the kind answer closes as answered (mix driver, 1400 messages)" });
-    const kind = found.at.kind, ignored = await play(found.seed, found.sandbox, false);
+    // ORW-1104: BOTH arms are part of the precondition (the same approach is shown to the player in both plays, the kind answer closes it as answered, and the ignored play's record ends "ignored"): a seed where the ignored play
+    // still shows the record at the stop (its window not yet elapsed) says nothing about the claim, so the scan skips it.
+    const found = await firstSeedWhere(async (seed, sandbox) => {
+      const k = await play(seed, sandbox, true); if (k.status !== "answered") return undefined;
+      const i = await play(seed, sandbox, false); return i.shownId === k.shownId && i.status === "ignored" ? { seed, kind: k, ignored: i } : undefined;
+    }, { from: 1, to: 12, hint: [HOSTILE_HINT, 1, 11], sandbox: (x) => `mixdrv-${x}`, what: "a hostile approach shown to the player that the kind answer closes as answered and the ignored play leaves ignored (mix driver, 1400 messages)" });
+    const kind = found.at.kind, ignored = found.at.ignored;
     expect(ignored.shownId, "the same approach is shown in the same game when the player ignores it").toBe(kind.shownId);
     expect(ignored.status, "ignored: the record is ignored").toBe("ignored");
     expect(ignored.own, "ignored: the fight folds for that approach").toBe(1);

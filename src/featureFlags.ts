@@ -56,6 +56,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_APPROACH_MEMORY', key: 'approachMemory', parser: 'defaultOn' },
   // B4 / #2017: casual assurances ("you're safe with me") recorded on scenes. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   { envKey: 'ORWELL_ASSURANCES', key: 'assurances', parser: 'defaultOn' },
+  // 0212 / ORW-1340: the bloc vote pact (allies agree a target and vote it together, bound by personality and stakes). OPT-IN (`=1`) until the spec's calibration gates pass on a runner; unset/`=0` = byte-identical.
+  { envKey: 'ORWELL_BLOC_PACT', key: 'blocPact', parser: 'strict' },
   // ORW-723 (Ryne: "Depends on the person. For sure."): a vote promise's pull comes from the voter's own loyalty, honesty and bond to the nominee (not a fixed weight); loyal honest friends keep it, schemers often break it. Needs ORWELL_ASSURANCES. Played games only. `=0` restores the fixed weight byte for byte.
   { envKey: 'ORWELL_ASSURANCE_PULL', key: 'assurancePull', parser: 'defaultOn' },
   // ORW-624: the audience outside - a simulated public that judges from what would make the edit; felt as the crowd at a walk-out, a fan reward, America's Favorite. `=0` = no public.
@@ -303,6 +305,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_ROUTINES', key: 'routines', parser: 'defaultOn' },
   // ORW-743 (0204 part 2): when a fact about the player is closing in, the narrator is told one bit (people are talking about the player) and the player may say it first in their own words (submitDecision say-it-first). ON by default; `=0` = no card.
   { envKey: 'ORWELL_SAY_IT_FIRST', key: 'sayItFirst', parser: 'defaultOn' },
+  // ORW-1079 (Ryne 2026-11-26, ORW-763): mentor and puppet-master bonds lead votes; a mentor shields their protege. ON by default; `=0` = no lean, no shield (byte-identical).
+  { envKey: 'ORWELL_BOND_MENTOR_PUPPET', key: 'bondMentorPuppet', parser: 'defaultOn' },
   // ORW-688: a scene or thread rumor carries who it is ABOUT, so barter (0099), leverage (0202) and the night it all comes out (0204) can match it; an old save's rumors are backfilled from their own fields. Played games only. ON by default; `=0` leaves rumors subject-less (byte-identical).
   { envKey: 'ORWELL_RUMOR_SUBJECTS', key: 'rumorSubjects', parser: 'defaultOn' },
   // ORW-578 (b): a reason an NPC gave aloud at a public act is kept as a witnessed event (the said kind in words only; never the real reason). ON by default; `=0` turns it off.

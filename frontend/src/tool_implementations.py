@@ -559,9 +559,10 @@ async def do_search_chats(query: str, limit: int = 20, owner: str | None = None)
     will only see legacy/null-owner rows.
     """
     try:
-        from src.session_search import search_session_messages
+        from src.session_search import current_season_only, search_session_messages
 
-        results = search_session_messages(query, limit=limit, owner=owner)
+        # ORW-1051: the narrator's chat search never returns a line from an earlier season of the same chat.
+        results = current_season_only(search_session_messages(query, limit=limit, owner=owner))
         if not results:
             return {"results": f"No chats found matching \"{query}\"."}
 
@@ -4591,8 +4592,11 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     # Forward only a positive number; the engine clamps it and advances the day clock (pacing-only).
     _felt = args.get("feltMinutes")
     _felt = _felt if isinstance(_felt, (int, float)) and _felt > 0 else None
+    from src.settings import world_first_enabled as _wf_enabled
+    if _wf_enabled():
+        _felt = None  # ORW-1247 (world first): the clock is the engine's alone; a length the model sends anyway is dropped
     # ORW-104: the model-driven path carries the same closed-set casual assurance / heard-about-me descriptors as the belt (validated against the scene's own withIds; no number crosses).
-    from src.agent_loop import _validate_actor, _validate_assurance, _validate_heard_about_me
+    from src.agent_loop import _validate_actor, _validate_assurance, _validate_heard_about_me, _validate_pact
     if isinstance(args.get("withIds"), (str, int)) and not isinstance(args.get("withIds"), bool):
         args = {**args, "withIds": [args["withIds"]]}  # ORW-1022: a lone id is a one-entry list (a string iterated per character)
     _raw_with = args.get("withIds") if isinstance(args.get("withIds"), list) else []
@@ -4617,6 +4621,7 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
         _hear_raw = {**_hear_raw, "by": _hear_raw["from"]}
     _assurance = _validate_assurance(_assure_raw, _with)
     _heard = _validate_heard_about_me(_hear_raw, _with)
+    _pact = _validate_pact(args.get("pact"), _with)  # 0212 / ORW-1340: a vote pact put to the room (the engine decides who agrees)
     _actor = _validate_actor(args.get("actor"), _with)  # ORW-609: who acted (a houseguest in the scene), else the player
     try:
         res = await orwell_engine.record_interaction(
@@ -4625,6 +4630,7 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
             consequence=_consequence, felt_minutes=_felt, user=owner,
             **({"assurance": _assurance} if _assurance else {}),
             **({"heard_about_me": _heard} if _heard else {}),
+            **({"pact": _pact} if _pact else {}),
         )
         # ORW-188: a recorded scene commits (bumps beatSeq) and the engine echoes the post-commit token. Adopt it (the belt path already does) so a later mutating
         # call this turn (advanceGame) does not carry a stale token and 409.
@@ -4952,6 +4958,14 @@ async def do_create_character(
             return {"error": await _refusal_with_warm(owner, _authoring_latch.refusal_message()), "exit_code": 1}
     except Exception as e:
         logger.warning("[enrichment] strict genesis pre-finalize gate failed open for %s: %s", owner, e)
+    # ORW-1205: the interview's final step checks move-in readiness: anything unfinished is (re)started now and its
+    # named stage is on /cast-progress for the casting status. The house-entry gate below still holds the first
+    # scene until the profiles are written; photos and the move-in snapshot keep finishing in the background.
+    try:
+        from src import orwell_prewarm as _pw_ready
+        await _pw_ready.ensure_ready(owner)
+    except Exception as e:  # failsoft-ok: the check must never block the finalize
+        logger.info("[cast] readiness check skipped for %s: %s", owner, e)
     try:
         res = await orwell_engine.create_character(
             player_name,

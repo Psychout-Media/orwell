@@ -3382,6 +3382,12 @@ function initializeEventListeners() {
     textarea.addEventListener('input', () => {
       uiModule.autoResize(textarea);
     });
+    // ORW-1142: hide the placeholder while an IME / dictation composition is open and size the box as it grows.
+    textarea.addEventListener('compositionstart', () => textarea.classList.add('is-composing'));
+    textarea.addEventListener('compositionend', () => {
+      textarea.classList.remove('is-composing');
+      uiModule.autoResize(textarea);
+    });
     textarea.addEventListener('paste', () => {
       setTimeout(() => uiModule.autoResize(textarea), 1);
     });
@@ -4232,7 +4238,9 @@ function startOrwellApp() {
       .catch(e => console.warn('loadSessions error:', e))
       .finally(() => {
         const loader = document.getElementById('app-loader');
-        if (loader) { loader.style.opacity = '0'; setTimeout(() => loader.remove(), 300); }
+        // ORW-1204: a boot that failed (server unreachable) keeps the loader up with its plain error and Reload button.
+        const _bootFailed = !!(window.OrwellBoot && window.OrwellBoot.failed && window.OrwellBoot.failed());
+        if (loader && !_bootFailed) { try { if (window.OrwellBoot && window.OrwellBoot.done) window.OrwellBoot.done(); } catch (_) {} loader.style.opacity = '0'; setTimeout(() => loader.remove(), 300); }
         // macOS sign-in transition (phase b): the app shell is now revealed (the
         // loader is fading out), so play the staggered surface slide-in — ONCE,
         // and only when we arrived from a fresh login (the flag was captured +

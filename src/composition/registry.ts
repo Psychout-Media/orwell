@@ -107,6 +107,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
   commands.setSceneMemorySink((holders, kind, subject) => session.rememberPlayerScene(holders, kind, subject));
   // B4: a recorded casual assurance ("you're safe with me") is kept on the live state (flag-gated, default ON; `ORWELL_ASSURANCES=0` turns it off).
   commands.setAssuranceSink((a) => session.recordAssurance(a));
+  // 0212 / ORW-1340: a vote pact put to the room (opt-in, `ORWELL_BLOC_PACT=1`; the engine decides who agrees and who keeps it).
+  commands.setPactSink((p) => session.recordBlocPact(p));
   // ORW-586: a typed promise on a recorded scene becomes a termed open-ledger entry (+ its assurance row), the engine validating everything (flag-gated, `ORWELL_PROMISE_TERMS`, default ON).
   commands.setPromiseSink((p) => {
     const before = session.assuranceCount();
@@ -124,6 +126,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // 0077 Phase 2: the live sub-zone reader, so co-presence witnessing in a big room (the backyard, the
   // lounge) is earshot-scoped — the far end of the yard is not auto-witnessed. Unwired ⇒ pre-0077 behavior.
   commands.setZoneProvider((id) => session.currentZone(id));
+  commands.setLockedRoomProvider(() => session.privateTalkRoom()); // S5 (TC-2.7): nothing is overheard from a private talk the game granted (an opted-in turn only)
+  commands.setGatheredProvider(() => session.houseEventGathered()); // ORW-1167: a whole-house event is one room for earshot
   // Phase 2 of "the player can play offense" (0085 follow-on): a LANDED evict-shaped pitch the player
   // makes (recordInteraction's aboutEdges, Phase 1) folds into the player's OWN persistent campaign,
   // mirroring formCampaigns/advanceCampaign/campaignTilt — self-gated by the session's own campaign flag.
@@ -160,6 +164,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   session.setNpcKnowledgeProviders({
     known: (id) => engine.knowledge.knownTo(id),
     suspicions: (id) => engine.knowledge.suspicionsOf(id),
+    learn: (id, fact) => { engine.knowledge.seedBelief(id, fact, "overheard"); }, // ORW-1171: a slipped private tie reaches the people in earshot who were not in on it
   });
   // The season record (0048/B56): the recap reads the PUBLIC record; the retrospective reads the
   // hidden side THROUGH the session's finished-state gate (the one sanctioned Vault seam).

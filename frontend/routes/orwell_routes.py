@@ -141,6 +141,13 @@ def _forget_roster(user: Optional[str]) -> None:
     _LAST_ROSTER.pop(user or "", None)
 
 
+try:  # ORW-1206: the last-good roster is last season's cast; a new season never serves it as "stale" (old names and faces)
+    from src import orwell_engine as _oe_roster_reset
+    _oe_roster_reset.on_season_reset(_forget_roster)
+except Exception:  # failsoft-ok: the cache's own 90 s TTL still ends it
+    logging.getLogger(__name__).debug("ORW-1206: roster season-reset listener not registered", exc_info=True)
+
+
 def _current_user(request: Request) -> Optional[str]:
     """The authenticated user the front-end asserts to the engine (per-user sandbox, 0021).
 
@@ -659,11 +666,11 @@ _BROWSER_STATUS_SHAPE = {
     "hoh": _NAMED, "nominees": [_NAMED], "veto": {"holder": _NAMED, "used": _T, "players": [_NAMED]}, "pending": _CARD,
     "castingHouse": {"state": _T, "authored": _T, "total": _T, "missing": _T},
 }
-#   /whereabouts: the presence gadget (orwellPresence: room, roomNames, zone, present[id,name,tell], nearby[room, present[id,name]], tracked[id,name,room,stale], conspicuous) and the room strip (room, present).
+#   /whereabouts: the presence gadget (orwellPresence: room, roomNames, zone, present[id,name,tell], nearby[room, present[id,name]], tracked[id,name,room,stale], conspicuous) and the room strip (room, present, privateTalk.with[id,name]: ORW-1169, the chip's "talking privately" title).
 #     NOT read by any screen: counts, companions, turnsHere, roomLook, roomCard, search, houseEvent, sinceSend, and a tracked sighting's confidence / pathway / sinceTurns (a belief's number never crosses).
 _BROWSER_WHEREABOUTS_SHAPE = {
     "whereabouts": {"room": _T, "roomNames": {"*": _T}, "zone": _T, "present": [{"id": _T, "name": _T, "tell": _T}], "nearby": [{"room": _T, "present": [_NAMED]}],
-                    "tracked": [{"id": _T, "name": _T, "room": _T, "stale": _T}], "conspicuous": [_T]},
+                    "tracked": [{"id": _T, "name": _T, "room": _T, "stale": _T}], "conspicuous": [_T], "privateTalk": {"with": _NAMED}},
     "unavailable": _T,
 }
 #   /recap (the retrospective panel: finished, winner, weeksPlayed, highlights, placement, margin), /finale (the finale panel: stage, finalists, asking, reveals; NOT the `bearing` of the asker, NOT the winner).
@@ -700,7 +707,13 @@ _BROWSER_RETROSPECTIVE_SHAPE = {"retrospective": {
     "territory": {"crowds": [_T]},
     "hiddenStory": [{"type": _T, "content": _T}],
 }}
-_BROWSER_RECAP_SHAPE = {"recap": {"finished": _T, "winner": _NAMED, "weeksPlayed": _T, "highlights": [_T], "placement": _T, "margin": _T}}
+_STAGE_EVENT_SHAPE = {"type": _T, "v": _T, "job": _T, "stage": _T, "state": _T, "label": _T, "n": _T, "of": _T, "message": _T}  # ORW-1204: the stage event (src/stage_events.py), counts and plain words only
+_BROWSER_RECAP_SHAPE = {"recap": {"finished": _T, "winner": _NAMED, "weeksPlayed": _T, "highlights": [_T], "placement": _T, "margin": _T}, "stage": _STAGE_EVENT_SHAPE}
+
+
+def _recap_stage(ok: bool) -> dict:
+    from src import stage_events  # ORW-1204
+    return stage_events.recap_stage(ok)
 _BROWSER_FINALE_SHAPE = {"finale": {"stage": _T, "finalists": [_NAMED], "asking": _NAMED, "reveals": [{"juror": _NAMED, "votedFor": _NAMED}]}}
 #   /roster (the cast wall, pin and monogram: id, name, status, isPlayer, portrait, evictedSeq, lastSeenMood; the portrait counters and generation progress). NOT read by any screen: the per-card
 #     `authored` and `storyMissing` pipeline flags (they feed the FE's own backfill, which reads the raw cards, never this copy). KEPT although no screen reads it yet: `playerAwaitingUpload`, a public
@@ -722,10 +735,12 @@ _BROWSER_DOSSIER_SHAPE = {
 }
 _BROWSER_SEASON_SHAPE = {"season": _T}
 #   ORW-965 (wall audit 3c): the three small routes outside the ORW-768 audit.
-#   /cast-progress (orwellOnboarding `_castCueText`): reads `phase`, `total`, `faces` and `facesRetrying`; NOT read: `authored` and `attempts` (the warm's own bookkeeping).
+#   /cast-progress (orwellOnboarding `_castCueText`): reads `phase`, `total`, `faces` and `facesRetrying`; ORW-1205 adds `readiness` {stage, done, total, pending} for the casting status component (ORW-1204); NOT read: `authored` and `attempts` (the warm's own bookkeeping).
 #   /hall-of-fame (orwellHallOfFame): each season's season, placement, result, castSize, winnerName, runnerUpName, compWins and the bestMove / worstBetrayal facts (kind, actor, subject names).
 #   /knowledge (orwellMemoryWall): started, and each item's content, its qualitative source (kind, who, firsthand) and the houseguest it is about; never a number or the undistorted origin of a belief.
-_BROWSER_CAST_PROGRESS_SHAPE = {"phase": _T, "total": _T, "faces": _T, "facesRetrying": _T}
+_BROWSER_CAST_PROGRESS_SHAPE = {"phase": _T, "total": _T, "faces": _T, "facesRetrying": _T,
+                                "stage": {"type": _T, "v": _T, "job": _T, "stage": _T, "state": _T, "label": _T, "n": _T, "of": _T, "message": _T},  # ORW-1204: the stage event (src/stage_events.py), counts and plain words only
+                                "readiness": {"stage": _T, "done": _T, "total": _T, "pending": [_T]}}  # ORW-1205: the named move-in stage (counts only)
 _HALL_FACT = {"kind": _T, "actor": _T, "subject": _T}
 _BROWSER_HALL_SHAPE = {"seasons": [{"season": _T, "placement": _T, "result": _T, "castSize": _T, "winnerName": _T, "runnerUpName": _T, "compWins": _T, "bestMove": _HALL_FACT, "worstBetrayal": _HALL_FACT}]}
 _BROWSER_KNOWLEDGE_SHAPE = {"started": _T, "items": [{"content": _T, "source": {"kind": _T, "who": _T, "firsthand": _T}, "subject": _NAMED}]}
@@ -1312,10 +1327,10 @@ def setup_orwell_routes() -> APIRouter:
                 except Exception as e:  # never let the player-payoff enrichment break the recap route
                     logger.info(f"[orwell] recap placement enrichment skipped: {e}")
             _clear_warn("recap")
-            return _project_for_browser({"recap": recap}, _BROWSER_RECAP_SHAPE)
+            return _project_for_browser({"recap": recap, "stage": _recap_stage(True)}, _BROWSER_RECAP_SHAPE)
         except Exception as e:
             _warn_throttled("recap", f"[orwell] recap failed: {_err_detail(e)}")
-            return {"recap": None}
+            return {"recap": None, "stage": _recap_stage(False)}
 
     @router.get("/retrospective")
     async def orwell_retrospective(request: Request):
@@ -1367,8 +1382,12 @@ def setup_orwell_routes() -> APIRouter:
             _user = _current_user(request)
             _live = await orwell_engine.whereabouts(user=_user)
             try:
-                from routes.chat_helpers import freeze_view
-                return _project_for_browser({"whereabouts": freeze_view(_user, _live)}, _BROWSER_WHEREABOUTS_SHAPE)   # ORW-768: the presence gadget's closed shape
+                from routes.chat_helpers import freeze_view, _TURN_WHEREABOUTS, _TURN_NPC_MOVES
+                from src import whereabouts_source
+                _picked = freeze_view(_user, _live)
+                # ORW-1141: latch the source so two reads with no turn and no engine move between never flip live <-> frozen
+                _picked = whereabouts_source.choose(_user, _live, _picked, _TURN_WHEREABOUTS.get(_user or ""), len(_TURN_NPC_MOVES.get(_user or "") or []))
+                return _project_for_browser({"whereabouts": _picked}, _BROWSER_WHEREABOUTS_SHAPE)   # ORW-768: the presence gadget's closed shape
             except Exception:
                 return _project_for_browser({"whereabouts": _live}, _BROWSER_WHEREABOUTS_SHAPE)
         except Exception as e:
@@ -1641,7 +1660,10 @@ def setup_orwell_routes() -> APIRouter:
         user = _current_user(request)
         try:
             from src import orwell_prewarm
-            return await orwell_prewarm.prewarm_cast(user)
+            res = await orwell_prewarm.prewarm_cast(user)
+            if isinstance(res, dict) and res.get("warmed"):
+                orwell_prewarm.start_world_capture(user)  # ORW-1205: the move-in snapshot starts with the cast
+            return res
         except Exception as e:  # never block onboarding on a pre-warm hiccup
             logger.info(f"[orwell] prewarm-cast failed: {e}")
             return {"warmed": False, "count": 0}
@@ -1653,7 +1675,16 @@ def setup_orwell_routes() -> APIRouter:
         user = _current_user(request)
         try:
             from src import orwell_prewarm
-            return _project_for_browser(orwell_prewarm.cast_progress(user), _BROWSER_CAST_PROGRESS_SHAPE)  # ORW-965
+            raw = orwell_prewarm.cast_progress(user)
+            try:
+                from src import stage_events  # ORW-1204: the shared status line's stage event (counts and plain words only)
+                ev = stage_events.cast_stage(raw)
+                if ev and isinstance(raw, dict):
+                    raw = dict(raw, stage=ev)
+            except Exception as e:  # failsoft-ok: observability (no stage line, the counts still ship)
+                logger.info(f"[orwell] cast stage event failed: {e}")
+            out = _project_for_browser(raw, _BROWSER_CAST_PROGRESS_SHAPE)  # ORW-965
+            return out
         except Exception as e:
             logger.info(f"[orwell] cast-progress failed: {e}")
             return {"phase": "none"}
@@ -1771,12 +1802,12 @@ def setup_orwell_routes() -> APIRouter:
             return JSONResponse(status_code=502, content={"error": f"engine unreachable: {e}"})
 
     @router.post("/portrait/studio/generate")
-    async def orwell_portrait_studio_generate(request: Request):
+    async def orwell_portrait_studio_generate(request: Request, reuse: bool = False):
         """Generate up to 3 AI studio OPTIONS off the uploaded photo (image-to-image). Call it
         again for a fresh set (back-and-forth, indefinitely)."""
         user = _current_user(request)
         try:
-            res = await orwell_portraits.generate_studio_candidates(user, 3)
+            res = await orwell_portraits.generate_studio_candidates(user, 3, reuse=reuse)
         except Exception as e:
             logger.warning(f"[orwell] studio generate failed: {e}")
             return {"generated": 0, "reason": "the photo service is offline"}
@@ -2019,7 +2050,7 @@ def setup_orwell_routes() -> APIRouter:
             try:
                 from routes.chat_helpers import _is_stale_beat_error, _handle_stale_beat
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="http_decision")
                     _cur = await orwell_engine.get_game_state(user=user)
                     orwell_engine.remember_pending(_cur, user=user)
                     _publish_game_updated(user)
@@ -2092,7 +2123,7 @@ def setup_orwell_routes() -> APIRouter:
             try:
                 from routes.chat_helpers import _is_stale_beat_error, _handle_stale_beat
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="ceremony_continue")
                     cur = await orwell_engine.get_game_state(user=user)
                     orwell_engine.remember_pending(cur, user=user)
                     _publish_game_updated(user)

@@ -523,6 +523,7 @@
     return "Make your selection above to enable Confirm.";
   }
 
+  let _contSeq = 0; // ORW-1204: a unique status-line id per ceremony card
   // ORW-771: the hidden cue that asks the narrator to voice the vote beat. The server arms it on the Continue press (routes/orwell_routes.py) and recognizes it by this prefix.
   const VOTE_BEAT_CUE = "(Production cue \u2014 the player pressed Continue through the eviction vote. Voice the beat the game's facts hand you, short, with no ballot content.)";
   // ORW-924: the same hidden cue for a Continue press through the veto draw (the server arms it when the press carried the engine's `vetoDrawBeat`).
@@ -581,8 +582,14 @@
     const btn = document.createElement("button");
     btn.className = "ow-btn ow-btn-prominent odec-confirm"; btn.type = "button";
     btn.textContent = "Continue";
+    // ORW-1204: the Continue press gives feedback on the shared status line: "Moving the ceremony along..." at once, "taking longer" (Reload, since the
+    // press is in flight) when slow, and a plain error + Retry when it fails. It lives in the card, so it goes with the card when the step is done.
+    const waitHost = document.createElement("div");
+    const _P = window.OrwellProgress;
+    const wait = _P ? _P.create({ id: "ceremony-continue-" + (++_contSeq), host: waitHost, label: "Moving the ceremony along...", slowMs: 12000 }) : null;
     btn.addEventListener("click", async () => {
       btn.disabled = true;
+      if (wait) wait.start("Moving the ceremony along...");
       try {
         const r = await fetch("/api/orwell/ceremony-continue", { method: "POST", credentials: "same-origin" });
         if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { httpStatus: r.status });
@@ -613,9 +620,10 @@
         if (window.OrwellReport) window.OrwellReport.fail("decision", "ceremony-continue", _); // G11: fail open, never silent
         btn.disabled = false;
         btn.textContent = "Continue (try again)";
+        if (wait) wait.fail("Continue didn't go through. Your place is kept.", { onRetry: () => { wait.done(); btn.click(); } });
       }
     });
-    card.appendChild(head); card.appendChild(body); card.appendChild(btn);
+    card.appendChild(head); card.appendChild(body); card.appendChild(btn); card.appendChild(waitHost);
     const hasSheet = !!(window.OrwellSheetKit && window.OrwellSheetKit.create &&
       (document.querySelector(".chat-input-bar") || document.getElementById("chat-bar") ||
        (window.OrwellNoticeKit && window.OrwellNoticeKit.ensureZone)));

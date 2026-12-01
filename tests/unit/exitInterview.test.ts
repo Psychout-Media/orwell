@@ -87,7 +87,11 @@ describe("0130 — fires every staged eviction + resurfaces in the retrospective
     const ballots = retro!.evictionVotes ?? [];
     // One interview per staged eviction (both are pushed in the same commit) — none skipped.
     expect(interviews.length).toBeGreaterThan(0);
-    expect(interviews.length).toBe(ballots.length);
+    // ORW-1116: a battle-back returnee evicted a second time has ONE interview (the latest); the ballots of the voided first eviction stay in the record, so compare distinct evictees.
+    expect(new Set(interviews.map((x) => x.evictee.id)).size).toBe(interviews.length);
+    // ORW-1195 (Ryne 2026-12-01): the Final HOH's eviction (third place) has no ballots but gets the same exit interview, so it joins the voted evictees.
+    const order = ((sb.session.snapshot() as { live?: { evictionOrder?: string[] } }).live?.evictionOrder ?? []) as string[];
+    expect([...new Set(interviews.map((x) => x.evictee.id))].sort()).toEqual([...new Set([...ballots.map((b) => b.evictee.id), order[order.length - 1]!])].sort());
     for (const x of interviews) {
       expect(x.evictee.name).toBeTruthy();          // humanized, first-person account
       expect(EXIT_STANCES).toContain(x.stance);     // a legal grounded stance

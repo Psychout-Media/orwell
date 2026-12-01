@@ -290,7 +290,7 @@ names|L|I go find Hal|-|hal
 names|L|I go find Lou in the backyard|backyard|lou
 names|L|I take Kit to the backyard|backyard
 names|L|take Hal to the lounge|lounge
-names|L|I walk with Lou to the kitchen|kitchen
+names|L|I walk with Lou to the kitchen|kitchen|lou
 names|L|I follow Dana|-|dana
 names|L|I follow Dana inside|-|dana
 names|L|I go find Dana in the Palmetto room|bedroom-b|dana
@@ -613,3 +613,11 @@ other|K|I go to the living room|living-room
 other|K|I leave kitchen|living-room
 other|K|I leave the room and go to the backyard|backyard
 other|K|I leave this room|living-room
+# ORW-1082, settled by the movement rulings
+quote|L|I tell Dana "I'll meet you in the kitchen" and go there|kitchen
+other|L|I invite Dana to the kitchen and go there|kitchen
+sarc|L|oh sure, I'll just go to the kitchen, because that's helpful|-
+themed|L|I go to the dr|diary-room
+names|L|I go see the bathroom|bathroom
+look|L|I look for my keys in the kitchen|-
+look|L|I find a seat in the kitchen|-

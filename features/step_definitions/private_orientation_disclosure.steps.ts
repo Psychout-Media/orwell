@@ -57,6 +57,8 @@ function liveGame(seed: number, marker: string, opts: { trust?: number; sealed?:
   else priv[npc] = marker;
   core.privateOrientations = priv as never;
   sb.session.restore(core);
+  // ORW-1175: while the champagne circle is gathered the engine seats the whole house in the living room (and holds it there), so "alone together" cannot exist: this game is past the premiere (the circle closed on the narrator's advanceGame), as the other post-premiere fixtures set it
+  Object.assign((sb.session as unknown as { live: object }).live, { champagneCircle: "done" });
   const g: Game = { sb, npc, marker };
   if (opts.trust !== undefined) trust(g, opts.trust);
   seatAlone(g);

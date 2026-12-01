@@ -146,6 +146,12 @@ export function hasUnclosedThinkTag(text) {
   return openCount > closeCount;
 }
 
+// Pinned to the server's `_GAME_REASONING_LABEL_RE` (routes/chat_helpers.py) by tests/test_orw1361_game_bubble_verbatim.py.
+const _GAME_REASONING_LABEL_RE = /^\s*thinking(?:\s+process)?\s*:/i;
+export function startsWithReasoningLabel(text) {
+  return _GAME_REASONING_LABEL_RE.test(text || '');
+}
+
 export function startsWithReasoningPrefix(text) {
   return /^\s*(?:thinking(?:\s+process)?\s*:|the user |i need |i should |i will |they are |the question |i can )/i.test(text || '');
 }
@@ -324,6 +330,7 @@ function _collapseRestatedReply(text) {
 // per-call work is O(new text)). It mirrors _collapseRestatedReply exactly; the still-growing last paragraph is checked but
 // not folded in. Once it says yes it stays yes: the caller renders the whole reply (the pre-ORW-156 path) for the rest of that stream, which
 // is always correct. A false yes only costs speed. Only the game build collapses restatements, so elsewhere it always says no.
+const _RESTATED_COLLAPSE_ENABLED = false;
 export function createRestatementWatch() {
   // the SAME rules as _collapseRestatedReply above (kept self-contained there; tests/js/orw156_stream_render_harness.mjs proves the two agree)
   const words = (s) => s.toLowerCase().replace(/@\[[^\]]*\]/g, ' ').replace(/[^a-z0-9']+/g, ' ').trim().split(' ').filter(Boolean);
@@ -344,7 +351,8 @@ export function createRestatementWatch() {
   };
   return function wouldCollapse(text) {
     if (hit) return true;
-    if (!text || text.indexOf('@[') < 0 || !gameBuildSuppressesThinking()) return false;
+    // ORW-1361: the game build no longer collapses a restated reply (it renders what the server delivered), so no build needs the whole-reply render for it.
+    if (!text || text.indexOf('@[') < 0 || !_RESTATED_COLLAPSE_ENABLED) return false;
     if (scanned > text.length || text.slice(0, scanned) !== prefix) { seen.clear(); scanned = 0; }   // not an extension: start over
     const sep = /\n{2,}/g;
     sep.lastIndex = scanned;
@@ -359,13 +367,16 @@ export function createRestatementWatch() {
   };
 }
 
-export function redactRawIds(text) {
+// ORW-1361: `opts.lines === false` (the game build) replaces raw engine ids only; no line is dropped (a story line that opens
+// "I'll ..." or "Looking at ..." is narration).
+export function redactRawIds(text, opts) {
   if (!text) return text;
+  const dropLines = !(opts && opts.lines === false);
   const lines = String(text).split('\n');
   const kept = [];
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed && _REASONING_LINE_RE.test(line) && !/["“]/.test(trimmed)) continue;
+    if (dropLines && trimmed && _REASONING_LINE_RE.test(line) && !/["“]/.test(trimmed)) continue;
     kept.push(line);
   }
   // Redact any raw engine id token left in the body (keeps the trailing name).
@@ -596,10 +607,56 @@ export function normalizeThinkingMarkup(text) {
   return normalized;
 }
 
+// ORW-1361 (review T, R4-D13): the game build folds an explicit reasoning label at EXACTLY the boundary the server's save-time
+// split uses, or not at all, so what the player sees is what the server stores. This is a port of the label branch of
+// `_normalize_thinking` + `_extract_thinking_meta` (routes/chat_helpers.py): first a clean `\n\n` boundary (note Python's
+// IGNORECASE makes [A-Z] match any letter), else the last paragraph that is not a list/number/paren line and longer than
+// 5 characters, else a quoted line of 10+ characters inside the text, else no reply: the text stays whole. The reasoning
+// and the reply must both be non-empty (the server keeps the text whole otherwise). Pinned case by case against the Python
+// function by tests/test_orw1361_game_bubble_verbatim.py.
+const _LABEL_PREFIX_RE = /^thinking(?:\s+process)?\s*:\s*/i;
+const _LABEL_CLEAN_BOUNDARY_RE = /^(Thinking(?:\s+Process)?:[\s\S]*?)(\n\n(?=[A-Z]|Hey|Yo|Hi|Sure|I |What|Here|Let|The |This |OK|Ok|Yes|No |So |Well |Thank|Alright|Of course|Absolutely|Great|Hello|As ))/imy;
+function _foldLabelledReasoning(text) {
+  let think = null;
+  let reply = null;
+  if (_LABEL_PREFIX_RE.test(text.trimStart())) {
+    _LABEL_CLEAN_BOUNDARY_RE.lastIndex = 0;
+    const m = _LABEL_CLEAN_BOUNDARY_RE.exec(text);
+    if (m) {
+      think = m[1].replace(_LABEL_PREFIX_RE, '').trim();
+      reply = text.slice(m.index + m[0].length - 2).trim();
+    } else {
+      const parts = text.split('\n\n');
+      for (let i = parts.length - 1; i > 0; i -= 1) {
+        const line = parts[i].trim();
+        if (line && !/^[\d*\-\s(]/.test(line) && [...line].length > 5) {
+          think = parts.slice(0, i).join('\n\n').replace(_LABEL_PREFIX_RE, '').trim();
+          reply = parts.slice(i).join('\n\n').trim();
+          break;
+        }
+      }
+      if (reply === null) {
+        const quotes = [...text.matchAll(/["“]([^"”]{10,})["”]/gu)];
+        if (quotes.length) {
+          reply = quotes[quotes.length - 1][1].trim();
+          think = text.replace(_LABEL_PREFIX_RE, '').trim();
+        }
+      }
+    }
+  }
+  if (!think || !reply) return text;   // the server keeps the whole text: so does the browser
+  return `<think>${think}</think>\n\n${reply}`;
+}
+
 function normalizePlainThinking(text) {
   if (!text) return text;
   text = normalizeThinkingMarkup(text);
   if (/<think/i.test(text)) return text;
+  // ORW-1361: in the game build the browser renders what the server delivered. A narrator reply that happens to open with
+  // "They are", "I can", "The question" ... is story, not a model thinking aloud; only explicit think markup folds there,
+  // plus an explicit reasoning LABEL opening the text ("Thinking:" / "Thinking Process:"), which can never be narration
+  // (the server splits the same label at save: `_GAME_REASONING_LABEL_RE`).
+  if (_inGameBuild()) return _GAME_REASONING_LABEL_RE.test(text) ? _foldLabelledReasoning(text) : text;
 
   const trimmed = text.trimStart();
   if (!startsWithReasoningPrefix(trimmed)) return text;
@@ -928,10 +985,11 @@ export function scrubMachineryForPersistence(text) {
   if (!text) return text;
   if (!gameBuildSuppressesThinking()) return text;
   let cleaned = String(text);
-  cleaned = (scrubReasoningPreamble(cleaned) || '').trim();
-  cleaned = (redactRawIds(cleaned) || '').trim();
-  cleaned = (scrubMachineryAsides(cleaned) || '').trim();
-  cleaned = (scrubRealWorldDeny(cleaned) || '').trim();
+  // ORW-1361: the cache holds the text AS RENDERED (ids redacted, literal tool markup cut), nothing else removed.
+  // an explicit reasoning label folds in the bubble, so Copy / read-aloud leave it out too (it is not narration, and the server stores the reply only)
+  if (_GAME_REASONING_LABEL_RE.test(cleaned)) cleaned = (extractThinkingBlocks(cleaned).content || '').trim();
+  cleaned = (redactRawIds(cleaned, { lines: false }) || '').trim();
+  cleaned = (scrubToolMarkupTail(cleaned) || '').trim();
   return cleaned;
 }
 
@@ -1423,8 +1481,9 @@ export function processWithThinking(text, ctx) {
     // HTML below. A bare/malformed raw id is untouched here and still scrubs as today.
     let spk = { text: reply, chips: [] };
     if (reply) {
-      // F-6: drop a second rendition of the same speaker's answer BEFORE the tags become inert chips.
-      reply = _collapseRestatedReply(reply);
+      // ORW-1361: no restated-reply collapse, no plain-text thinking detection, no reasoning-line, machinery or real-world
+      // sentence scrub here: the game build renders exactly what the server delivered (the server's one check ran before
+      // delivery). Kept below: raw-id redaction (ids only), the literal tool-markup strip, the out-of-character asides.
       spk = extractSpeakerTags(reply);
       reply = spk.text;
       const stripped = normalizePlainThinking(reply);
@@ -1435,19 +1494,9 @@ export function processWithThinking(text, ctx) {
       // plain-content reasoning preamble (operator openers / raw npc:<id> ids)
       // that never got tagged as thinking — scrub it before render so engine
       // machinery + the cast roster never reach the player.
-      reply = (scrubReasoningPreamble(reply) || '').trim();
-      // NARR-10: the preamble scrub only catches a LEADING run. A mid-body
-      // operator aside or a raw npc:<id> echoed from a tool result survives it,
-      // so run the whole-body pass too (drop standalone operator lines anywhere,
-      // redact raw ids everywhere). Belt-and-suspenders, content channel only.
-      reply = (redactRawIds(reply) || '').trim();
-      // #1047: the line passes above only drop a STANDALONE operator line. A
-      // tool-process clause MID-PARAGRAPH ("Let me call advanceGame and see what
-      // surfaces", "Let me advance the game", "let me walk through it") rides
-      // inside otherwise-clean prose and survives them — run the sentence-level
-      // machinery-aside scrub so it never reaches the public bubble.
-      reply = (scrubMachineryAsides(reply) || '').trim();
-      reply = (scrubRealWorldDeny(reply) || '').trim();
+      // ORW-1361: only raw engine id TOKENS are redacted (ids only, no line or sentence is dropped); the line and
+      // sentence scrubs that used to run here (NARR-10, #1047) are gone: the server's check is the one check.
+      reply = (redactRawIds(reply, { lines: false }) || '').trim();
       reply = (scrubToolMarkupTail(reply) || '').trim();
     }
     // NARR-9: the GM marks an OUT-OF-CHARACTER answer by wrapping its WHOLE reply
@@ -1513,7 +1562,7 @@ export function processWithThinking(text, ctx) {
       });
     }
     // #970: emit the leading OOC block as its OWN styled aside bubble, THEN the in-character prose
-    // as a separate normal bubble below it. Both halves go through mdToHtml (the prose already ran
+    // as a separate normal bubble below it. Both halves go through mdToHtml (ORW-1361: the prose is rendered as delivered; no scrub ran
     // the machinery/reasoning scrubs above), so reasoning can never reach either public bubble.
     if (leadingAsideText) {
       // M3-2: restore any speaker chips extracted from inside the leading OOC block too, so a
@@ -1634,7 +1683,7 @@ export function mdToHtml(src, opts) {
   // from being a general image-injection vector; a non-matching ![..](..) falls through
   // to the link handler below (becomes a plain link), so play is unaffected when absent.
   // <img> survives the HTML sanitizer (onerror stripped, dangerous schemes neutralized).
-  s = s.replace(/!\[([^\]]*)\]\((\/api\/(?:orwell\/portrait|generated-image)\/[A-Za-z0-9_./-]+)\)/g,
+  s = s.replace(/!\[([^\]]*)\]\((\/api\/(?:orwell\/portrait|generated-image)\/[A-Za-z0-9_./-]+(?:\?v=[A-Za-z0-9]+)?)\)/g,  // ORW-1206: + the per-cast `?v=` version
     (match, alt, url) => {
       const a = escapeHtml(alt || 'Houseguest');
       const u = escapeHtml(url);
@@ -1936,6 +1985,7 @@ const markdownModule = {
   extractThinkingBlocks,
   normalizeThinkingMarkup,
   startsWithReasoningPrefix,
+  startsWithReasoningLabel,
   scrubReasoningPreamble,
   redactRawIds,
   scrubMachineryAsides,

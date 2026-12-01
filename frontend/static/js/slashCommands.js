@@ -5901,11 +5901,25 @@ function _fuzzyMatch(typed, maxDist) {
 
 // ── Command prefix ──────────────────────────────────────────────
 
-function _isCmd(str) { return str.startsWith('/') || str.startsWith('!'); }
+// ORW-1359 (row 19): in the game build the player's line is speech to the house. Only an EXACT command
+// NAME from GAME_SLASH_KEEP is captured (aliases are not); no fuzzy match, no skill lookup, no refusal reply for any other word.
+// Everything else that starts with "/" or "!" ("/me shrugs", "!!! what?", "/ no way") is sent as speech.
+function _isGameKeepCommand(str) {
+  const word = str.slice(1).split(/\s+/)[0].toLowerCase();
+  return GAME_SLASH_KEEP.has(word);  // the keep-set's own names only: an alias such as /say or /r is ordinary speech here
+}
+
+function _isCmd(str) {
+  if (!(str.startsWith('/') || str.startsWith('!'))) return false;
+  if (!_gameBuildOn()) return true;
+  return _isGameKeepCommand(str);
+}
 
 // ── Main dispatcher ───────────────────────────────────────────────
 
 async function handleSlashCommand(input) {
+  // ORW-1359: belt for every caller (chat.js asks isCommand first): in the game build a non-keep line is speech, not ours.
+  if (_gameBuildOn() && !_isGameKeepCommand(input)) return false;
   const parts = input.slice(1).split(/\s+/);
   const rawCmd = parts[0].toLowerCase();
   let args = parts.slice(1);
@@ -5913,7 +5927,13 @@ async function handleSlashCommand(input) {
   let _userShown = false;
   // Tag the echoed command with source:'slash' so it renders in the transcript
   // but is excluded from LLM context (get_context_messages), like the replies.
-  function _showUser() { if (!_userShown) { _userShown = true; _addMessage('user', input); _persistMsg('user', input, { source: 'slash' }); } }
+  function _showUser() {
+    if (!_userShown) {
+      _userShown = true; _addMessage('user', input); _persistMsg('user', input, { source: 'slash' });
+      // ORW-1359: say plainly that this was a command and the house never heard it.
+      if (_gameBuildOn()) slashReply('That was a command. It was not said to the house.');
+    }
+  }
 
   try {
     // --- Check for --help / -h on any command ---
