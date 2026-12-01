@@ -215,6 +215,7 @@ def test_login_error_is_plain_with_retry_that_resubmits(page, auth_base):
 # ── 2. boot (#app-loader) ───────────────────────────────────────────────────
 def test_boot_loader_says_loading_the_house_then_slow(page, base):
     h = Held(page, "**/api/auth/status")
+    Held(page, "**/api/sessions*")  # a slow boot: the sessions load is what removes the loader, so it stays up however fast the machine is
     page.goto(base + "/", wait_until="domcontentloaded")
     page.wait_for_selector("#app-loader .op-status", timeout=5000)
     assert "Loading the house" in _line(page, "#app-loader .op-status")["text"]
@@ -225,6 +226,7 @@ def test_boot_loader_says_loading_the_house_then_slow(page, base):
 
 def test_boot_error_stays_up_with_a_plain_message_and_reload(page, base):
     h = Held(page, "**/api/auth/status")
+    Held(page, "**/api/sessions*")  # the sessions load must not be what ends the wait
     page.goto(base + "/", wait_until="domcontentloaded")
     page.wait_for_selector("#app-loader .op-status", timeout=5000)
     h.wait(page)
@@ -236,7 +238,7 @@ def test_boot_error_stays_up_with_a_plain_message_and_reload(page, base):
     assert ln["role"] == "alert" and "reach the server" in ln["text"] and ln["retry"]
     page.unroute("**/api/auth/status")
     with page.expect_navigation(timeout=15000):
-        page.click("#app-loader [data-op-retry]")
+        _click_retry(page, "#app-loader [data-op-retry]")
 
 
 # ── 3. headshot studio ──────────────────────────────────────────────────────
