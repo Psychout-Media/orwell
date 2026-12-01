@@ -301,6 +301,7 @@ import type { CompEffort } from "../../engine/liveSeason";
 import { ToldLedger } from "../../engine/heldFacts";
 import { producerReadPrompt, type ExchangeAccounting } from "../../engine/producerRead";
 import { buildShowBrief } from "../../engine/showBrief";
+import { buildWorldBlock, renderWorldBlock } from "../../engine/worldBlock";
 import { doingNowSection } from "../../engine/routineNow";
 import { roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
@@ -24534,6 +24535,7 @@ export class GameSessionAdapter implements GameSession {
         if (played) this.noteBriefFailure("threw");
       }
     }
+    const worldBlock = req.worldFirst === true && typeof req.snapshotId === "string" && req.snapshotId !== "" ? this.worldBlockFor(req.snapshotId, narrView) : undefined;
     return {
       moment,
       systemPrompt: buildSystemPrompt(
@@ -24547,6 +24549,48 @@ export class GameSessionAdapter implements GameSession {
       // feature). Vault-free: `producer()` is public voice flavor only.
       producerName: this.producer().name,
       ...(showBrief ? { showBrief } : {}),
+      ...(worldBlock ?? {}),
+    };
+  }
+
+  /**
+   * ORW-1247 (world first, slice S6): the world block, built ONLY from the snapshot `settleWorld` froze (`turnFacts`) plus the public, player-visible parts of the narration view (sightline rooms, the public bed line,
+   * the part of the day) and the zone each person sits in. Read-only: no rng, no write, no persist. Undefined for an unknown snapshot (after a restart): the prompt then goes out without it.
+   */
+  private worldBlockFor(snapshotId: string, view: GameStateView): Pick<MomentPromptView, "worldBlock" | "worldBlockItems"> | undefined {
+    const facts = this.turnFacts({ snapshotId });
+    const wa = view.whereabouts;
+    if (!facts || !this.house) return undefined;
+    const room = facts.room as Room;
+    const zoned = isZonedRoom(room);
+    const named = (id: string): string => this.nameOf(id as EntityId);
+    const inViewIds = new Set<string>((wa?.nearby ?? []).flatMap((n) => n.present.map((p) => p.id as string)));
+    const block = buildWorldBlock({
+      snapshotId: facts.snapshotId,
+      band: facts.partOfDay || undefined,
+      room: facts.room,
+      roomName: roomRef(room, this.live?.houseTheme),
+      zoned,
+      ...(zoned ? { playerZone: this.seatedZone(this.house.player.id, room) } : {}),
+      here: facts.here.map((id) => ({ id, name: named(id), ...(zoned ? { zone: this.seatedZone(id as EntityId, room) } : {}) })),
+      asleep: facts.asleep.map((id) => ({ id, name: named(id), here: this.presence?.get(id as EntityId) === room, inView: inViewIds.has(id) })),
+      moves: facts.mustVoice.map((m) => {
+        // S3's room event log: the cue (a render of the fixed table) and, for an arrival, where from when the player could see that room, for the SAME move.
+        const ev = m.kind === "production" ? undefined : [...this.roomEvents].reverse().find((e) => e.id === m.id && (m.kind === "arrival" ? e.to === room : e.from === room));
+        const seen = new Set<Room>(HOUSE_SIGHTLINE.get(room) ?? []);
+        return {
+          id: m.id, name: named(m.id), kind: m.kind, ...(m.groupId ? { groupId: m.groupId } : {}),
+          ...(ev ? { cueText: ev.cue, arrivalCause: (ev.kind === "production" ? "production" : ev.kind === "summoned" ? "summoned" : ev.kind === "approach" ? "approach" : "routine") as "production" | "summoned" | "approach" | "routine" } : {}),
+          ...(ev && m.kind === "arrival" && ev.from && seen.has(ev.from) ? { from: roomRef(ev.from, this.live?.houseTheme) } : {}),
+        };
+      }),
+      inView: (wa?.nearby ?? []).filter((n) => n.present.length > 0).map((n) => ({ roomName: roomRef(n.room as Room, this.live?.houseTheme), people: n.present.filter((p) => !facts.asleep.includes(p.id)).map((p) => ({ name: p.name })) })),
+      ...(view.beds ? { beds: view.beds } : {}),
+      ...(wa?.privateTalk ? { privateTalk: { with: wa.privateTalk.with.name } } : {}),
+    });
+    return {
+      worldBlock: renderWorldBlock(block),
+      worldBlockItems: { mustVoice: [...block.asleepHere.filter((a) => a.arrivedAsleep).map((a) => ({ name: a.name, kind: "arrival" as const, asleep: true as const })), ...block.arrivals.map((a) => ({ name: a.name, kind: "arrival" as const, ...(a.groupId ? { groupId: a.groupId } : {}) })), ...block.departures.map((d) => ({ name: d.name, kind: "departure" as const, ...(d.groupId ? { groupId: d.groupId } : {}) })), ...facts.mustVoice.filter((m) => m.kind === "production").map((m) => ({ name: named(m.id), kind: "production" as const, ...(m.groupId ? { groupId: m.groupId } : {}) }))], wakes: block.wakes.map((w) => w.name) },
     };
   }
 
