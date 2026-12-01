@@ -178,6 +178,8 @@ export const ORWELL_MUTATING_TOOLS = Object.freeze([
   'joinConversation',
   // World first (ORW-1247 S1): settling the world can move houseguests into or out of the room the HUD reads.
   'settleWorld',
+  // World first (ORW-1247 S9): a called houseguest walks into the room the HUD reads.
+  'summonHouseguest',
   // Deals & alliances (0039 / 0107).
   'makeDeal', 'formAlliance', 'joinAlliance',
   // The jury house Q&A (0129): a juror's telling lands in the player's knowledge (Journal).

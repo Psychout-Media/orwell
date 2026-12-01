@@ -39,7 +39,10 @@ def test_recap_fails_open(monkeypatch):
         raise RuntimeError("down")
 
     monkeypatch.setattr(orwell_engine, "season_recap", boom)
-    assert _client().get("/api/orwell/recap").json() == {"recap": None}
+    body = _client().get("/api/orwell/recap").json()
+    assert body["recap"] is None  # still fails open: no recap, no 500
+    assert body["stage"]["job"] == "recap" and body["stage"]["state"] == "error" and body["stage"]["message"]  # ORW-1204: and says so in plain words
+    assert set(body) == {"recap", "stage"}
 
 
 def test_retrospective_404s_while_the_season_is_live(monkeypatch):

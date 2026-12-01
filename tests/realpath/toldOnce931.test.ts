@@ -47,7 +47,7 @@ describe("ORW-931 REAL PATH: what the player was already told never comes back a
       // the precondition: a comeback the narrator's view carries (a claim can also reach the player through a scene they were in, e.g. an accusation: never through the view, so not the narrator's to mark)
       g.playUntil(() => { read(); return comebacks.some((c) => c.tell); }, 900, "a claim the player already heard coming back through the narrator");
       return comebacks;
-    }, { from: 1, to: 2, hint: [7, 11], sandbox: (s) => `t931-${s}`, what: "a claim the player already heard coming back through the narrator" });
+    }, { from: 1, to: 2, hint: [12, 7, 11], sandbox: (s) => `t931-${s}` /* ORW-1154 drift: probe 1-16 found only 12 */, what: "a claim the player already heard coming back through the narrator" });
     for (const c of at) {
       expect(c.before, "a houseguest re-told the player the same thing").not.toContain(c.speaker);
       if (c.tell) expect(c.tell.alreadyHeard, "another houseguest's telling of what the player already heard is marked as not news").toBe(true);
