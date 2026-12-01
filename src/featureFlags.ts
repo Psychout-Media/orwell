@@ -299,6 +299,10 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_ROOM_LIFE', key: 'roomLife', parser: 'defaultOn' },
   // 0209 / ORW-651 (Ryne approved 2026-11-17): each houseguest's routines (a time, a place, an act, composed from the character) shape where they are and what they do in a free hour, replacing the named-habit pull; the player learns one by seeing it on three separate days. Played games only; `=0` = the old habit branch.
   { envKey: 'ORWELL_ROUTINES', key: 'routines', parser: 'defaultOn' },
+  // 0209 / ORW-980: routines change as the houseguest changes: the ally an eviction blindsides sets one routine aside and takes up another (the same act elsewhere or at another time, or a new act). Additive: the old row stays, flagged with its week. Played games with routines on only; `=0` = no routine is ever set aside.
+  { envKey: 'ORWELL_ROUTINE_CHANGE', key: 'routineChange', parser: 'defaultOn' },
+  // 0209 slice 7.1 / ORW-979: the morning anchor: before the house's wake-up call, a houseguest already up whose own routines make them an early riser keeps their morning routine first (where the player who is up early finds them). Nobody is woken. Played games with routines on only; `=0` = the ordinary hour.
+  { envKey: 'ORWELL_MORNING_ANCHOR', key: 'morningAnchor', parser: 'defaultOn' },
   // ORW-743 (0204 part 2): when a fact about the player is closing in, the narrator is told one bit (people are talking about the player) and the player may say it first in their own words (submitDecision say-it-first). ON by default; `=0` = no card.
   { envKey: 'ORWELL_SAY_IT_FIRST', key: 'sayItFirst', parser: 'defaultOn' },
   // ORW-1079 (Ryne 2026-11-26, ORW-763): mentor and puppet-master bonds lead votes; a mentor shields their protege. ON by default; `=0` = no lean, no shield (byte-identical).

@@ -68,9 +68,9 @@ import { juryFadeRate, juryEaseFactor, juryPersonalityMult, type JuryPersonality
 import { planJuryNotes } from "../../engine/juryNotes";
 import type { KnowledgeService } from "../../ports/KnowledgeService";
 import type { EventStore } from "../../ports/EventStore";
-import { chooseHourAction, assembleScenes, habitsFor, floorRoutinesFor, routinesFromHabits, actionLine, roomActLine, formPlan, GOAL_PLAN, ACTIONS as HOUSE_LIFE_ACTIONS, LIE_AUDIENCE, type PlannedAction, type PlanStep } from "../../engine/houseLife";
-import { addRoutines, isStressed, mergeAuthoredRoutines, noteSighting, routineKey, routineNow } from "../../engine/routineLife";
-import { ROUTINES, knowsRoutine, type Routine } from "../../engine/routines";
+import { chooseHourAction, assembleScenes, habitsFor, floorRoutinesFor, changedRoutine, routinesFromHabits, actionLine, roomActLine, formPlan, GOAL_PLAN, ACTIONS as HOUSE_LIFE_ACTIONS, LIE_AUDIENCE, type PlannedAction, type PlanStep } from "../../engine/houseLife";
+import { addRoutines, changeRoutines, isStressed, mergeAuthoredRoutines, noteSighting, routineKey, routineNow } from "../../engine/routineLife";
+import { ROUTINES, knowsRoutine, upBeforeTheCall, type Routine } from "../../engine/routines";
 import type { Habit } from "../../engine/houseLifeConstants";
 import { HOUSE_LIFE, ROOM_LIFE } from "../../engine/houseLifeConstants";
 import { REASONS } from "../../engine/agendaConstants";
@@ -16824,6 +16824,7 @@ export class GameSessionAdapter implements GameSession {
     const hourKey = `d${day}h${hour}${repeat ? `r${repeat}` : ""}`;
     const seed = this.gameSeed ?? 0;
     const tod = (s.timeOfDay ?? "afternoon") as LifeTimeOfDay;
+    if (knowledge && this.routineChangeEnabled) this.noticeDroppedRoutines(playerRoom, tod, awakeIds, knowledge); // ORW-980
     for (const id of awakeIds) {
       if (id === house.player.id || this.presence?.get(id) !== playerRoom) continue;
       // ORW-981 (spec 0209, the other half): a houseguest awake in the room with the player on separate days at the same time of day has SEEN where the player usually is then. Engine-only, counted like any routine sighting
@@ -16832,10 +16833,47 @@ export class GameSessionAdapter implements GameSession {
       const character = this.agendaCharacterOf(id);
       if (!character) continue;
       const rs = this.routinesOf(id, character, s.npcMindsAuthored?.traits?.[id]?.habits, seed);
-      const r = routineNow(rs, tod, isStressed(this.soulObj(id)?.emotionalState ?? 0.5, ((s.nominees ?? []) as readonly EntityId[]).includes(id)), (k) => agendaRoll(seed, id, `hour:${hourKey}:routine:${k}`));
+      const r = this.morningAnchorOf(id, character, s.npcMindsAuthored?.traits?.[id]?.habits, seed) ? routineNow(rs, tod, false, () => 0) // ORW-979: the same anchor the planner keeps
+        : routineNow(rs, tod, isStressed(this.soulObj(id)?.emotionalState ?? 0.5, ((s.nominees ?? []) as readonly EntityId[]).includes(id)), (k) => agendaRoll(seed, id, `hour:${hourKey}:routine:${k}`));
       this.routinePicks.set(id, r);
       if (r && r.action !== "nap" && r.place === playerRoom) this.countRoutineSighting(id, routineKey(r), playerRoom, r.action, day, knowledge);
     }
+  }
+  /**
+   * ORW-980: the player sees a change the way they learned the routine, by being there. The player who KNOWS a routine (seen kept on three separate days) and is in its room at its time of day after
+   * its holder set it aside, with the holder not there keeping it, notices once: a third-person fact through the knowledge layer, witnessed, which the narrator voices ("isn't in the kitchen in the
+   * mornings any more"). Once per routine (the fact's own id); no why, no number, and the new routine is learned like any other (three separate days). No draw of its own.
+   */
+  private noticeDroppedRoutines(playerRoom: Room, tod: LifeTimeOfDay, awakeIds: readonly EntityId[], knowledge: KnowledgeService): void {
+    const me = this.house!.player.id;
+    const known = new Set(knowledge.knownTo(me).map((f) => f.factId).filter((x): x is string => !!x));
+    for (const [actor, rs] of Object.entries(this.live?.routines ?? {}) as Array<[EntityId, Routine[]]>) {
+      if (actor === me || this.seatOf(actor) !== "active") continue;
+      for (const r of rs) {
+        if (r.retiredWeek === undefined || r.slot !== tod || r.place !== playerRoom) continue;
+        const key = routineKey(r);
+        if (!known.has(`routine:${actor}:${key}`) || known.has(`routine-set-aside:${actor}:${key}`)) continue;
+        if (awakeIds.includes(actor) && this.presence?.get(actor) === playerRoom && routineNow(rs, tod, false, () => 0)?.place === playerRoom) continue; // they are here keeping a routine of this room: nothing is missing
+        const content = `${this.nameOf(actor)} is not in the ${playerRoom.replace(/-/g, " ")} in the ${tod.replace(/-/g, " ")} any more, the way they used to be (${r.action.replace(/-/g, " ")})`;
+        knowledge.seedBelief(me, { content, factId: `routine-set-aside:${actor}:${key}`, confidence: 1, hops: 0, distortion: 0 }, "witnessed");
+        known.add(`routine-set-aside:${actor}:${key}`);
+      }
+    }
+  }
+  /**
+   * ORW-979 / spec 0209 slice 7.1 (`ORWELL_MORNING_ANCHOR`, default ON; `=0` opts out): the morning anchor. In the hours before the house's wake-up call (the early-morning band a player wakes into after an early
+   * bed), a houseguest who is ALREADY up (their own bed + 8h; the awake set is not touched) and whose own routines make them an early riser (`upBeforeTheCall`) keeps their morning routine first: they are where
+   * it puts them, doing it, so the player who is up early finds them there and can learn it like any routine. Nobody is woken, nobody is kept up, and the late sleepers stay in bed.
+   * Measured before (seeds 1-6, the scripted player, 124 early-wake turns): 0-6 houseguests up (mean 1.5), 5-10 early risers by routine (mean 0.9 of them up), mostly still in a bedroom or the hallway; an early riser
+   * who was up was at a morning routine's place on 21 of 108 turns, and a routine was in play in the player's room on 5 of 124 turns. Played games with routines on only; no draw (the anchor is the routine itself, not a roll).
+   */
+  private morningAnchorEnabled = flagDefaultOn("ORWELL_MORNING_ANCHOR");
+  setMorningAnchorEnabled(on: boolean): void { this.morningAnchorEnabled = on; }
+  private morningAnchorOf(id: EntityId, character: AgendaCharacter, habits: readonly Habit[] | undefined, seed: number): boolean {
+    const s = this.live;
+    if (!this.morningAnchorEnabled || !this.routinesEnabled || !s || s.playedGame !== true || s.finished || !this.house || id === this.house.player.id) return false;
+    if (s.timeOfDay !== DAY_START || s.nightDepth === undefined || s.nightDepth < 0 || s.nightDepth >= WAKE_HOUR) return false; // only before the call, on the early-morning scale
+    return upBeforeTheCall(this.routinesOf(id, character, habits, seed));
   }
   setHouseLifeEnabled(on: boolean): void { this.houseLifeEnabled = on; }
   houseLifeActiveNow(): boolean {
@@ -17206,6 +17244,7 @@ export class GameSessionAdapter implements GameSession {
       const hv: Parameters<typeof chooseHourAction>[0] = {
         owner: id, character, agenda: s.agendas?.[id], ...(avoid.length ? { avoid } : {}), habits: authored[id]?.habits ?? habitsFor(character, id, seed),
         ...(this.routinesEnabled && s.playedGame === true ? { routines: this.routinesOf(id, character, authored[id]?.habits, seed) } : {}), // ORW-651
+        ...(this.morningAnchorOf(id, character, authored[id]?.habits, seed) ? { morningAnchor: true } : {}), // ORW-979
         emotional: this.soulObj(id)?.emotionalState ?? 0.5, room: whereM.get(id)!, whereabouts: viewM,
         affinity: new Map([...others, ...(withPlayerView ? [house.player.id] : [])].map((o) => [o, this.rel.edge(id, o).affinity] as const)),
         threat: new Map([...others, ...(withPlayerView ? [house.player.id] : [])].map((o) => [o, this.rel.edge(id, o).threat] as const)), // ORW-507 (#2612): the player is in the threat map too (the planner used a flat 0.3 for them)
@@ -18111,8 +18150,25 @@ export class GameSessionAdapter implements GameSession {
       const trust = this.rel.edge(h, evictee).trust;
       if (trust > best) { best = trust; ally = h; }
     }
-    if (ally) this.inflect(ally, "blindside");
+    if (ally) { this.inflect(ally, "blindside"); this.changeRoutinesAfterLoss(ally); }
     return ally;
+  }
+
+  /**
+   * ORW-980 / spec 0209 (`ORWELL_ROUTINE_CHANGE`, default ON; `=0` opts out): routines change as the houseguest changes. The ally an eviction blindsided (the soul's own shock, above) sets one routine aside
+   * and takes up another: the same act somewhere or sometime else, or a new act (`changedRoutine`). ADDITIVE: the old row stays with its week flagged, the new row is added, nothing is rewritten or thinned,
+   * and what anyone learned of the old one stays true. At most once a week and twice a season (`changeRoutines`). Played games with routines on only; every choice a keyed roll (no shared draw).
+   */
+  private routineChangeEnabled = flagDefaultOn("ORWELL_ROUTINE_CHANGE");
+  setRoutineChangeEnabled(on: boolean): void { this.routineChangeEnabled = on; }
+  private changeRoutinesAfterLoss(id: EntityId): void {
+    const s = this.live;
+    if (!this.routineChangeEnabled || !this.routinesEnabled || !s || s.playedGame !== true || s.finished || !this.house || id === this.house.player.id) return;
+    const character = this.agendaCharacterOf(id);
+    if (!character) return;
+    const seed = this.gameSeed ?? 0;
+    const rs = this.routinesOf(id, character, s.npcMindsAuthored?.traits?.[id]?.habits, seed);
+    changeRoutines(rs, s.week, (k) => agendaRoll(seed, id, k), (gone, taken) => changedRoutine(gone, character, id, seed, s.week, taken));
   }
 
   /**
