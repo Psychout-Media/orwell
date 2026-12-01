@@ -125,9 +125,11 @@ def _run_persistence_scrub(cases, game_build=True):
     const realWorld = grab('const _REAL_HOST_SURNAMES = ', 'const _MACHINERY_ASIDE_RE');
     const realWorldFn = grabFn('export function scrubRealWorldDeny');
     const toolTailFn = grabFn('export function scrubToolMarkupTail');
+    // the label fold (ORW-1361 review) is covered in test_orw1361_game_bubble_verbatim.py; stubbed out here
+    const labelStub = 'const _GAME_REASONING_LABEL_RE = /^(?!)/; function extractThinkingBlocks(t) { return { content: t }; }';
 
     const all = [reLine, reNpc, reNpcGlobal, scrubPreambleFn, redactFn, words, nounVerbs, asideRe,
-      rebalanceFn, scrubAsidesFn, inGameBuildFn, suppressesFn, realWorld, realWorldFn, toolTailFn, persistFn].join('\n');
+      rebalanceFn, scrubAsidesFn, inGameBuildFn, suppressesFn, realWorld, realWorldFn, toolTailFn, labelStub, persistFn].join('\n');
     const cases = JSON.parse(process.argv[2]);
     const run = new Function('cases', all + '\n' +
       "let ok = true;" +

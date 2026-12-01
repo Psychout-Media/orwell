@@ -2412,8 +2412,8 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                 const _replyPrefixes = ['Hey', 'Hi ', 'Hi!', 'Hello', 'Sure', 'Yes', 'No ', 'No,', 'Yo', 'OK', 'Here', 'Absolutely', 'Of course', 'Great', 'Alright', 'Thanks', 'Welcome', 'Good ', "I'm happy", "I'd be"];
                 if (!hasUnclosedThink && !/<(?:think(?:ing)?|thought)(?:\s+[^>]*)?>|<\|channel>thought/i.test(roundText)) {
                   const _trimmedRT = roundText.trimStart();
-                  // ORW-1361: the plain-text "thinking in progress" hold never runs in the game build (a narrator reply that opens "They are ..." is story)
-                  const _isReasoning = !isGameBuild() && markdownModule.startsWithReasoningPrefix(_trimmedRT);
+                  // ORW-1361: in the game build only an explicit "Thinking:" / "Thinking Process:" label holds (a narrator reply that opens "They are ..." is story)
+                  const _isReasoning = isGameBuild() ? markdownModule.startsWithReasoningLabel(_trimmedRT) : markdownModule.startsWithReasoningPrefix(_trimmedRT);
                   if (_isReasoning) {
                     // Check if we can see a reply boundary yet (newline then reply pattern)
                     const _lines = _trimmedRT.split('\n');
@@ -3114,9 +3114,8 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                   // tool follows. Only a truly-EMPTY tool-only round is hidden. The old L6b rule hid
                   // every intermediate round in the game build, which structurally lost a multi-line
                   // interview ("4 answers go away" — prod casting loop). `dt` is reply-only (reasoning
-                  // → accordion) and game-build scrubbed by processWithThinking (scrubReasoningPreamble
-                  // strips planning preambles / raw npc:<id>), so a planning round still scrubs down
-                  // (often to empty → hidden) without losing real narration. Game + non-game identical.
+                  // → accordion) and rendered by processWithThinking as delivered (ORW-1361: only raw npc:<id> tokens are
+                  // redacted; no planning-preamble scrub runs any more), so narration is never lost. Game + non-game identical.
                   if (dt.trim()) {
                     var _body3 = roundHolder.querySelector('.body');
                     var _contentEl3 = _ensureStreamLayout(_body3);

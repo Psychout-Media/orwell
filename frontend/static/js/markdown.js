@@ -146,6 +146,12 @@ export function hasUnclosedThinkTag(text) {
   return openCount > closeCount;
 }
 
+// Pinned to the server's `_GAME_REASONING_LABEL_RE` (routes/chat_helpers.py) by tests/test_orw1361_game_bubble_verbatim.py.
+const _GAME_REASONING_LABEL_RE = /^\s*thinking(?:\s+process)?\s*:/i;
+export function startsWithReasoningLabel(text) {
+  return _GAME_REASONING_LABEL_RE.test(text || '');
+}
+
 export function startsWithReasoningPrefix(text) {
   return /^\s*(?:thinking(?:\s+process)?\s*:|the user |i need |i should |i will |they are |the question |i can )/i.test(text || '');
 }
@@ -606,8 +612,10 @@ function normalizePlainThinking(text) {
   text = normalizeThinkingMarkup(text);
   if (/<think/i.test(text)) return text;
   // ORW-1361: in the game build the browser renders what the server delivered. A narrator reply that happens to open with
-  // "They are", "I can", "The question" ... is story, not a model thinking aloud; only explicit think markup folds there.
-  if (_inGameBuild()) return text;
+  // "They are", "I can", "The question" ... is story, not a model thinking aloud; only explicit think markup folds there,
+  // plus an explicit reasoning LABEL opening the text ("Thinking:" / "Thinking Process:"), which can never be narration
+  // (the server splits the same label at save: `_GAME_REASONING_LABEL_RE`).
+  if (_inGameBuild() && !_GAME_REASONING_LABEL_RE.test(text)) return text;
 
   const trimmed = text.trimStart();
   if (!startsWithReasoningPrefix(trimmed)) return text;
@@ -937,6 +945,8 @@ export function scrubMachineryForPersistence(text) {
   if (!gameBuildSuppressesThinking()) return text;
   let cleaned = String(text);
   // ORW-1361: the cache holds the text AS RENDERED (ids redacted, literal tool markup cut), nothing else removed.
+  // an explicit reasoning label folds in the bubble, so Copy / read-aloud leave it out too (it is not narration, and the server stores the reply only)
+  if (_GAME_REASONING_LABEL_RE.test(cleaned)) cleaned = (extractThinkingBlocks(cleaned).content || '').trim();
   cleaned = (redactRawIds(cleaned, { lines: false }) || '').trim();
   cleaned = (scrubToolMarkupTail(cleaned) || '').trim();
   return cleaned;
@@ -1443,16 +1453,9 @@ export function processWithThinking(text, ctx) {
       // plain-content reasoning preamble (operator openers / raw npc:<id> ids)
       // that never got tagged as thinking — scrub it before render so engine
       // machinery + the cast roster never reach the player.
-      // NARR-10: the preamble scrub only catches a LEADING run. A mid-body
-      // operator aside or a raw npc:<id> echoed from a tool result survives it,
-      // so run the whole-body pass too (drop standalone operator lines anywhere,
-      // redact raw ids everywhere). Belt-and-suspenders, content channel only.
+      // ORW-1361: only raw engine id TOKENS are redacted (ids only, no line or sentence is dropped); the line and
+      // sentence scrubs that used to run here (NARR-10, #1047) are gone: the server's check is the one check.
       reply = (redactRawIds(reply, { lines: false }) || '').trim();
-      // #1047: the line passes above only drop a STANDALONE operator line. A
-      // tool-process clause MID-PARAGRAPH ("Let me call advanceGame and see what
-      // surfaces", "Let me advance the game", "let me walk through it") rides
-      // inside otherwise-clean prose and survives them — run the sentence-level
-      // machinery-aside scrub so it never reaches the public bubble.
       reply = (scrubToolMarkupTail(reply) || '').trim();
     }
     // NARR-9: the GM marks an OUT-OF-CHARACTER answer by wrapping its WHOLE reply
@@ -1518,7 +1521,7 @@ export function processWithThinking(text, ctx) {
       });
     }
     // #970: emit the leading OOC block as its OWN styled aside bubble, THEN the in-character prose
-    // as a separate normal bubble below it. Both halves go through mdToHtml (the prose already ran
+    // as a separate normal bubble below it. Both halves go through mdToHtml (ORW-1361: the prose is rendered as delivered; no scrub ran
     // the machinery/reasoning scrubs above), so reasoning can never reach either public bubble.
     if (leadingAsideText) {
       // M3-2: restore any speaker chips extracted from inside the leading OOC block too, so a
@@ -1941,6 +1944,7 @@ const markdownModule = {
   extractThinkingBlocks,
   normalizeThinkingMarkup,
   startsWithReasoningPrefix,
+  startsWithReasoningLabel,
   scrubReasoningPreamble,
   redactRawIds,
   scrubMachineryAsides,

@@ -72,7 +72,10 @@ def _render(tmp_path_factory, mode, cases):
     return json.loads(p.stdout.strip().splitlines()[-1])
 
 
+LABELLED = "Thinking Process: The user is asking about Dana. I should check the vote tallies before replying.\n\nHey, Dana says, you made it."
 EXTRA = {
+    "labelled": LABELLED,
+    "labelled_short": "Thinking: Dana is lying about the vote.\n\nHey, Dana says, you made it.",
     "think_markup": "<think>Planning the beat.</think>Dana waves you over to the pool.",
     "raw_id": "npc:7 - Dana waves you over.",
     "tool_tail": "Dana waves you over.</parameter>",
@@ -142,5 +145,48 @@ def _src(name):
 
 def test_live_thinking_hold_is_skipped_in_the_game_build():
     chat_js = _src("chat.js")
-    assert "!isGameBuild() && markdownModule.startsWithReasoningPrefix(_trimmedRT)" in chat_js, \
-        "the plain-text 'thinking in progress' hold must not run in the game build"
+    assert "!isGameBuild() && markdownModule.startsWithReasoningPrefix" not in chat_js
+    assert "isGameBuild() ? markdownModule.startsWithReasoningLabel" in chat_js, \
+        "only an explicit label holds in the game build"
+
+
+# ---- review S (H1-1 / R4-D1): an explicit reasoning LABEL opening the text still folds in the game build ----------------
+
+@pytest.mark.parametrize("case", ["labelled", "labelled_short"])
+def test_game_folds_an_explicit_reasoning_label(game, case):
+    r = game["render"][case]
+    assert r["folded"] is True, r
+    assert "you made it" in r["text"]
+    # the Copy cache holds the reply only, as the server stores it
+    assert "Dana is lying" not in game["persist"][case] and "tallies" not in game["persist"][case]
+
+
+def test_label_rule_is_pinned_to_the_servers():
+    import re
+    js = _src("markdown.js")
+    m = re.search(r"const _GAME_REASONING_LABEL_RE = /(.+?)/(\w*);", js)
+    assert m, "markdown.js must define _GAME_REASONING_LABEL_RE"
+    py_src = open(os.path.join(FRONTEND, "routes", "chat_helpers.py"), encoding="utf-8").read()
+    pm = re.search(r"_GAME_REASONING_LABEL_RE = re\.compile\(r'(.+?)', re\.IGNORECASE\)", py_src)
+    assert pm, "server _GAME_REASONING_LABEL_RE not found"
+    # the server matches at the start (re.match); the JS anchors with ^: the rest of the pattern must be identical
+    assert m.group(1) == "^" + pm.group(1)
+    assert "i" in m.group(2)
+    # and they agree on invented cases
+    py = re.compile(pm.group(1), re.IGNORECASE)
+    for t in ["Thinking: x", "  thinking process : x", "THINKING PROCESS: x", "The thinking: x", "Thinking about it, Dana frowns.",
+              "They are thinking: nothing", "Thinking Process x"]:
+        assert bool(py.match(t)) == bool(re.compile(m.group(1), re.IGNORECASE).match(t)), t
+    assert py.match("Thinking Process: x") and not py.match("Thinking about it, Dana frowns.")
+
+
+def test_live_hold_uses_the_label_rule_in_the_game_build():
+    chat_js = _src("chat.js")
+    assert "isGameBuild() ? markdownModule.startsWithReasoningLabel(_trimmedRT) : markdownModule.startsWithReasoningPrefix(_trimmedRT)" in chat_js
+
+
+# ---- review S (R4-D7): Copy after a reload equals Copy live ----------------------------------------------------------
+
+def test_reload_copy_text_goes_through_the_live_persistence_function():
+    r = _src("chatRenderer.js")
+    assert "wrap.dataset.raw = role === 'assistant' ? markdownModule.scrubMachineryForPersistence(text) : text;" in r

@@ -50,7 +50,7 @@ def test_scrub_runs_inside_the_game_build_body_branch():
     pwt = md[md.index("export function processWithThinking"):]
     gated = pwt[pwt.index("if (gameBuildSuppressesThinking())"):]
     gated = gated[:gated.index("let html = ''")]
-    # ORW-1361: the sentence-level machinery scrub (still exported, still used elsewhere) no longer runs on a game bubble:
+    # ORW-1361: the sentence-level machinery scrub (still defined and tested here, but no longer called by any render path) no longer runs on a game bubble:
     # the browser renders what the server delivered; the server's check is the one check (see test_orw1361_game_bubble_verbatim.py)
     assert "scrubMachineryAsides(" not in gated
     assert "scrubRealWorldDeny(" not in gated
