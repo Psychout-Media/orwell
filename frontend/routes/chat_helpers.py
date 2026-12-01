@@ -7154,11 +7154,11 @@ def engine_true_line(user) -> str:
         return ""
 
 
-def _record_guard_cut(guard_id, text, user=None) -> None:
-    """ORW-1208: one auditable guard-cut record (guard id, sentence hash, chars; never the text). Never raises."""
+def _record_guard_cut(guard_id, text, user=None, chars=None) -> None:
+    """ORW-1208: one auditable guard-cut record (guard id, sentence hash, chars; never the text). Never raises. ORW-1259: ends in the one cut ledger (`guard_cuts.record_cut`)."""
     try:
         from src import guard_cuts
-        guard_cuts.record_cut(guard_id, text, user)
+        guard_cuts.record_cut(guard_id, text, user, chars=chars)
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:_record_guard_cut:1", _fs_exc)
 
@@ -7262,6 +7262,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
             _kept = drop_wrong_tally_sentences(text, live)
             if _kept != text and (not _kept.strip() or not _narration_claims_outcome(_kept, before, live)):  # ORW-504: a segment that IS the wrong tally rewrites to "" (quietly dropped, scene not cut)
                 _SCENE_REWRITE[_dkey] = _kept
+                _record_guard_cut("wrong-tally-sentence", text, user, chars=max(0, len(text) - len(_kept)))  # ORW-1259
                 logger.warning("[orwell] scene circuit-breaker: wrong vote tally in a committed eviction - dropped the tally sentence(s) only, scene kept for user=%s", user)
                 return None
         if directive and _is_early_claim_directive(directive, text, live):
@@ -7277,6 +7278,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
                 _st["n"] += _res[1]
                 _st["orig"], _st["kept"] = _orig_tot, _kept_tot
                 _SCENE_REWRITE[_dkey] = _res[0]
+                _record_guard_cut("early-claim-sentence", text, user, chars=max(0, len(text) - len(_res[0])))  # ORW-1259
                 logger.warning("[orwell] scene circuit-breaker: early ceremony claim - dropped the sentence(s) only, scene kept for user=%s (%s)", user, next((m for m in _EARLY_CLAIM_MARKERS if m in directive), "?"))
                 return None
         if directive:
@@ -12789,6 +12791,71 @@ def save_stopped_partial(sess, session_manager, partial: str, base_metadata: dic
     return message
 
 
+def _round_join_norm(rounds) -> str:
+    """The text a reload paints from `metadata.round_texts`: each round's narration (think markup removed, as `withhold_game_reasoning` does), the non-blank ones trimmed and joined by a blank line;
+    whitespace collapsed for the comparison."""
+    parts = []
+    for t in rounds:
+        n = _game_narration(t) if isinstance(t, str) else ""
+        if isinstance(n, str) and n.strip():
+            parts.append(n.strip())
+    return " ".join("\n\n".join(parts).split())
+
+
+def _rebuild_round_texts(content: str, rounds: list) -> list:
+    """ORW-1259 (R5-3): round texts rebuilt from the text that was sent. Same number of rounds (a tool event's round number indexes them). Each round keeps, in order, the sentences the stored text
+    also holds; stored text no round holds goes in front of the next sentence that matches (or at the end, into the last non-blank round). Never adds a sentence the stored text lacks."""
+    sents = [x for x in re.split(r"(?<=[.!?\n])", content or "") if x != ""]
+    nrm = lambda x: " ".join(x.split())
+    i = 0
+    out = []
+    for t in rounds:
+        n = _game_narration(t) if isinstance(t, str) else ""
+        kept = []
+        for part in ([x for x in re.split(r"(?<=[.!?\n])", n) if x != ""] if isinstance(n, str) else []):
+            if not nrm(part):
+                kept.append(part)
+                continue
+            j = next((k for k in range(i, len(sents)) if nrm(sents[k]) == nrm(part)), -1)
+            if j < 0:
+                continue  # the player never saw this sentence
+            kept.extend(sents[i:j])
+            kept.append(part)
+            i = j + 1
+        out.append("".join(kept))
+    rest = "".join(sents[i:])
+    if rest.strip():
+        last = max((k for k, t in enumerate(out) if t.strip()), default=len(out) - 1)
+        if last < 0:
+            return [content]
+        out[last] = out[last].rstrip() + ("\n\n" if out[last].strip() else "") + rest.lstrip()
+    if _round_join_norm(out) != " ".join((content or "").split()):  # the walk could not reconcile it: the whole stored text is the last round's
+        out = ["" for _ in out]
+        if out:
+            out[-1] = content
+        else:
+            out = [content]
+    return out
+
+
+def _reconcile_round_texts(md: dict, content: str, owner, msg_id=None) -> None:
+    """ORW-1259 (R5-3): at save, `metadata.round_texts` joined the way a reload joins them must equal the stored text. On a mismatch: one ledger line with both lengths, and the round texts are rebuilt
+    from the text that was sent, so a reload shows what the player saw. Only a game turn with tool events carries round texts; anything else is untouched. Never raises."""
+    try:
+        rounds = md.get("round_texts")
+        if not (isinstance(rounds, list) and md.get("tool_events")):
+            return
+        stored = " ".join((content or "").split())
+        joined = _round_join_norm(rounds)
+        if joined == stored:
+            return
+        from src import guard_cuts
+        guard_cuts.record_round_text_mismatch(owner, len(stored), len(joined), msg_id)
+        md["round_texts"] = _rebuild_round_texts(content or "", rounds)
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_reconcile_round_texts:1", _fs_exc)
+
+
 def save_assistant_response(
     sess,
     session_manager,
@@ -12811,6 +12878,7 @@ def save_assistant_response(
     brief_seen: dict = None,
     game_week: int = None,
     game_day: int = None,
+    owner=None,
 ):
     """Add assistant response to session history. In incognito mode, keeps in-memory context but skips DB persistence.
 
@@ -12869,7 +12937,11 @@ def save_assistant_response(
     # Extract thinking into metadata (don't pollute message content with <think> tags)
     if game:
         full_response = _strip_partial_think_tag(full_response)  # ORW-230: the token cap can land inside a tag
-    _think_info = (_split_game_reasoning(full_response) if game else None) or _plain_think_fallback(full_response, game)
+    _think_info = (_split_game_reasoning(full_response) if game else None)
+    if not _think_info:
+        _think_info = _plain_think_fallback(full_response, game)
+        if game and _think_info and _think_info.get("thinking"):  # ORW-1259 (R5-2): reply text moved to the reasoning store at save is a removal like any other: ledger line, never the text
+            _record_guard_cut("save-reasoning-split", _think_info.get("thinking") or "", owner)
     if _think_info:
         if _think_info.get("thinking"):
             md["thinking"] = _think_info["thinking"]
@@ -12899,6 +12971,8 @@ def save_assistant_response(
         if not md.get("thinking"):
             return None
         _content = ""
+    if game:
+        _reconcile_round_texts(md, _content, owner, session_id)  # ORW-1259 (R5-3): the stored text and metadata.round_texts must agree
     sess.add_message(ChatMessage("assistant", _content, metadata=md))
 
     if not incognito:

@@ -1812,6 +1812,7 @@ def setup_chat_routes(
                                     # what the narrator last saw rides on its reply's row, so a restart or another
                                     # window briefs "changed since your last turn" from here (K6 §5.1).
                                     brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
+                                    owner=ctx.user,  # ORW-1259: the cut ledger keys its counts by the owner
                                 )
                                 _final_saved = True
                                 if _saved_id:
@@ -2119,6 +2120,7 @@ def setup_chat_routes(
                                     # what the narrator last saw rides on its reply's row, so a restart or another
                                     # window briefs "changed since your last turn" from here (K6 §5.1).
                                     brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
+                                    owner=ctx.user,  # ORW-1259: the cut ledger keys its counts by the owner
                                 )
                                 if _saved_id and ctx.game_active:
                                     # #1728 (B2, PR #1825 fix #2): the SAME row id `dataset.dbId`

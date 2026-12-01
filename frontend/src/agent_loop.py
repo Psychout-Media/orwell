@@ -7273,6 +7273,23 @@ _SEASON_CONTINUITY_RE = re.compile(
 # ORW-1360 (R4-D3): "the engine / the system" is ordinary English in a game house. Ordinary chat keeps the sentence rule (`_ENGINE_SYSTEM_ALT`); a game turn does not run it and only counts what it would have matched.
 _ENGINE_SYSTEM_ALT = r"|\bthe (?:engine|system)\b"
 _ENGINE_SYSTEM_RE = re.compile(_ENGINE_SYSTEM_ALT[1:], re.IGNORECASE)
+_OPERATOR_VERB_ALT = (  # ORW-1259 (R5-5): the first-person operator-verb branch of the leak rule, kept apart so a casting turn can stand it down and count it
+    r"|\blet me\s+(?:now\s+|first\s+|then\s+|also\s+|just\s+)?"
+      r"(?:call|advance|record|resolve|use|pull|fetch|place|see what|"
+      r"walk through|re-?read|re-?check|reconsider"
+      r"|run(?=\s+(?:th(?:e|is|at)\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\b)"
+      r"|check(?=\s+(?:th(?:e|is|at)\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\b)"
+      r"|(?:log|note)(?=\s+(?:down\s+)?(?:th(?:e|is|at)\s+)?"
+      r"(?:interaction|event|scene|beat|consequence|decision|vote|state|move)s?\b))\b"
+    r"|\bi(?:'ll|'d| will| should| need to| have to| am going to| must| can)\s+"
+      r"(?:now\s+|first\s+|then\s+|also\s+|just\s+)?"
+      r"(?:call|advance|record|resolve|use|pull|fetch|present|place|"
+      r"walk through|re-?read|re-?check|reconsider"
+      r"|run(?=\s+(?:th(?:e|is|at)\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\b)"
+      r"|check(?=\s+(?:th(?:e|is|at)\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\b)"
+      r"|(?:log|note)(?=\s+(?:down\s+)?(?:th(?:e|is|at)\s+)?"
+      r"(?:interaction|event|scene|beat|consequence|decision|vote|state|move)s?\b))\b"
+)
 _GAME_LEAK_SOURCE = (
     r"(?:" + "|".join(_GAME_TOOL_WORDS) + r")"
     # machinery NOUNS that never appear in in-character narration (ordinary chat only: see _ENGINE_SYSTEM_ALT)
@@ -7297,27 +7314,16 @@ _GAME_LEAK_SOURCE = (
     # verbs stay bare. The verb lists are PARITY-LOCKED, branch for branch, with the JS
     # _MACHINERY_ASIDE_RE in static/js/markdown.js — tests/test_989_letme_narration_scrub.py
     # drives BOTH scrubs over the same cases and fails on any behavioral drift.
-    r"|\blet me\s+(?:now\s+|first\s+|then\s+|also\s+|just\s+)?"
-      r"(?:call|advance|record|resolve|use|pull|fetch|place|see what|"
-      r"walk through|re-?read|re-?check|reconsider"
-      r"|run(?=\s+(?:th(?:e|is|at)\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\b)"
-      r"|check(?=\s+(?:th(?:e|is|at)\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\b)"
-      r"|(?:log|note)(?=\s+(?:down\s+)?(?:th(?:e|is|at)\s+)?"
-      r"(?:interaction|event|scene|beat|consequence|decision|vote|state|move)s?\b))\b"
-    r"|\bi(?:'ll|'d| will| should| need to| have to| am going to| must| can)\s+"
-      r"(?:now\s+|first\s+|then\s+|also\s+|just\s+)?"
-      r"(?:call|advance|record|resolve|use|pull|fetch|present|place|"
-      r"walk through|re-?read|re-?check|reconsider"
-      r"|run(?=\s+(?:th(?:e|is|at)\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\b)"
-      r"|check(?=\s+(?:th(?:e|is|at)\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\b)"
-      r"|(?:log|note)(?=\s+(?:down\s+)?(?:th(?:e|is|at)\s+)?"
-      r"(?:interaction|event|scene|beat|consequence|decision|vote|state|move)s?\b))\b"
+    r"@@OPERATOR_VERB@@"
     r"|\b(?:advance|move|push) the game\b"
     r"|\brecord (?:this|the|that) (?:interaction|scene)\b"
     r"|\bthe (?:player|user)\b(?:,?\s+\w+,)?\s+(?:has|is|was|will|'ll|wants|said|finished|just|now|needs|should)\b"
 )
-_GAME_LEAK_SENTENCE_RE = re.compile(_GAME_LEAK_SOURCE.replace("@@ENGINE_SYSTEM@@", _ENGINE_SYSTEM_ALT), re.IGNORECASE)
-_GAME_LEAK_SENTENCE_RE_GAME = re.compile(_GAME_LEAK_SOURCE.replace("@@ENGINE_SYSTEM@@", ""), re.IGNORECASE)
+_GAME_LEAK_SENTENCE_RE = re.compile(_GAME_LEAK_SOURCE.replace("@@ENGINE_SYSTEM@@", _ENGINE_SYSTEM_ALT).replace("@@OPERATOR_VERB@@", _OPERATOR_VERB_ALT), re.IGNORECASE)
+_GAME_LEAK_SENTENCE_RE_GAME = re.compile(_GAME_LEAK_SOURCE.replace("@@ENGINE_SYSTEM@@", "").replace("@@OPERATOR_VERB@@", _OPERATOR_VERB_ALT), re.IGNORECASE)
+# ORW-1259 (R5-5): the same game rule without the operator-verb branch (what a CASTING turn runs: the producer persona is the speaker), and the branch alone, to count what it would have matched.
+_GAME_LEAK_SENTENCE_RE_CASTING = re.compile(_GAME_LEAK_SOURCE.replace("@@ENGINE_SYSTEM@@", "").replace("@@OPERATOR_VERB@@", ""), re.IGNORECASE)
+_OPERATOR_VERB_RE = re.compile(_OPERATOR_VERB_ALT[1:], re.IGNORECASE)
 
 # Sentence-START operator openers: in real GM narration the host/NPCs address the player as "you"
 # and never begin a sentence narrating their OWN process ("Actually wait, let me record…",
@@ -7509,10 +7515,13 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> 
     if game:
         parts = _join_title_abbreviations(parts)  # ORW-1360: "Mrs. Lopez ..." is one sentence, so a drop never leaves "Mrs." behind
     _leak_re = _GAME_LEAK_SENTENCE_RE_GAME if game else _GAME_LEAK_SENTENCE_RE  # ORW-1360 (R4-D3): `game` = a game turn
+    _casting = bool(game and _TURN_IS_CASTING.get())  # ORW-1259 (R5-5): on the casting interview the producer persona is the speaker ("Let me record that properly:"), so the operator-verb branch stands down and only counts
+    if _casting:
+        _leak_re = _GAME_LEAK_SENTENCE_RE_CASTING
     def _keep_sentence(p: str) -> bool:
         if _leak_re.search(p):
             return False
-        if _GAME_LEAK_START_RE.match(p):
+        if not _casting and _GAME_LEAK_START_RE.match(p):
             return False
         # ── Real-world denylist (#1784 F9) — structural defense ──────────────
         # Scrub-AND-continue: drop the sentence but keep the rest of the message.
@@ -7531,11 +7540,14 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> 
         return "".join(p for p in parts if _keep_sentence(p))
     kept_parts = []
     _would_es = 0
+    _would_op = 0
     for p in parts:  # ORW-1208: the live-stream call records each sentence it removes (guard id, hash, chars; never the text); the saved-message call does not, so a cut is counted once
         if _keep_sentence(p):
             kept_parts.append(p)
             if game and _ENGINE_SYSTEM_RE.search(p):
                 _would_es += 1
+            if _casting and (_OPERATOR_VERB_RE.search(p) or _GAME_LEAK_START_RE.match(p)):
+                _would_op += 1
         elif p.strip():
             _guard_cuts.record_cut("leak-scrub", p, record_owner)
     if _would_es:  # ORW-1360 (R4-D3): a count only, never the text
@@ -7544,6 +7556,8 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> 
             logger.info(f"[orwell] game text kept: rule=leak-scrub-engine-system would_have_matched={_would_es}")
         except Exception:  # failsoft-ok: a counter never changes the text
             pass
+    if _would_op:  # ORW-1259 (R5-5): counted through the ledger as "would have matched", never cut, never the text
+        _guard_cuts.record_would_cut("leak-scrub-operator-verb-casting", _would_op, record_owner)
     return "".join(kept_parts)
 
 
@@ -7834,8 +7848,10 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
             _so_far = "".join(out)
             _want = 2 if _so_far.endswith("\n\n") else (1 if _so_far.endswith("\n") else 0)   # newlines to remove: only when the held text started a line
             _drop_blank_after = max(0, _want - (1 if part.endswith("\n") else 0))
+            _guard_cuts.record_cut("announcement-hold", part, owner)  # ORW-1259: every cut leaves a ledger line
             continue  # ORW-479: an announcement that the next event starts now, while the engine says it is minutes away
         if part.strip() and _ann_active and chat_helpers.is_announcement_tail(part):
+            _guard_cuts.record_cut("announcement-tail", part, owner)  # ORW-1259
             continue  # ORW-479: the rest of the call ("Backyard." "Now.") arriving in the next chunk of the same announcement
         if part.strip():
             _ann_active = False
@@ -7858,35 +7874,42 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
                 continue  # a chyron already carries this fact — the model's restatement never renders
             if chat_helpers._sentence_has_closed_set_claim(part):
                 if not await chat_helpers.screen_streamed_outcome(owner, part):
+                    _guard_cuts.record_cut("outcome-guard", part, owner)  # ORW-1259
                     continue  # phantom closed-set outcome — DROP this sentence before emission
             # ADR 0009 (D3 Part B): an evicted/jury houseguest placed back in a house room is an
             # IMPOSSIBLE claim (it can never be folded into a legal move) — DROP it before the player
             # sees it (never a later-turn correction, which would leave the conflict visible).
             if chat_helpers._text_mentions_evicted_houseguest(owner, part):
                 if not await chat_helpers.screen_streamed_location(owner, part):
+                    _guard_cuts.record_cut("evicted-placement", part, owner)  # ORW-1259
                     continue
             # #561: a non-nominee staged AS on the block is a false closed-set fact (who is on the
             # block is engine truth) — DROP it before the player sees it and re-ground next turn.
             if chat_helpers._sentence_has_nominee_status(part):
                 if not await chat_helpers.screen_streamed_nominee(owner, part):
+                    _guard_cuts.record_cut("nominee-status", part, owner)  # ORW-1259
                     continue
             # S7 (2026-07-16): "you've met everyone" while houseguests remain unintroduced is a closed-set
             # overclaim (the meet-set is engine truth) — DROP it before the player sees it (premiere-only).
             if chat_helpers._sentence_has_met_everyone_claim(part):
                 if not await chat_helpers.screen_streamed_met_everyone(owner, part):
+                    _guard_cuts.record_cut("met-everyone", part, owner)  # ORW-1259
                     continue
             # ORW-310: "morning came / you wake up" while the engine clock still reads night - the model skipped
             # `turnIn`; DROP the phantom morning before emission and re-ground next turn.
             if chat_helpers._sentence_has_unbacked_morning_claim(part):
                 if not await chat_helpers.screen_streamed_unbacked_morning(owner, part):
+                    _guard_cuts.record_cut("unbacked-morning", part, owner)  # ORW-1259
                     continue
             # ORW-422: "the house is up" / a morning greeting while the engine clock is before the 8am house wake (early bed => wakes alone, house asleep).
             if chat_helpers._sentence_has_house_awake_claim(part):
                 if not await chat_helpers.screen_streamed_house_awake(owner, part):
+                    _guard_cuts.record_cut("house-awake", part, owner)  # ORW-1259
                     continue
             # ORW-355: "It's 8:15 in the morning" while the engine clock reads 4:15am - DROP the false clock before emission.
             if chat_helpers._sentence_has_in_the_clock_claim(part):
                 if not await chat_helpers.screen_streamed_clock_time(owner, part):
+                    _guard_cuts.record_cut("clock-claim", part, owner)  # ORW-1259
                     continue
         except Exception as _fs_exc:
             _failsoft_note("agent_loop:_pre_emission_outcome_guard:1", _fs_exc)
@@ -7906,6 +7929,10 @@ async def _confession_guard(text: str, owner, player_msg=None) -> "tuple[str, li
         from routes import chat_helpers
         _t, _ops = chat_helpers.screen_invented_confession(owner, text, player_msg)  # ORW-1059: the player's own quoted words are never judged
         _t2, _ops2 = chat_helpers.screen_tell_faithfulness(owner, _t)  # A50
+        for _cf_old, _cf_new in list(_ops):  # ORW-1259: a replaced confession and a replaced tell each leave a ledger line (characters of the old line)
+            _guard_cuts.record_cut("invented-confession", _cf_old, owner)
+        for _tf_old, _tf_new in list(_ops2):
+            _guard_cuts.record_cut("tell-faithfulness", _tf_old, owner)
         return _t2, list(_ops) + list(_ops2)
     except Exception:
         return text, []
@@ -7932,7 +7959,10 @@ async def _knowledge_wall_guard(text: str, owner) -> str:
         return text
     try:
         from routes import chat_helpers
-        return await chat_helpers.screen_knowledge_wall(owner, text)
+        _kw_out = await chat_helpers.screen_knowledge_wall(owner, text)
+        if len(_kw_out) < len(text):  # ORW-1259: the wall drops whole sentences; one ledger line for the characters it removed
+            _guard_cuts.record_cut("knowledge-wall", text, owner, chars=len(text) - len(_kw_out))
+        return _kw_out
     except Exception:
         return text
 
@@ -7988,6 +8018,8 @@ async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: boo
         if dropped:
             _note_belt(owner, "player-voice-withheld", len(dropped))
             logger.info("[player-voice] withheld %d sentence(s): %s", len(dropped), ",".join(sorted({f for f, _ in dropped})))
+            for _, _pv_sent in dropped:  # ORW-1259: every withheld sentence leaves a ledger line
+                _guard_cuts.record_cut("player-voice", _pv_sent, owner)
             return kept, [(sent, "") for _, sent in dropped]
         return text, []
     except Exception:  # failsoft-ok: player-voice net (fail-open: emitted as today)
@@ -8037,8 +8069,10 @@ def _turn_seam_apply(seam, pre: str, post: str, round_response: str, owner=None)
             idx = round_response.rfind(old)
             if idx >= 0:
                 round_response = round_response[:idx] + new + round_response[idx + len(old):]
-        for cut in seam.take_cuts():
-            _guard_cuts.record_cut("speaker-turn-seam", cut, owner, corrected="turn dropped whole")  # ORW-1208: the amplifier is counted, with hash and chars, never silent
+        _seam_cuts = list(seam.take_cuts())
+        if _seam_cuts:  # ORW-1208 / ORW-1259: the amplifier is counted, never silent: ONE ledger line for the chunk's whole-turn cuts (characters summed)
+            _guard_cuts.record_cut("speaker-turn-seam", "".join(_seam_cuts), owner, corrected="turn dropped whole")
+        for cut in _seam_cuts:
             idx = round_response.rfind(cut)
             if idx >= 0:
                 round_response = round_response[:idx] + round_response[idx + len(cut):]
@@ -8497,6 +8531,8 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
             screened, role_drops = await chat_helpers.screen_role_claims_ex(owner, clean)
     except Exception:
         screened, role_drops = clean, ()
+    for _rd in (role_drops or ()):  # ORW-1259: every role-claim unit cut leaves a ledger line
+        _guard_cuts.record_cut("role-claim", _rd, owner)
     # ORW-205: a stated premiere headcount the engine's live count contradicts is dropped here, sentence by
     # sentence. A wrong count is not a fabricated outcome, so a chunk it empties gets NO cutaway line (and
     # no cut-streak step) below: it is simply not shown. The drop is mirrored like any other, because the
@@ -8508,6 +8544,8 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
         from src import orwell_comp_repeat as _cr
         screened, _cr_drops = _cr.screen(owner, screened)
         if _cr_drops:
+            for _cr_r, _cr_s in _cr_drops:  # ORW-1259: each repeated competition sentence cut leaves a ledger line
+                _guard_cuts.record_cut("comp-repeat", _cr_s, owner)
             logger.warning("[orwell] comp-repeat cut %d sentence(s) for user=%s (%s)", len(_cr_drops), owner, ",".join(sorted({r for r, _ in _cr_drops})))
             emptied_by_repeat = bool(_pre_repeat.strip()) and not screened.strip()
     except Exception as _fs_exc:
@@ -8531,8 +8569,8 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
                 _line = (await chat_helpers.guard_emptied_cutaway(owner)) or _SCENE_CUTAWAY_LINE  # ORW-10: 2nd consecutive emptied turn => the plain engine-true line
         except Exception:
             _line = _SCENE_CUTAWAY_LINE
-        return _GuardedScene(_line, False, True, tuple(role_drops), screened, _rewrite)
-    return _GuardedScene(guarded, False, cutaway_emitted, tuple(role_drops), screened, _rewrite)
+        return _GuardedScene(_line, False, True, tuple(role_drops), _pre_repeat, _rewrite)  # ORW-1259 (R5-3): the mirror pair starts at the text BEFORE the comp-repeat screen, so the cut reaches round_texts
+    return _GuardedScene(guarded, False, cutaway_emitted, tuple(role_drops), _pre_repeat, _rewrite)
 
 
 def _ooc_segments(chunk: str, in_aside: bool) -> "tuple[list[tuple[str, bool]], bool]":
@@ -8592,6 +8630,8 @@ async def _screen_aside_text(text: str, owner) -> str:
             if count and p and chat_helpers._sentence_has_headcount_claim(p) and not await chat_helpers.screen_streamed_headcount(owner, p):
                 continue
             kept.append(p)
+        if len(kept) < len(parts):  # ORW-1259: the aside screen drops whole sentences; one ledger line for the characters
+            _guard_cuts.record_cut("aside-screen", text, owner, chars=len(text) - len("".join(kept)))
         return "".join(kept)
     except Exception:
         return text
@@ -10829,6 +10869,7 @@ async def _stream_agent_loop_impl(
         try:
             from src import orwell_sync_ledger as _led_begin
             _ledger_turn_token = _led_begin.begin_turn(owner)  # ORW-435: writes from here to record_turn are inside this turn's own beat movement
+            _guard_cuts.set_turn_context(owner, turn_id=f"t{_ledger_turn_token}", round_no=0)  # ORW-1259: a cut's ledger line names this turn
             if _ledger_turn_tokens is not None:
                 _ledger_turn_tokens.append(_ledger_turn_token)
         except Exception as _fs_exc:
@@ -10902,6 +10943,7 @@ async def _stream_agent_loop_impl(
             messages.append({"role": "system", "content": _rc_note})
             _note_belt(owner, "recap-replay")
     for round_num in range(1, max_rounds + 1):
+        _guard_cuts.set_turn_context(owner, round_no=round_num)  # ORW-1259: a cut's ledger line names its round
         _round_finish_reason = None
         round_response = ""
         round_reasoning = ""  # reasoning_content deltas (DeepSeek-thinking, vLLM --reasoning-parser)
@@ -11658,6 +11700,7 @@ async def _stream_agent_loop_impl(
                                     round_response, _complete, _clean, split_pattern=r"(?<=[.!?\n;])")
                                 _orphan, _clean = _orphan_continuation_split(_clean, _prev_chunk_dropped)  # ORW-437
                                 if _orphan:
+                                    _guard_cuts.record_cut("orphan-continuation", _orphan, owner)  # ORW-1259
                                     round_response = _apply_mirror_ops(round_response, ((_orphan, ""),))  # stored text agrees with what the player is shown
                                 _shown_piece = ""
                                 if (_clean and not _scene_broken and not _round_visible_emitted
@@ -11738,6 +11781,7 @@ async def _stream_agent_loop_impl(
                                     if not _scene_broken:
                                         round_response = _apply_mirror_ops(round_response, _guarded.mirror_ops)
                                     if _pd_rw_pending is not None:
+                                        _guard_cuts.record_cut("predisplay-withhold", "", owner, chars=max(0, len(_pw_in or "") - len(_guarded_text or "")), rewrite=True)  # ORW-1259: the held-back sentence(s) are rewritten
                                         # ORW-408: stored text must equal what was shown: cut the raw round buffer to exactly the emitted text (the earlier emitted text + the kept prefix of this chunk),
                                         # never by searching for the withheld sentence (a guard may have rewritten it, leaving it in the stored text).
                                         round_response = _round_emitted_text + (_guarded_text or "")
@@ -11971,6 +12015,7 @@ async def _stream_agent_loop_impl(
             _game_buf = ""
             _orphan_f, _clean = _orphan_continuation_split(_clean, _prev_chunk_dropped)  # ORW-437: same rule for the round's trailing fragment
             if _orphan_f:
+                _guard_cuts.record_cut("orphan-continuation", _orphan_f, owner)  # ORW-1259
                 round_response = _apply_mirror_ops(round_response, ((_orphan_f, ""),))
             if (_clean and not _scene_broken and not _round_visible_emitted and _replays_shown(_clean, full_response)):
                 _record_replay_drop(owner, _clean)  # ORW-1360
