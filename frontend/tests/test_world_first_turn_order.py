@@ -112,7 +112,7 @@ def test_off_assembled_prompt_and_requests_equal_the_fixed_fixture(monkeypatch):
     _run(oe.get_moment_prompt("social", user="u"))
     _run(oe.get_moment_prompt("social", user="u", world_first=False, snapshot_id="6:m1"))
     _run(oe.note_message("m1", user="u"))
-    assert sent == [("getMomentPrompt", {"moment": "social"}), ("getMomentPrompt", {"moment": "social"}), ("noteMessage", {"messageId": "m1"})]
+    assert sent == [("getMomentPrompt", {"moment": "social"}), ("getMomentPrompt", {"moment": "social"}), ("noteMessage", {"messageId": "m1", "bedTrades": True})]
 
 
 def test_off_the_message_is_announced_with_no_fold_settle_before_it(monkeypatch):
