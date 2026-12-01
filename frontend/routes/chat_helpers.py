@@ -11235,6 +11235,12 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
     # return was read here as "extraction declined, write the floor digest"); (2) a turn whose scene the
     # in-loop 0055 belt already STAGED (#1728 defer-fold-to-settle: staged now, committed next turn, so
     # beatSeq has not moved and no model tool_start named a write). A second digest would double-fold it.
+    # Review of #3136 (ORW-771/919): a hidden BEAT cue turn (vote / draw / ceremony result / decision) voices a beat the engine ALREADY committed, and the
+    # player only pressed Continue. Its "player message" is production's instruction, so the fallback would fold that hidden text into the record as
+    # something the player said ("Scene (auto-recorded): the player said: '(Production cue ...'"). There is no player scene to fold: stand down.
+    if is_beat_cue_message(player_message):
+        logger.info("[orwell] E22 guard: stood down - a hidden beat cue turn (the engine committed the beat; the player said nothing) user=%s", user)
+        return False
     from src.ooc_aside import is_aside_only
     if is_aside_only(narration) or is_aside_only(player_message):
         logger.info("[orwell] E22 guard: stood down — OOC aside turn (ORW-185) user=%s", user)
