@@ -34,9 +34,10 @@ describe("world first: the minute step and the tick leave the society's inputs a
     }, 120_000);
     it(`seed ${seed}: the minute step never touches the base map, the tick count or the shared stream's inputs`, async () => {
       const on = await twin(seed, true);
+      on.live.premiereEntrance = undefined; on.live.champagneCircle = undefined; // main now holds the opening circle until calm releases it; the step waits for the house, so start from a calm house
       const base = JSON.stringify([...on.presenceBase].sort()), count = on.presenceTickCount;
       let moved = 0;
-      for (let k = 0; k < 300; k++) moved += on.presenceStepForMinutes(90, 7000 + k * 90).length;
+      for (let k = 0; k < 300; k++) { on.worldFirstMsgNo++; moved += on.presenceStepForMinutes(90, 7000 + k * 90).length; } // each step is one more message (the owners' bound counts messages)
       expect(moved).toBeGreaterThan(5);
       expect(JSON.stringify([...on.presenceBase].sort())).toBe(base);
       expect(on.presenceTickCount).toBe(count);

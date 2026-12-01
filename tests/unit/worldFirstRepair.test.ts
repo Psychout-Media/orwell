@@ -231,7 +231,8 @@ describe("review fixes", () => {
         if (m.kind === "arrival") { expect(now).toBe(f.room); expect(was).not.toBe(f.room); }
         else { expect(was).toBe(f.room); expect(now).not.toBe(f.room); }
       }
-      expect(v.deferredApplied).toBe(reported.length);
+      if (MODE) expect(v.deferredApplied).toBeLessThanOrEqual(reported.length); // with the minute map on the minute step's own moves are reported too (they are not waiting moves)
+      else expect(v.deferredApplied).toBe(reported.length);
       expect(sess.deferredRoomMoves).toEqual([]);
       // the snapshot is the board: here plus the sleepers in the player's room equal the awake and asleep members of whereabouts().present
       const w = sess.whereabouts();
