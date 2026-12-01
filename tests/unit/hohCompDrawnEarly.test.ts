@@ -83,3 +83,47 @@ describe("ORW-1257 - the HOH competition is drawn before the approach card", () 
     expect(probe.position(), "the early draw did not move the stream").toBe(twin.position());
   });
 });
+
+describe("ORW-1257 review fix - the announced competition is the staged competition", () => {
+  const commit = (seed: number, s: LiveSeasonState, ctx: SeasonCtx): SeededRandom => {
+    const r = beatRng(seed, s);
+    applyDecision(s, { kind: "comp-round", intent: "compete" }, ctx, r);
+    return r;
+  };
+  const snapshot = (s: LiveSeasonState) => JSON.stringify({ c: s.competition, h: s.compHistory, a: s.active, p: s.pending });
+
+  for (const seed of [1, 7, 42, 99, 123]) {
+    it(`seed ${seed}: nothing changed between card and commitment - identical to the plain draw-then-roll order (competition, result, drops, history, stream)`, () => {
+      const a = toApproachCard(seed);
+      const b = toApproachCard(seed);
+      b.s.hohComp = undefined; // the pre-change engine: no stored competition, draws at the commitment
+      const ra = commit(seed, a.s, a.ctx);
+      const rb = commit(seed, b.s, b.ctx);
+      expect(snapshot(a.s)).toBe(snapshot(b.s));
+      expect(ra.position()).toBe(rb.position());
+      expect(ra.next()).toBe(rb.next());
+    });
+
+    it(`seed ${seed}: the pool setting flipped between the card and the commitment - the staged competition is the announced one, the stream still advances by one draw`, () => {
+      const a = toApproachCard(seed);
+      const b = toApproachCard(seed);
+      const announced = a.s.hohComp!;
+      const flipped = { ...a.ctx, expandedComps: true, moreComps: true };
+      const ra = commit(seed, a.s, flipped);
+      expect(competitionPresentation(a.s)!.def.id).toBe(announced);
+      expect(a.s.compHistory!.hoh.at(-1)).toBe(announced);
+      // the stream position equals the unflipped commit's (same number of draws)
+      const rb = commit(seed, b.s, b.ctx);
+      expect(ra.position()).toBe(rb.position());
+    });
+
+    it(`seed ${seed}: a save and restore between the card and the commitment keeps the stored competition`, () => {
+      const a = toApproachCard(seed);
+      const announced = a.s.hohComp!;
+      const restored = JSON.parse(JSON.stringify(a.s)) as LiveSeasonState;
+      expect(restored.hohComp).toBe(announced);
+      commit(seed, restored, { ...a.ctx, expandedComps: true, moreComps: true });
+      expect(competitionPresentation(restored)!.def.id).toBe(announced);
+    });
+  }
+});

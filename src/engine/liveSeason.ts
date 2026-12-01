@@ -1633,7 +1633,10 @@ function resolveHohBeat(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSourc
     // Resolve ONCE with the baseline RNG pattern (byte-identical crown), then stage the reveals. The
     // committed `s.compIntent` (round 1's approach) is NOT cleared here — `advanceCompetition` consumes
     // it as round 1's expression and reveals the first drop, so round 1 is asked exactly once.
-    const def = threePart ? finalHohPartDef(part, rng) : drawFor(s, "hoh", rng, ctx);
+    // ORW-1257: the competition announced at the card is the one staged. The draw is STILL taken from the real stream (so every later roll
+    // is unchanged) but its value is discarded when the card stored one - a setting changed between card and commitment cannot swap it.
+    const drawn = threePart ? finalHohPartDef(part, rng) : drawFor(s, "hoh", rng, ctx);
+    const def = (s.hohComp ? competitionById(s.hohComp) : undefined) ?? drawn;
     const result = resolveComp(field, def, ctx, rng, s.compIntent ?? "compete", threePart && part === 2);
     if (threePart) s.finalHohPart = part; // 0128: the live part (crownCompetition advances it); persisted so a restart resumes
     else recordDraw(s, "hoh", def); // committed for the week — the next hoh draw avoids it (0042)
