@@ -28,6 +28,8 @@ export interface GameEvent {
   content: string;
   /** ORW-609: the `kind` a recorded player scene was filed under (bonding / conflict / alliance ...). ENGINE-ONLY (the bond record reads it); never projected. Absent on every other event. */
   interactionKind?: string;
+  /** ORW-833: who TOOK PART in a recorded player scene (the player, the initiator and the named partners), as against the room's bystanders who also heard it. ENGINE-ONLY; never projected. Absent on every other event. */
+  sceneParties?: readonly EntityId[];
   /** Content before any hidden-element / player-subject / scheme-target enrichment. Used by getOffscreenSceneSkeletons to return only the Vault-free public projection. */
   baseContent?: string;
   /**
@@ -78,4 +80,19 @@ export function validateEvent(event: GameEvent): void {
  */
 export function sceneKindOf(e: { type: string; interactionKind?: string }): string {
   return e.type === "conversation" && e.interactionKind ? e.interactionKind : e.type;
+}
+
+/**
+ * ORW-833: the people IN a scene and the people who only WATCHED it, read the same way for every scene. An off-screen scene keeps its people in `witnessSet` and its
+ * onlookers in `houseLife.seenBy`; a recorded player scene keeps everyone who heard it in `witnessSet` (ORW-1226/TC-5.6) and its people in `sceneParties`, so the rest
+ * of its witness set are its onlookers. An event without `sceneParties` reads exactly as before.
+ */
+export function scenePeople(e: { witnessSet: readonly EntityId[]; sceneParties?: readonly EntityId[] }): readonly EntityId[] {
+  return e.sceneParties ?? e.witnessSet;
+}
+export function sceneOnlookers(e: { witnessSet: readonly EntityId[]; sceneParties?: readonly EntityId[]; houseLife?: { seenBy?: readonly EntityId[] } }): readonly EntityId[] {
+  const seen = e.houseLife?.seenBy ?? [];
+  if (!e.sceneParties) return seen;
+  const parties = new Set(e.sceneParties);
+  return [...seen, ...e.witnessSet.filter((id) => !parties.has(id) && !seen.includes(id))];
 }
