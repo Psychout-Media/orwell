@@ -276,7 +276,8 @@ describe("the cue comes from slice S3's room event log (review Q)", () => {
     const me = sess.house.player.id as string;
     await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
     const live = sess.live; // no whole-house event in session (the game starts inside the premiere entrances, where the board lists everyone as present)
-    live.premiereEntrance = undefined; live.champagneCircle = undefined; live.pending = undefined; live.competition = undefined; live.ceremony = undefined; sess.ceremonyBeat = null;
+    live.premiereEntrance = undefined; live.champagneCircle = undefined; live.pending = undefined; live.competition = undefined; live.ceremony = undefined; sess.ceremonyBeat = null; sess.ceremonyHeld = null;
+    for (const [id, room] of sess.presenceBase ?? []) if (sess.presence.has(id)) sess.presence.set(id, room); // main's game start gathers the champagne circle: let everyone go back to where the house had them
     sess.settleWorld({ messageId: "m1", worldFirst: true });
     const npc = sess.house.npcs.map((n: any) => n.id as string).find((id: string) => sess.presence.get(id) !== sess.presence.get(me) && !sess.notYetArrived?.()?.has(id));
     const mine = sess.presence.get(me);
