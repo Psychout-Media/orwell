@@ -3,6 +3,7 @@ labelling gaps (stream call class, per-turn id) are closed. Invented ids only; n
 import asyncio
 import importlib
 import json
+import re
 import time
 
 import pytest
@@ -105,3 +106,124 @@ def test_stream_record_carries_the_call_class(monkeypatch):
     asyncio.run(run())
     assert seen["call_class"] == "narration"
     assert "call_class" not in seen["impl_kwargs"]
+
+
+# ---- repair round: the reviewer's invented ledger (two users, a junk row, bad types), one implementation of each number ----
+
+def _reviewer_ledger(tmp_path):
+    rows_a = [
+        {"session": "s1", "sentencesCut": 3, "cutsByGuard": {"presence-wall": 3}, "beltsFired": {"reply-redo": 1}},
+        {"session": "s1", "sentencesCut": 2, "desyncDetected": True},
+        {"session": "s1", "sentencesCut": "7"},          # a string is not an integer: unreadable
+        {"session": "s1", "sentencesCut": True},         # a boolean is not a count: unreadable
+        {"session": "s1", "sentencesCut": 1.5},          # nor is a float
+        {"session": "s2", "sentencesCut": 4},
+        {"session": "s2"},
+        "junk row",
+    ]
+    rows_b = [{"session": "s9", "sentencesCut": 100}, {"session": "s9", "sentencesCut": 5}]
+    p = tmp_path / "ledger.json"
+    p.write_text(json.dumps({"alice": rows_a, "bob": rows_b}))
+    (tmp_path / "ttfw.jsonl").write_text("\n".join(json.dumps({"ttfw_ms": v}) for v in (100, 200, 300, 400)) + "\n")
+    return p
+
+
+def test_non_integer_cut_values_are_unreadable_rows_not_cuts(tmp_path, monkeypatch):
+    monkeypatch.setattr(ledger, "LEDGER_PATH", _reviewer_ledger(tmp_path))
+    r = ledger.accuracy_report("alice", session="s1")
+    assert r["unreadableRows"] == 3
+    assert r["sentencesCut"] == 5 and r["repliesWithCuts"] == 2 and r["turns"] == 2
+    assert r["ttfwMedianMs"] == 250  # one formula for the median
+    whole = ledger.accuracy_report("alice")
+    assert whole["unreadableRows"] == 4 and whole["sentencesCut"] == 9  # the junk row is unreadable too
+
+
+def test_the_report_says_how_many_removal_sites_are_counted():
+    r = ledger.accuracy_report("nobody")
+    assert r["removalSitesCounted"] == len(ledger.REMOVAL_SITES_COUNTED)
+    assert r["removalSitesKnown"] == len(ledger.REMOVAL_SITES_COUNTED) + len(ledger.REMOVAL_SITES_NOT_COUNTED)
+    assert r["removalSitesKnown"] > r["removalSitesCounted"]
+    assert r["sentencesCutNote"] == "counted at %d of %d known removal sites" % (r["removalSitesCounted"], r["removalSitesKnown"])
+    assert not set(ledger.REMOVAL_SITES_COUNTED) & set(ledger.REMOVAL_SITES_NOT_COUNTED)
+
+
+def test_the_doctor_prints_what_the_report_function_returns(tmp_path, monkeypatch):
+    import os
+    import sys
+    import subprocess
+    p = _reviewer_ledger(tmp_path)
+    monkeypatch.setattr(ledger, "LEDGER_PATH", p)
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    src = open(os.path.join(root, "deploy", "orwell-doctor.sh"), encoding="utf-8").read()
+    fn = re.search(r"^accuracy_report_check\(\) \{.*?^\}\n", src, re.S | re.M).group(0)
+    script = 'info() { echo "info: $*"; }\n' + fn + "\naccuracy_report_check\n"
+    env = dict(os.environ, APP_DIR=root, ORWELL_PYTHON=sys.executable, ORWELL_SYNC_LEDGER=str(p), ORWELL_TTFW_FILE=str(tmp_path / "ttfw.jsonl"))
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=60).stdout
+    lines = [ln for ln in out.splitlines() if ln.startswith("info: accuracy")]
+    a1 = ledger.accuracy_report("alice", session="s1")
+    want = "info: accuracy alice season s1 (%d turns): sentences cut %d (in %d replies" % (a1["turns"], a1["sentencesCut"], a1["repliesWithCuts"])
+    assert any(ln.startswith(want) for ln in lines), out
+    assert any("alice season s1" in ln and "median time to first word 250ms" in ln and "unreadable rows 3" in ln for ln in lines), out
+    assert any(ln.startswith("info: accuracy bob season s9 (2 turns): sentences cut 105") for ln in lines), out
+    assert all("counted at" in ln for ln in lines), out
+
+
+def test_the_ttfw_read_is_bounded_by_a_tail_and_the_file_by_a_cap(tmp_path, monkeypatch):
+    p = tmp_path / "ttfw.jsonl"
+    old = json.dumps({"ttfw_ms": 99999}) + "\n"
+    new = json.dumps({"ttfw_ms": 100}) + "\n"
+    with open(p, "w") as f:
+        for _ in range(300000):
+            f.write(old)
+        for _ in range(2000):
+            f.write(new)
+    assert p.stat().st_size > 5_000_000
+    reads = []
+    real_open = open
+
+    def spy(path, *a, **kw):
+        h = real_open(path, *a, **kw)
+        if str(path) == str(p):
+            orig = h.read
+            def counted(n=-1, _o=orig):
+                d = _o(n)
+                reads.append(len(d))
+                return d
+            h.read = counted
+        return h
+    with monkeypatch.context() as m:
+        m.setattr("builtins.open", spy)
+        assert ttfw.median_ttfw_ms() == 100  # only the tail was read
+    assert sum(reads) < 400_000
+    # the writer trims the file once it passes the cap, keeping the newest lines
+    monkeypatch.setattr(ttfw, "JSONL_MAX_BYTES", 200_000)
+    monkeypatch.setattr(ttfw, "JSONL_KEEP_LINES", 1000)
+    rec = ttfw.TurnRecord("sid")
+    rec.first_word()
+    ttfw.end_turn(rec)
+    assert p.stat().st_size < 200_000
+    last = p.read_text().splitlines()[-1]
+    assert json.loads(last)["ttfw_ms"] is not None
+
+
+def test_player_voice_withheld_sentences_reach_the_turn_row(monkeypatch):
+    import asyncio as _a
+    from src import agent_loop, engine_read_cache, player_voice_guard as pvg
+    monkeypatch.setattr(pvg, "enabled", lambda: True)
+    monkeypatch.setattr(engine_read_cache, "peek", lambda *a, **k: {"started": True})
+    monkeypatch.setattr(pvg, "screen", lambda text, msg, st, in_quote=False: ("kept.", [("f1", "one."), ("f2", "two.")]))
+    kept, ops = _a.run(agent_loop._player_voice_guard("one. two. kept.", "p", "hello there", {}))
+    assert kept == "kept." and len(ops) == 2
+    _turn()
+    assert ledger.get_recent("p")[0]["cutsByGuard"] == {"player-voice": 2}
+
+
+def test_the_other_two_wired_sites_call_the_counter():
+    """role-claim and comp-repeat removals call the counter (source check: their engine setup is too heavy for a unit test)."""
+    import inspect
+    from routes import chat_helpers
+    from src import agent_loop
+    assert 'note_guard_sample(user, "role-claim"' in inspect.getsource(chat_helpers._screen_role_claims_core)
+    assert '_note_cut(owner, "comp-repeat"' in inspect.getsource(agent_loop._emit_guarded_scene)
+    for site in ("_player_voice_guard", "_screen_role_claims_core", "_emit_guarded_scene (comp-repeat)"):
+        assert site in ledger.REMOVAL_SITES_COUNTED

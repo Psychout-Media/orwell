@@ -264,47 +264,26 @@ PY
   if (( n > 0 && des * 2 > n )); then warn "$msg"; else info "$msg"; fi
 }
 
-# ORW-1252: the turn contract's accuracy numbers over the retained ledger rows (numbers only, no thresholds). Same fields as `accuracy_report` in orwell_sync_ledger.py.
+# ORW-1252: the turn contract's accuracy numbers, one line per user and season, numbers only, no thresholds. The numbers come from `accuracy_reports_all` in orwell_sync_ledger.py
+# (the same function the admin health report calls): nothing is re-derived here, this only prints what it returns.
 accuracy_report_check() {
-  local f="${ORWELL_SYNC_LEDGER:-${APP_DIR}/frontend/data/orwell_sync_ledger.json}" t="${ORWELL_TTFW_FILE:-${APP_DIR}/frontend/data/ttfw.jsonl}" line
+  local f="${ORWELL_SYNC_LEDGER:-${APP_DIR}/frontend/data/orwell_sync_ledger.json}" py="${ORWELL_PYTHON:-${APP_DIR}/venv/bin/python}" out
   [[ -r "$f" ]] || return 0
-  line="$(python3 - "$f" "$t" 2>/dev/null <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1], encoding="utf-8"))
-rows = [r for v in d.values() if isinstance(v, list) for r in v if isinstance(r, dict)]
-def ints(r, k):
-    v = r.get(k)
-    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
-def belts(r):
-    b = r.get("beltsFired")
-    return [str(k) for k in b] if isinstance(b, dict) else []
-n = len(rows)
-cuts = sum(ints(r, "sentencesCut") for r in rows)
-cr = sum(1 for r in rows if ints(r, "sentencesCut"))
-des = sum(1 for r in rows if r.get("desyncDetected") is True)
-redo = sum(1 for r in rows if any(b.startswith("reply-redo") for b in belts(r)))
-fb = sum(1 for r in rows if any(b.startswith(("fallback-line:", "forced-tool-fallback-line")) for b in belts(r)))
-unv = sum(1 for r in rows if any("unvoiced" in b for b in belts(r)))
-vals = []
-try:
-    for ln in open(sys.argv[2], encoding="utf-8").readlines()[-500:]:
-        try:
-            v = json.loads(ln).get("ttfw_ms")
-        except Exception:
-            continue
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            vals.append(int(v))
-except OSError:
-    pass
-vals.sort()
-med = "%dms" % vals[len(vals) // 2] if vals else "n/a"
-print("%d|%d|%d|%d|%d|%d|%d|%s" % (n, cuts, cr, des, redo, fb, unv, med))
+  [[ -x "$py" ]] || py="$(command -v python3 || true)"
+  [[ -n "$py" ]] || return 0
+  out="$(cd "${APP_DIR}/frontend" 2>/dev/null && ORWELL_SYNC_LEDGER_FILE="$f" "$py" - 2>/dev/null <<'PY'
+import os
+from pathlib import Path
+from src import orwell_sync_ledger as led
+led.LEDGER_PATH = Path(os.environ["ORWELL_SYNC_LEDGER_FILE"])
+med = lambda r: "%dms" % r["ttfwMedianMs"] if r["ttfwMedianMs"] is not None else "n/a"
+for user, season, r in led.accuracy_reports_all():
+    print("accuracy %s season %s (%d turns): sentences cut %d (in %d replies; %s), out of sync %d, replies written twice %d, plain-line fallbacks %d, engine events not voiced %d (share voiced: not measured), median time to first word %s (all users), unreadable rows %d"
+          % (user, season or "-", r["turns"], r["sentencesCut"], r["repliesWithCuts"], r["sentencesCutNote"], r["desyncTurns"], r["redoTurns"], r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], med(r), r["unreadableRows"]))
 PY
-)" || line=""
-  [[ -n "$line" ]] || return 0
-  local n cuts cr des redo fb unv med
-  IFS='|' read -r n cuts cr des redo fb unv med <<<"$line"
-  info "accuracy (retained ${n} turns): sentences cut ${cuts} (in ${cr} replies), out of sync ${des}, replies written twice ${redo}, plain-line fallbacks ${fb}, engine events not voiced ${unv} (share voiced: not measured), median time to first word ${med}"
+)" || out=""
+  [[ -n "$out" ]] || { info "accuracy: report unavailable (python or ledger unreadable)"; return 0; }
+  while IFS= read -r line; do info "$line"; done <<<"$out"
 }
 
 # DEPLOY-10: nothing anywhere warned about disk pressure on the (12 GB default) LXC disk — it
