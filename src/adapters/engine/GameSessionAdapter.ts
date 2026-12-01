@@ -13988,9 +13988,11 @@ export class GameSessionAdapter implements GameSession {
     if (doneKey in done) return { landed: done[doneKey]! };
     const landed = !this.gossipConsequenceEnabled || !isMateriallyDistorted(belief);
     done[doneKey] = landed;
+    // ORW-1101 / ORW-1121: a confrontation, landed or misfired, leaves a trace: a scene the confronted houseguest was in and remembers. The wording names no fact. It is written
+    // BEFORE either branch folds, so a misfire's drop has a witnessed cause in the record (the houseguest's memory, the retrospective) - the cause (the belief was wrong) is still never said.
+    this.onPlayerEvent?.(`${this.nameOf(PLAYER)} confronts ${this.nameOf(npcId)} with something they have heard about them`, [PLAYER, npcId], "conversation");
     if (landed) {
       // ORW-1101: a real confrontation leaves a trace: a scene the confronted houseguest was in and remembers (a recorded interaction, so it folds like any scene). The wording names no fact: the player is the one who knows it.
-      this.onPlayerEvent?.(`${this.nameOf(PLAYER)} confronts ${this.nameOf(npcId)} with something they have heard about them`, [PLAYER, npcId], "conversation");
       this.persist();
     }
     if (!landed) {
