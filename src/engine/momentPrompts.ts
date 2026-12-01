@@ -1250,21 +1250,21 @@ function competitionFloorLines(cer: GameStateView["ceremony"]): string[] {
 /**
  * ORW-863 - who casts the eviction vote is an engine fact the speakers are handed, so a houseguest never says they have no vote when they do (off the block, not the HOH), nor
  * "before I vote" when they are one of the two on the block. The nominees never vote; the HOH votes only to break a tie; everyone else still in the house votes.
- * Until the veto is resolved (nominations, veto competition, veto ceremony) the block can still change, so the line says only the role rules and names nobody; once the block is final
- * (beat "eviction") it names the HOH and the nominees. Absent before the HOH or any nominee is set, and at the final eviction and finale (a different, open single vote or the jury).
- * On eviction day renderGameContext uses the existing "Eviction vote tonight" line instead.
+ * The line gives the role rules and names nobody (the block can still change until the veto is resolved), plus the player's OWN position stated plainly: the player is an engine
+ * fact too, and "the player included" would read as "the player votes" when they hold HOH or are nominated. Absent before the HOH or any nominee is set, and at the final
+ * eviction and finale (a different, open single vote or the jury). On eviction day renderGameContext uses the existing "Eviction vote tonight" line instead (so the phase
+ * "eviction" never reaches this function).
  */
-export function evictionVoteLines(cer: { hoh: { name: string } | null; nominees: Array<{ name: string }> }, phase: string | undefined): string[] {
+export function evictionVoteLines(
+  cer: { hoh: { id?: string } | null; nominees: Array<{ id?: string }> },
+  phase: string | undefined,
+  playerId?: string | null,
+): string[] {
   if (!cer.hoh && cer.nominees.length === 0) return [];
   if ((phase ?? "").startsWith("final")) return [];
-  if (phase !== "eviction") {
-    return [
-      "    Eviction vote (engine truth): the nominees do not vote, and the HOH does not vote either except to break a tie; every other houseguest still in the house does, the player included. The veto is not resolved yet, so who ends up on the block is not settled: never say who will or will not vote.",
-    ];
-  }
-  const out = [cer.hoh ? `the HOH ${cer.hoh.name}` : "", ...cer.nominees.map((n) => `${n.name} (on the block)`)].filter(Boolean);
+  const mine = playerId ? (cer.nominees.some((n) => n.id === playerId) ? "the player is a nominee and does not vote" : cer.hoh?.id === playerId ? "the player is the HOH and votes only to break a tie" : "the player is neither the HOH nor a nominee, so the player votes") : "";
   return [
-    `    Eviction vote (engine truth): ${out.join(", ")} cast no ballot of their own; the HOH votes only if the vote ties. Every other houseguest still in the house votes, the player included unless named here. A speaker who is not named here DOES have a vote; a nominee never speaks of voting.`,
+    `    Eviction vote (engine truth): the nominees do not vote, and the HOH does not vote either except to break a tie; every other houseguest still in the house does.${mine ? ` As for the player: ${mine}.` : ""} The veto is not resolved yet, so who ends up on the block is not settled: never say who will or will not vote.`,
   ];
 }
 
@@ -1400,7 +1400,7 @@ export function renderGameContext(view: GameStateView): string {
     // already has (who is on the block) are not enough: say who votes, and what that means for the player.
     ...(evictionDay && cer.nominees.length ? [`    Eviction vote tonight: the HOH and the nominees (${cer.nominees.map((n) => n.name).join(" and ")}) do not vote; everyone else does. ${playerNominated ? "The player IS on the block: only a houseguest who actually told them they would keep them may be said to have promised it." : "The player is NOT on the block, so nobody is deciding the player's fate tonight: no one promises or announces a vote to keep or to evict the player."}`] : []),
     // ORW-863: the same fact on the days before the eviction (once the block is settled); on eviction day the line above already says it.
-    ...(evictionDay ? [] : evictionVoteLines(cer, view.phase)),
+    ...(evictionDay ? [] : evictionVoteLines(cer, view.phase, view.player?.id)),
   ];
   const ceremonyAndFloorLines = [...ceremonyLines, ...competitionFloorLines(cer)];
   // E58: the in-game day index, derived from the ceremony cadence (Day 1 HOH → Day 5 eviction),

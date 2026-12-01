@@ -12,8 +12,8 @@ import type { LiveSeasonState } from "../../src/engine/liveSeason";
  * (no state set by hand) to the veto ceremony, and the context the narrator receives must name exactly the HOH and the two nominees as the people with no ballot. Roles only.
  */
 type Any = Record<string, any>;
-const HOH = { name: "Hana" };
-const NOMS = [{ name: "Ivo" }, { name: "Jun" }];
+const HOH = { id: "h", name: "Hana" };
+const NOMS = [{ id: "i", name: "Ivo" }, { id: "j", name: "Jun" }];
 const NAMES = ["Hana", "Ivo", "Jun", "Kai", "Lee"];
 
 /** Play a real seeded session until the structural beat is `target` (and no ceremony or decision is open when `quiet`). */
@@ -49,23 +49,18 @@ describe("the eviction vote line says only what is certain until the block is fi
       expect(line).toMatch(/nominees do not vote/);
     });
   }
+  it("the player's own position is stated plainly: voter, nominee, Head of Household", () => {
+    const at = (id: string) => evictionVoteLines({ hoh: HOH, nominees: NOMS }, "veto-ceremony", id)[0]!;
+    expect(at("p")).toMatch(/the player is neither the HOH nor a nominee, so the player votes/);
+    expect(at("i")).toMatch(/the player is a nominee and does not vote/);
+    expect(at("i")).not.toMatch(/player votes/);
+    expect(at("h")).toMatch(/the player is the HOH and votes only to break a tie/);
+    expect(at("h")).not.toMatch(/the player included|player votes\b(?! only)/);
+    for (const id of ["p", "i", "h"]) expect(at(id)).not.toMatch(/the player included/);
+    expect(evictionVoteLines({ hoh: HOH, nominees: NOMS }, "veto-ceremony")[0]).not.toMatch(/As for the player/);
+  });
   it("is empty when nobody holds the HOH yet and no one is nominated", () => {
     expect(evictionVoteLines({ hoh: null, nominees: [] }, "hoh-competition")).toEqual([]);
-  });
-  it("final nominees (eviction): names the HOH and nominees as having no ballot of their own, tie rule once, jury members are not counted", () => {
-    const [line] = evictionVoteLines({ hoh: HOH, nominees: NOMS }, "eviction");
-    for (const n of ["Hana", "Ivo", "Jun"]) expect(line).toContain(n);
-    for (const n of ["Kai", "Lee"]) expect(line).not.toContain(n);
-    expect(line!.match(/tie/g)!.length).toBe(1);
-    expect(line).not.toMatch(/NO ballot/);
-    expect(line).toContain("still in the house");
-  });
-  it("a tie: the HOH breaks it and only then", () => {
-    const [line] = evictionVoteLines({ hoh: HOH, nominees: NOMS }, "eviction");
-    expect(line).toMatch(/only if the vote ties/);
-  });
-  it("four left (one voter): same truthful wording, no crash", () => {
-    expect(evictionVoteLines({ hoh: HOH, nominees: NOMS }, "eviction").length).toBe(1);
   });
   it("final three and the finale (a jury phase where the house does not vote): absent", () => {
     for (const phase of ["final-eviction", "finale"]) expect(evictionVoteLines({ hoh: HOH, nominees: NOMS }, phase)).toEqual([]);
