@@ -150,8 +150,9 @@ def test_a_frozen_block_never_shows_text_the_final_render_hides(measured, case):
 
 
 def test_the_scrubs_are_really_on_in_the_harness(measured):
-    # otherwise the prefix test above is vacuous: the final render must actually hide the leak text
-    assert measured["scrubActive"]["npc"] and measured["scrubActive"]["op"], measured["scrubActive"]
+    # otherwise the prefix test above is vacuous: the final render must still redact a raw engine id (ORW-1361: the operator-aside
+    # SENTENCE scrub no longer runs on a game bubble, so that line renders as delivered)
+    assert measured["scrubActive"]["npc"] and not measured["scrubActive"]["op"], measured["scrubActive"]
 
 
 # ---- context markers: speech and asides depend on OTHER paragraphs, so they are never split across frozen chunks (ship gate F5) --------
@@ -177,7 +178,7 @@ def test_a_late_joining_mirror_paints_the_same_dom_as_the_sender(measured, case)
 
 
 def test_the_speech_cases_are_not_vacuous(measured):
-    assert measured["speechQuoteCountSettled"] == 1  # the settled render really collapses the restated answer
+    assert measured["speechQuoteCountSettled"] == 2  # ORW-1361: the settled render keeps the restated answer as delivered
     assert measured["speechContIndented"]  # ...and really indents a continued speech
 
 
@@ -205,10 +206,8 @@ def test_random_replies_settle_to_the_full_render(measured):
     assert r["endMismatch"] == 0, r["firstBad"]
 
 
-def test_the_restatement_watch_makes_exactly_the_f6_collapse_decision(measured):
-    """markdown.js keeps F-6's rules in two places (_collapseRestatedReply stays self-contained; createRestatementWatch is its
-    incremental twin). On random replies the watch must agree with the real function on the whole text and at every paragraph-aligned
-    prefix, and fed in random deltas it must never miss a collapse (an early yes only costs speed)."""
+def test_the_restatement_watch_never_asks_for_a_collapse(measured):
+    """ORW-1361: a restated reply renders as delivered, so the watch never asks for the whole-reply render, and no paragraph is lost."""
     w = measured["watch"]
-    assert w["cases"] == 150 and w["collapsing"] >= 20, w  # non-vacuous: plenty of replies really collapse
-    assert w["whole"] == 0 and w["prefix"] == 0 and w["falseNeg"] == 0, w
+    assert w["cases"] == 150, w
+    assert w["yes"] == 0 and w["cutOff"] == 0, w
