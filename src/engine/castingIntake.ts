@@ -80,6 +80,15 @@ export const CASTING_COVERAGE: ReadonlyArray<{ field: keyof CastingIntake; ask: 
 ];
 
 /**
+ * ORW-1176: the player's own age and look. Recorded, merged and echoed like a coverage field, but kept OUT of `CASTING_COVERAGE`
+ * (so `missing`/`next` and every older intake are unchanged). Neither gates `ready` or `finalizable`; both gate `identityOnFile`,
+ * which the front end's automatic finalize waits for, so a season never opens on a player aged 0 with a blank look. The producer
+ * is told to ask (see `renderGameContext`); a player who declines records "unstated" and is never re-asked.
+ */
+export const CASTING_IDENTITY_FIELDS: ReadonlyArray<keyof CastingIntake> = ["playerAge", "playerAppearance"] as const;
+const ALL_SCALAR_FIELDS: ReadonlyArray<keyof CastingIntake> = [...CASTING_COVERAGE.map(({ field }) => field), ...CASTING_IDENTITY_FIELDS];
+
+/**
  * Common synonyms the narration model actually emits for a casting field (issue #1033 / F-1). The
  * model proposes e.g. `name` when the engine field is `playerName`; without an alias the value lands
  * under an unrecognized key and is SILENTLY DROPPED (the intake stays empty, `createCharacter` never
@@ -117,6 +126,13 @@ const CASTING_KEY_ALIASES: Readonly<Record<string, keyof UpdateCastingReq>> = {
   pronouns: "genderPresentation",
   gender: "genderPresentation",
   gender_presentation: "genderPresentation",
+  // ORW-1176: the obvious synonyms for the player's age and look.
+  age: "playerAge",
+  player_age: "playerAge",
+  appearance: "playerAppearance",
+  look: "playerAppearance",
+  looks: "playerAppearance",
+  player_appearance: "playerAppearance",
 } as const;
 
 /**
@@ -159,7 +175,7 @@ export function aliasCastingKeys(req: object): UpdateCastingReq {
 export function mergeCastingUpdate(intake: CastingIntake, rawReq: UpdateCastingReq): CastingIntake {
   const req = aliasCastingKeys(rawReq);
   const next: CastingIntake = { ...intake, interviewNotes: [...intake.interviewNotes] };
-  for (const { field } of CASTING_COVERAGE) {
+  for (const field of ALL_SCALAR_FIELDS) {
     if (field === "interviewNotes") continue;
     const v = req[field];
     if (typeof v === "string" && v.trim().length > 0) next[field] = v.trim().slice(0, CASTING_LIMITS.scalarMax);
@@ -182,7 +198,7 @@ export function mergeCastingUpdate(intake: CastingIntake, rawReq: UpdateCastingR
 export function overwrittenScalars(intake: CastingIntake, rawReq: UpdateCastingReq): string[] {
   const req = aliasCastingKeys(rawReq);
   const hits: string[] = [];
-  for (const { field } of CASTING_COVERAGE) {
+  for (const field of ALL_SCALAR_FIELDS) {
     if (field === "interviewNotes") continue;
     const v = req[field];
     if (typeof v !== "string" || v.trim().length === 0) continue;
@@ -194,7 +210,7 @@ export function overwrittenScalars(intake: CastingIntake, rawReq: UpdateCastingR
 }
 
 /** The recognized casting fields — exactly the `UpdateCastingReq` keys (the coverage set). */
-const CASTING_FIELDS: ReadonlySet<string> = new Set<string>(CASTING_COVERAGE.map(({ field }) => field));
+const CASTING_FIELDS: ReadonlySet<string> = new Set<string>(ALL_SCALAR_FIELDS as readonly string[]);
 
 /**
  * Keys the caller passed that the engine did NOT merge (audit R4-01). A recognized synonym (`name`,
@@ -234,12 +250,14 @@ export function castingStatusOf(intake: CastingIntake, overwrote: string[] = [],
       if (next === null) next = ask;
     }
   }
+  for (const field of CASTING_IDENTITY_FIELDS) if (captured(intake, field)) known[field] = intake[field] as string;
   const status: CastingStatusView = {
     known,
     missing,
     next,
     ready: captured(intake, "playerName"),
     finalizable: castingFinalizable(intake),
+    identityOnFile: captured(intake, "playerAge") && captured(intake, "playerAppearance"),
   };
   if (overwrote.length > 0) status.overwrote = overwrote;
   // The player's own pronouns: nothing on file (not even a recorded "unstated" skip) means the producer asks once. Any recorded value,
@@ -250,7 +268,7 @@ export function castingStatusOf(intake: CastingIntake, overwrote: string[] = [],
 
 /** True when nothing has been captured yet (a fresh interview — nothing to persist or resume). */
 export function intakeIsEmpty(intake: CastingIntake): boolean {
-  return CASTING_COVERAGE.every(({ field }) => !captured(intake, field));
+  return ALL_SCALAR_FIELDS.every((field) => !captured(intake, field));
 }
 
 /**
