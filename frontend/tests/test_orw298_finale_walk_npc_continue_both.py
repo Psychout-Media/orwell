@@ -19,13 +19,14 @@ def test_npc_final_hoh_continue_on_both_steps_then_the_whole_finale():
         with sync_playwright() as pw:
             b = _launch(pw)
             page = _open(b, stack)
-            wait_card(page, "1 of 2")
-            for step in ("1 of 2", "2 of 2"):
+            # ORW-1195 (Ryne's ruling 2026-12-01): the third-place evictee gets goodbyes and an exit interview, so the final-eviction ceremony is 5 steps (decision/choose, result, goodbye, goodbye, exit-interview), not 2.
+            wait_card(page, "1 of 5")
+            for step in ("1 of 5", "2 of 5"):
                 wait_card(page, step)
                 before = beat_seq(stack)
                 click_continue(page)
                 wait_beat_after(stack, before, f"Continue on {step}")
-            no_watch_card(page, "after the result step")
+            wait_card(page, "3 of 5")  # ORW-1195: the goodbye steps follow the result step
             _finish(page, stack, [], want_kinds=("finale-statement", "finale-answer"), forbid_kinds=("juror-vote", "juror-question"))
             b.close()
 
@@ -61,6 +62,6 @@ def player_final_hoh_walk(strict):
                         click_continue(page)
                 else:
                     raise AssertionError("Continue never advanced the result step in three presses")
-            no_watch_card(page, "after the result step")
+            wait_card(page, "3 of 5")  # ORW-1195: the goodbye steps follow the result step
             _finish(page, stack, [], want_kinds=("finale-statement", "finale-answer"), forbid_kinds=("juror-vote",))
             b.close()
