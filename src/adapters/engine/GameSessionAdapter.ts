@@ -368,7 +368,7 @@ import {
   firstCeremonyBeatResolved, competitionDefFor,
   raiseSpectatorChoice as raiseSpectatorChoiceState, requestSelfEviction as requestSelfEvict, cancelSelfEviction as cancelSelfEvict, applySelfEviction, playerHasLeft,
   advanceClock, longNightRunning, competitionRoundHours, competitionCrownHours, advanceClockPerConversation, advanceClockPerMessage, playerTurnIn, playerRestDeficit, playerNightDeficit, napFactor, npcRestDeficit, isInertBeat, eventBeatHours, spreadClockHours, ceremonyRef, CEREMONY_STEP_TEXT,
-  honorWeight, recordWhy, preJuryEvictionCount, jurorsOf, nightBreakPending, markNightGateCrossed, vetoDrawStage, nightHeld, tickPremiereClock, PREMIERE_ENTRY_HOUR, PREMIERE_STEP_HOURS, competitionStagingData, validateCompetitionFiction, competitionPresentation,
+  honorWeight, recordWhy, voteChoice, preJuryEvictionCount, jurorsOf, nightBreakPending, markNightGateCrossed, vetoDrawStage, nightHeld, tickPremiereClock, PREMIERE_ENTRY_HOUR, PREMIERE_STEP_HOURS, competitionStagingData, validateCompetitionFiction, competitionPresentation,
   type LiveSeasonState, type WeekDigest, type SeasonCtx, type BeatEvent, type DecisionInput, type PendingDecision, type GoodbyeTone, type ExitStance, type SpectatorMode,
   type FinaleProgress, type EvictionProgress, type DailyRecapHook,
 } from "../../engine/liveSeason";
@@ -470,7 +470,8 @@ import {
   type ShowrunnerNote, type ThreadSignal,
 } from "../../engine/showrunner";
 import { SHOWRUNNER } from "../../engine/showrunnerConstants";
-import { derivedLoyalty, cohesionOf, mutualBond } from "../../engine/blocs";
+import { derivedLoyalty, cohesionOf, mutualBond, detectBlocs } from "../../engine/blocs";
+import { PactLedger, type BlocPact, type PactVerdict, pactProposer, pactTarget, targetLean, acceptsPact, pactStakes, pactPull, pactVerdict, defectsFromPact, pactBindsVote, pactAtCount, pactRollKey, pactAcceptKey } from "../../engine/blocPacts";
 import type { ReserveTwist, TwistKind } from "../../engine/reserveTwists";
 import type { CeremonyState, SessionCore, TrackedSighting } from "../../engine/sessionSnapshot";
 import { cloneSession, fastClone, retroArmedIntroductions } from "../../engine/sessionSnapshot";
@@ -2293,6 +2294,148 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-586 slice 4 - the Final-3 rival the final HOH keeps a final-two promise to (see `termKeepsOf`). */
   promiseFinalTwoFor(hoh: EntityId, rivals: readonly EntityId[]): EntityId | undefined {
     return this.termKeepsOf(hoh, "final-two").find((k) => k.keep && rivals.includes(k.subject))?.subject;
+  }
+
+  /**
+   * 0212 / ORW-1340 - THE BLOC VOTE PACT (`blocPacts.ts`). Allies whose eviction vote is live agree a target; each member's keep or break is their own keyed roll on a personality-and-stakes pull; a kept pact binds the
+   * ballot, a broken one leaves the member's own read and, when the count shows it, folds as a sealed betrayal (the 0143 break path, pool-split, nobody named). OPT-IN: `ORWELL_BLOC_PACT=1` (default OFF until the
+   * spec's calibration gates pass on a runner); off => no ledger, no hook, byte-identical. Played games only. Vault-class: nothing here reaches a view, a tool result or an admin projection; the narrator is handed
+   * only a pact the PLAYER agreed in the room (`blocPactsForNarrator`).
+   */
+  private blocPactEnabled = process.env.ORWELL_BLOC_PACT === "1";
+  setBlocPactEnabled(on: boolean): void { this.blocPactEnabled = on; }
+  private blocPactsOn(): boolean { return this.blocPactEnabled && this.live?.playedGame === true; }
+  private pactLedger(): PactLedger { return this.live?.blocPacts ? PactLedger.fromJSON(this.live.blocPacts) : new PactLedger(); }
+  /** The houseguests with a ballot at this eviction: living, not the HOH, not a nominee. */
+  private pactVoters(fn: readonly EntityId[]): EntityId[] {
+    const hoh = this.live?.hoh ?? undefined;
+    return this.livingIds().filter((id) => id !== hoh && !fn.includes(id));
+  }
+  private pactLoyaltyOf(id: EntityId): number { return Math.max(0, Math.min(1, derivedLoyalty(this.dispositionReadOf(id), this.emotionalReadOf(id), this.cultureMult("loyalty")))); }
+  /**
+   * Agree ONE pact: `proposer` puts `target` to `asked`; each NPC asked accepts on their own read (bond to the proposer, loyalty, own lean toward the target) and keyed roll; the player, when asked in a scene the
+   * recorder took, is in by their own word. Each NPC member's verdict is decided now on their own keyed roll, so it is stable across every read. Returns the row, or undefined when fewer than two agreed.
+   */
+  private agreePact(l: PactLedger, p: { proposer: EntityId; asked: readonly EntityId[]; target: EntityId; fn: readonly [EntityId, EntityId]; voters: readonly EntityId[]; source: "npc" | "player" }): BlocPact | undefined {
+    const s = this.live!;
+    const seed = this.gameSeed ?? 0;
+    const other = p.fn[0] === p.target ? p.fn[1] : p.fn[0];
+    const members: EntityId[] = [p.proposer], declined: EntityId[] = [];
+    for (const m of [...p.asked].sort()) {
+      if (m === p.proposer || members.includes(m)) continue;
+      if (m === PLAYER) { members.push(m); continue; } // the player said yes in the scene; the engine never decides for the player
+      const read = { bondToProposer: this.rel.bondStrength(m, p.proposer), loyalty: this.pactLoyaltyOf(m), lean: targetLean(this.rel.edge(m, p.target).threat, this.rel.edge(m, other).threat) };
+      if (acceptsPact(read, new SeededRandom(hashSeed(pactAcceptKey(seed, s.week, p.proposer, m))).next())) members.push(m); else declined.push(m);
+    }
+    if (members.length < 2) return undefined;
+    const id = `pact:${l.toJSON().seq + 1}`; // the id the row is about to get: the verdict key is known before the write
+    const needed = Math.floor(p.voters.length / 2) + 1;
+    const stakes = pactStakes(members.length, needed);
+    const verdicts: Record<string, PactVerdict> = {};
+    for (const m of members) {
+      if (m === PLAYER) continue;
+      const inside = members.filter((x) => x !== m);
+      const bondToMembers = inside.reduce((a, x) => a + this.rel.bondStrength(m, x), 0) / inside.length;
+      const weakestInside = Math.min(...inside.map((x) => this.rel.bondStrength(m, x)));
+      const pull = pactPull({ loyalty: this.pactLoyaltyOf(m), honesty: 1 - this.fakingCunningOf(m), bondToMembers, lean: targetLean(this.rel.edge(m, p.target).threat, this.rel.edge(m, other).threat), stakes });
+      verdicts[m] = pactVerdict({ pull, roll: new SeededRandom(hashSeed(pactRollKey(seed, id, m))).next(), defects: defectsFromPact(this.rel.bondStrength(m, other), weakestInside) });
+    }
+    return l.add({ week: s.week, ...(s.dayNumber !== undefined ? { day: s.dayNumber } : {}), proposer: p.proposer, members, declined, target: p.target, other, source: p.source, verdicts });
+  }
+  /**
+   * 0212 - the vote is live: the house's groups agree their pacts, once per week. A group is a detected bloc (0043) or a named alliance (0107), its NPC members with a ballot; the proposer is the group's 0172
+   * leader when they have a ballot, else the member most bonded to the rest; the target is the members' own vote reads (Borda, each read without the bloc or a pact), a member on the block shielded. A houseguest already in a pact this week is
+   * not asked again. Off / not a played game => nothing.
+   */
+  blocPactsAtTally(fn: readonly [EntityId, EntityId], voters: readonly EntityId[]): void {
+    const s = this.live;
+    if (!this.blocPactsOn() || !s) return;
+    const l = this.pactLedger();
+    if (l.formedIn(s.week)) return;
+    l.markFormed(s.week);
+    const c = this.ctx();
+    const groups: Array<{ members: EntityId[]; leader?: EntityId }> = [];
+    const seen = new Set<string>();
+    const push = (members: readonly EntityId[], leader?: EntityId): void => {
+      const ms = [...new Set(members)].filter((m) => this.livingIds().includes(m)).sort();
+      const key = ms.join(",");
+      if (ms.length < 2 || seen.has(key)) return;
+      seen.add(key);
+      groups.push({ members: ms, ...(leader !== undefined ? { leader } : {}) });
+    };
+    for (const b of detectBlocs({ rel: this.rel, active: s.active, ...(c.loyaltyOf ? { loyaltyOf: c.loyaltyOf } : {}), ...(c.allianceTie ? { tieBoost: c.allianceTie } : {}) })) push(b.members);
+    for (const a of this.alliances.all()) {
+      const roles = s.groupLife?.[a.id]?.roles ?? {};
+      push(a.members, a.members.find((m) => roles[m] === "leader"));
+    }
+    const taken = new Set<EntityId>(l.openIn(s.week).flatMap((p) => p.members));
+    for (const g of groups) {
+      const eligible = g.members.filter((m) => m !== PLAYER && voters.includes(m) && !taken.has(m));
+      if (eligible.length < 2) continue;
+      const proposer = pactProposer(eligible, (a, b) => this.rel.bondStrength(a, b), g.leader);
+      if (proposer === undefined) continue;
+      const target = pactTarget(fn, g.members, eligible, proposer, (m) => voteChoice(m, [fn[0], fn[1]], c, [], s.hoh ?? undefined)); // each member's OWN vote read (no bloc, no pact)
+      if (target === undefined) continue;
+      const row = this.agreePact(l, { proposer, asked: eligible, target, fn, voters, source: "npc" });
+      if (row) for (const m of row.members) taken.add(m);
+    }
+    s.blocPacts = l.toJSON();
+  }
+  /** 0212 - the nominee `voter`'s ballot is bound to vote out (a kept verdict on an open pact of this week), or undefined. Legality is a veto (`pactBindsVote`). */
+  blocPactBindFor(voter: EntityId, fn: readonly [EntityId, EntityId]): EntityId | undefined {
+    const s = this.live;
+    if (!this.blocPactsOn() || !s?.blocPacts || !this.livingIds().includes(voter)) return undefined;
+    return pactBindsVote(s.blocPacts.items, voter, fn, { player: PLAYER, hoh: s.hoh ?? undefined, week: s.week });
+  }
+  /**
+   * 0212 - the ballots are counted: each open pact resolves on what its members did (engine truth, kept in the Vault-class row). The ballots are SEALED (ORW-15): when the count shows the pact was broken (the
+   * target got fewer votes than the pact's ballots), every member who kept it folds the 0143 break, pool-split across the pact's other members (who could have broken it): a deal-broken memory and a trust drop
+   * each, no named claim, no witness fold. A break the count hides folds nothing. Never for the player as the wronged (nothing acts on the player's hidden read).
+   */
+  blocPactsAtCount(voteOf: ReadonlyMap<EntityId, EntityId>, votes: Readonly<Record<string, number>>, fn: readonly [EntityId, EntityId]): void {
+    const s = this.live;
+    if (!this.blocPactsOn() || !s?.blocPacts) return;
+    const l = this.pactLedger();
+    for (const p of l.openIn(s.week)) {
+      if (!fn.includes(p.target)) continue;
+      const at = pactAtCount(p, voteOf, votes);
+      if (!l.resolve(p.id, at.outcome) || !at.visibleBreak) continue;
+      for (const w of at.pool) {
+        if (w === PLAYER || at.outcome[w] !== "kept") continue;
+        const promisers = at.pool.filter((x) => x !== w);
+        if (promisers.length) this.applyBreakToWronged({ wronged: w, promisers, sealed: true, witnesses: [] });
+      }
+    }
+    s.blocPacts = l.toJSON();
+  }
+  /**
+   * 0212 - the scene recorder's pact: `proposer` (the player, or an NPC speaking to the player) put `target` to the others in the room. The engine decides everything after: the target must be a final nominee
+   * of a live vote; only houseguests with a ballot are asked; each NPC accepts on their own read; the player is in by their own word. Refused with a closed reason, never an error.
+   */
+  recordBlocPact(req: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }): { accepted: boolean; reason?: string } {
+    const s = this.live;
+    if (!this.blocPactsOn() || !s) return { accepted: false, reason: "off" };
+    const fn = s.finalNominees as [EntityId, EntityId] | undefined;
+    if (!fn || fn.length !== 2 || s.eviction) return { accepted: false, reason: "no-live-vote" };
+    if (!fn.includes(req.target)) return { accepted: false, reason: "not-a-nominee" };
+    const voters = this.pactVoters(fn);
+    if (!voters.includes(req.proposer)) return { accepted: false, reason: "no-ballot" };
+    if (req.proposer !== PLAYER && !req.present.includes(PLAYER)) return { accepted: false, reason: "player-absent" };
+    const l = this.pactLedger();
+    const taken = new Set<EntityId>(l.openIn(s.week).flatMap((p) => p.members));
+    if (taken.has(req.proposer)) return { accepted: false, reason: "already-in-a-pact" };
+    const asked = [...new Set(req.present)].filter((m) => m !== req.proposer && voters.includes(m) && !taken.has(m));
+    const row = this.agreePact(l, { proposer: req.proposer, asked, target: req.target, fn, voters, source: "player" });
+    if (!row) return { accepted: false, reason: "nobody-agreed" };
+    s.blocPacts = l.toJSON(); // the recorded scene that carried it commits and persists (recordInteraction's onPersist)
+    return { accepted: true };
+  }
+  /** 0212 - for the narrator's moment prompt: the open pacts THE PLAYER is in this week (agreed in a room the player was in): who said yes and the agreed target. Names only; never a keep chance, a verdict or a ballot. */
+  blocPactsForNarrator(): Array<{ target: NamedRef; with: NamedRef[] }> {
+    const s = this.live;
+    if (!this.blocPactsOn() || !s?.blocPacts) return [];
+    return PactLedger.fromJSON(s.blocPacts).openFor(PLAYER, s.week)
+      .map((p) => ({ target: { id: p.target, name: this.nameOf(p.target) }, with: p.members.filter((m) => m !== PLAYER).map((m) => ({ id: m, name: this.nameOf(m) })) }));
   }
 
   /** B4 slice 4 - `voter` voted `nominee` out: break the open assurance(s) they made to them (once) and the assured remembers. */
@@ -14223,6 +14366,8 @@ export class GameSessionAdapter implements GameSession {
       ...(this.endgameTrustEnabled && this.live?.playedGame === true ? { endgameFor: (t: EntityId, d: EntityId) => this.endgameFor(t, d) } : {}), // 0193
       ...(this.tellReactionsEnabled && this.npcTellsEnabled ? { moodTiltFor: (subject: EntityId, holder: EntityId) => this.moodTiltFor(subject, holder) } : {}),
       ...(this.lobbyingEnabled ? { pitchTiltFor: (subject: EntityId, holder: EntityId) => this.pitchTiltFor(subject, holder) } : {}),
+      // 0212 / ORW-1340: the bloc vote pact (opt-in; played games only). Off => no hook => byte-identical.
+      ...(this.blocPactsOn() ? { blocPactBindsVoteFor: (v: EntityId, fn: readonly [EntityId, EntityId]) => this.blocPactBindFor(v, fn), blocPactsAtTally: (fn: readonly [EntityId, EntityId], vs: readonly EntityId[]) => this.blocPactsAtTally(fn, vs), blocPactsAtCount: (vo: ReadonlyMap<EntityId, EntityId>, vt: Readonly<Record<string, number>>, fn: readonly [EntityId, EntityId]) => this.blocPactsAtCount(vo, vt, fn) } : {}),
       ...(this.assurancesEnabled ? { assuranceBindsVoteFor: (v: EntityId, fn: readonly [EntityId, EntityId]) => this.assuranceBindFor(v, fn), assuranceVoteFor: (n: EntityId, v: EntityId) => this.assuranceVoteFor(n, v), assuranceVotedOut: (v: EntityId, n: EntityId, among?: readonly EntityId[]) => this.assuranceVotedOut(v, n, among) } : {}),
       ...(this.triadsOn() ? { swingAtVote: (v: Parameters<NonNullable<SeasonCtx["swingAtVote"]>>[0]) => this.swingAtVote(v), triadsAtResult: (r: { evictee: EntityId; voteOf: Readonly<Record<EntityId, EntityId>>; hoh: EntityId | undefined }) => this.triadsAtResult(r) } : {}),
       ...(this.favorsOn() ? { favorsAtTally: (fn: readonly EntityId[], v: readonly EntityId[]) => this.favorsAtTally(fn, v), favorShieldFor: (n: EntityId, v: EntityId) => this.favorShieldFor(n, v) } : {}),
@@ -24226,7 +24371,9 @@ export class GameSessionAdapter implements GameSession {
     const votePromises = this.votePromisesForNarrator(); // ORW-750: the vote promises on the record, for each nominee (the week of a nomination only)
     const closed = this.dealsClosedForNarrator(); // ORW-930: last week's deals ran out at the roll and nothing said so
     const view8 = closed.length ? { ...view7, dealsClosed: closed } : view7;
-    const view = votePromises ? { ...view8, votePromises } : view8;
+    const view8v = votePromises ? { ...view8, votePromises } : view8;
+    const pactsNow = this.blocPactsForNarrator(); // 0212: the pacts the player agreed in the room this week (names and the target only)
+    const view = pactsNow.length ? { ...view8v, blocPacts: pactsNow } : view8v;
     // ORW-377 (zero clocks in the house): the narrator is handed the part of the day, never the clock time. A presentation-only swap on the NARRATION view (the HUD / getGameState view and every rule keep the engine clock).
     const narrView0 = req.zeroClocks === true && view.clockLabel !== undefined && typeof this.live?.nightDepth === "number"
       ? (({ clockLabel: _c, ...rest }) => ({ ...rest, clockBand: formatClockBandLabel(this.live!.nightDepth as number, this.live!.dayNumber ?? 1) }))(view)
