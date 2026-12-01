@@ -71,6 +71,7 @@ export class EngineCommandsAdapter implements EngineCommands {
    */
   private awakeProvider?: () => ReadonlySet<EntityId> | null;
   private sceneMemorySink?: (holders: readonly EntityId[], kind: string, subject?: EntityId) => void;
+  private pactSink?: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown;
   private promiseSink?: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean };
   private statementSink?: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean };
   private heardAboutMeSink?: (h: { teller: EntityId; listeners: EntityId[]; nature: "targeting" | "betrayal" }) => void;
@@ -214,6 +215,11 @@ export class EngineCommandsAdapter implements EngineCommands {
   }
 
   /** ORW-586 - wire the typed-promise writer so a recorded scene's `promise` becomes a termed open-ledger entry (and its assurance row). Unwired => inert. */
+  /** 0212 / ORW-1340 - wire the bloc vote pact writer so a recorded scene's `pact` is put to the room (the engine decides who agrees). Unwired => inert. */
+  setPactSink(fn: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown): void {
+    this.pactSink = fn;
+  }
+
   setPromiseSink(fn: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean }): void {
     this.promiseSink = fn;
   }
@@ -641,6 +647,11 @@ export class EngineCommandsAdapter implements EngineCommands {
         const heardBy = awakeNamed.filter((id) => id !== PLAYER && id !== from && id !== to); // B22: the other named, awake witnesses heard it
         this.assuranceSink({ from, to, kind: req.assurance.kind, sincerity, source: from === PLAYER ? "player" : "npc", ...(heardBy.length > 0 ? { heardBy } : {}) });
       }
+    }
+    // 0212 / ORW-1340: a vote pact put to the room rides the recorded scene. The proposer must be in the scene; the engine decides the rest (who agrees, who keeps it). Refused or malformed => ignored.
+    if (this.pactSink && req.pact && typeof req.pact.target === "string") {
+      const proposer = req.pact.from ?? req.initiator;
+      if (awakeNamed.includes(proposer)) { try { this.pactSink({ proposer, present: awakeNamed, target: req.pact.target }); } catch { /* ignored by design */ } }
     }
     // B24: an NPC's tell about the player rides the recorded scene (one per recorded scene; an idempotent replay returned earlier). The listeners are the scene's NAMED, awake NPCs (not the presence-expanded
     // bystanders); the teller is `from` (default the initiator). Inert unwired / flag off.

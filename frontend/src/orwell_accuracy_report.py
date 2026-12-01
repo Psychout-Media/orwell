@@ -73,6 +73,21 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
         return [str(b) for b in (e.get("counters") or {})] if isinstance(e.get("counters"), dict) else []
 
     # redo and the plain-line fallback are measurements in the row's own `counters` map; the older forced-tool fallback line is a belt and stays in `beltsFired`
+    # ORW-1259: the cut ledger (every cut, by rule: count and characters) and the replies whose stored text and round texts disagreed at save
+    ledger: dict[str, dict] = {}
+    for e in rows:
+        cl = e.get("cutLedger")
+        if not isinstance(cl, dict):
+            continue
+        for rule, v in cl.items():
+            n, ch = (strict_count(v.get("cuts")), strict_count(v.get("chars"))) if isinstance(v, dict) else (None, None)
+            if n is None or ch is None:
+                continue
+            o = ledger.setdefault(str(rule), {"cuts": 0, "chars": 0})
+            o["cuts"] += n
+            o["chars"] += ch
+    mismatches = ledger.get("round-text-mismatch", {}).get("cuts", 0)
+    ledger_cuts = {r: v for r, v in sorted(ledger.items()) if r != "round-text-mismatch"}
     redo = sum(1 for e in rows if any(b.startswith(REDO_BELTS) for b in _counters(e)))
     fb = sum(1 for e in rows if any(b.startswith(FALLBACK_LINE_BELT_PREFIXES) for b in _counters(e) + _belts(e)))
     unv = sum(1 for e in rows if any(UNVOICED_BELT_MARKER in b for b in _belts(e)))
@@ -80,6 +95,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_COUNTED) + len(REMOVAL_SITES_NOT_COUNTED)
     return {"turns": n, "unreadableRows": unreadable,
             "sentencesCut": cuts, "repliesWithCuts": cut_replies, "cutsByGuard": by_guard,
+            "cutLedgerByRule": ledger_cuts, "roundTextMismatches": mismatches,
             "removalSitesCounted": counted, "removalSitesKnown": known,
             "sentencesCutNote": f"counted at {counted} of {known} known removal sites",
             "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),

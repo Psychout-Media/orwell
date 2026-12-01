@@ -53,6 +53,7 @@ from routes.chat_helpers import (
     _last_message_ts,
     current_game_moment,
     refresh_framed_game_stamps,
+    note_reply_delivered,
     current_game_week,
     current_game_day,
 )
@@ -1825,8 +1826,11 @@ def setup_chat_routes(
                                     # what the narrator last saw rides on its reply's row, so a restart or another
                                     # window briefs "changed since your last turn" from here (K6 §5.1).
                                     brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
+                                    owner=ctx.user,  # ORW-1259: the cut ledger keys its counts by the owner
                                 )
                                 _final_saved = True
+                                if _saved_id and ctx.game_active:
+                                    await note_reply_delivered(ctx.user, full_response)  # ORW-1160: the moves this delivered reply names are now shown
                                 if _saved_id:
                                     # ADR 0012 §2.2/§3.3: carry the SERVER-MINTED message timestamp so
                                     # every window renders the identical time string (the sender no
@@ -1875,6 +1879,7 @@ def setup_chat_routes(
                             game_week=(current_game_week(ctx.user) if ctx.game_active else None),
                             game_day=(current_game_day(ctx.user) if ctx.game_active else None),
                             incognito=incognito,
+                            owner=ctx.user, session_id=session,  # ORW-1259: the cut ledger keys its counts by owner and session
                         )
                     raise
                 finally:
@@ -2132,7 +2137,11 @@ def setup_chat_routes(
                                     # what the narrator last saw rides on its reply's row, so a restart or another
                                     # window briefs "changed since your last turn" from here (K6 §5.1).
                                     brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
+                                    owner=ctx.user,  # ORW-1259: the cut ledger keys its counts by the owner
                                 )
+                                _final_saved = True
+                                if _saved_id and ctx.game_active:
+                                    await note_reply_delivered(ctx.user, full_response)  # ORW-1160: the moves this delivered reply names are now shown
                                 if _saved_id and ctx.game_active:
                                     # #1728 (B2, PR #1825 fix #2): the SAME row id `dataset.dbId`
                                     # (#1751) stamps client-side also anchors any fold THIS turn
@@ -2146,7 +2155,6 @@ def setup_chat_routes(
                                         logger.warning(
                                             f"Fold-ledger row-anchor attach failed session={session}: "
                                             f"{_anchor_e}")
-                                _final_saved = True
                                 if _saved_id:
                                     # ADR 0012 §2.2/§3.3: server-minted timestamp (see the chat-mode
                                     # save above) so all windows render the identical time string.
@@ -2198,6 +2206,7 @@ def setup_chat_routes(
                                 game_day=(current_game_day(ctx.user) if ctx.game_active else None),
                                 announcements=_owed_anns,
                                 incognito=incognito,
+                                owner=ctx.user, session_id=session,  # ORW-1259
                             )
                     except Exception:
                         logger.exception("Failed to save partial response on disconnect (session %s)", session)

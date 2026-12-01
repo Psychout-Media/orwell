@@ -192,6 +192,73 @@ describe("a waiting move's commit survives the minute step (review M)", () => {
 });
 
 describe("the minute step's memory survives a save and reload (review H1)", () => {
+  it("restore tolerates a worldFirst key with any field missing (a save from an earlier build); a key without a turn marker is no opted-in turn in progress; unknown fields are ignored", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orwell-s4h3-"));
+    const a = await mk(25, "u", dir);
+    await a.mcp.callTool("createCharacter", { playerName: "Wren Alder", seed: 25, archetype: "floater" });
+    await a.mcp.callTool("noteMessage", { messageId: "warm" });
+    for (let i = 0; i < 20; i++) { await a.mcp.callTool("noteMessage", { messageId: `t${i}`, worldFirst: true }); a.sess().settleWorld({ messageId: `t${i}`, worldFirst: true }); }
+    const s = a.sess();
+    const whole = JSON.parse(JSON.stringify(s.snapshot()));
+    expect(whole.worldFirst.turn).toBe("t19");
+    const keyless = JSON.parse(JSON.stringify(whole)); delete keyless.worldFirst;
+    for (const field of Object.keys(whole.worldFirst)) {
+      const hand = JSON.parse(JSON.stringify(whole)); delete hand.worldFirst[field]; hand.worldFirst.unknownExtra = { x: 1 };
+      expect(() => s.restore(hand), `field ${field} missing`).not.toThrow();
+      expect(Array.isArray(s.facts) && Array.isArray(s.settledViews) && s.shownHere instanceof Set, `field ${field} missing: defaults`).toBe(true);
+      if (field === "turn") { expect(s.worldFirstTurn).toBeNull(); expect(s.frozen).toBeNull(); expect(s.facts).toEqual([]); expect(s.settledViews).toEqual([]); expect(s.deferredRoomMoves).toEqual([]); } // equals a keyless restore where the marker is concerned
+      else expect(s.worldFirstTurn).toBe("t19");
+    }
+    s.restore(JSON.parse(JSON.stringify(keyless)));
+    expect({ t: s.worldFirstTurn, f: s.frozen, n: s.worldFirstMsgNo, c: s.facts }).toEqual({ t: null, f: null, n: 0, c: [] });
+    s.restore({ ...JSON.parse(JSON.stringify(whole)), worldFirst: {} }); // an empty key
+    expect({ t: s.worldFirstTurn, n: s.worldFirstMsgNo, l: s.lastStepAbsMinute, c: s.playerRoomTouches }).toEqual({ t: null, n: 0, l: null, c: [] });
+  }, 240_000);
+
+  it("the step's counters are saved once the session has ever opted in: opted messages, a plain message, a save and reload, then opted messages behave exactly as without the reload", async () => {
+    const play = async (reload: boolean) => {
+      const dir = mkdtempSync(join(tmpdir(), "orwell-s4h4-"));
+      let a = await mk(24, "u", dir);
+      await a.mcp.callTool("createCharacter", { playerName: "Wren Alder", seed: 24, archetype: "floater" });
+      await a.mcp.callTool("noteMessage", { messageId: "warm" });
+      const opted = async (from: number, to: number) => { for (let i = from; i < to; i++) { await a.mcp.callTool("noteMessage", { messageId: `o${i}`, worldFirst: true }); a.sess().settleWorld({ messageId: `o${i}`, worldFirst: true }); } };
+      await opted(0, 24);
+      a.sess().playerRoomTouches = [a.sess().worldFirstMsgNo - 1, a.sess().worldFirstMsgNo]; // the bound is full
+      await a.mcp.callTool("noteMessage", { messageId: "plain" });
+      if (reload) a = await mk(24, "u", dir);
+      await opted(24, 40);
+      const s = a.sess();
+      return JSON.stringify({ map: [...s.presence].sort(), base: [...s.presenceBase].sort(), n: s.worldFirstMsgNo, last: s.lastStepAbsMinute, touches: s.playerRoomTouches, log: s.roomEventLog() });
+    };
+    const direct = await play(false), reloaded = await play(true);
+    expect(JSON.parse(direct).n).toBe(40);
+    expect(reloaded).toBe(direct);
+  }, 240_000);
+
+  it("an opted-in turn, a save, a reload and then a message WITHOUT the opt-in gives the same map, waiting moves and room-event log as the same sequence without the reload", async () => {
+    const play = async (reload: boolean) => {
+      const dir = mkdtempSync(join(tmpdir(), "orwell-s4h2-"));
+      let a = await mk(24, "u", dir);
+      await a.mcp.callTool("createCharacter", { playerName: "Wren Alder", seed: 24, archetype: "floater" });
+      await a.mcp.callTool("noteMessage", { messageId: "warm" });
+      for (let i = 0; i < 30; i++) { await a.mcp.callTool("noteMessage", { messageId: `r${i}`, worldFirst: true }); a.sess().settleWorld({ messageId: `r${i}`, worldFirst: true }); }
+      const s0 = a.sess(); const me = s0.house.player.id as string;
+      const w = s0.house.npcs.map((n: any) => n.id as string).find((x: string) => s0.presence.get(x) !== s0.presence.get(me));
+      s0.engineMoveNpc(w, s0.presence.get(me), { category: "routine-personality", source: "walk-in" }); // waits behind the freeze
+      expect(s0.deferredRoomMoves.length).toBeGreaterThan(0);
+      s0.sideSave?.();
+      if (reload) a = await mk(24, "u", dir);
+      await a.mcp.callTool("noteMessage", { messageId: "plain1" }); // no opt-in: the memory ends and the held move is released
+      await a.mcp.callTool("noteMessage", { messageId: "plain2" });
+      const s2 = a.sess();
+      // (the game is reached through a tool call first, as a real resume does; reading the registry before any call would skip the clock's resume)
+      return JSON.stringify({ moved: s2.presence.get(w) === s2.presence.get(me), map: [...s2.presence].sort(), base: [...s2.presenceBase].sort(), waiting: s2.deferredRoomMoves, frozen: s2.frozen, turn: s2.worldFirstTurn, log: s2.roomEventLog(), key: s2.snapshot().worldFirst ?? null });
+    };
+    const direct = await play(false), reloaded = await play(true);
+    expect(JSON.parse(direct).key.turn).toBeUndefined(); // the per-turn memory ended; only the step counters remain in the key
+    expect(reloaded).toBe(direct);
+  }, 240_000);
+
   const mk = async (seed: number, user: string, dir: string) => {
     const rt = composeRuntime({ saveStore: new FileSaveStore(dir), clock: new FakeClock(), seed });
     const mcp = rt.registry.resolver()("player", user);
