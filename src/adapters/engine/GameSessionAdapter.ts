@@ -1509,7 +1509,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.worldFirstTurn !== null && !isMoveCategory(cause?.category)) { this.roomEventsRefused++; console.warn("[world-first] move refused: no reason category"); return false; } // S3: a move with no category stays put and is counted
     const wf = this.worldFirstTurn !== null && (this.frozen !== null || this.settling);
     if (this.minuteMapOn() && !opts.atOnce && this.holdsForRoomRate(id, to, cause)) { // S4 (the owners' bound): an optional entrance or exit of the player's room waits when the room has had its two in ten messages
-      if (this.frozen !== null && !this.settling) { this.supersedeQueued(id, cause.source); this.deferredRoomMoves.push({ id, to, cause, queuedAt: this.frozen.snapshotId, from: presence.get(id) as Room | undefined, ...(opts.bare ? { bare: true } : {}) }); if (opts.base) this.presenceBase?.set(id, to); }
+      if (!this.settling) { this.supersedeQueued(id, cause.source); this.deferredRoomMoves.push({ id, to, cause, queuedAt: this.frozen?.snapshotId ?? "unfrozen", from: presence.get(id) as Room | undefined, ...(opts.bare ? { bare: true } : {}) }); if (opts.base) this.presenceBase?.set(id, to); }
       return false;
     }
     if (wf) {

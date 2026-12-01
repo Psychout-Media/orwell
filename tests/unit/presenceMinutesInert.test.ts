@@ -25,13 +25,16 @@ describe("world first off: the player-facing map moves exactly as on main", () =
     ids.slice(0, 6).forEach((holder, k) => { sess.live.npcMemory[holder] = { [ids[(k + 1) % ids.length]!]: [{ kind: "veto-saved", week: sess.live.week, severity: 1 }], [ids[(k + 2) % ids.length]!]: [{ kind: "deal-broken", week: sess.live.week, severity: 1 }] }; });
     expect(Math.abs(sess.memoryTiltFor(ids[1], ids[0]))).toBeGreaterThan(0.02); // a tilt is really exercised
     const prompts: string[] = [];
+    const pulls: string[] = []; const maps: string[] = [];
     for (let i = 1; i <= 40; i++) {
       await mcp.callTool("noteMessage", { messageId: `m${i}` });
       if (i % 4 === 0) sess.presenceTick();
       if (i % 7 === 0) { sess.settleWorld({ messageId: `m${i}` }); expect(sess.presenceStepForMinutes?.(90, 100 + i) ?? []).toEqual([]); }
+      pulls.push(JSON.stringify(ids.map((id) => sess.movementIntentFor(id)))); // the movement pulls themselves (the remembered favours and grudges scale them by MOVEMENT_MEMORY.gain): a changed gain changes these directly
+      maps.push(JSON.stringify([...sess.presence].sort()) + JSON.stringify([...sess.presenceBase].sort()));
       if (i % 10 === 0) prompts.push(sess.getMomentPrompt({ moment: "social" }).systemPrompt);
     }
     const h = (x: string) => createHash("sha256").update(x).digest("hex");
-    expect({ e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ e: "3faea3fb18b5b263cfa2d7b33b2bc66a9736723e70c4925153632ef08d985a8c", p: "a985ce0cc44a544d29ca4456a193733325d4b414105d1fd7323acf2b28cde2ab" });
+    expect({ pulls: h(pulls.join("\n")), maps: h(maps.join("\n")), e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ pulls: "db3f56cedb22bc751be4918e1df10d5b085862bc29e351778dac2c91e2a2da77", maps: "d611f16e2a0f6dc6add8486e64d0bb17705775586a59bc5bafe2fcfd48dfe00f", e: "ef0a24b4916341e577115fbd40e459064f3b3b154c7b59e0d39a57e9671aea23", p: "6c7b0d9984e42006780dbf7bab5ea3f8ce7e6ea35ffac03b020c01cd8b546500" });
   }, 120_000);
 });
