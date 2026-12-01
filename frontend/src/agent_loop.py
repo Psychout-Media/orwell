@@ -10123,6 +10123,28 @@ def _hold_until_checked(game_mode) -> bool:
         return True
 
 
+_ONE_CHECK_NOTE = [False]
+
+
+def one_check_active(game_mode) -> bool:
+    """ORW-1249 (contract step 4): True only for a GAME turn with `game_one_check` on AND the hold on (a whole-reply rewrite needs nothing streamed). The only place that reads both settings.
+    Casting and chat never. With the hold off the setting is inert and one INFO line per process says so. Fail-closed: any trouble reading a setting means False."""
+    if game_mode not in (True, "game"):
+        return False
+    try:
+        from src import settings as _os
+        if not bool(_os.get_setting("game_one_check", False)):
+            return False
+        if not _hold_until_checked(game_mode):
+            if not _ONE_CHECK_NOTE[0]:
+                _ONE_CHECK_NOTE[0] = True
+                logger.info("[one-check] game_one_check is on but game_hold_until_checked is off: the check is inert")
+            return False
+        return True
+    except Exception:  # failsoft-ok: the check stays off
+        return False
+
+
 class _HeldReply:
     """ORW-1235: holds a game turn's prose deltas (and applies the loop's draft discards, the round break and the round-end overclaim correction to the held text) and delivers the
     checked reply as ONE delta just before the turn's metrics (or [DONE] if a turn has none), never earlier. Every other event passes through in order; while text is held a keepalive goes out every few seconds so the socket
