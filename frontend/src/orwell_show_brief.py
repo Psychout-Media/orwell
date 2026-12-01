@@ -36,6 +36,8 @@ _ASKED_MAX = 6
 # session_id → {"text": str, "seen": dict} (this turn's brief, one-shot) and owner → seen (what the narrator last saw).
 _STASH: dict = {}
 _SEEN: dict = {}
+# owner -> the names of the exits and entrances the served brief told the narrator to show this turn (the engine's own `handedOver` list).
+_HANDED: dict = {}
 
 _ASIDE_RE = re.compile(r"\(\([\s\S]*?\)\)")
 
@@ -137,7 +139,9 @@ def stash(session_id, mp: Any) -> None:
     key = session_id or "default"
     sb = mp.get("showBrief") if isinstance(mp, dict) else None
     if isinstance(sb, dict) and isinstance(sb.get("text"), str) and sb["text"].strip():
-        _STASH[key] = {"text": sb["text"], "seen": sb.get("seen") if isinstance(sb.get("seen"), dict) else None}
+        ho = sb.get("handedOver") if isinstance(sb.get("handedOver"), dict) else {}
+        names = {k: [n.strip() for n in (ho.get(k) if isinstance(ho.get(k), list) else []) if isinstance(n, str) and n.strip()] for k in ("left", "arrived")}
+        _STASH[key] = {"text": sb["text"], "seen": sb.get("seen") if isinstance(sb.get("seen"), dict) else None, "handed": names}
     else:
         _STASH.pop(key, None)
 
@@ -149,11 +153,20 @@ def clear(session_id) -> None:
 def pop(session_id, user=None) -> Optional[str]:
     """Consume this session's brief (one-shot) and remember its ``seen`` state as what the narrator last saw."""
     item = _STASH.pop(session_id or "default", None)
+    _HANDED.pop(_owner(user), None)  # ORW-1160: cleared at the start of every turn; a turn that serves no brief has an empty list
     if not item:
         return None
     if isinstance(item.get("seen"), dict):
         _SEEN[_owner(user)] = copy.deepcopy(item["seen"])
+    if item.get("handed"):
+        _HANDED[_owner(user)] = item["handed"]
     return item["text"]
+
+
+def handed_over(user) -> dict:
+    """ORW-1160: the names of the exits and entrances the brief served this turn told the narrator to show. A sentence that stages one of them is voicing what the engine handed over, never a phantom placement."""
+    h = _HANDED.get(_owner(user)) or {}
+    return {"left": list(h.get("left") or []), "arrived": list(h.get("arrived") or [])}
 
 
 def _order(pid: str):
@@ -278,6 +291,7 @@ def adopt_history_seen(user, history: Any) -> None:
 def forget(user) -> None:
     """A season was created or reset for this owner: the old game's marker must never brief the new one."""
     _SEEN.pop(_owner(user), None)
+    _HANDED.pop(_owner(user), None)
 
 
 try:  # register at import; fail-soft so a missing engine module never breaks the brief

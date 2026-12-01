@@ -10,6 +10,7 @@ import { recordClaim, DEDUCED_CLAIM_CONFIDENCE, type BeliefStore } from "./belie
 import type { BondStore } from "./bondRecord";
 import type { PlanStore } from "./dealPlans";
 import { lapseAssurancesAtRoll } from "./assurances";
+import { lapsePactsAtRoll } from "./blocPacts";
 import type { CompetitionType, Intent, Competitor, CompetitionResult } from "../domain/competitionOutcome";
 
 /** The competition intents the player may declare (Bible: compete / throw / play-safe), 0006/0034. */
@@ -193,13 +194,15 @@ export interface CeremonyProgress {
   vetoOutcome?: { used: boolean; saved?: EntityId; replacement?: EntityId; fromPlayer?: boolean };
   /** ORW-291 (C): the FINAL HOH's eviction, decided once (up front for an NPC Final HOH by the same read as the one-beat path - no rng; at the 'choose' step for the player) - ENGINE-ONLY until the 'result' step publishes it; never projected. */
   finalEvictee?: EntityId;
+  /** ORW-1195 (Ryne's ruling 2026-12-01): the third-place houseguest's send-off, recorded when the 'result' step commits the eviction and played out by the 'goodbye' / 'exit-interview' steps that follow it. */
+  sendOff?: { evictee: EntityId; goodbyes: Array<{ sender: EntityId; tone?: GoodbyeTone }>; stance?: ExitStance; crowd?: import("./audience").CrowdReaction };
 }
 /** The Vault-free step handle every ceremony pending / advance result carries (`step` is 1-based). */
 export interface CeremonyRef { kind: CeremonyKind; step: number; of: number | null; stepId: string }
 /** Step lists per kind. */
 export const CEREMONY_STEPS: Record<CeremonyKind, { withChoice: string[]; npc: string[] } | undefined> = {
   nominations: { withChoice: ["hoh-speech", "choose", "named"], npc: ["hoh-speech", "named"] },
-  "veto-draw": { withChoice: ["chips", "choice", "field"], npc: ["chips", "field"] }, "veto-ceremony": { withChoice: ["convene", "decide", "result"], npc: ["convene", "result"] }, "final-eviction": { withChoice: ["choose", "result"], npc: ["decision", "result"] }, eviction: { withChoice: ["speeches", "votes", "result"], npc: ["speeches", "votes", "result"] }, // 4d: speeches is the one WATCH step; votes/result ride the existing s.eviction stages. 4c: a "replacement" step is spliced in before "result" when the PLAYER (HOH) must name it; 4d add their step lists here
+  "veto-draw": { withChoice: ["chips", "choice", "field"], npc: ["chips", "field"] }, "veto-ceremony": { withChoice: ["convene", "decide", "result"], npc: ["convene", "result"] }, "final-eviction": { withChoice: ["choose", "result", "goodbye", "goodbye", "exit-interview"], npc: ["decision", "result", "goodbye", "goodbye", "exit-interview"] }, eviction: { withChoice: ["speeches", "votes", "result"], npc: ["speeches", "votes", "result"] }, // 4d: speeches is the one WATCH step; votes/result ride the existing s.eviction stages. 4c: a "replacement" step is spliced in before "result" when the PLAYER (HOH) must name it; 4d add their step lists here
 };
 /** Binding steps (answered by `submitDecision` with the kind's existing pending); every other step id is a WATCH step. */
 export const CEREMONY_BINDING: ReadonlySet<string> = new Set(["nominations/choose", "veto-draw/choice", "veto-ceremony/decide", "veto-ceremony/replacement", "final-eviction/choose"]);
@@ -215,6 +218,8 @@ export const CEREMONY_STEP_TEXT: Record<string, string> = {
   "eviction/result": "The vote is decided", // likewise - never names the evictee
   "final-eviction/decision": "{hoh} has made the decision - the Final 2 is about to be set", // never names the evictee ahead of the engine
   "final-eviction/result": "The Final 2 is set",
+  "final-eviction/goodbye": "The houseguests leave the evicted houseguest their goodbye messages", // ORW-1195: never names the tone ahead of the beat
+  "final-eviction/exit-interview": "The evicted houseguest sits down with the producers for their exit interview",
   "veto-ceremony/convene": "{hoh} has called the house together for the Veto Ceremony",
   "veto-ceremony/result": "The Veto Ceremony is over - the nominees are: {nominees}",
 };
@@ -278,8 +283,20 @@ function openCeremonyStep(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | null 
   if (c.kind === "final-eviction" && id === "result") { // ORW-291 (C): the step that PUBLISHES the Final HOH's eviction: commit exactly what the one-beat path would have
     const evictee = c.finalEvictee!;
     ev = { beat: "final-eviction", content: `${s.hoh} evicts ${evictee}, setting the Final 2`, participants: [s.hoh!, evictee] };
-    applyEviction(s, evictee, ctx, [s.hoh!]);
-    if (evictee === ctx.player || s.pending || s.finished) { s.ceremony = undefined; return ev; } // an evicted player is out of the house (and any pending the commit raised stands): nothing left to watch
+    const sendOff = applyEviction(s, evictee, ctx, [s.hoh!]);
+    if (s.pending || s.finished) { s.ceremony = undefined; return ev; } // any pending the commit raised stands
+    if (sendOff) c.sendOff = sendOff; // ORW-1195: the goodbyes (one per finalist left, always two) and the exit interview follow the result, on finale night
+    else c.steps = c.steps.slice(0, c.at + 1);
+  }
+  if (c.kind === "final-eviction" && c.sendOff && id === "goodbye") { // ORW-1195: one goodbye message per remaining finalist (already folded into the manner when the result committed)
+    const k = c.steps.slice(0, c.at + 1).filter((x) => x === "goodbye").length - 1; // the nth goodbye step
+    const g = c.sendOff.goodbyes[k]!;
+    if (g.sender === ctx.player) { s.pending = { kind: "goodbye-message", by: ctx.player, evictee: c.sendOff.evictee, tones: [...GOODBYE_TONES] }; return null; } // E34: the engine never authors the player's goodbye
+    ev = { beat: "eviction-goodbye", content: `${g.sender} leaves ${c.sendOff.evictee} a ${g.tone} goodbye message`, participants: [g.sender, c.sendOff.evictee] };
+  }
+  if (c.kind === "final-eviction" && c.sendOff && id === "exit-interview") {
+    if (c.sendOff.evictee === ctx.player) { s.pending = { kind: "exit-interview", by: ctx.player, evictee: ctx.player, stances: [...EXIT_STANCES] }; return null; } // the player evictee's interview is their own decision
+    ev = { beat: "exit-interview", content: exitInterviewContent(c.sendOff.evictee, c.sendOff.stance!, c.sendOff.crowd), participants: [c.sendOff.evictee] };
   }
   if (c.kind === "nominations" && id === "named") {
     const [a, b] = c.outcome!.nominees;
@@ -825,6 +842,8 @@ export interface LiveSeasonState {
   houseMeetingShown?: { id: string; msg?: string };
   /** B4: the casual-assurance ledger (`assurances.ts` toJSON shape). Created ONLY when ORWELL_ASSURANCES is on (absent => byte-identical season state); persisted with the season. */
   assurances?: { seq: number; items: import("./assurances").Assurance[] };
+  /** 0212 / ORW-1340: the bloc vote pacts (`blocPacts.ts` toJSON shape). VAULT-CLASS, engine-only, never projected; the ledger is its own history (rows are resolved or lapsed, never deleted). Created ONLY when ORWELL_BLOC_PACT=1 in a played game (absent => byte-identical season state). */
+  blocPacts?: import("./blocPacts").PactLedgerJSON;
   /**
    * The per-week eviction ballot record (E12): who voted to evict whom, kept ENGINE-ONLY for
    * manner/deal reconciliation and for the 0048 retrospective UNSEALING. Eviction votes are
@@ -1046,6 +1065,10 @@ export interface LiveSeasonState {
   approachStreak?: { desire: string; count: number; lastHour: number };
   /** ORW-341 (Vault-class, engine-only): `holder>target` -> the week the holder last PITCHED that target in house life for a pull-them-in goal. The alliance tick counts a target pitched this week a little warmer. */
   pitched?: Record<string, number>;
+  /** ORW-1080: houseguest -> their first impression of the player, recorded once when a person starts playing (what they took the player for, and their read then). Engine-only (Vault class); played games. */
+  firstImpressions?: Record<string, { took: "warm" | "cool" | "threat" | "overlooked"; warmth: number; threat: number }>;
+  /** ORW-1080: houseguest -> the morning their first impression came back to them, and how. Once each; engine-only; played games. */
+  firstReturns?: Record<string, { day: number; took: "warm" | "cool" | "threat" | "overlooked"; held: boolean }>;
   /** ORW-963: `holder>target` -> the in-game day of that houseguest pitch, while it is still open (how long depends on the pitcher). Engine-only; played games. */
   pitchedDay?: Record<string, number>;
   /** ORW-963: alliance id -> the in-game day an unanswered pitch to the PLAYER was first seen open. Engine-only; played games. */
@@ -1077,6 +1100,8 @@ export interface LiveSeasonState {
   npcRoutineSightings?: Record<EntityId, import("./routineLife").RoutineSightings>;
   /** ORW-981: the days each houseguest was in the room with the PLAYER at a time of day (`slot:room` -> distinct in-game days). Hidden, engine-only, monotonic; kept apart from `npcRoutineSightings` (those are a houseguest's sightings of someone's ROUTINE and each one becomes a learned fact; the player has no routine row). */
   playerHaunts?: Record<EntityId, Record<string, number[]>>;
+  /** ORW-1160: houseguest moves into or out of the player's room that a DELIVERED reply voiced (shown to the player), until the next brief hands them over once. Hidden-free (ids and a direction); absent after a restart means "not yet shown" (announced once more, never hidden). */
+  shownMoves?: Record<EntityId, "in" | "out">;
   /** 0208 / ORW-663 (B1, engine-only): the houseguest seats that carry a RETURNER from a season this player played, by seat id: which archived season, how many seasons ago, and the public finish (placement, juror). Fixed at casting; never thinned. The feelings and claims they carried live only in the hidden layer. */
   returners?: Record<EntityId, { season: number; seasonsAgo: number; placement: number; juror: boolean }>;
   interruption?: { npc: string; desire: string; atHour: number; /** ORW-261: a VOLUNTEERED (nobody asked) private-orientation disclosure the houseguest chose to make as they step in (the engine-authored sentence; also recorded as a told-by fact). */ tells?: string; /** ORW-611 follow-up: a speech step aimed at the player, told once this framing's view is built. */ say?: AimedSay };
@@ -1340,6 +1365,12 @@ export interface SeasonCtx {
   flipVoteFor?: (voter: EntityId, fn: readonly [EntityId, EntityId]) => EntityId | undefined;
   /** ORW-723: the nominee this voter is BOUND to spare by a kept, sincere vote promise (the pull-keyed verdict said keep, and the voter is legally free to vote it). The vote then goes to the other nominee. Absent => byte-identical. */
   assuranceBindsVoteFor?: (voter: EntityId, fn: readonly [EntityId, EntityId]) => EntityId | undefined;
+  /** 0212 / ORW-1340: the nominee this voter's ballot is BOUND to vote out by a bloc pact they agreed and their own keyed roll keeps (legality checked by the adapter: never the player, the HOH or a nominee). Absent => byte-identical. */
+  blocPactBindsVoteFor?: (voter: EntityId, fn: readonly [EntityId, EntityId]) => EntityId | undefined;
+  /** 0212: the vote is live and the nominees are final - the house's bloc pacts for this week are agreed now (once per week; a no-op after). Absent => nothing. */
+  blocPactsAtTally?: (fn: readonly [EntityId, EntityId], voters: readonly EntityId[]) => void;
+  /** 0212: the ballots are counted - each open pact resolves on what its members did, and a break the count shows folds (sealed: pool-split, nobody named). Absent => nothing. */
+  blocPactsAtCount?: (voteOf: ReadonlyMap<EntityId, EntityId>, votes: Readonly<Record<string, number>>, fn: readonly [EntityId, EntityId]) => void;
   /** 0160 / ORW-330 (Ryne's Q3 ruling: "Low trust in the person would create a low trust deal"): how much a deal with `other` weighs for `holder`, 0..1. Absent => 1, byte-identical. */
   dealTrustFor?: (holder: EntityId, other: EntityId) => number;
   /** B6 slice 2 (ORWELL_LOBBYING): the nomination-score tilt from the pitches other houseguests made to `holder` about `subject`. Absent => byte-identical. */
@@ -2518,6 +2549,13 @@ export function voteChoice(
     if (why) why({ kind: "vote", rule: "assurance-bound", options: [{ option: other, role: "chosen", total: 1, terms: [["assurance", 1]] }, { option: spared, role: "runner-up", total: 0, terms: [] }] });
     return other;
   }
+  // 0212 / ORW-1340: a bloc pact the voter agreed and their own keyed roll KEEPS binds the ballot to the pact's target (a broken one leaves the voter's own read; the adapter checks legality).
+  const pactOut = ctx.blocPactBindsVoteFor?.(voter, fn);
+  if (pactOut !== undefined && fn.includes(pactOut)) {
+    const spared = fn[0] === pactOut ? fn[1] : fn[0];
+    if (why) why({ kind: "vote", rule: "bloc-pact", options: [{ option: pactOut, role: "chosen", total: 1, terms: [["bloc", 1]] }, { option: spared, role: "runner-up", total: 0, terms: [] }] });
+    return pactOut;
+  }
   // The REFERENDUM ON THE HOH (PO ruling 2026-11-02): the HOH's target is the nominee the HOH reads
   // as the bigger threat. A voter aligned with the HOH gives it to them; an opposed voter keeps the
   // target and sends the pawn home. No HOH (or the voter IS the HOH, e.g. a tie-break) ⇒ no term.
@@ -2614,6 +2652,7 @@ function countEvictionVotes(s: LiveSeasonState, ctx: SeasonCtx, playerVote?: Ent
   const blocs = currentBlocs(s, ctx); // one derived read for the whole vote — the bloc votes together
   ctx.assuranceKeptAtTally?.(fn); // B4 slice 8: nominees are final here - settle the 'safe' assurances of everyone who stayed off the block
   ctx.favorsAtTally?.(fn, voters); // 0171: pass on and call in the favors owed to a nominee, before the first ballot
+  ctx.blocPactsAtTally?.(fn, voters); // 0212: the week's bloc pacts are agreed before the first ballot (once per week)
   const votes: Record<EntityId, number> = { [fn[0]]: 0, [fn[1]]: 0 };
   const voteOf = new Map<EntityId, EntityId>();
   for (const v of voters) {
@@ -2624,6 +2663,7 @@ function countEvictionVotes(s: LiveSeasonState, ctx: SeasonCtx, playerVote?: Ent
     if (ctx.assuranceKeptAtVote) ctx.assuranceKeptAtVote(v, fn[0] === target ? fn[1] : fn[0], voters); // B4 slice 8 (sealed, ORW-15): voting the OTHER nominee out spares this one => kept
   }
   ctx.votesCast?.(voteOf, fn); // ORW-1079: the steering record reads every eviction's ballots
+  ctx.blocPactsAtCount?.(voteOf, votes, fn); // 0212: each pact resolves on the count; a break the count shows folds, sealed
   return { fn, votes, voteOf };
 }
 
@@ -3109,6 +3149,7 @@ function rollWeek(s: LiveSeasonState): void {
   s.week += 1; s.beat = "hoh-competition";
   // B4 slice 5: an open casual assurance older than the horizon lapses (no longer binding) at the week roll. The ledger exists ONLY when ORWELL_ASSURANCES is on, so off => untouched.
   lapseAssurancesAtRoll(s);
+  lapsePactsAtRoll(s); // 0212: last week's open pacts lapse (absent ledger => no-op)
   if (s.twistPlan) {
     // 0025 REACTIVE: the standing pool watches the live house and arms the ONE twist the house
     // has now earned (if any). Evaluated once per roll ⇒ at most one arms per week (the cooldown).
@@ -3172,12 +3213,46 @@ export function raiseSpectatorChoice(s: LiveSeasonState, player: EntityId): bool
   return true;
 }
 
-/** Atomic eviction (record manner + remove + roll) — used by the non-staged paths (Final-3 0045). */
-function applyEviction(s: LiveSeasonState, evictee: EntityId, ctx: SeasonCtx, responsible: EntityId[]): void {
+/**
+ * ORW-1195: the Final HOH's eviction (third place) gets the same send-off every staged eviction does - the remaining finalists' goodbye messages (folded into the
+ * evictee's manner, exactly as `goodbye` does) and the evictee's exit interview (stance + the crowd they walked out to), recorded for `exitInterviews`. No rng.
+ * A PLAYER evictee's interview and a player finalist's goodbye are their own pending decisions (the engine never authors them): the ceremony's steps raise them.
+ */
+function finalSendOff(s: LiveSeasonState, ctx: SeasonCtx, evictee: EntityId, week: number, crowd: import("./audience").CrowdReaction | undefined): NonNullable<CeremonyProgress["sendOff"]> {
+  const row = (s.mannerByEvictee ??= {})[evictee] ??= {};
+  const goodbyes: Array<{ sender: EntityId; tone?: GoodbyeTone }> = [];
+  for (const sender of s.active) {
+    if (sender === evictee || sender === ctx.player) continue;
+    const tone = goodbyeTone(sender, evictee, ctx);
+    row[sender] = { ...(row[sender] ?? {}), ...goodbyeMannerFor(tone) };
+    goodbyes.push({ sender, tone });
+  }
+  if (s.active.includes(ctx.player) && evictee !== ctx.player) goodbyes.push({ sender: ctx.player }); // a surviving player's goodbye is theirs, last (as in a staged eviction)
+  if (evictee === ctx.player) return { evictee, goodbyes, ...(crowd ? { crowd } : {}) }; // the player's own interview is a pending decision, recorded when they answer
+  const stance = npcExitStance(evictee, s);
+  (s.exitInterviews ??= []).push({ week, evictee, stance, ...(crowd ? { crowd } : {}) });
+  return { evictee, goodbyes, stance, ...(crowd ? { crowd } : {}) };
+}
+
+/** ORW-1195: after the player answers a goodbye or exit-interview card inside the Final HOH's eviction ceremony, hand the ceremony back to its watch steps (the last step closes it). */
+function resumeFinalEvictionSendOff(s: LiveSeasonState): void {
+  const c = s.ceremony;
+  if (c?.kind !== "final-eviction" || !c.sendOff) return;
+  if (c.at + 1 >= c.steps.length) s.ceremony = undefined;
+  else s.pending = { kind: "ceremony-step", by: s.hoh ?? c.sendOff.evictee, binding: false };
+}
+
+/** Atomic eviction (record manner + remove + roll) - used by the non-staged paths (Final-3 0045). */
+function applyEviction(s: LiveSeasonState, evictee: EntityId, ctx: SeasonCtx, responsible: EntityId[]): CeremonyProgress["sendOff"] {
+  const finalEviction = s.active.length === 3; // ORW-1195: only the Final HOH's eviction (the sole caller with three left) gets the send-off
+  const week = s.week;
+  const crowd = finalEviction ? ctx.exitCrowd?.(evictee) : undefined;
   recordEvictionManner(s, evictee, responsible, ctx);
   removeEvictee(s, evictee);
+  const sendOff = finalEviction ? finalSendOff(s, ctx, evictee, week, crowd) : undefined;
   if (s.active.length === 2) ctx.promiseFinalTwoSettled?.([...s.active]); // ORW-586 slice 4: the Final 2 is set
   rollWeek(s);
+  return sendOff;
 }
 
 // --- Self-eviction (0061): the player's voluntary walk-out ----------------------
@@ -4511,15 +4586,16 @@ export function applyDecision(
       const p = s.pending;
       if (!p || p.kind !== "goodbye-message") throw new Error("no pending goodbye message");
       if (!GOODBYE_TONES.includes(input.tone)) throw new Error("a legal goodbye tone is required (warm / respectful / cold)");
-      const e = s.eviction!;
+      const e = s.eviction;
       s.pending = undefined;
-      e.goodbyeIx += 1;
-      const row = (s.mannerByEvictee![e.evictee!] ??= {});
+      if (e) e.goodbyeIx += 1;
+      const row = ((s.mannerByEvictee ??= {})[p.evictee] ??= {});
       row[p.by] = { ...(row[p.by] ?? {}), ...goodbyeMannerFor(input.tone) };
+      resumeFinalEvictionSendOff(s); // ORW-1195: on finale night the ceremony carries on to its next step
       return {
         beat: "eviction-goodbye",
-        content: `${p.by} leaves ${e.evictee} a ${input.tone} goodbye message`,
-        participants: [p.by, e.evictee!],
+        content: `${p.by} leaves ${p.evictee} a ${input.tone} goodbye message`,
+        participants: [p.by, p.evictee],
       };
     }
     case "exit-interview": {
@@ -4529,15 +4605,16 @@ export function applyDecision(
       const p = s.pending;
       if (!p || p.kind !== "exit-interview") throw new Error("no pending exit interview");
       if (!EXIT_STANCES.includes(input.stance)) throw new Error("a legal exit stance is required (gracious / defiant / bitter)");
-      const e = s.eviction!;
+      const e = s.eviction;
       s.pending = undefined;
-      e.exitInterviewDone = true;
-      const crowd = s.audience?.crowd.find((c) => c.week === s.week && c.evictee === e.evictee)?.reaction; // ORW-624: the crowd the player walked out to
-      (s.exitInterviews ??= []).push({ week: s.week, evictee: e.evictee!, stance: input.stance, ...(input.message ? { message: input.message } : {}), ...(crowd ? { crowd } : {}) });
+      if (e) e.exitInterviewDone = true;
+      const crowd = s.audience?.crowd.find((c) => c.week === s.week && c.evictee === p.evictee)?.reaction; // ORW-624: the crowd the player walked out to
+      (s.exitInterviews ??= []).push({ week: s.week, evictee: p.evictee, stance: input.stance, ...(input.message ? { message: input.message } : {}), ...(crowd ? { crowd } : {}) });
+      resumeFinalEvictionSendOff(s); // ORW-1195
       return {
         beat: "exit-interview",
-        content: exitInterviewContent(e.evictee!, input.stance),
-        participants: [e.evictee!],
+        content: exitInterviewContent(p.evictee, input.stance),
+        participants: [p.evictee],
       };
     }
     // --- early eviction (0133) -------------------------------------------------

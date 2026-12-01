@@ -341,9 +341,10 @@ def test_counter_logs_every_distinct_fallback_reason():
 # ── the chosen concurrency value (documented + lowered for the burst) ───────────────────────────────
 
 def test_concurrency_lowered_to_ease_the_burst():
-    """#1057: concurrency lowered 3 → 2 so the authoring burst stops tripping provider truncation. (A
+    """#1057: concurrency lowered 3 → 2 so the authoring burst stops tripping provider truncation (OpenRouter). ORW-1337
+    raised the default to 4 on the DeepSeek API as a measured trial, owned by the `cast_author_concurrency` setting. (A
     pin so a future bump is a deliberate, reviewed change, not an accident.)"""
-    assert A._AUTHOR_CONCURRENCY == 2
+    assert A._AUTHOR_CONCURRENCY == 4
     assert A._EMPTY_TRUNCATED_RETRIES >= 1
 
 

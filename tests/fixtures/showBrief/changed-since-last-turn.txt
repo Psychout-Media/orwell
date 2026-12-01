@@ -12,6 +12,7 @@ Not in view (you cannot see where they are): NPC D, NPC F, NPC G, NPC J, NPC K, 
 2. CHANGED SINCE YOUR LAST TURN
 - Now here with you: NPC H.
 - No longer with you: NPC A (now in the kitchen).
+- Show in this reply, once, in a clause, before anything else happens: NPC A left (heading to the kitchen); NPC H walked in. These are facts of the room to voice, in your own words.
 - Moved within view: NPC E from the backyard to the dining room.
 - Now in view: NPC I (in the dining room).
 - Out of view now: NPC D (was in the kitchen).

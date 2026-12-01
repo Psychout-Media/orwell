@@ -104,6 +104,9 @@ DEFAULT_SETTINGS = {
     # Casting in the background: the most check-driven re-shoots one face may get (the in-pass one plus the upgrader's).
     # ORW-1205 (Kevin 2026-12-01): 1, the in-pass re-shoot only (one retry per NPC per season); 0 turns them off.
     "portrait_check_reshoot_cap": 1,
+    # ORW-1337: how many cast-authoring model calls run at once (the concurrency trial, 2 toward 5 on the DeepSeek API;
+    # clamped 1..8). 4 halves the 15-card wall measured at 2; each run logs a `[cast-authoring] trial:` line to compare.
+    "cast_author_concurrency": 4,
     # ORW-1205: the most cast photos one season may generate (all paths; the player's own photo is outside it).
     "portrait_season_image_budget": 20,
     "portrait_gemini_fallback": False,  # ORW-480: allow the Gemini chat route when GPT Image fails (off: a fallback image can carry a visible watermark)
@@ -633,6 +636,15 @@ def game_build_enabled() -> bool:
     raw = os.getenv("ORWELL_GAME_BUILD")
     if raw is None:
         raw = os.getenv("BBAI_GAME_BUILD")
+    if raw is None:
+        return True
+    return raw.strip().lower() not in _GAME_BUILD_FALSEY
+
+
+def zone_follows_player_enabled() -> bool:
+    """ORW-1357: ON by default. In a room with zones (the yard) the player's own zone follows the player: the web tier calls the engine's `joinConversation`
+    once per live player message, before the briefing is built. ORWELL_ZONE_FOLLOWS_PLAYER=0 (or false/no/off) turns it off. Read per call, so flipping it needs no restart."""
+    raw = os.getenv("ORWELL_ZONE_FOLLOWS_PLAYER")
     if raw is None:
         return True
     return raw.strip().lower() not in _GAME_BUILD_FALSEY
