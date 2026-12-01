@@ -5739,13 +5739,49 @@ def _faith_defer_retro(owner, narration, projection, beat_before, context) -> No
         _faith_record_retro_dropped(owner, dropped.get("beat_before"))   # …so attribute ITS beat, not the new one.
 
 
+_FAITH_PRESENCE_FIELDS = ("room", "present")
+
+
 def _faith_without_time(proj):
     """ORW-434: the projection without its `time` block (a NEW dict; the input is not changed). Used wherever the board the
     projection was read from is not the moment the narration was written against: a turn that advanced the clock, or a
-    projection rebuilt after the turn."""
+    projection rebuilt after the turn. ORW-1239: the board's presence fields (`room`, `present`) move with the same ticks, so they go too."""
     if isinstance(proj, dict) and "time" in proj:
-        return {k: v for k, v in proj.items() if k != "time"}
+        out = {k: v for k, v in proj.items() if k != "time"}
+        if isinstance(out.get("board"), dict):
+            out["board"] = {k: v for k, v in out["board"].items() if k not in _FAITH_PRESENCE_FIELDS}
+        return out
     return proj
+
+
+async def _faith_build_start_snapshot(owner):
+    """ORW-1239: the time block and presence as they stood at the START of the turn, the view the narrator wrote from. Captured before the
+    turn runs; the judge compares the narration with this, never with a read taken after the engine ticked. Returns None when the board
+    cannot be read (the judge then falls back to withholding the fields a time-advancing turn may have moved). Vault-free, fail-soft."""
+    try:
+        from src import orwell_engine as _oe
+        gs = await _oe.get_game_state(owner)
+        if not isinstance(gs, dict):
+            return None
+        t = _faith_time_block(gs)
+        t["asOf"] = "turn-start"
+        return {"time": t, "board": {k: gs.get(k) for k in _FAITH_PRESENCE_FIELDS if k in gs}}
+    except Exception as _fs_exc:
+        _failsoft_note("agent_loop:_faith_build_start_snapshot", _fs_exc)
+        return None
+
+
+def _faith_with_start_snapshot(proj, snap):
+    """ORW-1239: `proj` with its `time` block and board presence replaced by the turn-start `snap` (a NEW dict; inputs unchanged)."""
+    if not isinstance(proj, dict) or not isinstance(snap, dict):
+        return proj
+    out = dict(proj)
+    out["time"] = snap.get("time") or {}
+    if isinstance(out.get("board"), dict):
+        board = {k: v for k, v in out["board"].items() if k not in _FAITH_PRESENCE_FIELDS}
+        board.update(snap.get("board") or {})
+        out["board"] = board
+    return out
 
 
 async def _faith_drain_retro(owner, llm) -> None:
@@ -5899,7 +5935,7 @@ def _faith_event_applied(ev: dict) -> bool:
 
 async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_before=None,
                        endpoint_url=None, model=None, headers=None, last_user=None,
-                       projection=None, context="in-game", time_advanced=False) -> None:
+                       projection=None, context="in-game", time_advanced=False, start_snapshot=None) -> None:
     """Feature 0081 — the live faithfulness check (P2 shadow detection + P3 active 'adopt').
 
     On a claim-bearing or engaged turn, judge the finalized narration against the player's Vault-free
@@ -5935,7 +5971,7 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
         _llm = None
         try:
             from src.orwell_cast_authoring import _resolve_llm_fn
-            _llm = await _resolve_llm_fn(owner, prefix="faithfulness", fallbacks_key="faithfulness")
+            _llm = await _resolve_llm_fn(owner, prefix="faithfulness", fallbacks_key="faithfulness", temperature=0)   # ORW-1239: a judge is repeatable
         except Exception as _resolve_err:
             # #1599: an EXCEPTION resolving the judge model is a GENUINE failure — the grounding guard
             # is DOWN, so be LOUD (WARN + a RED-eligible health event), never a silent swallow. (A
@@ -5960,7 +5996,9 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
                 # rebuilt next-turn board (which would judge stale narration against facts that hadn't
                 # happened yet). _faith_build_projection is fail-soft (returns a dict, never raises).
                 _retro_proj = projection if projection is not None else await _faith_build_projection(owner)
-                if time_advanced:
+                if start_snapshot is not None and context != "casting":
+                    _retro_proj = _faith_with_start_snapshot(_retro_proj, start_snapshot)   # ORW-1239: the narrator's own view
+                elif time_advanced:
                     # ORW-434: the board is END-of-turn; a turn that advanced the clock may correctly narrate the earlier
                     # part of day, so the deferred check gets no time block either (same rule as the live check below).
                     _retro_proj = _faith_without_time(_retro_proj)
@@ -5984,7 +6022,10 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
         _proj = projection if projection is not None else await _faith_build_projection(owner)
         # ORW-434: the `time` block is the END-of-turn board; a turn that advanced the clock can correctly narrate the earlier part
         # of day. No cheap start-of-turn board is held, so skip the time dimension for this turn (and say so).
-        _time_skipped = bool(time_advanced) and isinstance(_proj, dict) and "time" in _proj
+        _use_snap = start_snapshot is not None and context != "casting" and projection is None
+        if _use_snap:
+            _proj = _faith_with_start_snapshot(_proj, start_snapshot)   # ORW-1239: judge against what the narrator was given
+        _time_skipped = (not _use_snap) and bool(time_advanced) and isinstance(_proj, dict) and "time" in _proj
         if _time_skipped:
             _proj = _faith_without_time(_proj)
             logger.info("[orwell] faithfulness: time dimension skipped this turn (a time-advancing engine write ran; the board is end-of-turn)")
@@ -10602,6 +10643,17 @@ async def _stream_agent_loop_impl(
         except Exception as _fs_exc:
             _failsoft_note("agent_loop:_stream_agent_loop_impl:5", _fs_exc)
             pass
+    # ORW-1239: the faithfulness judge compares the narration with the view the narrator wrote from, so hold the
+    # time block and presence as they stand NOW, before the turn runs and the engine ticks. Only when the judge may run.
+    _faith_start_snap = None
+    if _is_live_game:
+        try:
+            from src.faithfulness import faithfulness_mode as _faith_mode_start
+            if _faith_mode_start() in ("shadow", "active"):
+                _faith_start_snap = await _faith_build_start_snapshot(owner)
+        except Exception as _fs_exc:
+            _failsoft_note("agent_loop:_stream_agent_loop_impl:faith-start", _fs_exc)
+            _faith_start_snap = None
     if _is_live_game and owner:
         try:
             from routes import chat_helpers as _ch_ledger
@@ -14897,7 +14949,7 @@ async def _stream_agent_loop_impl(
                 beat_before=_ledger_beat_seq_before,
                 endpoint_url=_belt_endpoint, model=_belt_model, headers=_belt_headers,
                 last_user=_extract_last_user_message(messages),
-                time_advanced=_faith_turn_advanced_time(tool_events))
+                time_advanced=_faith_turn_advanced_time(tool_events), start_snapshot=_faith_start_snap)
         except Exception as _faith_err:  # fail-soft: the faithfulness gate must never hurt a turn
             # #1599: the in-game faithfulness gate raising BEFORE its own record is a guard-down —
             # RED + WARN, not a bare debug. (_faith_check's own internal failures already record.)
