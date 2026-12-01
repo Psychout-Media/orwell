@@ -102,6 +102,13 @@ function requireShape(name: string, args: Record<string, unknown>): void {
         if (as["kind"] !== "safe" && as["kind"] !== "vote" && as["kind"] !== "loyal") refuse("assurance", "{ kind: 'safe' | 'vote' | 'loyal' } when present");
         if (as["sincerity"] !== undefined && typeof as["sincerity"] !== "number") refuse("assurance", "a numeric sincerity when present");
       }
+      if (args["pact"] !== undefined) {
+        const pc = args["pact"];
+        if (typeof pc !== "object" || pc === null || Array.isArray(pc)) refuse("pact", "an object when present");
+        const ps = pc as Record<string, unknown>;
+        if (!isEntityId(ps["target"])) refuse("pact", "{ target: a houseguest id } when present");
+        if (ps["from"] !== undefined && !isEntityId(ps["from"])) refuse("pact", "a houseguest id for `from` when present");
+      }
       if (args["promise"] !== undefined) {
         const pr = args["promise"];
         if (typeof pr !== "object" || pr === null || Array.isArray(pr)) refuse("promise", "an object when present");
@@ -177,6 +184,8 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       // engine re-validates every field and builds the brief from its own Vault-free view. Absent ⇒ unchanged.
       if (args["zeroClocks"] !== undefined && typeof args["zeroClocks"] !== "boolean") refuse("zeroClocks", "a boolean when present");
       if (args["entranceVoiced"] !== undefined && typeof args["entranceVoiced"] !== "boolean") refuse("entranceVoiced", "a boolean when present"); // ORW-997
+      if (args["playerLine"] !== undefined && (typeof args["playerLine"] !== "string" || (args["playerLine"] as string).length > 4000)) refuse("playerLine", "a string of at most 4000 characters when present"); // ORW-1336
+      if (args["previousReply"] !== undefined && (typeof args["previousReply"] !== "string" || (args["previousReply"] as string).length > 20000)) refuse("previousReply", "a string of at most 20000 characters when present"); // ORW-1336
       const b = args["brief"];
       if (b === undefined) return;
       if (typeof b !== "object" || b === null || Array.isArray(b)) refuse("brief", "an object when present");

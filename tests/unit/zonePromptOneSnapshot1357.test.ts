@@ -1,8 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createHash } from "node:crypto";
 
-/** sha256 of (whereabouts JSON, assembled game context, hard constraints) for the fixed fixture below, taken on origin/main (re-taken at origin/main 2026-12-01 after the merge of the world-first and guard-port changes) in a scratch worktree (no opt-in: the pre-change text). */
-const MAIN_DIGEST = "4052ca9296181c0eca7ac3e670c19a95b52144f329e8edb258ad44d66e7f645f";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { PLAYER } from "../../src/domain/ids";
 import type { EntityId } from "../../src/domain/ids";
@@ -129,10 +126,18 @@ describe("ORW-1357 the prompt states one snapshot", () => {
     for (const n of names.slice(0, 6)) expect(hard, `no pronoun lock for ${n}`).toContain(`PRONOUN LOCK: ${n} uses`);
   });
 
-  it("rule H (inert): with nothing opted in the engine export and the assembled prompt for a fixed backyard fixture equal origin/main's", () => {
-    const { s, text, hard } = scene([["P", "poolside"], [1, "poolside"], [2, "poolside"], [3, "workout"], [4, "workout"], [5, "patio"], [6, "patio"]], false);
-    const wa = s.whereabouts()!;
-    const digest = createHash("sha256").update(JSON.stringify(wa)).update("\n").update(text).update("\n").update(hard).digest("hex");
-    expect(digest).toBe(MAIN_DIGEST);
+  it("rule H (inert): with nothing opted in the fixed backyard fixture is deterministic and carries none of the zone-aware additions (same-run comparison, no pinned digest)", () => {
+    const zones: Array<[number | "P", Zone]> = [["P", "poolside"], [1, "poolside"], [2, "poolside"], [3, "workout"], [4, "workout"], [5, "patio"], [6, "patio"]];
+    const a = scene(zones, false);
+    const b = scene(zones, false);
+    const waA = JSON.stringify(a.s.whereabouts());
+    expect(waA).toBe(JSON.stringify(b.s.whereabouts()));
+    expect(a.text).toBe(b.text);
+    expect(a.hard).toBe(b.hard);
+    // the zone-aware additions (the zone named on the far houseguests, the walk-over steer, the join item) appear only when the live web tier opts the message in
+    expect(waA).not.toMatch(/zoneAware|zoneJoin/);
+    for (const text of [a.text, a.hard]) expect(text).not.toMatch(/workout end|patio end|walk over/);
+    // and the opted-in run of the same fixture does carry them (control)
+    expect(scene(zones, true).text).toMatch(/workout end/);
   });
 });

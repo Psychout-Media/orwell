@@ -1086,7 +1086,7 @@ def _note_entrance_frame(user, key, stage, ent) -> bool:
                 named = bool(people) and _TOAST_BATCH_NAMED.get(key) == people
             else:
                 named = bool(sig[2]) and sig[2] in _ARRIVALS_NAMED.get(key, set())
-            voiced = n >= 1 and (named or n >= 2)
+            voiced = n >= 1 and (named or n >= 2 or not sig[2])  # ORW-1220: the player's own entrance has no name in its signature; one framed turn voiced it
             _ENTRANCE_FRAMES[key] = (sig, n + 1, voiced)
     except Exception:
         voiced = False
@@ -7211,11 +7211,11 @@ def engine_true_line(user) -> str:
         return ""
 
 
-def _record_guard_cut(guard_id, text, user=None) -> None:
-    """ORW-1208: one auditable guard-cut record (guard id, sentence hash, chars; never the text). Never raises."""
+def _record_guard_cut(guard_id, text, user=None, chars=None) -> None:
+    """ORW-1208: one auditable guard-cut record (guard id, sentence hash, chars; never the text). Never raises. ORW-1259: ends in the one cut ledger (`guard_cuts.record_cut`)."""
     try:
         from src import guard_cuts
-        guard_cuts.record_cut(guard_id, text, user)
+        guard_cuts.record_cut(guard_id, text, user, chars=chars)
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:_record_guard_cut:1", _fs_exc)
 
@@ -7319,6 +7319,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
             _kept = drop_wrong_tally_sentences(text, live)
             if _kept != text and (not _kept.strip() or not _narration_claims_outcome(_kept, before, live)):  # ORW-504: a segment that IS the wrong tally rewrites to "" (quietly dropped, scene not cut)
                 _SCENE_REWRITE[_dkey] = _kept
+                _record_guard_cut("wrong-tally-sentence", text, user, chars=max(0, len(text) - len(_kept)))  # ORW-1259
                 logger.warning("[orwell] scene circuit-breaker: wrong vote tally in a committed eviction - dropped the tally sentence(s) only, scene kept for user=%s", user)
                 return None
         if directive and _is_early_claim_directive(directive, text, live):
@@ -7334,6 +7335,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
                 _st["n"] += _res[1]
                 _st["orig"], _st["kept"] = _orig_tot, _kept_tot
                 _SCENE_REWRITE[_dkey] = _res[0]
+                _record_guard_cut("early-claim-sentence", text, user, chars=max(0, len(text) - len(_res[0])))  # ORW-1259
                 logger.warning("[orwell] scene circuit-breaker: early ceremony claim - dropped the sentence(s) only, scene kept for user=%s (%s)", user, next((m for m in _EARLY_CLAIM_MARKERS if m in directive), "?"))
                 return None
         if directive:
@@ -10032,8 +10034,12 @@ def _premiere_arrival_due(user, game_state, player_msg) -> bool:
             if not _entrance_release_resolved(user, game_state):
                 return False
             return True  # ORW-997: a watch-only circle flows - any player message brings the next batch once the one on the board is voiced; the player's own words ride the same reply
-        if ent.get("playerEntrance") or not ent.get("total") or int(ent.get("index") or 0) >= int(ent.get("total") or 0):
-            return False  # the player's own entrance is the narrator's to voice; nobody left to release
+        if not ent.get("total") or int(ent.get("index") or 0) >= int(ent.get("total") or 0):
+            return False  # nobody left to release
+        # ORW-1220: the engine view says `playerInside` / `playerPosition` (1-based); it never carried the `playerEntrance` this guard used to read. When the next slot is the PLAYER'S OWN walk-in, it is committed
+        # on this turn, before the reply, so the narrator is framed on it and stages it (it used to ride the lull cadence and land silently on a later message).
+        if ent.get("playerInside") is False and int(ent.get("index") or 0) == int(ent.get("playerPosition") or 0) - 1:
+            return True
         turns = _al._TURNS_SINCE_PROGRESS.get(_al._belt_key(user), 0) + 1
         due, _ = _al._entrance_pacing(turns, player_msg or "", False, False, stage="entrances")
         return bool(due)
@@ -12296,6 +12302,15 @@ async def build_chat_context(
     # call, keyed by the send's clientMsgId (retry / two-window re-drive is idempotent). Fail-soft.
     _vote_beat_turn = (not incognito) and (consume_vote_beat_cue(message, user) or consume_draw_beat_cue(message, user)
                                            or consume_ceremony_result_beat_cue(message, user) or consume_decision_beat_cue(message, user))  # ORW-919: + veto ceremony, decision  # ORW-771: a vote-beat turn is not a player message
+    try:  # ORW-1336 / ORW-1335: the player's own line rides the moment-prompt request (who it is aimed at, who it asks about); a vote-beat or incognito turn carries none
+        from src import orwell_engine as _oe_pl
+        if not incognito and not _vote_beat_turn:
+            _pl_prev = next((_game_narration(m.content) for m in reversed(_current_season_rows(getattr(sess, "history", None))) if getattr(m, "role", None) == "assistant" and isinstance(m.content, str)), None)
+            _oe_pl.set_player_line(user, message, _pl_prev)
+        else:
+            _oe_pl.set_player_line(user, None)
+    except Exception:  # failsoft-ok: the address read is presentation only; the turn goes on without it
+        logger.debug("[orw-1336] player line not stashed", exc_info=True)
     if not incognito and not _vote_beat_turn:
         await note_player_message(client_msg_id, user, session_id)
         # ORW-419 (intent-first moves): the engine resolves the player's OWN move from their words BEFORE the narrator's moment
@@ -12923,7 +12938,7 @@ def _plain_think_fallback(text: str, game: bool):
 
 def clean_thinking_for_save(
     content: str, metadata: dict | None = None, reasoning: str = "", *, game: bool = False,
-    cut_off: bool = False,
+    cut_off: bool = False, owner=None, session_id=None,
 ) -> tuple[str, dict]:
     """Extract thinking from content into metadata. Use for save paths that bypass save_assistant_response.
 
@@ -12943,6 +12958,8 @@ def clean_thinking_for_save(
         content = _strip_partial_think_tag(content)
     info = (_split_game_reasoning(content, cut_off=cut_off) if game else None) or _plain_think_fallback(content, game)
     if info:
+        if game and cut_off and info.get("thinking"):  # ORW-1259: a stopped partial moves text into the reasoning store: one ledger line, never the text
+            _ledger_save_split("save-stopped-partial-split", info, owner, session_id)
         if info.get("thinking"):
             md["thinking"] = info["thinking"]
         if info.get("time"):
@@ -12957,7 +12974,7 @@ def clean_thinking_for_save(
 
 def save_stopped_partial(sess, session_manager, partial: str, base_metadata: dict | None = None, *,
                          reasoning: str = "", game: bool = False, game_moment: Optional[str] = None, game_week: Optional[int] = None, game_day: Optional[int] = None,
-                         announcements: Optional[list] = None, incognito: bool = False):
+                         announcements: Optional[list] = None, incognito: bool = False, owner=None, session_id=None):
     """Persist the partial reply of a turn the client disconnected from (Stop, a dropped connection):
     the ONE save both `chat_routes` disconnect handlers use, so their thinking handling cannot drift.
 
@@ -12967,7 +12984,7 @@ def save_stopped_partial(sess, session_manager, partial: str, base_metadata: dic
     rest reasoning). A game partial left with nothing to show (no narration, no reasoning, no owed cards) is
     not saved, so a reload never shows a blank bubble. M2-6: `game_moment` stamps the in-world moment; the
     announcement cards the player was shown survive a cut-short turn. Returns the saved ChatMessage, or None."""
-    content, md = clean_thinking_for_save(partial, base_metadata, reasoning=reasoning, game=game, cut_off=True)
+    content, md = clean_thinking_for_save(partial, base_metadata, reasoning=reasoning, game=game, cut_off=True, owner=owner, session_id=session_id)
     if game_moment:
         md["game_moment"] = game_moment
     if isinstance(game_week, int) and not isinstance(game_week, bool) and game_week > 0:
@@ -12983,6 +13000,94 @@ def save_stopped_partial(sess, session_manager, partial: str, base_metadata: dic
     if not incognito:
         session_manager.save_sessions()
     return message
+
+
+def _ledger_save_split(rule: str, info: dict, owner, session_id) -> None:
+    """ORW-1259: text a save moved out of the reply into the reasoning store: one ledger line (characters, never the text), written into this turn's row. Never raises."""
+    try:
+        from src import guard_cuts
+        guard_cuts.record_save_cut(rule, len(info.get("thinking") or ""), owner, session_id)
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_ledger_save_split:1", _fs_exc)
+
+
+def _round_join_exact(rounds) -> str:
+    """What a reload paints from `metadata.round_texts`, character for character: each round's narration (think markup removed, as `withhold_game_reasoning` does), the non-blank ones trimmed and
+    joined by a blank line."""
+    parts = []
+    for t in rounds:
+        n = _game_narration(t) if isinstance(t, str) else ""
+        if isinstance(n, str) and n.strip():
+            parts.append(n.strip())
+    return "\n\n".join(parts)
+
+
+def _round_join_norm(rounds) -> str:
+    """`_round_join_exact` with whitespace collapsed: the comparison that decides whether the two stores disagree at all."""
+    return " ".join(_round_join_exact(rounds).split())
+
+
+def _rebuild_round_texts(content: str, rounds: list):
+    """ORW-1259 (R5-3): round texts rebuilt from the text that was sent, or None when that cannot be done EXACTLY. Same number of rounds (a tool event's round number indexes them). Each round's sentences
+    are matched, in order, to the stored text's; a round with no match becomes empty; the stored text is then cut at the place each kept round's first matched sentence starts, so the pieces are slices
+    of the stored text itself (nothing added, no new paragraph break). The result must join, the way a reload joins, to the stored text exactly; if it does not, None (the caller logs the mismatch only)."""
+    target = (content or "").strip()
+    if not target:
+        return None
+    base = (content or "").find(target)
+    sents, off = [], 0
+    for x in re.split(r"(?<=[.!?\n])", content or ""):
+        if x:
+            sents.append((off, x))
+            off += len(x)
+    nrm = lambda x: " ".join(x.split())
+    i = 0
+    firsts = []   # per round: stored offset of its first matched sentence, or None
+    for t in rounds:
+        n = _game_narration(t) if isinstance(t, str) else ""
+        first = None
+        for part in ([x for x in re.split(r"(?<=[.!?\n])", n) if x] if isinstance(n, str) else []):
+            if not nrm(part):
+                continue
+            j = next((k for k in range(i, len(sents)) if nrm(sents[k][1]) == nrm(part)), -1)
+            if j < 0:
+                continue
+            if first is None:
+                first = sents[j][0]
+            i = j + 1
+        firsts.append(first)
+    kept = [k for k, f in enumerate(firsts) if f is not None]
+    out = ["" for _ in rounds]
+    if not kept:
+        if not rounds:
+            return None
+        out[-1] = target
+    else:
+        starts = [base] + [firsts[k] for k in kept[1:]]
+        ends = starts[1:] + [base + len(target)]
+        for k, a0, a1 in zip(kept, starts, ends):
+            out[k] = (content or "")[a0:a1].strip()
+    return out if _round_join_exact(out) == target else None
+
+
+def _reconcile_round_texts(md: dict, content: str, owner, msg_id=None) -> None:
+    """ORW-1259 (R5-3): at save, `metadata.round_texts` joined the way a reload joins them must equal the stored text. On a mismatch: one ledger line with both lengths, and the round texts are rebuilt
+    from the text that was sent, so a reload shows what the player saw. Only a game turn with tool events carries round texts; anything else is untouched. Never raises."""
+    try:
+        rounds = md.get("round_texts")
+        if not (isinstance(rounds, list) and md.get("tool_events")):
+            return
+        stored = " ".join((content or "").split())
+        joined = _round_join_norm(rounds)
+        if joined == stored:
+            return
+        from src import guard_cuts
+        guard_cuts.record_round_text_mismatch(owner, len(stored), len(joined), None, msg_id)
+        rebuilt = _rebuild_round_texts(content or "", rounds)
+        if rebuilt is not None:  # only an exact rebuild replaces the stored rounds; otherwise the mismatch is logged and counted, and nothing is rewritten
+            md["round_texts"] = rebuilt
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_reconcile_round_texts:1", _fs_exc)
 
 
 def save_assistant_response(
@@ -13007,6 +13112,7 @@ def save_assistant_response(
     brief_seen: dict = None,
     game_week: int = None,
     game_day: int = None,
+    owner=None,
 ):
     """Add assistant response to session history. In incognito mode, keeps in-memory context but skips DB persistence.
 
@@ -13065,7 +13171,13 @@ def save_assistant_response(
     # Extract thinking into metadata (don't pollute message content with <think> tags)
     if game:
         full_response = _strip_partial_think_tag(full_response)  # ORW-230: the token cap can land inside a tag
-    _think_info = (_split_game_reasoning(full_response) if game else None) or _plain_think_fallback(full_response, game)
+    _think_info = (_split_game_reasoning(full_response) if game else None)
+    if _think_info and _think_info.get("thinking"):
+        _ledger_save_split("save-think-block", _think_info, owner, session_id)  # ORW-1259: the think block of a game reply never shows; counted apart from reply text
+    if not _think_info:
+        _think_info = _plain_think_fallback(full_response, game)
+        if game and _think_info and _think_info.get("thinking"):  # ORW-1259 (R5-2): reply text moved to the reasoning store at save is a removal like any other: ledger line, never the text
+            _ledger_save_split("save-reasoning-split", _think_info, owner, session_id)
     if _think_info:
         if _think_info.get("thinking"):
             md["thinking"] = _think_info["thinking"]
@@ -13095,6 +13207,8 @@ def save_assistant_response(
         if not md.get("thinking"):
             return None
         _content = ""
+    if game:
+        _reconcile_round_texts(md, _content, owner, session_id)  # ORW-1259 (R5-3): the stored text and metadata.round_texts must agree
     sess.add_message(ChatMessage("assistant", _content, metadata=md))
 
     if not incognito:
