@@ -68,6 +68,14 @@ _run_tmp.start_heartbeat(_RUN_TMP)
 if not os.environ.get("PYTEST_XDIST_WORKER"):  # the controller sweeps folders an earlier killed run left behind (same owner, older than 20 minutes, not in use); workers never do
     _run_tmp.sweep_stale(_REAL_TMP, keep=_RUN_TMP)
 
+# ORW-1378: the LLM I/O archive (src/llm_trace.py: `llm-io.jsonl`), the bg-job files and every other `DATA_DIR`-relative log or ring the suite writes go to a
+# per-process dir INSIDE the private run folder (removed at exit with it), never <checkout>/frontend/data (0.4-1.5 GB per run filled the server's /data).
+# Set unconditionally: a DATA_DIR inherited from a dev shell or the xdist controller must not be shared or point at real data. Tests that need their own
+# data dir still monkeypatch `DATA_DIR` themselves. Production is unchanged (the code reads the same env var).
+_TEST_DATA_DIR = os.path.join(_RUN_TMP, "data")
+os.makedirs(_TEST_DATA_DIR, exist_ok=True)
+os.environ["DATA_DIR"] = _TEST_DATA_DIR
+
 if not _current_db_url or _AUTO_TEST_DB_MARKER in _current_db_url:
     os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(
         tempfile.mkdtemp(prefix=_AUTO_TEST_DB_MARKER), "app.db"
@@ -415,6 +423,32 @@ def _reset_cast_authoring_ledger() -> None:
     if pw is not None:
         with contextlib.suppress(Exception):
             pw.reset(None)
+
+
+@pytest.fixture(autouse=True)
+def _reset_player_line_stash():
+    """ORW-1336: the player line for getMomentPrompt is process-global state keyed by user. A chat-flow test stashes it for its user, and a later test that pins the
+    exact getMomentPrompt args for the SAME user then sees playerLine/previousReply ride along. Reset it per test."""
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
+        oe._PLAYER_LINE.clear()
+    yield
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
+        oe._PLAYER_LINE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_zone_aware_marker():
+    """ORW-1357: `orwell_engine._ZONE_AWARE_NEXT` (users whose next noteMessage opts into the zone-aware reading) is process-global and is consumed only by the real note_message.
+    A test that stubs note_message after the web tier marks a user leaves the mark set, and a later test that pins the exact noteMessage request for the same user then sees zoneAware ride along. Reset it per test."""
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_ZONE_AWARE_NEXT"):
+        oe._ZONE_AWARE_NEXT.clear()
+    yield
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_ZONE_AWARE_NEXT"):
+        oe._ZONE_AWARE_NEXT.clear()
 
 
 @pytest.fixture(autouse=True)

@@ -146,3 +146,26 @@ def test_full_name_and_ordinary_names_still_resolve():
     assert pc.named_ids("I ask hope ellis about it", HOPE) == ["npc:3"]
     assert pc.named_ids("what do you think dana", P3) == ["npc:2"]
     assert pc.named_ids("Kai, come here", P3) == ["npc:1"]
+
+
+# ── ORW-1226: a whole-room line records the whole room, however many are in it ──────────────────────
+P12 = [{"id": f"npc:{i}", "name": f"Guest Role{i}"} for i in range(1, 13)]
+
+
+def _view12(n, **kw):
+    v = view(3, **kw)
+    v.update({"present": P12[:n], "awake": [p["id"] for p in P12[:n]], "known": P12})
+    return v
+
+
+@pytest.mark.parametrize("n", [5, 6, 8, 11])
+@pytest.mark.parametrize("line", ["Everyone, I think we should vote the same way.", "I tell everyone I am done.", "All of you, hear me out."])
+def test_whole_room_line_to_five_or_more_records_the_whole_room(n, line):
+    v = pc.validate(obj(["npc:1"]), line, _view12(n))
+    assert v["scene"] and sorted(v["scene"]["withIds"]) == sorted(p["id"] for p in P12[:n]) and "group-broadcast" in v["codes"], v
+
+
+def test_a_bare_guys_to_five_still_records_nothing_and_a_pair_word_to_five_is_unchanged():
+    assert pc.validate(obj(["npc:1"]), "Okay guys, listen", _view12(5))["scene"] is None
+    v = pc.validate(obj(["npc:1", "npc:2"]), "You two stop it", _view12(5))
+    assert v["scene"] and sorted(v["scene"]["withIds"]) == ["npc:1", "npc:2"]
