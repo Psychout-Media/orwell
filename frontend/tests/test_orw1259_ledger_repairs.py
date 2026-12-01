@@ -213,8 +213,9 @@ _ALLOWED = {
     ("src/agent_loop.py", "_headcount_wall_guard"): 1,              # delegates to chat_helpers.screen_headcount_wall, which records
     ("src/agent_loop.py", "_persisted_round_text"): 1,              # closes a partial think tag in the stored round text (markup, not reply words)
     ("src/agent_loop.py", "_apply_mirror_ops"): 1,                  # mirrors cuts the callers recorded
+    ("src/agent_loop.py", "_oc_pipeline"): 3,                       # ORW-1249: the rewrite through the same helpers; the scrubs and guards record inside themselves
     ("src/agent_loop.py", "_guard_stream_chunk"): 2,                # delegates to _emit_guarded_scene, which records
-    ("src/agent_loop.py", "_stream_agent_loop_impl"): 26,           # the stream loop: leak scrubs record inside their own functions; mirrors follow recorded cuts; see test_the_stream_loops_cut_sites
+    ("src/agent_loop.py", "_stream_agent_loop_impl"): 29,           # the stream loop: leak scrubs record inside their own functions; mirrors follow recorded cuts; see test_the_stream_loops_cut_sites
     ("routes/chat_helpers.py", "_aside_claim_contradicts_board"): 1,  # a predicate
     ("routes/chat_helpers.py", "_narration_claims_outcome"): 1,     # a predicate
     ("routes/chat_helpers.py", "screen_role_claims"): 1,            # wrapper of screen_role_claims_ex (the caller records the units)

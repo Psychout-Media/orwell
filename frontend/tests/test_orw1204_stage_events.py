@@ -69,3 +69,17 @@ def test_the_casting_cue_and_index_use_the_shared_component():
     assert 'P.create({ id: "cast"' in onboarding and "isStageEvent(p.stage)" in onboarding
     index = (root / "index.html").read_text()
     assert index.index("orwellProgress.js") < index.index("orwellProgressWire.js")
+
+
+def test_recap_stage_done_and_error_have_plain_words():
+    ok = se.recap_stage(True)
+    assert (ok["job"], ok["stage"], ok["state"], ok["label"]) == ("recap", "writing", "done", "Writing the recap")
+    bad = se.recap_stage(False)
+    assert bad["state"] == "error" and bad["message"] == "The recap could not be written. Try again."
+    assert se.recap_stage(False, "Nope.")["message"] == "Nope."
+
+
+def test_recap_route_carries_the_stage_on_success_and_on_failure():
+    src = inspect.getsource(orwell_routes)
+    assert '"stage": _recap_stage(True)' in src and '{"recap": None, "stage": _recap_stage(False)}' in src
+    assert "_STAGE_EVENT_SHAPE" in src

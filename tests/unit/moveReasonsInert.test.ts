@@ -34,11 +34,12 @@ async function run() {
   return { e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")), n: sess.roomEventLog ? sess.roomEventLog().length : -1 };
 }
 describe("world first off: every kind of move is inert", () => {
+  // ORW-1154: export digest re-pinned (sleepers now sit in their own beds on every tick of a played game; removing that one line restores the old digest; prompt digest unchanged).
   // ORW-1197: prompt digest re-pinned (premiere prompt text edited; the engine export digest "e" is unchanged).
   it("keeps the pinned digests and records nothing", async () => {
     const a = await run();
     console.log("PIN", a.e, a.p);
     expect(a.n === -1 || a.n === 0).toBe(true);
-    expect({ e: a.e, p: a.p }).toEqual({ e: "ff6deeab6fd29f5fef771fbcd971cdb1f367c88bb8d4b3802bc370c433e05b93", p: "485b8325801aa37024494faef4cc550da02bca7232435c3e47c5a9dfc7c3a596" });
+    expect({ e: a.e, p: a.p }).toEqual({ e: "071fb96c7ccf3e01a77624fd8ff13fe3acff69b5de34223144f8e46276da4a6d", p: "485b8325801aa37024494faef4cc550da02bca7232435c3e47c5a9dfc7c3a596" });
   }, 120_000);
 });

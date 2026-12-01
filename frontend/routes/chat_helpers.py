@@ -8,7 +8,7 @@ import os
 import zlib
 import re
 from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from typing import Any, List, NamedTuple, Optional
 
 from core.models import ChatMessage
 from core.database import SessionLocal
@@ -5215,7 +5215,7 @@ def _absent_holds_floor(narration: str, facts: dict, first_counts: dict) -> Opti
     return None
 
 
-async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[dict] = None) -> str:
+async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[dict] = None, state=None, report: Optional[list] = None) -> str:
     """A2 (#1726) — the STRUCTURAL, SAME-TURN presence guard. Returns `text` with any sentence that
     stages an off-scene or already-evicted houseguest as present/acting in the player's scene DROPPED
     (delimiters preserved for the rest) — the empirically load-bearing half: the terminal whereabouts
@@ -5233,19 +5233,30 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
 
     ORW-917: `carry` is the ROUND's quote state across streamed chunks ({"quote", "drop_quote"}; the caller keeps one dict per round). The wall runs per chunk, and it used to
     start every chunk outside any quote: a dropped speaker line split at a chunk boundary left the rest of its quote on screen ("Moss." / " Town, State.\" She comes in...").
-    None => one-shot (a whole text), as before."""
+    None => one-shot (a whole text), as before.
+
+    ORW-1249 (one check): `state` is a board the caller already holds (no read here); `report`, a list, switches the wall to REPORT mode: it neither cuts, ledgers nor queues a re-ground, it
+    appends (offset, sentence, name) for each sentence it WOULD have dropped and returns `text` unchanged. Both default to None: unchanged behaviour."""
+    _cur = ["", 0, 0]  # [the sentence being judged, its offset in `text`, its number]; REPORT mode needs all three
+
+    def _cut(part, who=""):
+        if report is not None:  # `part` is what the wall judged (a split quote's tail starts after the closing mark), so the sentence and offset are the cut's own
+            report.append((_cur[1] + len(_cur[0]) - len(part), part, who, _cur[2]))
+        else:
+            _record_guard_cut("presence-wall", part, user)  # ORW-1208
     if carry is None:
         carry = {}
     if not text or not text.strip():
         if text:
             carry["quote"], _ = _scan_quote_state(text, carry.get("quote"))
         return text
-    try:
-        from src import orwell_engine
-        state = await orwell_engine.get_game_state(user=user)
-    except Exception as e:
-        logger.warning("[orwell] presence-wall: game-state read skipped for user=%s: %s", user, _exc_detail(e))
-        return text  # engine unreachable this turn — never hold narration on a read hiccup
+    if state is None:
+        try:
+            from src import orwell_engine
+            state = await orwell_engine.get_game_state(user=user)
+        except Exception as e:
+            logger.warning("[orwell] presence-wall: game-state read skipped for user=%s: %s", user, _exc_detail(e))
+            return text  # engine unreachable this turn — never hold narration on a read hiccup
     facts = _presence_facts(state if isinstance(state, dict) else {}, user)
     if not facts or (not facts.get("evicted") and not facts.get("active_offscene") and not facts.get("adjacent") and not facts.get("far_zone")):
         if carry.get("drop_quote") or carry.get("quote"):
@@ -5266,11 +5277,14 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
     quote = carry.get("quote")  # ORW-481: the quote mark open across the WHOLE reply (kept sentences count too), so a dropped line's close is not read as an open; ORW-917: across chunks
     drop_quote = bool(carry.get("drop_quote"))  # a dropped line that left a quote open drops the rest of that quote too (ORW-917: even into the next chunk)
     for part in parts:
+        _cur[1] += len(_cur[0])
+        _cur[0] = part
+        _cur[2] += 1
         _q_before = quote  # ORW-1235: the quote open where this part starts (a split line's second half begins inside it)
         quote, close_end = _scan_quote_state(part, quote)
         if drop_quote:
             if close_end is None:
-                _record_guard_cut("presence-wall", part, user)  # ORW-1208
+                _cut(part)
                 continue  # still inside the dropped speaker's quote
             drop_quote = False
             part = part[close_end:]  # the closing mark ends the quote; the rest is judged on its own
@@ -5295,7 +5309,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             if carry.get("floor") and (re.search(r'["\u201c\u201d]', part) or quote is not None):
                 dropped.add(carry["floor"])
                 drop_quote = quote is not None
-                _record_guard_cut("presence-wall", part, user)  # ORW-1208
+                _cut(part, carry["floor"])
                 continue  # DROP: their quoted speech
             hit = _sentence_stages_absent_npc(part, facts, first_counts, quote_before=_q_before)
             if not hit:
@@ -5305,13 +5319,15 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             if hit:
                 dropped.add(hit)
                 drop_quote = quote is not None
-                _record_guard_cut("presence-wall", part, user)  # ORW-1208
+                _cut(part, hit)
                 continue  # DROP — a non-present houseguest is never staged as present
         except Exception as _fs_exc:
             _failsoft_note("chat_helpers:screen_presence_wall:1", _fs_exc)
             pass  # any hiccup falls through to emit (conservatism), except a proven hit above
         out.append(part)
     carry["quote"], carry["drop_quote"] = quote, drop_quote
+    if report is not None:
+        return text  # REPORT mode: nothing cut, nothing queued
     if dropped:
         try:
             _dkey = _desync_key(user)
@@ -7274,6 +7290,79 @@ def take_scene_rewrite(user) -> Optional[str]:
     return _SCENE_REWRITE.pop(_desync_key(user), None)
 
 
+def _scene_break_gate(text: str) -> bool:
+    """The breaker's cheap synchronous gate: does `text` carry any closed-set outcome claim at all (A74: the N-16 "competition started" cue counts only with >= 2 cue families)?"""
+    return bool(_sentence_has_closed_set_claim(text) or _comp_started_cue_hit(text) or _comp_live_now_hit(text) or bool(_VETO_POSSESSION_RE.search(text or '')) or bool(_CLOCK_STATEMENT_RE.search(text or '')))
+
+
+SCENE_UNANSWERED = "unanswered"  # ORW-1249 S4: the board is absent or unreadable, so the engine answered nothing
+
+
+class SceneClaim(NamedTuple):
+    """One sentence the scene breaker's verifiers would reject, and the board fact it contradicts. `fact_key` is a one-check whitelist key ("" = none). `answered` is False when only a pattern matched
+    (no named houseguest in an absence verdict); `in_speech` is True when the claim is inside quoted speech only (a character's claim, not the narrator's)."""
+    sentence: str
+    span: "tuple[int, int]"
+    kind: str  # absent | removal | tally | early | phantom
+    fact_key: str
+    answered: bool
+    in_speech: bool
+
+
+def _scene_fact_key(label) -> str:
+    u = str(label or "").upper()
+    for needle, key in (("HEAD OF HOUSEHOLD", "hoh"), ("HOH", "hoh"), ("NOMINAT", "nominees"), ("VETO", "veto_decision"), ("COMPETITION", "competition_result"), ("EVICT", "evicted"), ("VOTE", "evicted")):
+        if needle in u:
+            return key
+    return ""
+
+
+def _scene_unit_verdict(unit: str, before, live):
+    """The breaker's verifiers, in its order, over ONE sentence: (kind, label) or None. Pure; no ledger, re-ground, streak or engine read."""
+    absent = _unbacked_outcome_absent(unit, live)
+    if absent:
+        return "absent", absent
+    removed = _unbacked_player_removal(unit, live)
+    if removed:
+        return "removal", removed
+    if not before:
+        return None  # no baseline: phantom cannot be told from real (as the breaker)
+    d = _narration_claims_outcome(unit, before, live)
+    if not d:
+        return None
+    m = re.search(r"narrated (.+?), but the engine", d)  # the verifier's label for the claim, not the whole re-ground text
+    label = m.group(1) if m else d
+    if "EVICTION VOTE TALLY / RESULT" in d:
+        return "tally", label
+    return ("early" if _is_early_claim_directive(d, unit, live) else "phantom"), label
+
+
+def scene_break_verdict(text: str, before, live):
+    """ORW-1249 S4: what `screen_streamed_scene_break` would reject in `text`, as data. Returns SCENE_UNANSWERED when the board (`live`, a beat signature) is absent or unreadable; else a list of
+    `SceneClaim`, one per rejected sentence (empty when the gate or the verifiers find nothing). An absence verdict (regex-only, pre-ceremony) is `answered` only when the sentence names a
+    houseguest of the board; a claim only inside quoted speech has `in_speech`. Pure: no read, no cut, no ledger line, no re-ground."""
+    if not isinstance(live, dict) or not live or not live.get("phase"):
+        return SCENE_UNANSWERED
+    if not text or not text.strip() or not _scene_break_gate(text):
+        return []
+    from src.predisplay_check import _outside_quotes, quote_open_after
+    names = [n for n in ([live.get("hohName"), live.get("playerName")] + list(live.get("nomNames") or []) + list(live.get("activeNames") or []) + list(live.get("evictedNames") or [])) if n]
+    out = []
+    for m in _SENTENCE_UNIT_RE.finditer(text):
+        unit = m.group(0)
+        if not unit.strip():
+            continue
+        v = _scene_unit_verdict(unit, before, live)
+        if not v:
+            continue
+        narr = _outside_quotes(unit, quote_open_after(text[:m.start()]))
+        lead = len(unit) - len(unit.lstrip())
+        kind, label = v
+        named = kind != "absent" or any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", unit) for n in names)
+        out.append(SceneClaim(unit.strip(), (m.start() + lead, m.start() + len(unit.rstrip())), kind, _scene_fact_key(label), named, not (narr.strip() and _scene_unit_verdict(narr, before, live))))
+    return out
+
+
 async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
     """A2 — decide whether the WHOLE scene in `text` must be cut (a phantom/unverifiable board change).
     Returns the re-ground directive (and stashes it as the next-turn backstop) when the scene must be
@@ -7284,7 +7373,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
         _roll_cut_streak(_desync_key(user), _LAST_BEAT_SIG.get(_desync_key(user)))  # ORW-10: a new turn with no cut resets the streak (runs ahead of the cheap gate so prose-only turns count)
         # Cheap synchronous gate — no closed-set OUTCOME claim ⇒ never read the board, never cut prose.
         # A74: N-16 "the competition has started" prose carries no outcome claim, so it also passes when >= 2 distinct start-cue families match (the live read then decides; one cue never does).
-        if not (_sentence_has_closed_set_claim(text) or _comp_started_cue_hit(text) or _comp_live_now_hit(text) or bool(_VETO_POSSESSION_RE.search(text or '')) or bool(_CLOCK_STATEMENT_RE.search(text or ''))):
+        if not _scene_break_gate(text):
             return None
         _dkey = _desync_key(user)  # #1045: stable single-tenant key too.
         _SCENE_REWRITE.pop(_dkey, None)
@@ -7918,6 +8007,51 @@ def _sentence_has_unbacked_morning_claim(text: str) -> bool:
     if not text or not (_morning_claim_hit(text) or _night_claim_hit(text)):
         return False
     return not _UNBACKED_MORNING_EXEMPT_RE.search(text)
+
+
+# ORW-1154 (Ryne, prod 2026-11-28 04:25): "You go to sleep." was written while the engine clock read night and no `turnIn` had committed (the bedtime words never reached the engine), so the player was told
+# they slept, then woke "awake". WHETHER THE PLAYER IS ASLEEP is board truth (the night ends only when `turnIn` runs): a sentence that ASSERTS the player falls / is asleep while the clock still reads night or
+# late-night is a phantom, dropped before the player sees it, with a next-turn re-ground. Same narrow shape as the morning guard: a present/past assertion about "you", never a negation, a future or a dream.
+_UNBACKED_SLEEP_RE = re.compile(
+    r"\byou\s+(?:go|went|fall|fell|drift|drifted|slip|slipped|sink|sank|doze|dozed|nod|nodded)\s+(?:off\s+)?(?:to\s+sleep|asleep|off)\b"
+    r"|\byou\s+(?:go|went|fall|fell|drift|drifted|slip|slipped|sink|sank)\s+into\s+(?:a\s+)?(?:deep\s+|dreamless\s+|fitful\s+)?sleep\b"
+    r"|\byou(?:'re|\u2019re|\s+are)\s+(?:fast\s+)?asleep\b"
+    r"|\byou\s+(?:sleep|slept)\b(?!\s+(?:in|with|beside|next|on|under|well|badly|poorly))"
+    r"|\bsleep\s+(?:takes|claims|finds|comes\s+for|pulls)\s+you\b",
+    re.IGNORECASE,
+)
+_UNBACKED_SLEEP_BOARD_TIMES = frozenset({"night", "late-night"})
+
+
+def _sentence_has_unbacked_sleep_claim(text: str) -> bool:
+    """Cheap synchronous pre-filter: does `text` assert the PLAYER goes / is asleep (and is not a negation / future / hypothetical / dream)?"""
+    if not text or not _UNBACKED_SLEEP_RE.search(text):
+        return False
+    return not (_UNBACKED_MORNING_EXEMPT_RE.search(text) or _NEGATION_RE.search(text))
+
+
+async def screen_streamed_unbacked_sleep(user, sentence: str) -> bool:
+    """ORW-1154 mid-stream screen: HOLD (return False) a sentence asserting the player falls asleep while the engine clock still reads night / late-night (no `turnIn` committed); else EMIT (True).
+    Fail-open: any hiccup, an absent clock or another band returns True."""
+    try:
+        if not _sentence_has_unbacked_sleep_claim(sentence):
+            return True
+        from src import orwell_engine
+        status = await orwell_engine.game_status(user=user)
+        if not isinstance(status, dict):
+            return True
+        tod = str(status.get("timeOfDay") or "").strip().lower()
+        if tod not in _UNBACKED_SLEEP_BOARD_TIMES or status.get("started") is False:
+            return True
+        _stash_overclaim_reground(
+            user,
+            "RE-GROUND ON THE GAME - you narrated the player falling asleep, but no `turnIn` ran: the engine clock still reads " + tod + " and the player is AWAKE. "
+            "Do not write them asleep, a night passing or a morning. If they asked to go to bed, call `turnIn` FIRST and voice sleep only from what it returns; if the game holds it, say so in the fiction.")
+        logger.warning("[orwell] pre-emission guard HELD an unbacked-sleep claim for user=%s - engine clock still %s", user, tod)
+        return False
+    except Exception as e:
+        logger.warning("[orwell] pre-emission unbacked-sleep guard skipped for user=%s: %s", user, _exc_detail(e))
+        return True
 
 
 async def _status_with_clock_label(user, status: dict) -> dict:
@@ -12462,6 +12596,11 @@ async def build_chat_context(
             from src import plan_commit as _pc_c3
             if _pc_c3.enabled():
                 await _pc_c3.commit_before_narrator(message, user, sess=sess, previous_reply=_prev_reply)
+            # ORW-1247 S9 (world first only): a houseguest the player CALLS from another room goes through the engine's summon rule, after the player's own act and before the world settles.
+            from src.settings import world_first_enabled as _wf_summon
+            if _wf_summon():
+                from src.summon_call import summon_before_narrator
+                await summon_before_narrator(message, user, client_msg_id)
 
     # Game build (feature 0032): under the game build the front-end's own memory / RAG /
     # skills / web are off, so the engine's moment prompt is the only injected framing — no

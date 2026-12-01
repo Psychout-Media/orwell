@@ -14,7 +14,7 @@ import {
 } from "../../engine/consequence";
 import { rollOverhears } from "../../engine/presence";
 import { PRESENCE } from "../../engine/presenceConstants";
-import { isPrivateRoom, zonesSameEarshot, type Occupancy, type Zone } from "../../domain/house";
+import { isPrivateRoom, zonesSameEarshot, type Occupancy, type Room, type Zone } from "../../domain/house";
 import { StaleBeatError, EngineRefusal } from "../../domain/errors";
 import { IMAGE_BUDGET } from "../../engine/imageConstants";
 import { computeExchangeAccounting, type ExchangeAccounting } from "../../engine/producerRead";
@@ -84,6 +84,7 @@ export class EngineCommandsAdapter implements EngineCommands {
    * build (back-compatible). Pure read-side; never a new rng draw, so calibration is untouched.
    */
   private zoneProvider?: (id: EntityId) => Zone | undefined;
+  private lockedRoomProvider?: () => Room | undefined;
   /** ORW-1167: true while a whole-house event gathers everyone as one room (whereabouts lists them all as present); a named listener is then never dropped for a far zone. */
   private gatheredProvider?: () => boolean;
   /**
@@ -241,6 +242,10 @@ export class EngineCommandsAdapter implements EngineCommands {
   /** Wire the live zone reader (0077) so co-presence witnessing is earshot-scoped within a big room. */
   setZoneProvider(fn: (id: EntityId) => Zone | undefined): void {
     this.zoneProvider = fn;
+  }
+  /** World first S5 (TC-2.7): wire the reader of the room of a granted private talk (undefined unless the turn opted in), so nothing is overheard from it. */
+  setLockedRoomProvider(fn: () => Room | undefined): void {
+    this.lockedRoomProvider = fn;
   }
   /** ORW-1167: wire the whole-house-event reader (see `gatheredProvider`). */
   setGatheredProvider(fn: () => boolean): void {
@@ -462,6 +467,7 @@ export class EngineCommandsAdapter implements EngineCommands {
         // set above); far zone = nothing. Zone reads are the live zone provider; unwired ⇒ no zoned
         // listeners ⇒ byte-identical to the pre-ruling adjacent-room-only overhear path.
         sceneZone, zoneOf: this.zoneProvider,
+        ...(this.lockedRoomProvider?.() !== undefined ? { lockedRoom: this.lockedRoomProvider() } : {}), // S5 (TC-2.7): a private talk the game granted is heard by nobody
       });
     }
     // Consequence (0023): the initiator's action moves how the OTHERS feel about them — a real,
