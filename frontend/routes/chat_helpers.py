@@ -574,7 +574,7 @@ def clear_social_runway(user) -> None:
     _PREMIERE_CLOCK_HOLD.pop(key, None)
     _PREMIERE_CLOCK_STARTED.discard(key)
     _PREMIERE_TOAST_SPEAKERS.pop(key, None)
-    for _d in (_ARRIVALS_NAMED, _ARRIVALS_FRAMED, _ARRIVAL_VOICE_HOLDS, _TOAST_BATCH_NAMED, _ENTRANCE_FRAMES):  # ORW-704 / ORW-997
+    for _d in (_ARRIVALS_NAMED, _ARRIVALS_SHOWN, _ARRIVALS_FRAMED, _ARRIVAL_VOICE_HOLDS, _TOAST_BATCH_NAMED, _ENTRANCE_FRAMES):  # ORW-704 / ORW-997
         _d.pop(key, None)
     for _d in (_COMP_PAUSED, _COMP_CONT, _COMP_STEER_BASE):  # review of ORW-232: a restart mid-pause must not leak the old pause / steer into the new season
         _d.pop(key, None)
@@ -1012,6 +1012,7 @@ _ARRIVALS_NAMED: dict = {}      # runway key -> set of arrival names a reply has
 _ARRIVALS_FRAMED: dict = {}     # runway key -> names the narrator was framed with this turn (the latest, plus any owed from before)
 _ARRIVAL_VOICE_HOLDS: dict = {}  # runway key -> consecutive turns the next release was held for an unnamed arrival
 _ARRIVAL_VOICE_HOLD_CAP = 2
+_ARRIVALS_SHOWN: dict = {}      # ORW-1029: runway key -> names of every arrival (before or after the player) a reply the player was shown has voiced; the "not voiced" note is never armed for these
 _ARRIVAL_POSTREPLY_DEFERS: dict = {}  # ORW-1029: runway key -> consecutive turns the end-of-turn silent arrival commit was left for the next turn's pre-reply release
 
 
@@ -1177,6 +1178,10 @@ def note_premiere_narration(user, narration: str) -> None:
         for n in _ARRIVALS_FRAMED.get(key) or []:
             if _name_voiced_in(narration, n):
                 named.add(n)
+        _armed = (_CEREMONY_UNVOICED.get(_desync_key(user)) or {}).get("names") or []
+        for n in _armed:  # ORW-1029: the arrival the framing armed for voicing, when this reply names it, is shown - never armed again
+            if n and _name_voiced_in(narration, n):
+                _ARRIVALS_SHOWN.setdefault(key, set()).add(n)
         sp = _PREMIERE_TOAST_SPEAKERS.get(key)
         people = [x for x in (sp or []) if x != "host"]
         if people and all(_name_voiced_in(narration, x) for x in people):
@@ -1206,8 +1211,11 @@ def note_premiere_turn(user, game_state) -> None:
                     _ent = ((game_state or {}).get("premiere") or {}).get("entrance") or {}
                     _ja = _ent.get("justArrived")
                     _jn = str((_ja or {}).get("name") or "").strip() if isinstance(_ja, dict) else ""
-                    if _jn:
+                    _stale = _CEREMONY_UNVOICED.get(_desync_key(user)) or {}
+                    if _jn and _jn not in _ARRIVALS_SHOWN.get(key, set()):  # ORW-1029: only an arrival no shown reply has voiced is owed
                         note_ceremony_beat_for_voicing(user, f"{_jn} just walked in (premiere entrance {_ent.get('index')} of {_ent.get('total')})", [_jn])
+                    elif str(_stale.get("label") or "").find(" just walked in (premiere entrance ") > 0:
+                        _CEREMONY_UNVOICED.pop(_desync_key(user), None)  # ORW-1029: a stale arrival note (already voiced, or the board moved to the player's own entrance)
                     # ORW-704: every arrival after the player that no reply has named yet is owed to this turn, not only the latest one.
                     _named = _ARRIVALS_NAMED.setdefault(key, set())
                     _owed = [n for n in _post_player_arrivals(_ent) if n not in _named]
@@ -1243,7 +1251,7 @@ def note_premiere_turn(user, game_state) -> None:
                 _PREMIERE_TOAST_SPEAKERS.pop(key, None)
             return
         _PREMIERE_ENTRANCE_STAGE.pop(key, None)
-        for _d in (_ARRIVALS_NAMED, _ARRIVALS_FRAMED, _ARRIVAL_VOICE_HOLDS, _TOAST_BATCH_NAMED, _ENTRANCE_FRAMES, _TOAST_VOICED):
+        for _d in (_ARRIVALS_NAMED, _ARRIVALS_SHOWN, _ARRIVALS_FRAMED, _ARRIVAL_VOICE_HOLDS, _TOAST_BATCH_NAMED, _ENTRANCE_FRAMES, _TOAST_VOICED):
             _d.pop(key, None)  # ORW-704: the staged premiere is over (or a new game): nothing is owed
         try:
             from src import orwell_engine as _oe_clear
