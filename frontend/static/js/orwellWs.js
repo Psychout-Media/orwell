@@ -170,6 +170,11 @@
   var _upgradeBackoffMs = UPGRADE_BACKOFF_MIN_MS; // grows per failed upgrade, caps at MAX; reset on activate
   var _pertabTimer = null;                        // the deferred-connect poll while `_perTabId()` is null
   var _pertabWaitStart = 0;                       // ms the current defer-for-perTabId wait began
+  // ORW-1203: the per-tab id this socket's binding was resolved FROM (the last hello/bind input). The server runs a `turn` on the
+  // socket's canonical, and before the season starts that canonical is strictly this per-tab id. A window that switches chats after
+  // the hello (the new-season New Chat materializing its session on the first send) must re-bind before its next turn, or the turn
+  // runs on - and persists into, and binds as the game chat - the chat the window LEFT, while the window renders the one it is on.
+  var _boundPerTabId = null;
 
   // per-channel handler registries — strict `ch` routing (§ multiplex).
   var _handlers = { chat: [], state: [], hud: [], layout: [], notice: [] };
@@ -439,6 +444,7 @@
 
   // ── the handshake (§2) ──────────────────────────────────────────────────
   function _hello(perTabId) {
+    _boundPerTabId = perTabId || null;   // ORW-1203
     return _request("hello", null, { perTabId: perTabId, protocol: PROTOCOL }, "hello");
   }
 
@@ -477,7 +483,9 @@
     if (_rebinding) return _rebinding; // a rebind is already in flight — never stack a second
     var prevCanonical = _canonicalId;
     var prevChatSubscribed = _chatSubscribed;
-    var op = _request("bind", null, { perTabId: _perTabId() }, "hello").then(function (ack) {
+    var _bindPerTab = _perTabId();
+    _boundPerTabId = _bindPerTab || null;   // ORW-1203
+    var op = _request("bind", null, { perTabId: _bindPerTab }, "hello").then(function (ack) {
       // The socket dropped during the bind (onclose flipped us to negotiating) — the reconnect
       // path re-arms every channel from its own onopen; don't subscribe a dead sock.
       if (_mode !== "ws") return ack;
@@ -637,7 +645,41 @@
     var b = (typeof explicit === "number") ? explicit : _beatSeq;
     return (typeof b === "number" && b > 0) ? b : undefined;
   }
+  // ORW-1203: the one hook that keeps the socket bound to the chat THIS window shows. True when the window's chat id moved since
+  // the socket's last hello/bind (a fresh session materialized by the first send, a session switch). Callers that send on the
+  // socket (and a status component that wants to know whether a send will need a re-bind first) can ask it.
+  function needsSessionRebind() {
+    var pt = _perTabId();
+    return _mode === "ws" && !!pt && pt !== _boundPerTabId;
+  }
+  // ORW-1203: re-bind the socket to the window's current chat when it moved (no-op otherwise). Waits out a bind already in flight
+  // first. Bounded: a bind whose socket died under it never answers (handshake pendings are left to the reconnect machinery), so
+  // past the hello budget this rejects `ws-not-open` - the frame provably never left, and sendTurnWhenLive's retry reconnects
+  // with a fresh hello that carries the current id.
+  function syncSessionBinding() {
+    if (_mode !== "ws") return Promise.resolve(false);
+    var inflight = _rebinding ? _rebinding.then(function () {}, function () {}) : Promise.resolve();
+    var work = inflight.then(function () {
+      if (!needsSessionRebind()) return false;
+      return rebind().then(function () { return true; });
+    });
+    return new Promise(function (resolve, reject) {
+      var t = setTimeout(function () {
+        var e = new Error("ws-not-open"); e.code = "ws-not-open"; e.reason = "session-rebind-timeout"; reject(e);
+      }, HELLO_TIMEOUT_MS);
+      if (t && typeof t.unref === "function") { try { t.unref(); } catch (_) {} }
+      work.then(function (v) { clearTimeout(t); resolve(v); },
+                function (e) { clearTimeout(t); reject(e); });
+    });
+  }
   function sendTurn(payload) {
+    // ORW-1203: never send a turn on a socket bound for another chat - re-bind first (the common case, no move, stays synchronous).
+    if (needsSessionRebind()) {
+      return syncSessionBinding().then(function () { return _sendTurnNow(payload); });
+    }
+    return _sendTurnNow(payload);
+  }
+  function _sendTurnNow(payload) {
     payload = payload || {};
     _ownTurnLive = true;
     var pr = _request("turn", "chat", {
@@ -1134,6 +1176,8 @@
     },
     flagOn: _flagOn,   // ORW-44 S2: chat.js asks whether the WS transport is switched on (ORWELL_WS_TRANSPORT) before it treats the socket as the only send path
     rebind: rebind,
+    needsSessionRebind: needsSessionRebind,   // ORW-1203: does the next send need a re-bind to this window's chat first?
+    syncSessionBinding: syncSessionBinding,   // ORW-1203: re-bind to this window's chat if it moved (sendTurn calls it itself)
     isActive: function () { return _mode === "ws" && !!_sock && _sock.readyState === 1; },
     isFallback: function () { return _mode === "fallback"; },
     mode: function () { return _mode; },
