@@ -42,7 +42,7 @@ describe("a makeDeal to the houseguest who made the offer accepts it (played)", 
       const others = g.s.livingIds().filter((id) => id !== PLAYER && id !== o.from.id);
       const answers = others.map((id) => g.s.makeDeal({ with: id, kind: "safety", terms: "x" }));
       return answers.some((a) => isRefusal(a)) ? { g, answers } : undefined;
-    }, { from: 1, to: 24, hint: [2, 8, 12], sandbox: (s) => `ao930b-${s}`, what: "a houseguest's offer standing with the player, and another houseguest who says no on their own read" });
+    }, { from: 1, to: 24, hint: [4, 10, 2, 8, 12], sandbox: (s) => `ao930b-${s}`, what: "a houseguest's offer standing with the player, and another houseguest who says no on their own read" });
     const { g, answers } = f.at;
     expect(answers.some((a) => isRefusal(a)), "someone else still refuses on their own read").toBe(true);
     expect((g.s.getGameState() as { openDealOffer?: unknown }).openDealOffer, "their offer still stands").toBeDefined();

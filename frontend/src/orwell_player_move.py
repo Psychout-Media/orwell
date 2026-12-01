@@ -401,6 +401,85 @@ async def follow_before_narrator(text: Any, user: Optional[str], client_msg_id: 
         return False
 
 
+# ── ORW-1201: a PRIVATE TALK ("start my one on one with Kai") commits the engine's askToTalkAlone before the narrator ────────────
+async def private_talk_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, previous_reply: Optional[str] = None,
+                                       recent_user=(), engine: Any = None) -> bool:
+    """ORW-1201: the player's plain words ask ONE houseguest for a private talk. The engine picks the private room, asks the houseguest's own consent (an open ask from them is a yes with no roll) and, on yes, walks
+    both there and holds them (the private-talk lock, ORW-1169: nobody else is voiced in the room). The houseguest may DECLINE: the narrator voices that. True when this slot owned the message (the player's own move
+    text parse is switched off), False when nothing was read or the engine could not place the ask (the ordinary path runs). Never raises."""
+    try:
+        from src import act_first as af
+        if not isinstance(text, str) or not af.private_talk_cue(text):
+            return False
+        if engine is None:
+            from src import orwell_engine as engine  # type: ignore[no-redef]
+        state = await engine.get_game_state(user=user)
+        if not isinstance(state, dict) or state.get("started") is False:
+            return False
+        status = await engine.game_status(user=user)
+        pend = ((status or {}).get("pending") or {}) if isinstance(status, dict) else {}
+        if isinstance(pend, dict) and (pend.get("kind") or "").strip():
+            return False  # a card decision is open: the card owns the turn
+        wa = await engine.whereabouts(user=user)
+        here = (wa or {}).get("room") if isinstance(wa, dict) else None
+        if not here:
+            return False
+        roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"}
+        present = {str(p.get("id")) for p in ((wa or {}).get("present") or []) if isinstance(p, dict) and p.get("id")}
+        intent = af.private_talk_intent(text, {"roster": roster, "recent_ids": _recent_ids(roster, [t for t in recent_user if t and t != text] + [previous_reply or ""]),
+                                               "addressee": _last_speaker(previous_reply, roster, present)})
+        if not intent:
+            return False
+        hid, who = intent["id"], intent["name"]
+        from routes import chat_helpers as _ch
+        res = await engine.ask_to_talk_alone(hid, None, True, user=user)
+        if not isinstance(res, dict):
+            return False
+        outcome = res.get("outcome")
+        try:
+            _ch._refresh_beat_seq(user, res)
+        except Exception:  # failsoft-ok: the next engine call reconciles a stale token
+            pass
+        came = outcome == "accepted"
+        room = res.get("room") if came else None
+        label = str(res.get("roomName") or (room or "").replace("-", " ") or "a private room")
+        done: list = []
+        if came:
+            if room and room != here:
+                done = [("moveTo", {"room": room}, True)]
+                af.note_commit("moveTo", True)
+            notes = [f"The player asked {who} for a private talk and {who} AGREED: the engine has the two of them alone in {label} now"
+                     + (" (the player walked there too)" if done else "") + ". PRIVATE TALK: voice only the two of them, alone together; no other houseguest speaks or walks in."]
+        elif outcome == "declined":
+            notes = [f"The player asked {who} for a private talk and {who} said NO on their own read of the player: no talk began and nobody moved. Voice {who} declining in character, with no reason given; "
+                     f"{who} stays where they were. NEVER write {who} walking off alone with the player."]
+        else:
+            notes = [f"The player asked {who} for a private talk but the game could not give them one just now ({outcome or 'no answer'}): nobody moved. Voice that in the fiction; do not write them alone together."]
+        if not came:
+            _ESCORT_DECLINED[user or ""] = {hid}
+        key = user or "default"
+        af.put_stash(key, {"outcome": "private-talk", "text": text, "done": done, "pending": [], "blocked": [], "notes": notes})
+        if came:
+            af.put_commit_memo(key, client_msg_id, notes)
+        _DECIDED.add(user or "")
+        try:
+            from src import orwell_sync_ledger as _led
+            _led.note_belt_fire(user, "private-talk-accepted" if came else "private-talk-declined")
+        except Exception:  # failsoft-ok: telemetry only
+            pass
+        logger.info("[orwell] private-talk user=%s outcome=%s", user, outcome)  # no content
+        extra = {"previous_reply": previous_reply} if previous_reply else {}
+        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)  # the other text resolvers still run; the walk is the engine's already
+        return True
+    except Exception as exc:
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("private-talk:failed", exc, corrected="the ordinary path runs", user=user)
+        except Exception:  # failsoft-ok: the recorder itself is down
+            logger.warning("[orwell] private talk failed (fail-soft): %s", exc)
+        return False
+
+
 # ── ORW-1014 PR 2: the ACT-FIRST owner of this slot (flag ORWELL_ACT_FIRST, default OFF) ───────────────────────────
 _AF_ROOMS_ID = None
 
