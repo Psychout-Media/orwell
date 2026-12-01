@@ -19,6 +19,7 @@ except Exception: sys.exit(1)
 if r["n"]!=int(sys.argv[2]): sys.exit(1)
 s=r["status"]
 print(f"[t{r['n']} {r['secs']}s week={s.get('week')} phase={s.get('phase')} hoh={(s.get('hoh') or {}).get('name') if isinstance(s.get('hoh'),dict) else s.get('hoh')} noms={[ (x.get('name') if isinstance(x,dict) else x) for x in s.get('nominees',[])]} pending={s.get('pending') if not isinstance(s.get('pending'),dict) else s['pending'].get('kind')} think={r['thinkSeen']}]")
+for x in r.get("notes") or []: print("NOTE>", x)
 for b in r["bubbles"]: print("GM>", b[:1800])
 if r["card"]: print("CARD>", json.dumps(r["card"]))
 P
