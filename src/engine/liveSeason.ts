@@ -989,6 +989,12 @@ export interface LiveSeasonState {
   /** This week's drawn veto comp (def id) — held across a Houseguest's-Choice pause so the resume runs the SAME comp. */
   vetoComp?: string;
   /**
+   * ORW-1257: the Head of Household competition's id, drawn when the competition became due (before the approach card was raised) so the
+   * announcement names the real one. A READ of the next draw (the stream is not consumed): the result is still rolled, and the draw still taken,
+   * only after the player commits. Cleared when the competition stages. Absent on a legacy save (no premise until the commitment, as before).
+   */
+  hohComp?: string;
+  /**
    * The in-game TIME OF DAY (ADR 0006). OPTIONAL by design: the pure seeded sims + legacy saves omit
    * it, and when absent the clock simply isn't running — every outcome is BYTE-IDENTICAL (the golden
    * calibration spine never reads it). Advanced by PLAY on the live turn path; reset to morning when a
@@ -1615,6 +1621,12 @@ function resolveHohBeat(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSourc
     // Anti-sycophancy: the player commits their approach BEFORE the comp resolves. If they are in the
     // field and have not committed one, pause for round 1 (no rng consumed — exactly the baseline pause).
     if (field.includes(ctx.player) && s.compIntent === undefined) {
+      // ORW-1257: WHICH competition is drawn now, so the narrator announces and stages the real one. The draw is read from a COPY of the stream
+      // (`clone`), consuming nothing: the commitment below takes the very same draw from the same position, and only then rolls the result.
+      if (s.hohComp === undefined && rng instanceof SeededRandom) {
+        const ahead = rng.clone();
+        s.hohComp = (threePart ? finalHohPartDef(part, ahead) : drawFor(s, "hoh", ahead, ctx)).id;
+      }
       s.pending = { kind: "comp-round", by: ctx.player, comp: "hoh-competition", round: 1, stillIn: [...field], binding: true };
       return null;
     }
@@ -1626,6 +1638,7 @@ function resolveHohBeat(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSourc
     if (threePart) s.finalHohPart = part; // 0128: the live part (crownCompetition advances it); persisted so a restart resumes
     else recordDraw(s, "hoh", def); // committed for the week — the next hoh draw avoids it (0042)
     s.vetoComp = undefined;
+    s.hohComp = undefined; // ORW-1257: staged now - the recorded draw (compHistory) is the record from here
     s.competition = beginStaged(s, ctx, rng, "hoh-competition", def, field, result);
     freezeCompTheme(s); // L-F4 (#1743): pin the theme inputs at draw so the presentation can't flip mid-comp
   }
@@ -2168,9 +2181,10 @@ export function competitionPresentation(s: LiveSeasonState): CompetitionPresenta
     def = competitionDefFor(s, s.competition);
   } else if (s.pending && (s.pending.kind === "comp-intent" || s.pending.kind === "comp-round")) {
     // A comp has surfaced but not yet staged. The VETO def was drawn at the chip-draw stage (`vetoComp`);
-    // the HOH def is not drawn until the comp resolves, so there is no premise to pin yet (return null).
+    // the HOH def is drawn when the comp becomes due (`hohComp`, ORW-1257); a legacy save without it has no premise to pin yet (null).
     comp = s.pending.comp;
     if (comp === "veto-competition") def = s.vetoComp ? competitionById(s.vetoComp) : undefined;
+    else def = s.hohComp ? competitionById(s.hohComp) : undefined; // ORW-1257: the HOH def is drawn when the comp becomes due
   }
   if (!comp || !def) return null;
   const f = s.competitionFiction;
