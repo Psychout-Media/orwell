@@ -476,7 +476,7 @@
         i++;
       },150);
     }
-    setTimeout(function(){var l=document.getElementById('app-loader');if(l&&window.OrwellBoot&&window.OrwellBoot.failed()){return}if(l){l.style.opacity='0';setTimeout(function(){l.remove()},300)}},5000);
+    setTimeout(function(){var l=document.getElementById('app-loader');if(l&&window.OrwellBoot&&window.OrwellBoot.failed()){return}if(l){try{if(window.OrwellBoot&&window.OrwellBoot.done)window.OrwellBoot.done()}catch(_){}l.style.opacity='0';setTimeout(function(){l.remove()},300)}},5000);
   })();
   </script>
   <!-- Memory Management Modal -->

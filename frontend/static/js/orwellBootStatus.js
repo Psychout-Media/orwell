@@ -23,6 +23,6 @@
       if (t && t !== window && (t.tagName === "SCRIPT" || t.tagName === "LINK") && /\/static\//.test(t.src || t.href || "")) fail("Part of the page didn't load. Check your connection and reload.");
     } catch (_) {}
   }, true);
-  window.OrwellBoot = { fail: fail, failed: function () { return failed; }, controller: ctrl };
+  window.OrwellBoot = { fail: fail, done: function () { try { ctrl.destroy(); } catch (_) {} }, failed: function () { return failed; }, controller: ctrl };
   if (window.__orwellBootFailed) fail(window.__orwellBootFailed);
 })();
