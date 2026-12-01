@@ -10560,6 +10560,10 @@ async def apply_game_framing(
     feed_down = False
     from src.settings import game_build_enabled
     from src import orwell_engine
+    from src.settings import world_first_enabled as _wf_on_top
+    if _wf_on_top():  # ORW-1247: every turn of this owner (a casting turn, a vote beat, a turn that announces no message) starts with no snapshot facts
+        from src import world_first_turn as _wft_top
+        _wft_top.clear(session_id, user)
     game_build = game_build_enabled()
     if incognito and not game_build:
         return engine_available, game_active, feed_down

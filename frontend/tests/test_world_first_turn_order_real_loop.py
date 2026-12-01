@@ -89,6 +89,7 @@ def test_each_message_settles_the_world_once_and_the_narrator_prompt_is_the_sett
     import re
     ms = sorted(float(m) for m in re.findall(r"\[world-first\] settled ms=(\d+)", _log(stack_wf)))
     if ms:
+        print("WF-DRIFT-KINDS", re.findall(r"\[world-first\] drift kind=(\w+)", _log(stack_wf)))
         print(f"WF-MEASURE drift={_log(stack_wf).count(chr(91) + 'world-first] drift')} settles={len(ms)} p50={ms[len(ms) // 2]:.0f}ms p90={ms[min(len(ms) - 1, int(0.9 * len(ms)))]:.0f}ms max={ms[-1]:.0f}ms")
         if len(ms) >= 20 and ms[min(len(ms) - 1, int(0.9 * len(ms)))] >= 300:
             problems.append("settleWorld p90 is not under the 300 ms budget")

@@ -83,6 +83,10 @@ class Engine:
         return [c for c, _ in self.log]
 
 
+def _sid():
+    return (wft.facts_for_owner(OWNER) or {}).get("snapshotId")
+
+
 def _frame(**kw):
     return _run(ch.apply_game_framing([], OWNER, False, session_id=SID, **kw))
 
@@ -94,7 +98,7 @@ def test_off_turn_makes_exactly_main_engine_calls_and_never_settles(monkeypatch)
     _frame(player_msg="hi", world_first_message_id="m1")  # even a stray id is ignored with the setting off
     assert "settle_world" not in eng.names() and "turn_facts" not in eng.names()
     assert eng.prompt_kwargs == [{}], "the moment prompt is requested with no world-first argument"
-    assert wft.snapshot_id_for(SID) is None
+    assert _sid() is None
 
 
 def test_off_assembled_prompt_and_requests_equal_the_fixed_fixture(monkeypatch):
@@ -151,7 +155,7 @@ def test_on_settle_runs_once_after_the_pre_narrator_writes_right_before_the_brie
     # the board is read again after the settle, so the briefing is built from the settled world (TC-2.1 crit 1: the tick that moved Ida Vance out shows in THIS turn)
     assert briefing_boards == [[]]
     assert eng.prompt_kwargs == [{"world_first": True, "snapshot_id": "6:m1"}]
-    assert wft.snapshot_id_for(SID) == "6:m1" and wft.snapshot_id_for_owner(OWNER) == "6:m1"
+    assert _sid() == "6:m1" and True
 
 
 def test_on_the_prompt_and_the_check_use_the_same_snapshot_id(monkeypatch):
@@ -168,7 +172,7 @@ def test_on_a_failed_settle_leaves_the_turn_as_without_the_setting_except_the_op
     eng = Engine(monkeypatch, settle=False)
     _frame(player_msg="hi", world_first_message_id="m3")
     assert eng.prompt_kwargs == [{"world_first": True}], "no snapshot id is sent when there is none"
-    assert wft.snapshot_id_for(SID) is None and wft.facts_for_owner(OWNER) is None
+    assert _sid() is None and wft.facts_for_owner(OWNER) is None
     assert eng.names().count("get_game_state") == 1, "no re-read when nothing settled"
 
 
@@ -176,9 +180,9 @@ def test_on_a_turn_with_no_announced_message_never_reads_the_last_turns_snapshot
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
     eng = Engine(monkeypatch)
     _frame(player_msg="hi", world_first_message_id="m1")
-    assert wft.snapshot_id_for(SID) == "6:m1"
+    assert _sid() == "6:m1"
     _frame(player_msg="vote beat")  # a vote-beat turn: no message announced
-    assert wft.snapshot_id_for(SID) is None and wft.facts_for_owner(OWNER) is None
+    assert _sid() is None and wft.facts_for_owner(OWNER) is None
     assert eng.names().count("settle_world") == 1
 
 
@@ -239,19 +243,23 @@ def _drift_counts():
 @pytest.fixture
 def _drift_clean():
     wft.SETTLE_STATS["drift"].clear()
+    wft._DRIFT_SEEN.clear()
     yield
     wft.SETTLE_STATS["drift"].clear()
+    wft._DRIFT_SEEN.clear()
 
 
 def test_with_turn_facts_fills_a_missing_room_and_never_overrides_a_live_change(_drift_clean):
-    same = {"snapshotId": "6:m1", "room": "kitchen", "here": ["npc:ida", "npc:wren"], "asleep": ["npc:bo", "npc:tal"]}
+    same = {"snapshotId": "6:m1", "room": "kitchen", "here": ["npc:ida", "npc:wren"], "asleep": ["npc:bo", "npc:tal"]}  # awake company and whole-house sleepers, as the engine freezes them
     assert pd.with_turn_facts(BOARD, same) == BOARD and _drift_counts() == {}
     # the narrator's own tool moved the player after the freeze: the live room stands (no conflict), and the drift is counted
     moved = {"snapshotId": "6:m1", "room": "living-room", "here": ["npc:wren"], "asleep": []}
     assert pd.with_turn_facts(BOARD, moved) == BOARD and _drift_counts() == {"room": 1}
     # someone walked in through a narrator tool call: live company stands, counted
-    other = {"snapshotId": "6:m1", "room": "kitchen", "here": ["npc:wren"], "asleep": []}
+    other = {"snapshotId": "6:m1", "room": "kitchen", "here": ["npc:wren"], "asleep": ["npc:bo", "npc:tal"]}
     assert pd.with_turn_facts(BOARD, other) == BOARD and _drift_counts() == {"room": 1, "company": 1}
+    pd.with_turn_facts(BOARD, other)
+    assert _drift_counts() == {"room": 1, "company": 1}, "one count per kind per turn, not per chunk"
     # a board with no room takes the snapshot's, in a NEW dict
     bare = {"whereabouts": {"present": []}}
     out = pd.with_turn_facts(bare, same)
@@ -277,6 +285,7 @@ def test_the_check_reads_the_snapshot_only_under_the_setting(monkeypatch, _drift
 
 
 def test_the_faithfulness_judge_start_snapshot_reads_the_frozen_room(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
     async def gs(owner=None, **_):
         return {"room": "kitchen", "present": [{"id": "npc:ida", "name": "Ida Vance"}, {"id": "npc:wren", "name": "Wren Alder"}], "timeOfDay": "morning"}
 
@@ -337,4 +346,53 @@ def test_an_empty_snapshot_id_is_no_snapshot_this_turn(monkeypatch, reason):
     monkeypatch.setattr(oe, "settle_world", empty)
     _frame(player_msg="hi", world_first_message_id="m7")
     assert eng.prompt_kwargs == [{"world_first": True}]
-    assert wft.snapshot_id_for(SID) is None and "turn_facts" not in eng.names()
+    assert _sid() is None and "turn_facts" not in eng.names()
+
+
+SLEEPER_BOARD = {"whereabouts": {"room": "bedroom-a", "present": [{"id": "npc:ida", "name": "Ida Vance"}, {"id": "npc:bo", "name": "Bo Kestrel"}]},
+                 "asleep": [{"id": "npc:bo", "name": "Bo Kestrel"}]}
+SLEEPER_FACTS = {"snapshotId": "6:m1", "room": "bedroom-a", "here": ["npc:ida"], "asleep": ["npc:bo"], "awake": ["npc:ida"], "partOfDay": "night", "mustVoice": []}
+
+
+def test_a_sleeper_in_the_room_is_no_drift_and_the_judge_picture_keeps_them_marked_asleep(monkeypatch, _drift_clean):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    assert pd.with_turn_facts(SLEEPER_BOARD, SLEEPER_FACTS, OWNER) == SLEEPER_BOARD
+    assert _drift_counts() == {}, "awake against awake and asleep against asleep: nothing differs"
+
+    async def gs(owner=None, **_):
+        return {"room": "bedroom-a", "present": SLEEPER_BOARD["whereabouts"]["present"], "asleep": SLEEPER_BOARD["asleep"], "timeOfDay": "night"}
+
+    monkeypatch.setattr(oe, "get_game_state", gs)
+    wft._FACTS[OWNER] = SLEEPER_FACTS
+    snap = _run(al._faith_build_start_snapshot(OWNER))
+    people = {p["name"]: p.get("asleep", False) for p in snap["board"]["present"]}
+    assert people == {"Ida Vance": False, "Bo Kestrel": True}
+
+
+def test_a_reply_naming_the_sleeper_as_asleep_is_not_flagged(monkeypatch, _drift_clean):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    state = pd.with_turn_facts(SLEEPER_BOARD, SLEEPER_FACTS, OWNER)
+    facts = pd.find_conflicts("Bo Kestrel is asleep in the next bed, breathing slowly.", state, zero_clocks=False, owner=OWNER)
+    assert facts == []
+    assert _drift_counts() == {}
+
+
+def test_the_judge_start_snapshot_ignores_a_leftover_snapshot_with_the_setting_off(monkeypatch):
+    async def gs(owner=None, **_):
+        return {"room": "kitchen", "present": [{"id": "npc:ida", "name": "Ida Vance"}, {"id": "npc:wren", "name": "Wren Alder"}], "timeOfDay": "morning"}
+
+    monkeypatch.setattr(oe, "get_game_state", gs)
+    wft._FACTS[OWNER] = {"snapshotId": "6:m1", "room": "kitchen", "here": ["npc:wren"], "asleep": []}
+    snap = _run(al._faith_build_start_snapshot(OWNER))
+    assert len(snap["board"]["present"]) == 2
+
+
+def test_every_turn_of_the_owner_clears_the_facts_and_the_cap_evicts_the_oldest(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    Engine(monkeypatch)
+    wft._FACTS[OWNER] = {"snapshotId": "old"}
+    _frame(player_msg="casting line")  # no message announced
+    assert wft.facts_for_owner(OWNER) is None
+    d = {str(i): i for i in range(wft._MAX + 1)}
+    wft._bounded(d)
+    assert len(d) == wft._MAX and "0" not in d and str(wft._MAX) in d

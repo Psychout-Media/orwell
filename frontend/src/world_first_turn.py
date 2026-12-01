@@ -13,9 +13,8 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
-_TURN_SNAPSHOT: "dict[str, str]" = {}  # session id -> the snapshotId settleWorld returned for the turn in flight
-_OWNER_SNAPSHOT: "dict[str, str]" = {}  # owner key -> the same id, for readers that only know the owner (the reply check, the judge)
-_FACTS: "dict[str, dict]" = {}  # owner key -> the frozen facts (turnFacts) of that owner's snapshot, read once per turn
+_FACTS: "dict[str, dict]" = {}  # owner key -> the frozen facts (turnFacts, which carry the snapshotId) of that owner's turn in flight, read once per turn; the prompt call gets the id as an argument
+_DRIFT_SEEN: "dict[str, set]" = {}  # owner key -> the drift kinds already counted this turn (one count per kind per turn, not per chunk)
 _MAX = 256
 SETTLE_STATS: "dict[str, Any]" = {"settled": 0, "failed": 0, "snapshotMissing": 0, "drift": {}, "ms": []}  # `ms`: the last 200 settle latencies, for the p50/p90 measure (budget: p90 under 300 ms)
 
@@ -25,24 +24,35 @@ def _okey(owner: Any) -> str:
 
 
 def _bounded(d: dict) -> None:
-    if len(d) > _MAX:
-        d.clear()
+    while len(d) > _MAX:  # evict the oldest entry, never everything
+        d.pop(next(iter(d)))
 
 
 def clear(session_id: Any, owner: Any) -> None:
-    """Forget this turn's snapshot (a turn that does not settle must never read the previous turn's)."""
-    if session_id is not None:
-        _TURN_SNAPSHOT.pop(str(session_id), None)
-    _OWNER_SNAPSHOT.pop(_okey(owner), None)
+    """Forget this owner's snapshot facts and drift marks (called at the start of EVERY turn, so a turn that does not settle never reads the previous turn's). `session_id` is unused, kept for callers."""
     _FACTS.pop(_okey(owner), None)
+    _DRIFT_SEEN.pop(_okey(owner), None)
 
 
-def snapshot_id_for(session_id: Any) -> Optional[str]:
-    return _TURN_SNAPSHOT.get(str(session_id)) if session_id is not None else None
-
-
-def snapshot_id_for_owner(owner: Any) -> Optional[str]:
-    return _OWNER_SNAPSHOT.get(_okey(owner))
+def present_from_facts(present: Any, asleep_ids: Any, facts: Any) -> Any:
+    """The turn-start company of the player's room, from the snapshot: a houseguest on the live `present` list who the snapshot lists as awake in the room (`here`) or asleep (`asleep`), the sleepers keeping an
+    `asleep: True` mark (the engine's `here` is awake-only, while the board's `present` lists both). `asleep_ids` is the live board's sleepers (to tell sleepers from awake when comparing). A NEW list;
+    `present` as it is when it or the facts are unreadable."""
+    try:
+        if not isinstance(present, list) or not isinstance(facts, dict) or not isinstance(facts.get("here"), list):
+            return present
+        keep = {str(i) for i in facts["here"]}
+        sleepers = {str(i) for i in (facts.get("asleep") or [])} | {str(i) for i in (asleep_ids or [])}
+        out = []
+        for p in present:
+            if not isinstance(p, dict):
+                continue
+            pid = str(p.get("id"))
+            if pid in keep or pid in sleepers:
+                out.append({**p, "asleep": True} if pid in sleepers else p)
+        return out
+    except Exception:  # failsoft-ok: unreadable facts leave the list alone
+        return present
 
 
 def facts_for_owner(owner: Any) -> Optional[dict]:
@@ -50,8 +60,13 @@ def facts_for_owner(owner: Any) -> Optional[dict]:
     return _FACTS.get(_okey(owner))
 
 
-def note_drift(kind: str) -> None:
-    """The live board differed from the turn's snapshot when the check read it (a narrator tool moved someone after the freeze, or the engine moved them anyway): counted, never a conflict."""
+def note_drift(kind: str, owner: Any = None) -> None:
+    """The live board differed from the turn's snapshot when the check read it (a narrator tool moved someone after the freeze, or the engine moved them anyway): counted once per kind per turn, never a conflict."""
+    seen = _DRIFT_SEEN.setdefault(_okey(owner), set())
+    if kind in seen:
+        return
+    seen.add(kind)
+    _bounded(_DRIFT_SEEN)
     SETTLE_STATS["drift"][kind] = SETTLE_STATS["drift"].get(kind, 0) + 1
     logger.info("[world-first] drift kind=%s", kind)
 
@@ -94,11 +109,6 @@ async def settle_for_turn(user: Any, session_id: Any, message_id: Any) -> Option
     minutes = res.get("minutes") if isinstance(res, dict) else None
     deferred = res.get("deferredApplied") if isinstance(res, dict) else None
     logger.info("[world-first] settled ms=%.0f minutes=%s deferredApplied=%s", ms, minutes, deferred)  # ids and numbers only
-    if session_id is not None:
-        _bounded(_TURN_SNAPSHOT)
-        _TURN_SNAPSHOT[str(session_id)] = sid
-    _bounded(_OWNER_SNAPSHOT)
-    _OWNER_SNAPSHOT[_okey(user)] = sid
     try:
         facts = await orwell_engine.turn_facts(sid, user=user)
     except Exception as e:  # failsoft-ok: the check falls back to a live read
