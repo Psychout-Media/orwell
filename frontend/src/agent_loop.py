@@ -219,7 +219,8 @@ already presents those options — set the scene and wait for their pick; never 
 with the ask_user tool (that double-asks the same decision two ways). Reserve ask_user for a genuine \
 non-binding clarification the scene needs, never a pending's options — and never infer a binding \
 choice from prose.
-- The player's free text is play, not commands: record real scenes with recordInteraction; let the \
+- The player's free text is play, not commands: record real scenes with recordInteraction (once: a \
+production note that says the game already recorded the scene is the record); let the \
 engine decide everything it owns.
 """
 
