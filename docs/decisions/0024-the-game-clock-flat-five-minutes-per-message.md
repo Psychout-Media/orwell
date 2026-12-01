@@ -44,8 +44,9 @@ bills by conversation kind or by the narrator's proposed `feltMinutes`."
    log of 2026-11-01), and sleep (an 8 hour need against the 8am wake). The values live in
    `src/engine/sleepConstants.ts` and the engine modules that own each action.
 5. **The reason is interruption.** A clock that ticks continuously lets production and houseguests
-   break into a conversation at the moment their own schedule says so. Houseguests' rooms and
-   production's releases are keyed to game time and events, never to the message counter. (The
+   break into a conversation at the moment their own schedule says so. The turn contract
+   (ADR 0023, proposed, awaiting the owners' confirmation) adds that houseguests' rooms and
+   production's releases should be keyed to game time and events, never to the message counter. (The
    defect of 2026-12-01 was releases keyed to the counter, not the tick itself.)
 6. **Lingering is still play.** Nothing force-marches a lingering player (ADR 0003, ADR 0006): the
    clock thins the room, never cuts a scene, and the player owns their bedtime.
