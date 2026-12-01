@@ -7372,6 +7372,8 @@ def _split_complete_sentences(buf: str, release_number_dot: bool = False):
         # (the clock check never saw "3 a.m." and the stored-text mirror cut between them). The round's flush resolves it if nothing follows.
         if mid_time and m.end() == len(buf):
             continue
+        if not release_number_dot and m.end() == len(buf) and buf[-1] != "\n":
+            continue  # ORW-1366 (R5-4): a stop that ends the buffer may be the start of "..." or sit before a closing quote the next chunk brings; only the next character says, so it is judged with it (the round's flush releases it)
         last = m.end()
     return (buf[:last], buf[last:]) if last >= 0 else ("", buf)
 
@@ -8045,6 +8047,17 @@ def _turn_seam_apply(seam, pre: str, post: str, round_response: str, owner=None)
         return out, round_response
     except Exception:  # failsoft-ok: the seam never blocks a reply
         return post, round_response
+
+
+def _turn_seam_release(seam, round_response: str, owner=None) -> "tuple[str, str]":
+    """ORW-1366 (R5-4): the seam holds an untagged paragraph that opens with a quote until the paragraph is complete; this settles it NOW (the round has ended) and returns (text to emit, round_response with
+    the cuts of that judgement erased). Fail-open: a hiccup emits nothing extra."""
+    try:
+        held = seam.release()
+        _, round_response = _turn_seam_apply(seam, "", "", round_response, owner)
+        return held, round_response
+    except Exception:  # failsoft-ok: the seam never blocks a reply
+        return "", round_response
 
 
 def _mirror_wall_drop(round_response: str, before: str, after: str,
@@ -11740,12 +11753,17 @@ async def _stream_agent_loop_impl(
                                     if _pd_rw_pending is not None:
                                         # ORW-408: stored text must equal what was shown: cut the raw round buffer to exactly the emitted text (the earlier emitted text + the kept prefix of this chunk),
                                         # never by searching for the withheld sentence (a guard may have rewritten it, leaving it in the stored text).
-                                        round_response = _round_emitted_text + (_guarded_text or "")
+                                        round_response = _round_emitted_text + _ts_seam.held_text() + (_guarded_text or "")  # ORW-1366: a paragraph the seam holds is text already on its way to the player
                                         _pd_tail = _game_buf + _pd_tail  # the unterminated remainder of this chunk is also unshown: scan it for a tool opener too
                                         _game_buf = ""
                                     _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response, owner)  # ORW-1028
+                                    if _pd_rw_pending is not None:  # ORW-1366: a pre-display redo continues from exactly the shown text, so a paragraph the seam holds is settled now
+                                        _ts_held, round_response = _turn_seam_release(_ts_seam, round_response, owner)
+                                        _guarded_text = (_guarded_text or "") + _ts_held
                                     _round_emitted_text += _guarded_text or ""
                                     _shown_piece = _guarded_text or ""
+                                    if _ts_seam.pending:  # ORW-1366: a paragraph the seam holds is this round's opening text: nothing after it is the start of the bubble (the held text is shown or removed whole at its end)
+                                        _emitted_visible = _round_visible_emitted = True
                                     if _guarded_text:
                                         full_response += _guarded_text
                                         if _guarded_text.strip():
@@ -11756,7 +11774,7 @@ async def _stream_agent_loop_impl(
                                         # A2: the scene is cut — halt the rest of the round's visible
                                         # stream (reuse the tool-opener halt), and drop the buffered tail.
                                         _visible_halted = True
-                                _prev_chunk_dropped = _chunk_ended_in_drop(_complete, _shown_piece)  # ORW-437
+                                _prev_chunk_dropped = _chunk_ended_in_drop(_complete, _shown_piece) and _ts_seam.pending is None  # ORW-437 (ORW-1366: text the seam holds is not a drop)
                             if _visible_halted:
                                 if _opener_halt and _game_buf:
                                     # ORW-453 (Kevin: "save only what was shown"): the unfinished sentence buffered before the opener is never shown, so it is cut from the STORED text as well
@@ -12049,6 +12067,11 @@ async def _stream_agent_loop_impl(
                         _round_visible_emitted = True
                     yield f'data: {json.dumps({"delta": _guarded_text})}\n\n'
 
+        _ts_held, round_response = _turn_seam_release(_ts_seam, round_response, owner)  # ORW-1366: the paragraph the seam still holds is judged at the round's end and shown whole (or removed whole)
+        if _ts_held:
+            _round_emitted_text += _ts_held
+            full_response += _ts_held
+            yield f'data: {json.dumps({"delta": _ts_held})}\n\n'
         _ts_tail = _ts_seam.finish()  # ORW-1028: a quote the round still has open is closed (unless the halt close below or the pre-display close already did)
         if _ts_tail and not _scene_broken and _round_emitted_text and _speaker_turns.quote_open_at_end(_round_emitted_text):
             _round_emitted_text += _ts_tail

@@ -80,6 +80,8 @@ def _align(pre: str, post: str) -> Optional[List[tuple]]:
             return None
         for g in split_parts(tail):  # text a guard put in after the last matched sentence
             out.append((g, g))
+    elif tail and not tail.strip(" \t"):
+        out.append((tail, tail))  # ORW-1366 (R5-4): the blanks that sat before a sentence the guards are holding back (an aside still open) belong to what was kept; dropping them glued "settles.((Aside" together only when the aside spanned chunks
     return out
 
 
@@ -97,7 +99,7 @@ class TurnSeam:
         self.prev = ""              # last character emitted in the current paragraph
         self.emitted_any = False
         self.nl_run = 0             # consecutive newlines at the end of the emitted text
-        self._ahead = ""
+        self.pending: Optional[List[tuple]] = None  # ORW-1366: an untagged paragraph that opens with a quote mark is judged when it is COMPLETE (a paragraph end or the round's end); its parts wait here as (text, kept) meanwhile
         self.para_out = False       # something of the current paragraph was emitted
         self.cuts: List[str] = []   # kept parts the seam removed since the last `take_cuts()`
         self.dropped = 0            # parts removed beyond the guards' own cuts (for tests and logs)
@@ -125,27 +127,17 @@ class TurnSeam:
             if kept is not None:
                 kept = kept.rstrip("\n")
             if body.strip():
-                self._ahead = self._paragraph_ahead(aligned, idx)
                 self._content(body, kept, out)
             elif kept is not None and body:
                 if not self.head_seen:
                     pass  # blanks at a paragraph head are residue: never emitted
+                elif self.pending is not None:
+                    self.pending.append((body, body))
                 elif not self.drop_turn:
                     out.append(self._sweep(body))
             if nls:
                 self._paragraph_end(out, nls)
         return "".join(out)
-
-    @staticmethod
-    def _paragraph_ahead(aligned, idx) -> str:
-        """The kept text of the paragraph from part `idx` to its end inside this chunk."""
-        buf = []
-        for part, kept in aligned[idx:]:
-            if kept is not None:
-                buf.append(kept.rstrip("\n"))
-            if part.endswith("\n"):
-                break
-        return "".join(buf)
 
     def _content(self, body: str, kept: Optional[str], out: List[str]) -> None:
         at_head = not self.head_seen
@@ -190,13 +182,44 @@ class TurnSeam:
             self.drop_turn = True  # a quote with no speaker behind a head that was cut before it reached us
             self._cut(kept)
             return
+        if self.pending is not None:
+            self.pending.append((text, kept))  # ORW-1366: the rest of a held paragraph
+            return
         if not self.para_out and not self.tagged and lead_stripped[:1] in ('"', "\u201c"):
-            if not self._narrated(self._ahead.lstrip(" \t")):
-                self.drop_turn = True  # a bare quote line with no speaker and no narration around it
-                self._cut(kept)
-                return
+            # ORW-1366 (R5-4): whether this is a bare quote line depends on the WHOLE paragraph (`"Fierce." That is a strong answer.` is narration around a quote), never on the part that has arrived in this chunk:
+            # the paragraph waits here and is judged at its end (a held paragraph is never lost: it is shown or removed whole, exactly as the whole text would be)
+            self.para_out = True
+            self.pending = [(text, kept)]
+            return
         self.para_out = True
         out.append(self._sweep(text))
+
+    def _resolve_pending(self, out: List[str]) -> None:
+        """The held quote-led paragraph is complete: a bare quote line (no narration around the quote) goes whole, anything else is shown whole."""
+        held, self.pending = self.pending or [], None
+        if not held:
+            return
+        if self._narrated("".join(t for t, _k in held).lstrip(" \t")):
+            for t, _k in held:
+                out.append(self._sweep(t))
+            return
+        self.drop_turn = True  # a bare quote line with no speaker and no narration around it
+        self._cut("".join(k for _t, k in held if k is not None))  # one cut for the whole paragraph, so the stored text loses exactly this run (part by part, a lone quote mark would be found elsewhere)
+
+    def held_text(self) -> str:
+        """The text of the paragraph the seam is holding (what it would show if the paragraph is kept)."""
+        return "".join(t for t, _k in (self.pending or []))
+
+    def release(self) -> str:
+        """The round ends (or a caller must settle the paragraph now): the held paragraph is judged on what it holds and its text is returned. Nothing is held afterwards."""
+        out: List[str] = []
+        try:
+            if self.pending is not None:
+                self._resolve_pending(out)
+        except Exception:  # failsoft-ok: the seam never blocks a reply
+            out = [t for t, _k in (self.pending or [])]
+            self.pending = None
+        return "".join(out)
 
     def _cut(self, kept: Optional[str]) -> None:
         """A kept part the seam removes: counted, and listed in `cuts` so the caller can erase it from the stored text too."""
@@ -211,6 +234,8 @@ class TurnSeam:
         return len(re.findall(r"[A-Za-z]{2,}", outside)) >= 2
 
     def _paragraph_end(self, out: List[str], nls: int) -> None:
+        if self.pending is not None:
+            self._resolve_pending(out)
         if self.open_quote and not self.drop_turn:
             out.append(_CLOSER_FOR.get(self.open_quote, '"'))
             self.repaired += 1
@@ -266,8 +291,8 @@ class TurnSeam:
         return cuts
 
     def finish(self) -> str:
-        """The end of the round: a quote still open is closed."""
-        tail = ""
+        """The end of the round: a held paragraph is judged and shown (or removed), then a quote still open is closed."""
+        tail = self.release()
         if self.open_quote and not self.drop_turn:
             tail = _CLOSER_FOR.get(self.open_quote, '"')
             self.repaired += 1
