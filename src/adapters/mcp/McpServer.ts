@@ -258,6 +258,9 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["withIds"] !== undefined && (!Array.isArray(args["withIds"]) || !(args["withIds"] as unknown[]).every((x) => typeof x === "string"))) refuse("withIds", "an array of houseguest ids when present (those in a scene fold still staged from the last reply)");
       if (args["worldFirst"] !== undefined && typeof args["worldFirst"] !== "boolean") refuse("worldFirst", "a boolean when present (the front end's per-turn world-first opt-in)");
       return;
+    case "noteReplyDelivered":
+      if (typeof args["text"] !== "string") refuse("text", "the delivered reply's text (string)"); // ORW-1160
+      return;
     case "moveHouseguest":
       // ADR 0009 — record a narrated NPC relocation: a houseguest id + a room name (both strings).
       if (!isStr(args["id"])) refuse("id", "a houseguest id (string)");
@@ -878,6 +881,9 @@ export class McpServer {
           ...(Array.isArray(args["skip"]) ? { skip: (args["skip"] as unknown[]).filter((x): x is "move" | "bed" => x === "move" || x === "bed") } : {}),
           ...(typeof args["maxLegs"] === "number" ? { maxLegs: args["maxLegs"] } : {}),
         });
+      case "noteReplyDelivered":
+        // ORW-1160 - FE infra: the reply reached the player; the houseguest moves it named are now shown.
+        return this.deps.session.noteReplyDelivered({ text: String(args["text"]).slice(0, 20000) });
       case "moveHouseguest":
         // ADR 0009 — record a narrated NPC relocation (open-set; legal-only). Vault-free result.
         return this.deps.session.recordHouseguestMove(String(args["id"] ?? ""), String(args["room"] ?? ""));
