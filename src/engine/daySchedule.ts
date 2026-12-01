@@ -125,6 +125,14 @@ export function nextMilestone(live: LiveSeasonState | null | undefined): NextMil
 }
 
 /**
+ * ORW-840: a staged competition already under way that has crossed the 8am wake (the day rolled since it began; a played game, the only kind stamped). The schedule STARTS an event, it never splits one
+ * (ORW-837): the clock reads morning again, but the competition stays due until it is crowned. Before, the rest of it was held until the afternoon and the board read "not due" mid-competition.
+ */
+function competitionAcrossWake(live: LiveSeasonState, m: NextMilestone): boolean {
+  return live.competition?.comp === m.beat && live.compStartDay !== undefined && (live.dayNumber ?? 1) > live.compStartDay;
+}
+
+/**
  * Has the in-game clock reached the scheduled milestone's time (⇒ the ceremony should fire + gather now)?
  * The signal the FE's time-aware forced-advance nudge consults. `false` when there is no milestone or the
  * clock hasn't started. A pure read — never mutates state, never draws rng.
@@ -132,6 +140,7 @@ export function nextMilestone(live: LiveSeasonState | null | undefined): NextMil
 export function milestoneDue(live: LiveSeasonState | null | undefined): boolean {
   const m = nextMilestone(live);
   if (!m || live?.timeOfDay === undefined) return false;
+  if (competitionAcrossWake(live, m)) return true;
   const hour = live.nightDepth ?? WAKE_HOUR;
   // ORW-116 (a): the first HOH is the afternoon of the NEXT day after the premiere evening and the social night - never that same night (the clock reads past the afternoon hour at night).
   // ORW-258 (Ryne: every event gets its own day): while the NIGHT between this event and the previous one has not passed, the event is NOT due - it belongs to the next day, whatever the hour reads tonight. Unless the night has run out: then the advance IS the day-break.
@@ -189,6 +198,7 @@ export function minutesUntilDue(live: LiveSeasonState | null | undefined): numbe
 export function hoursUntilDue(live: LiveSeasonState | null | undefined): number | null {
   const m = nextMilestone(live);
   if (!m || live?.timeOfDay === undefined) return null;
+  if (competitionAcrossWake(live, m)) return 0;
   const hour = live.nightDepth ?? WAKE_HOUR;
   // ORW-258: behind a pending night gate the event is due the next day at its hour: the rest of tonight plus the morning-to-hour span.
   if (nightGatePendingForDue(live) && hour < DAY_END_HOUR - 0.01) return Math.max(0, (DAY_END_HOUR - hour) + (m.targetHour - WAKE_HOUR));
