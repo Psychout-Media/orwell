@@ -113,10 +113,10 @@ class PlayerVoiceState:
         self.recent_words: List[str] = []
 
 
-def screen(text: str, player_msg: Any, state: Optional[PlayerVoiceState] = None, *, in_quote: bool = False) -> Tuple[str, List[Tuple[str, str]]]:
+def screen(text: str, player_msg: Any, state: Optional[PlayerVoiceState] = None, *, in_quote: bool = False, force: bool = False) -> Tuple[str, List[Tuple[str, str]]]:
     """(kept text, [(fact, withheld sentence)]). Whole sentences only; the kept text is the original minus those sentences. Fail-open: any problem returns the text unchanged."""
     try:
-        if not text or not enabled() or not str(player_msg or "").strip():
+        if not text or not (force or enabled()) or not str(player_msg or "").strip():
             return text, []
         st = state if state is not None else PlayerVoiceState()
         pm_words = _norm_words(player_msg)
@@ -172,3 +172,50 @@ def screen(text: str, player_msg: Any, state: Optional[PlayerVoiceState] = None,
         return "".join(kept), dropped
     except Exception:  # failsoft-ok: player-voice detector (fail-open: the text is emitted as today)
         return text, []
+
+
+FACT_GESTURE = "gesture"
+FACT_INNER = "inner"
+# ORW-1253: the COUNTER's two extra shapes (never used to cut): a voluntary gesture or an inner commitment/feeling written for the player. Plain sensing ("you hear", "you see", "you feel the heat") is harmless and not listed.
+_GESTURE_VERBS = {"nod": {"nod", "nods", "nodded"}, "smile": {"smile", "smiles", "smiled"}, "laugh": {"laugh", "laughs", "laughed"}, "shrug": {"shrug", "shrugs", "shrugged"},
+                  "sigh": {"sigh", "sighs", "sighed"}, "wink": {"wink", "winked"}, "grin": {"grin", "grinned"}, "frown": {"frown", "frowned"}, "hug": {"hug", "hugged"},
+                  "kiss": {"kiss", "kissed"}, "hesitate": {"hesitate", "hesitated"}, "lie": {"lied"}, "confess": {"confess", "confessed"}, "refuse": {"refuse", "refused"},
+                  "wave": {"wave", "waved"}}
+_GESTURE_RE = re.compile(r"\byou\s+(?:also\s+|then\s+|just\s+)?(" + "|".join(sorted({f for forms in _GESTURE_VERBS.values() for f in forms})) + r")\b", re.IGNORECASE)
+_INNER_RE = re.compile(r"\byou\s+(?:(?:want|wanted)\b(?!\s+(?:a|an|the|some|any|another|more)\b)|(?:wish|wished|hope|hoped|resent|resented|decide|decided)\b|feel\s+(?:guilty|proud|ashamed|torn|relieved|betrayed|anxious|nervous|angry|flattered|insulted|trapped)\b)", re.IGNORECASE)
+
+
+# a houseguest or the narrator reporting what someone else says or thinks ("Mia says you vote with the group") is not the narrator deciding for the player
+_REPORTED_RE = re.compile(r"\b(?:says?|said|tells?|told|thinks?|thought|claims?|claimed|insists?|insisted|whispers?|whispered|hears?|heard|believes?|believed|swears?|swore)\b[^.!?]*\byou\b", re.IGNORECASE)
+
+
+def spoken_for(text: Any, player_msg: Any, state: Optional[PlayerVoiceState] = None, *, in_quote: bool = False) -> List[Tuple[str, str]]:
+    """ORW-1253 - the COUNTER: [(kind, sentence)] for every sentence of an already-shown chunk that appears to speak, act or decide for the player. It only reads: it never removes or alters text (turn contract, rule 4),
+    ignores quoted houseguest speech, questions, conditionals and hedges, and counts nothing the player's own message holds as a whole word. Independent of the cut's flag; fail-open (any problem counts nothing)."""
+    try:
+        if not text or not str(player_msg or "").strip():
+            return []
+        pm_words = _norm_words(player_msg)
+        _, dropped = screen(text, player_msg, state, in_quote=in_quote, force=True)
+        out: List[Tuple[str, str]] = [(k, x) for k, x in dropped if not (k == FACT_DECISION and _REPORTED_RE.search(x))]  # the cut's own removals, by kind (minus a houseguest REPORTING the player's choice)
+        flagged = {sent for _, sent in dropped}
+        q_open = in_quote
+        for part in _parts(text):
+            outside, q_after = _scan_quotes(part, q_open)
+            q_open = q_after
+            if part in flagged or "?" in outside or _HEDGE_RE.search(outside):
+                continue
+            m = _GESTURE_RE.search(outside)
+            if m and not _COND_BEFORE_RE.search(outside[:m.start()]) and m.group(1).lower() not in pm_words:
+                verb = next((k for k, forms in _GESTURE_VERBS.items() if m.group(1).lower() in forms), "")
+                if not any(w in _GESTURE_VERBS.get(verb, ()) for w in pm_words):
+                    out.append((FACT_GESTURE, part))
+                    continue
+            m = _INNER_RE.search(outside)
+            if m and not _COND_BEFORE_RE.search(outside[:m.start()]):
+                word = m.group(0).split()[-1].lower()
+                if word not in pm_words and not (word in _DECISION_VERB_OF and any(w in _DECISION_FORMS[_DECISION_VERB_OF[word]] for w in pm_words)):
+                    out.append((FACT_INNER, part))
+        return out
+    except Exception:  # failsoft-ok: the counter reads only (fail-open: counts nothing)
+        return []
