@@ -222,6 +222,52 @@ describe("TC-2.10 acceptance, engine", () => {
   });
 });
 
+describe("review R fixes", () => {
+  it("M1: someone not in the house is never seen: no answer comes, even with a stale seat in a visible room", async () => {
+    const t = await turn(71, "s9-r1");
+    t.put(t.view, "kitchen"); // visible from the living room
+    t.sess.notYetArrived = () => new Set([t.view]);
+    expect(t.sess.summonHouseguest({ id: t.view, messageId: "m1" })).toEqual({ outcome: "not-coming", cue: SUMMON_CUES.noAnswer });
+    const d = await turn(71, "s9-r2");
+    d.put(d.view, "kitchen");
+    d.sess.diaryAwayIds = () => new Set([d.view]);
+    expect(d.sess.summonHouseguest({ id: d.view, messageId: "m1" })).toEqual({ outcome: "not-coming", cue: SUMMON_CUES.noAnswer });
+  });
+
+  it("M2: promised, then asleep before the next settle: the next answer is not-coming with the fixed cue, and nobody arrives", async () => {
+    const { mcp, sess, me, far } = await turn(72, "s9-r3");
+    expect(sess.summonHouseguest({ id: far, messageId: "m1" }).outcome).toBe("on-the-way");
+    settle(sess, "m1");
+    await mcp.callTool("noteMessage", open("m2"));
+    sess.awakeNow = () => new Set(sess.house.npcs.map((n: any) => n.id).filter((id: string) => id !== far));
+    const v = settle(sess, "m2");
+    expect(room(sess, far)).not.toBe(room(sess, me));
+    expect(sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice.some((m: any) => m.id === far)).toBe(false);
+    expect(sess.summonAnswerFor("m2")).toEqual({ name: sess.nameOf(far), outcome: "not-coming", cue: "does not come after all" });
+    expect(JSON.stringify(sess.summonAnswerFor("m2"))).not.toMatch(anyRoom(sess));
+  });
+
+  it("M2: promised and the player went to the diary room: retracted; and promised and still free: arrival, no retraction", async () => {
+    const a = await turn(73, "s9-r4");
+    a.sess.summonHouseguest({ id: a.far, messageId: "m1" });
+    settle(a.sess, "m1");
+    await a.mcp.callTool("noteMessage", open("m2"));
+    a.sess.presence.set(a.me, "diary-room");
+    settle(a.sess, "m2");
+    expect(a.sess.summonAnswerFor("m2")?.cue).toBe("does not come after all");
+    const b = await turn(73, "s9-r5");
+    b.sess.summonHouseguest({ id: b.far, messageId: "m1" });
+    settle(b.sess, "m1");
+    await b.mcp.callTool("noteMessage", open("m2"));
+    b.put(b.far, "bedroom-b"); // wherever the clock left them
+    b.put(b.me, "kitchen"); // the player moved: the arrival goes to where they are NOW
+    const v = settle(b.sess, "m2");
+    expect(room(b.sess, b.far)).toBe("kitchen");
+    expect(b.sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice).toContainEqual({ id: b.far, kind: "arrival" });
+    expect(b.sess.summonAnswerFor("m2")).toBeNull();
+  });
+});
+
 describe("a summons outranks an idle move", () => {
   it("an idle engine move of the called houseguest is refused until they have arrived", async () => {
     const { mcp, sess, me, far } = await turn(62, "s9-l");

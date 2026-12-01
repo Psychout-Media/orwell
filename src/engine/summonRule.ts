@@ -41,6 +41,8 @@ export const SUMMON_CUES = {
   staysPut: "stays where they are",
   /** A sleeper the player can see. */
   asleepInView: "is asleep and does not stir",
+  /** A promised arrival that failed at the settle: no reason, no room. */
+  notAfterAll: "does not come after all",
 } as const;
 
 /** The cue of an arrival is S3's table row for the public kind "summoned"; kept here so the answer and the arrival read the same. */
