@@ -79,6 +79,8 @@ export interface SeasonRecord {
   noEffect: Record<string, number>;
   /** social actions the script tried, by tool */
   tried: Record<string, number>;
+  /** ORW-991 (leftover of ORW-749): each deal the player pitched, by the houseguest's announced consent stance just before the pitch (the narrator's `dealConsent` tell) and the outcome: `<stance>><accepted|refused>`. A pitch accepted against "will-decline" contradicts what the narrator was told (target 0). */
+  dealStances?: Record<string, number>;
   /** the game week the player left the game (evicted), when they did: a season where the player goes early exercises the late game only as a spectator */
   playerOutWeek?: number;
   /** ORW-741: generic footprints of what the season reached (counts), derived from the saved state and the post-season views, not from a list of features: see `milestonesOf`. */
@@ -192,6 +194,15 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
       return r;
     } catch { rec.refused[tool] = (rec.refused[tool] ?? 0) + 1; return null; }
   };
+  /** ORW-991: a deal the player pitches, noted against the houseguest's announced consent stance (a pure engine read, no side effect) just before it. */
+  const pitchDeal = async (req: Record<string, unknown>): Promise<any> => {
+    const stance: string = (typeof req.with === "string" ? sess().dealConsentStanceFor?.(req.with) : undefined) ?? "none";
+    const d = await social("makeDeal", req);
+    const key = `${stance}>${d && !d.refused ? "accepted" : "refused"}`;
+    rec.dealStances = rec.dealStances ?? {};
+    rec.dealStances[key] = (rec.dealStances[key] ?? 0) + 1;
+    return d;
+  };
   /** a read: not counted as something the player tried. */
   const read = async (tool: string, args: Record<string, unknown>): Promise<any> => { try { return await call(tool, args); } catch { return null; } };
 
@@ -278,7 +289,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const lobby = async (npcId: string, deal: (typeof DEALS)[number] | null): Promise<void> => {
       if (!present.includes(npcId)) await social("askToTalkAlone", { npcId });
       await social("recordInteraction", { initiator: "player", witnessSet: ["player", npcId], content: "I make my case for staying and ask what they need from me", kind: "strategy" });
-      if (deal && week >= HOSTILE_FROM_WEEK) { const d = await social("makeDeal", { with: npcId, kind: deal, terms: "keep me off the block" }); if (d && !d.refused) dealtWith.add(npcId); }
+      if (deal && week >= HOSTILE_FROM_WEEK) { const d = await pitchDeal({ with: npcId, kind: deal, terms: "keep me off the block" }); if (d && !d.refused) dealtWith.add(npcId); }
     };
     if (hoh && hoh !== "player" && noms.length === 0) { await lobby(hoh, t % 3 === 0 ? "safety" : null); return true; } // the window before nominations is short: every talk goes to the HOH
     if (noms.includes("player")) {
@@ -314,7 +325,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     if (kind === "comp-throw" || kind === "veto-save") req["direction"] = "ask";
     if (kind === "package") req["parts"] = [{ kind: "safety" }, { kind: "information" }];
     rec.tried[`deal:${kind}`] = (rec.tried[`deal:${kind}`] ?? 0) + 1;
-    const d = await social("makeDeal", req);
+    const d = await pitchDeal(req);
     if (d && !d.refused) { dealtWith.add(npc); dealMade.add(kind); } else rec.refused[`deal:${kind}`] = (rec.refused[`deal:${kind}`] ?? 0) + 1;
     return true;
   };
@@ -334,7 +345,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const hostile = opts.survive !== true || week >= HOSTILE_FROM_WEEK;
     switch (t % 16) {
       case 0: case 5: case 9: case 13: await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we talk about home and laugh for a while", kind: SCENES[t % SCENES.length] }); break;
-      case 1: if (!hostile) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we get to know each other over a long talk", kind: "bonding" }); else if (opts.survive === true && await askNextDealKind(npc, other)) break; else { const d = await social("makeDeal", { with: npc, kind: DEALS[(t >> 4) % DEALS.length], terms: "let's look after each other" }); if (d && !d.refused) dealtWith.add(npc); } break;
+      case 1: if (!hostile) await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "we get to know each other over a long talk", kind: "bonding" }); else if (opts.survive === true && await askNextDealKind(npc, other)) break; else { const d = await pitchDeal({ with: npc, kind: DEALS[(t >> 4) % DEALS.length], terms: "let's look after each other" }); if (d && !d.refused) dealtWith.add(npc); } break;
       case 2: await social("confide", { npcId: npc }); break;
       case 3: await social("recordInteraction", { initiator: "player", witnessSet: ["player", npc], content: "I tell them they are safe with me this week", kind: "alliance", assurance: { kind: "safe" } }); break;
       case 4: await social("recordInteraction", { initiator: npc, witnessSet: ["player", npc], content: "they tell me I am safe with them this week", kind: "alliance", assurance: { kind: "vote" } }); break;
