@@ -4594,6 +4594,28 @@ def _player_invited_unnamed(last_user, roster_names) -> bool:
         return False
 
 
+def _narration_voices(narration, name) -> bool:
+    """ORW-1228: did the story BRING this houseguest in and then VOICE them? True when a speaker-tagged line `@[Name]` (full or first name) comes AFTER narration that sets the scene (an untagged paragraph before it),
+    the shape of an entrance followed by their words. A houseguest whose tagged line OPENS the reply was already there speaking (and a later exit is a different story); merely being named is not voicing.
+    A real arrival the engine must commit (location is bidirectional: the story and the engine both move people, one record). Deterministic, no LLM."""
+    if not name or not narration:
+        return False
+    full = str(name).strip().lower()
+    first = full.split()[0] if full.split() else ""
+    seen_untagged = False
+    for p in re.split(r"\n\s*\n", narration):
+        if not p.strip():
+            continue
+        m = _SPEAKER_TAG_RE.match(p)
+        if not m:
+            seen_untagged = True
+            continue
+        tag = m.group(1).strip().lower()
+        if seen_untagged and (tag == full or (first and tag.split() and tag.split()[0] == first)):
+            return True
+    return False
+
+
 def _npc_move_instructions(room_names=None) -> str:
     """The NPC-move extraction instruction block (ORW-294: shared verbatim by _move_npc_extract and the merged call). `room_names`: ORW-466, the season's themed names."""
     rooms = _room_id_list([r for r in _HOUSE_ROOMS if r != "diary-room"], room_names)  # NPCs never walk the player's DR
@@ -4750,7 +4772,7 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
                     if room == _proom and hid in _declined:
                         logger.info(f"[orwell] auto-move-npc: dropped the arrival of {hid}, whom the engine declined to bring along")
                         continue
-                    if room == _proom and not _player_summoned(last_user, _roster_names.get(hid)) and not _unnamed_invite and hid not in _companion_ids(owner):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
+                    if room == _proom and not _player_summoned(last_user, _roster_names.get(hid)) and not _unnamed_invite and hid not in _companion_ids(owner) and not _narration_voices(narration, _roster_names.get(hid)):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
                         logger.info(f"[orwell] auto-move-npc: dropped unrequested arrival of {hid} into the player's room")
                         # ORW-1168: the prose already showed them arriving; the engine did not move them. Correct the narration next turn, never leave it silently contradicted.
                         try:
@@ -4767,6 +4789,7 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
             return 0
         recorded = 0
         _walked_out: set = set()
+        _proom_arrival = locals().get("_proom")  # ORW-1228: the player's room, for telling a refused arrival from a refused exit
         try:
             from routes import chat_helpers as _ch
         except Exception:
@@ -4776,7 +4799,15 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
                 res = await _oe.move_houseguest(hid, room, user=owner)
                 # The engine is the authority: count only an APPLIED move ("moved"); "noop"/"illegal"
                 # are legitimate (already there / not a legal move) and simply don't count.
-                if isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None:
+                if isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None and room == _proom_arrival:
+                    # ORW-1228: the narration walked them into the player's room and the engine has a hard reason (asleep, in a ceremony, locked in a talk elsewhere, evicted, not arrived): correct the narration next turn.
+                    try:
+                        _ch._reground_enqueue(_ch._desync_key(owner), (
+                            f"RE-GROUND ON WHO CAME - last turn's narration brought {_roster_names.get(hid) or 'a houseguest'} into the player's room, but the engine cannot have them here right now. "
+                            "Re-read `whereabouts` and keep them where the engine has them; do not narrate them here."))
+                    except Exception as _fs_exc:
+                        _failsoft_note("agent_loop:_auto_move_npc:6", _fs_exc)
+                elif isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None:
                     # ORW-1149 (ADR 0009): the engine refused a move the prose made - correct the narration next turn, never leave it silently contradicted.
                     try:
                         _ch._reground_enqueue(_ch._desync_key(owner), (
