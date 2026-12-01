@@ -174,6 +174,8 @@ export const ORWELL_MUTATING_TOOLS = Object.freeze([
   'moveTo', 'moveHouseguest', 'markHouseguestMet', 'turnIn', 'hangOut', 'nap', 'resolvePlayerMove', 'searchForHouseguest', // ORW-419: the intent-first player move; ORW-934: the engine-walked search
   // Per-message clock (P0a): announcing a player message steps the in-game clock the HUD reads.
   'noteMessage',
+  // ORW-1357: the player's own zone inside a zoned room is printed in the presence panel's head line; the zone join changes what the panel shows.
+  'joinConversation',
   // World first (ORW-1247 S1): settling the world can move houseguests into or out of the room the HUD reads.
   'settleWorld',
   // Deals & alliances (0039 / 0107).

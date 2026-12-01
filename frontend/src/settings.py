@@ -638,6 +638,15 @@ def game_build_enabled() -> bool:
     return raw.strip().lower() not in _GAME_BUILD_FALSEY
 
 
+def zone_follows_player_enabled() -> bool:
+    """ORW-1357: ON by default. In a room with zones (the yard) the player's own zone follows the player: the web tier calls the engine's `joinConversation`
+    once per live player message, before the briefing is built. ORWELL_ZONE_FOLLOWS_PLAYER=0 (or false/no/off) turns it off. Read per call, so flipping it needs no restart."""
+    raw = os.getenv("ORWELL_ZONE_FOLLOWS_PLAYER")
+    if raw is None:
+        return True
+    return raw.strip().lower() not in _GAME_BUILD_FALSEY
+
+
 def ws_transport_enabled() -> bool:
     """WebSocket transport (ADR 0017/0018). ORW-44 S4b2: the game build is WebSocket-ONLY (Ryne, "Drop it": no long-poll fallback),
     so this is simply the game build. The ``ORWELL_WS_TRANSPORT`` rollback flag is gone; the non-game build keeps the SSE/poll stack and

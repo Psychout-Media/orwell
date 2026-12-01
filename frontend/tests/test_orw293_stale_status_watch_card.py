@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from _orw298_finale_support import (_launch, _open, _session, beat_seq, click_continue, finale_stack, no_watch_card, wait_beat_after, wait_card)
+from _orw298_finale_support import (_launch, card, _open, _session, beat_seq, click_continue, finale_stack, no_watch_card, wait_beat_after, wait_card)
 
 pytestmark = pytest.mark.browser
 
@@ -35,18 +35,20 @@ def test_a_status_read_from_before_continue_never_brings_the_step_back():
             b = _launch(pw)
             page = _open(b, stack)
             page.evaluate(_HOLD_STATUS)
-            wait_card(page, "1 of 2")
+            # ORW-1195 (Ryne's ruling 2026-12-01): the third-place evictee gets goodbyes and an exit interview, so the final-eviction ceremony is 5 steps (decision, result, goodbye, goodbye, exit-interview), not 2; the step after the result is a live goodbye step, not an empty screen.
+            wait_card(page, "1 of 5")
             before = beat_seq(stack)
             click_continue(page)
-            wait_beat_after(stack, before, "Continue on 1 of 2")
-            wait_card(page, "2 of 2")
+            wait_beat_after(stack, before, "Continue on 1 of 5")
+            wait_card(page, "2 of 5")
             # A re-arm read starts NOW (as any board-change push would start one) and is held; then the player presses Continue.
             page.evaluate("() => { window.__statusHoldMs = 3000; window.dispatchEvent(new Event('orwell:gamechanged')); }")
             page.wait_for_timeout(400)  # past platform.js's 250 ms debounce: the held read is in flight
             page.evaluate("() => { window.__statusHoldMs = 0; }")
             before = beat_seq(stack)
             click_continue(page)
-            wait_beat_after(stack, before, "Continue on 2 of 2")
+            wait_beat_after(stack, before, "Continue on 2 of 5")
             page.wait_for_timeout(3500)  # the held read has landed by now
-            no_watch_card(page, "after a status read from before Continue landed")
+            c = card(page)  # the retired result step must not come back; the live card is the next step (the first goodbye)
+            assert c and "3 of 5" in c["title"] and "2 of 5" not in c["title"], f"a status read from before Continue re-mounted the retired step: {c!r}"
             b.close()

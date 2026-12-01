@@ -730,7 +730,68 @@ def _claim_stats() -> "dict[str, Any]":
         return {}
 
 
+def with_turn_facts(state: Any, facts: Any, owner: Any = None) -> Any:
+    """ORW-1247 (world first): `state` read together with the turn's frozen snapshot (`turnFacts`), the facts the narrator's prompt was built from. A NEW dict (inputs unchanged).
+
+    The snapshot FILLS what the live board lacks (no room on the board: the snapshot's room) and is never allowed to override a live change: the narrator's own tools may move the player or a houseguest after
+    the freeze (plan s5 point 3), and a reply that voices its own tool result must not be held to the earlier picture. A difference is DRIFT, counted once per kind per turn (`world_first_turn.note_drift`),
+    never a conflict, and compared like with like: the room; the AWAKE company (the snapshot's `here`, awake-only, against the board's `present` minus its sleepers); the sleepers (whole house, against the
+    snapshot's `asleep`). No facts, or an unreadable shape => `state` as it is."""
+    try:
+        if not isinstance(state, dict) or not isinstance(facts, dict):
+            return state
+        wh = state.get("whereabouts")
+        snap_room = facts.get("room") if isinstance(facts.get("room"), str) and facts.get("room") else None
+        if isinstance(wh, dict) and wh.get("room"):
+            if snap_room and wh.get("room") != snap_room:
+                _drift("room", owner)
+                return state
+            live_asleep = {str(a.get("id")) for a in (state.get("asleep") or []) if isinstance(a, dict) and a.get("id")}
+            if isinstance(facts.get("here"), list) and isinstance(wh.get("present"), list):
+                snap_awake = {str(i) for i in facts["here"]}
+                live_awake = {str(p.get("id")) for p in wh["present"] if isinstance(p, dict) and p.get("id") and str(p.get("id")) not in live_asleep}
+                if snap_awake != live_awake:
+                    _drift("company", owner)
+            if isinstance(facts.get("asleep"), list) and isinstance(state.get("asleep"), list) and {str(i) for i in facts["asleep"]} != live_asleep:
+                _drift("asleep", owner)
+            return state
+        if isinstance(wh, dict) and snap_room:
+            out = dict(state)
+            out["whereabouts"] = {**wh, "room": snap_room}
+            return out
+        return state
+    except Exception:  # failsoft-ok: an unreadable snapshot never changes the check
+        return state
+
+
+def _drift(kind: str, owner: Any = None) -> None:
+    try:
+        from src import world_first_turn
+        world_first_turn.note_drift(kind, owner)
+    except Exception:  # failsoft-ok: counter only
+        pass
+
+
+def _turn_facts_of(owner: Any) -> Any:
+    try:
+        from src import world_first_turn
+        from src.settings import world_first_enabled
+        return world_first_turn.facts_for_owner(owner) if world_first_enabled() else None
+    except Exception:  # failsoft-ok: no snapshot module state means no overlay
+        return None
+
+
 async def _usable_state(owner: Any) -> "tuple[Any, str]":
+    """The board the check reads. With a world-first snapshot for this turn the room, the company and the sleepers come from it (`with_turn_facts`); otherwise exactly `_live_state`."""
+    state, why = await _live_state(owner)
+    if state is not None:
+        facts = _turn_facts_of(owner)
+        if facts is not None:
+            state = with_turn_facts(state, facts, owner)
+    return state, why
+
+
+async def _live_state(owner: Any) -> "tuple[Any, str]":
     """(state, "") or (None, skip reason). The cached state when fresh; otherwise ONE bounded getGameState read (ORW-408: a narrator turn writes, which drops the cache, so a
     peek-only check skipped almost every reply). The read is single-flight and stored by `engine_read_cache`, so the rewrite's synchronous `peek` right after sees it too. Never
     waits longer than `predisplay_read_timeout_s()`; a timeout or failure is a counted skip and backs off 10 s so a slow engine cannot tax every chunk."""
@@ -988,7 +1049,9 @@ def _parts(text: str) -> "list[str]":
 def _fresh_state(owner: Any):
     from src import engine_read_cache
     from src.zero_clocks import zero_clocks_on
-    return engine_read_cache.peek("getGameState", owner, fields=_STATE_FIELDS), zero_clocks_on()
+    st = engine_read_cache.peek("getGameState", owner, fields=_STATE_FIELDS)
+    facts = _turn_facts_of(owner)
+    return (with_turn_facts(st, facts, owner) if st is not None and facts is not None else st), zero_clocks_on()
 
 
 def split_at_wall_drop(before: str, after: str, owner: Any) -> "Optional[RewriteSplit]":
