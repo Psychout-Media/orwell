@@ -1209,6 +1209,25 @@ def set_entrance_voiced(user, voiced: bool) -> None:
         _ENTRANCE_VOICED.pop(k, None)
 
 
+# ORW-1336 / ORW-1335: the player's own line this turn (and the story's previous reply), per user, so the moment prompt can say who the
+# line is aimed at and who it asks about. Set once per player message before the framing; cleared on a turn with no player line.
+_PLAYER_LINE: dict = {}
+_PLAYER_LINE_MAX = 4000
+_PREV_REPLY_MAX = 4000
+
+
+def set_player_line(user, text: str | None, previous_reply: str | None = None) -> None:
+    """ORW-1336: remember this turn's player line for ``getMomentPrompt`` (None or blank clears it). Never raises."""
+    k = str(user or "")
+    if not isinstance(text, str) or not text.strip():
+        _PLAYER_LINE.pop(k, None)
+        return
+    entry = {"playerLine": text[:_PLAYER_LINE_MAX]}
+    if isinstance(previous_reply, str) and previous_reply.strip():
+        entry["previousReply"] = previous_reply[-_PREV_REPLY_MAX:]
+    _PLAYER_LINE[k] = entry
+
+
 async def get_moment_prompt(moment: str | None = None, user: str | None = None, timeout: float | None = None,
                             brief: dict | None = None) -> dict:
     """The managed system prompt to inject for this user's current (or given) moment.
@@ -1222,6 +1241,9 @@ async def get_moment_prompt(moment: str | None = None, user: str | None = None, 
         args["brief"] = brief
     if _ENTRANCE_VOICED.get(str(user or "")):
         args["entranceVoiced"] = True  # ORW-997
+    _pl = _PLAYER_LINE.get(str(user or ""))
+    if _pl:
+        args.update(_pl)  # ORW-1336 / ORW-1335: who the player's line is aimed at, read by the engine
     try:
         from src.zero_clocks import zero_clocks_on
         if zero_clocks_on():
@@ -1284,7 +1306,7 @@ def witness_set_for(initiator, with_ids) -> tuple:
     return witness, dropped
 
 
-async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, user: str | None = None) -> dict:
+async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, pact: dict | None = None, user: str | None = None) -> dict:
     """Record a player-present scene as an engine event (player-witnessed → the player's
     knowledge, never the Vault). An optional `kind` folds the hidden relationship impact (0023);
     an optional Vault-free `consequence` descriptor (ADR 0005) lets the caller PROPOSE which
@@ -1336,6 +1358,10 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
     # well-formed; the engine owns how far each listener believes it and ignores it unless the flag is on (absent / flag off => byte-identical). Never free text, never a number.
     if isinstance(heard_about_me, dict) and heard_about_me.get("nature") in ("targeting", "betrayal"):
         req["heardAboutMe"] = {k: v for k, v in heard_about_me.items() if k in ("nature", "from")}
+    # 0212 / ORW-1340: a vote pact put to the room ({target: a houseguest id, from?: the proposer's id}). Forwarded ONLY when well-formed; the engine checks the vote is live and the target is a nominee, decides who
+    # agrees and who keeps it, and ignores it unless ORWELL_BLOC_PACT=1 (absent / flag off => byte-identical). Never free text, never a number.
+    if isinstance(pact, dict) and isinstance(pact.get("target"), str) and pact.get("target"):
+        req["pact"] = {k: v for k, v in pact.items() if k in ("target", "from") and isinstance(v, str) and v}
     # ORW-586 / 0187: a TYPED promise the scene carried ({what: a closed promise kind, from?: the promiser's id, subject?: who it concerns}). Forwarded ONLY when well-formed; the engine validates the ids and presence again,
     # judges kept or broken itself, and ignores it unless ORWELL_PROMISE_TERMS is on (absent / flag off => byte-identical). Never free text, never a number.
     if isinstance(promise, dict) and isinstance(promise.get("what"), str) and promise.get("what"):
@@ -2029,7 +2055,23 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     in the conversation, so the engine keeps them in the player's room through the tick this message steps.
     ORW-1247 (world first): ``world_first=True`` (only ever passed when ``settings.world_first_enabled()``) sends the per-turn opt-in ``worldFirst``; False sends nothing, so the request is exactly main's."""
     ids = [str(i) for i in (with_ids or []) if isinstance(i, str) and i]
-    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"worldFirst": True} if world_first is True else {})}, user=user)
+    # ORW-1157: bed trades between houseguests are a live-game rule the web tier opts in to on every message (ORWELL_BED_TRADES=0 turns them off); headless and seeded drivers never pass it.
+    _bed_trades = os.getenv("ORWELL_BED_TRADES", "1").strip().lower() not in ("0", "false", "off", "no")
+    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"bedTrades": True} if _bed_trades else {}), **({"worldFirst": True} if world_first is True else {})}, user=user)
+
+
+async def settle_world(message_id: str, user: str | None = None, world_first: bool = True, timeout: float | None = None) -> dict:
+    """ORW-1247 (world first, S2): ask the engine to settle the world for ONE player message, once, after every engine write that comes before the narrator. Idempotent per ``message_id`` (a retry returns the
+    stored view). Returns ``{ snapshotId, minutes, deferredApplied }``; ``snapshotId`` names the frozen view the prompt and the reply check both read. Public facts only, no Vault."""
+    return await _call("settleWorld", {"messageId": str(message_id), **({"worldFirst": True} if world_first is True else {})}, user=user,
+                       timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
+
+
+async def turn_facts(snapshot_id: str, user: str | None = None, timeout: float | None = None) -> dict | None:
+    """ORW-1247 (world first, S2): what ``settleWorld`` froze under ``snapshot_id``: ``{ snapshotId, room, here, awake, asleep, partOfDay, mustVoice }`` (ids, public facts only), or None when the engine no
+    longer holds it (a restart: snapshots are memory-only). A pure read."""
+    res = await _call("turnFacts", {"snapshotId": str(snapshot_id)}, user=user, timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
+    return res if isinstance(res, dict) and res.get("snapshotId") else None
 
 
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:
