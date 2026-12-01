@@ -675,6 +675,7 @@ const CASTING_INTERVIEW_PROMPT = [
   "  • archetype + strategyStyle — YOUR mapping of who they are onto the canonical casting sheet",
   "    below (pick the closest; the GAME derives their balanced aptitudes from it — every",
   "    houseguest is strong somewhere and weak somewhere, nobody is invincible);",
+  "  • playerAge / playerAppearance — age (a number) and look, in their words; ASK both; a decline is \"unstated\";",
   "  • genderPresentation — OPTIONAL: if they mention their pronouns or how they present, map it to",
   "    man / woman / nonbinary (never required, never re-ask it if they'd rather skip it).",
   "updateCasting returns where casting stands; an interview can pause half-done and resume later —",
@@ -704,6 +705,8 @@ const CASTING_INTERVIEW_PROMPT = [
   "the status reads NOT DONE YET — keep interviewing and recording; calling createCharacter early is",
   "refused. Once it says READY TO START, don't drag it out: call createCharacter to finalize. It starts",
   "the season from everything recorded (you may pass fields to fill last gaps or override).",
+  "A wrap-up comes WITH the createCharacter call in the same reply; never leave the player waiting on words alone.",
+  "Say nothing of the other fifteen or the house, and never tease that anything is hidden.",
   "",
   "THE CASTING SHEET (canonical — map onto these exact values):",
   `  archetypes: ${ARCHETYPES.map((s) => s.archetype).join(", ")}`,
@@ -1277,6 +1280,8 @@ export function renderGameContext(view: GameStateView): string {
       lines.push(
         !c.ready
           ? "- NOT READY: no name on file yet — the season cannot start until updateCasting records playerName."
+          : c.finalizable && c.identityOnFile === false
+            ? "- READY TO START: enough is on file to cast a real houseguest. ONE THING LEFT before you finalize: the player's age and look are not on file. Ask for the missing one(s) now, one question at a time (a decline is recorded as \"unstated\"), and file each with updateCasting (playerAge, playerAppearance). Do NOT announce a wrap-up and do NOT call createCharacter until both are on file."
           : c.finalizable
             ? "- READY TO START: enough is on file to cast a real houseguest. When they signal they're set, call createCharacter to finalize — don't drag it out."
             : "- NOT DONE YET: a name is on file, but the season can't start until you have ALSO recorded their backstory, their motivation, and at least one read on how they'll play. Ask the NEXT STEP above, record the answer with updateCasting, then keep going — do NOT call createCharacter yet (it will be refused).",

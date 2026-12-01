@@ -11383,6 +11383,8 @@ export class GameSessionAdapter implements GameSession {
       ...(merged.motivation ? { motivation: merged.motivation } : {}),
       ...(merged.interviewNotes.length ? { interviewNotes: merged.interviewNotes } : {}),
       ...(genderPresentation ? { genderPresentation } : {}),
+      ...(merged.playerAge ? { playerAge: merged.playerAge } : {}),
+      ...(merged.playerAppearance ? { playerAppearance: merged.playerAppearance } : {}),
       // NAME-1 (#547): the corpus-sampled cast avoids prior seasons' names (bounded, fail-soft).
       ...(effReq.priorCastNames && effReq.priorCastNames.length ? { priorCastNames: effReq.priorCastNames } : {}),
       // ORW-508: the recent-seasons memory (towns, jobs); absent for seeded headless runs.
