@@ -66,6 +66,6 @@ def test_chat_stream_sends_the_turn_stage_after_the_status_frame():
 def test_the_casting_cue_and_index_use_the_shared_component():
     root = __import__("pathlib").Path(__file__).resolve().parent.parent / "static"
     onboarding = (root / "js" / "orwellOnboarding.js").read_text()
-    assert 'OrwellProgress.create({ id: "cast"' in onboarding and "isStageEvent(p.stage)" in onboarding
+    assert 'P.create({ id: "cast"' in onboarding and "isStageEvent(p.stage)" in onboarding
     index = (root / "index.html").read_text()
-    assert index.index("orwellProgress.js") < index.index("orwellProgressWire.js") < index.index("orwellOnboarding.js") or "orwellProgress.js" in index
+    assert index.index("orwellProgress.js") < index.index("orwellProgressWire.js")
