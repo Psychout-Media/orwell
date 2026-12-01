@@ -56,6 +56,41 @@ export const NAME_RULES =
 
 export type TraitTable = ReadonlyMap<EntityId, readonly string[]>;
 
+/**
+ * ORW-788 (remainder of ORW-684, Coordinator ruling 11-18 (c)): PUBLIC material for the sealed naming prompt, so a name can grow out of what the members lived
+ * through on camera, not only who they are. Every source is something the whole audience saw, drawn from this season's own record (open sets, never a fixed list):
+ *  - the public week results (`weekDigests`): who held Head of Household, sat on the block, won the veto, was saved by it;
+ *  - the room each one is usually found in (this season's themed room name);
+ *  - the public house moments they were in the room for (a public eruption: a generic line with no name in it).
+ * Hidden material never enters: an event counts only when it is not hidden. These are TRAITS like any other: they reach a prompt only through the same
+ * joint k-anonymity floor, so a public moment only the members shared is dropped exactly as a rare trait is. Pure.
+ */
+export interface PublicMaterial {
+  weekDigests?: ReadonlyArray<{ hoh: EntityId | null; nominees: readonly EntityId[]; vetoHolder: EntityId | null; vetoUsed: boolean; replacement?: EntityId }>;
+  /** Each houseguest's usual room, already as its public name. */
+  usualRoom?: ReadonlyMap<EntityId, string>;
+  events?: ReadonlyArray<{ id: string; type: string; hidden: boolean; witnessSet: readonly EntityId[]; content: string }>;
+}
+export const PUBLIC_MOMENT_PREFIX = "trigger:erupt:";
+export function publicTraits(m: PublicMaterial): Map<EntityId, string[]> {
+  const out = new Map<EntityId, Set<string>>();
+  const add = (id: EntityId | null | undefined, t: string): void => { if (!id) return; (out.get(id) ?? out.set(id, new Set()).get(id)!).add(t); };
+  for (const d of m.weekDigests ?? []) {
+    add(d.hoh, "has held Head of Household");
+    for (const n of d.nominees) add(n, "has sat on the block");
+    add(d.vetoHolder, "has won the veto");
+    if (d.vetoUsed) for (const n of d.nominees) if (n !== d.replacement && n !== d.vetoHolder) add(n, "was pulled off the block by a veto");
+  }
+  for (const [id, room] of m.usualRoom ?? []) if (room.trim()) add(id, `usually found in: ${room.trim()}`);
+  for (const e of m.events ?? []) {
+    if (e.hidden || e.type !== "house-event" || !e.id.startsWith(PUBLIC_MOMENT_PREFIX) || !e.content.trim()) continue;
+    const line = e.content.trim().replace(/^week\s*\d+\s*,?\s*day\s*\d+\s*[:.-]\s*/i, "").trim(); // never a week or day: rule 1 (no timing tied to the group)
+    if (!line || /\d/.test(line)) continue; // a line still carrying a number could carry a time: left out
+    for (const id of e.witnessSet) add(id, `was in the room when: ${line.slice(0, 160)}`);
+  }
+  return new Map([...out].map(([id, t]) => [id, [...t].sort()]));
+}
+
 /** How many living houseguests carry each trait. */
 export function traitCounts(table: TraitTable): Map<string, number> {
   const counts = new Map<string, number>();

@@ -4900,6 +4900,20 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
                 _pre_present = {p.get("id") for p in (_w.get("present") or []) if isinstance(p, dict) and p.get("id")}
             _proom = _w.get("room") if isinstance(_w, dict) else None
             picks = _reconcile_unnamed_exit(narration, picks, sorted(h for h in _pre_present if h), _roster_names)  # ORW-1149
+            # ORW-1072: a destination the narration never names is invented ("she storms off" became a walk to a bedroom): refuse it, never default one. A walk into the
+            # player's own room is judged by the arrival rules below instead (an arrival is told by who joins, not by naming the room).
+            try:
+                from src import act_first as _af_g
+                _grounded = []
+                _told = re.sub(r"[\"\u201c\u201d\u2018\u2019]", " ", narration or "")  # a room said aloud in a line of dialogue still names it (grounded() skips quoted text)
+                for hid, room in picks:
+                    if room != _proom and not _af_g.grounded(room, _told, _names466):
+                        _note_validator_drop("npc-move", "destination-not-named")
+                        continue
+                    _grounded.append((hid, room))
+                picks = _grounded
+            except Exception as _fs_exc:
+                _failsoft_note("agent_loop:_auto_move_npc:grounded", _fs_exc)
             if not picks:
                 return 0
             if _proom:
@@ -5434,6 +5448,8 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
                 _fl_decl.note_scene_nobody(owner)  # ORW-346/507: everyone proposed was off-scene: no scene with anyone to fold (owner-scoped, so it must not depend on session_id: E22's rich extraction runs without one)
                 return False
         kind = obj.get("kind") if obj.get("kind") in _RECORD_KINDS else "strategy"
+        if obj.get("kind") not in _RECORD_KINDS:
+            _note_validator_drop("scene", "kind-defaulted")  # ORW-1072: the floor kind stands in for a missing or unknown one; counted, never silent
         if kind == "alliance" and not _player_says_yes_to_binding(last_user):
             # ORW-1137: the extraction read the narration (a houseguest's offer, the houseguests agreeing among themselves) as the player joining. No alliance without the player's own yes: the scene records as strategy,
             # and the aligned edges that would have bound the player to the group are dropped.
@@ -5442,7 +5458,10 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
             if isinstance(_cons_dropped, dict) and isinstance(_cons_dropped.get("edges"), list):
                 obj = {**obj, "consequence": {**_cons_dropped, "edges": [e for e in _cons_dropped["edges"] if not (isinstance(e, dict) and e.get("direction") == "more-aligned")]}}
             logger.info(f"[orwell] auto-record: alliance kind downgraded to strategy, the player's own message holds no yes (ORW-1137) user={owner}")
-        content = (obj.get("content") or "").strip() or "The player and a houseguest had a private exchange."
+        content = (obj.get("content") or "").strip()
+        if not content:
+            _note_validator_drop("scene", "content-defaulted")  # ORW-1072: the generic line stands in for missing content; counted, never silent
+            content = "The player and a houseguest had a private exchange."
         # 0066 Ext 6 (PR 2) — the model's proposed scene DURATION in minutes. The engine bounds it
         # (`feltHoursFromMinutes`, 15-240) and paces the scene-based clock by it; None/invalid ⇒ the engine's
         # deterministic per-exchange increment (byte-identical to "no proposal"). This is the belt path — the
