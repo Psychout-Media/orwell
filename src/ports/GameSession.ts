@@ -1451,6 +1451,8 @@ export interface ShowBriefView {
   text: string;
   /** Echo this back as `brief.seen` on the next turn. */
   seen: BriefSeenState;
+  /** ORW-1160: names of the exits and entrances the brief's "Show in this reply" line tells the narrator to voice this turn. The front end's presence check excuses a sentence that stages exactly these. Absent when none. */
+  handedOver?: { left: string[]; arrived: string[] };
   beatSeq: number;
   /** chars / 4.1 (the K6 estimator). */
   tokens: number;
@@ -3814,6 +3816,11 @@ export interface GameSession {
    * Vault-free.
    */
   recordHouseguestMove(id: EntityId, room: string): HouseguestMoveResult;
+  /**
+   * ORW-1160: the front end delivered a reply to the player (the one point a reply becomes visible, after every check and redo). A houseguest move the narration made this turn counts as SHOWN only when this reply names that houseguest;
+   * the shown record is kept in the saved state. A move made but not named here (a reply that was redone, replaced, or never delivered) stays unshown, so the next brief announces it.
+   */
+  noteReplyDelivered(req: { text: string }): { shown: number };
 
   /** The season's public arc from the event record (0048) — Vault-free, reproducible, any time. */
   seasonRecap(): SeasonRecapView;

@@ -53,6 +53,7 @@ from routes.chat_helpers import (
     _last_message_ts,
     current_game_moment,
     refresh_framed_game_stamps,
+    note_reply_delivered,
     current_game_week,
     current_game_day,
 )
@@ -1813,6 +1814,8 @@ def setup_chat_routes(
                                     # window briefs "changed since your last turn" from here (K6 §5.1).
                                     brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
                                 )
+                                if _saved_id and ctx.game_active:
+                                    await note_reply_delivered(ctx.user, full_response)  # ORW-1160: the moves this delivered reply names are now shown
                                 _final_saved = True
                                 if _saved_id:
                                     # ADR 0012 §2.2/§3.3: carry the SERVER-MINTED message timestamp so
@@ -2119,6 +2122,8 @@ def setup_chat_routes(
                                     # window briefs "changed since your last turn" from here (K6 §5.1).
                                     brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
                                 )
+                                if _saved_id and ctx.game_active:
+                                    await note_reply_delivered(ctx.user, full_response)  # ORW-1160: the moves this delivered reply names are now shown
                                 if _saved_id and ctx.game_active:
                                     # #1728 (B2, PR #1825 fix #2): the SAME row id `dataset.dbId`
                                     # (#1751) stamps client-side also anchors any fold THIS turn

@@ -1071,6 +1071,8 @@ export interface LiveSeasonState {
   npcRoutineSightings?: Record<EntityId, import("./routineLife").RoutineSightings>;
   /** ORW-981: the days each houseguest was in the room with the PLAYER at a time of day (`slot:room` -> distinct in-game days). Hidden, engine-only, monotonic; kept apart from `npcRoutineSightings` (those are a houseguest's sightings of someone's ROUTINE and each one becomes a learned fact; the player has no routine row). */
   playerHaunts?: Record<EntityId, Record<string, number[]>>;
+  /** ORW-1160: houseguest moves into or out of the player's room that a DELIVERED reply voiced (shown to the player), until the next brief hands them over once. Hidden-free (ids and a direction); absent after a restart means "not yet shown" (announced once more, never hidden). */
+  shownMoves?: Record<EntityId, "in" | "out">;
   /** 0208 / ORW-663 (B1, engine-only): the houseguest seats that carry a RETURNER from a season this player played, by seat id: which archived season, how many seasons ago, and the public finish (placement, juror). Fixed at casting; never thinned. The feelings and claims they carried live only in the hidden layer. */
   returners?: Record<EntityId, { season: number; seasonsAgo: number; placement: number; juror: boolean }>;
   interruption?: { npc: string; desire: string; atHour: number; /** ORW-261: a VOLUNTEERED (nobody asked) private-orientation disclosure the houseguest chose to make as they step in (the engine-authored sentence; also recorded as a told-by fact). */ tells?: string; /** ORW-611 follow-up: a speech step aimed at the player, told once this framing's view is built. */ say?: AimedSay };

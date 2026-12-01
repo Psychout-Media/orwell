@@ -1780,6 +1780,19 @@ def _exit_unvoiced(narration: str, ex: dict) -> bool:
     return True
 
 
+async def note_reply_delivered(user, text: str) -> None:
+    """ORW-1160: the reply was saved for the player (the delivery point, after every check and redo). Tell the engine, which records the houseguest moves the narration made that THIS text names as shown to the player.
+    A reply that was redone or replaced never reaches here for its discarded attempt, so a move only that attempt voiced stays unshown and is announced again. Flag off or an engine hiccup: nothing is recorded (announced once more, the safe side). Never raises."""
+    try:
+        from src.orwell_show_brief import show_brief_enabled
+        if not show_brief_enabled() or not isinstance(text, str) or not text.strip():
+            return
+        from src import orwell_engine
+        await orwell_engine.note_reply_delivered(text, user=user)
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:note_reply_delivered:1", _fs_exc)
+
+
 def check_exits_voiced(user, narration: str) -> None:
     """ORW-1160: post-turn. Each handed-over departure the reply did not voice is re-grounded into the next turn (one line, the exact houseguest, where to and why when the engine said). Never rewrites the reply; never raises."""
     try:
@@ -4728,7 +4741,7 @@ def _stages_in_scene(narration: str, name: str) -> bool:
     return bool(re.search(quote_pat, scanned, re.IGNORECASE))
 
 
-def _presence_facts(state: dict) -> Optional[dict]:
+def _presence_facts(state: dict, user=None) -> Optional[dict]:
     """From a getGameState dict build {room, in_view, room_present, evicted, active_offscene} — or
     None when there is no live scene to check (pre-game / player out of the house). `in_view` = the
     player's room + every adjacent room's occupants (anyone legitimately seen or overheard);
@@ -4787,6 +4800,12 @@ def _presence_facts(state: dict) -> Optional[dict]:
             for _n in (_ss.get(_k) or []):
                 if isinstance(_n, str) and _n.strip():
                     exempt.add(_n.strip())
+    # ORW-1160: the brief's own "show in this reply" list (exits and entrances since the last brief, a longer window than `sinceSend`): a sentence that stages one of them is the narrator voicing what the engine handed over this turn.
+    try:
+        from src.orwell_show_brief import handed_over as _handed_over
+        exempt.update(_handed_over(user))
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_presence_facts:handed", _fs_exc)
     evicted: set = set()
     active_offscene: set = set()
     for h in (state.get("house") or []):
@@ -5056,7 +5075,7 @@ async def record_post_turn_presence_check(user, narration: str) -> None:
         from src import orwell_engine
         _dkey = _desync_key(user)  # #1045: stable key — functions single-tenant (user=None) too.
         state = await orwell_engine.get_game_state(user=user)
-        facts = _presence_facts(state if isinstance(state, dict) else {})
+        facts = _presence_facts(state if isinstance(state, dict) else {}, user)
         if not facts:
             return
         # The player moved rooms during the turn ⇒ multi-scene; the narration may stage the room they
@@ -5174,7 +5193,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
     except Exception as e:
         logger.warning("[orwell] presence-wall: game-state read skipped for user=%s: %s", user, _exc_detail(e))
         return text  # engine unreachable this turn — never hold narration on a read hiccup
-    facts = _presence_facts(state if isinstance(state, dict) else {})
+    facts = _presence_facts(state if isinstance(state, dict) else {}, user)
     if not facts or (not facts.get("evicted") and not facts.get("active_offscene") and not facts.get("adjacent") and not facts.get("far_zone")):
         if carry.get("drop_quote") or carry.get("quote"):
             pass  # ORW-917: a quote still open (or a drop still running) from an earlier chunk: scan below so the state stays true
@@ -5184,7 +5203,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
     facts = facts or {}
     roster = set(facts.get("in_view") or ()) | set(facts.get("active_offscene") or ()) | set(facts.get("evicted") or ())
     first_counts = _first_name_counts(roster)
-    alt_facts = _presence_facts(alt_state) if isinstance(alt_state, dict) else None
+    alt_facts = _presence_facts(alt_state, user) if isinstance(alt_state, dict) else None
     if alt_facts:
         _alt_roster = roster | set(alt_facts["in_view"]) | set(alt_facts["active_offscene"]) | set(alt_facts["evicted"])
         _alt_counts = _first_name_counts(_alt_roster)
@@ -5507,7 +5526,7 @@ async def record_post_turn_wrong_room_check(user, narration: str) -> None:
             return
         from src import orwell_engine
         state = await orwell_engine.get_game_state(user=user)
-        facts = _presence_facts(state if isinstance(state, dict) else {})
+        facts = _presence_facts(state if isinstance(state, dict) else {}, user)
         if not facts or not facts.get("npc_rooms"):
             return
         hits = _wrong_room_claims(narration, {n: r for n, r in facts["npc_rooms"].items() if n not in (facts.get("exempt") or ())}, facts.get("room_names"))

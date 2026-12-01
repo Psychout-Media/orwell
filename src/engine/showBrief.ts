@@ -213,6 +213,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
 
   // ── 2. CHANGED SINCE YOUR LAST TURN (since the previous brief this conversation served) ──
   const changed: string[] = ["2. CHANGED SINCE YOUR LAST TURN"];
+  let handedOver: { left: string[]; arrived: string[] } = { left: [], arrived: [] }; // ORW-1160: the exits and entrances this brief tells the narrator to show (the front end's presence check excuses these names)
   if (!seen) {
     changed.push("Unknown: this is the first brief of this conversation. Trust section 1.");
   } else {
@@ -243,6 +244,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
       const at = visible.get(id);
       return `${name(id)} ${asleepSet.has(id) ? "went to bed" : at === "diary-room" ? "was called to the diary room" : at ? `left (heading to ${room(at)})` : "left the room"}`;
     }))];
+    handedOver = sameRoom ? { left: unshownLeft.map((id) => name(id)), arrived: unshownArrived.map((id) => name(id)) } : { left: [], arrived: [] };
     const cameNow = !sameRoom || !unshownArrived.length ? [] : whole(unshownArrived.length) ? ["everyone walked in"] : [capped(unshownArrived.map((id) => `${name(id)} walked in`))];
     if (goneNow.length || cameNow.length) changed.push(`- Show in this reply, once, in a clause, before anything else happens: ${[...goneNow, ...cameNow].join("; ")}. These are facts of the room to voice, in your own words.`);
     const movedInView = byPlace([...visible.keys()].filter((id) => !hereSet.has(id) && before.has(id) && !seen.here.includes(id) && before.get(id) !== visible.get(id)), (id) => visible.get(id)!);
@@ -302,6 +304,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   return {
     text,
     seen: nextSeen,
+    ...(handedOver.left.length || handedOver.arrived.length ? { handedOver } : {}),
     beatSeq: view.beatSeq,
     tokens: estimateBriefTokens(text),
     sections: sections.map((s) => ({ id: s.id, tokens: estimateBriefTokens(s.text) })),

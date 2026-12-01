@@ -7,21 +7,21 @@ export const DOING_NOW_MAX_LINES = 4;
 const DOING_NOW_WORDS = 110;
 
 /**
- * ORW-1251: what each houseguest WITH the player is doing right now, from their AUTHORED routine for this part of day in this room (its action's plain label).
+ * ORW-1251: what each houseguest WITH the player is doing right now, from the routine the ENGINE picked for them now (`routineNow`), if it is an AUTHORED one for this part of day in this room (its action's plain label).
  * Public behaviour only: reads nothing but slot, place and action of a routine. The authored gist is model-written from the whole profile with no public-only field, so it is never emitted (it could carry backstory, a secret or an agenda). Shortest first, capped.
  */
 export function doingNowSection(
-  routines: Readonly<Record<EntityId, readonly Routine[]>> | undefined,
+  pick: (id: EntityId) => Routine | undefined,
   hereIds: readonly EntityId[],
   room: string,
   part: string | undefined,
   name: (id: EntityId) => string,
 ): string | undefined {
-  if (!routines || !part) return undefined;
+  if (!part) return undefined;
   const lines: string[] = [];
   for (const id of hereIds) {
-    const r = (routines[id] ?? []).find((x) => x.source === "authored" && x.slot === part && x.place === room);
-    if (!r) continue;
+    const r = pick(id); // the engine's own pick of the routine that pulls now (`routineNow`: strength order, then the stress roll); a habit it says has slipped is never stated
+    if (!r || r.source !== "authored" || r.slot !== part || r.place !== room) continue;
     const what = neutralizeForPrompt(r.action.replace(/[-_]/g, " "), DOING_NOW_WORDS);
     if (what) lines.push(`${neutralizeForPrompt(name(id), 60)}: ${what}`);
   }

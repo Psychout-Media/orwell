@@ -20,35 +20,46 @@ const routines = {
   [id(1)]: [{ slot: "morning", place: "living-room", action: "stretch", company: "alone", strength: 0.8, source: "authored", gist: "stretches on the rug" }],
   [id(2)]: [{ slot: "morning", place: "kitchen", action: "cook", company: "alone", strength: 0.8, source: "authored", gist: `tidies up ${SECRET}`.slice(0, 5) }],
 };
+const pickOf = (rs: Record<string, unknown[]>, part = "morning") => (i: string) => (rs[i] ?? []).find((x) => (x as { slot: string }).slot === part) as never;
 const nm = (i: string) => house.find((h) => h.id === i)?.name ?? "someone";
 
 describe("doingNowSection (ORW-1251)", () => {
   it("names a present houseguest whose routine matches this room and part of day, and not one who does not match", () => {
-    const t = doingNowSection(routines as never, [id(0), id(1)], "kitchen", "morning", nm)!;
+    const t = doingNowSection(pickOf(routines as never), [id(0), id(1)], "kitchen", "morning", nm)!;
     expect(t).toContain("NPC A");
     expect(t).toContain("cook");
     expect(t).not.toContain("NPC B");
     expect(t).not.toContain("reads by the window");
   });
+  it("uses only the engine's own pick: a habit the engine says has slipped is never stated (ORW-1251 review)", () => {
+    expect(doingNowSection(() => undefined, [id(0)], "kitchen", "morning", nm)).toBeUndefined();
+    const two = { [id(0)]: [
+      { slot: "morning", place: "kitchen", action: "cook", company: "alone", strength: 0.5, source: "authored" },
+      { slot: "morning", place: "kitchen", action: "read", company: "alone", strength: 0.9, source: "authored" },
+    ] };
+    const t = doingNowSection((i) => two[i]?.[1] as never, [id(0)], "kitchen", "morning", nm)!;
+    expect(t).toContain("NPC A: read");
+    expect(t).not.toContain("cook");
+  });
   it("gives nothing when nobody matches", () => {
-    expect(doingNowSection(routines as never, [id(1)], "kitchen", "morning", nm)).toBeUndefined();
+    expect(doingNowSection(pickOf(routines as never), [id(1)], "kitchen", "morning", nm)).toBeUndefined();
   });
   it("carries only the public routine words: no secret field can appear", () => {
     const r = { [id(0)]: [{ slot: "morning", place: "kitchen", action: "cook", company: "alone", strength: 1, source: "authored", gist: "stirs a pot", secret: SECRET, agenda: SECRET }] };
-    const t = doingNowSection(r as never, [id(0)], "kitchen", "morning", nm)!;
+    const t = doingNowSection(pickOf(r as never), [id(0)], "kitchen", "morning", nm)!;
     expect(t).toContain("cook");
     expect(t).not.toContain(SECRET);
   });
   it("never emits the model-written gist, which may carry backstory, secret or agenda wording (ORW-1251 review)", () => {
     const r = { [id(0)]: [{ slot: "morning", place: "kitchen", action: "cook", company: "alone", strength: 1, source: "authored", gist: `cooks while plotting to vote out NPC B, secret: ${SECRET}` }] };
-    const t = doingNowSection(r as never, [id(0)], "kitchen", "morning", nm)!;
+    const t = doingNowSection(pickOf(r as never), [id(0)], "kitchen", "morning", nm)!;
     expect(t).not.toContain(SECRET);
     expect(t).not.toMatch(/plotting|vote out|secret/i);
     expect(t).toContain("NPC A: cook");
   });
   it("caps at four lines, shortest first, and stays under the size budget", () => {
     const many = Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => [id(i), [{ slot: "morning", place: "kitchen", action: "cook", company: "alone", strength: 1, source: "authored", gist: "x".repeat(10 + i * 40) }]]));
-    const t = doingNowSection(many as never, [0, 1, 2, 3, 4, 5].map(id), "kitchen", "morning", nm)!;
+    const t = doingNowSection(pickOf(many as never), [0, 1, 2, 3, 4, 5].map(id), "kitchen", "morning", nm)!;
     expect(t.split("\n").length).toBeLessThanOrEqual(5);
     expect(t.length).toBeLessThanOrEqual(700);
     expect(t).not.toContain("NPC F");
@@ -119,5 +130,13 @@ describe("buildShowBrief (ORW-1251, ORW-1160)", () => {
     const c = changedOf(buildShowBrief(v, { seen: first.seen })!);
     expect(c).toMatch(/NPC B went to bed/);
     expect(c).toMatch(/NPC C left the room/);
+  });
+});
+
+describe("buildShowBrief handed-over list (ORW-1160 review)", () => {
+  it("returns the names of the exits and entrances it told the narrator to show, and not the ones already shown", () => {
+    const first = buildShowBrief(view([0, 1]), {})!;
+    const second = buildShowBrief(view([0, 2, 3]), { seen: first.seen }, undefined, undefined, undefined, undefined, undefined, new Map([[id(3), { dir: "in" as const }]]) as never) as unknown as { handedOver?: { left: string[]; arrived: string[] } };
+    expect(second.handedOver).toEqual({ left: ["NPC B"], arrived: ["NPC C"] });
   });
 });

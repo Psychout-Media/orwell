@@ -36,6 +36,8 @@ _ASKED_MAX = 6
 # session_id → {"text": str, "seen": dict} (this turn's brief, one-shot) and owner → seen (what the narrator last saw).
 _STASH: dict = {}
 _SEEN: dict = {}
+# owner -> the names of the exits and entrances the served brief told the narrator to show this turn (the engine's own `handedOver` list).
+_HANDED: dict = {}
 
 _ASIDE_RE = re.compile(r"\(\([\s\S]*?\)\)")
 
@@ -137,7 +139,9 @@ def stash(session_id, mp: Any) -> None:
     key = session_id or "default"
     sb = mp.get("showBrief") if isinstance(mp, dict) else None
     if isinstance(sb, dict) and isinstance(sb.get("text"), str) and sb["text"].strip():
-        _STASH[key] = {"text": sb["text"], "seen": sb.get("seen") if isinstance(sb.get("seen"), dict) else None}
+        ho = sb.get("handedOver") if isinstance(sb.get("handedOver"), dict) else {}
+        names = [n.strip() for k in ("left", "arrived") for n in (ho.get(k) if isinstance(ho.get(k), list) else []) if isinstance(n, str) and n.strip()]
+        _STASH[key] = {"text": sb["text"], "seen": sb.get("seen") if isinstance(sb.get("seen"), dict) else None, "handed": names}
     else:
         _STASH.pop(key, None)
 
@@ -153,7 +157,13 @@ def pop(session_id, user=None) -> Optional[str]:
         return None
     if isinstance(item.get("seen"), dict):
         _SEEN[_owner(user)] = copy.deepcopy(item["seen"])
+    _HANDED[_owner(user)] = list(item.get("handed") or [])  # ORW-1160: this turn's list replaces the last one
     return item["text"]
+
+
+def handed_over(user) -> list:
+    """ORW-1160: the names of the exits and entrances the brief served this turn told the narrator to show. A sentence that stages one of them is voicing what the engine handed over, never a phantom placement."""
+    return list(_HANDED.get(_owner(user)) or [])
 
 
 def _order(pid: str):
@@ -278,6 +288,7 @@ def adopt_history_seen(user, history: Any) -> None:
 def forget(user) -> None:
     """A season was created or reset for this owner: the old game's marker must never brief the new one."""
     _SEEN.pop(_owner(user), None)
+    _HANDED.pop(_owner(user), None)
 
 
 try:  # register at import; fail-soft so a missing engine module never breaks the brief

@@ -2013,6 +2013,12 @@ async def get_portrait_prompt(houseguest_id: str, user: str | None = None) -> di
     return await _call("getPortraitPrompt", {"id": houseguest_id}, user=user)
 
 
+async def note_reply_delivered(text: str, user: str | None = None) -> dict:
+    """ORW-1160: the reply just reached the player (called at the one save point, after every check and redo). The engine records each houseguest move the narration made that this reply names as SHOWN
+    (kept in the saved state), so the next brief does not announce it again; a move this reply never names stays unshown and is announced. No game fact changes and beatSeq does not move."""
+    return await _call("noteReplyDelivered", {"text": str(text or "")}, user=user)
+
+
 async def note_message(message_id: str, user: str | None = None, with_ids: list | None = None) -> dict:
     """Announce ONE player message to the engine clock (per-message pacing): the engine steps
     the in-game clock one message-step, idempotent per ``message_id`` (a retry / two-window
