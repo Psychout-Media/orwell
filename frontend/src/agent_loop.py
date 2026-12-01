@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 from src.llm_core import stream_llm, stream_llm_with_fallback, _is_ollama_native_url
 from src.model_context import estimate_tokens
-from src.settings import get_setting
+from src.settings import get_setting, world_first_enabled, without_felt_minutes_text
 from src import guard_cuts as _guard_cuts  # ORW-1208: every guard cut is recorded and counted
 from src.failsoft_counter import note as _failsoft_note  # ORW-1026: a swallowed failure is counted, not silent
 from src import agent_gates as _gates  # A60: the nudge gates as pure functions (verbatim extraction)
@@ -43,6 +43,7 @@ from src.agent_tools import (
     FUNCTION_TOOL_SCHEMAS,
     with_deal_depth_kinds,
     without_flagged_off_diary_tools,
+    without_felt_minutes,
     current_deal_kinds,
     TOOL_TAGS,
     ToolBlock,
@@ -2472,6 +2473,24 @@ def _note_belt(owner, belt: str, n: int = 1) -> None:
         pass
 
 
+def _note_counter(owner, name: str, n: int = 1) -> None:
+    """ORW-1252: a measurement for the turn row's ``counters`` map (not a belt: it never appears in ``beltsFired``). Fail-soft."""
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(owner, name, n)
+    except Exception as _fs_exc:
+        _failsoft_note("agent_loop:_note_counter:1", _fs_exc)
+
+
+def _note_cut(owner, guard: str, reason: str, sentences: int) -> None:
+    """ORW-1252: count sentences a guard removed in the turn row's ``sentencesCut`` (guard id and a count, never text). Fail-soft."""
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_guard_sample(owner, guard, reason, sentences, 0)
+    except Exception as _fs_exc:
+        _failsoft_note("agent_loop:_note_cut:1", _fs_exc)
+
+
 def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean: str, round_emitted: str, opening=None):
     """ORW-717: hold back a refusal-only line that opens a round (nothing shown yet this round). Pre-emission,
     so nothing is retracted; the raw/stored text drops it too (shown == stored). Success-gated telemetry.
@@ -2722,7 +2741,7 @@ def _volatile_tail_wire(messages):
 #:   beat      - the framed ceremony beat's engine-named required lever (comp / advance); an OPEN player pending suppresses it.   ENABLED
 #:   casting   - the casting-finalize createCharacter once the player signalled ready and the intake is finalizable.             ENABLED
 #:   stall     - S1b: advanceGame after a lost progression beat / repeated stall signals; never with a pending open.            ENABLED
-#:   actfirst  - the ORW-1014 act-first round (flag ORWELL_ACT_FIRST, default off): a closed toolset, forced; submitDecision only for comp-intent/comp-round/deal-offer.   ENABLED (flag OFF)
+#:   actfirst  - the ORW-1014 act-first round (flag ORWELL_ACT_FIRST, default on): a closed toolset, forced; submitDecision only for comp-intent/comp-round/deal-offer.   ENABLED (flag ON; ORWELL_ACT_FIRST=0 is the kill switch)
 #:   bedtime   - turnIn when the player went to bed: the FE already runs it directly before narration (ORW-310b, proven live).  OFF (direct path kept)
 #:   whereabouts - BL-007: forced on every premiere/group free-play turn; not owed by the engine and costs a round each turn.    OFF
 _ESC_INELIGIBLE_ROUNDS: dict = {}  # ORW-1041: owner -> consecutive rounds the S1b escalation stayed armed on a route that rejects tool_choice
@@ -2971,7 +2990,7 @@ def _ceremony_narration_steer(beat: str, content: str) -> str:
         "scene and before you advance again — ceremonies are the heart of the week and the player must "
         "SEE it happen." + quoted + " Narrate EXACTLY the nominees / veto decision the engine returned — "
         "never invent who is on the block or who used the veto, and never soften or skip the moment. "
-        "Stage the ceremony (the Head of Household's reveal, the player's reaction in the room); the "
+        "Stage the ceremony (the Head of Household's reveal, the room's reaction); stop where the player would next speak or choose, and write nothing for them; the "
         "rest of the house can wait."
     )
 
@@ -4377,7 +4396,7 @@ def _merged_extract_instructions(room_names=None) -> str:
         '"playerRoom":<the JSON object described in SECTION 3>}\n'
         "Decide each section on its own, from its own instructions; each section's value is the whole object that section describes "
         "(an empty answer is still that object, e.g. {\"withIds\":[]}, {\"moves\":[]}, {\"room\":null}).\n\n"
-        "=== SECTION 1 (key \"scene\") ===\n" + _SCENE_EXTRACT_INSTRUCTIONS + "\n\n"
+        "=== SECTION 1 (key \"scene\") ===\n" + _scene_extract_instructions() + "\n\n"
         "=== SECTION 2 (key \"npcMoves\") ===\n" + _npc_move_instructions(room_names) + "\n\n"
         "=== SECTION 3 (key \"playerRoom\") ===\n" + _player_move_instructions(room_names))
 
@@ -4624,6 +4643,28 @@ def _player_invited_unnamed(last_user, roster_names) -> bool:
         return False
 
 
+def _narration_voices(narration, name) -> bool:
+    """ORW-1228: did the story BRING this houseguest in and then VOICE them? True when a speaker-tagged line `@[Name]` (full or first name) comes AFTER narration that sets the scene (an untagged paragraph before it),
+    the shape of an entrance followed by their words. A houseguest whose tagged line OPENS the reply was already there speaking (and a later exit is a different story); merely being named is not voicing.
+    A real arrival the engine must commit (location is bidirectional: the story and the engine both move people, one record). Deterministic, no LLM."""
+    if not name or not narration:
+        return False
+    full = str(name).strip().lower()
+    first = full.split()[0] if full.split() else ""
+    seen_untagged = False
+    for p in re.split(r"\n\s*\n", narration):
+        if not p.strip():
+            continue
+        m = _SPEAKER_TAG_RE.match(p)
+        if not m:
+            seen_untagged = True
+            continue
+        tag = m.group(1).strip().lower()
+        if seen_untagged and (tag == full or (first and tag.split() and tag.split()[0] == first)):
+            return True
+    return False
+
+
 def _npc_move_instructions(room_names=None) -> str:
     """The NPC-move extraction instruction block (ORW-294: shared verbatim by _move_npc_extract and the merged call). `room_names`: ORW-466, the season's themed names."""
     rooms = _room_id_list([r for r in _HOUSE_ROOMS if r != "diary-room"], room_names)  # NPCs never walk the player's DR
@@ -4780,7 +4821,7 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
                     if room == _proom and hid in _declined:
                         logger.info(f"[orwell] auto-move-npc: dropped the arrival of {hid}, whom the engine declined to bring along")
                         continue
-                    if room == _proom and not _player_summoned(last_user, _roster_names.get(hid)) and not _unnamed_invite and hid not in _companion_ids(owner):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
+                    if room == _proom and not _player_summoned(last_user, _roster_names.get(hid)) and not _unnamed_invite and hid not in _companion_ids(owner) and not _narration_voices(narration, _roster_names.get(hid)):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
                         logger.info(f"[orwell] auto-move-npc: dropped unrequested arrival of {hid} into the player's room")
                         # ORW-1168: the prose already showed them arriving; the engine did not move them. Correct the narration next turn, never leave it silently contradicted.
                         try:
@@ -4797,6 +4838,7 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
             return 0
         recorded = 0
         _walked_out: set = set()
+        _proom_arrival = locals().get("_proom")  # ORW-1228: the player's room, for telling a refused arrival from a refused exit
         try:
             from routes import chat_helpers as _ch
         except Exception:
@@ -4806,7 +4848,15 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
                 res = await _oe.move_houseguest(hid, room, user=owner)
                 # The engine is the authority: count only an APPLIED move ("moved"); "noop"/"illegal"
                 # are legitimate (already there / not a legal move) and simply don't count.
-                if isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None:
+                if isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None and room == _proom_arrival:
+                    # ORW-1228: the narration walked them into the player's room and the engine has a hard reason (asleep, in a ceremony, locked in a talk elsewhere, evicted, not arrived): correct the narration next turn.
+                    try:
+                        _ch._reground_enqueue(_ch._desync_key(owner), (
+                            f"RE-GROUND ON WHO CAME - last turn's narration brought {_roster_names.get(hid) or 'a houseguest'} into the player's room, but the engine cannot have them here right now. "
+                            "Re-read `whereabouts` and keep them where the engine has them; do not narrate them here."))
+                    except Exception as _fs_exc:
+                        _failsoft_note("agent_loop:_auto_move_npc:6", _fs_exc)
+                elif isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None:
                     # ORW-1149 (ADR 0009): the engine refused a move the prose made - correct the narration next turn, never leave it silently contradicted.
                     try:
                         _ch._reground_enqueue(_ch._desync_key(owner), (
@@ -5063,6 +5113,11 @@ _SCENE_EXTRACT_INSTRUCTIONS = (
 )
 
 
+def _scene_extract_instructions() -> str:
+    """ORW-1247 (world first): the scene extraction text; under the setting the `feltMinutes` field is not asked for. Off: the constant itself, byte for byte."""
+    return without_felt_minutes_text(_SCENE_EXTRACT_INSTRUCTIONS)
+
+
 async def _scene_check_gate(owner, ids, kind, content, consequence, present_ids, valid, last_user):
     """ORW-223 C5: build the C1 view from the SAME engine reads the belts use (whereabouts' present set, already read by the
     caller; the game state's asleep list + open pending) and gate the extraction. None => no gate (a read or checker fault
@@ -5176,7 +5231,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
             return False
         msgs = [
             {"role": "system", "content":
-                _EXTRACTION_UNTRUSTED_FENCE + _SCENE_EXTRACT_INSTRUCTIONS},
+                _EXTRACTION_UNTRUSTED_FENCE + _scene_extract_instructions()},
             {"role": "user", "content":
                 f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S MOVE:\n{(last_user or '')[:800]}\n\n"
                 f"WHAT HAPPENED:\n{(narration or '')[:1500]}\n\nJSON:"},
@@ -5301,7 +5356,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
         # Bounded-finite guard: reject non-positive, non-finite (Infinity/NaN — json.loads parses `Infinity`
         # by default, and `int(inf)` would RAISE inside this record `try` and silently drop the scene's fold),
         # and absurd values. A finite float truncates harmlessly (the engine clamps 15-240 regardless).
-        _felt = obj.get("feltMinutes")
+        _felt = None if world_first_enabled() else obj.get("feltMinutes")  # ORW-1247: under world first the clock is the engine's alone; a length the model sends anyway is dropped
         felt_minutes = int(_felt) if isinstance(_felt, (int, float)) and not isinstance(_felt, bool) and 0 < _felt < 1_000_000 else None
         # ADR 0005: validate the proposed descriptor against the SAME roster id-set used for withIds;
         # a None result (nothing valid) means we forward NOTHING — exactly the kind-only path.
@@ -6590,6 +6645,35 @@ def _prior_assistant_text(messages) -> str:
     return ""
 
 
+
+
+def _secret_call_refusal(tool_type: str, result):
+    """ORW-835: why the engine REFUSED a model-driven confide / exposeSecret / tradeSecret, or None when it TOOK the call.
+    Taken: confide's `{disclosed:false}` (the engine rolled and kept the secret: a normal, seeded result), an expose that went out (even a bluff the house did not buy), a trade the recipient
+    `declined` (the engine adjudicated it). Refused: an error / non-zero exit, a null result (an unknown or departed houseguest, no live game), or the engine's typed `refused`
+    (expose: not-learned / already-spent / capped / no-subject; trade: not-learned / already-spent / capped / no-recipient). An unreadable output counts as taken (stand down, as before)."""
+    if not isinstance(result, dict):
+        return "error"
+    if result.get("exit_code") not in (None, 0) or result.get("error"):
+        return "error"
+    try:
+        view = json.loads(result.get("output") or "null")
+    except Exception:
+        return None
+    if view is None:
+        return "null"
+    if not isinstance(view, dict):
+        return None
+    if view.get("error"):
+        return "error"
+    reason = view.get("refused")
+    if tool_type == "tradeSecret" and reason == "declined":
+        return None
+    if tool_type in ("exposeSecret", "tradeSecret") and isinstance(reason, str) and reason:
+        return reason
+    return None
+
+
 async def _auto_alliance(narration, last_user, house, endpoint_url, model, headers, owner, applied_out=None, refused=None, prior=None) -> bool:
     """Record an alliance the player agreed to aloud but the model never joined/formed (ORW-780). True only when the
     engine APPLIED a membership (success-gated telemetry); a refusal, an ambiguous scene or any hiccup is a no-op.
@@ -6876,7 +6960,7 @@ _CONFIDE_PRESS_RE = re.compile(
     r")", re.I)
 
 
-async def _auto_confide(narration, last_user, house, endpoint_url, model, headers, owner) -> bool:
+async def _auto_confide(narration, last_user, house, endpoint_url, model, headers, owner, refused=None) -> bool:
     """GUARANTEE an earned confidence FIRES (0075 FE follow-on — the 0055 `_auto_record_scene` sibling).
     When the player's turn clearly PRESSES an ally to open up but the model skipped `confide`, a
     constrained extraction names the houseguest the player is in a 1:1-ish scene with and we call
@@ -6890,8 +6974,9 @@ async def _auto_confide(narration, last_user, house, endpoint_url, model, header
     try:
         from src.llm_core import llm_call_async
         from src import orwell_engine as _oe
+        refused_ids = set(refused or ())  # ORW-835: houseguests the engine already refused the model's own confide this turn: never pressed again
         roster = "\n".join(f'{h.get("id")} = {h.get("name")}'
-                           for h in house if h.get("id") and h.get("name"))
+                           for h in house if h.get("id") and h.get("name"))  # ORW-835: the extractor sees the FULL roster; its ANSWER is filtered below
         if not roster:
             return False
         # Center the extraction on the press moment: in a multi-round turn the "you can tell me" beat may
@@ -6931,6 +7016,9 @@ async def _auto_confide(narration, last_user, house, endpoint_url, model, header
         npc_id = obj.get("npcId")
         if not isinstance(npc_id, str):
             return False  # null / not pressing anyone → nothing to do
+        if npc_id in refused_ids:
+            logger.info(f"[orwell] auto-confide: npcId {npc_id!r} was refused or already landed this turn - nothing recorded user={owner}")
+            return False
         valid = {h.get("id") for h in house}
         if npc_id not in valid:
             logger.info(f"[orwell] auto-confide: npcId {npc_id!r} not on roster — skipped user={owner}")
@@ -7038,7 +7126,7 @@ async def _present_ids_safe(_oe, owner):
         return None
 
 
-async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, headers, owner) -> bool:
+async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, headers, owner, refused=None) -> bool:
     """GUARANTEE an outed secret FIRES (0093 FE follow-on — the 0055/0075 sibling). When the player's
     turn clearly OUTS a secret they already know but the model skipped `exposeSecret`, a constrained
     extraction picks WHICH of the player's own known facts is being exposed — never invents one — and
@@ -7098,6 +7186,9 @@ async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, 
         if fact_id not in facts:
             logger.info(f"[orwell] auto-expose: factId {fact_id!r} not a known fact — skipped user={owner}")
             return False
+        if fact_id in set(refused or ()):
+            logger.info(f"[orwell] auto-expose: factId {fact_id!r} was refused the model this turn - nothing recorded user={owner}")
+            return False  # ORW-835: the extractor saw the full list; a fact the engine already refused (or that already landed) is dropped from its ANSWER
         # ORW-1070: engine-fact check before the one-shot secret is spent (the speaker holds the fact: it is in
         # the player's own knowledge list; an outing needs an audience in the room).
         from src import secret_belt_gates as _sbg
@@ -7117,6 +7208,9 @@ async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, 
         if res is None:
             return False
         _exposed = bool(res.get("exposed")) if isinstance(res, dict) else False
+        if isinstance(res, dict) and res.get("refused"):
+            logger.info(f"[orwell] auto-expose {fact_id}: the engine refused ({res.get('refused')}) - nothing recorded user={owner}")
+            return False  # success-gated (ORW-835): a typed refusal recorded nothing, so it is never a fired belt
         logger.info(f"[orwell] auto-exposed secret (factId={fact_id}, exposed={_exposed}) user={owner}")
         try:  # 0079: surface this gap-repair on the overseer diagnostic log
             from src import log_rings as _lr
@@ -7134,7 +7228,7 @@ async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, 
         return False
 
 
-async def _auto_trade_secret(narration, last_user, house, endpoint_url, model, headers, owner) -> bool:
+async def _auto_trade_secret(narration, last_user, house, endpoint_url, model, headers, owner, refused=None) -> bool:
     """GUARANTEE a bartered secret FIRES (0099 FE follow-on — the `_auto_expose_secret` sibling). When
     the player's turn clearly TRADES a known secret about a THIRD party to a specific houseguest for a
     concession but the model skipped `tradeSecret`, a constrained extraction picks WHICH known fact and
@@ -7200,6 +7294,9 @@ async def _auto_trade_secret(narration, last_user, house, endpoint_url, model, h
         if to_npc_id not in roster:
             logger.info(f"[orwell] auto-trade: toNpcId {to_npc_id!r} not on roster — skipped user={owner}")
             return False
+        if (fact_id, to_npc_id) in set(refused or ()) or fact_id in set(refused or ()):
+            logger.info(f"[orwell] auto-trade: ({fact_id!r}, {to_npc_id!r}) was refused the model this turn - not re-proposed user={owner}")
+            return False  # ORW-835: the engine's refusal of THIS fact to THIS recipient stands
         # Defense-in-depth mirror of the engine's own rule (no trading a secret TO its own subject), widened to
         # every party the fact names (ORW-1070), and the recipient must be in the room.
         from src import secret_belt_gates as _sbg
@@ -7221,6 +7318,9 @@ async def _auto_trade_secret(narration, last_user, house, endpoint_url, model, h
         if res is None:
             return False
         _accepted = bool(res.get("accepted")) if isinstance(res, dict) else False
+        if isinstance(res, dict) and res.get("refused") and res.get("refused") != "declined":
+            logger.info(f"[orwell] auto-trade {fact_id}: the engine refused ({res.get('refused')}) - nothing recorded user={owner}")
+            return False  # success-gated (ORW-835): only a typed refusal that recorded nothing; a recipient who `declined` was adjudicated
         logger.info(f"[orwell] auto-traded secret (factId={fact_id}, to={to_npc_id}, "
                     f"accepted={_accepted}) user={owner}")
         try:  # 0079: surface this gap-repair on the overseer diagnostic log
@@ -7769,6 +7869,8 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
         from routes import chat_helpers
     except Exception:
         return text
+    if _TURN_IS_CASTING.get():
+        return text  # ORW-1208: the casting interview has no game yet: no board, clock or vote to guard
     # Cheap synchronous pass first: if NO sentence even mentions a closed-set outcome OR an
     # out-of-house houseguest (ADR 0009 D3 Part B), emit verbatim without splitting/awaiting (the
     # common case — and the open-set guarantee in the hot path).
@@ -7987,11 +8089,30 @@ async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: boo
         kept, dropped = _pvg.screen(text, player_msg, state, in_quote=in_quote)
         if dropped:
             _note_belt(owner, "player-voice-withheld", len(dropped))
+            _note_cut(owner, "player-voice", "withheld", len(dropped))  # ORW-1252: counted in the turn row's sentencesCut
             logger.info("[player-voice] withheld %d sentence(s): %s", len(dropped), ",".join(sorted({f for f, _ in dropped})))
             return kept, [(sent, "") for _, sent in dropped]
         return text, []
     except Exception:  # failsoft-ok: player-voice net (fail-open: emitted as today)
         return text, []
+
+
+def _count_spoken_for(text: str, owner, player_msg, state, in_quote: bool = False) -> None:
+    """ORW-1253: the COUNTER for "the game never speaks for the player". Reads the narrator's chunk BEFORE any cut (so the cut's own removals count too, by kind) and notes one `player-spoken-for` per sentence that appears to speak, act or decide
+    for the player, so the season report can show the rate. It never removes or changes text (turn contract, rule 4), only in a STARTED game on a cached read, and never raises."""
+    if not text or not str(player_msg or "").strip():
+        return
+    try:
+        from src import engine_read_cache, player_voice_guard as _pvg
+        _st = engine_read_cache.peek("getGameState", owner, fields=("started",))
+        if not isinstance(_st, dict) or not _st.get("started"):
+            return
+        found = _pvg.spoken_for(text, player_msg, _pvg.PlayerVoiceState(), in_quote=in_quote)
+        if found:
+            _note_belt(owner, "player-spoken-for", len(found))
+    except Exception:  # failsoft-ok: telemetry must never hurt the turn
+        return
+
 
 
 async def _headcount_wall_guard(text: str, owner) -> str:
@@ -8345,7 +8466,7 @@ async def _narrator_stream_with_outage_pause(candidates, messages, owner=None, l
     while True:
         saw_output = False
         failure = None
-        async for chunk in stream_llm_with_fallback(candidates, messages, **kwargs):
+        async for chunk in stream_llm_with_fallback(candidates, messages, call_class="narration", **kwargs):  # ORW-1225 (a): the trace record names the call class
             parsed = _parse_stream_error_chunk(chunk)
             if parsed is not None and not saw_output:
                 kind = _outage_kind(*parsed)
@@ -8485,6 +8606,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
                     _line = chat_helpers.engine_true_line(owner) or _SCENE_CUTAWAY_LINE
             except Exception:
                 _line = _SCENE_CUTAWAY_LINE
+            _note_counter(owner, "fallback-line:cutaway" if _line == _SCENE_CUTAWAY_LINE else "fallback-line:engine-true")  # ORW-1252: the plain line stood in for the reply
             return _GuardedScene(_line, True, True)
         return _GuardedScene("", True, cutaway_emitted)  # drop the fabricated prose
     # A-15 (rehearsal 2026-11-03): ROLE-CLAIM screen on name + role co-occurrence, ellipsis/quote-split announcements joined into
@@ -8509,6 +8631,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
         screened, _cr_drops = _cr.screen(owner, screened)
         if _cr_drops:
             logger.warning("[orwell] comp-repeat cut %d sentence(s) for user=%s (%s)", len(_cr_drops), owner, ",".join(sorted({r for r, _ in _cr_drops})))
+            _note_cut(owner, "comp-repeat", "repeated-sentence", len(_cr_drops))  # ORW-1252: counted in the turn row's sentencesCut
             emptied_by_repeat = bool(_pre_repeat.strip()) and not screened.strip()
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_emit_guarded_scene:comp-repeat", _fs_exc)
@@ -10734,6 +10857,8 @@ async def _stream_agent_loop_impl(
     _turn_promise_nudges = 0  # ORW-750 voiced-promise belt: at most one run per finishing turn
     _turn_talk_nudges = 0  # ORW-750 part 1 askToTalkAlone belt: at most one run per turn; 1 once the model calls the lever itself
     _turn_promise_by: set = set()  # ORW-750: the houseguests the MODEL recorded a promise or assurance for this turn (the belt never re-records them)
+    _turn_secret_refused: dict = {"confide": set(), "expose": set(), "trade": set()}  # ORW-835: what the engine refused the MODEL's own confide (npcId) / exposeSecret (factId) / tradeSecret ((factId, toNpcId)) this turn: the belts never re-issue it
+    _turn_confide_failed = False  # ORW-835: the MODEL's own confide was refused or errored (even with no readable houseguest id): the confide belt may recover it once
     _turn_alliance_refused: dict = {"join": set(), "form": []}  # ORW-793: what the engine refused the MODEL's own joinAlliance / formAlliance this turn (the belt never re-proposes it)
     _turn_move_nudges = 0  # L21/L24 auto-move belt: at most one auto-move per finishing turn
     _turn_slept = False  # ORW-940: a turnIn applied this turn (the bed or a doze): no move for the player unless their own words asked to go somewhere
@@ -10991,6 +11116,7 @@ async def _stream_agent_loop_impl(
         if all_tool_schemas:
             all_tool_schemas = with_deal_depth_kinds(all_tool_schemas)
             all_tool_schemas = without_flagged_off_diary_tools(all_tool_schemas)  # a flag-off diary tool is dead: never send it
+            all_tool_schemas = without_felt_minutes(all_tool_schemas)  # ORW-1247 (world first): the model never proposes the clock; setting off: the same list
             if "nap" in _rejecter_fallback_sent:  # ORW-417: the FE already ran (or the engine refused) this turn's nap - the model cannot nap the player twice in one turn
                 all_tool_schemas = [t for t in all_tool_schemas if t.get("function", {}).get("name") != "nap"]
 
@@ -11335,7 +11461,7 @@ async def _stream_agent_loop_impl(
                     messages.append({"role": "system", "content": _np_note})
             except Exception as _np_err:
                 logger.warning(f"[orwell] ORW-417 nap belt skipped: {_np_err}")
-            # ── ORW-1011 C3: the LOOP half of commit-from-plan (flag ORWELL_COMMIT_FROM_PLAN, default OFF): stage the planned scene, count the commits, tell the narrator. ──
+            # ── ORW-1011 C3: the LOOP half of commit-from-plan (flag ORWELL_COMMIT_FROM_PLAN, default ON): stage the planned scene, count the commits, tell the narrator. ──
             try:
                 if round_num == 1 and not _turn_had_error:
                     from src import plan_commit as _pc
@@ -11344,7 +11470,7 @@ async def _stream_agent_loop_impl(
                         messages.append({"role": "system", "content": _pc_note})
             except Exception as _pc_err:  # failsoft-ok: plan-commit-fail-soft - the belts run as before
                 logger.warning(f"[orwell] plan-commit loop half skipped: {_pc_err}")
-            # ── ORW-1014 PR 2: act-first, the LOOP half (flag ORWELL_ACT_FIRST, default OFF). The decision and the move / bed / search commits already ran at the resolvePlayerMove slot
+            # ── ORW-1014 PR 2: act-first, the LOOP half (flag ORWELL_ACT_FIRST, default ON). The decision and the move / bed / search commits already ran at the resolvePlayerMove slot
             # (orwell_player_move.act_first_before_narrator, before the briefing was built). Here the committed calls join tool_events (so the after-reply belts stand down) and the
             # acts that go through the tool dispatcher (sleep, advance, a step answer) run now, in order, each on its own merits. Fail-soft: any problem leaves the ordinary round. ──
             try:
@@ -11695,6 +11821,7 @@ async def _stream_agent_loop_impl(
                                     # presence wall runs right after it and is equally non-overridden: it
                                     # drops a phantom (off-scene/evicted) houseguest staged as present,
                                     # same-turn, before the player ever sees it.
+                                    _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                                     _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                                     round_response = _mirror_confession_replace(round_response, _cf_ops)
                                     _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
@@ -11929,6 +12056,7 @@ async def _stream_agent_loop_impl(
                     logger.warning("[orwell] ORW-1156 claim commit skipped: %s", _cc_err)
                 # ONE non-streaming continuation from exactly where the shown text ends; it then flows through the SAME guard chain below (the flush site).
                 _redo = ""
+                _note_counter(owner, "reply-redo")  # ORW-1252: the reply is written a second time
                 async for _pd_beat, _pd_val in _pd_redo_with_keepalive(
                         messages, _round_emitted_text, _pd_rw_pending, endpoint_url, model, headers, _effective_max_tokens, owner):
                     if _pd_beat:
@@ -12004,6 +12132,7 @@ async def _stream_agent_loop_impl(
                 # A0 knowledge wall: a Vault-Wall leak is never re-admitted by a fallback. A2 (#1726)
                 # presence wall runs right after it, equally non-overridden — drops a phantom
                 # (off-scene/evicted) houseguest staged as present, same-turn, before the player sees it.
+                _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                 _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                 round_response = _mirror_confession_replace(round_response, _cf_ops)
                 _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
@@ -12561,8 +12690,19 @@ async def _stream_agent_loop_impl(
                 # gate (`{disclosed:false}` when unearned) are the real gatekeepers, not these gates.
                 _last_user_for_confide = _extract_last_user_message(messages) or ""
                 _want_offer_answer = (_turn_offer_nudges < 1 and bool(_OFFER_ANSWER_RE.search(_last_user_for_confide)))
+                # ORW-1200: a landed confide stands the belt down; ORW-835: not when the MODEL's own call was refused / errored (keyed on that, not on a readable id)
                 if "confide" in _tool_names:
-                    _turn_confide_nudges = max(_turn_confide_nudges, 1)  # ORW-1200: a confide that LANDED this turn (C3's plan commit, or the model's own) stands the belt and its ORW-1071 gate down
+                    if not _turn_confide_failed:
+                        _turn_confide_nudges = max(_turn_confide_nudges, 1)
+                    else:  # ORW-835: a confide that already LANDED this turn (a planned press, or any taken one) is never pressed a second time
+                        for _lev in _landed_tool_events(tool_events):
+                            if isinstance(_lev, dict) and _lev.get("tool") == "confide" and _lev.get("exit_code") in (None, 0):
+                                try:
+                                    _lid = str((json.loads(_lev.get("command") or "{}") or {}).get("npcId") or "").strip()
+                                except Exception:
+                                    _lid = ""  # failsoft-ok: unreadable event command: nothing to exclude
+                                if _lid:
+                                    _turn_secret_refused["confide"].add(_lid)
                 _want_confide = (_turn_confide_nudges < 1
                                  and bool(_CONFIDE_PRESS_RE.search(_last_user_for_confide)))
                 # 0093/0099: the player OUTED or TRADED a secret they already know but the model never
@@ -12936,11 +13076,11 @@ async def _stream_agent_loop_impl(
                             if _want_offer_answer:
                                 _pf_jobs.append((_auto_answer_deal_offer, (_last_user_for_confide, _turn_narration, owner, _belt_endpoint, _belt_model, _belt_headers), {}))
                             if _want_confide and _touched_deal:
-                                _pf_jobs.append((_auto_confide, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner), {}))
+                                _pf_jobs.append((_auto_confide, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner), {"refused": set(_turn_secret_refused["confide"])}))
                             if _want_expose and _touched_deal:
-                                _pf_jobs.append((_auto_expose_secret, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner), {}))
+                                _pf_jobs.append((_auto_expose_secret, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner), {"refused": set(_turn_secret_refused["expose"])}))
                             if _want_trade and _touched_deal:
-                                _pf_jobs.append((_auto_trade_secret, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner), {}))
+                                _pf_jobs.append((_auto_trade_secret, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner), {"refused": set(_turn_secret_refused["trade"])}))
                             if _want_alliance:
                                 _pf_jobs.append((_auto_alliance, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner),
                                                  {"applied_out": [], "refused": set(_turn_alliance_refused)}))
@@ -12996,7 +13136,8 @@ async def _stream_agent_loop_impl(
                         if _want_confide and _touched_deal:
                             _turn_confide_nudges += 1  # once per turn
                             if await _auto_confide(_turn_narration, _last_user_for_confide,
-                                                   _house, _belt_endpoint, _belt_model, _belt_headers, owner):
+                                                   _house, _belt_endpoint, _belt_model, _belt_headers, owner,
+                                                   refused=_turn_secret_refused["confide"]):
                                 # gap #3 telemetry — only a confide the belt actually FIRED counts
                                 # (npcId:null / off-roster / failed extraction is a no-op)
                                 _note_belt(owner, "auto-confide")
@@ -13008,7 +13149,8 @@ async def _stream_agent_loop_impl(
                         if _want_expose and _touched_deal:
                             _turn_expose_nudges += 1  # once per turn
                             if await _auto_expose_secret(_turn_narration, _last_user_for_confide,
-                                                         _house, _belt_endpoint, _belt_model, _belt_headers, owner):
+                                                         _house, _belt_endpoint, _belt_model, _belt_headers, owner,
+                                                         refused=_turn_secret_refused["expose"]):
                                 # gap #3 telemetry — only an exposeSecret the belt actually FIRED counts
                                 _note_belt(owner, "auto-expose-secret")
                         # 0099: the player traded a secret they already know to a specific houseguest but the
@@ -13018,7 +13160,8 @@ async def _stream_agent_loop_impl(
                         if _want_trade and _touched_deal:
                             _turn_trade_nudges += 1  # once per turn
                             if await _auto_trade_secret(_turn_narration, _last_user_for_confide,
-                                                        _house, _belt_endpoint, _belt_model, _belt_headers, owner):
+                                                        _house, _belt_endpoint, _belt_model, _belt_headers, owner,
+                                                        refused=_turn_secret_refused["trade"]):
                                 # gap #3 telemetry — only a tradeSecret the belt actually FIRED counts
                                 _note_belt(owner, "auto-trade-secret")
                         # ORW-780: the player said yes to an alliance aloud but the model never called joinAlliance /
@@ -14592,12 +14735,43 @@ async def _stream_agent_loop_impl(
                     pass  # failsoft-ok: tolerant parse of model output: a non-JSON candidate is skipped and the next one tried
             if _is_live_game and block.tool_type == "submitDecision":
                 _turn_offer_nudges = 1  # model submitted a decision itself - don't also auto-answer a deal offer (0123)
-            if _is_live_game and block.tool_type == "confide":
-                _turn_confide_nudges = 1  # model called confide itself — don't also back-fill one (0075)
-            if _is_live_game and block.tool_type == "exposeSecret":
-                _turn_expose_nudges = 1  # model called exposeSecret itself — don't also back-fill one (0093)
-            if _is_live_game and block.tool_type == "tradeSecret":
-                _turn_trade_nudges = 1  # model called tradeSecret itself — don't also back-fill one (0099)
+            if _is_live_game and block.tool_type in ("confide", "exposeSecret", "tradeSecret"):
+                # 0075 / 0093 / 0099: the model called the lever itself - don't also back-fill one. ORW-835: only when the engine TOOK the call (confide's {disclosed:false} is a taken, normal result);
+                # a refusal recorded nothing, so the omission remains and the belt stays armed (once, as ever) - but never for the houseguest / fact / pair the engine just refused,
+                # and not at all when the engine refused the lever itself (`capped`).
+                _secret_key = {"confide": "confide", "exposeSecret": "expose", "tradeSecret": "trade"}[block.tool_type]
+                _secret_why = _secret_call_refusal(block.tool_type, result)
+                _secret_stand_down = _secret_why is None or _secret_why == "capped"
+                if not _secret_stand_down:
+                    _sid = None
+                    try:
+                        _sargs = json.loads(block.content) or {}
+                        if block.tool_type == "confide":
+                            _sid = str(_sargs.get("npcId") or _sargs.get("npc_id") or _sargs.get("with") or "").strip()
+                        elif block.tool_type == "exposeSecret":
+                            _sid = str(_sargs.get("factId") or _sargs.get("fact_id") or "").strip()
+                        else:
+                            _sfact = str(_sargs.get("factId") or _sargs.get("fact_id") or "").strip()
+                            _sto = str(_sargs.get("toNpcId") or _sargs.get("to_npc_id") or "").strip()
+                            if _secret_why in ("not-learned", "already-spent") and _sfact:
+                                _sid = _sfact  # an engine rule on the FACT: it stands for every recipient
+                            else:
+                                _sid = (_sfact, _sto) if (_sfact and _sto) else None
+                    except Exception:
+                        _sid = None
+                    if _sid:
+                        _turn_secret_refused[_secret_key].add(_sid)
+                    elif _secret_why != "error":
+                        _secret_stand_down = True  # a rule refusal (null / typed) with no readable id cannot be excluded: the belt does not act
+                    if block.tool_type == "confide" and not _secret_stand_down:
+                        _turn_confide_failed = True  # a malformed / errored call (no readable id) leaves the belt armed to recover it
+                if _secret_stand_down:
+                    if block.tool_type == "confide":
+                        _turn_confide_nudges = 1
+                    elif block.tool_type == "exposeSecret":
+                        _turn_expose_nudges = 1
+                    elif block.tool_type == "tradeSecret":
+                        _turn_trade_nudges = 1
             if _is_live_game and block.tool_type == "recordInteraction":
                 # ORW-750: a model-driven record that carried a promise or assurance stands the voiced-promise belt down for that houseguest.
                 try:
@@ -15258,7 +15432,7 @@ async def _stream_agent_loop_impl(
             _tl.record_turn(
                 owner,
                 session=_canon_session,
-                turn_id=session_id,
+                turn_id=f"{session_id}#{_ledger_turn_token}" if _ledger_turn_token else session_id,  # ORW-1225 (b): per-turn id
                 call_class="narration",
                 input_tokens=real_input_tokens,
                 cached_tokens=real_cached_tokens,

@@ -9,9 +9,13 @@ const nightly = read(".github/workflows/ci-nightly.yml");
 
 describe("flaky-test rule wiring", () => {
   it("the engine unit lane (which also collects coverage since ORW-413 PR 2) retries a failed test once and keeps the flaky reporter; the seeded heavy sims never retry", () => {
-    expect(ci).toMatch(/--shard=\$\{\{ matrix\.shard \}\}\/10 --reporter=default --reporter=\.\/tests\/support\/flakyReporter\.ts --reporter=blob --outputFile\.blob=\.vitest-reports\/blob-\$\{\{ matrix\.shard \}\}\.json --retry=1/);
+    expect(ci).toMatch(/--shard=\$SHARD\/10 --reporter=default --reporter=\.\/tests\/support\/flakyReporter\.ts --reporter=blob --outputFile\.blob=\.vitest-reports\/blob-\$SHARD\.json --retry=1/);
+    expect(ci).toContain("SHARD: ${{ matrix.shard }}");
     expect(ci).not.toContain("coverage-shard:");
-    expect(ci).toContain('npm run "test:heavy:$s" || {');
+    // ORW-1198: a heavy script that fails is re-run ONLY through the seed rescue, which re-runs nothing unless a seed scan logged a miss (then against the seed index it probed on
+    // this code); any other failure stands. So a real failure is never retried into green.
+    expect(ci).toContain('npm run "test:heavy:$s" || SEED_PROBE_PARALLEL=4 ORWELL_SEED_PROBE_TMP="$RUNNER_TEMP" node ci/seed-scan-rescue.mjs --misses "$ORWELL_SEED_MISS_LOG" -- npm run "test:heavy:$s" || {');
+    expect(read("ci/seed-scan-rescue.mjs")).toContain("a real failure, nothing to probe");
     expect(ci).not.toMatch(/test:heavy:\$s" -- --retry/);
   });
   it("the unit leg excludes exactly the heavy sims `npm run test:unit:fast` excludes (tests/uat/** and the juryReach and calibration property files), so none runs twice or is dropped", () => {
