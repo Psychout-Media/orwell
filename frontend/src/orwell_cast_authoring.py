@@ -474,7 +474,28 @@ _VOICE_CATCHPHRASE_MAX = 3
 # work, so throughput is secondary to NOT truncating — but 2 (not 1) keeps it from dragging on. The
 # empty/truncated retry (below) is the primary defense; this just lowers the rate at which the burst
 # trips truncation in the first place.
-_AUTHOR_CONCURRENCY = 2
+#
+# ORW-1337 (casting in the background, stage 2): the setting `cast_author_concurrency` now owns the value
+# (clamped 1..`_AUTHOR_CONCURRENCY_MAX`), as a measured trial. The #1057 truncation was OpenRouter's
+# deepseek-v4-pro; authoring is now on the DeepSeek API direct, and the three prod casts of 2026-12-01 at 2
+# in flight show 1 truncated-body retry in about 120 authoring calls and 0 truncated cards, with authoring
+# 15/15 taking 97-117 s after the identity seed (about 41 calls, so about 5 s a call). 4 halves that wall
+# (about 50 s) with the retry ladder still in place; every run logs one `[cast-authoring] trial:` line
+# (concurrency, wall, calls, truncated retries, clean count) so the clean rate before and after is read from
+# the journal, and the next step (5, the card's 45 s target) is one setting change, not a code change.
+_AUTHOR_CONCURRENCY = 4
+_AUTHOR_CONCURRENCY_MAX = 8
+
+
+def author_concurrency() -> int:
+    """The cast-authoring concurrency cap: the `cast_author_concurrency` setting, clamped to 1..8 (a bad value
+    means the default)."""
+    try:
+        from src.settings import get_setting
+        n = int(get_setting("cast_author_concurrency", _AUTHOR_CONCURRENCY))
+    except Exception:  # failsoft-ok: expected-empty (a bad or missing setting means the default)
+        n = _AUTHOR_CONCURRENCY
+    return max(1, min(_AUTHOR_CONCURRENCY_MAX, n))
 
 # Quality floor (#3, FE-side guard): a degraded/thin authored field must never overwrite the richer
 # deterministic seeded floor in the engine. Since recordCastProfile only overwrites the fields it
@@ -2115,6 +2136,48 @@ async def write_photo_sheet(card: dict, taken: Optional[dict], llm_fn: LlmFn) ->
     return out, problems
 
 
+async def _dedupe_one(card: dict, taken: dict, llm_fn: LlmFn, write_look_fn, guard=None) -> bool:
+    """One step of the de-duplication walk (`dedupe_photo_sheets`): check `card` against the `taken` lists built from
+    the houseguests before it in id order, rewrite its photo sheet when it is an offender, then add its (final) main
+    piece and spot to `taken` in place. Returns whether the sheet was rewritten. Never raises. `guard` (an async
+    context manager, optional) is held around an offender's writer call only."""
+    rewritten = False
+    phys = card.get("physicalCharacteristics") if isinstance(card.get("physicalCharacteristics"), dict) else {}
+    current = {"physicalCharacteristics": phys}
+    mine = photo_sheet_taken([current])
+    piece = (mine["mainPieces"] or [None])[0]
+    spot = next(iter(mine["spots"]), None)
+    piece_dup = piece is not None and main_piece_key(piece) in {main_piece_key(x) for x in taken["mainPieces"]}
+    spot_full = spot is not None and taken["spots"].get(spot, 0) >= _SPOT_MAX
+    offender = bool(piece_dup or spot_full)
+    if offender:
+        try:
+            async with (guard if guard is not None else contextlib.nullcontext()):
+                fields, codes = await write_photo_sheet(card, {"mainPieces": list(taken["mainPieces"]),
+                                                               "spots": dict(taken["spots"])}, llm_fn)
+            fields = {k: v for k, v in fields.items() if k in SHEET_FIELDS}
+            # ORW-437 (review of #2665): a failing field is OMITTED by the writer, so the old value would stand. When
+            # the omitted field is the offending one (the repeated main piece, the full spot) it is cleared, never
+            # left stored and counted for later guests; the backfill refills a cleared field.
+            clear = [k for k, bad in (("wardrobe", piece_dup), ("onCamera", spot_full)) if bad and fields and k not in fields and k in phys]  # (no fields at all = the writer failed: the original stands)
+            if fields or clear:
+                res = await write_look_fn(str(card["id"]), {**fields, **({"clear": clear} if clear else {})})
+                if isinstance(res, dict) and res.get("accepted"):
+                    merged = {k: v for k, v in phys.items() if k not in clear}
+                    merged.update(fields)
+                    card["physicalCharacteristics"] = merged  # ORW-437: in place, so the caller's post-pass check sees the stored sheet
+                    phys = merged
+                    rewritten = True
+                    logger.info(f"[cast-authoring] photo sheet rewritten for {card['id']} (de-duplication)")
+        except Exception as e:  # failsoft-ok: best-effort-enrichment (the original sheet stands)
+            logger.info(f"[cast-authoring] photo-sheet de-duplication skipped for {card.get('id')}: {type(e).__name__}")
+    now = photo_sheet_taken([{"physicalCharacteristics": phys}])
+    taken["mainPieces"].extend(now["mainPieces"])
+    for k, v in now["spots"].items():
+        taken["spots"][k] = taken["spots"].get(k, 0) + v
+    return rewritten
+
+
 async def dedupe_photo_sheets(cards: list, llm_fn: LlmFn, write_look_fn) -> int:
     """The new-cast de-duplication post-pass. Walk `cards` (houseguests with their authored sheets) in id order
     building the taken lists (main pieces, spot counts). A houseguest whose main piece repeats an earlier one, or
@@ -2125,40 +2188,52 @@ async def dedupe_photo_sheets(cards: list, llm_fn: LlmFn, write_look_fn) -> int:
     taken: dict = {"mainPieces": [], "spots": {}}
     rewritten = 0
     for card in ordered:
-        phys = card.get("physicalCharacteristics") if isinstance(card.get("physicalCharacteristics"), dict) else {}
-        current = {"physicalCharacteristics": phys}
-        mine = photo_sheet_taken([current])
-        piece = (mine["mainPieces"] or [None])[0]
-        spot = next(iter(mine["spots"]), None)
-        piece_dup = piece is not None and main_piece_key(piece) in {main_piece_key(x) for x in taken["mainPieces"]}
-        spot_full = spot is not None and taken["spots"].get(spot, 0) >= _SPOT_MAX
-        offender = bool(piece_dup or spot_full)
-        if offender:
-            try:
-                fields, codes = await write_photo_sheet(card, {"mainPieces": list(taken["mainPieces"]),
-                                                               "spots": dict(taken["spots"])}, llm_fn)
-                fields = {k: v for k, v in fields.items() if k in SHEET_FIELDS}
-                # ORW-437 (review of #2665): a failing field is OMITTED by the writer, so the old value would stand. When
-                # the omitted field is the offending one (the repeated main piece, the full spot) it is cleared, never
-                # left stored and counted for later guests; the backfill refills a cleared field.
-                clear = [k for k, bad in (("wardrobe", piece_dup), ("onCamera", spot_full)) if bad and fields and k not in fields and k in phys]  # (no fields at all = the writer failed: the original stands)
-                if fields or clear:
-                    res = await write_look_fn(str(card["id"]), {**fields, **({"clear": clear} if clear else {})})
-                    if isinstance(res, dict) and res.get("accepted"):
-                        merged = {k: v for k, v in phys.items() if k not in clear}
-                        merged.update(fields)
-                        card["physicalCharacteristics"] = merged  # ORW-437: in place, so the caller's post-pass check sees the stored sheet
-                        card = {**card}
-                        phys = merged
-                        rewritten += 1
-                        logger.info(f"[cast-authoring] photo sheet rewritten for {card['id']} (de-duplication)")
-            except Exception as e:  # failsoft-ok: best-effort-enrichment (the original sheet stands)
-                logger.info(f"[cast-authoring] photo-sheet de-duplication skipped for {card.get('id')}: {type(e).__name__}")
-        now = photo_sheet_taken([{"physicalCharacteristics": phys}])
-        taken["mainPieces"].extend(now["mainPieces"])
-        for k, v in now["spots"].items():
-            taken["spots"][k] = taken["spots"].get(k, 0) + v
+        if await _dedupe_one(card, taken, llm_fn, write_look_fn):
+            rewritten += 1
     return rewritten
+
+
+class IncrementalDedupe:
+    """ORW-1337 (casting in the background, stage 2): the same de-duplication walk as `dedupe_photo_sheets`, run AS
+    THE CARDS LAND instead of after the last one. The walk is in id order and each step reads only the cards before it,
+    so a card is checked the moment it and every card before it in id order have finished (authored or not): the
+    result, the calls and the writes are the batch walk's exactly, only earlier. `land(hid)` is called once per
+    houseguest when its authoring finishes; `cards` is the live id -> authored card map (a card missing from it was
+    not authored and is skipped, as in the batch walk). `guard` (optional) is an async context manager held around an
+    offender's rewrite (the authoring semaphore, so the walk never adds a call above the concurrency cap)."""
+
+    def __init__(self, order: list, cards: dict, llm_fn: LlmFn, write_look_fn, guard=None) -> None:
+        self.order = sorted({str(h) for h in order}, key=str)
+        self.cards = cards
+        self.llm_fn = llm_fn
+        self.write_look_fn = write_look_fn
+        self.guard = guard
+        self.taken: dict = {"mainPieces": [], "spots": {}}
+        self.landed: set = set()
+        self.walked: list = []
+        self.rewritten = 0
+        self._i = 0
+        self._lock = asyncio.Lock()
+
+    @property
+    def done(self) -> bool:
+        return self._i >= len(self.order)
+
+    async def land(self, hid) -> None:
+        self.landed.add(str(hid))
+        async with self._lock:
+            while self._i < len(self.order) and self.order[self._i] in self.landed:
+                h = self.order[self._i]
+                self._i += 1
+                card = self.cards.get(h)
+                if card is None:
+                    continue
+                self.walked.append(h)
+                try:
+                    if await _dedupe_one(card, self.taken, self.llm_fn, self.write_look_fn, guard=self.guard):
+                        self.rewritten += 1
+                except Exception as e:  # failsoft-ok: best-effort-enrichment (the original sheet stands)
+                    logger.info(f"[cast-authoring] incremental de-duplication skipped for {h}: {type(e).__name__}")
 
 
 FIT_AUDIT_RULE = (
@@ -2744,7 +2819,7 @@ def _identity_dropped(profile: dict, res) -> bool:
 
 async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                       on_authored: Optional[Callable[[str], None]] = None,
-                      *, concurrency: int = _AUTHOR_CONCURRENCY,
+                      *, concurrency: Optional[int] = None,
                       user: Optional[str] = None,
                       seed: Optional[int] = None,
                       hands: Optional[dict] = None,
@@ -2794,7 +2869,10 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
         orchestrator integrity checkpoint (the live-verify's 3 `degradation` refusals).
     All three stay fail-soft: after the bounded retries the call simply lands on the seeded floor.
     """
-    sem = asyncio.Semaphore(max(1, int(concurrency)))
+    if concurrency is None:
+        concurrency = author_concurrency()  # ORW-1337: the setting, read per run
+    concurrency = max(1, int(concurrency))
+    sem = asyncio.Semaphore(concurrency)
     # T0-6 — mint (or accept a pre-minted) cast-wide FacetLedger BEFORE any LLM call, keyed by
     # houseguest id. `npc_ids` mirrors genesis's own `roster_ids` filter (a truthy id, player excluded)
     # so `len(npc_ids)` matches the count genesis minted against, which is what makes the independent
@@ -2841,6 +2919,31 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
     write_lock = asyncio.Lock()
     authored_cards: dict = {}  # ORW-380: houseguest id -> the card with its authored sheet (for the post-pass)
     authored_ids: list = []
+    # ORW-1337: the concurrency trial's numbers for this run (one `trial:` line at the end): the wall, every model call
+    # made through this run, and the empty/truncated re-issues.
+    _trial_t0 = time.monotonic()
+    _trial = {"calls": 0, "truncated_retries": 0}
+    _llm_inner = llm_fn
+
+    async def llm_fn(*args, **kwargs):  # noqa: F811 - the same model fn, counted
+        _trial["calls"] += 1
+        return await _llm_inner(*args, **kwargs)
+
+    # ORW-1337 (stage 2, option 9): the photo-sheet de-duplication walks the cards AS THEY LAND (the batch walk's
+    # result exactly, see `IncrementalDedupe`), so only the cast-level audits are left after the last card. The look
+    # write-back goes through the same single-flight lock as the profile write-backs (#1057).
+    if look_write_fn is None and live_look_sink:
+        async def look_write_fn(h: str, fields: dict) -> dict:  # noqa: F811 - the engine's look-only write-back
+            from src import orwell_engine
+            return await orwell_engine.record_look_extras(h, fields, user=user)
+    _dedupe_walk = None
+    if look_write_fn is not None:
+        _look_inner = look_write_fn
+
+        async def _locked_look_write(h: str, fields: dict) -> dict:
+            async with write_lock:
+                return await _look_inner(h, fields)
+        _dedupe_walk = IncrementalDedupe(npc_ids, authored_cards, llm_fn, _locked_look_write, guard=sem)
     # #1002 / #1057: per-season tallies for the end-of-run diagnostic counter — how many NPCs fell back to
     # the deterministic floor, and WHY. The breakdown distinguishes every no-op cause so a live-verify can
     # read exactly where the loss is (no-JSON prose vs. empty/truncated provider output vs. a write-back
@@ -2921,6 +3024,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                 # air between attempts instead of a same-second hammer (audit A11).
                 await asyncio.sleep(_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)))
             _spend_attempt(ukey, hid)
+            _trial["truncated_retries"] += 1
             try:
                 text = await llm_fn(messages + [{"role": "user", "content": _TRUNCATION_RETRY}])
             except Exception as e:
@@ -3391,8 +3495,17 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
         authored_ids.append(hid)
         return 1
 
-    results = await asyncio.gather(*[_author_one(npc) for npc in (cast or [])])
+    async def _author_and_land(npc) -> int:
+        try:
+            return await _author_one(npc)
+        finally:
+            hid_ = str(npc.get("id")) if isinstance(npc, dict) and npc.get("id") else None
+            if _dedupe_walk is not None and hid_:
+                await _dedupe_walk.land(hid_)
+
+    results = await asyncio.gather(*[_author_and_land(npc) for npc in (cast or [])])
     written = sum(results)
+    _trial_authored_s = time.monotonic() - _trial_t0
     season_gate.log_summary()  # ORW-431 C: one line per season, counts and codes only
     # ORW-380: the photo-sheet de-duplication post-pass, then the per-NPC completion signals.
     if len(authored_cards) > 1:
@@ -3400,12 +3513,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             # ORW-437 (review of #2677): the engine's look-only write-back lands on the LIVE cast. A run whose own sink
             # is the next-season holding store (`live_look_sink=False`, no `look_write_fn`) skips the pass: there is no
             # holding-store look write, and a live write would put next-season sheets on the running season's cards.
-            if look_write_fn is None and live_look_sink:
-                async def look_write_fn(h: str, fields: dict) -> dict:  # noqa: F811 - the engine's look-only write-back
-                    from src import orwell_engine
-                    return await orwell_engine.record_look_extras(h, fields, user=user)
             if look_write_fn is not None:
-                await dedupe_photo_sheets(list(authored_cards.values()), llm_fn, look_write_fn)
                 await fit_audit_pass(list(authored_cards.values()), llm_fn, look_write_fn)  # ORW-480: the cast-level look-fits-life audit
                 try:  # ORW-563: ONE batched believability judgement per cast (a far outlier is re-picked and its clothes rewritten)
                     from src import orwell_cast_believability as _B
@@ -3452,6 +3560,13 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
         f"{secret_pinned} crosswired-vocation secret-strip(s), "
         f"{facet_stripped} closed-facet-conflict biography-strip(s)"
         + (f", {voice_repaired} voice repair(s)" if voice_repair_enabled() else "") + ")")
+    # ORW-1337: the concurrency trial's one line per run (counts and seconds only), read from the journal to compare
+    # the clean rate and the truncation rate before and after a `cast_author_concurrency` change.
+    logger.info(
+        f"[cast-authoring] trial: concurrency={concurrency} authored={written}/{total} "
+        f"cards={_trial_authored_s:.0f}s total={time.monotonic() - _trial_t0:.0f}s calls={_trial['calls']} "
+        f"truncated-retries={_trial['truncated_retries']} truncated-cards={floor_truncated} "
+        f"dedupe-as-landed={_dedupe_walk.rewritten if _dedupe_walk is not None else 0}")
     # STRICT enrichment policy (owner directive 2026-07-11): any houseguest left on the deterministic
     # floor after the bounded retry ladder is a LOUD failure — an ERROR + an admin-visible ledger
     # entry (the #1313 house-entry gate is what blocks the flow itself). Under `soft` the tally above
