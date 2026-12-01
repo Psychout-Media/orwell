@@ -288,7 +288,22 @@ _APPLIED: dict = {}
 
 
 def applied_for(owner: Optional[str], seed) -> bool:
-    return str(owner or "") in _APPLIED and _APPLIED[str(owner or "")] == seed
+    if str(owner or "") in _APPLIED and _APPLIED[str(owner or "")] == seed:
+        return True
+    try:  # ORW-1205: durable across a restart (the in-memory map above is lost on one)
+        from src import orwell_warm_ledger
+        return orwell_warm_ledger.step_done(owner, seed, orwell_warm_ledger.IDENTITY)
+    except Exception:  # failsoft-ok: a ledger read failure is the old in-memory behaviour
+        return False
+
+
+def mark_applied(owner: Optional[str], seed) -> None:
+    _APPLIED[str(owner or "")] = seed
+    try:
+        from src import orwell_warm_ledger
+        orwell_warm_ledger.mark_step(owner, seed, orwell_warm_ledger.IDENTITY)
+    except Exception:  # failsoft-ok: best-effort-persistence
+        pass
 
 
 async def ensure_identity(cast: list[dict], owner: Optional[str], seed=None, *, run=None) -> int:
@@ -332,7 +347,7 @@ async def run_identity(cast: list[dict], owner: Optional[str], *,
 
     applied = await seed_cast_identity(cast, llm_fn, write or _write, seed)
     if applied:
-        _APPLIED[str(owner or "")] = seed
+        mark_applied(owner, seed)
     # STRICT: a run that seeded NOTHING (llm failure / nothing usable / refused write-back — all
     # already logged inside seed_cast_identity) is ledgered loudly. Soft: byte-identical legacy.
     if strict and not applied and cast:

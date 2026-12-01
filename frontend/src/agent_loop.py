@@ -777,16 +777,18 @@ def _extract_last_user_message(messages: List[Dict]) -> str:
 _GENDER_HEAL_DONE: set = set()
 
 
-async def _heal_unstated_player_gender(owner, own_words: str) -> bool:
+async def _heal_unstated_player_gender(owner, own_words: str, whole_season: bool = True) -> bool:
     """ORW-476: once per owner per process, when the saved player card holds a gender and NONE of the player's own typed words
     state it, clear it (the engine's updateCasting `unset`). A conversation with no player words at all (history not loaded) heals
-    nothing: silence is not evidence. Returns True when it cleared one."""
+    nothing: silence is not evidence. Returns True when it cleared one.
+    ORW-1214: `own_words` must cover the whole season, casting included. With `whole_season=False` (only the narrator's window,
+    which a started game cuts at the season start) a started season is never healed: a stated gender is outside that window."""
     if _belt_key(owner) in _GENDER_HEAL_DONE or not (own_words or "").strip():  # owner None = single-tenant, keyed like the other belts
         return False
     from src import orwell_engine as _oe
     from src.orwell_player_gender import any_genderish_token
     st = await _oe.get_game_state(user=owner)
-    if not isinstance(st, dict) or not st.get("started"):
+    if not isinstance(st, dict) or not st.get("started") or not whole_season:
         return False
     _GENDER_HEAL_DONE.add(_belt_key(owner))
     g = ((st.get("player") or {}).get("genderPresentation"))
@@ -797,8 +799,9 @@ async def _heal_unstated_player_gender(owner, own_words: str) -> bool:
     return True
 
 
-def _player_own_words(messages) -> str:
-    """ORW-476: the player's own typed words across the conversation (user turns that are not hidden production cues)."""
+def _player_own_words(messages, cap: Optional[int] = 20000) -> str:
+    """ORW-476: the player's own typed words across the conversation (user turns that are not hidden production cues).
+    ORW-1214: `cap=None` keeps the whole season (the heal: the gender is usually stated at the START, a tail cap would drop it)."""
     parts = []
     for msg in messages or []:
         if not isinstance(msg, dict) or msg.get("role") != "user":
@@ -808,7 +811,8 @@ def _player_own_words(messages) -> str:
             content = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
         if isinstance(content, str) and content.strip() and not _is_production_cue(content):
             parts.append(content)
-    return "\n".join(parts)[-20000:]
+    joined = "\n".join(parts)
+    return joined if cap is None else joined[-cap:]
 
 
 def _recent_context_for_retrieval(messages: List[Dict], max_user: int = 3, max_chars: int = 600) -> str:
@@ -914,9 +918,12 @@ def _build_system_prompt(
 
     # Current date/time for every agent request. This is user-local when the
     # browser provided timezone headers, with a server-local fallback.
+    # ORW-1219: not in a live season. The game clock is the only clock there (zero real clocks, ORW-377); the block's calendar/task wording
+    # names tools the game wall does not carry and its zone was the server's (the WebSocket turn carries no tz).
     try:
-        from src.user_time import current_datetime_prompt
-        agent_prompt = current_datetime_prompt() + agent_prompt
+        if game_mode not in (True, "game", "live"):
+            from src.user_time import current_datetime_prompt
+            agent_prompt = current_datetime_prompt() + agent_prompt
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_build_system_prompt:1", _fs_exc)
         pass
@@ -2173,9 +2180,17 @@ async def _refresh_context_after_turn_in(messages, owner, turn_in_output) -> boo
                 new_content = drop_movement_cue(new_content)  # the movement cue is a pre-sleep difference: stale by construction in the morning (the morning block says who is there)
                 if briefing is not None:  # the notice / call armed before the turnIn is reconciled against the MORNING schedule (an event that is resolved or due now is kept; a stale one is dropped)
                     new_content = _ch._reconcile_schedule_steer(new_content, briefing, _ch.turn_schedule_arm(owner), after_turn_in=True)
+                    from routes.briefing import repair_presence  # ORW-1156: the morning "With you" follows the same post-turnIn snapshot as the asleep line
+                    try:
+                        new_content, _reps = repair_presence(new_content, briefing)
+                        for _r in _reps:
+                            _ch.record_soft_failure(f"briefing-conflict:{_r['fact']}", ValueError(_r["detail"]), corrected=f"briefing:{_r['reason']}", user=owner)
+                    except Exception as _re:
+                        _ch.record_soft_failure("briefing:presence-repair-failed", _re, corrected="none:report-only", user=owner)
                 m["content"] = new_content
                 if briefing is not None:
                     _ch.set_turn_briefing(owner, briefing)
+                    _ch._note_brief_presence(owner, briefing)
                 _ch._LAST_FRAMED_MOMENT_VOLATILE[key] = txt[i:]
                 return True
         return False
@@ -3914,7 +3929,7 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
             # The board moved under this back-fill — reconcile (refresh last-seen to the fresh beatSeq,
             # re-read the board, count it). The write did NOT land (the engine threw before folding), so
             # RE-ATTEMPT once against the reconciled token rather than drop the scene's only fold (#591).
-            await _ch._handle_stale_beat(owner, _e)
+            await _ch._handle_stale_beat(owner, _e, caller="backfill_cas")
             try:
                 result = await fn(*args, expected_beat_seq=_ch.last_beat_seq(owner), **kwargs)
             except Exception as _e2:
@@ -3922,7 +3937,7 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
                     # Board moved AGAIN under the retry — reconcile, then either DEFER (fold-bearing —
                     # CON-11: never let the scene's only consequence evaporate) or skip (a re-derivable
                     # positional belt, unchanged from before).
-                    await _ch._handle_stale_beat(owner, _e2)
+                    await _ch._handle_stale_beat(owner, _e2, caller="backfill_cas_retry")
                     if defer_fold:
                         _ch._defer_fold(owner, fn, args, kwargs, desc=getattr(fn, "__name__", "backfill"))
                     return None
@@ -3937,6 +3952,15 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
 
 
 # ── #1728 (B2) — settle a deferred scene fold ──────────────────────────────────────────────────
+def _fl_softfail(kind: str, detail: str, owner) -> None:
+    """ORW-1206: a counted, visible soft-fail for a fold the settle refused (never silent, never raises)."""
+    try:
+        from src import log_rings
+        log_rings.record_soft_failure(kind, detail, corrected="fold-dropped", user=owner)
+    except Exception:  # failsoft-ok: recorder-self (the warning below still logs it)
+        logger.warning("[orwell] %s: %s user=%s", kind, detail, owner)
+
+
 async def _settle_pending_fold(owner, session_id) -> bool:
     """Commit every fold `_auto_record_scene` STAGED (`fold_ledger.stage_pending_fold`) on PRIOR
     turns, now that a NEW turn is beginning for this session — proof those prior takes were
@@ -3991,6 +4015,11 @@ async def _settle_pending_fold(owner, session_id) -> bool:
                 f"removed it; the content is gone from the render log so the fold must not land as "
                 f"a phantom user={owner}")
             continue  # nothing to retry — keep draining the rest of the queue
+        if not _fl.entry_in_current_season(session_id, entry.get("row_anchor")):
+            # ORW-1206: the fold was staged in an EARLIER season of this chat (its row sits above the newest season start).
+            # Its ids now name different people, so it is dropped, never settled and never re-queued.
+            _fl_softfail("fold-ledger:earlier-season-fold-dropped", f"kind={entry.get('kind')} with={entry.get('with_ids')}", owner)
+            continue
         try:
             # #1728 (B2, PR #1825 fix #4 — SINGLE CUSTODY): defer_fold=False, DELIBERATELY, unlike
             # every OTHER fold-bearing `_backfill_with_cas` call site in this file. An anchored
@@ -4012,6 +4041,10 @@ async def _settle_pending_fold(owner, session_id) -> bool:
                 **({"promise": entry["promise"]} if entry.get("promise") else {}),
                 **({"statement": entry["statement"]} if entry.get("statement") else {}))
         except Exception as _e:
+            from src.orwell_roster_guard import UnknownHouseguestError
+            if isinstance(_e, UnknownHouseguestError):
+                # ORW-1206: the content names someone not in this season's house. Retrying cannot fix it: drop it (the guard already logged the soft-fail).
+                continue
             logger.warning(f"[orwell] settle deferred fold failed, re-queuing at front for retry: {_e}")
             _fl.requeue_pending_fold_front(owner, session_id, entry)
             break  # never settle a newer entry ahead of this one still stuck retrying
@@ -5747,13 +5780,49 @@ def _faith_defer_retro(owner, narration, projection, beat_before, context) -> No
         _faith_record_retro_dropped(owner, dropped.get("beat_before"))   # …so attribute ITS beat, not the new one.
 
 
+_FAITH_PRESENCE_FIELDS = ("room", "present")
+
+
 def _faith_without_time(proj):
     """ORW-434: the projection without its `time` block (a NEW dict; the input is not changed). Used wherever the board the
     projection was read from is not the moment the narration was written against: a turn that advanced the clock, or a
-    projection rebuilt after the turn."""
+    projection rebuilt after the turn. ORW-1239: the board's presence fields (`room`, `present`) move with the same ticks, so they go too."""
     if isinstance(proj, dict) and "time" in proj:
-        return {k: v for k, v in proj.items() if k != "time"}
+        out = {k: v for k, v in proj.items() if k != "time"}
+        if isinstance(out.get("board"), dict):
+            out["board"] = {k: v for k, v in out["board"].items() if k not in _FAITH_PRESENCE_FIELDS}
+        return out
     return proj
+
+
+async def _faith_build_start_snapshot(owner):
+    """ORW-1239: the time block and presence as they stood at the START of the turn, the view the narrator wrote from. Captured before the
+    turn runs; the judge compares the narration with this, never with a read taken after the engine ticked. Returns None when the board
+    cannot be read (the judge then falls back to withholding the fields a time-advancing turn may have moved). Vault-free, fail-soft."""
+    try:
+        from src import orwell_engine as _oe
+        gs = await _oe.get_game_state(owner)
+        if not isinstance(gs, dict):
+            return None
+        t = _faith_time_block(gs)
+        t["asOf"] = "turn-start"
+        return {"time": t, "board": {k: gs.get(k) for k in _FAITH_PRESENCE_FIELDS if k in gs}}
+    except Exception as _fs_exc:
+        _failsoft_note("agent_loop:_faith_build_start_snapshot", _fs_exc)
+        return None
+
+
+def _faith_with_start_snapshot(proj, snap):
+    """ORW-1239: `proj` with its `time` block and board presence replaced by the turn-start `snap` (a NEW dict; inputs unchanged)."""
+    if not isinstance(proj, dict) or not isinstance(snap, dict):
+        return proj
+    out = dict(proj)
+    out["time"] = snap.get("time") or {}
+    if isinstance(out.get("board"), dict):
+        board = {k: v for k, v in out["board"].items() if k not in _FAITH_PRESENCE_FIELDS}
+        board.update(snap.get("board") or {})
+        out["board"] = board
+    return out
 
 
 async def _faith_drain_retro(owner, llm) -> None:
@@ -5907,7 +5976,7 @@ def _faith_event_applied(ev: dict) -> bool:
 
 async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_before=None,
                        endpoint_url=None, model=None, headers=None, last_user=None,
-                       projection=None, context="in-game", time_advanced=False) -> None:
+                       projection=None, context="in-game", time_advanced=False, start_snapshot=None) -> None:
     """Feature 0081 — the live faithfulness check (P2 shadow detection + P3 active 'adopt').
 
     On a claim-bearing or engaged turn, judge the finalized narration against the player's Vault-free
@@ -5943,7 +6012,7 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
         _llm = None
         try:
             from src.orwell_cast_authoring import _resolve_llm_fn
-            _llm = await _resolve_llm_fn(owner, prefix="faithfulness", fallbacks_key="faithfulness")
+            _llm = await _resolve_llm_fn(owner, prefix="faithfulness", fallbacks_key="faithfulness", temperature=0)   # ORW-1239: a judge is repeatable
         except Exception as _resolve_err:
             # #1599: an EXCEPTION resolving the judge model is a GENUINE failure — the grounding guard
             # is DOWN, so be LOUD (WARN + a RED-eligible health event), never a silent swallow. (A
@@ -5968,7 +6037,9 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
                 # rebuilt next-turn board (which would judge stale narration against facts that hadn't
                 # happened yet). _faith_build_projection is fail-soft (returns a dict, never raises).
                 _retro_proj = projection if projection is not None else await _faith_build_projection(owner)
-                if time_advanced:
+                if start_snapshot is not None and context != "casting":
+                    _retro_proj = _faith_with_start_snapshot(_retro_proj, start_snapshot)   # ORW-1239: the narrator's own view
+                elif time_advanced:
                     # ORW-434: the board is END-of-turn; a turn that advanced the clock may correctly narrate the earlier
                     # part of day, so the deferred check gets no time block either (same rule as the live check below).
                     _retro_proj = _faith_without_time(_retro_proj)
@@ -5992,7 +6063,10 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
         _proj = projection if projection is not None else await _faith_build_projection(owner)
         # ORW-434: the `time` block is the END-of-turn board; a turn that advanced the clock can correctly narrate the earlier part
         # of day. No cheap start-of-turn board is held, so skip the time dimension for this turn (and say so).
-        _time_skipped = bool(time_advanced) and isinstance(_proj, dict) and "time" in _proj
+        _use_snap = start_snapshot is not None and context != "casting" and projection is None
+        if _use_snap:
+            _proj = _faith_with_start_snapshot(_proj, start_snapshot)   # ORW-1239: judge against what the narrator was given
+        _time_skipped = (not _use_snap) and bool(time_advanced) and isinstance(_proj, dict) and "time" in _proj
         if _time_skipped:
             _proj = _faith_without_time(_proj)
             logger.info("[orwell] faithfulness: time dimension skipped this turn (a time-advancing engine write ran; the board is end-of-turn)")
@@ -9705,6 +9779,7 @@ async def stream_agent_loop(*args, **kwargs) -> AsyncGenerator[str, None]:
     user — then delegates to the loop implementation and RESETS the context in a ``finally`` at turn
     end (even on early consumer close / exception) so keys never bleed across turns. Byte-identical and
     a cheap no-op when observability is disabled (the default). See ``llm_trace.set_observability_context``."""
+    _season_words = kwargs.pop("season_player_words", None)  # ORW-1214: the season's player words, casting included (chat_routes); never forwarded to the loop
     try:  # ORW-481 (review 4582382317): a fold staged by a turn that dropped/errored before its [DONE] must not stand the next turn's E22 floor down
         if kwargs.get("session_id") is not None:
             from src import fold_ledger as _fl_turn
@@ -9738,7 +9813,11 @@ async def stream_agent_loop(*args, **kwargs) -> AsyncGenerator[str, None]:
     _pow = None
     try:  # ORW-476: heal a saved season whose player gender no words of theirs support (a guess from the name, saved before the check)
         _msgs_h = kwargs.get("messages") if "messages" in kwargs else (args[2] if len(args) > 2 else None)
-        await _heal_unstated_player_gender(kwargs.get("owner"), _player_own_words(_msgs_h))
+        # ORW-1214: a game turn's window is cut at the season start (the casting rows are excluded from the narrator), so on the
+        # first game turn it holds one message and a gender the player stated in casting looked unsupported. The heal reads the
+        # whole season's player words (casting included) when the caller passes them; a caller without them heals nothing in game.
+        await _heal_unstated_player_gender(kwargs.get("owner"), _season_words if _season_words is not None else _player_own_words(_msgs_h),
+                                           whole_season=_season_words is not None)
     except Exception as _e:  # failsoft-ok: healing is best-effort; the next turn tries again
         logger.debug("ORW-476: gender heal failed: %s", _e)
     try:  # ORW-476: every word the player typed this conversation (no production cues), for the player-gender check
@@ -10605,6 +10684,17 @@ async def _stream_agent_loop_impl(
         except Exception as _fs_exc:
             _failsoft_note("agent_loop:_stream_agent_loop_impl:5", _fs_exc)
             pass
+    # ORW-1239: the faithfulness judge compares the narration with the view the narrator wrote from, so hold the
+    # time block and presence as they stand NOW, before the turn runs and the engine ticks. Only when the judge may run.
+    _faith_start_snap = None
+    if _is_live_game:
+        try:
+            from src.faithfulness import faithfulness_mode as _faith_mode_start
+            if _faith_mode_start() in ("shadow", "active"):
+                _faith_start_snap = await _faith_build_start_snapshot(owner)
+        except Exception as _fs_exc:
+            _failsoft_note("agent_loop:_stream_agent_loop_impl:faith-start", _fs_exc)
+            _faith_start_snap = None
     if _is_live_game and owner:
         try:
             from routes import chat_helpers as _ch_ledger
@@ -12964,7 +13054,7 @@ async def _stream_agent_loop_impl(
                                 except Exception as _stale_e:
                                     if not _ch3._is_stale_beat_error(_stale_e):
                                         raise
-                                    await _ch3._handle_stale_beat(owner, _stale_e)
+                                    await _ch3._handle_stale_beat(owner, _stale_e, caller="commit_advance_silently")
                                     try:
                                         _adv = await _oe3.advance_game(
                                             expected_beat_seq=_ch3.last_beat_seq(owner),
@@ -12974,7 +13064,7 @@ async def _stream_agent_loop_impl(
                                     except Exception as _stale_e2:
                                         if not _ch3._is_stale_beat_error(_stale_e2):
                                             raise
-                                        await _ch3._handle_stale_beat(owner, _stale_e2)
+                                        await _ch3._handle_stale_beat(owner, _stale_e2, caller="commit_advance_silently_retry")
                                         _ch3._arm_advance_escalation(owner, "reconciled-board-moved-twice")  # S1b next-round force
                                         try:
                                             from src import log_rings as _lr_adv2
@@ -13189,13 +13279,17 @@ async def _stream_agent_loop_impl(
                         try:
                             from src.overseer import overseer_mode as _ov_mode
                             if _ov_mode() == "active":
+                                # ORW-1238: the lever never depends on a model. A model is resolved
+                                # ONLY when the explain setting is on (log text only).
                                 _ov_llm_a = None
                                 try:
-                                    from src.orwell_cast_authoring import _resolve_llm_fn as _ov_resolve
-                                    _ov_llm_a = await _ov_resolve(owner)
+                                    from src.overseer import overseer_explain_enabled as _ov_expl
+                                    if _ov_expl():
+                                        from src.orwell_cast_authoring import _resolve_llm_fn as _ov_resolve
+                                        _ov_llm_a = await _ov_resolve(owner)
                                 except Exception:
                                     _ov_llm_a = None
-                                if _ov_llm_a is not None:
+                                if True:  # ORW-1238: the rule table decides; no model needed
                                     # Build the SAME Vault-free Signals the post-turn hook implies for this
                                     # stall: parked at an advance phase, the play was quiet, no progression
                                     # tool fired (we are in the _want_advance block precisely because of
@@ -13204,8 +13298,7 @@ async def _stream_agent_loop_impl(
                                     # the overseer can pick propose-record / reinject-delta when warranted.
                                     from src.overseer import (Signals as _OvSignals,
                                                               should_assess as _ov_should,
-                                                              LlmOverseer as _OvLlm,
-                                                              DeterministicOverseer as _OvDet)
+                                                              decide_verdict as _ov_decide)
                                     _ov_after_a, _ov_desync_a = _ledger_beat_seq_before, False
                                     try:
                                         from routes import chat_helpers as _ov_cha
@@ -13235,26 +13328,9 @@ async def _stream_agent_loop_impl(
                                         # model call is BOUNDED (a slow overseer must not stall the turn —
                                         # on timeout we drop to the heuristic verdict, which itself maps to
                                         # nudge/force here so the floor still fires).
-                                        _ov_inst = _OvLlm(_ov_llm_a)
-                                        _ov_verdict_a = None
-                                        try:
-                                            import inspect as _ov_insp
-                                            _ov_rawc = _ov_llm_a(_ov_inst.build_prompt(_ov_sig_a))
-                                            if _ov_insp.isawaitable(_ov_rawc):
-                                                _ov_rawc = await asyncio.wait_for(_ov_rawc, timeout=12)
-                                            _ov_verdict_a = _ov_inst.verdict_from_reply(_ov_rawc, _ov_sig_a)
-                                        except Exception as _ov_judge_err:
-                                            # #1599: the active-mode LLM judge call failed — LOUD
-                                            # (RED + WARN), then fall to the deterministic floor.
-                                            try:
-                                                from src import log_rings as _ov_lrf
-                                                _ov_lrf.record_soft_failure(
-                                                    "overseer:judge-call-failed", _ov_judge_err,
-                                                    corrected="deterministic-floor", user=owner)
-                                            except Exception as _fs_exc:
-                                                _failsoft_note("agent_loop:_stream_agent_loop_impl:17", _fs_exc)
-                                                pass
-                                            _ov_verdict_a = _OvDet().assess(_ov_sig_a)
+                                        # ORW-1238: the lever is ALWAYS the rule table's; the model
+                                        # (explain setting, default off) only adds log text.
+                                        _ov_verdict_a = await _ov_decide(_ov_sig_a, _ov_llm_a)
                                         # `hold` (and a None verdict) take NO action ⇒ fall through to the
                                         # heuristic floor unchanged. Only an ACTIONABLE lever dispatches.
                                         if _ov_verdict_a is not None and _ov_verdict_a.lever != "hold":
@@ -14790,17 +14866,17 @@ async def _stream_agent_loop_impl(
         # 0079 — the runtime loop overseer (DEFAULT ACTIVE since the owner ruling 2026-07-13; still
         # fully controllable via the admin dial / ORWELL_OVERSEER_MODE, and an explicit `off` disables).
         # One holistic, Vault-free, post-turn diagnosis of the engine<->LLM loop. The symptom-gate is
-        # SPARSE (a healthy turn trips nothing). On a symptom it runs the REASONING tier (LlmOverseer
-        # over the user's utility model) for a wide-eyed root-cause read, FAIL-SOFT to the deterministic
-        # verdict when no model resolves or the call errors, and logs the verdict to the OVERSEER ring.
+        # SPARSE (a healthy turn trips nothing). On a symptom the verdict comes from the fixed rule table
+        # (ORW-1238); a utility model is consulted only when ORWELL_OVERSEER_EXPLAIN is on, to add a
+        # note to the log text. It never picks the lever. The verdict is logged to the OVERSEER ring.
         # It does NOT pull levers here: the inline guardrails above ARE the overseer's deterministic
         # hands (they already nudged / advanced / backfilled this turn), so the post-turn tier is the
         # intelligent DIAGNOSIS + audit layer over them — re-acting here would double-fire or override
         # the tuned pacing grace. Fail-soft throughout; a healthy turn still logs nothing (sparse gate),
-        # and with no model resolved the deterministic verdict keeps the loop byte-identical.
+        # and the rule table keeps the loop byte-identical.
         try:
             from src.overseer import (overseer_enabled, should_assess, Signals,
-                                      DeterministicOverseer, LlmOverseer)
+                                      decide_verdict, overseer_explain_enabled)
             if overseer_enabled():
                 _ov_names = {ev.get("tool") for ev in (tool_events or []) if isinstance(ev, dict)}
                 _ov_beat_after, _ov_desync = None, False
@@ -14830,7 +14906,8 @@ async def _stream_agent_loop_impl(
                     _ov_llm = None
                     try:
                         from src.orwell_cast_authoring import _resolve_llm_fn
-                        _ov_llm = await _resolve_llm_fn(owner)
+                        if overseer_explain_enabled():  # ORW-1238: model only to explain, default off
+                            _ov_llm = await _resolve_llm_fn(owner)
                     except Exception as _ov_resolve_err:
                         # #1599: a genuine RAISE while resolving the utility model is a real fault —
                         # be LOUD (RED + WARN), then fall to the deterministic floor. (A `None`
@@ -14845,29 +14922,8 @@ async def _stream_agent_loop_impl(
                             _failsoft_note("agent_loop:_stream_agent_loop_impl:26", _fs_exc)
                             pass
                         _ov_llm = None
-                    _ov_verdict = None
-                    if _ov_llm is not None:
-                        _ov = LlmOverseer(_ov_llm)  # reuse its Vault-free prompt + strict validation
-                        try:
-                            import inspect as _ov_inspect
-                            _ov_raw = _ov_llm(_ov.build_prompt(_ov_sig))
-                            if _ov_inspect.isawaitable(_ov_raw):
-                                _ov_raw = await asyncio.wait_for(_ov_raw, timeout=15)
-                            _ov_verdict = _ov.verdict_from_reply(_ov_raw, _ov_sig)
-                        except Exception as _ov_judge_err2:
-                            # #1599: the live overseer judge call failed — LOUD (RED + WARN), then
-                            # fall to the deterministic floor.
-                            try:
-                                from src import log_rings as _ov_lrf2
-                                _ov_lrf2.record_soft_failure(
-                                    "overseer:judge-call-failed", _ov_judge_err2,
-                                    corrected="deterministic-floor", user=owner)
-                            except Exception as _fs_exc:
-                                _failsoft_note("agent_loop:_stream_agent_loop_impl:27", _fs_exc)
-                                pass
-                            _ov_verdict = DeterministicOverseer().assess(_ov_sig)
-                    else:
-                        _ov_verdict = DeterministicOverseer().assess(_ov_sig)
+                    # ORW-1238: the rule table decides; the model only explains (default off).
+                    _ov_verdict = await decide_verdict(_ov_sig, _ov_llm)
                     if _ov_verdict is not None:
                         from src import log_rings as _lr
                         _lr.record_overseer(
@@ -14900,7 +14956,7 @@ async def _stream_agent_loop_impl(
                 beat_before=_ledger_beat_seq_before,
                 endpoint_url=_belt_endpoint, model=_belt_model, headers=_belt_headers,
                 last_user=_extract_last_user_message(messages),
-                time_advanced=_faith_turn_advanced_time(tool_events))
+                time_advanced=_faith_turn_advanced_time(tool_events), start_snapshot=_faith_start_snap)
         except Exception as _faith_err:  # fail-soft: the faithfulness gate must never hurt a turn
             # #1599: the in-game faithfulness gate raising BEFORE its own record is a guard-down —
             # RED + WARN, not a bare debug. (_faith_check's own internal failures already record.)

@@ -91,6 +91,27 @@ def _snapshot_folds() -> list:
             for k, q in list(dict(fold_ledger._PENDING).items()) if q]
 
 
+def _snapshot_season_boundary() -> list:
+    """ORW-1206: the owners whose season was just created or reset and whose next user line opens it
+    (`chat_helpers._PENDING_SEASON_BOUNDARY`). Kept across a restart, so a restart between the reset and the next
+    turn cannot leave the old season's rows in the new season's model context."""
+    from routes import chat_helpers
+    return sorted(str(u) for u in set(chat_helpers._PENDING_SEASON_BOUNDARY))
+
+
+def _restore_season_boundary(saved) -> int:
+    from routes import chat_helpers
+    store = chat_helpers._PENDING_SEASON_BOUNDARY
+    if store or not isinstance(saved, list):
+        return 0
+    n = 0
+    for u in saved:
+        if isinstance(u, str):
+            store.add(u)
+            n += 1
+    return n
+
+
 def snapshot() -> dict:
     ints, reground = _stores()
     return {
@@ -99,6 +120,7 @@ def snapshot() -> dict:
         "reground": {str(k): str(v) for k, v in dict(reground).items() if v},
         "pacing": _snapshot_pacing(),
         "folds": _snapshot_folds(),
+        "season_boundary": _snapshot_season_boundary(),
     }
 
 
@@ -177,6 +199,7 @@ def restore() -> int:
                     n += 1
         n += _restore_pacing(data.get("pacing"))
         n += _restore_folds(data.get("folds"))
+        n += _restore_season_boundary(data.get("season_boundary"))
     except Exception:  # failsoft-ok: restore is best-effort; whatever was applied stands, startup continues
         logger.warning("[orwell] belt-state restore failed part-way", exc_info=True)
     return n

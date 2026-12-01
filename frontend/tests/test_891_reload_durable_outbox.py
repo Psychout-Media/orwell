@@ -522,7 +522,7 @@ def test_restored_item_already_on_server_never_double_sends(_app):
         "v": 1,
         "items": [{
             "clientMsgId": "c-891-dup", "text": "already delivered turn",
-            "sessionId": "sess-891-dup", "ts": 1, "retries": 0, "state": "inflight",
+            "sessionId": "sess-891-dup", "ts": int(time.time() * 1000) - 5000, "retries": 0, "state": "inflight",  # ORW-1223: a reload seconds after the send (older in-flight records go to Retry)
         }],
     })
     init = (
@@ -651,7 +651,7 @@ def test_restored_item_never_bleeds_into_another_session(_app):
             {"clientMsgId": "c-a-pending", "text": "turn for session A",
              "sessionId": "sess-a-891", "ts": 1, "retries": 0, "state": "queued"},
             {"clientMsgId": "c-a-delivered", "text": "already delivered in A",
-             "sessionId": "sess-a-891", "ts": 2, "retries": 0, "state": "inflight"},
+             "sessionId": "sess-a-891", "ts": int(time.time() * 1000) - 5000, "retries": 0, "state": "inflight"},  # ORW-1223: recent (older in-flight records go to Retry)
         ],
     })
     init = (
