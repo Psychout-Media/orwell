@@ -10681,10 +10681,12 @@ def consume_decision_beat_cue(message, user) -> bool:
     return False
 
 
-async def note_player_message(client_msg_id, user, session_id=None) -> None:
+async def note_player_message(client_msg_id, user, session_id=None, tether_ids=None):
     """Tell the engine a player message arrived (``noteMessage``): one in-game message-step per
     message id. Best-effort — no engine / no game / any failure ⇒ nothing (the engine keeps its
-    legacy per-commit billing until it first hears a message)."""
+    legacy per-commit billing until it first hears a message).
+    ORW-1247 (world first): returns the message id announced (or None); `tether_ids`, when given, are the houseguests of the staged fold read BEFORE the turn settled that fold (the engine still hears them)."""
+    _mid = None
     try:
         import uuid
         from src import orwell_engine
@@ -10692,10 +10694,13 @@ async def note_player_message(client_msg_id, user, session_id=None) -> None:
         _tether_ids = []
         try:  # ORW-1159: the houseguests of a scene fold still staged from the last reply are in the conversation: tell the engine BEFORE it steps this message's tick
             from src import fold_ledger as _fl_tether
-            _tether_ids = _fl_tether.pending_fold_with_ids(user, session_id) if session_id else []
+            _tether_ids = list(tether_ids) if tether_ids else (_fl_tether.pending_fold_with_ids(user, session_id) if session_id else [])
         except Exception as _fs_exc:
             _failsoft_note("chat_helpers:note_player_message:tether", _fs_exc)
         from src.settings import world_first_enabled as _wf_enabled
+        from src.settings import zone_follows_player_enabled as _zone_on
+        if _zone_on():
+            orwell_engine.mark_zone_aware(user)  # ORW-1357: opt this message into the zone-aware reading BEFORE the tick it steps (default on; the setting off sends nothing new)
         res = await orwell_engine.note_message(_mid, user=user, **({"with_ids": _tether_ids} if _tether_ids else {}), **({"world_first": True} if _wf_enabled() else {}))  # ORW-1247: the per-turn opt-in rides only under the setting
         # noteMessage persists (bumps beatSeq): track the new token so the next progression call is not stale-409.
         _r = res if isinstance(res, dict) else {}
@@ -10705,6 +10710,27 @@ async def note_player_message(client_msg_id, user, session_id=None) -> None:
     except Exception as _e:
         # A failed announce means the engine clock never hears this message (the premiere clock never starts, the in-game part of day never shows): visible at WARNING with the error class and text (no message content), still fail-soft.
         logger.warning("[orwell] noteMessage failed (the engine clock did not hear this message): %s: %s", type(_e).__name__, _exc_detail(_e))
+    return _mid
+
+
+async def announce_message_settling_fold_first(client_msg_id, user, session_id):
+    """ORW-1247 (world first, TC-2.1), only called under the setting: the previous reply is final the moment a new message arrives, so its staged scene fold commits BEFORE anything is decided for this turn,
+    then the message is announced to the engine clock. The houseguests of that fold are read first and still handed to noteMessage (the conversation tether), because settling empties the queue. The settle
+    is fail-open exactly like the one at the start of the agent loop (which then finds the queue empty). Returns the message id announced (the id the world settles for), or the client id."""
+    tether = []
+    try:
+        from src import fold_ledger as _fl_wf
+        tether = _fl_wf.pending_fold_with_ids(user, session_id) if session_id else []
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:announce_message_settling_fold_first:tether", _fs_exc)
+    if session_id:
+        try:
+            from src.agent_loop import _settle_pending_fold as _wf_settle_fold
+            await _wf_settle_fold(user, session_id)
+        except Exception as _wf_e:
+            logger.warning("[world-first] settle pending fold failed: %s", type(_wf_e).__name__)
+    noted = await note_player_message(client_msg_id, user, session_id, tether_ids=tether)
+    return noted if isinstance(noted, str) and noted else client_msg_id
 
 
 async def apply_game_framing(
@@ -10717,6 +10743,7 @@ async def apply_game_framing(
     has_attachments: bool = False,
     player_msg=None,
     last_scene_tail=None,
+    world_first_message_id=None,
 ):
     """Big Brother game framing for one turn. Vault-free; mutates `preface` in place.
 
@@ -10751,6 +10778,10 @@ async def apply_game_framing(
     feed_down = False
     from src.settings import game_build_enabled
     from src import orwell_engine
+    from src.settings import world_first_enabled as _wf_on_top
+    if _wf_on_top():  # ORW-1247: every turn of this owner (a casting turn, a vote beat, a turn that announces no message) starts with no snapshot facts
+        from src import world_first_turn as _wft_top
+        _wft_top.clear(session_id, user)
     game_build = game_build_enabled()
     if incognito and not game_build:
         return engine_available, game_active, feed_down
@@ -10892,15 +10923,31 @@ async def apply_game_framing(
         # fetched exactly as before and nothing is stashed; on ⇒ the same call also carries the optional `brief` request
         # and the engine returns this turn's brief, stashed (by session) for build_chat_context's terminal append.
         from src import orwell_show_brief as _show_brief
+        _wf_kw = {}
+        from src.settings import world_first_enabled as _wf_on_f
+        if _wf_on_f():
+            # ORW-1247 (world first, TC-2.1): settle the world ONCE, after every engine write above (hang-out, ceremony, premiere release, companions, and the player's own move before this call) and immediately
+            # before the briefing. The engine freezes what the player can perceive; the board is read again so the briefing and the prompt below are built from the settled world, and the snapshot id rides
+            # the prompt call (and is kept for the reply check). A failed settle leaves the turn as it is without the setting.
+            from src import world_first_turn as _wft
+            _wf_sid = None
+            if world_first_message_id:
+                _wf_sid = await _wft.settle_for_turn(user, session_id, world_first_message_id)
+            else:
+                _wft.clear(session_id, user)  # a turn that announced no message (a vote beat, a casting turn) never reads the last turn's snapshot
+            _wf_kw = {"world_first": True, **({"snapshot_id": _wf_sid} if _wf_sid else {})}
+            if _wf_sid:
+                game_state = (await orwell_engine.get_game_state(user=user)) or game_state
+                _refresh_beat_seq(user, game_state)
         _b409 = frame_briefing(user, game_state)  # ORW-409: THE briefing of this turn, built once, after every engine write above and before any block below is assembled
         _brief_on = _show_brief.show_brief_enabled()
         try:
             if _brief_on:
                 mp = await orwell_engine.get_moment_prompt(
                     moment, user=user,
-                    brief=_show_brief.build_request(session_id, game_state, player_msg, last_scene_tail, user=user))
+                    brief=_show_brief.build_request(session_id, game_state, player_msg, last_scene_tail, user=user), **_wf_kw)
             else:
-                mp = await orwell_engine.get_moment_prompt(moment, user=user)
+                mp = await orwell_engine.get_moment_prompt(moment, user=user, **_wf_kw)
             gm_prompt = (mp or {}).get("systemPrompt") or FALLBACK_GM_PROMPT
             try:  # ORW-409: the part of the day is stated once, from the turn's briefing (the engine's "Time of day" line restates it)
                 if _b409 is not None:
@@ -11507,7 +11554,15 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
     # NOT the model skipping a recordInteraction - there is no scene with anyone to fold, and the flat floor digest it used to write recorded a phantom, participant-less "scene" and counted as an under-call. An in-loop belt that
     # already found nobody stands the guard down here; our own extraction below does the same. The WARN + counter now mean what they say: a real under-call.
     if _nobody:
-        logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (a solo / board-took-the-beat turn), nothing to fold (ORW-346) user=%s", user)
+        try:
+            from src import fold_ledger as _fl_farn
+            _far_nobody = _fl_farn.consume_far_nobody(user)
+        except Exception:
+            _far_nobody = False
+        if _far_nobody:  # ORW-1357: not a solo turn: the houseguests the player talked with were seated out of earshot and dropped (counted where they were dropped)
+            logger.info("[orwell] E22 guard: stood down - participants out of earshot were dropped from the scene record, nothing left to fold (ORW-1357) user=%s", user)
+        else:
+            logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (a solo / board-took-the-beat turn), nothing to fold (ORW-346) user=%s", user)
         return False
     _warned = False
 
@@ -11548,7 +11603,15 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
         except Exception:
             _nobody = False
         if _nobody:  # ORW-346: our own extraction answered "nobody engaged"; not an under-call, no phantom digest
-            logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (ORW-346) user=%s", user)
+            try:
+                from src import fold_ledger as _fl_farn2
+                _far_nobody2 = _fl_farn2.consume_far_nobody(user)
+            except Exception:
+                _far_nobody2 = False
+            if _far_nobody2:  # ORW-1357: see above
+                logger.info("[orwell] E22 guard: stood down - participants out of earshot were dropped from the scene record, nothing left to fold (ORW-1357) user=%s", user)
+            else:
+                logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (ORW-346) user=%s", user)
             return False
         _count_underwrite()
         # LAST resort: the bounded `kind`-floor digest (no model, a solo beat, or a hiccup above).
@@ -12323,6 +12386,7 @@ async def build_chat_context(
     # call, keyed by the send's clientMsgId (retry / two-window re-drive is idempotent). Fail-soft.
     _vote_beat_turn = (not incognito) and (consume_vote_beat_cue(message, user) or consume_draw_beat_cue(message, user)
                                            or consume_ceremony_result_beat_cue(message, user) or consume_decision_beat_cue(message, user))  # ORW-919: + veto ceremony, decision  # ORW-771: a vote-beat turn is not a player message
+    _wf_mid = None  # ORW-1247 (world first): the message id this turn announced, handed to the framing so the world settles for THAT message
     try:  # ORW-1336 / ORW-1335: the player's own line rides the moment-prompt request (who it is aimed at, who it asks about); a vote-beat or incognito turn carries none
         from src import orwell_engine as _oe_pl
         if not incognito and not _vote_beat_turn:
@@ -12333,7 +12397,11 @@ async def build_chat_context(
     except Exception:  # failsoft-ok: the address read is presentation only; the turn goes on without it
         logger.debug("[orw-1336] player line not stashed", exc_info=True)
     if not incognito and not _vote_beat_turn:
-        await note_player_message(client_msg_id, user, session_id)
+        from src.settings import world_first_enabled as _wf_on
+        if _wf_on():
+            _wf_mid = await announce_message_settling_fold_first(client_msg_id, user, session_id)  # ORW-1247
+        else:
+            await note_player_message(client_msg_id, user, session_id)
         # ORW-419 (intent-first moves): the engine resolves the player's OWN move from their words BEFORE the narrator's moment
         # prompt is built below, so the briefing already shows the new room + `playerMove`. Fail-soft; unsure parses move nothing.
         from src.settings import game_build_enabled as _gbe_pm
@@ -12357,6 +12425,9 @@ async def build_chat_context(
             elif not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply):
                 await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             apply_escort(user, _escort, client_msg_id)
+            # ORW-1357: the player's own zone follows the player (a zoned room): once per message, after the move slots, before the briefing is built. Fail-soft; ORWELL_ZONE_FOLLOWS_PLAYER turns it off.
+            from src.orwell_player_move import join_conversation_before_narrator
+            await join_conversation_before_narrator(message, user, client_msg_id)
             # ORW-1011 C3 (flag ORWELL_COMMIT_FROM_PLAN, default ON): plan, check and commit the scene record and the planned houseguest moves before the reply.
             from src import plan_commit as _pc_c3
             if _pc_c3.enabled():
@@ -12432,6 +12503,7 @@ async def build_chat_context(
         has_attachments=bool(preprocessed.attachment_meta),  # E94: showing something in the scene
         player_msg=_ctx_msg,                                # social runway: "let's move on" cuts it short
         **_brief_kw,
+        **({"world_first_message_id": _wf_mid} if _wf_mid else {}),  # ORW-1247: only under the setting
     )
     # P3: did ANY framing land on this turn? A live game and a feeds-down refusal frame
     # explicitly; the pre-game casting interview frames exactly when the engine answered

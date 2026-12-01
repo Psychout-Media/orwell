@@ -160,6 +160,8 @@ import type { StatedReasonView } from "../../ports/GameSession";
 import type { AskToTalkAloneReq, AskToTalkAloneResult } from "../../ports/GameSession";
 import { TALK_ALONE, decideTalkAlone, talkAloneRoom } from "../../engine/talkAlone";
 import { tetherHolds, type TetherMark } from "../../engine/conversationTether";
+import { decideZoneJoin, zoneApproachText } from "../../engine/zoneJoin";
+import type { JoinAnswer } from "../../ports/GameSession";
 import { goalPull, explainDecision, voiceableReason, type GoalPull, type RealReason, type StatedReasonRecord } from "../../engine/agendaDecisions";
 import { memoryLine, fillSubject, appraiseGoal, mayShareCause } from "../../engine/innerLife";
 import type { GamePhilosophy } from "../../engine/philosophyConstants";
@@ -1394,7 +1396,7 @@ export class GameSessionAdapter implements GameSession {
    * Holds the id of the message the opt-in came with, or null. Memory-only (never serialized, a restart forgets it until the next announcement), replaced on every accepted announcement, so a turn that does not opt in clears it.
    */
   private worldFirstTurn: string | null = null;
-  noteMessage(req: { messageId: string; withIds?: readonly string[]; worldFirst?: boolean; bedTrades?: boolean }): { accepted: boolean; beatSeq: number; reason?: string } {
+  noteMessage(req: { messageId: string; withIds?: readonly string[]; worldFirst?: boolean; bedTrades?: boolean; zoneAware?: boolean }): { accepted: boolean; beatSeq: number; reason?: string } {
     // A message announced before any game exists (the casting interview) steps no in-game clock and changes nothing: refuse it plainly (accepted false + a reason; the transport counts it on /health) instead of
     // answering accepted:true with a small rising counter that makes pre-game chat look like in-game time.
     if (!this.house || !this.live) return { accepted: false, beatSeq: this.beatSeq, reason: "no-game" };
@@ -1408,6 +1410,7 @@ export class GameSessionAdapter implements GameSession {
     const worldFirstHour0 = req.worldFirst === true ? this.inGameAbsHour() : undefined;
     this.disclosureEpoch++; // a new player turn: last turn's disclosure events are over
     this.playerTurnNo++; // ORW-877: the turn a held tell belongs to
+    this.zoneOptTurn = req.zoneAware === true ? this.playerTurnNo : undefined; // ORW-1357 rule H: the live web tier opts this message in BEFORE the tick this message steps (rule E holds that tick too); anything else reads as before
     if (this.allianceRefusal && this.disclosureEpoch > this.allianceRefusal.epoch + 1) this.allianceRefusal = null; // ORW-913: told for the rest of that turn and the next one, then over
     this.releaseStuckCircle(); // ORW-1175: the circle's hold always has an exit, even if the narrator never closes it
     if (this.live?.champagneCircle === "gathered") this.gatherForCeremony(true); // ORW-1175: the hold is re-pinned on a command (never inside a read), before the send-time roster is frozen below
@@ -1451,6 +1454,53 @@ export class GameSessionAdapter implements GameSession {
     this.heatBedRushOnMessage(); // ORW-999: a player message during the premiere's bed rush is one heat of it (the rush no longer waits on the narrator calling advanceGame)
     this.persist(); // the clock moved: one persisted commit (integrity checkpoint + beatSeq), survives a reload
     return { accepted: true, beatSeq: this.beatSeq }; // post-commit token: the FE refreshes its last-seen beatSeq from it (no self-inflicted stale-beat 409)
+  }
+  /** ORW-1357: message ids already joined, with the answer given (memory-only, bounded; a repeat answers the same and moves nothing). */
+  private joinedMessages = new Map<string, JoinAnswer>();
+  /** ORW-1357 (version 2, rule H): the zone-aware view is opted in by the live web tier PER PLAYER MESSAGE (its `joinConversation` call; the turn counter moves on at the next message, so the opt-in lapses by itself); anything else (headless, played-season runs, the setting off) reads exactly as before. Memory-only. */
+  private zoneOptTurn: number | undefined = undefined;
+  private zoneAware(): boolean { return this.zoneOptTurn !== undefined && this.zoneOptTurn === this.playerTurnNo; }
+  /** The join this turn did, for the narrator's one fixed item (rule F). Memory-only. */
+  private zoneJoinSeen: { turn: number; moved: "player" | "houseguest" | "none"; zone: string; how?: "group" | "one" | "drift"; who?: EntityId; refused?: "asleep" | "private-talk" } | null = null;
+  joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string }): JoinAnswer {
+    const id = String(req.messageId);
+    this.zoneOptTurn = this.playerTurnNo; // the web tier asked for it on this message
+    const seen = this.joinedMessages.get(id);
+    if (seen) return { ...seen, with: [...seen.with] };
+    const idle = (): JoinAnswer => ({ moved: "none", zone: null, with: [] });
+    if (!this.house || !this.live || !this.presence) return idle();
+    const me = this.house.player.id;
+    const room = this.presence.get(me);
+    if (!room || !isZonedRoom(room)) return idle(); // an un-zoned room is one space: nothing to join
+    const awake = this.awakeNow();
+    const occupants = [...this.presence].filter(([pid, where]) => where === room && pid !== me && this.presenceActive().includes(pid)).map(([pid]) => ({
+      id: pid as string, zone: this.seatedZone(pid, room) ?? zonesFor(room)[0]!, asleep: awake ? !awake.has(pid) : false,
+    }));
+    // Rule A: the player's own words say they go over to X: the engine's existing person-intent parser, matched to a houseguest in this room.
+    const phrase = typeof req.text === "string" && req.text.trim() !== "" ? parsePlayerPersonIntent(zoneApproachText(req.text), room, this.themedAliases()) : null;
+    const approachId = phrase ? matchHouseguestName(phrase, occupants.map((o) => ({ ...o, name: this.nameOf(o.id as EntityId) })))?.id : undefined;
+    const known = new Set(occupants.map((o) => o.id));
+    const hold = this.live.playedGame === true ? this.talkHoldNow() : null;
+    const d = decideZoneJoin({
+      playerZone: this.seatedZone(me, room) ?? zonesFor(room)[0]!,
+      occupants,
+      ...(approachId ? { approach: approachId } : {}),
+      ...(req.callOver?.length ? { callOver: req.callOver.map(String).filter((x) => known.has(x)) } : {}),
+      ...(req.addressed && known.has(String(req.addressed)) ? { addressed: String(req.addressed) } : {}),
+      lastPartners: [...(this.convoPartners?.ids ?? [])],
+      privateWith: hold?.private ? hold.npc : null,
+      zones: zonesFor(room),
+    }, me);
+    if (d.seats.length > 0) {
+      const seats = this.presenceZone ? new Map(this.presenceZone) : new Map<EntityId, Zone>();
+      for (const st of d.seats) seats.set(st.id as EntityId, st.zone);
+      this.presenceZone = seats; // zone only: no room, no clock, no rng; the seats persist with the next commit
+    }
+    const out: JoinAnswer = { moved: d.moved, zone: d.zone, with: d.with, ...(d.who ? { who: d.who } : {}), ...(d.refused ? { refused: d.refused } : {}) };
+    this.zoneJoinSeen = d.moved !== "none" || d.refused ? { turn: this.playerTurnNo, moved: d.moved, zone: d.zone, ...(d.how ? { how: d.how } : {}), ...(d.who ? { who: d.who as EntityId } : {}), ...(d.refused ? { refused: d.refused } : {}) } : null;
+    this.joinedMessages.set(id, { ...out, with: [...out.with] });
+    if (this.joinedMessages.size > 64) this.joinedMessages.delete(this.joinedMessages.keys().next().value as string);
+    return out;
   }
   // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
   // WORLD FIRST (ORW-1247, slice S1): settleWorld, the frozen snapshot and the deferred room. Everything here is memory-only and inert unless a message opted in (`worldFirstTurn`).
@@ -8561,6 +8611,24 @@ export class GameSessionAdapter implements GameSession {
     return out;
   }
   /**
+   * ORW-1357 (rule E): staying together. While the live web tier has opted this message in, the player's zone does not drift by chance, and a houseguest who was in the player's zone and is in conversation with the player (the
+   * conversation tether's notion, `tetheredIds`) keeps their seat through the tick. The seats were already drawn (same draws as before), only the result is held; a move out of the room is untouched (only a houseguest who
+   * stays in the same room is held). A no-op when not opted in.
+   */
+  private holdConversationZones(prev: Occupancy | null, next: Map<EntityId, Room>, nextZone: Map<EntityId, Zone>): void {
+    if (!this.zoneAware() || !prev) return;
+    const room = next.get(PLAYER);
+    if (!room || prev.get(PLAYER) !== room || !isZonedRoom(room)) return;
+    const mine = this.seatedZone(PLAYER, room); // the seats of the tick before this one (`presenceZone` is replaced after this runs)
+    if (mine === undefined) return;
+    nextZone.set(PLAYER, mine);
+    const held = this.tetheredIds();
+    for (const id of held) {
+      if (prev.get(id) !== room || next.get(id) !== room || this.seatedZone(id, room) !== mine) continue;
+      nextZone.set(id, mine);
+    }
+  }
+  /**
    * ORW-1159: on the player-facing map `next` the movement tick just drew, keep each tethered houseguest who was in the player's room where they were. A production call (a ceremony gather, the Diary Room) runs after
    * this and still wins; a sleeper is not held; a no-op with nobody tethered.
    */
@@ -8625,6 +8693,7 @@ export class GameSessionAdapter implements GameSession {
     const next = assign(prev, true);            // personality-weighted — the player's positions
     this.enforceTalkHold(next);                 // ORW-727b: a houseguest who agreed to a private word stays; a private room stays closed
     this.enforceConversationTether(prev, next); // ORW-1159: a houseguest in a live talk with the player is not walked out of the room by the engine's own movement
+    this.holdConversationZones(prev, next, nextZone); // ORW-1357 rule E: and not drifted to another zone of it
     if (reasons && prev) this.recordWeightedMoves(prev, next, reasons, nextZone, me); // S3: every move of the player-facing map gets a category and a public cue (a move with none stays put)
     // The player's position is authoritative and identical in both views (never personality-weighted) —
     // force the base to agree with the weighted player room so a player overhear of an off-screen scene
@@ -10945,7 +11014,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1167: earshot is the engine's (0077 sub-zones). In a zoned room, a houseguest seated in another zone than the player is seen, not heard: flag them so the narrator and the scene fold agree with the engine. Pure read-side.
     const myZone = this.seatedZone(me, room);
     const present = isZonedRoom(room)
-      ? present0.map((p) => zonesSameEarshot(room, myZone, this.seatedZone(p.id, room)) ? p : { ...p, outOfEarshot: true as const })
+      ? present0.map((p) => zonesSameEarshot(room, myZone, this.seatedZone(p.id, room)) ? p : { ...p, outOfEarshot: true as const, ...(this.zoneAware() && this.seatedZone(p.id, room) ? { zone: this.seatedZone(p.id, room)! } : {}) })
       : present0;
     // 0077: the TRACKED layer — who the player BELIEVES is behind a closed door (acquired by watching a
     // doorway), with age + a Vault-safe `stale` flag. NEVER the live map — the bedrooms stay blanks in
@@ -10978,6 +11047,7 @@ export class GameSessionAdapter implements GameSession {
       ...this.leadsFoundWrongView(),
       ...this.sinceSendBeat(me, room, presentPlain, isUp, notHere2),
       ...((): { privateTalk?: { with: NamedRef } } => { const t = this.privateTalkView(); return t && t.room === room ? { privateTalk: { with: t.with } } : {}; })(), // ORW-1169
+      ...(this.zoneAware() && isZonedRoom(room) ? { zoneAware: true as const, ...(this.zoneJoinSeen && this.zoneJoinSeen.turn === this.playerTurnNo ? { zoneJoin: { moved: this.zoneJoinSeen.moved, zone: this.zoneJoinSeen.zone, ...(this.zoneJoinSeen.how ? { how: this.zoneJoinSeen.how } : {}), ...(this.zoneJoinSeen.who ? { who: this.nameOf(this.zoneJoinSeen.who) } : {}), ...(this.zoneJoinSeen.refused ? { refused: this.zoneJoinSeen.refused } : {}) } } : {}) } : {}), // ORW-1357
       ...((): { alone?: true } => { const h = this.live?.playedGame === true ? this.talkHoldNow() : null; return h && h.private && h.npc === PLAYER && h.room === room ? { alone: true } : {}; })(), // ORW-1167
       ...this.themedRoomsView(room),
       ...this.bedLayoutView(room),
@@ -24210,7 +24280,7 @@ export class GameSessionAdapter implements GameSession {
     const wa = this.whereabouts();
     if (!s || s.playedGame !== true || !this.house || !wa) return undefined;
     const me = this.house.player.id;
-    const earshot = wa.present.map((p) => p.id).filter((id) => id !== me);
+    const earshot = (this.zoneAware() ? wa.present.filter((p) => !p.outOfEarshot) : wa.present).map((p) => p.id).filter((id) => id !== me); // ORW-1357: the same set as the prompt's With-you line: someone across the yard is not in earshot
     if (!earshot.length) return undefined;
     const day = s.dayNumber ?? s.week;
     const slips = s.discretionSlips ?? [];
@@ -24302,6 +24372,7 @@ export class GameSessionAdapter implements GameSession {
     // ADR 0019 Layer 2: augment the NARRATION view (only) with each present houseguest's own knowledge
     // scope. Absent when nobody present holds anything ⇒ byte-identical prompt.
     const pk = this.presentKnowledgeForPrompt();
+    this.zoneJoinSeen = null; // ORW-1357 rule F: the join's one item is handed over exactly once (the view above already carries it)
     const disc = this.discretionForPrompt(); // ORW-1171: who in earshot is in on what, and the engine's discretion call
     // Augment the narration view with the one-shot Producer Read string (if any).
     // Present ONLY in the getMomentPrompt path — the shared view() never carries it,
@@ -24380,7 +24451,7 @@ export class GameSessionAdapter implements GameSession {
         moment, narrView, this.storyFacts(moment), this.worldContext(moment), this.producerVoice(moment),
         this.freshSurfacedFacts(),
         // the diary levers are advertised only while their engine flags are live (a flag-off tool is dead)
-        { playerDossier: this.playerDossierEnabled, boothReceipts: this.boothReceiptsEnabled, npcTells: this.npcTellsEnabled, npcMemorySpeech: this.npcMemorySpeechEnabled && this.npcMemoryEnabled, goalMood: this.goalMoodEnabled || this.moodCausesEnabled, confrontMisfire: this.gossipConsequenceEnabled, disclosureEngine: this.disclosureEngineOn() && !this.juryHouseView(), disclosureSpin: this.disclosureSpinOn() && !this.juryHouseView(), dodging: this.dodgingOn() && !this.juryHouseView(), askSource: this.coverSlipsOn() && !this.juryHouseView() },
+        { playerDossier: this.playerDossierEnabled, boothReceipts: this.boothReceiptsEnabled, npcTells: this.npcTellsEnabled, npcMemorySpeech: this.npcMemorySpeechEnabled && this.npcMemoryEnabled, goalMood: this.goalMoodEnabled || this.moodCausesEnabled, confrontMisfire: this.gossipConsequenceEnabled, disclosureEngine: this.disclosureEngineOn() && !this.juryHouseView(), disclosureSpin: this.disclosureSpinOn() && !this.juryHouseView(), dodging: this.dodgingOn() && !this.juryHouseView(), askSource: this.coverSlipsOn() && !this.juryHouseView(), ...(req.worldFirst === true ? { worldFirst: true } : {}) },
       ),
       ...(hardConstraints ? { hardConstraints } : {}),
       // The producer's public name — the byline the FE renders as the chat sender (producer-persona
