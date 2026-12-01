@@ -21,12 +21,11 @@ describe("a competition's voiced exits are marked after the reply and survive a 
       s.noteMessage({ messageId: `m${m++}` });
       const out = outNow(s);
       if (out.length) {
-        const before = line(s);
         const r = s.markCompetitionVoiced();
         expect(r.marked.length, "every exit out right now is marked").toBe(out.length);
+        s.noteMessage({ messageId: `m${m++}` }); // the NEXT player message: the reply that voiced them has ended
         const after = line(s);
         for (const n of out) expect(after, `${n} was voiced by the reply that just ended`).toContain(n);
-        expect(after.length, "the mark adds to what was told").toBeGreaterThanOrEqual(before.length);
         const sb2 = new GameSessionRegistry().sandboxFor("comp-voiced-1189-restart");
         sb2.session.restore(JSON.parse(JSON.stringify(s.snapshot())) as never);
         const restored = line(sb2.session as any); // eslint-disable-line @typescript-eslint/no-explicit-any

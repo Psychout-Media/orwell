@@ -8651,6 +8651,9 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
         if _cr_drops:
             logger.warning("[orwell] comp-repeat cut %d sentence(s) for user=%s (%s)", len(_cr_drops), owner, ",".join(sorted({r for r, _ in _cr_drops})))
             _note_cut(owner, "comp-repeat", "repeated-sentence", len(_cr_drops))  # ORW-1252: counted in the turn row's sentencesCut
+            for _cr_reason, _cr_sentence in _cr_drops:
+                if _cr_reason == "player-fall":
+                    _guard_cuts.record_cut("player-fall", _cr_sentence, owner)  # ORW-1189/1208: the player's own fall acted out is reported by the game, never narrated; counted by rule name
             emptied_by_repeat = bool(_pre_repeat.strip()) and not screened.strip()
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_emit_guarded_scene:comp-repeat", _fs_exc)
