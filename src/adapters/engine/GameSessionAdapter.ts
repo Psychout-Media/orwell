@@ -19453,7 +19453,10 @@ export class GameSessionAdapter implements GameSession {
       .filter((f) => !(f.subject !== undefined && strangers.ids.has(f.subject as EntityId)) && !strangers.names.some((n) => f.content.includes(n)))
       .map((f) => this.humanizeTidy(f.content));
     // ORW-400: the same overheard/retold line is listed once (first kept, order stable).
-    const surfaced = [...new Set(surfacedRaw)];
+    // The recap never tells yesterday's news again: a line the previous day's stored recap already carried is left out (the next eligible rumor rides; none left means no line). Derived from the stored
+    // recap, which is saved and restored with the game; no new state, no rng.
+    const prevDay = s.lastDailyRecap !== undefined && s.lastDailyRecap.day < day ? new Set(s.lastDailyRecap.surfaced) : undefined;
+    const surfaced = [...new Set(surfacedRaw)].filter((l) => !prevDay?.has(l));
     const hook = this.buildDailyRecapHook(day, surfaced);
     const recap: DailyRecapView = { day, highlights, ...(digest.length > 0 ? { digest } : {}), surfaced, ...(yourDay.length > 0 ? { yourDay } : {}), ...(hook ? { hook } : {}) };
     s.lastDailyRecap = recap;
