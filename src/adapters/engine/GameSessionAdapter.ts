@@ -1391,6 +1391,7 @@ export class GameSessionAdapter implements GameSession {
     this.disclosureEpoch++; // a new player turn: last turn's disclosure events are over
     this.playerTurnNo++; // ORW-877: the turn a held tell belongs to
     if (this.allianceRefusal && this.disclosureEpoch > this.allianceRefusal.epoch + 1) this.allianceRefusal = null; // ORW-913: told for the rest of that turn and the next one, then over
+    this.releaseStuckCircle(); // ORW-1175: the circle's hold always has an exit, even if the narrator never closes it
     this.circleWalkIns = null; // ORW-1175: the walk-ins of the circle's gather were told in the reply the player just answered
     this.ceremonyBeat = null; // ORW-247b: the player spoke - the ceremony scene is over, the house disperses on the calm tick
     // PLAYTEST BUG: freeze WHO IS IN THE ROOM at the moment the player sends - the turn-driven tick that follows this very commit re-seats the house, and a scene recorded later in the reply must
@@ -10035,6 +10036,34 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     return true;
+  }
+  /** ORW-1175: player messages counted while the circle is convened (memory-only; a restart only restarts the count, the bound still ends the hold). */
+  private circleMessages = 0;
+  private circleToastsDoneSeen = false;
+  /**
+   * ORW-1175: the circle's hold ends on its own. The gather pins the whole house in the living room until the narrator closes the circle with advanceGame; a narrator that never does would freeze the house.
+   * Each player message while the circle is convened is counted, and the hold is released at the first of: (a) every toast is done (`pe.spoke` holds the full `toastSpeakers` list, the toast flow's own close condition),
+   * or (b) the bound. The bound comes from the toast's pacing: the host plus the cast are released TOAST_BATCH per advance (one advance per message at worst) and one more advance closes the circle, so
+   * `ceil(speakers / TOAST_BATCH) + 1` messages is the longest a narrator that follows the flow can need; +2 more is slack for a message that is only talk. With no staged toast (the legacy circle, or the tour's
+   * call) the circle is one scene: 4 messages. The release is the same close advanceGame makes (stage done where staged, `champagneCircle = "done"`), so the bedrooms open and the house moves again.
+   */
+  private releaseStuckCircle(): void {
+    const s = this.live;
+    if (!s || s.champagneCircle !== "gathered") { this.circleMessages = 0; this.circleToastsDoneSeen = false; return; }
+    this.circleMessages++;
+    const pe = s.premiereEntrance;
+    const speakers = pe && pe.stage === "toast" ? toastSpeakers(pe.order).length : 0;
+    const bound = speakers > 0 ? Math.ceil(speakers / TOAST_BATCH) + 3 : 4;
+    // every toast done is the release only once a whole message has passed with it true: the narrator's own closing advance follows the last batch within the same turn, and the engine does not pre-empt it
+    const done = speakers > 0 && pe!.spoke.length >= speakers;
+    const toastsDone = done && this.circleToastsDoneSeen;
+    this.circleToastsDoneSeen = done;
+    if (!toastsDone && this.circleMessages < bound) return;
+    if (pe && pe.stage !== "done") pe.stage = "done";
+    s.champagneCircle = "done";
+    this.circleWalkIns = null;
+    console.warn(`[orwell] soft-fail circle-hold-released: ${toastsDone ? "every toast was done" : "the bound was reached"} but the narrator never closed the circle (messages=${this.circleMessages} bound=${bound}); closed by the engine`);
+    this.circleMessages = 0; this.circleToastsDoneSeen = false; // the caller's own commit (noteMessage's persist) makes the release durable
   }
   /** ORW-1175: `sinceSend.arrived` for the circle's gather: the names of those the engine just walked in (only while they are still in the room). Absent otherwise. */
   private circleWalkInsView(kind: string, here: EntityId[]): { sinceSend?: { arrived: string[]; departed: string[] } } {

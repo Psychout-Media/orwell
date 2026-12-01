@@ -88,3 +88,60 @@ describe("the gather is voiced as walk-ins (ORW-1175)", () => {
     expect((sb.session.whereabouts() as unknown as Wa).sinceSend).toBeUndefined();
   });
 });
+
+describe("the circle's hold always has an exit (ORW-1175)", () => {
+  type Pe = { stage: string; order: string[]; spoke: unknown[] };
+  const live = (s: Internals) => s.live as unknown as { champagneCircle?: string; premiereEntrance?: Pe };
+  const houseMoves = (sb: ReturnType<typeof circleSession>["sb"], s: Internals): boolean => {
+    for (let i = 0; i < 40; i++) {
+      sb.session.presenceTick();
+      if (sb.session.livingIds().some((id) => id !== PLAYER && s.presence.get(id) !== "living-room")) return true;
+    }
+    return false;
+  };
+  it("a convened circle the narrator never closes is released by the player's messages within the toast's pacing bound, and the house moves again", () => {
+    const { sb, s } = circleSession();
+    runToCircle(sb, s);
+    expect(live(s).champagneCircle).toBe("gathered");
+    const speakers = ["host", ...live(s).premiereEntrance!.order].length;
+    const bound = Math.ceil(speakers / 2) + 3; // TOAST_BATCH 2 per advance, one closing advance, 2 slack
+    let n = 0;
+    while (live(s).champagneCircle === "gathered" && n < bound + 5) { sb.session.noteMessage({ messageId: `m-cap-${n}` }); n++; } // no advanceGame at all
+    expect(live(s).champagneCircle).toBe("done");
+    expect(n).toBeLessThanOrEqual(bound);
+    expect(live(s).premiereEntrance!.stage).toBe("done");
+    expect(houseMoves(sb, s)).toBe(true);
+  });
+  it("releases one message after every toast is done, without the closing advance", () => {
+    const { sb, s } = circleSession();
+    runToCircle(sb, s);
+    const pe = live(s).premiereEntrance!;
+    const all = 1 + pe.order.length;
+    for (let i = 0; i < 40 && pe.spoke.length < all; i++) sb.session.advanceGame(); // the toast flow runs; the closing advance is never made
+    expect(pe.spoke.length).toBeGreaterThanOrEqual(all);
+    expect(live(s).champagneCircle).toBe("gathered");
+    sb.session.noteMessage({ messageId: "m-cap-done-1" });
+    expect(live(s).champagneCircle).toBe("gathered"); // a whole message with every toast done first: the narrator's own closing advance is never pre-empted
+    sb.session.noteMessage({ messageId: "m-cap-done-2" });
+    expect(live(s).champagneCircle).toBe("done");
+    expect(houseMoves(sb, s)).toBe(true);
+  });
+  it("one message into the circle leaves it held (the cap never cuts a circle early)", () => {
+    const { sb, s } = circleSession();
+    runToCircle(sb, s);
+    sb.session.noteMessage({ messageId: "m-cap-a" });
+    expect(live(s).champagneCircle).toBe("gathered"); // well inside the bound
+  });
+  it("the legacy circle (no staged entrances) is released within 4 messages too", () => {
+    GameSessionAdapter.setTimeOfDayEnabled(false);
+    const sb = new GameSessionRegistry().sandboxFor(`circle-1175-legacy-${Math.random()}`);
+    sb.session.setPremiereEntrancesEnabled(false);
+    sb.session.createCharacter({ playerName: "The Player", archetype: "floater", seed: 21 });
+    const s = sb.session as unknown as Internals;
+    expect(live(s).champagneCircle).toBe("gathered");
+    let n = 0;
+    while (live(s).champagneCircle === "gathered" && n < 10) { sb.session.noteMessage({ messageId: `m-leg-${n}` }); n++; }
+    expect(live(s).champagneCircle).toBe("done");
+    expect(n).toBeLessThanOrEqual(4);
+  });
+});
