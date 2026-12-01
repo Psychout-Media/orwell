@@ -756,7 +756,7 @@ def season_player_words(sess, game_active: bool) -> Optional[str]:
         return None
     try:
         from src.agent_loop import _player_own_words
-        return _player_own_words(sess.get_context_messages(current_season_only=True))
+        return _player_own_words(sess.get_context_messages(current_season_only=True), cap=None)
     except Exception as e:  # failsoft-ok: no words means no heal, never a wrong clear
         logger.debug("ORW-1214: season player words unavailable: %s", e)
         return None
@@ -2089,6 +2089,7 @@ def setup_chat_routes(
                                         session_id=session, failed_tools=_agent_tools_failed,
                                     ))
                                     # Retain a strong ref until the task finishes (weak-ref GC guard).
+                                    _turn_inflight.track_tail(_rec_task)  # ORW-1355: the record is part of the turn: the updater's "in flight" stays up until it ends
                                     _BG_TASKS.add(_rec_task)
                                     _rec_task.add_done_callback(_BG_TASKS.discard)
                                     _rec_task.add_done_callback(_push_after_fallback)

@@ -2957,6 +2957,7 @@ async def _stream_llm_with_fallback_traced(candidates, messages, **kwargs):
     trace is disabled this is a near-zero passthrough."""
     from src import llm_trace
     _obs_session = kwargs.get("session_id")
+    _trace_class = kwargs.pop("call_class", None)  # ORW-1225 (a): the record's call class; never forwarded to the provider call
     # 0112: attach the Vault-free correlation metadata to the OpenRouter request (only when
     # observability is enabled; None ⇒ the key is never threaded ⇒ byte-identical). Independent of
     # the I/O-trace gate below, so tagging works even with the I/O trace off.
@@ -3004,7 +3005,7 @@ async def _stream_llm_with_fallback_traced(candidates, messages, **kwargs):
             messages=messages, tools=kwargs.get("tools"),
             temperature=kwargs.get("temperature"), max_tokens=kwargs.get("max_tokens"),
             response=resp, ok=resp.get("error") is None,
-            duration_ms=int((time.time() - started) * 1000),
+            duration_ms=int((time.time() - started) * 1000), call_class=_trace_class,
         )
         await _emit_obs_stream(resp, int((time.time() - started) * 1000))
 
