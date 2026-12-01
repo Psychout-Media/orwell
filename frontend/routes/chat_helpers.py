@@ -6706,7 +6706,7 @@ def is_framed_pre_game(owner) -> bool:
 
 # ORW-1209: "at two in the morning" inside a hypothetical / generic / past sentence is figure of speech, not the narrator stating the CURRENT clock.
 _FIG_CLOCK_RE = re.compile(r"\b(?:at|until|till|by|around|about|since)\s+" + _ZC_HW + r"\s+in\s+the\s+(?:morning|afternoon|evening)\b", re.IGNORECASE)
-_FIG_CUE_RE = re.compile(r"\b(?:when|whenever|if|ask\s+me|would|could|you'd|you\u2019d|i'd|used\s+to|every|ever|last\s+night|yesterday|imagine)\b|\b(?:at|in)\s+(?:a|an|the|your|my|his|her)\s+\w+\s+(?:at|until|till|by|around)\s+" + _ZC_HW + r"\s+in\s+the\b", re.IGNORECASE)
+_FIG_CUE_RE = re.compile(r"\b(?:when|whenever|if|ask\s+me|would|could|you'd|you\u2019d|i'd|used\s+to|every|ever|last\s+night|yesterday|imagine|have|has|had|was|were|[a-z]+'ve\s+been)\b|\b(?:at|in)\s+(?:a|an|the|your|my|his|her)\s+\w+\s+(?:at|until|till|by|around)\s+" + _ZC_HW + r"\s+in\s+the\b", re.IGNORECASE)
 
 
 def sentence_states_zero_clock_time(text: str, owner=None) -> bool:
@@ -6898,13 +6898,11 @@ def _sentence_has_closed_set_claim(text: str) -> bool:
     # ORW-80: the weekly-loop outcome kinds count only OUTSIDE a hypothetical ("if somebody wins the veto
     # tomorrow" is talk, never worth a board read, a drop or a scene cut) — see `_committed_claim`.
     return bool(
-        _committed_claim(_CLAIM_EVICTED_RE, text)
+        _committed_vote_claim(text)
         or _committed_claim(_CLAIM_WINNER_RE, text)
         or _committed_claim(_CLAIM_NEW_HOH_RE, text, _CLAIM_RULE_CUE_RE)
         or _committed_claim(_CLAIM_SELF_HOH_WIN_RE, text, _CLAIM_RULE_CUE_RE)   # A2: "you won HOH" — a self-crown the board can deny
         or _committed_claim(_CLAIM_SELF_VETO_WIN_RE, text)  # A2: "you won the veto" — same
-        or _committed_claim(_CLAIM_TALLY_RE, text)
-        or _committed_claim(_CLAIM_EVICT_RESULT_RE, text)  # LIVE-7 (#540): self-counted majority/short
         or _committed_claim(_CLAIM_NOMINATED_RE, text)
         or _committed_claim(_CLAIM_VETO_WINNER_RE, text)
         or _CLAIM_VETO_USE_RE.search(text)  # T0-3: the veto USE decision (distinct from who WON it)
@@ -6951,12 +6949,10 @@ def _sentence_has_chyron_covered_claim(text: str) -> bool:
     # the veto tomorrow", "whoever wins HOH"), so — like veto-use — a match is a claim only outside a
     # hypothetical (`_committed_claim`); a committed claim still hard-drops exactly as before.
     return bool(
-        _committed_claim(_CLAIM_EVICTED_RE, text)
+        _committed_vote_claim(text)
         or _committed_claim(_CLAIM_NEW_HOH_RE, text, cue_re=_CLAIM_RULE_CUE_RE)  # ORW-374: a host's RULES speech is not a crowning, on this rail too (found by the stream-level test)
         or _committed_claim(_CLAIM_SELF_HOH_WIN_RE, text, cue_re=_CLAIM_RULE_CUE_RE)
         or _committed_claim(_CLAIM_SELF_VETO_WIN_RE, text)
-        or _committed_claim(_CLAIM_TALLY_RE, text)
-        or _committed_claim(_CLAIM_EVICT_RESULT_RE, text)
         or _committed_claim(_CLAIM_NOMINATED_RE, text)
         or _committed_claim(_CLAIM_VETO_WINNER_RE, text)
         or (_CLAIM_VETO_USE_RE.search(text) and not _veto_use_claim_is_speculative(text))
@@ -7325,15 +7321,16 @@ _MET_EVERYONE_RE = re.compile(
 )
 
 
-# ORW-1211: in a pre-ceremony phase the vote-result lookalikes ("the majority", "unanimous", "nine to five", "going home to Tulsa") are premiere small talk unless the SAME sentence talks about a vote.
-_EVICT_CONTEXT_RE = re.compile(r"\b(?:vot(?:e|es|ed|ing)|evict\w*|ballots?|tall(?:y|ies)|nominees?|nominated|on the block)\b", re.IGNORECASE)
-_EVICT_WEAK_RE = re.compile(r"\bevicted\s+from\b|\b(?:sent|going)\s+home\b", re.IGNORECASE)
+# ORW-1211: the vote-result lookalikes ("the majority", "unanimous", "nine to five", "one short", "going home to Tulsa") are ordinary talk unless the SAME sentence talks about a vote or an eviction.
+_EVICT_CONTEXT_RE = re.compile(r"\b(?:vot(?:e|es|ed|ing)|evict(?!ed\s+from\b)\w*|ballots?|tall(?:y|ies)|nominees?|nominated|on the block)\b", re.IGNORECASE)
+_EVICT_WEAK_RE = re.compile(r"\bevicted\s+from\s+(?:my|his|her|their|our|your)\b|\b(?:sent|going)\s+home\b", re.IGNORECASE)
 
 
-def _evict_claim_in_context(t: str) -> bool:
+def _committed_vote_claim(t: str) -> bool:
+    """A committed eviction / vote-result / tally claim: an unambiguous eviction phrasing, or a lookalike pattern whose own sentence has vote context. Shared by every closed-set gate."""
     for s in re.split(r"(?<=[.!?\n])", t or ""):
         if _committed_claim(_CLAIM_EVICTED_RE, s) and not _EVICT_WEAK_RE.search(s):
-            return True  # an unambiguous eviction phrasing ("is evicted", "voted out") needs no extra context
+            return True
         if (_committed_claim(_CLAIM_EVICTED_RE, s) or _committed_claim(_CLAIM_EVICT_RESULT_RE, s) or _committed_claim(_CLAIM_TALLY_RE, s)) and _EVICT_CONTEXT_RE.search(s):
             return True
     return False
@@ -7360,7 +7357,7 @@ def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
         return "a NOMINATION (no houseguest is on the block yet)"
     if _claims(_CLAIM_VETO_WINNER_RE, _CLAIM_SELF_VETO_WIN_RE) and not live.get("vetoHolder"):
         return "a POWER OF VETO win (no one holds the veto yet)"
-    if _evict_claim_in_context(t) and not live.get("evicted"):
+    if _committed_vote_claim(t) and not live.get("evicted"):
         return "an EVICTION / a vote result (no one has been evicted yet)"
     if _claims(_CLAIM_WINNER_RE) and not live.get("finished"):
         return "the SEASON WINNER being crowned (the season is not finished)"

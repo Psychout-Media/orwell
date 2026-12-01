@@ -120,3 +120,48 @@ def test_nobody_idiom_is_not_an_empty_room_claim(line):
 @pytest.mark.parametrize("line", ["There's nobody in the kitchen.", "The kitchen is empty.", "Nobody is in the hallway."])
 def test_real_empty_room_claims_still_caught(line):
     assert chat_helpers._empty_room_claims(line)
+
+
+# ---- the sibling paths use the same context rule (ORW-1211) ----
+LOOKALIKES = [
+    "The majority of the room is still by the door.",
+    "It's unanimous, then: pizza.",
+    "I worked nine to five at a bank.",
+    "It was one short, dry laugh.",
+    "My sister is going home to Tulsa for the holidays.",
+]
+TRUE_CASES = ["The vote is unanimous.", "She was voted out five to two.", "The majority votes to evict the nominee."]
+
+
+@pytest.mark.parametrize("line", LOOKALIKES)
+def test_hard_drop_rail_ignores_lookalikes(line):
+    assert chat_helpers._sentence_has_chyron_covered_claim(line) is False
+
+
+@pytest.mark.parametrize("line", LOOKALIKES)
+def test_closed_set_gate_ignores_lookalikes(line):
+    assert chat_helpers._sentence_has_closed_set_claim(line) is False
+
+
+@pytest.mark.parametrize("line", TRUE_CASES)
+def test_hard_drop_rail_and_gate_still_catch_vote_claims(line):
+    assert chat_helpers._sentence_has_chyron_covered_claim(line) is True
+    assert chat_helpers._sentence_has_closed_set_claim(line) is True
+
+
+@pytest.mark.parametrize("line", LOOKALIKES)
+def test_overclaim_detector_and_strip_ignore_lookalikes(line):
+    loop = asyncio.get_event_loop()
+    assert loop.run_until_complete(chat_helpers._detect_ungrounded_overclaim("u", line, set())) == (None, None)
+    out = loop.run_until_complete(chat_helpers.strip_ungrounded_closed_set("u", line))
+    assert out[0] == line
+
+
+def test_past_perfect_figurative_clock_is_not_dropped(zc_on):
+    assert chat_helpers.sentence_states_zero_clock_time("Because you've been awake at four in the morning with people.") is False
+    assert chat_helpers.sentence_states_zero_clock_time("She had stayed up at two in the morning.") is False
+
+
+@pytest.mark.parametrize("line", ["It is two in the morning.", "The clock on the wall says two in the morning."])
+def test_present_clock_statements_still_dropped(zc_on, line):
+    assert chat_helpers.sentence_states_zero_clock_time(line) is True
