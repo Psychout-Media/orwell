@@ -317,3 +317,43 @@ describe("the base map follows the same rule as without the opt-in while nothing
     expect(compared).toBeGreaterThan(20);
   });
 });
+
+describe("a dropped approach clears everything it set up (through noteMessage then settleWorld)", () => {
+  async function approachTurn(user: string, falls: boolean) {
+    const reg = composeRuntime({ clock: new FakeClock(), seed: 32 }).registry as GameSessionRegistry;
+    const mcp = reg.resolver()("player", user);
+    await mcp.callTool("createCharacter", { playerName: "The Player", seed: 32, archetype: "floater" });
+    const sess = reg.sandboxFor(user).session as any;
+    const me = sess.house.player.id as string;
+    await mcp.callTool("noteMessage", { messageId: "warm" });
+    calm(sess); sess.live.playedGame = true; sess.desireClockEnabled = true;
+    sess.presence.set(me, "living-room"); sess.presenceBase?.set(me, "living-room");
+    const w = sess.house.npcs[0].id as string;
+    sess.presence.set(w, "kitchen"); sess.presenceBase?.set(w, "kitchen");
+    await mcp.callTool("noteMessage", open("m1"));
+    sess.presence.set(w, "kitchen");
+    sess.settleWorld(open("m1"));
+    sess.desireApproach = () => ({ npc: w, desire: "bond", capped: false, q: "Got a minute?" }); // the desire clock picks them on the next message
+    await mcp.callTool("noteMessage", open("m2"));
+    expect(sess.live.interruption?.npc).toBe(w);
+    expect(sess.live.approachAsked?.[w]).toBeDefined();
+    expect(sess.deferredRoomMoves.map((d: any) => d.cause.source)).toEqual(["approach"]);
+    sess.presence.set(w, "kitchen"); // this message's tick left them where they were
+    if (falls) { const orig = sess.awakeNow.bind(sess); sess.awakeNow = () => { const x = orig() ?? new Set(sess.presenceActive()); x.delete(w); return x; }; }
+    const v = sess.settleWorld(open("m2"));
+    return { sess, w, me, v };
+  }
+  it("the houseguest fell asleep: no interruption, no question, no arrival", async () => {
+    const { sess, w, v } = await approachTurn("drop1", true);
+    expect(sess.live.interruption).toBeUndefined();
+    expect(sess.live.approachAsked?.[w]).toBeUndefined();
+    expect(sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice.filter((m: any) => m.id === w)).toEqual([]);
+  });
+  it("applied: the interruption and the question stay and the arrival is reported", async () => {
+    const { sess, w, me, v } = await approachTurn("drop2", false);
+    expect(sess.presence.get(w)).toBe(sess.presence.get(me));
+    expect(sess.live.interruption?.npc).toBe(w);
+    expect(sess.live.approachAsked?.[w]).toBeDefined();
+    expect(sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice).toContainEqual({ id: w, kind: "arrival" });
+  });
+});
