@@ -172,8 +172,8 @@ def ledger_snapshot(owner=None, session=None) -> Dict[str, dict]:
 
 
 def record_cut(guard_id: str, text: str, owner=None, *, corrected: Optional[str] = None, chars: Optional[int] = None,
-               round_no=None, turn_id=None, rewrite: bool = False, session=None) -> None:
-    """Record one guard cut: guard id, sentence hash, chars removed. Never logs the text. Never raises."""
+               round_no=None, turn_id=None, rewrite: bool = False, session=None, turn: bool = True) -> None:
+    """Record one guard cut: guard id, sentence hash, chars removed. Never logs the text. Never raises. `turn=False` (the one check's ledger lines: a draft that was replaced whole, not a cut) writes the ledger and the counts but adds nothing to the turn's cut totals, so it can never trip the heavy-cut re-voice."""
     try:
         n_chars = len(str(text or "")) if chars is None else int(chars)
         gid = str(guard_id)
@@ -183,15 +183,16 @@ def record_cut(guard_id: str, text: str, owner=None, *, corrected: Optional[str]
                 gid = "overflow"
             _counts[gid] = _counts.get(gid, 0) + 1
             _chars[gid] = _chars.get(gid, 0) + n_chars
-            _turn_chars[_key(owner)] = _turn_chars.get(_key(owner), 0) + n_chars
-            tl = _turn_cuts.setdefault(_key(owner), [])
-            if len(tl) < _MAX_TURN_CUTS:
-                tl.append(str(text or ""))
-            if len(_last_guard) >= _MAX_HASHES:
-                _last_guard.clear()
-            _last_guard[sentence_hash(text)] = gid
-            if "?" in str(text or ""):
-                _question_cut[_key(owner)] = time.monotonic()
+            if turn:
+                _turn_chars[_key(owner)] = _turn_chars.get(_key(owner), 0) + n_chars
+                tl = _turn_cuts.setdefault(_key(owner), [])
+                if len(tl) < _MAX_TURN_CUTS:
+                    tl.append(str(text or ""))
+                if len(_last_guard) >= _MAX_HASHES:
+                    _last_guard.clear()
+                _last_guard[sentence_hash(text)] = gid
+                if "?" in str(text or ""):
+                    _question_cut[_key(owner)] = time.monotonic()
         from src import log_rings
         log_rings.record_soft_failure(f"guard:cut:{gid}", f"guard={gid} sha={sentence_hash(text)} chars={n_chars}", corrected=corrected, user=owner)
     except Exception:  # failsoft-ok: the audit record must never break the reply it describes

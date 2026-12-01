@@ -1,4 +1,4 @@
-"""ORW-1249 (contract step 4, slice S1): the frame of "one check before display, with rewrite". DEAD CODE: nothing in the turn path imports this module yet.
+"""ORW-1249 (contract step 4, slice S1): the frame of "one check before display, with rewrite". Slice S2 wires it (`src/one_check_turn.py`, called from the agent loop only under `one_check_active`).
 
 What exists here: the finding record, the check context (ONE game-state snapshot per turn, read once and reused by the second check), the rule registry with a per-rule mode (`finding` enters the
 rewrite, `count` is only counted), `run_check`, the whitelist correction builder, `rewrite_messages` and `plain_line`. Rules are plain functions registered with `register_rule`; they get the whole
@@ -116,14 +116,17 @@ def ledger_id(rule: str) -> str:
 
 
 READ_TIMEOUT_S = 1.0  # one bounded read, and the one retry of up to as long again (decision O3)
-_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq")
+# Every top-level state field the two converted predicates read: the pre-display facts (`conflict_details` and what it calls, claim_commit) read the _STATE_FIELDS; the presence wall's
+# `_presence_facts` also reads `walkedIn` (the walk-out exemption, ORW-1077); claim_commit reads `playerBed`. `beatSeq` is for the source line. A test derives this list from the predicates' source.
+_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed")
 
 
 async def _default_reader(owner: Any):
     """The cached public state when fresh, else ONE fetch of the engine's game state (single-flight through the read cache). None when there is no game."""
     from src import engine_read_cache
     from src.predisplay_check import _STATE_FIELDS
-    st = engine_read_cache.peek("getGameState", owner, fields=_STATE_FIELDS)
+    fields = tuple(dict.fromkeys(tuple(_STATE_FIELDS) + _SNAPSHOT_FIELDS))
+    st = engine_read_cache.peek("getGameState", owner, fields=fields)
     if st is not None:
         return st
     from src import orwell_engine
@@ -352,7 +355,10 @@ async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckR
         ran.append(r.name)
         mode = rule_mode(r.name)
         try:
-            hits = [_validate_hit(h, text) for h in (r.fn(text, copy.deepcopy(snap), ctx) or ())]
+            out = r.fn(text, copy.deepcopy(snap), ctx)
+            if hasattr(out, "__await__"):  # S2: a rule may be async (the presence adapter awaits the wall's own predicate)
+                out = await out
+            hits = [_validate_hit(h, text) for h in (out or ())]
             made = [_finding(r, h, facts, text, beat, mode, attempt) for h in hits]
         except Exception:  # failsoft-ok: a broken rule must not break the turn; the name is all that is logged
             errors.append(r.name)
@@ -374,12 +380,12 @@ def _one_line(s: str) -> str:
     return " ".join(str(s).replace('"', "'").split())
 
 
-def rewrite_messages(messages: "list[dict]", draft: str, findings: "Iterable[Finding]") -> "list[dict]":
+def rewrite_messages(messages: "list[dict]", draft: str, findings: "Iterable[Finding]", limit: Optional[int] = None) -> "list[dict]":
     """The rewrite call's messages: the turn's own messages with tool turns flattened to plain text (so the call carries no tools), the draft as the assistant message, then ONE user note that
     names each contradicted sentence with its correction. New list; the caller's is untouched. Only `sentence` and `correction` of a finding are used. Zero findings raises ValueError:
     nothing to correct means no rewrite is asked for."""
     from src.predisplay_check import _flatten_tool_history
-    items = list(findings)[:MAX_REWRITE_FINDINGS]
+    items = list(findings)[:(MAX_REWRITE_FINDINGS if limit is None else max(1, int(limit)))]  # S2 passes its own cap (12); the default stays
     if not items:
         raise ValueError("rewrite_messages needs at least one finding")
     lines = " ".join(f'({i}) "{_one_line(f.sentence)}" - {f.correction}' for i, f in enumerate(items, 1))

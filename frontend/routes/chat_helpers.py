@@ -5214,7 +5214,7 @@ def _absent_holds_floor(narration: str, facts: dict, first_counts: dict) -> Opti
     return None
 
 
-async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[dict] = None) -> str:
+async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[dict] = None, state=None, report: Optional[list] = None) -> str:
     """A2 (#1726) — the STRUCTURAL, SAME-TURN presence guard. Returns `text` with any sentence that
     stages an off-scene or already-evicted houseguest as present/acting in the player's scene DROPPED
     (delimiters preserved for the rest) — the empirically load-bearing half: the terminal whereabouts
@@ -5232,19 +5232,30 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
 
     ORW-917: `carry` is the ROUND's quote state across streamed chunks ({"quote", "drop_quote"}; the caller keeps one dict per round). The wall runs per chunk, and it used to
     start every chunk outside any quote: a dropped speaker line split at a chunk boundary left the rest of its quote on screen ("Moss." / " Town, State.\" She comes in...").
-    None => one-shot (a whole text), as before."""
+    None => one-shot (a whole text), as before.
+
+    ORW-1249 (one check): `state` is a board the caller already holds (no read here); `report`, a list, switches the wall to REPORT mode: it neither cuts, ledgers nor queues a re-ground, it
+    appends (offset, sentence, name) for each sentence it WOULD have dropped and returns `text` unchanged. Both default to None: unchanged behaviour."""
+    _cur = ["", 0, 0]  # [the sentence being judged, its offset in `text`, its number]; REPORT mode needs all three
+
+    def _cut(part, who=""):
+        if report is not None:  # `part` is what the wall judged (a split quote's tail starts after the closing mark), so the sentence and offset are the cut's own
+            report.append((_cur[1] + len(_cur[0]) - len(part), part, who, _cur[2]))
+        else:
+            _record_guard_cut("presence-wall", part, user)  # ORW-1208
     if carry is None:
         carry = {}
     if not text or not text.strip():
         if text:
             carry["quote"], _ = _scan_quote_state(text, carry.get("quote"))
         return text
-    try:
-        from src import orwell_engine
-        state = await orwell_engine.get_game_state(user=user)
-    except Exception as e:
-        logger.warning("[orwell] presence-wall: game-state read skipped for user=%s: %s", user, _exc_detail(e))
-        return text  # engine unreachable this turn — never hold narration on a read hiccup
+    if state is None:
+        try:
+            from src import orwell_engine
+            state = await orwell_engine.get_game_state(user=user)
+        except Exception as e:
+            logger.warning("[orwell] presence-wall: game-state read skipped for user=%s: %s", user, _exc_detail(e))
+            return text  # engine unreachable this turn — never hold narration on a read hiccup
     facts = _presence_facts(state if isinstance(state, dict) else {}, user)
     if not facts or (not facts.get("evicted") and not facts.get("active_offscene") and not facts.get("adjacent") and not facts.get("far_zone")):
         if carry.get("drop_quote") or carry.get("quote"):
@@ -5265,11 +5276,14 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
     quote = carry.get("quote")  # ORW-481: the quote mark open across the WHOLE reply (kept sentences count too), so a dropped line's close is not read as an open; ORW-917: across chunks
     drop_quote = bool(carry.get("drop_quote"))  # a dropped line that left a quote open drops the rest of that quote too (ORW-917: even into the next chunk)
     for part in parts:
+        _cur[1] += len(_cur[0])
+        _cur[0] = part
+        _cur[2] += 1
         _q_before = quote  # ORW-1235: the quote open where this part starts (a split line's second half begins inside it)
         quote, close_end = _scan_quote_state(part, quote)
         if drop_quote:
             if close_end is None:
-                _record_guard_cut("presence-wall", part, user)  # ORW-1208
+                _cut(part)
                 continue  # still inside the dropped speaker's quote
             drop_quote = False
             part = part[close_end:]  # the closing mark ends the quote; the rest is judged on its own
@@ -5294,7 +5308,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             if carry.get("floor") and (re.search(r'["\u201c\u201d]', part) or quote is not None):
                 dropped.add(carry["floor"])
                 drop_quote = quote is not None
-                _record_guard_cut("presence-wall", part, user)  # ORW-1208
+                _cut(part, carry["floor"])
                 continue  # DROP: their quoted speech
             hit = _sentence_stages_absent_npc(part, facts, first_counts, quote_before=_q_before)
             if not hit:
@@ -5304,13 +5318,15 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             if hit:
                 dropped.add(hit)
                 drop_quote = quote is not None
-                _record_guard_cut("presence-wall", part, user)  # ORW-1208
+                _cut(part, hit)
                 continue  # DROP — a non-present houseguest is never staged as present
         except Exception as _fs_exc:
             _failsoft_note("chat_helpers:screen_presence_wall:1", _fs_exc)
             pass  # any hiccup falls through to emit (conservatism), except a proven hit above
         out.append(part)
     carry["quote"], carry["drop_quote"] = quote, drop_quote
+    if report is not None:
+        return text  # REPORT mode: nothing cut, nothing queued
     if dropped:
         try:
             _dkey = _desync_key(user)
