@@ -1396,6 +1396,14 @@ export class GameSessionAdapter implements GameSession {
     // PLAYTEST BUG: freeze WHO IS IN THE ROOM at the moment the player sends - the turn-driven tick that follows this very commit re-seats the house, and a scene recorded later in the reply must
     // not treat a houseguest who walked in AFTER the player spoke as a witness. A frozen copy; cleared if the player changes rooms; replaced by the next send.
     const nowOcc = this.witnessOccupancy();
+    // ORW-1226: the scene fold staged from the LAST reply settles against this send. Its houseguests spoke in the room the previous roster placed them in; a re-roll since then must not make them phantom witnesses.
+    const prevSent = this.sendOccupancy;
+    this.foldWitnessRooms = null;
+    if (req.withIds?.length && prevSent && nowOcc && this.house && prevSent.get(this.house.player.id) === nowOcc.get(this.house.player.id)) {
+      const kept = new Map<EntityId, string>();
+      for (const x of req.withIds) { const id = String(x) as EntityId; const was = prevSent.get(id); if (was !== undefined && was === prevSent.get(this.house.player.id)) kept.set(id, was); }
+      if (kept.size) this.foldWitnessRooms = kept;
+    }
     this.sendOccupancy = nowOcc ? new Map(nowOcc) as Occupancy : null;
     this.sendAwake = this.awakeNow() ? new Set(this.awakeNow()!) : null; // ORW-249 (#2321): who was visibly UP at send, frozen BEFORE the clock step below can put someone to bed
     this.messageMode = true;
@@ -1444,8 +1452,14 @@ export class GameSessionAdapter implements GameSession {
     if (!sent || !live || !this.house) return live;
     const me = this.house.player.id;
     if (sent.get(me) !== live.get(me)) { this.sendOccupancy = null; return live; } // the player changed rooms: the old roster is stale
-    return sent;
+    const kept = this.foldWitnessRooms;
+    if (!kept) return sent;
+    const overlaid = new Map(sent) as Occupancy; // ORW-1226: the fold's own houseguests, placed where the reply that staged it had them
+    for (const [id, room] of kept) overlaid.set(id, room);
+    return overlaid;
   }
+  /** ORW-1226: the rooms the staged fold's houseguests were in at the previous send (only those who shared the player's room). Replaced every send; memory-only. */
+  private foldWitnessRooms: Map<EntityId, string> | null = null;
   /** True once the front-end has announced a player message (clock billing is per message from then on). */
   messageModeNow(): boolean { return this.messageMode; }
   /**
