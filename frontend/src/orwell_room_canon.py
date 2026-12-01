@@ -47,6 +47,19 @@ _DISCARDS: dict = {}
 _LAST_ROOM: dict = {}
 
 
+# ORW-1229: a LEXICON refusal means the feature held a term the engine fences (e.g. "plate", meant for a license / name
+# plate). The retry rewrites everyday dishware to a synonym the lexicon passes; it is tried ONCE.
+_LEXICON_SYNONYMS = ((re.compile(r"\bplates\b", re.I), "dishes"), (re.compile(r"\bplate\b", re.I), "dish"))
+
+
+def lexicon_retry_feature(feature: str) -> Optional[str]:
+    """The feature with fenced everyday words mapped to synonyms, or None when nothing maps."""
+    out = feature
+    for rx, rep in _LEXICON_SYNONYMS:
+        out = rx.sub(rep, out)
+    return out if out != feature else None
+
+
 def _count(reason: str, n: int = 1) -> None:
     _DISCARDS[reason] = _DISCARDS.get(reason, 0) + n
 
@@ -106,6 +119,11 @@ async def capture_room_canon(narration: str, room_id: Optional[str], llm: LlmFn,
         refused: dict = {}
         for feature in clean_features(_parse(reply or "")):
             res = await write({"roomId": room_id, "feature": feature})
+            if isinstance(res, dict) and res.get("reason") == "lexicon":
+                alt = lexicon_retry_feature(feature)
+                if alt is not None:  # ORW-1229: one retry with the lexicon's synonym, never a silent drop
+                    _count("lexicon-retried")
+                    res = await write({"roomId": room_id, "feature": alt})
             if isinstance(res, dict) and res.get("accepted") is True:
                 accepted += 1
             else:
@@ -116,8 +134,11 @@ async def capture_room_canon(narration: str, room_id: Optional[str], llm: LlmFn,
         if refused:
             from src import log_rings
             for slug, n in refused.items():
-                log_rings.record_soft_failure(f"room-canon:refused-{slug}",
-                                              RuntimeError(f"the engine refused {n} room-canon write(s): {slug}"))
+                log_rings.record_soft_failure(
+                    f"room-canon:refused-{slug}",
+                    RuntimeError(f"the engine refused {n} room-canon write(s): {slug}"),
+                    corrected=("known gap: retried once with a lexicon synonym, still refused; the fact is not in canon"
+                               if slug == "lexicon" else None))
         return accepted
     except Exception as e:  # fail-soft: canon is enrichment, never the turn
         logger.debug(f"[room-canon] skipped: {e}")
@@ -150,7 +171,7 @@ async def after_turn(narration: str, owner, endpoint_url, model, headers) -> int
 
         async def _llm(messages: list) -> str:
             return await llm_call_async(url=endpoint_url, model=model, messages=messages, headers=headers,
-                                        temperature=0.2, max_tokens=600, timeout=30,
+                                        temperature=0, max_tokens=600, timeout=30,
                                         call_class="utility-extraction", user=(owner or "default"))
 
         async def _write(payload: dict) -> dict:

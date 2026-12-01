@@ -1284,7 +1284,7 @@ def witness_set_for(initiator, with_ids) -> tuple:
     return witness, dropped
 
 
-async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, user: str | None = None) -> dict:
+async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, pact: dict | None = None, user: str | None = None) -> dict:
     """Record a player-present scene as an engine event (player-witnessed → the player's
     knowledge, never the Vault). An optional `kind` folds the hidden relationship impact (0023);
     an optional Vault-free `consequence` descriptor (ADR 0005) lets the caller PROPOSE which
@@ -1336,6 +1336,10 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
     # well-formed; the engine owns how far each listener believes it and ignores it unless the flag is on (absent / flag off => byte-identical). Never free text, never a number.
     if isinstance(heard_about_me, dict) and heard_about_me.get("nature") in ("targeting", "betrayal"):
         req["heardAboutMe"] = {k: v for k, v in heard_about_me.items() if k in ("nature", "from")}
+    # 0212 / ORW-1340: a vote pact put to the room ({target: a houseguest id, from?: the proposer's id}). Forwarded ONLY when well-formed; the engine checks the vote is live and the target is a nominee, decides who
+    # agrees and who keeps it, and ignores it unless ORWELL_BLOC_PACT=1 (absent / flag off => byte-identical). Never free text, never a number.
+    if isinstance(pact, dict) and isinstance(pact.get("target"), str) and pact.get("target"):
+        req["pact"] = {k: v for k, v in pact.items() if k in ("target", "from") and isinstance(v, str) and v}
     # ORW-586 / 0187: a TYPED promise the scene carried ({what: a closed promise kind, from?: the promiser's id, subject?: who it concerns}). Forwarded ONLY when well-formed; the engine validates the ids and presence again,
     # judges kept or broken itself, and ignores it unless ORWELL_PROMISE_TERMS is on (absent / flag off => byte-identical). Never free text, never a number.
     if isinstance(promise, dict) and isinstance(promise.get("what"), str) and promise.get("what"):
@@ -1771,11 +1775,13 @@ async def call_in_favor(npc_id: str, ask: str | None = None, expected_beat_seq: 
 
 
 async def ask_to_talk_alone(npc_id: str, room: str | None = None, private: bool | None = None,
-                            expected_beat_seq: int | None = None, user: str | None = None, invited: bool | None = None) -> dict:
+                            expected_beat_seq: int | None = None, user: str | None = None, invited: bool | None = None, alone: bool | None = None) -> dict:
     """ORW-727b - the player asks a houseguest for a private word, or to come over. The engine picks the room, asks the
     houseguest's own consent and places both; returns the Vault-free `{outcome, room?, roomName?}` (never a reason or a number);
     null (None) pre-game or for an unknown houseguest."""
-    args: dict = {"npcId": npc_id}
+    args: dict = {"npcId": npc_id} if npc_id else {}
+    if alone:
+        args["alone"] = True  # ORW-1167: the player goes off on their own; the engine picks an empty private room and keeps everyone else out
     if room:
         args["room"] = room
     if private is not None:
@@ -2013,14 +2019,37 @@ async def get_portrait_prompt(houseguest_id: str, user: str | None = None) -> di
     return await _call("getPortraitPrompt", {"id": houseguest_id}, user=user)
 
 
-async def note_message(message_id: str, user: str | None = None, with_ids: list | None = None) -> dict:
+async def note_reply_delivered(text: str, user: str | None = None) -> dict:
+    """ORW-1160: the reply just reached the player (called at the one save point, after every check and redo). The engine records each houseguest move the narration made that this reply names as SHOWN
+    (kept in the saved state), so the next brief does not announce it again; a move this reply never names stays unshown and is announced. No game fact changes and beatSeq does not move."""
+    return await _call("noteReplyDelivered", {"text": str(text or "")}, user=user)
+
+
+async def note_message(message_id: str, user: str | None = None, with_ids: list | None = None, world_first: bool = False) -> dict:
     """Announce ONE player message to the engine clock (per-message pacing): the engine steps
     the in-game clock one message-step, idempotent per ``message_id`` (a retry / two-window
     re-drive bills nothing). Returns ``{ accepted }``. Closed-set time only, no Vault.
     ORW-1159: ``with_ids`` names the houseguests of a scene fold still staged from the last reply; they are
-    in the conversation, so the engine keeps them in the player's room through the tick this message steps."""
+    in the conversation, so the engine keeps them in the player's room through the tick this message steps.
+    ORW-1247 (world first): ``world_first=True`` (only ever passed when ``settings.world_first_enabled()``) sends the per-turn opt-in ``worldFirst``; False sends nothing, so the request is exactly main's."""
     ids = [str(i) for i in (with_ids or []) if isinstance(i, str) and i]
-    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {})}, user=user)
+    # ORW-1157: bed trades between houseguests are a live-game rule the web tier opts in to on every message (ORWELL_BED_TRADES=0 turns them off); headless and seeded drivers never pass it.
+    _bed_trades = os.getenv("ORWELL_BED_TRADES", "1").strip().lower() not in ("0", "false", "off", "no")
+    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"bedTrades": True} if _bed_trades else {}), **({"worldFirst": True} if world_first is True else {})}, user=user)
+
+
+async def settle_world(message_id: str, user: str | None = None, world_first: bool = True, timeout: float | None = None) -> dict:
+    """ORW-1247 (world first, S2): ask the engine to settle the world for ONE player message, once, after every engine write that comes before the narrator. Idempotent per ``message_id`` (a retry returns the
+    stored view). Returns ``{ snapshotId, minutes, deferredApplied }``; ``snapshotId`` names the frozen view the prompt and the reply check both read. Public facts only, no Vault."""
+    return await _call("settleWorld", {"messageId": str(message_id), **({"worldFirst": True} if world_first is True else {})}, user=user,
+                       timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
+
+
+async def turn_facts(snapshot_id: str, user: str | None = None, timeout: float | None = None) -> dict | None:
+    """ORW-1247 (world first, S2): what ``settleWorld`` froze under ``snapshot_id``: ``{ snapshotId, room, here, awake, asleep, partOfDay, mustVoice }`` (ids, public facts only), or None when the engine no
+    longer holds it (a restart: snapshots are memory-only). A pure read."""
+    res = await _call("turnFacts", {"snapshotId": str(snapshot_id)}, user=user, timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
+    return res if isinstance(res, dict) and res.get("snapshotId") else None
 
 
 async def mark_competition_voiced(user: str | None = None) -> dict:

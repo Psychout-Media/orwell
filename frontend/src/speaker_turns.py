@@ -15,10 +15,21 @@ import re
 from typing import List, Optional
 
 TAG_RE = re.compile(r"@\[[^\]]+\]")
+# ORW-1208: guards whose cut says nothing about WHO may speak (a clock idiom, a count, a vote word, a leaked word): when one of them cuts a turn's head sentence, the rest of the turn is still that
+# speaker's and stays under a re-issued tag. A guard that cut the SPEAKER (presence wall, knowledge wall, player voice ...) is not in this set: its turn still goes whole.
+REHEAD_GUARDS = frozenset({"zero-clock", "chyron-rail", "headcount-wall", "engine-count-wall", "leak-scrub", "fourth-wall", "scene-breaker", "scene-breaker-absence"})
 _SENT_SPLIT = re.compile(r"(?<=[.!?\n])")
 _OPENER_PREV = " \t\n\u00a0-\u2013\u2014:([{*_"
 _LEAD_CLOSER_RE = re.compile(r"^[ \t]*[\"\u201d\u2019']+")
 _CLOSER_FOR = {'"': '"', "“": "”"}
+
+
+def _cut_by(sentence: str) -> Optional[str]:
+    try:
+        from src import guard_cuts
+        return guard_cuts.cut_by(sentence)
+    except Exception:  # failsoft-ok: unknown cause => the old whole-turn rule
+        return None
 
 
 def split_parts(text: str) -> List[str]:
@@ -90,6 +101,8 @@ class TurnSeam:
         self.para_out = False       # something of the current paragraph was emitted
         self.cuts: List[str] = []   # kept parts the seam removed since the last `take_cuts()`
         self.dropped = 0            # parts removed beyond the guards' own cuts (for tests and logs)
+        self.rehead_tag: Optional[str] = None   # ORW-1208: the tag of a head cut by an idiom-level guard; re-issued on the paragraph's next kept sentence
+        self.reheads: List[tuple] = []          # (kept text as the guards left it, text with the tag), for the stored-text mirror
         self.repaired = 0           # quote marks removed or closed
 
     # ----- one chunk -------------------------------------------------------------------------------------------------
@@ -143,8 +156,12 @@ class TurnSeam:
                 kept = None  # ORW-1028: a guard rewrote the head and the tag went with it: same as a cut head, the whole turn goes
             if kept is None:
                 if TAG_RE.search(body):
-                    self.drop_turn = True  # the head that carried the tag was cut: the whole turn goes
-                    self.dropped += 1
+                    if _cut_by(body) in REHEAD_GUARDS:
+                        self.rehead_tag = TAG_RE.search(body).group(0)  # ORW-1208: an idiom-level guard cut the head; the speaker is unchanged, so the rest keeps its speaker
+                        self.cut_head = True
+                    else:
+                        self.drop_turn = True  # the head that carried the tag was cut: the whole turn goes
+                        self.dropped += 1
                 else:
                     self.cut_head = True   # an untagged head was cut: what follows is narration judged on its own
                 return
@@ -159,6 +176,12 @@ class TurnSeam:
         lead_stripped = text.lstrip(" \t")
         if not self.para_out and (self.residue or self.cut_head):
             text = lead_stripped  # the blank a cut sentence leaves at a line start
+        if self.rehead_tag and not self.para_out and not self.drop_turn and lead_stripped.strip():
+            _was = kept if kept is not None else body  # the text as the guards left it (with its blanks), so the stored-text mirror finds it
+            text = self.rehead_tag + " " + lead_stripped
+            self.reheads.append((_was, text))
+            self.rehead_tag, self.tagged, self.residue, self.cut_head = None, True, False, False
+            lead_stripped = text
         if self.residue and self.strict_residue and self.emitted_any and not TAG_RE.search(lead_stripped):
             self.drop_turn = True  # the body of a head that was cut before this text was read
             self._cut(kept)
@@ -193,6 +216,7 @@ class TurnSeam:
             self.repaired += 1
         had_content = self.head_seen and not self.drop_turn
         self.head_seen = self.tagged = self.drop_turn = self.residue = self.para_out = self.cut_head = False
+        self.rehead_tag = None
         self.open_quote = None
         self.prev = ""
         if not (had_content or self.emitted_any):
@@ -232,6 +256,10 @@ class TurnSeam:
             self.emitted_any = True
             self.nl_run = 0
         return text
+
+    def take_reheads(self) -> List[tuple]:
+        r, self.reheads = self.reheads, []
+        return r
 
     def take_cuts(self) -> List[str]:
         cuts, self.cuts = self.cuts, []

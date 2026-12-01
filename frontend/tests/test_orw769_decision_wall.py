@@ -121,7 +121,7 @@ def test_a_stale_beat_reconcile_answers_with_the_closed_state_not_the_raw_read(c
     async def fake_state(user=None):
         return {"beatSeq": 50, "phase": "eviction", "week": 3, "house": [dict(_ref(), trust=S)], "flavourSeed": {"note": S}, "pending": {"kind": "ceremony-step", "by": S}}
 
-    async def fake_handle(user, e):
+    async def fake_handle(user, e, caller=None):
         return None
     monkeypatch.setattr(orwell_engine, "advance_game", fake_advance)
     monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)

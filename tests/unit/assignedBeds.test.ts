@@ -34,7 +34,11 @@ describe("assigned beds (ORW-466); the state names who is awake (ORW-383)", () =
     for (const id of others) s.recordHouseguestMove(id, "living-room");
     s.turnIn({});
     const after = s.occupancy()!;
-    const sleepers = ((s.getGameState() as { asleep?: { id: string }[] }).asleep ?? []).map((x) => x.id);
+    // ORW-1198: the sleepers are read from the engine's own sleep state (who is not in its awake set), not the published `asleep` list: the wake here lands on the morning HOH
+    // competition, and the published list may hold a whole-house event up (ORW-1156), so the published read made this precondition depend on what the seed's first morning holds.
+    const eng = s as unknown as { awakeNow(): Set<string> | null; presenceActive(): string[] };
+    const awake = eng.awakeNow() ?? new Set<string>();
+    const sleepers = eng.presenceActive().filter((id) => id !== "player" && !awake.has(id));
     expect(sleepers.length, "someone is still asleep at the wake, so the assertion bites").toBeGreaterThan(0);
     for (const id of sleepers) expect(after.get(id), `${id} is asleep in their own bed`).toBe(ownRoom(s, id));
     expect(after.get("player"), "the player wakes in their own bed").toBe(ownRoom(s, "player"));

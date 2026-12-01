@@ -202,7 +202,8 @@ When("the player starts a clash with that houseguest", function () {
 });
 Then("the grudge book holds a heartbreak deeper than a broken deal's grudge, once", function () {
   const s = (bag(this) as Any).clash as Season;
-  const rows = s.grudges.filter((g) => g.kind === "heartbreak");
+  // ORW-1175: the house breaks up too (seed 3 of the circle-seated premiere also ends the houseguests' own pair npc:5|npc:8, one heartbreak by the same fold); the claim is about the PLAYER's showmance: one heartbreak in a grudge that involves the player
+  const rows = s.grudges.filter((g) => g.kind === "heartbreak" && g.key.includes("player"));
   assert.equal(rows.length, 1, `one heartbreak, once: ${JSON.stringify({ r: s.romances, b: s.breakups, p: s.partner, clashed: s.clashAt, kinds: s.grudges.reduce((m: Record<string, number>, g) => ({ ...m, [g.kind]: (m[g.kind] ?? 0) + 1 }), {}) })}`);
   assert.ok(rows[0]!.severity > GRUDGES.DEAL_BREAK_SEVERITY);
   assert.equal(s.breakups.filter((k) => k.includes("player")).length, 1);

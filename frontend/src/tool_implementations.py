@@ -4592,8 +4592,11 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     # Forward only a positive number; the engine clamps it and advances the day clock (pacing-only).
     _felt = args.get("feltMinutes")
     _felt = _felt if isinstance(_felt, (int, float)) and _felt > 0 else None
+    from src.settings import world_first_enabled as _wf_enabled
+    if _wf_enabled():
+        _felt = None  # ORW-1247 (world first): the clock is the engine's alone; a length the model sends anyway is dropped
     # ORW-104: the model-driven path carries the same closed-set casual assurance / heard-about-me descriptors as the belt (validated against the scene's own withIds; no number crosses).
-    from src.agent_loop import _validate_actor, _validate_assurance, _validate_heard_about_me
+    from src.agent_loop import _validate_actor, _validate_assurance, _validate_heard_about_me, _validate_pact
     if isinstance(args.get("withIds"), (str, int)) and not isinstance(args.get("withIds"), bool):
         args = {**args, "withIds": [args["withIds"]]}  # ORW-1022: a lone id is a one-entry list (a string iterated per character)
     _raw_with = args.get("withIds") if isinstance(args.get("withIds"), list) else []
@@ -4618,6 +4621,7 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
         _hear_raw = {**_hear_raw, "by": _hear_raw["from"]}
     _assurance = _validate_assurance(_assure_raw, _with)
     _heard = _validate_heard_about_me(_hear_raw, _with)
+    _pact = _validate_pact(args.get("pact"), _with)  # 0212 / ORW-1340: a vote pact put to the room (the engine decides who agrees)
     _actor = _validate_actor(args.get("actor"), _with)  # ORW-609: who acted (a houseguest in the scene), else the player
     try:
         res = await orwell_engine.record_interaction(
@@ -4626,6 +4630,7 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
             consequence=_consequence, felt_minutes=_felt, user=owner,
             **({"assurance": _assurance} if _assurance else {}),
             **({"heard_about_me": _heard} if _heard else {}),
+            **({"pact": _pact} if _pact else {}),
         )
         # ORW-188: a recorded scene commits (bumps beatSeq) and the engine echoes the post-commit token. Adopt it (the belt path already does) so a later mutating
         # call this turn (advanceGame) does not carry a stale token and 409.

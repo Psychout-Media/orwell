@@ -2550,7 +2550,8 @@ export function addMessage(role, content, modelName, metadata) {
       }
     }
 
-    wrap.dataset.raw = text;
+    // ORW-1361: Copy after a reload equals Copy live: the same function as the live path (game build: ids redacted, tool-markup tail cut; unchanged elsewhere)
+    wrap.dataset.raw = role === 'assistant' ? markdownModule.scrubMachineryForPersistence(text) : text;
     if (metadata?._db_id) wrap.dataset.dbId = metadata._db_id;
     if (metadata?._seq != null) wrap.dataset.seq = String(metadata._seq);          // ADR 0008
     if (metadata?.client_msg_id) wrap.dataset.clientMsgId = metadata.client_msg_id; // ADR 0008
@@ -2585,9 +2586,9 @@ export function addMessage(role, content, modelName, metadata) {
       b.innerHTML = sourcesPrefix + thinkHtml + findingsSuffix;
     } else if (role === 'user') {
       // USER-AUTHORED TEXT: render with the base markdown renderer, NOT
-      // processWithThinking. In the game build, processWithThinking runs the
-      // MODEL-reasoning leak scrubbers (scrubReasoningPreamble / redactRawIds)
-      // regardless of role, and those drop whole leading lines that match the
+      // processWithThinking. In the game build, processWithThinking used to run the
+      // MODEL-reasoning leak scrubbers (reasoning-line drop, since removed by ORW-1361)
+      // regardless of role, and those dropped whole leading lines that matched the
       // reasoning-preamble pattern ("I'll …", "Let me …", "I need …", "So I …").
       // A player message is verbatim by the owner's hard rule — what they typed
       // goes in the bubble, every time — and never contains <think> blocks,
