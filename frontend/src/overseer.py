@@ -74,8 +74,8 @@ def overseer_mode() -> str:
       4. else the legacy env ``ORWELL_OVERSEER`` — truthy (``1``/``true``/``yes``/``on``) →
          ``'shadow'``, present-but-non-truthy (``0``/``false``/``off``…) → ``'off'`` (an explicit
          operator value still wins over the default in BOTH directions);
-      5. else ``'active'`` — the shipped default (owner ruling 2026-07-13): the deterministic-
-         correction overseer is on unless something above explicitly says otherwise. Only a
+      5. else ``'active'`` — the shipped default (owner ruling 2026-07-13): the rule-table
+         overseer (its lever is fixed by rule; a model only explains, when asked) is on unless something above explicitly says otherwise. Only a
          TRULY-UNSET config reaches here.
 
     A broken settings read degrades to the env path (steps 3–4) and NEVER raises into the loop —
@@ -106,7 +106,7 @@ def overseer_mode() -> str:
     raw = os.getenv("ORWELL_OVERSEER")
     if raw is not None:
         return "shadow" if raw.strip().lower() in _TRUTHY else "off"
-    # 5) the default — ACTIVE (owner ruling 2026-07-13): ship the deterministic-correction overseer on
+    # 5) the default — ACTIVE (owner ruling 2026-07-13): ship the rule-table overseer (lever fixed by rule, model only explains) on
     #    by default. Only a truly-unset config reaches here; every explicit dial above still wins.
     return "active"
 

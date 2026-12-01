@@ -6,9 +6,13 @@ name: seed-catalog-nightly
 # (.github/actions/seed-catalog) and each scan tries main's current qualifiers first, then its own hints, then its range: a fix that shifts seasons usually finds a
 # seed at once instead of costing a re-hint round. Same preconditions, same assertions, same bound (ORW-967). A missing catalog changes nothing.
 # A test that fails here still records what it found (the catalog is about seeds, not verdicts); this job is never a required check.
+# ORW-1198: also on every merge to main (the newest main wins; an older run is cancelled), so the catalog tracks main within one merge, not one night. A scan main's own run cannot
+# reach is probed over 1..60 (ci/seed-scan-rescue.mjs); if no seed reaches its moment the leg FAILS naming it: the moment is gone on main, a behaviour change, never a hint to edit.
 on:
   schedule:
     - cron: "41 3 * * *" # 03:41 UTC nightly
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -16,12 +20,12 @@ permissions:
 
 concurrency:
   group: seed-catalog-nightly
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   record:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120 # record mode is about 3x a plain run (measured: 6 scanning files 2056 s vs about 460 s plain); a leg of about 10 files is about 60 min
+    timeout-minutes: 180 # ORW-1198: plus the probe step; record mode is about 3x a plain run (measured: 6 scanning files 2056 s vs about 460 s plain); a leg of about 10 files is about 60 min
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +43,7 @@ jobs:
       - name: play this leg's scanning test files in record mode
         env:
           ORWELL_SEED_CATALOG_RECORD: ${{ github.workspace }}/catalog-lines
+          ORWELL_SEED_MISS_LOG: ${{ runner.temp }}/seed-misses.jsonl
           LEG: ${{ matrix.leg }}
         run: |
           set -u
@@ -46,6 +51,17 @@ jobs:
           echo "$files"
           for f in $files; do npx vitest run "$f" --testTimeout=3600000 > /dev/null 2>&1 || echo "::notice::$f did not pass on main tonight (its seeds are still recorded)"; done
           ls catalog-lines 2>/dev/null | wc -l
+      # ORW-1198: every scan that found nothing inside its bound is probed over 1..60 on main; its seeds join the catalog, and a scan no seed reaches fails this leg.
+      - name: probe the scans main missed (fails if a moment is gone)
+        env:
+          ORWELL_SEED_MISS_LOG: ${{ runner.temp }}/seed-misses.jsonl
+          ORWELL_SEED_PROBE_TMP: ${{ runner.temp }}
+          SEED_PROBE_PARALLEL: "4"
+        run: |
+          if [ ! -s "$ORWELL_SEED_MISS_LOG" ]; then echo "every scan found its seeds inside its bound"; exit 0; fi
+          node ci/seed-scan-rescue.mjs --misses "$ORWELL_SEED_MISS_LOG" --out "$RUNNER_TEMP/probed.json"
+          mkdir -p catalog-lines
+          node -e 'const j=require(process.argv[1]); const fs=require("fs"); for (const [key, seeds] of Object.entries(j.probed||{})) fs.appendFileSync("catalog-lines/catalog-probed.jsonl", JSON.stringify({ key, seeds })+"\n");' "$RUNNER_TEMP/probed.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
