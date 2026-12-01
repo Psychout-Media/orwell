@@ -71,7 +71,7 @@ describe("item 6: the time rule and the bedtime note agree", () => {
   it("the paragraph reads as one statement: no orphaned fragment before the ban", () => {
     const flat = BASE_GAME_MASTER_PROMPT.replace(/\s+/g, " ");
     expect(flat).not.toMatch(/Outside an? these/);
-    expect(flat).toContain("Outside those two game-handed results the ban stands");
+    expect(flat).toContain("Outside those results the ban stands");
   });
 });
 
@@ -81,7 +81,7 @@ describe("item 7: the levers rule does not demand a call the game already made",
   });
   it("the rule says once when a lever call is required and when it is not needed", () => {
     const flat = BASE_GAME_MASTER_PROMPT.replace(/\s+/g, " ");
-    expect(flat).toContain("Call whenever the moment needs the game's answer; a call is not needed only when a note this turn says the game already made it");
-    expect(flat.match(/not needed only when a note/g)).toHaveLength(1);
+    expect(flat).toContain("Call when the game's answer is needed, unless a note says it already did");
+    expect(flat.match(/unless a note says it already did/g)).toHaveLength(1);
   });
 });

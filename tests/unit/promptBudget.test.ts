@@ -49,7 +49,7 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
   // 46,056 chars. Consciously bumped, not widened to sneak past — this is exactly the class of addition
   // the gate exists to make visible.
   it("BASE_GAME_MASTER_PROMPT stays under its fixed-instruction budget", () => {
-    const BUDGET = 47_600; // +100 for ORW-1244: the levers rule says once when a call is required and when it is not needed (replaces "Never skip them"); +200 for ORW-1167: the one earshot line in the whereabouts guide (a shared room is never private); +100 for ORW-417: the nap lever's one manifest line (its instructions ride the per-turn NAP line instead); +200 for ORW-713: the one line telling the narrator ending the season is the player's own confirmed New Chat act, so it never offers a closed door
+    const BUDGET = 47_500; // +200 for ORW-1167: the one earshot line in the whereabouts guide (a shared room is never private); +100 for ORW-417: the nap lever's one manifest line (its instructions ride the per-turn NAP line instead); +200 for ORW-713: the one line telling the narrator ending the season is the player's own confirmed New Chat act, so it never offers a closed door
     // ~11.75k tok — ≈2.0% over the 46,056-char post-2026-07-16 size
     expect(BASE_GAME_MASTER_PROMPT.length).toBeLessThanOrEqual(BUDGET);
   });
@@ -84,7 +84,7 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
     // block (whereabouts pins the house; the two-step close→HOH framing) — 72,853 chars. Consciously
     // bumped, not widened to sneak past: the new tokens buy the pin + close-edge framing that stops the
     // toast firing off-screen (the reported bug).
-    const BUDGET = 76_800; // +200 for ORW-1244: the same one levers sentence, plus the time rule naming both game-handed results; +200 for ORW-1167: the earshot line in BASE and the per-turn earshot lines; ~19.1k tok — ≈2.1% over the 74,840-char post-ORW-194 size (re-baselined: the toast now lists each of the 15 houseguests' public job + hometown and asks for a woven-in first impression - Ryne's request, 2026-11-06)
+    const BUDGET = 76_700; // +100 for ORW-1244: the one levers sentence that restores the call rule (replaces "Never skip them"); // +200 for ORW-1167: the earshot line in BASE and the per-turn earshot lines; ~19.1k tok — ≈2.1% over the 74,840-char post-ORW-194 size (re-baselined: the toast now lists each of the 15 houseguests' public job + hometown and asks for a woven-in first impression - Ryne's request, 2026-11-06)
     expect(buildSystemPrompt("premiere", LIVE_VIEW).length).toBeLessThanOrEqual(BUDGET);
   });
 
