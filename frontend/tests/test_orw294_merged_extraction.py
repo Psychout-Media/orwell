@@ -82,13 +82,13 @@ def _merged(scene=SCENE_REPLY, npc=NPC_REPLY, player=PLAYER_REPLY):
     return json.dumps({"scene": json.loads(scene), "npcMoves": json.loads(npc), "playerRoom": json.loads(player)})
 
 
-def _belts(house, raws=None, narration="n", last_user="u"):
+def _belts(house, raws=None, narration="n", last_user="u", npc_narration=None):
     """Apply the three belts the way the call site does (player, npc, then scene), each with its section raw (None = its own call)."""
     pm, nm, sc = raws or (None, None, None)
 
     async def go():
         a = await al._auto_move_player(narration, last_user, "http://x", "m", {}, "o", raw=pm)
-        b = await al._auto_move_npc(narration, last_user, house, "http://x", "m", {}, "o", raw=nm)
+        b = await al._auto_move_npc(npc_narration or narration, last_user, house, "http://x", "m", {}, "o", raw=nm)
         c = await al._auto_record_scene(narration, last_user, house, "http://x", "m", {}, "o", raw=sc)
         return a, b, c
     return _run(go())
@@ -190,7 +190,7 @@ def test_a_call_error_falls_back_to_the_three_separate_calls(monkeypatch):
     raws = _run(al._merged_turn_extract("n", "u", HOUSE, "http://x", "m", {}, "o"))
     assert raws == {"scene": None, "npcMoves": None, "playerRoom": None}
     pm, nm = _run(al._gather_move_extractions("n", "u", HOUSE, "http://x", "m", {}, "o", prefetched=(None, None)))
-    res = _belts(HOUSE, raws=(pm, nm, raws["scene"]))
+    res = _belts(HOUSE, raws=(pm, nm, raws["scene"]), npc_narration="they head into the kitchen")  # ORW-1072: the NPC move's destination is named
     assert sorted(env.calls) == sorted(["merged", "player", "npc", "scene"])
     assert res == (True, 1, True)
 
