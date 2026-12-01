@@ -74,3 +74,19 @@ def test_failed_unit_warns_and_names_it(tmp_path):
 def test_no_failed_unit_is_silent(tmp_path):
     _stub(tmp_path, "")
     assert _run("failed_units_check", tmp_path) == ""
+
+
+def test_accuracy_report_line_from_a_ledger_with_known_counts(tmp_path):
+    """ORW-1252: the doctor prints the season accuracy numbers from the ledger and the timing file."""
+    rows = _turns(1, 4)
+    rows[0]["sentencesCut"] = 3
+    rows[1]["sentencesCut"] = 2
+    rows[1]["beltsFired"] = {"reply-redo": 1}
+    rows[2]["beltsFired"] = {"fallback-line:cutaway": 1, "exit-unvoiced-reground": 1}
+    env = _ledger(tmp_path, rows)
+    t = tmp_path / "ttfw.jsonl"
+    t.write_text("\n".join(json.dumps({"ttfw_ms": v}) for v in (4000, 8000, 6000)) + "\n")
+    env["ORWELL_TTFW_FILE"] = str(t)
+    out = _run("accuracy_report_check", tmp_path, env)
+    assert out.startswith("info: accuracy (retained 4 turns): sentences cut 5 (in 2 replies), out of sync 1, replies written twice 1, plain-line fallbacks 1, engine events not voiced 1"), out
+    assert "median time to first word 6000ms" in out, out

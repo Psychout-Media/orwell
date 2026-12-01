@@ -264,6 +264,49 @@ PY
   if (( n > 0 && des * 2 > n )); then warn "$msg"; else info "$msg"; fi
 }
 
+# ORW-1252: the turn contract's accuracy numbers over the retained ledger rows (numbers only, no thresholds). Same fields as `accuracy_report` in orwell_sync_ledger.py.
+accuracy_report_check() {
+  local f="${ORWELL_SYNC_LEDGER:-${APP_DIR}/frontend/data/orwell_sync_ledger.json}" t="${ORWELL_TTFW_FILE:-${APP_DIR}/frontend/data/ttfw.jsonl}" line
+  [[ -r "$f" ]] || return 0
+  line="$(python3 - "$f" "$t" 2>/dev/null <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+rows = [r for v in d.values() if isinstance(v, list) for r in v if isinstance(r, dict)]
+def ints(r, k):
+    v = r.get(k)
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
+def belts(r):
+    b = r.get("beltsFired")
+    return [str(k) for k in b] if isinstance(b, dict) else []
+n = len(rows)
+cuts = sum(ints(r, "sentencesCut") for r in rows)
+cr = sum(1 for r in rows if ints(r, "sentencesCut"))
+des = sum(1 for r in rows if r.get("desyncDetected") is True)
+redo = sum(1 for r in rows if any(b.startswith("reply-redo") for b in belts(r)))
+fb = sum(1 for r in rows if any(b.startswith(("fallback-line:", "forced-tool-fallback-line")) for b in belts(r)))
+unv = sum(1 for r in rows if any("unvoiced" in b for b in belts(r)))
+vals = []
+try:
+    for ln in open(sys.argv[2], encoding="utf-8").readlines()[-500:]:
+        try:
+            v = json.loads(ln).get("ttfw_ms")
+        except Exception:
+            continue
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            vals.append(int(v))
+except OSError:
+    pass
+vals.sort()
+med = "%dms" % vals[len(vals) // 2] if vals else "n/a"
+print("%d|%d|%d|%d|%d|%d|%d|%s" % (n, cuts, cr, des, redo, fb, unv, med))
+PY
+)" || line=""
+  [[ -n "$line" ]] || return 0
+  local n cuts cr des redo fb unv med
+  IFS='|' read -r n cuts cr des redo fb unv med <<<"$line"
+  info "accuracy (retained ${n} turns): sentences cut ${cuts} (in ${cr} replies), out of sync ${des}, replies written twice ${redo}, plain-line fallbacks ${fb}, engine events not voiced ${unv} (share voiced: not measured), median time to first word ${med}"
+}
+
 # DEPLOY-10: nothing anywhere warned about disk pressure on the (12 GB default) LXC disk — it
 # accumulates saves, generated portraits, the fastembed model cache, and (per DEPLOY-9/13/14)
 # backups/logs. A plain `df`-based threshold check, same pass/warn idiom as everything else here.
@@ -572,6 +615,7 @@ diagnose() {
   slow_steps_check
   failed_units_check
   turn_health_check
+  accuracy_report_check
   engine_serves_tools  && pass "engine serves player tools"    || fail "engine serves player tools"
   # An engine that ANSWERS while its unit is inactive/missing is running OUTSIDE systemd (a stray
   # manual process). Restarting the unit would fight it for the port — name the situation instead.

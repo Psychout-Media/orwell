@@ -102,6 +102,27 @@ def note_stream_event(rec: Optional[TurnRecord], evt: Any) -> None:
         return
 
 
+def median_ttfw_ms(max_lines: int = 500) -> Optional[int]:
+    """ORW-1252: the median ``ttfw_ms`` of the last ``max_lines`` timing lines (None when there are none). Reads the file; never raises."""
+    try:
+        vals = []
+        with open(jsonl_path(), "r", encoding="utf-8") as f:
+            for ln in f.readlines()[-max_lines:]:
+                try:
+                    v = json.loads(ln).get("ttfw_ms")
+                except Exception:  # failsoft-ok: a torn line is skipped
+                    continue
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    vals.append(int(v))
+        if not vals:
+            return None
+        vals.sort()
+        m = len(vals) // 2
+        return vals[m] if len(vals) % 2 else int(round((vals[m - 1] + vals[m]) / 2))
+    except Exception:  # failsoft-ok: no timing file yet
+        return None
+
+
 def end_turn(rec: Optional[TurnRecord], token: Any = None) -> Optional[dict]:
     """Write the turn line (ring + JSONL) if the turn was narrated. Never raises."""
     line = None

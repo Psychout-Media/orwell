@@ -929,7 +929,8 @@ def _sync_ledger_section(user: str | None) -> dict:
     recent = _sl.get_recent(user, limit=200)
     return {"meta": {"count": len(recent)}, "recent": recent,
             "beltTotals": _sl.get_belt_totals(user),
-            "driverTotals": _sl.get_driver_totals(user)}
+            "driverTotals": _sl.get_driver_totals(user),
+            "accuracy": _sl.accuracy_report(user)}  # ORW-1252: the turn contract's season accuracy numbers
 
 
 def _enrichment_section(user: str | None) -> dict:

@@ -627,6 +627,7 @@ def park_pending_unledgered_turn(user: str | None) -> None:
         _drain_pending_fe_writes(k)
         with _LOCK:
             _WINDOW_DISPATCHED.pop(k, None)  # ORW-439: same span as the FE-write count it sits beside
+            _PENDING_CUTS.pop(k, None)  # a casting reply's cuts are not a game turn's
         logger.info("[orwell] sync-ledger casting turn user=%s (interview message: not a game turn, not rowed) belts=[%s]", k,
                     ",".join(f"{n}:{c}" for n, c in belts.items()) or "-")
         with _LOCK:
@@ -794,6 +795,10 @@ def get_steer_counts() -> dict[str, int]:
 _GUARD_SAMPLES_MAX = 200
 _GUARD_SAMPLES: list[dict] = []
 
+# ORW-1252 (turn contract step 7): sentences a guard removed from a shown reply, counted per turn row. `note_guard_sample` feeds this buffer; `record_turn` drains it
+# into the row as `sentencesCut` (total) and `cutsByGuard` ({guard id: sentences}). A counter by guard id, never the text.
+_PENDING_CUTS: dict[str, dict[str, int]] = {}
+
 
 def note_guard_sample(user: str | None, guard: Any, reason: Any, sentences: Any = 1, chars: Any = 0) -> None:
     """ORW-1061: one applied guard drop into the audit ring (names and small numbers only). Never raises."""
@@ -809,6 +814,10 @@ def note_guard_sample(user: str | None, guard: Any, reason: Any, sentences: Any 
         with _LOCK:
             _GUARD_SAMPLES.append(row)
             del _GUARD_SAMPLES[:-_GUARD_SAMPLES_MAX]
+            if row["sentences"] and row["guard"]:
+                pc = _PENDING_CUTS.setdefault(_key(user), {})
+                if row["guard"] in pc or len(pc) < _MAX_NAMES:
+                    pc[row["guard"]] = pc.get(row["guard"], 0) + row["sentences"]
     except Exception:  # pragma: no cover
         pass
 
@@ -876,6 +885,54 @@ def get_driver_totals(user: str | None) -> dict[str, Any]:
     return {"turns": n, "narratorToolTurns": nt, "beltDrivenTurns": bt,
             "narratorOnly": split["narrator"], "beltOnly": split["belt"], "both": split["both"], "none": split["none"],
             "planOnly": split["plan"], "planCommitTurns": pt, "actFirstTurns": af, "engineFlowTurns": flow, "unledgeredTurns": unl, "errorTurns": err, "castingTurns": _CASTING_TURNS.get(k, 0), "narratorToolRate": round(nt / n, 3) if n else None, "beltDrivenRate": round(bt / n, 3) if n else None}
+
+
+#: ORW-1252: belt names the report reads. Reply written again (the model was asked for a second try); the plain engine line shown instead of the reply; an engine event
+#: (an exit or a ceremony step in the player's room) the reply did not voice, found and re-grounded after the fact.
+REDO_BELTS = ("reply-redo",)
+FALLBACK_LINE_BELT_PREFIXES = ("fallback-line:", "forced-tool-fallback-line")
+UNVOICED_BELT_MARKER = "unvoiced"
+
+
+def accuracy_report(user: str | None, session: str | None = None) -> dict:
+    """ORW-1252 - the season accuracy numbers of the turn contract, from the retained ledger rows (optionally one ``session``, the season's game session id).
+    Numbers only, no thresholds. ``sentencesCut`` / ``repliesWithCuts`` / ``cutsByGuard``: text the guards removed from shown replies; ``desyncTurns``; ``redoTurns`` /
+    ``redoRate``; ``fallbackLineTurns``; ``unvoicedEngineEventTurns`` (the existing 'not voiced' re-ground belts; the share voiced the same turn is NOT measured, because
+    the number of engine events in the player's room is not recorded, so ``voicedRate`` says so); ``ttfwMedianMs`` from the timing file. Rows written before a field
+    existed count as zero for it."""
+    k = _key(user)
+    with _LOCK:
+        bucket = _load().get(k)
+    rows = [e for e in bucket if isinstance(e, dict)] if isinstance(bucket, list) else []
+    if session is not None:
+        rows = [e for e in rows if e.get("session") == session]
+    n = len(rows)
+    cuts = 0
+    cut_replies = 0
+    by_guard: dict[str, int] = {}
+    for e in rows:
+        c = _clean_int(e.get("sentencesCut"))
+        cuts += c
+        cut_replies += 1 if c else 0
+        for g, v in (e.get("cutsByGuard") or {}).items() if isinstance(e.get("cutsByGuard"), dict) else ():
+            by_guard[str(g)] = by_guard.get(str(g), 0) + _clean_int(v)
+
+    def _belts(e):
+        return [str(b) for b in (e.get("beltsFired") or {})] if isinstance(e.get("beltsFired"), dict) else []
+
+    redo = sum(1 for e in rows if any(b.startswith(REDO_BELTS) for b in _belts(e)))
+    fb = sum(1 for e in rows if any(b.startswith(FALLBACK_LINE_BELT_PREFIXES) for b in _belts(e)))
+    unv = sum(1 for e in rows if any(UNVOICED_BELT_MARKER in b for b in _belts(e)))
+    try:
+        from src import orwell_ttfw
+        med = orwell_ttfw.median_ttfw_ms()
+    except Exception:  # failsoft-ok: timing is optional
+        med = None
+    return {"turns": n, "sentencesCut": cuts, "repliesWithCuts": cut_replies, "cutsByGuard": by_guard,
+            "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),
+            "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None,
+            "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": "not measured",
+            "ttfwMedianMs": med}
 
 
 def _drain_pending_belts(user_key: str) -> dict[str, int]:
@@ -1068,6 +1125,8 @@ def record_turn(
         drained_forced = _drain_pending_forced(k)
         drained_fe_writes = _drain_pending_fe_writes(k)
         with _LOCK:
+            drained_cuts = _PENDING_CUTS.pop(k, None) or {}
+        with _LOCK:
             drained_dispatch = _WINDOW_DISPATCHED.pop(k, None)  # ORW-439: the between-turn dispatch record is consumed with the other between-turn buffers
         expl = _clean_gap_explanation(gap_explanation)
         merged_belts = _clean_belt_map(belts_fired)
@@ -1095,6 +1154,10 @@ def record_turn(
             belts_fired=merged_belts,
             forced_choice=merged_forced,
         )
+        entry["sentencesCut"] = sum(drained_cuts.values())  # ORW-1252: sentences the guards removed from this turn's reply
+        entry["cutsByGuard"] = dict(drained_cuts)
+        if turn_token and entry["turnId"] in ("", entry["session"]):
+            entry["turnId"] = f"{entry['session'][:60]}#{turn_token}"  # ORW-1225 (b): a real per-turn id; the caller passes the session id as turn_id
         # S6b beat-continuity check: the board must not move MORE than this turn's counted stale
         # rejections explain. `beatSeqBefore` should pick up where the last turn's `beatSeqAfter`
         # left off; a positive gap beyond `staleRejections` is an UNACCOUNTED board move — a fold
@@ -1158,6 +1221,10 @@ def record_turn(
             # (the baseline stays at the last COMMITTED turn). Merge back (other threads may have buffered
             # new fires meanwhile). Then re-raise for the outer fail-soft handler to log-and-swallow.
             with _LOCK:
+                if drained_cuts:
+                    rc = _PENDING_CUTS.setdefault(k, {})
+                    for _g, _n in drained_cuts.items():
+                        rc[_g] = rc.get(_g, 0) + _n
                 if drained_fe_writes:
                     _PENDING_FE_WRITES[k] = _PENDING_FE_WRITES.get(k, 0) + drained_fe_writes
                 if drained_dispatch:  # ORW-439: the dispatch record goes back with the FE-write count it explains
@@ -1218,6 +1285,7 @@ def clear(user: str | None) -> None:
         _PENDING_STALE.pop(k, None)
         _PENDING_FORCED.pop(k, None)
         _PENDING_FE_WRITES.pop(k, None)
+        _PENDING_CUTS.pop(k, None)
         _WINDOW_DISPATCHED.pop(k, None)  # ORW-439
         _PARKED_BELTS.pop(k, None)
         _PARKED_FORCED.pop(k, None)
