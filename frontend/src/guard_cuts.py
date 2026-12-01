@@ -9,6 +9,7 @@ model for one corrected re-voice instead of leaving the reply without its closin
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import logging
 import threading
@@ -39,43 +40,79 @@ def _key(owner) -> str:
 
 
 # ORW-1259 (R5-2): THE cut ledger. Every place that removes, withholds or replaces reply text calls `record_cut` (directly or through `agent_loop._note_cut` / `chat_helpers._record_guard_cut`,
-# which both end here). One call = one journal line with the stable prefix LEDGER_PREFIX (rule, characters, round, turn id, rewrite flag; never text) and one count per rule in the owner's
-# pending ledger, which `orwell_sync_ledger.record_turn` drains into the turn row (`cutLedger`) for the season accuracy report. `reset_turn_context` / `set_turn_context` give the cut its round
-# and turn id without every call site carrying them.
+# which both end here). One call = one journal line with the stable prefix LEDGER_PREFIX (rule, characters, round, turn id, rewrite flag; never text) and one count per rule in the pending
+# ledger of the (owner, session), which `orwell_sync_ledger.record_turn` drains into the turn row (`cutLedger`) for the season accuracy report. The rule for the numbers: the characters
+# a turn's lines add up to equal the characters the player did not get. Keyed by owner AND session (two sessions of one account never share a round, a turn id or a count); idle
+# sessions are dropped after an hour and the map is capped.
 LEDGER_PREFIX = "[orwell] cut-ledger"
-_turn_ctx: Dict[str, dict] = {}                      # owner -> {"turn": id, "round": n}
-_ledger_pending: Dict[str, Dict[str, list]] = {}      # owner -> rule -> [cuts, chars], drained into the turn row
-_ledger_total: Dict[str, Dict[str, list]] = {}        # owner -> rule -> [cuts, chars], since start (bounded by rule names)
+_ctx_session: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("orwell_cut_ledger_session", default=None)
+_turn_ctx: Dict[str, dict] = {}                      # (owner|session) -> {"turn": id, "round": n, "ts": t}
+_ledger_pending: Dict[str, Dict[str, list]] = {}      # (owner|session) -> rule -> [cuts, chars], drained into the turn row
+_ledger_total: Dict[str, Dict[str, list]] = {}        # (owner|session) -> rule -> [cuts, chars], since start
+_ledger_touch: Dict[str, float] = {}
 _MISMATCH_RULE = "round-text-mismatch"
+_MAX_SESSIONS = 200
+_IDLE_S = 3600.0
 
 
-def set_turn_context(owner, turn_id=None, round_no=None) -> None:
-    """Remember the running turn's id and round for the owner's next ledger lines. Never raises."""
+def _lkey(owner, session=None) -> str:
+    sess = session if session is not None else _ctx_session.get()
+    return f"{_key(owner)}|{'' if sess is None else str(sess)[:80]}"
+
+
+def _prune_locked(now: float) -> None:
+    stale = [k for k, t in _ledger_touch.items() if now - t > _IDLE_S]
+    if len(_ledger_touch) - len(stale) > _MAX_SESSIONS:
+        keep = sorted(_ledger_touch, key=_ledger_touch.get)[:len(_ledger_touch) - _MAX_SESSIONS]
+        stale = list(set(stale) | set(keep))
+    for k in stale:
+        for book in (_turn_ctx, _ledger_pending, _ledger_total, _ledger_touch):
+            book.pop(k, None)
+
+
+def set_turn_context(owner, turn_id=None, round_no=None, session=None) -> None:
+    """Remember the running turn's session, id and round for the next ledger lines of this (owner, session). Never raises."""
     try:
+        if session is not None:
+            _ctx_session.set(str(session))
+        now = time.monotonic()
         with _lock:
-            c = _turn_ctx.setdefault(_key(owner), {})
+            k = _lkey(owner, session)
+            c = _turn_ctx.setdefault(k, {})
             if turn_id is not None:
                 c["turn"] = str(turn_id)[:64]
             if round_no is not None:
                 c["round"] = int(round_no)
+            _ledger_touch[k] = now
+            _prune_locked(now)
     except Exception:  # failsoft-ok: a context note never breaks the reply
         pass
 
 
-def _ledger_write(rule: str, chars: int, owner, round_no, turn_id, rewrite, extra: str = "") -> None:
-    """The one writer: a journal line and a pending count. Own try: it can never raise into the reply path."""
+def _ledger_write(rule: str, chars: int, owner, round_no, turn_id, rewrite, extra: str = "", *, session=None, save: bool = False) -> None:
+    """The one writer: a journal line and a count. Own try: it can never raise into the reply path. `save`: the line comes from the save, after the turn's row was written: the count goes
+    straight into that row (when it is this turn's row), else into the pending ledger."""
     try:
-        k = _key(owner)
+        k = _lkey(owner, session)
+        now = time.monotonic()
+        into_row = False
         with _lock:
             ctx = _turn_ctx.get(k) or {}
             rn = ctx.get("round") if round_no is None else round_no
             tid = ctx.get("turn") if turn_id is None else turn_id
-            for book in (_ledger_pending, _ledger_total):
+            turn_tok = ctx.get("turn")
+        if save:
+            try:
+                from src import orwell_sync_ledger as _led
+                into_row = bool(_led.amend_cut_ledger(owner, turn_tok, rule, int(chars)))
+            except Exception:  # failsoft-ok: falls back to the pending ledger
+                into_row = False
+        with _lock:
+            _ledger_touch[k] = now
+            books = (_ledger_total,) if into_row else (_ledger_pending, _ledger_total)
+            for book in books:
                 per = book.setdefault(k, {})
-                if rule not in per and len(per) >= _MAX_GUARDS:
-                    per_rule = "overflow"
-                else:
-                    per_rule = rule
+                per_rule = "overflow" if (rule not in per and len(per) >= _MAX_GUARDS) else rule
                 row = per.setdefault(per_rule, [0, 0])
                 row[0] += 1
                 row[1] += int(chars)
@@ -85,22 +122,46 @@ def _ledger_write(rule: str, chars: int, owner, round_no, turn_id, rewrite, extr
         pass
 
 
-def record_round_text_mismatch(owner, stored_chars: int, rounds_chars: int, msg_id=None) -> None:
-    """ORW-1259 (R5-3): the stored text and the joined round texts disagreed at save. One ledger line with both lengths; counted under its own rule name. Never raises."""
-    _ledger_write(_MISMATCH_RULE, abs(int(stored_chars) - int(rounds_chars)), owner, None, msg_id, True, f" stored={int(stored_chars)} rounds={int(rounds_chars)}")
+def record_save_cut(rule: str, chars: int, owner, session=None, msg_id=None, rewrite: bool = False, extra: str = "") -> None:
+    """ORW-1259: a cut made by the SAVE (after the stream and after the turn's row): written straight into that turn's row. Never raises."""
+    _ledger_write(rule, chars, owner, None, msg_id, rewrite, extra, session=session, save=True)
 
 
-def take_ledger(owner) -> Dict[str, dict]:
-    """The owner's pending ledger counts since the last call (consumed): {rule: {"cuts": n, "chars": n}}. The turn row takes them."""
+def record_round_text_mismatch(owner, stored_chars: int, rounds_chars: int, msg_id=None, session=None) -> None:
+    """ORW-1259 (R5-3): the stored text and the joined round texts disagreed at save. One ledger line with both lengths; counted under its own rule name, in this turn's row. Never raises."""
+    record_save_cut(_MISMATCH_RULE, abs(int(stored_chars) - int(rounds_chars)), owner, session, msg_id, True, f" stored={int(stored_chars)} rounds={int(rounds_chars)}")
+
+
+def take_ledger(owner, session=None) -> Dict[str, dict]:
+    """The pending ledger counts of this (owner, session) since the last call (consumed): {rule: {"cuts": n, "chars": n}}. The turn row takes them."""
     with _lock:
-        per = _ledger_pending.pop(_key(owner), {})
+        per = _ledger_pending.pop(_lkey(owner, session), {})
     return {r: {"cuts": v[0], "chars": v[1]} for r, v in sorted(per.items())}
 
 
-def ledger_snapshot(owner=None) -> Dict[str, dict]:
-    """Counts since start, for one owner or (owner None) summed over all: {rule: {"cuts": n, "chars": n}}. Read only."""
+def restore_ledger(owner, session, taken: Dict[str, dict]) -> None:
+    """Put counts taken for a row back when the row's durable write failed. Never raises."""
+    try:
+        with _lock:
+            per = _ledger_pending.setdefault(_lkey(owner, session), {})
+            for r, v in (taken or {}).items():
+                row = per.setdefault(r, [0, 0])
+                row[0] += int(v.get("cuts", 0))
+                row[1] += int(v.get("chars", 0))
+    except Exception:  # failsoft-ok
+        pass
+
+
+def ledger_snapshot(owner=None, session=None) -> Dict[str, dict]:
+    """Counts since start, for one owner (optionally one session) or (owner None) summed over all: {rule: {"cuts": n, "chars": n}}. Read only."""
     with _lock:
-        books = [_ledger_total.get(_key(owner), {})] if owner is not None else list(_ledger_total.values())
+        if owner is None:
+            books = list(_ledger_total.values())
+        elif session is not None:
+            books = [_ledger_total.get(_lkey(owner, session), {})]
+        else:
+            pre = _key(owner) + "|"
+            books = [v for k, v in _ledger_total.items() if k.startswith(pre)]
         out: Dict[str, list] = {}
         for per in books:
             for r, v in per.items():
@@ -111,12 +172,12 @@ def ledger_snapshot(owner=None) -> Dict[str, dict]:
 
 
 def record_cut(guard_id: str, text: str, owner=None, *, corrected: Optional[str] = None, chars: Optional[int] = None,
-               round_no=None, turn_id=None, rewrite: bool = False) -> None:
+               round_no=None, turn_id=None, rewrite: bool = False, session=None) -> None:
     """Record one guard cut: guard id, sentence hash, chars removed. Never logs the text. Never raises."""
     try:
         n_chars = len(str(text or "")) if chars is None else int(chars)
         gid = str(guard_id)
-        _ledger_write(gid, n_chars, owner, round_no, turn_id, rewrite)  # ORW-1259: the ledger line and count, first, in its own try
+        _ledger_write(gid, n_chars, owner, round_no, turn_id, rewrite, session=session)  # ORW-1259: the ledger line and count, first, in its own try
         with _lock:
             if gid not in _counts and len(_counts) >= _MAX_GUARDS:
                 gid = "overflow"
@@ -148,8 +209,8 @@ def record_would_cut(rule: str, n: int = 1, owner=None) -> None:
         with _lock:
             key = str(rule) if (str(rule) in _would or len(_would) < _MAX_GUARDS) else "overflow"
             _would[key] = _would.get(key, 0) + int(n)
-        if owner is not None:  # ORW-1259: the ledger also journals a would-have-matched (nothing was cut), apart from the cut counts
-            logger.info("%s-would rule=%s n=%d id=%s", LEDGER_PREFIX, key, int(n), (_turn_ctx.get(_key(owner)) or {}).get("turn") or "-")
+        if True:  # ORW-1259: the ledger always journals a would-have-matched (nothing was cut; single-tenant has no owner), apart from the cut counts
+            logger.info("%s-would rule=%s n=%d id=%s", LEDGER_PREFIX, key, int(n), (_turn_ctx.get(_lkey(owner)) or {}).get("turn") or "-")
     except Exception:  # failsoft-ok: a counter never breaks the reply
         pass
 
@@ -212,3 +273,4 @@ def reset_for_tests() -> None:
         _turn_ctx.clear()
         _ledger_pending.clear()
         _ledger_total.clear()
+        _ledger_touch.clear()

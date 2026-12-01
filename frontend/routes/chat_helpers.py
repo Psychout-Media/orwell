@@ -12850,7 +12850,7 @@ def _plain_think_fallback(text: str, game: bool):
 
 def clean_thinking_for_save(
     content: str, metadata: dict | None = None, reasoning: str = "", *, game: bool = False,
-    cut_off: bool = False,
+    cut_off: bool = False, owner=None, session_id=None,
 ) -> tuple[str, dict]:
     """Extract thinking from content into metadata. Use for save paths that bypass save_assistant_response.
 
@@ -12870,6 +12870,8 @@ def clean_thinking_for_save(
         content = _strip_partial_think_tag(content)
     info = (_split_game_reasoning(content, cut_off=cut_off) if game else None) or _plain_think_fallback(content, game)
     if info:
+        if game and cut_off and info.get("thinking"):  # ORW-1259: a stopped partial moves text into the reasoning store: one ledger line, never the text
+            _ledger_save_split("save-stopped-partial-split", info, owner, session_id)
         if info.get("thinking"):
             md["thinking"] = info["thinking"]
         if info.get("time"):
@@ -12884,7 +12886,7 @@ def clean_thinking_for_save(
 
 def save_stopped_partial(sess, session_manager, partial: str, base_metadata: dict | None = None, *,
                          reasoning: str = "", game: bool = False, game_moment: Optional[str] = None, game_week: Optional[int] = None, game_day: Optional[int] = None,
-                         announcements: Optional[list] = None, incognito: bool = False):
+                         announcements: Optional[list] = None, incognito: bool = False, owner=None, session_id=None):
     """Persist the partial reply of a turn the client disconnected from (Stop, a dropped connection):
     the ONE save both `chat_routes` disconnect handlers use, so their thinking handling cannot drift.
 
@@ -12894,7 +12896,7 @@ def save_stopped_partial(sess, session_manager, partial: str, base_metadata: dic
     rest reasoning). A game partial left with nothing to show (no narration, no reasoning, no owed cards) is
     not saved, so a reload never shows a blank bubble. M2-6: `game_moment` stamps the in-world moment; the
     announcement cards the player was shown survive a cut-short turn. Returns the saved ChatMessage, or None."""
-    content, md = clean_thinking_for_save(partial, base_metadata, reasoning=reasoning, game=game, cut_off=True)
+    content, md = clean_thinking_for_save(partial, base_metadata, reasoning=reasoning, game=game, cut_off=True, owner=owner, session_id=session_id)
     if game_moment:
         md["game_moment"] = game_moment
     if isinstance(game_week, int) and not isinstance(game_week, bool) and game_week > 0:
@@ -12912,51 +12914,72 @@ def save_stopped_partial(sess, session_manager, partial: str, base_metadata: dic
     return message
 
 
-def _round_join_norm(rounds) -> str:
-    """The text a reload paints from `metadata.round_texts`: each round's narration (think markup removed, as `withhold_game_reasoning` does), the non-blank ones trimmed and joined by a blank line;
-    whitespace collapsed for the comparison."""
+def _ledger_save_split(rule: str, info: dict, owner, session_id) -> None:
+    """ORW-1259: text a save moved out of the reply into the reasoning store: one ledger line (characters, never the text), written into this turn's row. Never raises."""
+    try:
+        from src import guard_cuts
+        guard_cuts.record_save_cut(rule, len(info.get("thinking") or ""), owner, session_id)
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_ledger_save_split:1", _fs_exc)
+
+
+def _round_join_exact(rounds) -> str:
+    """What a reload paints from `metadata.round_texts`, character for character: each round's narration (think markup removed, as `withhold_game_reasoning` does), the non-blank ones trimmed and
+    joined by a blank line."""
     parts = []
     for t in rounds:
         n = _game_narration(t) if isinstance(t, str) else ""
         if isinstance(n, str) and n.strip():
             parts.append(n.strip())
-    return " ".join("\n\n".join(parts).split())
+    return "\n\n".join(parts)
 
 
-def _rebuild_round_texts(content: str, rounds: list) -> list:
-    """ORW-1259 (R5-3): round texts rebuilt from the text that was sent. Same number of rounds (a tool event's round number indexes them). Each round keeps, in order, the sentences the stored text
-    also holds; stored text no round holds goes in front of the next sentence that matches (or at the end, into the last non-blank round). Never adds a sentence the stored text lacks."""
-    sents = [x for x in re.split(r"(?<=[.!?\n])", content or "") if x != ""]
+def _round_join_norm(rounds) -> str:
+    """`_round_join_exact` with whitespace collapsed: the comparison that decides whether the two stores disagree at all."""
+    return " ".join(_round_join_exact(rounds).split())
+
+
+def _rebuild_round_texts(content: str, rounds: list):
+    """ORW-1259 (R5-3): round texts rebuilt from the text that was sent, or None when that cannot be done EXACTLY. Same number of rounds (a tool event's round number indexes them). Each round's sentences
+    are matched, in order, to the stored text's; a round with no match becomes empty; the stored text is then cut at the place each kept round's first matched sentence starts, so the pieces are slices
+    of the stored text itself (nothing added, no new paragraph break). The result must join, the way a reload joins, to the stored text exactly; if it does not, None (the caller logs the mismatch only)."""
+    target = (content or "").strip()
+    if not target:
+        return None
+    base = (content or "").find(target)
+    sents, off = [], 0
+    for x in re.split(r"(?<=[.!?\n])", content or ""):
+        if x:
+            sents.append((off, x))
+            off += len(x)
     nrm = lambda x: " ".join(x.split())
     i = 0
-    out = []
+    firsts = []   # per round: stored offset of its first matched sentence, or None
     for t in rounds:
         n = _game_narration(t) if isinstance(t, str) else ""
-        kept = []
-        for part in ([x for x in re.split(r"(?<=[.!?\n])", n) if x != ""] if isinstance(n, str) else []):
+        first = None
+        for part in ([x for x in re.split(r"(?<=[.!?\n])", n) if x] if isinstance(n, str) else []):
             if not nrm(part):
-                kept.append(part)
                 continue
-            j = next((k for k in range(i, len(sents)) if nrm(sents[k]) == nrm(part)), -1)
+            j = next((k for k in range(i, len(sents)) if nrm(sents[k][1]) == nrm(part)), -1)
             if j < 0:
-                continue  # the player never saw this sentence
-            kept.extend(sents[i:j])
-            kept.append(part)
+                continue
+            if first is None:
+                first = sents[j][0]
             i = j + 1
-        out.append("".join(kept))
-    rest = "".join(sents[i:])
-    if rest.strip():
-        last = max((k for k, t in enumerate(out) if t.strip()), default=len(out) - 1)
-        if last < 0:
-            return [content]
-        out[last] = out[last].rstrip() + ("\n\n" if out[last].strip() else "") + rest.lstrip()
-    if _round_join_norm(out) != " ".join((content or "").split()):  # the walk could not reconcile it: the whole stored text is the last round's
-        out = ["" for _ in out]
-        if out:
-            out[-1] = content
-        else:
-            out = [content]
-    return out
+        firsts.append(first)
+    kept = [k for k, f in enumerate(firsts) if f is not None]
+    out = ["" for _ in rounds]
+    if not kept:
+        if not rounds:
+            return None
+        out[-1] = target
+    else:
+        starts = [base] + [firsts[k] for k in kept[1:]]
+        ends = starts[1:] + [base + len(target)]
+        for k, a0, a1 in zip(kept, starts, ends):
+            out[k] = (content or "")[a0:a1].strip()
+    return out if _round_join_exact(out) == target else None
 
 
 def _reconcile_round_texts(md: dict, content: str, owner, msg_id=None) -> None:
@@ -12971,8 +12994,10 @@ def _reconcile_round_texts(md: dict, content: str, owner, msg_id=None) -> None:
         if joined == stored:
             return
         from src import guard_cuts
-        guard_cuts.record_round_text_mismatch(owner, len(stored), len(joined), msg_id)
-        md["round_texts"] = _rebuild_round_texts(content or "", rounds)
+        guard_cuts.record_round_text_mismatch(owner, len(stored), len(joined), None, msg_id)
+        rebuilt = _rebuild_round_texts(content or "", rounds)
+        if rebuilt is not None:  # only an exact rebuild replaces the stored rounds; otherwise the mismatch is logged and counted, and nothing is rewritten
+            md["round_texts"] = rebuilt
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:_reconcile_round_texts:1", _fs_exc)
 
@@ -13059,10 +13084,12 @@ def save_assistant_response(
     if game:
         full_response = _strip_partial_think_tag(full_response)  # ORW-230: the token cap can land inside a tag
     _think_info = (_split_game_reasoning(full_response) if game else None)
+    if _think_info and _think_info.get("thinking"):
+        _ledger_save_split("save-think-block", _think_info, owner, session_id)  # ORW-1259: the think block of a game reply never shows; counted apart from reply text
     if not _think_info:
         _think_info = _plain_think_fallback(full_response, game)
         if game and _think_info and _think_info.get("thinking"):  # ORW-1259 (R5-2): reply text moved to the reasoning store at save is a removal like any other: ledger line, never the text
-            _record_guard_cut("save-reasoning-split", _think_info.get("thinking") or "", owner)
+            _ledger_save_split("save-reasoning-split", _think_info, owner, session_id)
     if _think_info:
         if _think_info.get("thinking"):
             md["thinking"] = _think_info["thinking"]

@@ -8641,6 +8641,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
             except Exception:
                 _line = _SCENE_CUTAWAY_LINE
             _note_counter(owner, "fallback-line:cutaway" if _line == _SCENE_CUTAWAY_LINE else "fallback-line:engine-true")  # ORW-1252: the plain line stood in for the reply
+            _guard_cuts.record_cut("cutaway-line", "", owner, chars=0)  # ORW-1259: a replacement line stands for the cut scene (removes nothing itself: 0 characters)
             return _GuardedScene(_line, True, True)
         return _GuardedScene("", True, cutaway_emitted)  # drop the fabricated prose
     # A-15 (rehearsal 2026-11-03): ROLE-CLAIM screen on name + role co-occurrence, ellipsis/quote-split announcements joined into
@@ -8692,6 +8693,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
                 _line = (await chat_helpers.guard_emptied_cutaway(owner)) or _SCENE_CUTAWAY_LINE  # ORW-10: 2nd consecutive emptied turn => the plain engine-true line
         except Exception:
             _line = _SCENE_CUTAWAY_LINE
+        _guard_cuts.record_cut("cutaway-line", "", owner, chars=0)  # ORW-1259
         return _GuardedScene(_line, False, True, tuple(role_drops), _pre_repeat, _rewrite)  # ORW-1259 (R5-3): the mirror pair starts at the text BEFORE the comp-repeat screen, so the cut reaches round_texts
     return _GuardedScene(guarded, False, cutaway_emitted, tuple(role_drops), _pre_repeat, _rewrite)
 
@@ -10792,6 +10794,7 @@ async def _stream_agent_loop_impl(
     # resolves no policy ⇒ byte-identical (no reasoning override on the general assistant).
     _call_class = "casting" if game_mode == "casting" else ("narration" if _is_live_game else None)
     _guard_cuts.take_turn_cuts(owner)  # ORW-1208: this turn starts with no remembered cut text
+    _guard_cuts.set_turn_context(owner, turn_id="-", round_no=0, session=session_id)  # ORW-1259: this turn's cut ledger lines belong to this (owner, session)
     _guard_cuts.take_question_cut(owner)  # ORW-1208: a stale question-cut flag from an earlier turn never triggers this turn's correction
     _TURN_IS_CASTING.set(game_mode == "casting")  # ORW-1208: the game-state text guards (zero-clock) stand down on the casting interview
     _token_policy = None
@@ -11101,6 +11104,9 @@ async def _stream_agent_loop_impl(
         _pd_all_tail = ""
         _pd_rw_cont = False  # ORW-408: the round's flush is the redo's text (a still-conflicting sentence is dropped whole)
         _pd_rw_round = False  # ORW-408: THIS round withheld a sentence (the turn-scoped `_pd_rewrite_used` must not switch the tail check off for LATER rounds; review of #2751)
+        _pd_wall_case = False
+        _pd_withheld_chars = 0  # ORW-1259: characters of the first withheld chunk the player did not get and no other rule already counted (the rest of the round is _pd_tail)
+        _sb_withheld = 0  # ORW-1259: characters of this round the scene breaker withheld AFTER the chunk that fired it (the chunk itself is counted where it fired)
         _pd_tail = ""  # ORW-408: the raw text read (and discarded) AFTER a sentence was withheld; only inspected for a text-protocol tool-call opener
         native_tool_calls = []  # populated if model uses function calling
         # Reset doc streaming state per round
@@ -11799,6 +11805,8 @@ async def _stream_agent_loop_impl(
                             if not _visible_halted:
                                 _game_buf += data["delta"]
                                 _visible_emitted_len = len(round_response)
+                            elif _scene_broken:
+                                _sb_withheld += len(data["delta"])  # ORW-1259: the round's remainder after a scene cut is never shown
                             _complete, _game_buf = _split_complete_sentences(_game_buf, release_number_dot=_opener_halt)
                             if _complete:
                                 _clean = _scrub_game_leak(_complete, record_owner=owner, game=True)
@@ -11884,11 +11892,13 @@ async def _stream_agent_loop_impl(
                                     if (not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
+                                            _pd_wall_case = False
                                             from src.predisplay_check import split_at_first_conflict as _pd_split_fn
                                             _pd_split = _pd_split_fn(_guarded_text, owner, in_quote=_pd_qopen(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
                                             if _pd_split is None and _pw_in != _guarded_text:  # ORW-408: the presence wall cut a sentence: redo it once rather than show the hole
                                                 from src.predisplay_check import split_at_wall_drop as _pd_wall_fn
                                                 _pd_split = _pd_wall_fn(_pw_in, _guarded_text, owner)
+                                                _pd_wall_case = _pd_split is not None
                                                 if _pd_split is not None:
                                                     _pw_carry.clear()  # the cut lines are never shown, so no quote or drop carries on from them
                                         except Exception:  # failsoft-ok: orw408-split-call
@@ -11897,6 +11907,8 @@ async def _stream_agent_loop_impl(
                                             _pd_rw_pending = _pd_split
                                             _pd_rewrite_used = True
                                             _pd_rw_round = True
+                                            # ORW-1259: one cut, attributed to the rule that decided: a wall-drop split is measured on the pre-wall text, so what the presence wall already counted is not counted again
+                                            _pd_withheld_chars = max(0, len(_pd_split.withheld) - (max(0, len(_pw_in or "") - len(_guarded_text or "")) if _pd_wall_case else 0))
                                             _guarded_text = _pd_split.keep
                                     # Greptile P1 (#1746): mirror any DROP back into the raw round
                                     # buffer so a phantom sentence the player never saw also never
@@ -11908,7 +11920,6 @@ async def _stream_agent_loop_impl(
                                     if not _scene_broken:
                                         round_response = _apply_mirror_ops(round_response, _guarded.mirror_ops)
                                     if _pd_rw_pending is not None:
-                                        _guard_cuts.record_cut("predisplay-withhold", "", owner, chars=max(0, len(_pw_in or "") - len(_guarded_text or "")), rewrite=True)  # ORW-1259: the held-back sentence(s) are rewritten
                                         # ORW-408: stored text must equal what was shown: cut the raw round buffer to exactly the emitted text (the earlier emitted text + the kept prefix of this chunk),
                                         # never by searching for the withheld sentence (a guard may have rewritten it, leaving it in the stored text).
                                         round_response = _round_emitted_text + (_guarded_text or "")
@@ -11935,6 +11946,8 @@ async def _stream_agent_loop_impl(
                                     _op_i = tool_call_opener_index(round_response)
                                     if _op_i >= len(_game_buf) and round_response[:_op_i].endswith(_game_buf):
                                         round_response = round_response[:_op_i - len(_game_buf)] + round_response[_op_i:]
+                                if _scene_broken and not _opener_halt:
+                                    _sb_withheld += len(_game_buf)  # ORW-1259: the unfinished sentence held at the cut goes with the rest of the round
                                 _opener_halt = False
                                 _game_buf = ""  # don't carry the pre-opener tail past the halt
                             continue  # narration, not a document — skip the doc-fence path
@@ -12046,6 +12059,7 @@ async def _stream_agent_loop_impl(
                 yield chunk
             # Intercept [DONE] — don't forward until all rounds finish
 
+        _pd_cut_total = (_pd_withheld_chars + len(_pd_tail)) if _pd_rw_pending is not None else 0  # ORW-1259: everything of this round the pre-display check kept from the player (first chunk's withheld part, its buffered remainder and every later chunk)
         if _pd_rw_pending is not None:
             _pd_all_tail = _pd_rw_pending.withheld + _pd_tail
             _pd_op = tool_call_opener_index(_pd_all_tail)
@@ -12057,6 +12071,7 @@ async def _stream_agent_loop_impl(
                     _opener_halted_round = True  # review of #2784: prose after this opener was never shown either, so the storage cut below drops it (ORW-453)
                 _pd_ended_at_prefix = True
                 _pd_rw_pending = None
+                _guard_cuts.record_cut("predisplay-withhold", "", owner, chars=_pd_cut_total, rewrite=False)  # ORW-1259: no continuation: nothing replaces it
             else:
                 # ORW-1156: the narration CLAIMED a change the engine never committed. When the player explicitly asked for exactly that change, commit it through the real tool first (turnIn, claimBed,
                 # moveTo; never an alliance or a deal), so the redo voices a real result; otherwise the redo is told the real state (the correction line) and the claim is gone.
@@ -12108,6 +12123,7 @@ async def _stream_agent_loop_impl(
                     else:
                         _redo = _pd_val or ""
                 _pd_rw_pending = None
+                _guard_cuts.record_cut("predisplay-withhold", "", owner, chars=_pd_cut_total, rewrite=bool(_redo))  # ORW-1259: one line for the whole withheld remainder; a rewrite followed when the redo has text
                 if _redo:
                     round_response += _redo
                     _game_buf = _redo
@@ -12208,6 +12224,8 @@ async def _stream_agent_loop_impl(
                         _pd_kept, _pd_dropped = _pd_drop_fn(_guarded_text, owner, in_quote=_pd_qopen2(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
                     except Exception:  # failsoft-ok: orw408-drop-call
                         _pd_kept, _pd_dropped = _guarded_text, []
+                    if _pd_dropped:  # ORW-1259: the whole sentence(s) the flush dropped: one ledger line
+                        _guard_cuts.record_cut("predisplay-drop", "".join(_pd_dropped), owner)
                     for _pd_d in _pd_dropped:
                         _pd_cut = _pd_d if round_response.rfind(_pd_d) >= 0 else _pd_d.strip()
                         _di = round_response.rfind(_pd_cut)
@@ -12223,6 +12241,8 @@ async def _stream_agent_loop_impl(
                         _round_visible_emitted = True
                     yield f'data: {json.dumps({"delta": _guarded_text})}\n\n'
 
+        if _sb_withheld:
+            _guard_cuts.record_cut("scene-breaker-remainder", "", owner, chars=_sb_withheld)  # ORW-1259: one line for everything the scene cut withheld after the chunk that fired it
         _ts_tail = _ts_seam.finish()  # ORW-1028: a quote the round still has open is closed (unless the halt close below or the pre-display close already did)
         if _ts_tail and not _scene_broken and _round_emitted_text and _speaker_turns.quote_open_at_end(_round_emitted_text):
             _round_emitted_text += _ts_tail

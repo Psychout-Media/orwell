@@ -1876,6 +1876,7 @@ def setup_chat_routes(
                             game_week=(current_game_week(ctx.user) if ctx.game_active else None),
                             game_day=(current_game_day(ctx.user) if ctx.game_active else None),
                             incognito=incognito,
+                            owner=ctx.user, session_id=session,  # ORW-1259: the cut ledger keys its counts by owner and session
                         )
                     raise
                 finally:
@@ -2200,6 +2201,7 @@ def setup_chat_routes(
                                 game_day=(current_game_day(ctx.user) if ctx.game_active else None),
                                 announcements=_owed_anns,
                                 incognito=incognito,
+                                owner=ctx.user, session_id=session,  # ORW-1259
                             )
                     except Exception:
                         logger.exception("Failed to save partial response on disconnect (session %s)", session)
