@@ -75,6 +75,8 @@ READ_ONLY_TOOLS = frozenset({
     # which an engine-only PR skips — the lever-drift trap — so it landed latent on main until an
     # FE-touching PR ran fe-unit.)
     "recordCastGenesis",
+    # ORW-1160: FE infra at the delivery point; records which narrated moves the player saw in hidden saved state. Not a game action, no beat advance, nothing the HUD renders.
+    "noteReplyDelivered",
     "recordWorldSnapshot", "recordNpcTraits", "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "groupsAwaitingWords", "recordAllianceName", "allianceNameTickets", "recordDaySummary", "dayLedger", "recordOffscreenSceneTexture", "recordCompetitionFiction",
     # #1626 (increment 3): `recordProducerProfile` is an FE-driven write-back that DEEPENS the
     # OFF-CAMERA producer persona — it moves only the seeded producer's public voice prose, which
