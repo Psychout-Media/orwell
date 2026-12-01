@@ -103,7 +103,7 @@ def test_duplicate_ids_are_deduped(monkeypatch):
     calls = []
     _wire(monkeypatch,
           '{"moves":[{"id":"npc:1","room":"kitchen"},{"id":"npc:1","room":"backyard"}]}', calls)
-    out = _run(al._auto_move_npc("scene", "x", _HOUSE, "url", "m", {}, "owner"))
+    out = _run(al._auto_move_npc("Houseguest One heads to the kitchen, then thinks about the backyard.", "x", _HOUSE, "url", "m", {}, "owner"))
     assert out == 1
     assert calls == [{"id": "npc:1", "room": "kitchen", "user": "owner"}], "first move per houseguest wins"
 
@@ -114,7 +114,7 @@ def test_moves_are_capped_per_turn(monkeypatch):
     moves = ",".join('{"id":"npc:%d","room":"%s"}' % (i + 1, r) for i, r in enumerate(rooms))
     big_house = [{"id": f"npc:{i+1}", "name": f"HG {i+1}"} for i in range(len(rooms))]
     _wire(monkeypatch, '{"moves":[' + moves + ']}', calls)
-    out = _run(al._auto_move_npc("a big shuffle", "x", big_house, "url", "m", {}, "owner"))
+    out = _run(al._auto_move_npc("A big shuffle: the kitchen, the backyard, bedroom A, bedroom B and the bathroom all change hands.", "x", big_house, "url", "m", {}, "owner"))  # ORW-1072: each destination named
     assert out == al._MAX_NPC_MOVES_PER_TURN
     assert len(calls) == al._MAX_NPC_MOVES_PER_TURN, "never relay more than the per-turn cap"
 
@@ -125,7 +125,7 @@ def test_illegal_or_noop_status_is_not_counted(monkeypatch):
     for status in ("illegal", "noop"):
         calls = []
         _wire(monkeypatch, '{"moves":[{"id":"npc:1","room":"kitchen"}]}', calls, status=status)
-        out = _run(al._auto_move_npc("scene", "x", _HOUSE, "url", "m", {}, "owner"))
+        out = _run(al._auto_move_npc("Houseguest One heads to the kitchen.", "x", _HOUSE, "url", "m", {}, "owner"))
         assert out == 0, f"status={status} must not count as an applied move"
         assert len(calls) == 1, "the call is still issued — the engine rules on it"
 
