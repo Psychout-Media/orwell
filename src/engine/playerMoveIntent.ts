@@ -349,6 +349,7 @@ export function parsePlayerMoveIntent(text: string, current: Room | null, themed
 const FIND_VERB = /^(?:try to find|trying to find|find|finds|finding|look for|looks for|looking for|seek out|seeking out|search for|searching for|track down|tracking down|locate|go find|go look for|go see|go and find)\b\s*/;
 
 const FOLLOW_VERB = /^(?:follow|follows|following|trail|trails|trailing)\b\s*/;
+const JOIN_VERB = /^(?:(?:go|head|walk|come|go ahead and)\s+)?(?:(?:and|to)\s+)?(?:join|meet up with|walk with|walk along with|go with)\s+(?!me\b|us\b)/; // ORW-1181: "walk with <X>", "go join <X>": a plain walk to the named houseguest
 const FOLLOW_TAIL = /\s+(?:inside|outside|indoors|back|in|out|into|to|and|then|wherever|where|so|with|through)\b.*$/;
 
 function personFromClause(raw: string, current: Room | null, themed?: Themed): string | null {
@@ -361,11 +362,13 @@ function personFromClause(raw: string, current: Room | null, themed?: Themed): s
   s = s.replace(/^(?:try to|trying to)\s+(?=find\b)/, "try to ");
   let rest: string | null = null;
   const f = FIND_VERB.exec(s);
+  const jn = JOIN_VERB.exec(s);
   const fo = FOLLOW_VERB.exec(s); // ORW-926: "I follow <X> inside to wherever they went": walking after a person is a move to where that person is (when the player can see them)
   const tk = /^(?:take|bring|lead|walk|guide)\s+me\s+(?:over\s+)?to\s+(.+)$/.exec(s);
   if (f) rest = s.slice(f[0].length);
   else if (tk) rest = tk[1]!;
   else if (fo) rest = s.slice(fo[0].length).replace(FOLLOW_TAIL, "");
+  else if (jn) rest = s.slice(jn[0].length).replace(FOLLOW_TAIL, "");
   else {
     const g = GO_VERB.exec(s);
     if (g) {
