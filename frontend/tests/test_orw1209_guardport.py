@@ -69,3 +69,9 @@ def test_bare_tally_is_judged_against_the_engines_count():
     sig = {"phase": "eviction", "evicted": None, "ballotCounts": [9, 4]}
     assert ch._narration_claims_outcome("Nine to four.", sig, sig) is None  # the engine's own count: not a claim
     assert ch._narration_claims_outcome("Nine to two.", sig, sig)  # a wrong count is a claim
+
+
+def test_a_place_then_a_clock_phrase_is_a_scene_habit_not_the_house_clock():
+    from src.zero_clocks import sentence_states_zero_clock_time_raw as f
+    assert not f("She laughs at a bar at one in the morning.")
+    assert f("At two in the morning the house has gone quiet.")
