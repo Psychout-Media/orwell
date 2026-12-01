@@ -915,7 +915,7 @@ async def ws_session(websocket: WebSocket) -> None:
                                 cid, expected, getattr(e, "beat_seq", None), user)
                     try:
                         from routes.chat_helpers import _handle_stale_beat
-                        await _handle_stale_beat(user, e)
+                        await _handle_stale_beat(user, e, caller="ws_decision")
                         _cur = await orwell_engine.get_game_state(user=user)
                         orwell_engine.remember_pending(_cur, user=user)
                         session_events.publish(sock["canonical"], "game-updated")

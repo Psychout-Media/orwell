@@ -3927,7 +3927,7 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
             # The board moved under this back-fill — reconcile (refresh last-seen to the fresh beatSeq,
             # re-read the board, count it). The write did NOT land (the engine threw before folding), so
             # RE-ATTEMPT once against the reconciled token rather than drop the scene's only fold (#591).
-            await _ch._handle_stale_beat(owner, _e)
+            await _ch._handle_stale_beat(owner, _e, caller="backfill_cas")
             try:
                 result = await fn(*args, expected_beat_seq=_ch.last_beat_seq(owner), **kwargs)
             except Exception as _e2:
@@ -3935,7 +3935,7 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
                     # Board moved AGAIN under the retry — reconcile, then either DEFER (fold-bearing —
                     # CON-11: never let the scene's only consequence evaporate) or skip (a re-derivable
                     # positional belt, unchanged from before).
-                    await _ch._handle_stale_beat(owner, _e2)
+                    await _ch._handle_stale_beat(owner, _e2, caller="backfill_cas_retry")
                     if defer_fold:
                         _ch._defer_fold(owner, fn, args, kwargs, desc=getattr(fn, "__name__", "backfill"))
                     return None
@@ -12969,7 +12969,7 @@ async def _stream_agent_loop_impl(
                                 except Exception as _stale_e:
                                     if not _ch3._is_stale_beat_error(_stale_e):
                                         raise
-                                    await _ch3._handle_stale_beat(owner, _stale_e)
+                                    await _ch3._handle_stale_beat(owner, _stale_e, caller="commit_advance_silently")
                                     try:
                                         _adv = await _oe3.advance_game(
                                             expected_beat_seq=_ch3.last_beat_seq(owner),
@@ -12979,7 +12979,7 @@ async def _stream_agent_loop_impl(
                                     except Exception as _stale_e2:
                                         if not _ch3._is_stale_beat_error(_stale_e2):
                                             raise
-                                        await _ch3._handle_stale_beat(owner, _stale_e2)
+                                        await _ch3._handle_stale_beat(owner, _stale_e2, caller="commit_advance_silently_retry")
                                         _ch3._arm_advance_escalation(owner, "reconciled-board-moved-twice")  # S1b next-round force
                                         try:
                                             from src import log_rings as _lr_adv2
