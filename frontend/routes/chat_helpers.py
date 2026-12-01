@@ -8582,7 +8582,7 @@ def _ec_rooms_named(segment: str, room_names=None) -> list:
     return out
 
 
-def _empty_room_claims(text: str, room_names=None) -> list:
+def _empty_room_claims(text: str, room_names=None, narrow: bool = False) -> list:
     """ORW-386: rooms a sentence calls EMPTY ('the kitchen is empty', 'the kitchen, the living room, the dining room - all of them empty', 'an empty kitchen'). The rooms named in the clause that leads to the
     empty word (cut at but/while/except/only/;) are the ones claimed empty. Skips ((asides)). Pure and engine-free."""
     out: list = []
@@ -8590,6 +8590,8 @@ def _empty_room_claims(text: str, room_names=None) -> list:
     for sentence in re.split(r"(?<=[.!?\n])", clean):
         for m in _EC_EMPTY_WORD_RE.finditer(sentence):
             lead = sentence[:m.start()]
+            if narrow and _EC_PROCESS_EMPTY_RE.search(sentence):
+                continue  # ORW-1377: "the room starts to empty": a process, not a count
             if _EC_NEG_TAIL_RE.search(lead):
                 continue  # "the kitchen is not empty"
             cuts = list(_EC_EMPTY_CUT_RE.finditer(lead))
@@ -8606,7 +8608,11 @@ def _empty_room_claims(text: str, room_names=None) -> list:
                 tail = re.match(r"\s*(?:the\s+|that\s+|this\s+)?(?:\w+\s+){0,2}?\w+(?:\s+room)?", sentence[m.end():])
                 rooms = _ec_rooms_named(tail.group(0), room_names) if tail else []
                 # "Nobody in this kitchen was going to say it" / "nobody in the house would dare": the group is the SUBJECT of a verb, a figure of speech, not a headcount
-                if rooms and not re.match(r"\s*(?:was|were|is|would|could|will|can|dares?|did|does|has|had|knows?|wants?|cares?|cared|ever|should|needs?|needed|may|might)\b", sentence[m.end() + tail.end():], re.IGNORECASE):
+                rest = sentence[m.end() + tail.end():]
+                # ORW-1377: a bare "No one in the dining room stirs" has the group as the subject of a verb; a presence statement ends its clause ("nobody in the kitchen.", "..., nobody in the yard")
+                if narrow and rooms and not re.match(r"\s*(?:$|[.!?,;:\n)\]*_\u2014\u2013-]|(?:and|but|else|at\s+all|anymore|now|right\s+now|tonight)\b)", rest, re.IGNORECASE) and not re.search(r"\b(?:is|was|are|were)$", m.group(0), re.IGNORECASE):
+                    continue
+                if rooms and not re.match(r"\s*(?:was|were|is|would|could|will|can|dares?|did|does|has|had|knows?|wants?|cares?|cared|ever|should|needs?|needed|may|might)\b", rest, re.IGNORECASE):
                     out.append(_EcClaim("empty", 0, sentence.strip()[:100], tuple(rooms)))
                 continue
             if not is_nobody and not _EC_EMPTY_PRED_TAIL_RE.search(lead):
@@ -8624,6 +8630,36 @@ def _empty_room_claims(text: str, room_names=None) -> list:
     return out
 
 
+_EC_TAG_PARA_RE = re.compile(r"^\s*@\[[^\]]+\]")
+_EC_SINGLE_QUOTE_RE = re.compile(r"(?<![\w])['\u2018][^'\u2018\u2019\n]+['\u2019](?!\w)")
+_EC_PROCESS_EMPTY_RE = re.compile(r"\b(?:start(?:s|ed|ing)?|begin(?:s|ning)?|began|about)\s+to\s+empty\b|\bempt(?:ies|ied|ying)\b", re.IGNORECASE)
+
+
+def _ec_blank(s: str) -> str:
+    return re.sub(r"[^\n]", " ", s)
+
+
+def _ec_mask_speech(text: str) -> str:
+    """ORW-1377: `text` with every quotation (double, curly, single) and every speaker-tagged paragraph blanked to spaces (offsets and newlines kept): a head-count is the NARRATOR's statement, never a
+    character's line. An odd number of straight double quotes in a paragraph is ambiguous (the chunk may open inside a quote), so that whole paragraph is blanked (do not act)."""
+    out = []
+    for para in (text or "").split("\n"):
+        if _EC_TAG_PARA_RE.match(para) or para.count('"') % 2 == 1:
+            out.append(_ec_blank(para))
+            continue
+        para = re.sub(r'"[^"]*"', lambda m: _ec_blank(m.group(0)), para)
+        para = re.sub(r"\u201c[^\u201d]*\u201d", lambda m: _ec_blank(m.group(0)), para)
+        if "\u201c" in para and para.rfind("\u201c") > para.rfind("\u201d"):
+            i = para.rfind("\u201c")
+            para = para[:i] + _ec_blank(para[i:])
+        if "\u201d" in para:
+            i = para.find("\u201d")
+            para = _ec_blank(para[:i + 1]) + para[i + 1:]
+        para = _EC_SINGLE_QUOTE_RE.sub(lambda m: _ec_blank(m.group(0)), para)
+        out.append(para)
+    return "\n".join(out)
+
+
 def _ec_num(word: str) -> Optional[int]:
     w = (word or "").lower()
     if w.isdigit():
@@ -8631,11 +8667,15 @@ def _ec_num(word: str) -> Optional[int]:
     return _HC_NUMBER_WORDS.get(w)
 
 
-def _engine_count_claims(text: str, room_names=None) -> list:
-    """Every ENGINE-checkable count STATEMENT in `text` (kinds room / others / house / votes). Pure and engine-free. `room_names` (ORW-466): the season's themed room names."""
+def _engine_count_claims(text: str, room_names=None, narrow: bool = True) -> list:
+    """Every ENGINE-checkable count STATEMENT in `text` (kinds room / others / house / votes). Pure and engine-free. `room_names` (ORW-466): the season's themed room names.
+    ORW-1377: `narrow` (the default) keeps only the narrator's own explicit statement of how many are present: outside any quotation or speaker-tagged line, no sub-group ("the three of us"),
+    no pair idiom ("the two of you"), no competition standing ("still standing"), no process ("starts to empty"). `narrow=False` is the old reading, used only to COUNT what narrowing let through."""
     if not text:
         return []
-    out = _empty_room_claims(text, room_names)
+    if narrow:
+        text = _ec_mask_speech(text)
+    out = _empty_room_claims(text, room_names, narrow)
     if not _HC_NUM_RE.search(text):
         return out
     for m in _EC_ASLEEP_RE.finditer(text):
@@ -8657,9 +8697,11 @@ def _engine_count_claims(text: str, room_names=None) -> list:
         anchored = bool(m.group(1) or m.group(3))
         if n == 2 and not anchored:
             continue  # "the two of us": a pair, not the room
+        if narrow and not anchored and not re.match(r"(?:all|only)\s", m.group(0), re.IGNORECASE):
+            continue  # ORW-1377: "the three of us", "just the five of us": a sub-group unless the sentence says they are ALL (all / only / there are / in here)
         if _EC_SUBGROUP_RE.match(text[m.end():]):
             continue  # "the three of us should ...": a subgroup, not a headcount
-        out.append(_EcClaim("room", n, m.group(0).strip()))
+        out.append(_EcClaim("room", n, m.group(0).strip(), tuple(_ec_rooms_named(m.group(3) or "", room_names)) if narrow else ()))
     for m in _EC_OTHER_RE.finditer(text):
         n = _ec_num(m.group(1))
         if n is not None and n >= 2:  # ORW-1021: "the other one" is a pronoun phrase ("this one or the other one"), never a headcount (5 dev holds, the engine had 0 to 12 others)
@@ -8669,9 +8711,15 @@ def _engine_count_claims(text: str, room_names=None) -> list:
         if n is None or n < 2:
             continue
         who = re.sub(r"\s+", " ", m.group("who").lower())
+        if narrow and (n == 2 and who in ("of us", "of you")):
+            continue  # ORW-1377: "the two of you" is the player plus one: ambiguous between all and others, so the guard does not act
+        if narrow and re.search(r"\bstanding\s*$", m.group(0), re.IGNORECASE):
+            continue  # ORW-1377: people "still standing" are a competition's standings, not a house count
         out.append(_EcClaim("house" if who in ("of us", "of you") else "house-loose", n, m.group(0).strip()))  # "of you" says the player is in the count too
     for m in _EC_GATHERED_RE.finditer(text):
         n = _ec_num(m.group(1))
+        if narrow and re.search(r"\bstill\s+standing\b", m.group(0), re.IGNORECASE):
+            continue  # ORW-1377: a competition's standings
         if n is not None and n >= 3:  # a pair or less is no gathering
             out.append(_EcClaim("room-gathered", n, m.group(0).strip()))
     for m in _EC_VOTES_RE.finditer(text):
@@ -8700,7 +8748,7 @@ def _engine_counts_of(whereabouts) -> Optional[dict]:
         return {"room": c["room"], "others": c["others"], "house": c["house"],
                 "voters": v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None,
                 "asleep": a if isinstance(a, int) and not isinstance(a, bool) and a >= 0 else None,
-                "rooms": rooms, **({"room_names": room_names_of(whereabouts)} if room_names_of(whereabouts) else {})}  # ORW-466: the season's room names, for the re-ground wording
+                "rooms": rooms, "own_room": str(whereabouts.get("room") or ""), **({"room_names": room_names_of(whereabouts)} if room_names_of(whereabouts) else {})}  # ORW-466: the season's room names, for the re-ground wording
     except Exception:
         return None
 
@@ -8709,6 +8757,8 @@ def _engine_count_ok(claim, c: dict) -> bool:
     """Does the engine's count back this stated count? A tally may carry one extra ballot (the HOH breaks a tie)."""
     n = claim.n
     if claim.kind == "room":
+        if claim.rooms and c.get("own_room") and c["own_room"] not in claim.rooms:
+            return True  # ORW-1377: a count anchored to ANOTHER room than the player's is not the number this guard compares
         # ORW-1021: an unanchored "all sixteen of us" at a gathering is the whole house, not a count of this room (a room claim needs the "in here" anchor to bind to the room)
         return n == c["room"] or (n == c["house"] and not _EC_ROOM_ANCHOR_TAIL_RE.search(claim.text))
     if claim.kind == "room-gathered":
@@ -8731,12 +8781,23 @@ def _engine_count_ok(claim, c: dict) -> bool:
     return True
 
 
-def _engine_count_mismatch(text: str, c: Optional[dict], claims=None):
+def _engine_count_mismatch(text: str, c: Optional[dict], claims=None, raw=None, user=None):
+    """The first stated count the engine contradicts, or None. ORW-1377: when nothing is held, what the OLD (wider) reading would have held and the narrowed one let through is only COUNTED
+    (ledger rule `engine-count-narrowed`; a number, never the text). `raw`: the unmasked sentence (the wall passes the masked slice as `text`)."""
     if not c:
         return None
     for claim in (_engine_count_claims(text, c.get("room_names")) if claims is None else claims):
         if not _engine_count_ok(claim, c):
             return claim
+    try:
+        kept = {(k.kind, k.n) for k in (_engine_count_claims(text, c.get("room_names")) if claims is None else claims)}
+        would = [k for k in _engine_count_claims(raw if raw is not None else text, c.get("room_names"), narrow=False)
+                 if (claims is None or k.kind in _PREMIERE_COUNT_KINDS) and (k.kind, k.n) not in kept and not _engine_count_ok(k, c)]
+        if would:
+            from src import guard_cuts
+            guard_cuts.record_would_cut("engine-count-narrowed", len(would), user)
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_engine_count_mismatch:1", _fs_exc)
     return None
 
 
@@ -8790,33 +8851,34 @@ async def screen_headcount_wall(user, text: str) -> str:
     Fail-open: any hiccup returns `text` unchanged."""
     try:
         _rn = turn_room_names(user)  # ORW-466: "the Galley is empty" is a room claim too (no engine read)
-        if not text or not text.strip() or _turn_is_casting() or not _sentence_has_headcount_claim(text, _rn):
+        # ORW-1377: the cheap pre-filter reads the OLD (wide) claims so a sentence the narrowed predicate lets through is still COUNTED (`engine-count-narrowed`); the same engine read as before
+        if not text or not text.strip() or _turn_is_casting() or not (_headcount_claims(text) or _engine_count_claims(text, _rn, narrow=False)):
             return text
         ent = await _live_headcount_entrance(user)
         counts = None
         if ent is None:
-            if not _engine_count_claims(text, _rn):
-                return text
             counts = await _live_engine_counts(user)
             if counts is None:
                 return text
         elif any(c.kind in _PREMIERE_COUNT_KINDS for c in _engine_count_claims(text, _rn)):
             counts = await _live_engine_counts(user)
         kept = []
+        _mtext, _pos = _ec_mask_speech(text), 0  # ORW-1377: quotes and speaker-tagged lines are read on the whole chunk, then cut per sentence
         for part in re.split(r"(?<=[.!?\n])", text):
+            mpart, _pos = _mtext[_pos:_pos + len(part)], _pos + len(part)
             if ent is not None:
                 bad = _headcount_mismatch(part, ent)
                 if bad is not None:
                     _note_headcount_hold(user, bad, ent)
                     _record_guard_cut("headcount-wall", part, user)  # ORW-1208
                     continue  # DROP — a count the engine contradicts never reaches the player
-                pbad = _engine_count_mismatch(part, counts, [c for c in _engine_count_claims(part, _rn) if c.kind in _PREMIERE_COUNT_KINDS])  # ORW-1094
+                pbad = _engine_count_mismatch(mpart, counts, [c for c in _engine_count_claims(mpart, _rn) if c.kind in _PREMIERE_COUNT_KINDS], raw=part, user=user)  # ORW-1094
                 if pbad is not None:
                     _note_engine_count_hold(user, pbad, counts)
                     _record_guard_cut("engine-count-wall", part, user)  # ORW-1208
                     continue
             else:
-                ebad = _engine_count_mismatch(part, counts)
+                ebad = _engine_count_mismatch(mpart, counts, raw=part, user=user)
                 if ebad is not None:
                     _note_engine_count_hold(user, ebad, counts)
                     _record_guard_cut("engine-count-wall", part, user)  # ORW-1208
@@ -8840,7 +8902,7 @@ async def screen_streamed_headcount(user, sentence: str) -> bool:
         ent = await _live_headcount_entrance(user)
         if ent is None and eclaims:
             counts = await _live_engine_counts(user)
-            ebad = _engine_count_mismatch(sentence, counts, eclaims)
+            ebad = _engine_count_mismatch(sentence, counts, eclaims, user=user)
             if ebad is None:
                 return True
             _note_engine_count_hold(user, ebad, counts)
@@ -8850,7 +8912,7 @@ async def screen_streamed_headcount(user, sentence: str) -> bool:
             pclaims = [c for c in eclaims if c.kind in _PREMIERE_COUNT_KINDS]  # ORW-1094: entrances and the toast check these too
             if ent is not None and pclaims:
                 counts = await _live_engine_counts(user)
-                pbad = _engine_count_mismatch(sentence, counts, pclaims)
+                pbad = _engine_count_mismatch(sentence, counts, pclaims, user=user)
                 if pbad is not None:
                     _note_engine_count_hold(user, pbad, counts)
                     return False
