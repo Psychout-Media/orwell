@@ -49,9 +49,9 @@ describe("the snapshot is the board through the premiere", () => {
   }
 });
 
-describe("isolation: the off-screen society is identical with the opt-in", () => {
+describe("with no move held back, the opt-in leaves the off-screen society byte-identical", () => {
   for (const seed of [41, 58]) {
-    it(`seed ${seed}: 60 messages with ticks, a ceremony that seats the player, advances`, async () => {
+    it(`seed ${seed}: 60 opted-in messages (ticks, advances, a ceremony that seats the player): base map, stream draws and engine export equal the run without the opt-in`, async () => {
       const run = async (wf: boolean) => {
         const { mcp, sess } = await start(seed, `iso-${seed}`);
         sess.live.playedGame = true;

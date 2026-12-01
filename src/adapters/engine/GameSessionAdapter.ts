@@ -1562,6 +1562,7 @@ export class GameSessionAdapter implements GameSession {
     const me = this.house.player.id;
     const wasHere = new Map<EntityId, Room>(this.deferredRoomMoves.map((d) => [d.id, this.presence!.get(d.id) as Room] as const));
     const moved = this.flushDeferredRoomMoves();
+    if (this.sendOccupancy && moved.length > 0) this.sendOccupancy = new Map([...this.sendOccupancy, ...moved.map((mid) => [mid, this.presence!.get(mid) as Room] as const)]) as Occupancy; // an arrival the player is shown this turn is in the room for this turn's scenes (witnessing follows what the player saw)
     this.settling = true;
     try { this.gatherForCeremony(); } finally { this.settling = false; } // the same seating `whereabouts` runs first, so the snapshot and the board are one read
     const room = this.presence.get(me) as Room;
