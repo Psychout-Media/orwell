@@ -17973,7 +17973,6 @@ export class GameSessionAdapter implements GameSession {
     const partnersNow: ReadonlySet<EntityId> = this.minuteMapOn() && playerRoom !== undefined ? this.partnerIdsHere(playerRoom) : new Set<EntityId>(); // S5
     for (const p of plans) {
       if (p.place === "diary-room" || !where.has(p.actor)) continue;
-      if (process.env.DBG) console.error('PLAN', p.actor, p.place, presence.get(p.actor), partnersNow.has(p.actor));
       if (partnersNow.has(p.actor) && p.place !== presence.get(p.actor)) continue; // S5 (TC-2.6): with the setting on a planned walk never takes the player's conversation partner out of the room; only a routine's hard slot in the minute step (or production) does
       if ((p.goalId || p.nightOwl || p.drawn) && p.with.includes(house.player.id) && !approachAllowed(p)) continue;
       if (this.minuteMapOn() && p.place !== presence.get(p.actor) && this.holdsForRoomRate(p.actor, p.place, { category: classifyPlan(p), source: "plan-walk" })) continue; // S4: a planned walk into or out of the player's room waits when the room has had its two in ten messages
