@@ -2608,6 +2608,11 @@ export interface NpcVoiceView {
    */
   currentRead?: { toward: string; drift: "warming" | "cooling" | "steady" };
   /**
+   * ORW-1080: their first impression of the player has come back to them: what they took the player for on day one (`firstTook`), whether it `held` or they had the player
+   * wrong, and whether they are close enough now to tell the player straight (`openly`). Closed words only; never the sealed day-one clause, never a number. Absent otherwise.
+   */
+  dayOneBack?: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean };
+  /**
    * Feature 0096 — the Vault-SAFE `rivalry` tone hint: present ONLY for the houseguest currently held
    * as the player's emergent NEMESIS (a sustained, not spiked, threat-toward-player elevation of the
    * existing 0085 campaign + 0086 drive layer), and ONLY inside a live scene with them (no cold-open
@@ -2665,6 +2670,11 @@ export interface PresentKnowledgeView {
    */
   mood?: string;
   currentRead?: { toward: string; drift: "warming" | "cooling" | "steady" };
+  /**
+   * ORW-1080: their first impression of the player has come back to them: what they took the player for on day one (`firstTook`), whether it `held` or they had the player
+   * wrong, and whether they are close enough now to tell the player straight (`openly`). Closed words only; never the sealed day-one clause, never a number. Absent otherwise.
+   */
+  dayOneBack?: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean };
   rivalry?: { tone: "simmering" | "open" };
   /** ORW-314: the same stated reasons `npcVoice` carries, pushed so the narrator voices the DECIDER's reason without the under-called tool. */
   statedReasons?: StatedReasonView[];
