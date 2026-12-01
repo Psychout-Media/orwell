@@ -8630,29 +8630,7 @@ def _empty_room_claims(text: str, room_names=None, narrow: bool = False) -> list
     return out
 
 
-_EC_TAG_PARA_RE = re.compile(r"^\s*@\[[^\]]+\]")
-_EC_TAG_RE = re.compile(r"@\[[^\]]+\]")
-_EC_SINGLE_QUOTE_RE = re.compile(r"(?<![\w])['\u2018][^'\u2018\u2019\n]+['\u2019](?!\w)")
 _EC_PROCESS_EMPTY_RE = re.compile(r"\b(?:start(?:s|ed|ing)?|begin(?:s|ning)?|began|about)\s+to\s+empty\b|\bempt(?:ies|ied|ying)\b", re.IGNORECASE)
-
-
-def _ec_blank(s: str) -> str:
-    return re.sub(r"[^\n]", " ", s)
-
-
-def _ec_mask_speech(text: str, in_quote: bool = False) -> str:
-    """ORW-1377: `text` with SPEECH blanked to spaces (offsets and length kept): every quoted span (double, curly, single) and the spoken part of a speaker-tagged paragraph that has no quote marks of its own.
-    A head-count is the NARRATOR's statement; narration beside a quote, in the same paragraph, is still read. `in_quote`: the round's carried state (an earlier chunk left a quote open); without it, the text
-    outside balanced pairs is narration and an unbalanced tail is speech from its last unmatched mark onward. The speaker tag itself is blanked, so masking twice changes nothing."""
-    from src.predisplay_check import _outside_quotes
-    out = []
-    for para, masked in zip((text or "").split("\n"), _outside_quotes(text or "", in_quote).split("\n")):
-        if _EC_TAG_PARA_RE.match(para) and not re.search(r"[\"\u201c\u201d]", para) and not in_quote:
-            out.append(_ec_blank(para))  # a tagged line with no quote marks is all speech
-            continue
-        masked = _EC_TAG_RE.sub(lambda m: _ec_blank(m.group(0)), masked)
-        out.append(_EC_SINGLE_QUOTE_RE.sub(lambda m: _ec_blank(m.group(0)), masked))
-    return "\n".join(out)
 
 
 def _ec_num(word: str) -> Optional[int]:
@@ -8664,12 +8642,10 @@ def _ec_num(word: str) -> Optional[int]:
 
 def _engine_count_claims(text: str, room_names=None, narrow: bool = True) -> list:
     """Every ENGINE-checkable count STATEMENT in `text` (kinds room / others / house / votes). Pure and engine-free. `room_names` (ORW-466): the season's themed room names.
-    ORW-1377: `narrow` (the default) keeps only the narrator's own explicit statement of how many are present: outside any quotation or speaker-tagged line, no sub-group ("the three of us"),
+    ORW-1377: `narrow` (the default) keeps only an explicit statement of how many are present, by the FORM of the claim (speech handling is exactly main's): no sub-group ("the three of us"),
     no pair idiom ("the two of you"), no competition standing ("still standing"), no process ("starts to empty"). `narrow=False` is the old reading, used only to COUNT what narrowing let through."""
     if not text:
         return []
-    if narrow:
-        text = _ec_mask_speech(text)
     out = _empty_room_claims(text, room_names, narrow)
     if not _HC_NUM_RE.search(text):
         return out
@@ -8776,9 +8752,9 @@ def _engine_count_ok(claim, c: dict) -> bool:
     return True
 
 
-def _engine_count_mismatch(text: str, c: Optional[dict], claims=None, raw=None, user=None):
+def _engine_count_mismatch(text: str, c: Optional[dict], claims=None, user=None):
     """The first stated count the engine contradicts, or None. ORW-1377: when nothing is held, what the OLD (wider) reading would have held and the narrowed one let through is only COUNTED
-    (ledger rule `engine-count-narrowed`; a number, never the text). `raw`: the unmasked sentence (the wall passes the masked slice as `text`)."""
+    (ledger rule `engine-count-narrowed`; a number, never the text)."""
     if not c:
         return None
     for claim in (_engine_count_claims(text, c.get("room_names")) if claims is None else claims):
@@ -8786,7 +8762,7 @@ def _engine_count_mismatch(text: str, c: Optional[dict], claims=None, raw=None, 
             return claim
     try:
         kept = {(k.kind, k.n) for k in (_engine_count_claims(text, c.get("room_names")) if claims is None else claims)}
-        would = [k for k in _engine_count_claims(raw if raw is not None else text, c.get("room_names"), narrow=False)
+        would = [k for k in _engine_count_claims(text, c.get("room_names"), narrow=False)
                  if (claims is None or k.kind in _PREMIERE_COUNT_KINDS) and (k.kind, k.n) not in kept and not _engine_count_ok(k, c)]
         if would:
             from src import guard_cuts
@@ -8836,7 +8812,7 @@ def _note_engine_count_hold(user, bad, c: dict) -> None:
 _PREMIERE_COUNT_KINDS = ("empty", "asleep", "asleep-only", "room-gathered")  # ORW-1175: + the circle's ring count
 
 
-async def screen_headcount_wall(user, text: str, in_quote: bool = False) -> str:
+async def screen_headcount_wall(user, text: str) -> str:
     """ORW-205 — the same-turn headcount wall for one streamed chunk: `text` with every sentence whose
     stated headcount the engine's live entrance count contradicts DROPPED (delimiters preserved for the
     rest, the same `[.!?\\n]` split the presence wall uses, so `_mirror_wall_drop` can mirror it). Cheap hot
@@ -8858,22 +8834,20 @@ async def screen_headcount_wall(user, text: str, in_quote: bool = False) -> str:
         elif any(c.kind in _PREMIERE_COUNT_KINDS for c in _engine_count_claims(text, _rn)):
             counts = await _live_engine_counts(user)
         kept = []
-        _mtext, _pos = _ec_mask_speech(text, in_quote), 0  # ORW-1377: quotes and speaker-tagged lines are read on the whole chunk, then cut per sentence
         for part in re.split(r"(?<=[.!?\n])", text):
-            mpart, _pos = _mtext[_pos:_pos + len(part)], _pos + len(part)
             if ent is not None:
                 bad = _headcount_mismatch(part, ent)
                 if bad is not None:
                     _note_headcount_hold(user, bad, ent)
                     _record_guard_cut("headcount-wall", part, user)  # ORW-1208
                     continue  # DROP — a count the engine contradicts never reaches the player
-                pbad = _engine_count_mismatch(mpart, counts, [c for c in _engine_count_claims(mpart, _rn) if c.kind in _PREMIERE_COUNT_KINDS], raw=part, user=user)  # ORW-1094
+                pbad = _engine_count_mismatch(part, counts, [c for c in _engine_count_claims(part, _rn) if c.kind in _PREMIERE_COUNT_KINDS], user=user)  # ORW-1094
                 if pbad is not None:
                     _note_engine_count_hold(user, pbad, counts)
                     _record_guard_cut("engine-count-wall", part, user)  # ORW-1208
                     continue
             else:
-                ebad = _engine_count_mismatch(mpart, counts, raw=part, user=user)
+                ebad = _engine_count_mismatch(part, counts, user=user)
                 if ebad is not None:
                     _note_engine_count_hold(user, ebad, counts)
                     _record_guard_cut("engine-count-wall", part, user)  # ORW-1208

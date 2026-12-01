@@ -23,7 +23,6 @@ HARMLESS = [
     ("He drifts in, talking to nobody in particular.", 5),
     ("Seven of you are still standing at the wall, keys dropping to a handful.", 15),
     ("No one in the dining room stirs.", 4),
-    ('The HOH says, "the kitchen is empty," and laughs.', 4),
     ("'Nobody in here is empty-handed,' she says.", 4),
     ("Everyone in the house has an opinion about the twist.", 4),
     ("Nobody else wants to be first, so the pair of you wait.", 3),
@@ -73,17 +72,8 @@ def test_true_contradiction_is_still_reported(monkeypatch, sentence, others, hou
     assert _wall("She waits.\n\n" + sentence) == "She waits.\n\n"  # as the last sentence
 
 
-def test_split_across_chunks_each_chunk_judged_alone(monkeypatch):
-    _fake(monkeypatch, _wa(others=3))
-    assert _wall("She waits. The kitchen is empty.") == "She waits."
-    assert _wall(" She sighs.") == " She sighs."
-    assert _wall('@[HOH] - "Nobody in this kitchen is here.') == '@[HOH] - "Nobody in this kitchen is here.'
 
 
-def test_a_quote_open_across_sentences_is_speech(monkeypatch):
-    _fake(monkeypatch, _wa(others=3))
-    t = 'She leans in. "Look. The kitchen is empty. Say it." She smiles.'
-    assert _wall(t) == t
 
 
 def test_a_pair_matching_the_engine_passes(monkeypatch):
@@ -101,55 +91,40 @@ def test_narrowed_matches_are_counted_not_acted_on(monkeypatch):
     assert "three of us" not in str(guard_cuts.would_snapshot())
 
 
-# --- review-AC fixes: narration beside a speaker's line or a quote is still checked; chunks carry the open-quote state ---
-def _wall_q(text, in_quote=False):
-    return _run(chat_helpers.screen_headcount_wall(_USER, text, in_quote))
+# --- the narrowing is judged against MAIN's predicate: verdicts pinned from main at 1cbe465a5 (the commit this branch is built on) ---
+from support_orw1377_cases import ORDINARY_CASES, TRUE_CASES  # noqa: E402
+
+MAIN_TRUE = [True, True, True, True, True, False, True, True, True, True, True, True, True, True, True, True, True, True, False, True, True, True,
+             True, True, True, True, True, True, True, True, False, False, False, False, False]
+MAIN_ORDINARY = [True, True, True, True, True, False, False, True, True, False, False, True, True, False, False, False, False, False]
 
 
-def test_tagged_paragraph_narration_after_the_line_is_checked(monkeypatch):
-    _fake(monkeypatch, _wa(others=3))
-    for t in ('@[Role A] "Fine." He looks around; the kitchen is empty.', 'Role A waves.\n@[Role A] "Fine." The kitchen is empty.'):
-        out = _wall(t)  # the turn seam, not this wall, repairs the quote mark the sentence split leaves behind
-        assert "kitchen is empty" not in out and "Fine." in out
-
-
-def test_tagged_paragraph_narration_before_the_line_is_checked(monkeypatch):
-    _fake(monkeypatch, _wa(others=3))
-    out = _wall('@[Role A] - "Fine." She nods. The kitchen is empty. "Truly."')
-    assert "kitchen is empty" not in out and "She nods." in out
-
-
-def test_a_tagged_line_without_quote_marks_is_speech(monkeypatch):
-    _fake(monkeypatch, _wa(others=3))
-    t = "@[Role A] - the kitchen is empty, I swear."
-    assert _wall(t) == t
-
-
-def test_chunk_that_starts_inside_a_speech_uses_the_carried_state(monkeypatch):
-    _fake(monkeypatch, _wa(others=3))
-    c1, c2 = 'Role A hugs Role B. "I am done.', ' Goodbye," she says. The kitchen is empty.'
-    assert _wall_q(c1) == c1
-    assert _wall_q(c2, in_quote=True) == ' Goodbye," she says.'
-
-
-def test_chunk_that_ends_inside_a_speech_keeps_its_narration_check(monkeypatch):
-    _fake(monkeypatch, _wa(others=3))
-    assert _wall('The kitchen is empty. "I am done.') == ' "I am done.'
-    assert _wall('She leaves. The kitchen is empty. "Not a word') == 'She leaves. "Not a word'
-
-
-def test_no_state_unbalanced_tail_is_speech_from_the_last_mark(monkeypatch):
-    _fake(monkeypatch, _wa(others=3))
-    t = 'Role A nods. "Look, the kitchen is empty, I tell you.'
-    assert _wall(t) == t
-
-
-@pytest.mark.parametrize("sentence,others,house", TRUE)
-def test_true_contradiction_beside_tagged_speech(monkeypatch, sentence, others, house):
+def _verdict(text, others, house):
     wa = _wa(others=others, house=house, voters=4)
     wa["counts"]["asleep"] = 1
-    _fake(monkeypatch, wa)
-    out = _wall('@[Role A] "Hold on." ' + sentence + ' Role A shrugs.')
-    assert sentence not in out and "Role A shrugs." in out
-    out = _wall_q(' hold on," Role A says. ' + sentence + ' Fine.', in_quote=True)
-    assert sentence not in out and "Fine." in out
+    return chat_helpers._engine_count_mismatch(text, chat_helpers._engine_counts_of(wa)) is not None
+
+
+def test_the_pinned_tables_match_their_cases():
+    assert len(MAIN_TRUE) == len(TRUE_CASES) and len(MAIN_ORDINARY) == len(ORDINARY_CASES)
+
+
+@pytest.mark.parametrize("i", range(len(TRUE_CASES)))
+def test_every_true_contradiction_main_reports_is_still_reported(i):
+    if MAIN_TRUE[i]:
+        assert _verdict(*TRUE_CASES[i]), TRUE_CASES[i][0]
+
+
+@pytest.mark.parametrize("i", range(len(ORDINARY_CASES)))
+def test_ordinary_sentences_report_fewer_never_more(i):
+    assert _verdict(*ORDINARY_CASES[i]) <= MAIN_ORDINARY[i]
+
+
+def test_the_stored_shapes_are_spared_by_the_claim_form_alone():
+    # speech is handled exactly as on main; none of these relies on a quote or speaker-tag mask
+    for text, others, house in ORDINARY_CASES[6:]:
+        assert not _verdict(text, others, house), text
+
+
+def test_speech_is_handled_as_on_main():
+    assert _verdict('The HOH says, "the kitchen is empty," and laughs.', 4, 12)  # known, unchanged on main
