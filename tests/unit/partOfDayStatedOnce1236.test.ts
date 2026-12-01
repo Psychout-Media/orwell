@@ -31,6 +31,19 @@ describe("the part of the day is stated once, with its light", () => {
     expect(st[0]).not.toMatch(/NOT night/);
   });
 
+  it.each([
+    ["late night, Day 1", /not yet dawn/],
+    ["night, Day 1", /not yet the dead of late night/],
+    ["evening, Day 1", /NOT night/],
+    ["afternoon, Day 1", /not yet evening/],
+    ["midday, Day 1", /not morning any more/],
+    ["morning, Day 1", /not yet the high bright noon/],
+  ])("%s: the one statement also says what the band is not", (band, re) => {
+    const st = statements(renderGameContext(withBand(band)));
+    expect(st).toHaveLength(1);
+    expect(st[0]).toMatch(re);
+  });
+
   it("the show brief does not state the part of the day a second time (not at the top, not on a change)", () => {
     const v = (band: string) => ({ started: true, beatSeq: 5, player: { id: "player", name: "The Player" }, house: [], clockBand: band, whereabouts: { room: "living-room", present: [], nearby: [], turnsHere: 1, companions: [], tracked: [] } }) as unknown as GameStateView;
     const first = buildShowBrief(v("evening, Day 1"))!;

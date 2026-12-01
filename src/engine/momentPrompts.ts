@@ -720,18 +720,6 @@ const CASTING_INTERVIEW_PROMPT = [
   "and never shows them.",
 ].join("\n");
 
-/** ORW-1236: what the light and the house look like in each part of the day, in words the narrator can play (the band name alone let "evening" drift to "night"). "" for a band with its own line (early morning) or an unknown one. */
-function bandLight(clockBand: string): string {
-  const b = clockBand.toLowerCase();
-  if (b.startsWith("late night")) return " Deep dark outside, the house hushed, most people in bed.";
-  if (b.startsWith("night")) return " Full dark outside the windows, lamps on, the house winding down.";
-  if (b.startsWith("evening")) return " Lamps are coming on while the sky still holds some light (gold, then dusk); it is NOT night yet, so no black sky and no \"night\".";
-  if (b.startsWith("afternoon")) return " Full daylight, the long bright afternoon.";
-  if (b.startsWith("midday")) return " High, bright daylight.";
-  if (b.startsWith("morning")) return " Morning daylight, the house up and moving.";
-  return "";
-}
-
 export const MOMENT_PROMPTS: Record<string, string> = {
   "character-creation": CASTING_INTERVIEW_PROMPT,
   premiere:
@@ -1257,6 +1245,18 @@ function competitionFloorLines(cer: GameStateView["ceremony"]): string[] {
   // ORW-1182: when the player is among those going out, the game reports it; the narrator never plays the player's fall for them.
   lines.push("    If the player is one of those out, report it as plain fact from the house (the game says it; a houseguest or the host says it); never write the player's own fall, steps, thoughts, words or reaction.");
   return lines;
+}
+
+/** ORW-1236: what the light and the house look like in each part of the day, in words the narrator can play (kept out of the lever-drift scan span in this file; the band name alone let "evening" drift to "night"). "" for a band with its own line (early morning) or an unknown one. */
+function bandLight(clockBand: string): string {
+  const b = clockBand.toLowerCase();
+  if (b.startsWith("late night")) return " Deep dark outside, the house hushed, most people in bed; not an early-evening mood, and not yet dawn.";
+  if (b.startsWith("night")) return " Full dark outside the windows, lamps on, the house winding down; not yet the dead of late night.";
+  if (b.startsWith("evening")) return " Lamps are coming on while the sky still holds some light (gold, then dusk); it is NOT night yet, so no black sky and no \"night\".";
+  if (b.startsWith("afternoon")) return " Full daylight, the long bright afternoon; not yet evening, no dusk.";
+  if (b.startsWith("midday")) return " High, bright daylight; not morning any more, not yet the slanting afternoon.";
+  if (b.startsWith("morning")) return " Morning daylight, the house up and moving; not yet the high bright noon.";
+  return "";
 }
 
 export function renderGameContext(view: GameStateView): string {
