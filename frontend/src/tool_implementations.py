@@ -4953,6 +4953,14 @@ async def do_create_character(
             return {"error": await _refusal_with_warm(owner, _authoring_latch.refusal_message()), "exit_code": 1}
     except Exception as e:
         logger.warning("[enrichment] strict genesis pre-finalize gate failed open for %s: %s", owner, e)
+    # ORW-1205: the interview's final step checks move-in readiness: anything unfinished is (re)started now and its
+    # named stage is on /cast-progress for the casting status. The house-entry gate below still holds the first
+    # scene until the profiles are written; photos and the move-in snapshot keep finishing in the background.
+    try:
+        from src import orwell_prewarm as _pw_ready
+        await _pw_ready.ensure_ready(owner)
+    except Exception as e:  # failsoft-ok: the check must never block the finalize
+        logger.info("[cast] readiness check skipped for %s: %s", owner, e)
     try:
         res = await orwell_engine.create_character(
             player_name,

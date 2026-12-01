@@ -126,6 +126,20 @@ describe("the circle's hold always has an exit (ORW-1175)", () => {
     expect(live(s).champagneCircle).toBe("done");
     expect(houseMoves(sb, s)).toBe(true);
   });
+  it("a toast that keeps moving is never cut off: a batch every few messages keeps the circle held past the stall bound", () => {
+    const { sb, s } = circleSession();
+    runToCircle(sb, s);
+    const pe = live(s).premiereEntrance!;
+    const speakers = 1 + pe.order.length;
+    const bound = Math.ceil(speakers / 2) + 3;
+    let n = 0;
+    for (; n < bound * 2 && pe.spoke.length < speakers - 2; n++) {
+      if (n % 5 === 4) sb.session.advanceGame(); // the narrator advances the toast every fifth message: slow, but moving
+      sb.session.noteMessage({ messageId: `m-slow-${n}` });
+      expect(live(s).champagneCircle, `message ${n}`).toBe("gathered");
+    }
+    expect(n).toBeGreaterThan(bound); // it lasted longer than the stall bound without being cut
+  });
   it("one message into the circle leaves it held (the cap never cuts a circle early)", () => {
     const { sb, s } = circleSession();
     runToCircle(sb, s);

@@ -228,6 +228,28 @@ live_game_idle_seconds() {
   return 0
 }
 
+# ORW-1205: seconds since the front end last did casting work (the cast warm, cast photos), or "none". The front end
+# touches the content-free marker `cast-activity` beside its DB while that work runs, because it can run for minutes
+# with no player message (two restarts during one casting interview threw a finished cast and its photos away).
+# Only the file's age is read; a symlink or anything but a regular file is ignored.
+live_game_cast_activity_seconds() {
+  local db="$1" f m now
+  f="$(dirname -- "$(_update_abs_path "$db")")/cast-activity"
+  [[ -f "$f" && ! -L "$f" ]] || { echo none; return 0; }
+  m="$(stat -c %Y -- "$f" 2>/dev/null || true)"
+  [[ "$m" =~ ^[0-9]+$ ]] || { echo none; return 0; }
+  now="$(date +%s)"
+  printf '%s' "$(( now - m ))"
+  return 0
+}
+# The more recent of the two signals (the newer activity wins): $1 chat idle (integer or empty), $2 casting age.
+live_game_merge_idle() {
+  local idle="$1" act="$2"
+  [[ "$act" =~ ^-?[0-9]+$ ]] || { printf '%s' "$idle"; return 0; }
+  if [[ ! "$idle" =~ ^-?[0-9]+$ ]] || (( act < idle )); then printf '%s' "$act"; else printf '%s' "$idle"; fi
+  return 0
+}
+
 # The user that owns the DB: explicit override, else the front-end unit's User=, else `orwell`.
 _live_game_svc_user() {
   local u="${ORWELL_SERVICE_USER:-}" svc
@@ -375,6 +397,7 @@ update_wait_for_idle_game() {
         idle="" ;;
       *) errs=0 ;;
     esac
+    idle="$(live_game_merge_idle "$idle" "$(live_game_cast_activity_seconds "$db")")"   # ORW-1205: casting counts as live
     verdict="$(update_defer_decision "$force" "$idle" "$thr" "$waited" "$max")"
     case "$verdict" in
       run:*)

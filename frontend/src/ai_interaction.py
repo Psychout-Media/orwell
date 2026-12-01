@@ -998,7 +998,7 @@ async def do_manage_session(content: str, session_id: Optional[str] = None, owne
                 owner=owner,
             )
             # Copy messages
-            history = source.get_context_messages()
+            history = source.get_context_messages(current_season_only=False)  # ORW-1206: a fork copies the chat by position, every season kept
             if keep_count > 0:
                 history = history[:keep_count]
             from core.models import ChatMessage as InMemoryMsg

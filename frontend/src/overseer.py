@@ -17,11 +17,13 @@ module promotes that supervision into an overseer that is
 
 Two adapters sit behind :class:`OverseerPort` (mirroring ``NarrativePort`` / ``DeterministicNarrator``):
 
-  * :class:`DeterministicOverseer` — the stub; returns the heuristic verdict and **never calls a
-    model**, so seeded UAT/BDD lanes stay byte-identical and never hit the network.
-  * :class:`LlmOverseer` — the reasoning tier; an injected ``llm_fn`` does the diagnosis over the
-    Vault-free telemetry and proposes one lever. **Fail-soft**: on any error / out-of-contract
-    reply (including a lever outside :data:`LEVERS`) it falls back to the deterministic verdict.
+  * :class:`DeterministicOverseer` — the rule table (``_heuristic_verdict``); returns the heuristic
+    verdict and **never calls a model**, so seeded UAT/BDD lanes stay byte-identical. It is the
+    ONLY source of the lever the runtime dispatches (ORW-1238, see :func:`decide_verdict`).
+  * :class:`LlmOverseer` — a model-backed verdict class. The runtime no longer lets it choose a
+    lever (a sampled reply gave different levers for identical telemetry); the model is used only
+    as an optional, default-off explanation for the admin log (``ORWELL_OVERSEER_EXPLAIN``).
+    **Fail-soft**: on any error / out-of-contract reply it falls back to the deterministic verdict.
 
 Governed by ADR 0003 (error-correct the model's *omissions*, never author content) and ADR 0005
 (act only on the **open set**; the **closed set** stays engine-dictated). Every public method
@@ -50,9 +52,11 @@ LEVELS = ("observation", "action", "anomaly", "escalation")
 #   'shadow' — the 0079 behavior: the overseer diagnoses + LOGS, the inline guardrails still act.
 #   'active' — the 0080 behavior: the overseer's verdict DRIVES the correction (LIVE-only; the
 #              deterministic guardrails are the fail-soft floor underneath). **DEFAULT** since the
-#              owner ruling 2026-07-13 — the deterministic-correction overseer (mark-met / gap-repair
-#              / advance-nudge) is sparse, deterministic-floored, and ships on. (This is NOT the 0081
-#              LLM faithfulness judge, which rides its own `faithfulness_mode()` dial and stays off.)
+#              owner ruling 2026-07-13 — the overseer (mark-met / gap-repair / advance-nudge) is
+#              sparse and ships on. Its lever always comes from the fixed rule table
+#              (``_heuristic_verdict``), never from a model reply (ORW-1238). (This is NOT the 0081
+#              LLM faithfulness judge, which rides its own `faithfulness_mode()` dial and is active
+#              by default — see ``faithfulness.py``.)
 OVERSEER_MODES = ("off", "shadow", "active")
 
 # The truthy spellings of the legacy ORWELL_OVERSEER env flag (its presence ⇒ 'shadow').
@@ -105,6 +109,47 @@ def overseer_mode() -> str:
     # 5) the default — ACTIVE (owner ruling 2026-07-13): ship the deterministic-correction overseer on
     #    by default. Only a truly-unset config reaches here; every explicit dial above still wins.
     return "active"
+
+
+_EXPLAIN_ENV = "ORWELL_OVERSEER_EXPLAIN"
+
+
+def overseer_explain_enabled() -> bool:
+    """ORW-1238 — whether a model is asked to EXPLAIN the overseer's verdict in the admin log.
+
+    Default OFF (env ``ORWELL_OVERSEER_EXPLAIN`` truthy: ``1``/``true``/``yes``/``on``). The model's
+    reply only supplies explanation text; it never chooses the lever. Off ⇒ no model call at all."""
+    try:
+        return os.getenv(_EXPLAIN_ENV, "").strip().lower() in _TRUTHY
+    except Exception:
+        return False
+
+
+async def decide_verdict(signals: "Signals", llm_fn=None, *, timeout: float = 12.0) -> Optional["Verdict"]:
+    """ORW-1238 — the verdict whose lever the runtime dispatches/logs.
+
+    The level, kind and LEVER always come from the fixed rule table (``DeterministicOverseer``).
+    When :func:`overseer_explain_enabled` and an ``llm_fn`` is supplied, the model is asked for a
+    one-line explanation, which is appended to the diagnosis text only. A model error, timeout or
+    odd reply changes nothing. With explain off, ``llm_fn`` is never called."""
+    verdict = DeterministicOverseer().assess(signals)
+    if verdict is None or llm_fn is None or not overseer_explain_enabled():
+        return verdict
+    try:
+        import asyncio
+        import inspect
+        helper = LlmOverseer(llm_fn)
+        raw = llm_fn(helper.build_prompt(signals))
+        if inspect.isawaitable(raw):
+            raw = await asyncio.wait_for(raw, timeout=timeout)
+        parsed = LlmOverseer._extract_json(raw) or {}
+        note = parsed.get("diagnosis")
+        if isinstance(note, str) and note.strip():
+            return Verdict(level=verdict.level, kind=verdict.kind, lever=verdict.lever,
+                           diagnosis=f"{verdict.diagnosis} [model note: {note.strip()[:300]}]")
+    except Exception:
+        pass
+    return verdict
 
 
 def overseer_enabled() -> bool:

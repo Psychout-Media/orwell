@@ -205,7 +205,8 @@ def test_an_open_billing_breaker_on_the_fallback_host_blocks_the_fallback_call(m
 
 
 @pytest.mark.parametrize("bad", [2.5, "abc", True, "2.5"])
-def test_a_malformed_retry_counter_is_exhausted_not_zero(bad):
+def test_a_malformed_retry_counter_is_exhausted_not_zero(bad, monkeypatch):
+    monkeypatch.setattr(op, "check_reshoot_cap", lambda user=None: 3)  # ORW-1205 lowered the default to 1; the counter handling is what is tested
     m = {"a": {"check": {"ok": False}, "source": "generated", "checkRetries": bad},
          "b": {"check": {"ok": False}, "source": "generated"},
          "c": {"check": {"ok": False}, "source": "generated", "checkRetries": 1}}

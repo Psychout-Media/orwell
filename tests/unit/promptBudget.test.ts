@@ -117,3 +117,15 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
     expect(BASE_GAME_MASTER_PROMPT.length).toBeGreaterThanOrEqual(FLOOR);
   });
 });
+
+// ORW-1227 (Ryne 12-01): a line to the whole room is answered aloud by one or two houseguests, the rest react in narration; anyone the player's words involve may also answer.
+describe("ORW-1227 room-wide replies", () => {
+  it("the narrator rule says one or two answer aloud, the rest react in narration, and the involved may answer", async () => {
+    const { buildSystemPrompt } = await import("../../src/engine/momentPrompts");
+    const src = (await import("node:fs")).readFileSync("src/engine/momentPrompts.ts", "utf8");
+    expect(typeof buildSystemPrompt).toBe("function");
+    expect(src).toMatch(/ROOM-WIDE LINES: when the player speaks to the whole room, usually one or two houseguests answer aloud and the rest react in a line of narration/);
+    expect(src).toMatch(/anyone the player's words name, ask or address may also answer/);
+    expect(src).not.toMatch(/each houseguest reacts in their own voice/);
+  });
+});

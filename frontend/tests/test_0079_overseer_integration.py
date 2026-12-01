@@ -52,8 +52,9 @@ def test_agent_loop_wires_the_reasoning_hook():
     # REASONING tier (with the deterministic fallback), and logs the verdict
     assert "overseer_enabled()" in src
     assert "Signals(" in src and "should_assess(" in src
-    assert "LlmOverseer" in src and "DeterministicOverseer" in src   # reasoning tier + fail-soft floor
-    assert "_resolve_llm_fn" in src and "verdict_from_reply" in src  # the async model-drive path
+    # ORW-1238: the rule table decides (decide_verdict); a model is only an optional explainer
+    assert "decide_verdict" in src and "overseer_explain_enabled" in src
+    assert "_resolve_llm_fn" in src
     assert "record_overseer(" in src
     # the completed Signals carry the 0065 sync telemetry (desync + beatSeq before/after)
     _hook = src.split("overseer_enabled()")[1][:1600]

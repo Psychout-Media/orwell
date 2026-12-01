@@ -686,6 +686,81 @@ class _WsChatRequest:
         raise ValueError("no json body on a WS turn")
 
 
+# ORW-1222: a turn that reaches its run while the house-entry hold is up (createCharacter committed the season, the cast is still
+# being written) waits here, BEFORE the chat pipeline runs, so it is never played as a game turn on a half-written house. The hold
+# is the in-process marker the /state overlay already reads (src/orwell_cast_authoring.house_entry_gate_status); it clears when the
+# cast is authored, and the queued turn then runs as the first game turn. A stage line every few seconds tells the player the
+# message is queued (and keeps the page's idle guard fed). Past the cap the turn ends with a plain "send it again" answer.
+_HOUSE_HOLD_POLL_S = float(os.environ.get("ORWELL_TURN_HOUSE_HOLD_POLL_S", "1.0") or 1.0)
+_HOUSE_HOLD_NOTE_S = float(os.environ.get("ORWELL_TURN_HOUSE_HOLD_NOTE_S", "10.0") or 10.0)
+_HOUSE_HOLD_MAX_S = float(os.environ.get("ORWELL_TURN_HOUSE_HOLD_MAX_S", "900.0") or 900.0)
+HOUSE_HOLD_LABEL = "The house is still being written. Your message is queued and plays the moment it's ready"
+
+
+def _house_hold(user: Optional[str]) -> Optional[dict]:
+    """The active house-entry hold for `user`, or None (fail-open: no marker readable means no hold)."""
+    try:
+        from src.orwell_cast_authoring import house_entry_gate_status
+        hold = house_entry_gate_status(user)
+    except Exception:
+        return None
+    return hold if isinstance(hold, dict) else None
+
+
+def _house_hold_event(hold: dict, state: str = "running") -> dict:
+    n, of = hold.get("authored"), hold.get("total")
+    try:
+        return _stage_events.stage_event("turn", "house", n=n, of=of, state=state, label=HOUSE_HOLD_LABEL)
+    except (ValueError, TypeError):  # no usable counts: the line without them
+        return _stage_events.stage_event("turn", "house", state=state, label=HOUSE_HOLD_LABEL)
+
+
+async def wait_out_house_entry_hold(user: Optional[str]) -> AsyncGenerator[str, None]:
+    """ORW-1222: yield SSE stage lines while the house-entry hold is up; return when it clears. On the cap, yield a terminal
+    error + [DONE] and raise `_HouseHoldGaveUp` so the caller ends without running the turn. No hold: yields nothing (byte-identical)."""
+    hold = _house_hold(user)
+    if hold is None:
+        return
+    logger.info("[orwell] ORW-1222: a turn arrived during the house-entry hold; queued until the cast is written (user=%s)", user)
+    started = time.monotonic()
+    last_note = None
+    while hold is not None:
+        now = time.monotonic()
+        if last_note is None or now - last_note >= _HOUSE_HOLD_NOTE_S:
+            yield f"data: {json.dumps(_house_hold_event(hold))}\n\n"
+            last_note = now
+        if now - started >= _HOUSE_HOLD_MAX_S:
+            logger.warning("[orwell] ORW-1222: the house-entry hold outlasted the turn's wait (%ss); the turn was not played (user=%s)",
+                           int(_HOUSE_HOLD_MAX_S), user)
+            msg = "The house is still being written. Send your message again in a minute."
+            yield f"data: {json.dumps(_stage_events.stage_event('turn', 'house', state='error', message=msg, label=HOUSE_HOLD_LABEL))}\n\n"
+            yield f'event: error\ndata: {json.dumps({"error": msg, "code": "house-holding", "status": 503, "terminal": True})}\n\n'
+            yield "data: [DONE]\n\n"
+            raise _HouseHoldGaveUp()
+        await asyncio.sleep(_HOUSE_HOLD_POLL_S)
+        hold = _house_hold(user)
+    logger.info("[orwell] ORW-1222: the house-entry hold cleared after %.1fs; the queued turn plays now (user=%s)",
+                time.monotonic() - started, user)
+    yield f"data: {json.dumps(_stage_events.stage_event('turn', 'house', state='done', label=HOUSE_HOLD_LABEL))}\n\n"
+
+
+class _HouseHoldGaveUp(Exception):
+    """Raised after the terminal frames when the hold outlasted the wait, so the producer ends without running the turn."""
+
+
+def season_player_words(sess, game_active: bool) -> Optional[str]:
+    """ORW-1214: on a game turn, every word the player typed this season, the casting interview included (the narrator's window
+    drops it), for the ORW-476 gender heal. None off a game turn or when the history can't be read (the heal then does nothing)."""
+    if not game_active:
+        return None
+    try:
+        from src.agent_loop import _player_own_words
+        return _player_own_words(sess.get_context_messages(current_season_only=True), cap=None)
+    except Exception as e:  # failsoft-ok: no words means no heal, never a wrong clear
+        logger.debug("ORW-1214: season player words unavailable: %s", e)
+        return None
+
+
 def make_ws_turn_stream_factory(prepare_chat_stream):
     """Build the WS ``turn`` producer factory over a chat pipeline ``prepare_chat_stream`` (the
     ``_prepare_chat_stream`` closure ``setup_chat_routes`` owns). A WS ``turn`` up-frame reuses the
@@ -714,6 +789,11 @@ def make_ws_turn_stream_factory(prepare_chat_stream):
             form["attachments"] = json.dumps([str(x) for x in atts])
 
         async def _producer() -> AsyncGenerator[str, None]:
+            try:  # ORW-1222: never a game turn on a half-written house; the turn waits for the hold to clear, then runs
+                async for chunk in wait_out_house_entry_hold(user):
+                    yield chunk
+            except _HouseHoldGaveUp:
+                return
             try:
                 prepared = await prepare_chat_stream(_WsChatRequest(user, form))
             except HTTPException as e:
@@ -1845,6 +1925,7 @@ def setup_chat_routes(
                         workspace=workspace or None,
                         plan_mode=plan_mode,
                         approved_plan=approved_plan or None,
+                        season_player_words=season_player_words(sess, ctx.game_active),  # ORW-1214
                     ):
                         if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                             try:
@@ -2152,6 +2233,9 @@ def setup_chat_routes(
         _held_until = _turn_inflight.check_and_admit(None)
         if _held_until is not None:
             return _sse_error_response("update-holding: the game is restarting for an update; send again in a moment", 503)
+        # ORW-1222: the SSE rollback path (WS transport off) refuses a turn during the house-entry hold rather than play it on a half-written house.
+        if _house_hold(get_current_user(request)) is not None:
+            return _sse_error_response("house-holding: the house is still being written; send your message again in a moment", 503)
         prepared = await _prepare_chat_stream(request)
         if not isinstance(prepared, _PreparedChatTurn):
             return prepared

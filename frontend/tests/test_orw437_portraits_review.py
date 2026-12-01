@@ -17,7 +17,8 @@ def test_prompt_version_rejects_fractional_bool_and_malformed_numbers():
     assert v({}) == 1 and v("not a dict") == 1
 
 
-def test_check_retry_ids_survives_a_malformed_counter():
+def test_check_retry_ids_survives_a_malformed_counter(monkeypatch):
+    monkeypatch.setattr(P, "check_reshoot_cap", lambda user=None: 3)  # ORW-1205 lowered the default to 1; the counter handling is what is tested
     man = {"a": {"check": {"ok": False}, "checkRetries": "two"}, "b": {"check": {"ok": False}, "checkRetries": 2.5},
            "c": {"check": {"ok": False}, "checkRetries": 2}, "d": {"check": {"ok": False}}}
     # review of #2748 (changes the wave-1 expectation on purpose): a corrupt counter is a spent budget, not a fresh one,

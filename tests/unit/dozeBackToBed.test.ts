@@ -91,35 +91,22 @@ describe("ORW-705 - an early-waking houseguest who is still tired dozes back", (
     expect(dozesBackToBed(WAKE_HOUR, 1)).toBe(false);
     expect(dozesBackToBed(30, 1)).toBe(false);
   });
-  it("a tired one is out of the awake set until the call; a rested one stays up (both occur); at the call everyone is up; deterministic", () => {
+  // ORW-1233 (Ryne 12-01, superseding the houseguest half of the 11-19 PT-10 ruling): a houseguest never dozes back off. Everyone wakes at bed + 8h, so an early sleeper is up early
+  // and nobody who went to bed before the player out-sleeps them; tiredness rides the rest meter into the day instead.
+  it("ORW-1233: a tired early-waking houseguest is UP at their own wake hour, like a rested one (no doze-back); at the call everyone is up; deterministic", () => {
     const { s } = earlyRiser(5);
     (s as unknown as { effectiveBedDepth: () => number }).effectiveBedDepth = () => 20; // everyone bedded early: all are up at 5 on their own chronotype
     const npcs = [...(pv(s).awakeNow() ?? [])].filter((id) => id !== "player");
-    // Then tire half of them by their own hidden meter.
     const l = pv(s).live;
     const tired = npcs.filter((_, i) => i % 2 === 0);
     l.npcFatigue = Object.fromEntries(npcs.map((id) => [id, tired.includes(id) ? 0.9 : 0]));
     (s as unknown as { multiNightFatigueEnabled: boolean }).multiNightFatigueEnabled = true;
     const up = pv(s).awakeNow()!;
     expect(tired.length).toBeGreaterThan(0);
-    expect(npcs.length - tired.length).toBeGreaterThan(0);
-    for (const id of tired) expect(up.has(id), `tired ${id}`).toBe(false);
-    for (const id of npcs.filter((x) => !tired.includes(x))) expect(up.has(id), `rested ${id}`).toBe(true);
+    for (const id of npcs) expect(up.has(id), `${tired.includes(id) ? "tired" : "rested"} ${id}`).toBe(true);
     expect([...pv(s).awakeNow()!].sort()).toEqual([...up].sort());
     l.nightDepth = WAKE_HOUR; l.timeOfDay = "morning";
     const call = pv(s).awakeNow()!;
-    for (const id of tired) expect(call.has(id)).toBe(true);
-  });
-  it("flag off: the tired one stays in the awake set", () => {
-    const { s } = earlyRiser(5);
-    (s as unknown as { effectiveBedDepth: () => number }).effectiveBedDepth = () => 20;
-    const npcs = [...(pv(s).awakeNow() ?? [])].filter((id) => id !== "player");
-    const l = pv(s).live;
-    l.npcFatigue = Object.fromEntries(npcs.map((id) => [id, 0.9]));
-    (s as unknown as { multiNightFatigueEnabled: boolean }).multiNightFatigueEnabled = true;
-    const on = pv(s).awakeNow()!;
-    pv(s).dozeBackEnabled = false;
-    const off = pv(s).awakeNow()!;
-    expect(off.size).toBeGreaterThan(on.size);
+    for (const id of npcs) expect(call.has(id)).toBe(true);
   });
 });

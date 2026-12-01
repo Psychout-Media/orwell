@@ -545,7 +545,7 @@ async def decide(text: str, view: dict, *, call: Callable[..., Awaitable[str]], 
     t0 = time.monotonic()
     bump("calls")
     try:
-        raw = await asyncio.wait_for(call(messages=build_messages(text, view, fence), temperature=0.1, max_tokens=500, **call_kwargs), timeout=_timeout_s())
+        raw = await asyncio.wait_for(call(messages=build_messages(text, view, fence), temperature=0, max_tokens=500, **call_kwargs), timeout=_timeout_s())
     except asyncio.TimeoutError:
         bump("timeouts")
         return {"scene": None, "moves": [], "codes": [], "outcome": "timeout", "latencyMs": (time.monotonic() - t0) * 1000.0}
