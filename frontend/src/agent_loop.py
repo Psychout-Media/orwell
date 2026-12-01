@@ -788,13 +788,36 @@ async def _heal_unstated_player_gender(owner, own_words: str) -> bool:
     st = await _oe.get_game_state(user=owner)
     if not isinstance(st, dict) or not st.get("started"):
         return False
+    stored = _stored_player_words(owner)  # ORW-1214: the whole season's stored chat (the list we were given may be only the newest message)
+    if stored is None:  # unreadable: silence is not evidence; stay armed for the next turn
+        return False
     _GENDER_HEAL_DONE.add(_belt_key(owner))
     g = ((st.get("player") or {}).get("genderPresentation"))
-    if not g or any_genderish_token(own_words):  # a disagreement with the latest reading never clears; only "no gender-ish token anywhere" does
+    if not g or any_genderish_token(own_words) or any_genderish_token(stored):  # a disagreement with the latest reading never clears; only "no gender-ish token anywhere" does
         return False
     await _oe.update_casting({"genderPresentation": "unset"}, user=owner)
     logger.info("[orwell] ORW-476: cleared a saved player gender that no words of the player's support")
     return True
+
+
+def _stored_player_words(owner):
+    """ORW-1214: the player's own typed words in the owner's canonical game session as stored (casting interview included), or
+    "" when there is no such session; None when the store cannot be read."""
+    try:
+        from src import orwell_game_session
+        sid = orwell_game_session.get_game_session(owner)
+        if not sid:
+            return ""
+        from core.database import ChatMessage, SessionLocal
+        db = SessionLocal()
+        try:
+            rows = db.query(ChatMessage.content).filter(ChatMessage.session_id == sid, ChatMessage.role == "user").all()
+        finally:
+            db.close()
+        return "\n".join(c for (c,) in rows if isinstance(c, str) and c.strip() and not _is_production_cue(c))[-20000:]
+    except Exception as _e:  # failsoft-ok: the heal then does nothing this turn
+        logger.debug("ORW-1214: stored player words unreadable: %s", _e)
+        return None
 
 
 def _player_own_words(messages) -> str:
@@ -916,7 +939,8 @@ def _build_system_prompt(
     # browser provided timezone headers, with a server-local fallback.
     try:
         from src.user_time import current_datetime_prompt
-        agent_prompt = current_datetime_prompt() + agent_prompt
+        if not game_mode:  # ORW-1219(d): the game has its own clock rules; a real-world UTC block with calendar wording fights them
+            agent_prompt = current_datetime_prompt() + agent_prompt
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_build_system_prompt:1", _fs_exc)
         pass

@@ -283,3 +283,51 @@ def test_finalize_fallback_extracts_a_stated_answer_but_never_forwards_a_skip(wo
     words("rather not say")
     _run(ti.do_create_character(json.dumps({"playerName": "Sam", "genderPresentation": "unstated"})))
     assert seen["create"][-1].get("gender_presentation") is None
+
+
+def _heal_env(monkeypatch, stored):
+    import src.agent_loop as al
+    sent = []
+
+    async def _state(user=None, timeout=None):
+        return {"started": True, "player": {"genderPresentation": "man"}}
+
+    async def _uc(fields=None, user=None):
+        sent.append(dict(fields))
+        return {}
+    monkeypatch.setattr(oe, "get_game_state", _state)
+    monkeypatch.setattr(oe, "update_casting", _uc)
+    monkeypatch.setattr(al, "_stored_player_words", lambda owner: stored, raising=False)
+    al._GENDER_HEAL_DONE.discard(al._belt_key("hs"))
+    return al, sent
+
+
+def test_orw1214_heal_reads_the_seasons_stored_chat_not_just_the_newest_message(monkeypatch):
+    # first game turn: the list holds only the newest message; the casting interview (stored) stated the gender
+    al, sent = _heal_env(monkeypatch, "I am a MAN\nLet's go")
+    assert _run(al._heal_unstated_player_gender("hs", "I walk in and look around")) is False
+    assert sent == []
+
+
+def test_orw1214_heal_still_clears_when_stored_chat_has_no_gender_either(monkeypatch):
+    al, sent = _heal_env(monkeypatch, "I'm Sam\nLet's go")
+    assert _run(al._heal_unstated_player_gender("hs", "I walk in")) is True
+    assert sent == [{"genderPresentation": "unset"}]
+
+
+def test_orw1214_heal_does_nothing_and_stays_armed_when_stored_chat_unreadable(monkeypatch):
+    al, sent = _heal_env(monkeypatch, None)
+    assert _run(al._heal_unstated_player_gender("hs", "I walk in")) is False
+    assert sent == []
+    assert al._belt_key("hs") not in al._GENDER_HEAL_DONE
+
+
+def test_orw1219d_game_mode_prompt_has_no_real_world_clock_block():
+    import src.agent_loop as al
+    from src.user_time import current_datetime_prompt
+    marker = current_datetime_prompt().strip().splitlines()[0]
+    for gm in (True, "game", "casting"):
+        msgs = al._build_system_prompt([{"role": "user", "content": "hi"}], "m", None, None, game_mode=gm)
+        assert marker not in str(msgs), gm
+    plain = al._build_system_prompt([{"role": "user", "content": "hi"}], "m", None, None)
+    assert marker in str(plain)
