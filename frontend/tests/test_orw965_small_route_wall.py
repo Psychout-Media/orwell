@@ -16,7 +16,7 @@ S = "ZZ-sentinel-965"
 
 SHAPES = {"cast": orwell_routes._BROWSER_CAST_PROGRESS_SHAPE, "hall": orwell_routes._BROWSER_HALL_SHAPE, "knowledge": orwell_routes._BROWSER_KNOWLEDGE_SHAPE}
 ALLOWED = {
-    "cast": {"phase", "total", "faces", "facesRetrying"},
+    "cast": {"phase", "total", "faces", "facesRetrying", "stage.type", "stage.v", "stage.job", "stage.stage", "stage.state", "stage.label", "stage.n", "stage.of", "stage.message"},  # ORW-1204: the stage event
     "hall": {"seasons[].season", "seasons[].placement", "seasons[].result", "seasons[].castSize", "seasons[].winnerName", "seasons[].runnerUpName", "seasons[].compWins",
              "seasons[].bestMove.kind", "seasons[].bestMove.actor", "seasons[].bestMove.subject", "seasons[].worstBetrayal.kind", "seasons[].worstBetrayal.actor", "seasons[].worstBetrayal.subject"},
     "knowledge": {"started", "items[].content", "items[].source.kind", "items[].source.who", "items[].source.firsthand", "items[].subject.id", "items[].subject.name"},
@@ -81,7 +81,8 @@ def test_cast_progress_keeps_what_the_cue_reads_and_drops_the_bookkeeping(client
     assert json.dumps(raw).count(S) == 2  # positive control
     monkeypatch.setattr(prewarm, "cast_progress", lambda user=None, **kw: raw)
     body = client.get("/api/orwell/cast-progress").json()
-    assert body == {"phase": "faces", "total": 15, "faces": 7, "facesRetrying": 1}
+    assert body == {"phase": "faces", "total": 15, "faces": 7, "facesRetrying": 1,
+                    "stage": {"type": "stage", "v": 1, "job": "cast", "stage": "faces", "state": "running", "label": "Taking screen-test photos", "n": 7, "of": 15}}  # ORW-1204
     monkeypatch.setattr(prewarm, "cast_progress", lambda user=None, **kw: {"phase": "none"})
     assert client.get("/api/orwell/cast-progress").json() == {"phase": "none"}
 

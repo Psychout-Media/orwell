@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
 from core.models import ChatMessage, public_metadata
+from src import stage_events as _stage_events  # ORW-1204: the shared status line's stage-event schema
 from src.request_models import ChatRequest
 from src.llm_core import llm_call_async, stream_llm, stream_llm_with_fallback
 from src.agent_loop import stream_agent_loop
@@ -1378,6 +1379,8 @@ def setup_chat_routes(
             # (F-PY-4), off-loaded/cached model-context probes (F-PY-3), and non-blocking compaction
             # (F-PY-2). See the commit message for the deferral rationale.
             yield f"data: {json.dumps({'type': 'status', 'stage': 'thinking'})}\n\n"
+            # ORW-1204: the same moment as a stage event on the shared schema (src/stage_events.py), so the player's status line can name it.
+            yield f"data: {json.dumps(_stage_events.stage_event('turn', 'thinking'))}\n\n"
 
             if ctx.preprocessed.attachment_meta:
                 yield f"data: {json.dumps({'type': 'attachments', 'data': ctx.preprocessed.attachment_meta})}\n\n"
