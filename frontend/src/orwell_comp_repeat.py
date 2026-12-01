@@ -97,6 +97,13 @@ def reset(user=None) -> None:
     _LEDGERS.pop(user if user else "_", None)
 
 
+try:  # ORW-1206: last season's voiced exits and replies never cut this season's competition
+    from src import orwell_engine as _oe_cr_reset
+    _oe_cr_reset.on_season_reset(reset)
+except Exception:  # failsoft-ok: the ledger is memory-only and keyed to a live competition
+    logger.debug("ORW-1206: comp_repeat season-reset listener not registered", exc_info=True)
+
+
 def screen(user, text: str) -> "tuple[str, list]":
     """Cut one streamed chunk against the ledger. No ledger content (no earlier reply of a live competition) => the text is returned untouched."""
     try:

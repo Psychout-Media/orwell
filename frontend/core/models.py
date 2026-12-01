@@ -159,7 +159,7 @@ class Session:
     def get_context_messages(
         self, exclude_phases: Optional[set] = None,
         exclude_pre_game: bool = False,
-        current_season_only: bool = False,
+        current_season_only: bool = True,
     ) -> List[Dict[str, Any]]:
         """Get messages in format for LLM API.
 
@@ -196,6 +196,10 @@ class Session:
         season's casting interview. The line that opens the new season carries ``metadata.season_start``; with this
         flag the context starts at the NEWEST such line, so no earlier season's names reach the model. No marker
         (the common case) leaves the context exactly as before.
+
+        ORW-1206: ON BY DEFAULT. Every reader that hands this list to a model (the narrator, the memory and skill
+        extractors, the background-job continuation, the session-to-session ask) gets the current season only; a
+        caller that needs every stored row (a fork copies the chat by position) passes ``current_season_only=False``.
         """
         phases = exclude_phases or set()
         history = self.history

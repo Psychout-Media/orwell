@@ -5659,6 +5659,7 @@ def _forget_season_pacing(user) -> None:
             _failsoft_note("chat_helpers:_forget_season_pacing:1", _fs_exc)
             pass
         _CEREMONY_UNVOICED.pop(dkey, None)  # review of #2287: last season's unvoiced ceremony must not be re-grounded into the new one
+        _DEFERRED_FOLDS.pop(_beat_seq_key(user), None)  # ORW-1206: a fold deferred in the last season names the last cast; it never lands in the new one
         rkey = _runway_key(user)
         _PREMIERE_ENTRANCE_STAGE.pop(rkey, None)
         _PREMIERE_RELEASED_THIS_TURN.discard(rkey)
@@ -11280,6 +11281,11 @@ def _remember_season_boundary(user) -> None:
     (`_consume_pending_season_boundary` checks that), so a keep-character restart, which goes straight to live play with no casting turn
     to trip `mark_new_season_start`, cuts the old season out of the narrator's window too."""
     _PENDING_SEASON_BOUNDARY.add(str(user))
+    try:  # ORW-1206: the pending boundary survives a restart before the next turn (belt_state_persist keeps it)
+        from src import belt_state_persist
+        belt_state_persist.save_now()
+    except Exception:  # failsoft-ok: best-effort durability; the in-memory marker still stands
+        logger.debug("[orw-1206] belt-state save after the season boundary skipped", exc_info=True)
 
 
 try:

@@ -141,6 +141,13 @@ def _forget_roster(user: Optional[str]) -> None:
     _LAST_ROSTER.pop(user or "", None)
 
 
+try:  # ORW-1206: the last-good roster is last season's cast; a new season never serves it as "stale" (old names and faces)
+    from src import orwell_engine as _oe_roster_reset
+    _oe_roster_reset.on_season_reset(_forget_roster)
+except Exception:  # failsoft-ok: the cache's own 90 s TTL still ends it
+    logging.getLogger(__name__).debug("ORW-1206: roster season-reset listener not registered", exc_info=True)
+
+
 def _current_user(request: Request) -> Optional[str]:
     """The authenticated user the front-end asserts to the engine (per-user sandbox, 0021).
 
