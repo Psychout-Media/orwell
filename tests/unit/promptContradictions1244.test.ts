@@ -45,6 +45,19 @@ describe("item 2: a stale since-you-spoke beat is not demanded on the player's o
     const ctx = renderGameContext(withSince(withEntrance(board(), { ...staged, playerJustEntered: true })));
     expect(ctx).not.toContain("SINCE YOU SPOKE");
   });
+  it("only the walk-in turn hides it: the player's next message shows the beat again", () => {
+    const s = new GameSessionAdapter();
+    s.setPremiereEntrancesEnabled(true);
+    s.createCharacter({ playerName: "P", seed: 5 });
+    const priv = s as unknown as { playerTurnNo: number };
+    const lastIsPlayer = (): boolean | undefined => s.premiereIntros()?.entrance?.playerJustEntered;
+    for (let i = 0; i < 40 && !s.premiereIntros()?.entrance?.playerInside; i++) s.advanceGame();
+    expect(s.premiereIntros()?.entrance?.playerInside, "the player has walked in").toBe(true);
+    for (let i = 0; i < 40 && !lastIsPlayer() && s.premiereIntros()?.entrance?.stage === "entrances"; i++) s.advanceGame();
+    expect(lastIsPlayer(), "the walk-in turn").toBe(true);
+    priv.playerTurnNo++; // the player's next message
+    expect(lastIsPlayer(), "a later turn, player still the latest entrant").toBeUndefined();
+  });
   it("an ordinary turn still carries it", () => {
     expect(renderGameContext(withSince(board()))).toContain("SINCE YOU SPOKE");
   });
@@ -55,10 +68,20 @@ describe("item 6: the time rule and the bedtime note agree", () => {
     expect(BASE_GAME_MASTER_PROMPT).toMatch(/LONE EXCEPTION[\s\S]{0,400}turnIn/);
     expect(BASE_GAME_MASTER_PROMPT).not.toMatch(/Outside a\s+`day-break` the ban stands/);
   });
+  it("the paragraph reads as one statement: no orphaned fragment before the ban", () => {
+    const flat = BASE_GAME_MASTER_PROMPT.replace(/\s+/g, " ");
+    expect(flat).not.toMatch(/Outside an? these/);
+    expect(flat).toContain("Outside those two game-handed results the ban stands");
+  });
 });
 
 describe("item 7: the levers rule does not demand a call the game already made", () => {
   it("no blanket 'Never skip them'", () => {
     expect(BASE_GAME_MASTER_PROMPT).not.toContain("Never skip them");
+  });
+  it("the rule says once when a lever call is required and when it is not needed", () => {
+    const flat = BASE_GAME_MASTER_PROMPT.replace(/\s+/g, " ");
+    expect(flat).toContain("Call whenever the moment needs the game's answer; a call is not needed only when a note this turn says the game already made it");
+    expect(flat.match(/not needed only when a note/g)).toHaveLength(1);
   });
 });
