@@ -59,3 +59,14 @@ def test_a_belt_trade_the_engine_refuses_again_is_not_counted(monkeypatch):
 def test_with_no_model_call_the_belt_still_fires_once(monkeypatch):
     engine, belts = _go(monkeypatch, model_calls=[], extraction='{"factId":"fact:a","toNpcId":"npc:1","askKind":"a vote"}')
     assert engine["calls"] == [("trade", "fact:a", "npc:1")] and belts.count("auto-trade-secret") == 1
+
+
+def test_a_rule_refusal_on_the_fact_is_not_retried_to_another_recipient(monkeypatch):
+    engine, belts = _go(monkeypatch, model_calls=_model("fact:b", "npc:1"), unlearned=("fact:b",), extraction='{"factId":"fact:b","toNpcId":"npc:2","askKind":"a vote"}')
+    assert engine["calls"] == [("trade", "fact:b", "npc:1")] and engine["traded"] == [] and "auto-trade-secret" not in belts
+
+
+def test_a_typed_refusal_with_no_readable_id_stands_the_trade_belt_down(monkeypatch):
+    engine, belts = _go(monkeypatch, model_calls=[("tradeSecret", {"toNpcId": "npc:9", "bluff": True, "subject": "npc:2"})], extraction='{"factId":"fact:a","toNpcId":"npc:1","askKind":"a vote"}')
+    assert engine["calls"] == [("trade", None, "npc:9")]   # only the model's own refused call
+    assert engine["traded"] == [] and "auto-trade-secret" not in belts

@@ -7149,7 +7149,7 @@ async def _auto_trade_secret(narration, last_user, house, endpoint_url, model, h
         if to_npc_id not in roster:
             logger.info(f"[orwell] auto-trade: toNpcId {to_npc_id!r} not on roster — skipped user={owner}")
             return False
-        if (fact_id, to_npc_id) in set(refused or ()):
+        if (fact_id, to_npc_id) in set(refused or ()) or fact_id in set(refused or ()):
             logger.info(f"[orwell] auto-trade: ({fact_id!r}, {to_npc_id!r}) was refused the model this turn - not re-proposed user={owner}")
             return False  # ORW-835: the engine's refusal of THIS fact to THIS recipient stands
         # Defense-in-depth mirror of the engine's own rule (no trading a secret TO its own subject), widened to
@@ -10596,6 +10596,7 @@ async def _stream_agent_loop_impl(
     _turn_talk_nudges = 0  # ORW-750 part 1 askToTalkAlone belt: at most one run per turn; 1 once the model calls the lever itself
     _turn_promise_by: set = set()  # ORW-750: the houseguests the MODEL recorded a promise or assurance for this turn (the belt never re-records them)
     _turn_secret_refused: dict = {"confide": set(), "expose": set(), "trade": set()}  # ORW-835: what the engine refused the MODEL's own confide (npcId) / exposeSecret (factId) / tradeSecret ((factId, toNpcId)) this turn: the belts never re-issue it
+    _turn_confide_failed = False  # ORW-835: the MODEL's own confide was refused or errored (even with no readable houseguest id): the confide belt may recover it once
     _turn_alliance_refused: dict = {"join": set(), "form": []}  # ORW-793: what the engine refused the MODEL's own joinAlliance / formAlliance this turn (the belt never re-proposes it)
     _turn_move_nudges = 0  # L21/L24 auto-move belt: at most one auto-move per finishing turn
     _turn_slept = False  # ORW-940: a turnIn applied this turn (the bed or a doze): no move for the player unless their own words asked to go somewhere
@@ -12404,8 +12405,18 @@ async def _stream_agent_loop_impl(
                 # gate (`{disclosed:false}` when unearned) are the real gatekeepers, not these gates.
                 _last_user_for_confide = _extract_last_user_message(messages) or ""
                 _want_offer_answer = (_turn_offer_nudges < 1 and bool(_OFFER_ANSWER_RE.search(_last_user_for_confide)))
-                if "confide" in _tool_names:  # ORW-1200: a landed confide stands the belt down; ORW-835: not a REFUSED one
-                    _turn_confide_nudges = max(_turn_confide_nudges, 1) if not _turn_secret_refused["confide"] else _turn_confide_nudges
+                if "confide" in _tool_names:  # ORW-1200: a landed confide stands the belt down; ORW-835: not when the MODEL's own call was refused / errored (keyed on that, not on a readable id)
+                    if not _turn_confide_failed:
+                        _turn_confide_nudges = max(_turn_confide_nudges, 1)
+                    else:  # ORW-835: a confide that already LANDED this turn (a planned press, or any taken one) is never pressed a second time
+                        for _lev in _landed_tool_events(tool_events):
+                            if isinstance(_lev, dict) and _lev.get("tool") == "confide" and _lev.get("exit_code") in (None, 0):
+                                try:
+                                    _lid = str((json.loads(_lev.get("command") or "{}") or {}).get("npcId") or "").strip()
+                                except Exception:
+                                    _lid = ""  # failsoft-ok: unreadable event command: nothing to exclude
+                                if _lid:
+                                    _turn_secret_refused["confide"].add(_lid)
                 _want_confide = (_turn_confide_nudges < 1
                                  and bool(_CONFIDE_PRESS_RE.search(_last_user_for_confide)))
                 # 0093/0099: the player OUTED or TRADED a secret they already know but the model never
@@ -14445,6 +14456,7 @@ async def _stream_agent_loop_impl(
                 _secret_why = _secret_call_refusal(block.tool_type, result)
                 _secret_stand_down = _secret_why is None or _secret_why == "capped"
                 if not _secret_stand_down:
+                    _sid = None
                     try:
                         _sargs = json.loads(block.content) or {}
                         if block.tool_type == "confide":
@@ -14454,11 +14466,18 @@ async def _stream_agent_loop_impl(
                         else:
                             _sfact = str(_sargs.get("factId") or _sargs.get("fact_id") or "").strip()
                             _sto = str(_sargs.get("toNpcId") or _sargs.get("to_npc_id") or "").strip()
-                            _sid = (_sfact, _sto) if (_sfact and _sto) else None
-                        if _sid:
-                            _turn_secret_refused[_secret_key].add(_sid)
+                            if _secret_why in ("not-learned", "already-spent") and _sfact:
+                                _sid = _sfact  # an engine rule on the FACT: it stands for every recipient
+                            else:
+                                _sid = (_sfact, _sto) if (_sfact and _sto) else None
                     except Exception:
-                        _secret_stand_down = True  # unreadable call: stand down as before rather than guess
+                        _sid = None
+                    if _sid:
+                        _turn_secret_refused[_secret_key].add(_sid)
+                    elif _secret_why != "error":
+                        _secret_stand_down = True  # a rule refusal (null / typed) with no readable id cannot be excluded: the belt does not act
+                    if block.tool_type == "confide" and not _secret_stand_down:
+                        _turn_confide_failed = True  # a malformed / errored call (no readable id) leaves the belt armed to recover it
                 if _secret_stand_down:
                     if block.tool_type == "confide":
                         _turn_confide_nudges = 1

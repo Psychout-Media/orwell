@@ -65,7 +65,7 @@ def drive(monkeypatch, *, belt, model_calls, extraction, silent=(), spent=(), ca
         if capped:
             return {"exposed": False, "refused": "capped"}
         if bluff:
-            if not subject:
+            if not subject or subject not in {h["id"] for h in ROSTER}:
                 return {"exposed": False, "refused": "no-subject"}
             engine["exposed"].append(("bluff", subject))
             return {"exposed": True}

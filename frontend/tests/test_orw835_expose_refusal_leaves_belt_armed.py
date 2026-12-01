@@ -52,3 +52,9 @@ def test_a_belt_expose_the_engine_refuses_again_is_not_counted(monkeypatch):
 def test_with_no_model_call_the_belt_still_fires_once(monkeypatch):
     engine, belts = _go(monkeypatch, model_calls=[], extraction='{"factId":"fact:a"}')
     assert engine["calls"] == [("expose", "fact:a")] and belts.count("auto-expose-secret") == 1
+
+
+def test_a_typed_refusal_with_no_readable_fact_stands_the_expose_belt_down(monkeypatch):
+    engine, belts = _go(monkeypatch, model_calls=[("exposeSecret", {"bluff": True, "subject": "npc:77"})], extraction='{"factId":"fact:a"}')
+    assert engine["exposed"] == [] and "auto-expose-secret" not in belts
+    assert engine["calls"] == [("expose", ("bluff", "npc:77"))]   # only the model's own refused bluff

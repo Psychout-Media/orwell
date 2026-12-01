@@ -47,3 +47,23 @@ def test_a_belt_confide_the_engine_refuses_again_is_not_counted(monkeypatch):
 def test_with_no_model_call_the_belt_still_fires_once(monkeypatch):
     engine, belts = _go(monkeypatch, model_calls=[], extraction='{"npcId":"npc:1"}')
     assert engine["calls"] == [("confide", "npc:1")] and belts.count("auto-confide") == 1
+
+
+def test_a_malformed_model_confide_with_no_houseguest_id_leaves_the_belt_armed(monkeypatch):
+    engine, belts = _go(monkeypatch, model_calls=[("confide", {})], extraction='{"npcId":"npc:1"}')
+    assert engine["calls"] == [("confide", "npc:1")]   # the empty call recorded nothing; the belt recovers the press once
+    assert engine["told"] == ["npc:1"] and belts.count("auto-confide") == 1
+
+
+def test_a_planned_confide_that_landed_is_never_pressed_a_second_time_after_another_refusal(monkeypatch):
+    import json
+    from src import plan_commit as pc
+
+    def loop_half(owner, session_id, tool_events, round_num, note_belt):
+        tool_events.append({"round": round_num, "tool": "confide", "command": json.dumps({"npcId": "npc:1"}), "output": "", "exit_code": 0})
+        return None
+
+    monkeypatch.setattr(pc, "enabled", lambda: True)
+    monkeypatch.setattr(pc, "loop_half", loop_half)
+    engine, belts = _go(monkeypatch, model_calls=[("confide", {"npcId": "npc:9"})], extraction='{"npcId":"npc:1"}')
+    assert engine["calls"] == [("confide", "npc:9")] and "auto-confide" not in belts   # the planned press already landed for npc:1
