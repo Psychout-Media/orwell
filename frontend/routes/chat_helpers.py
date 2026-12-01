@@ -6706,7 +6706,7 @@ def is_framed_pre_game(owner) -> bool:
 
 # ORW-1209: "at two in the morning" inside a hypothetical / generic / past sentence is figure of speech, not the narrator stating the CURRENT clock.
 _FIG_CLOCK_RE = re.compile(r"\b(?:at|until|till|by|around|about|since)\s+" + _ZC_HW + r"\s+in\s+the\s+(?:morning|afternoon|evening)\b", re.IGNORECASE)
-_FIG_CUE_RE = re.compile(r"\b(?:when|whenever|if|ask\s+me|would|could|you'd|you\u2019d|i'd|used\s+to|every|ever|last\s+night|yesterday|imagine|have|has|had|was|were|[a-z]+'ve\s+been)\b|\b(?:at|in)\s+(?:a|an|the|your|my|his|her)\s+\w+\s+(?:at|until|till|by|around)\s+" + _ZC_HW + r"\s+in\s+the\b", re.IGNORECASE)
+_FIG_CUE_RE = re.compile(r"\b(?:when|whenever|if|ask\s+me|would|could|you'd|you\u2019d|i'd|used\s+to|every|ever|last\s+night|yesterday|imagine|(?:have|has|had)\s+been|[a-z]+'ve\s+been)\b|\b(?:at|in)\s+(?:a|an|the|your|my|his|her)\s+\w+\s+(?:at|until|till|by|around)\s+" + _ZC_HW + r"\s+in\s+the\b", re.IGNORECASE)
 
 
 def sentence_states_zero_clock_time(text: str, owner=None) -> bool:

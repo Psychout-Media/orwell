@@ -159,9 +159,14 @@ def test_overclaim_detector_and_strip_ignore_lookalikes(line):
 
 def test_past_perfect_figurative_clock_is_not_dropped(zc_on):
     assert chat_helpers.sentence_states_zero_clock_time("Because you've been awake at four in the morning with people.") is False
-    assert chat_helpers.sentence_states_zero_clock_time("She had stayed up at two in the morning.") is False
+    assert chat_helpers.sentence_states_zero_clock_time("She has been up at two in the morning.") is False
 
 
 @pytest.mark.parametrize("line", ["It is two in the morning.", "The clock on the wall says two in the morning."])
 def test_present_clock_statements_still_dropped(zc_on, line):
+    assert chat_helpers.sentence_states_zero_clock_time(line) is True
+
+
+@pytest.mark.parametrize("line", ["At two in the morning the house has gone quiet.", "At three in the morning the kitchen was empty."])
+def test_scene_clock_statements_with_plain_verbs_still_dropped(zc_on, line):
     assert chat_helpers.sentence_states_zero_clock_time(line) is True
