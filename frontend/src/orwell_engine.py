@@ -1771,11 +1771,13 @@ async def call_in_favor(npc_id: str, ask: str | None = None, expected_beat_seq: 
 
 
 async def ask_to_talk_alone(npc_id: str, room: str | None = None, private: bool | None = None,
-                            expected_beat_seq: int | None = None, user: str | None = None, invited: bool | None = None) -> dict:
+                            expected_beat_seq: int | None = None, user: str | None = None, invited: bool | None = None, alone: bool | None = None) -> dict:
     """ORW-727b - the player asks a houseguest for a private word, or to come over. The engine picks the room, asks the
     houseguest's own consent and places both; returns the Vault-free `{outcome, room?, roomName?}` (never a reason or a number);
     null (None) pre-game or for an unknown houseguest."""
-    args: dict = {"npcId": npc_id}
+    args: dict = {"npcId": npc_id} if npc_id else {}
+    if alone:
+        args["alone"] = True  # ORW-1167: the player goes off on their own; the engine picks an empty private room and keeps everyone else out
     if room:
         args["room"] = room
     if private is not None:
@@ -2029,6 +2031,20 @@ async def summon_houseguest(houseguest_id: str, message_id: str, user: str | Non
     (free and near: an arrival at this turn's settle; free and far: on the way, the arrival at the next settle; otherwise not coming, with only what the player could see or hear). Call BEFORE the settle.
     Returns ``{outcome, cue, lead?}`` or ``None`` when the rule does not apply. The answer reaches the narrator through the world block's ``summon`` field; nothing here is hidden state."""
     return await _call("summonHouseguest", {"id": str(houseguest_id), "messageId": str(message_id)}, user=user)
+
+
+async def settle_world(message_id: str, user: str | None = None, world_first: bool = True, timeout: float | None = None) -> dict:
+    """ORW-1247 (world first, S2): ask the engine to settle the world for ONE player message, once, after every engine write that comes before the narrator. Idempotent per ``message_id`` (a retry returns the
+    stored view). Returns ``{ snapshotId, minutes, deferredApplied }``; ``snapshotId`` names the frozen view the prompt and the reply check both read. Public facts only, no Vault."""
+    return await _call("settleWorld", {"messageId": str(message_id), **({"worldFirst": True} if world_first is True else {})}, user=user,
+                       timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
+
+
+async def turn_facts(snapshot_id: str, user: str | None = None, timeout: float | None = None) -> dict | None:
+    """ORW-1247 (world first, S2): what ``settleWorld`` froze under ``snapshot_id``: ``{ snapshotId, room, here, awake, asleep, partOfDay, mustVoice }`` (ids, public facts only), or None when the engine no
+    longer holds it (a restart: snapshots are memory-only). A pure read."""
+    res = await _call("turnFacts", {"snapshotId": str(snapshot_id)}, user=user, timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
+    return res if isinstance(res, dict) and res.get("snapshotId") else None
 
 
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:

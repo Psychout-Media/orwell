@@ -328,7 +328,8 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       return;
     case "askToTalkAlone": // ORW-727b
       guardSyncFields(true); // CAS + at-most-once: it moves two people, so a re-drive of the same ask must not move them twice
-      if (!isStr(args["npcId"])) refuse("npcId", "a houseguest id (string)");
+      if (args["alone"] !== undefined && args["alone"] !== true) refuse("alone", "true when present"); // ORW-1167: the player on their own (no npcId)
+      if (args["alone"] !== true && !isStr(args["npcId"])) refuse("npcId", "a houseguest id (string)");
       if (args["room"] !== undefined && typeof args["room"] !== "string") refuse("room", "a room name (string) when present");
       if (args["private"] !== undefined && typeof args["private"] !== "boolean") refuse("private", "a boolean when present");
       if (args["invited"] !== undefined && typeof args["invited"] !== "boolean") refuse("invited", "a boolean when present"); // ORW-1174
