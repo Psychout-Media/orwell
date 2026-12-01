@@ -98,7 +98,8 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
 
   it("a houseguest who says no: nobody moves, no hold, the answer is typed with nothing else, and the same hour gives the same answer; yes comes from a stronger bond than no", async () => {
     const all: No[] = []; const yesBonds: number[] = [];
-    for (const { at: { yes, nos } } of await firstSeedsWhere(3, async (s) => { const p = await playOne(s, {}, {}); return p.nos.length > 0 ? p : undefined; }, wfScan([3, 5, 11], "a free moment where an awake houseguest says no and another says yes to the ask"))) {
+    // ORW-1154 drift: a per-seed probe over 1-16 found 1, 6, 7, 9, 14 reach it (an awake houseguest says no and another yes); 3, 5 and 11 no longer do, so these lead.
+    for (const { at: { yes, nos } } of await firstSeedsWhere(3, async (s) => { const p = await playOne(s, {}, {}); return p.nos.length > 0 ? p : undefined; }, wfScan([1, 6, 7, 9, 14, 3, 5, 11], "a free moment where an awake houseguest says no and another says yes to the ask"))) {
       all.push(...nos);
       yesBonds.push(yes.at.sess.rel.edge(yes.npc, PLAYER).trust + yes.at.sess.rel.edge(yes.npc, PLAYER).affinity);
     }
