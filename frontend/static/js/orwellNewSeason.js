@@ -141,7 +141,7 @@
     // A11Y-2: errors on this irreversible season transition must reach a screen reader. The
     // message div is a polite live region; an error escalates to assertive so it is not deferred
     // behind the always-active chat stream (and the player doesn't re-POST a "stuck" action).
-    const setMsg = (t, err) => { msg.setAttribute("aria-live", err ? "assertive" : "polite"); msg.textContent = t || ""; msg.classList.toggle("ons-err", !!err); };
+    const setMsg = _statusMsg(msg, "ons-new", 45000, () => startNextSeason(_lastKeep, setMsg, setBusy));
     const buttons = wrap.querySelectorAll(".ons-btn");
     const setBusy = (b) => { _busy = b; buttons.forEach((btn) => { btn.disabled = b; }); };
 
@@ -165,8 +165,24 @@
     return wrap;
   }
 
+  // ORW-1204: the new-season and fast-forward waits run on the shared status component. The message line is its host: a note while it
+  // works, "taking longer" (with Reload: these are one-way, so a slow press never re-sends) and a plain error + Retry on failure.
+  let _lastKeep = false;
+  function _statusMsg(msg, id, slowMs, retry) {
+    const P = window.OrwellProgress;
+    if (!P) return (t, err) => { msg.setAttribute("aria-live", err ? "assertive" : "polite"); msg.textContent = t || ""; msg.classList.toggle("ons-err", !!err); };
+    msg.removeAttribute("aria-live"); msg.removeAttribute("role"); // the component carries its own live region
+    const c = P.create({ id: id + "-" + (++_msgSeq), host: msg, slowMs });
+    return (t, err) => {
+      if (!t) { c.done(); return; }
+      if (err) c.fail(t, { onRetry: retry }); else c.start(t);
+    };
+  }
+  let _msgSeq = 0;
+
   async function startNextSeason(keep, setMsg, setBusy) {
     if (_busy) return;
+    _lastKeep = !!keep;
     setBusy(true);
     setMsg(keep ? "Bringing your houseguest back…" : "Opening casting for a new houseguest…");
     try {
@@ -225,7 +241,7 @@
     // A11Y-2: errors on this irreversible season transition must reach a screen reader. The
     // message div is a polite live region; an error escalates to assertive so it is not deferred
     // behind the always-active chat stream (and the player doesn't re-POST a "stuck" action).
-    const setMsg = (t, err) => { msg.setAttribute("aria-live", err ? "assertive" : "polite"); msg.textContent = t || ""; msg.classList.toggle("ons-err", !!err); };
+    const setMsg = _statusMsg(msg, "ons-conclude", 90000, () => btn.click());
     const btn = wrap.querySelector("#ons-conclude");
     btn.addEventListener("click", async () => {
       if (_busy) return;
