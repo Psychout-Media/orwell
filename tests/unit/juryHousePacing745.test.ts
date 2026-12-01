@@ -54,12 +54,10 @@ function advanceUntil(sb: Sb, done: () => boolean): boolean {
 }
 
 describe("ORW-745 (1) brisk: a few jury-house talks a day", () => {
-  it("allows the day's talks, then a typed plain refusal that draws and moves nothing; the state view counts them down", () => {
+  it("allows the day's talks, then a typed plain refusal that draws and moves nothing", () => {
     const sb = jurorGame();
     const j = sb.session.getGameState().juryHouse!.jurors[0]!.id;
-    expect(sb.session.getGameState().juryHouse!.talksLeftToday).toBe(JURY_HOUSE_PACING.talksPerDay);
     for (let i = 0; i < JURY_HOUSE_PACING.talksPerDay; i++) expect(sb.session.askJuror(j)!.refused).toBeUndefined();
-    expect(sb.session.getGameState().juryHouse!.talksLeftToday).toBe(0);
     const r = sb.session.askJuror(j)!;
     expect(r).toMatchObject({ told: false, refused: "wrapped-up-for-the-day", reason: JURY_HOUSE_PACING.wrappedUpReason });
     expect(r.content).toBeUndefined();
@@ -76,15 +74,13 @@ describe("ORW-745 (1) brisk: a few jury-house talks a day", () => {
     const d0 = day(sb);
     expect(advanceUntil(sb, () => day(sb) !== d0 && sb.session.getGameState().player?.status === "jury"), "the season reaches another day with the player still a juror").toBe(true);
     const j2 = sb.session.getGameState().juryHouse!.jurors[0]!.id;
-    expect(sb.session.getGameState().juryHouse!.talksLeftToday).toBe(JURY_HOUSE_PACING.talksPerDay);
     expect(sb.session.askJuror(j2)!.refused).toBeUndefined();
   });
-  it("the flag off (ORWELL_JURY_HOUSE_PACING=0): no cap, no count, no news (the old behaviour)", () => {
+  it("the flag off (ORWELL_JURY_HOUSE_PACING=0): no cap, no news (the old behaviour)", () => {
     const sb = jurorGame();
     sb.session.setJuryHousePacingEnabled(false);
     const j = sb.session.getGameState().juryHouse!.jurors[0]!.id;
     for (let i = 0; i < JURY_HOUSE_PACING.talksPerDay + 3; i++) expect(sb.session.askJuror(j)!.refused).toBeUndefined();
-    expect(sb.session.getGameState().juryHouse!.talksLeftToday).toBeUndefined();
     expect(prompt(sb)).not.toContain("THE HOUSE SINCE YOU LEFT");
   });
   it("a player who is not a juror gets null, as before", () => {

@@ -34,7 +34,6 @@ describe("ORW-745 - the juror-player's jury house, played", () => {
   it("allows a few talks a day, refuses the rest plainly (kept across a save), then a new day gives a fresh allowance", () => {
     const { s } = juror();
     const j = s.getGameState().juryHouse!.jurors[0]!.id;
-    expect(s.getGameState().juryHouse!.talksLeftToday).toBe(JURY_HOUSE_PACING.talksPerDay);
     for (let i = 0; i < JURY_HOUSE_PACING.talksPerDay; i++) expect(s.askJuror(j)!.refused).toBeUndefined();
     s.restore(JSON.parse(JSON.stringify(s.snapshot())));
     expect(s.askJuror(j)).toMatchObject({ told: false, refused: "wrapped-up-for-the-day", reason: JURY_HOUSE_PACING.wrappedUpReason });

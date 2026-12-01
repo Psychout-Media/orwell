@@ -19787,11 +19787,6 @@ export class GameSessionAdapter implements GameSession {
       const week = live.voteRecord?.find((r) => r.evictee === id)?.week ?? null;
       jurors.push({ id, name: this.nameOf(id), evictedWeek: week, bearing });
     });
-    if (this.juryHousePacingEnabled) {
-      const p = live.juryPacing;
-      const used = p?.talkDay === this.juryPacingDay() ? (p.talksUsed ?? 0) : 0;
-      return { jurors, talksLeftToday: Math.max(0, JURY_HOUSE_PACING.talksPerDay - used) };
-    }
     return { jurors };
   }
 

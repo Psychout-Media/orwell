@@ -455,8 +455,6 @@ export interface JuryHouseJurorView {
 export interface JuryHouseView {
   /** The other jurors, in the order they joined the jury. Never includes the player. */
   jurors: JuryHouseJurorView[];
-  /** ORW-745: talks with the jurors left today (a count of the game's own allowance, not a hidden number). Absent with the pacing flag off. */
-  talksLeftToday?: number;
 }
 
 /** 0156: what the narrator may voice of a house meeting: who called it, who was accused, the claim made and how the accused answered. Names only (Vault-free). */
