@@ -256,6 +256,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "noteMessage":
       if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
       if (args["withIds"] !== undefined && (!Array.isArray(args["withIds"]) || !(args["withIds"] as unknown[]).every((x) => typeof x === "string"))) refuse("withIds", "an array of houseguest ids when present (those in a scene fold still staged from the last reply)");
+      if (args["bedTrades"] !== undefined && typeof args["bedTrades"] !== "boolean") refuse("bedTrades", "a boolean when present (the live web tier opts in to bed trades between houseguests)");
       if (args["worldFirst"] !== undefined && typeof args["worldFirst"] !== "boolean") refuse("worldFirst", "a boolean when present (the front end's per-turn world-first opt-in)");
       return;
     case "noteReplyDelivered":
@@ -793,7 +794,7 @@ export class McpServer {
         return this.deps.session.hangOut(args as { expectedBeatSeq?: number; maxBeats?: number; maxMinutes?: number; untilBandEnd?: boolean; untilClock?: number; untilEvent?: boolean });
       case "noteMessage":
         // Clock-per-message (Coordinator 2026-11-05): the FE announces each PLAYER MESSAGE once (idempotent per messageId); the announcement steps the in-game clock one message-step.
-        return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}), ...(args["worldFirst"] === true ? { worldFirst: true } : {}) });
+        return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}), ...(args["bedTrades"] === true ? { bedTrades: true } : {}), ...(args["worldFirst"] === true ? { worldFirst: true } : {}) });
       case "makeDeal":
         return this.deps.session.makeDeal(args as unknown as MakeDealReq);
       case "formAlliance": // 0107
