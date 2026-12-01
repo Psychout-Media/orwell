@@ -26,7 +26,8 @@ describe("vote talk in a played season", () => {
   it("the player is told how someone voted, as a scene they were in (never whether it is true)", async () => {
     // ORW-1159 on the ORW-995 cast: probe found 15 and 30 (seeds 1-13, 15, 17-22, 24, 27, 30, 36, 81, 135 probed one per process; 27, 17, 81, 135 do not reach it).
     // ORW-1159 + ORW-1167: the tether and earshot both moved the played seasons; seed 5 no longer reaches it first, so 1 and 3 lead.
-    const { at, talk } = await firstTalk([1, 3, 5], (_s, t) => t.told.some((c) => c.listener === PLAYER));
+    // ORW-1175: the champagne circle seats the whole house at the premiere and moves the played seasons again; probed one per process, seed 9 reaches it and passes (1, 3, 5 no longer do within the time limit).
+    const { at, talk } = await firstTalk([9], (_s, t) => t.told.some((c) => c.listener === PLAYER));
     const toPlayer = talk.told.filter((c) => c.listener === PLAYER);
     for (const c of toPlayer) {
       const scene = at.engine.events.queryAll().find((e) => !e.hidden && e.type === "conversation" && e.witnessSet.includes(PLAYER) && e.witnessSet.includes(c.speaker) && /voted to keep/.test(String(e.content)));
