@@ -75,6 +75,7 @@ export const PLAYER_PROJECTION_REGISTRY: readonly ProjectionEntry[] = [
   { method: "preSeedNextSeason", coveredBy: "pre-game", note: "next-season warm; liveSentinel sweeps" },
   { method: "settleWorld", coveredBy: "receipt", note: "ORW-1247 S1: {snapshotId, minutes, deferredApplied} - ids and counts, no text" },
   { method: "turnFacts", coveredBy: "port-only", note: "ORW-1247 S1: the frozen snapshot read by the front-end check: room name, houseguest ids, the part of day and must-voice ids; no agenda, secret or hidden reason; returns null for an unknown id" },
+  { method: "markCompetitionVoiced", coveredBy: "receipt", note: "ORW-1189: FE-driven command at the end of a narrated turn; returns only { marked: EntityId[] } - ids, no text, no hidden reason" },
   { method: "noteMessage", coveredBy: "receipt", note: "{accepted, beatSeq} - no text" },
   { method: "noteReplyDelivered", coveredBy: "receipt", note: "ORW-1160: FE infra; returns only { shown: number } (a count) - no text, no ids, no game state" },
   { method: "recordDaySummary", coveredBy: "write-back", note: "FE write-back; bare status result" },
