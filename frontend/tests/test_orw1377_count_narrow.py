@@ -120,7 +120,7 @@ def test_the_comparison_has_teeth():
 
 
 def test_the_stored_shapes_are_spared_by_the_claim_form_alone():
-    for text, others, house in ORDINARY_CASES[6:]:
+    for text, others, house in ORDINARY_CASES[8:]:
         assert not _verdict(text, others, house), text
 
 
@@ -145,3 +145,20 @@ def test_the_pair_is_spared_only_when_the_engine_agrees(monkeypatch):
     assert _emit("The two of you are left.") is True  # player plus one: the room holds two
     _fake(monkeypatch, _wa(others=3, house=12))
     assert _emit("The two of you are left.") is False
+
+
+@pytest.mark.parametrize("text,others", [
+    ("Ten of you are still standing in the house after two rounds of chores.", 3),
+    ("The two of you are left in the house.", 1),
+    ("Seven of you are still standing in this game, wall and all.", 3),
+    ("The two of you are left in this game.", 1),
+])
+def test_a_claim_naming_the_house_or_game_gets_no_allowance(monkeypatch, text, others):
+    _fake(monkeypatch, _wa(others=others, house=12))
+    assert _emit(text) is False
+
+
+def test_the_allowances_still_hold_without_a_house_scope(monkeypatch):
+    _fake(monkeypatch, _wa(others=1, house=12))
+    assert _emit("Two of you are left.") is True
+    assert _emit("Five of you are still standing at the platform.") is True

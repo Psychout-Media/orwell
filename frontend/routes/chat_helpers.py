@@ -8632,6 +8632,7 @@ def _empty_room_claims(text: str, room_names=None, narrow: bool = False) -> list
 
 _EC_PROCESS_EMPTY_RE = re.compile(r"\b(?:start(?:s|ed|ing)?|begin(?:s|ning)?|began|about)\s+to\s+$", re.IGNORECASE)  # ORW-1377: read on the words right BEFORE the empty word only
 _EC_COMPETITION_RE = re.compile(r"\b(?:wall|platform|rounds?|competition|comp|challenge|endurance|hoh|veto|keys?)\b", re.IGNORECASE)
+_EC_HOUSE_SCOPE_RE = re.compile(r"\bin\s+(?:the|this)\s+(?:house|game)\b", re.IGNORECASE)  # a claim that names the house or the game as its scope yields no allowance
 _EC_ALL_PRESENT_RE = re.compile(r"\b(?:all\s+(?:that|there)\s+(?:is|are|remain\w*)(?:\s+left)?|the\s+only\s+(?:ones|people|three|two|four|five|six)|only\s+ones|(?:nobody|no\s+one)\s+else|and\s+no\s+one\s+else)\b", re.IGNORECASE)
 
 
@@ -8691,12 +8692,12 @@ def _engine_count_claims(text: str, room_names=None, narrow: bool = True) -> lis
         if n is None or n < 2:
             continue
         who = re.sub(r"\s+", " ", m.group("who").lower())
-        if narrow and re.search(r"\bstanding\s*$", m.group(0), re.IGNORECASE) and _EC_COMPETITION_RE.search(_ec_clause(text, m.start())):
+        if narrow and re.search(r"\bstanding\s*$", m.group(0), re.IGNORECASE) and _EC_COMPETITION_RE.search(_ec_clause(text, m.start())) and not _EC_HOUSE_SCOPE_RE.search(_ec_clause(text, m.start())):
             continue  # ORW-1377: "still standing at the wall": a competition's standings (competition words in the claim's own clause), not a house count
-        out.append(_EcClaim("house" if who in ("of us", "of you") else "house-loose", n, m.group(0).strip(), ("pair",) if narrow and n == 2 and who in ("of us", "of you") else ()))  # "of you" says the player is in the count too
+        out.append(_EcClaim("house" if who in ("of us", "of you") else "house-loose", n, m.group(0).strip(), ("pair",) if narrow and n == 2 and who in ("of us", "of you") and not _EC_HOUSE_SCOPE_RE.search(_ec_clause(text, m.start())) else ()))  # "of you" says the player is in the count too
     for m in _EC_GATHERED_RE.finditer(text):
         n = _ec_num(m.group(1))
-        if narrow and re.search(r"\bstill\s+standing\b", m.group(0), re.IGNORECASE) and _EC_COMPETITION_RE.search(_ec_clause(text, m.start())):
+        if narrow and re.search(r"\bstill\s+standing\b", m.group(0), re.IGNORECASE) and _EC_COMPETITION_RE.search(_ec_clause(text, m.start())) and not _EC_HOUSE_SCOPE_RE.search(_ec_clause(text, m.start())):
             continue  # ORW-1377: a competition's standings
         if n is not None and n >= 3:  # a pair or less is no gathering
             out.append(_EcClaim("room-gathered", n, m.group(0).strip()))

@@ -48,6 +48,13 @@ TRUE_CASES = [
     ("Everyone has gone to bed; nobody is in the kitchen.", 3, 12),
     ("Nobody in the kitchen now.", 3, 12),
     ("Ten of you are still in the house.", 3, 12),
+    # final pass: the house or the game named as the claim's scope
+    ("Ten of you are still standing in the house after two rounds of chores.", 3, 12),
+    ("The two of you are left in the house.", 1, 12),
+    ("Six of you are still standing in this game, wall or no wall.", 3, 12),
+    ("The two of you are left in this game.", 1, 12),
+    ("Four of you are still standing in the house at the wall.", 3, 12),
+    ("The two of you are left in the game.", 1, 12),
     # twenty more true claims close to each exclusion
     ("The room had begun to empty an hour ago, and now the kitchen is empty.", 3, 12),
     ("Role A starts to empty the sink, then notices the kitchen is empty.", 3, 12),
@@ -73,6 +80,8 @@ TRUE_CASES = [
     ("Role A hums in ones and twos while the backyard is empty.", 3, 12),
 ]
 ORDINARY_CASES = [
+    ("Two of you are left.", 1, 12),
+    ("Five of you are still standing at the platform, hands on the wall.", 3, 12),
     ("Role A dreams of an empty kitchen and a full fridge.", 3, 12),
     ("The kitchen feels empty without Role B's laugh.", 3, 12),
     ("Only three of us like anchovies, Role A announces.", 3, 12),
