@@ -1249,16 +1249,22 @@ function competitionFloorLines(cer: GameStateView["ceremony"]): string[] {
 
 /**
  * ORW-863 - who casts the eviction vote is an engine fact the speakers are handed, so a houseguest never says they have no vote when they do (off the block, not the HOH), nor
- * "before I vote" when they are one of the two on the block. The house minus the HOH and the nominees votes; the HOH votes only to break a tie. Absent before the HOH or any
- * nominee is set, and at the final eviction (a different, open single vote).
+ * "before I vote" when they are one of the two on the block. The nominees never vote; the HOH votes only to break a tie; everyone else still in the house votes.
+ * Until the veto is resolved (nominations, veto competition, veto ceremony) the block can still change, so the line says only the role rules and names nobody; once the block is final
+ * (beat "eviction") it names the HOH and the nominees. Absent before the HOH or any nominee is set, and at the final eviction and finale (a different, open single vote or the jury).
+ * On eviction day renderGameContext uses the existing "Eviction vote tonight" line instead.
  */
 export function evictionVoteLines(cer: { hoh: { name: string } | null; nominees: Array<{ name: string }> }, phase: string | undefined): string[] {
   if (!cer.hoh && cer.nominees.length === 0) return [];
   if ((phase ?? "").startsWith("final")) return [];
-  if (phase === "nominations" || phase === "veto-competition") return []; // the block can still change (the veto may pull a nominee off it), so who votes is not settled yet
-  const out = [cer.hoh ? `${cer.hoh.name} (the HOH)` : "", ...cer.nominees.map((n) => `${n.name} (on the block)`)].filter(Boolean);
+  if (phase !== "eviction") {
+    return [
+      "    Eviction vote (engine truth): the nominees do not vote, and the HOH does not vote either except to break a tie; every other houseguest still in the house does, the player included. The veto is not resolved yet, so who ends up on the block is not settled: never say who will or will not vote.",
+    ];
+  }
+  const out = [cer.hoh ? `the HOH ${cer.hoh.name}` : "", ...cer.nominees.map((n) => `${n.name} (on the block)`)].filter(Boolean);
   return [
-    `    Eviction vote (engine truth): every other houseguest casts a ballot, the player included unless the player is named here. Those who cast NO ballot: ${out.join(", ")}. The HOH votes only to break a tie. A speaker who is not named here DOES have a vote; a speaker named here has none, so never voiced as voting.`,
+    `    Eviction vote (engine truth): ${out.join(", ")} cast no ballot of their own; the HOH votes only if the vote ties. Every other houseguest still in the house votes, the player included unless named here. A speaker who is not named here DOES have a vote; a nominee never speaks of voting.`,
   ];
 }
 
