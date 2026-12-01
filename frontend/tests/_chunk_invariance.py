@@ -77,7 +77,9 @@ async def _round(deltas, *, casting=False):
                 visible_halted = True
         prev_dropped = al._chunk_ended_in_drop(complete, piece) and getattr(seam, "pending", None) is None
 
-    for delta in deltas:
+    for delta in list(deltas) + [None]:  # None = the stream_end delta the loop adds (`_with_stream_end`)
+        end = delta is None
+        delta = delta or ""
         round_response += delta
         if not visible_halted and tool_call_opener_index(round_response) >= 0:
             visible_halted = opener_halted = opener_halt = True
@@ -88,7 +90,7 @@ async def _round(deltas, *, casting=False):
         if not visible_halted:
             game_buf += delta
             visible_emitted_len = len(round_response)
-        complete, game_buf = al._split_complete_sentences(game_buf, release_number_dot=opener_halt)
+        complete, game_buf = al._split_complete_sentences(game_buf, release_number_dot=opener_halt or end)
         if complete:
             await emit_chunk(complete, flush=False)
         if visible_halted:

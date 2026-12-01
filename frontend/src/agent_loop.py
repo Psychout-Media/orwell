@@ -9640,6 +9640,19 @@ _PD_BEAT_S = 2.0  # ORW-408: how often a keepalive comment goes out while the pl
 _PD_KEEPALIVE = 'data: {"type": "keepalive"}\n\n'
 
 
+_STREAM_END_DELTA = 'data: {"delta": "", "stream_end": true}\n\n'
+
+
+async def _with_stream_end(stream, enabled: bool):
+    """ORW-1370: pass the stream through, then (live game scrub path only) one empty delta that says the stream has ended. A stop that ends the buffer waits for the next character
+    (`_split_complete_sentences`); at the end there is none, so this delta lets the round's LAST sentence take the same mid-loop path as every other sentence (the pre-display check
+    rewrites a conflict there; the flush only drops one)."""
+    async for chunk in stream:
+        yield chunk
+    if enabled:
+        yield _STREAM_END_DELTA
+
+
 async def _pd_bounded_stream(stream, armed, drain: dict, wait_s: float = None, beat_s: float = None, hard_deadline: float = None):
     """ORW-408: pass the model stream through unchanged. Once `armed()` (a sentence was withheld) the stream is STILL read to its end - never abandoned, so a late native tool call / finish / usage event
     is always seen - while a keepalive event is yielded every `beat_s` that nothing arrives. `wait_s` after the withhold is only the point past which no continuation call is made
@@ -11588,7 +11601,7 @@ async def _stream_agent_loop_impl(
         _round_deadline = time.time() + max(agent_stream_timeout * 4, 1200)
         _pd_drain = {"timed_out": False}
         _rounds_sent += 1  # ORW-554: this round's request IS issued here — count it even if the response never carries a usage block
-        async for chunk in _pd_bounded_stream(_narrator_stream_with_outage_pause(
+        async for chunk in _with_stream_end(_pd_bounded_stream(_narrator_stream_with_outage_pause(
             _candidates,
             _volatile_tail_wire(messages) if (game_mode == "game" and _volatile_tail_enabled()) else messages,
             owner=_force_owner,
@@ -11603,7 +11616,7 @@ async def _stream_agent_loop_impl(
             pin_provider=(_pin_threshold > 0 and last_round_input_tokens >= _pin_threshold),
             provider_opts=_provider_opts,
             tool_choice=_forced_tool_choice,  # #1154: None on ordinary turns ⇒ byte-identical
-        ), lambda: _pd_rw_pending is not None, _pd_drain, hard_deadline=time.monotonic() + max(_round_deadline - time.time(), 0.0)):
+        ), lambda: _pd_rw_pending is not None, _pd_drain, hard_deadline=time.monotonic() + max(_round_deadline - time.time(), 0.0)), _scrub_active):
             if chunk == _PD_KEEPALIVE:  # ORW-408: the player is waiting on a withheld sentence; keep the connection alive
                 yield chunk
                 continue
@@ -11770,7 +11783,7 @@ async def _stream_agent_loop_impl(
                             if not _visible_halted:
                                 _game_buf += data["delta"]
                                 _visible_emitted_len = len(round_response)
-                            _complete, _game_buf = _split_complete_sentences(_game_buf, release_number_dot=_opener_halt)
+                            _complete, _game_buf = _split_complete_sentences(_game_buf, release_number_dot=_opener_halt or bool(data.get("stream_end")))  # ORW-1370: the end of the stream releases the last stop
                             if _complete:
                                 _clean = _scrub_game_leak(_complete, record_owner=owner, game=True)
                                 # T0-5: the inline-planning/debugger-monologue scrub, gated on this

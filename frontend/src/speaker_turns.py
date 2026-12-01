@@ -294,7 +294,7 @@ class TurnSeam:
         """The end of the round: a held paragraph is judged and shown (or removed), then a quote still open is closed."""
         tail = self.release()
         if self.open_quote and not self.drop_turn:
-            tail = _CLOSER_FOR.get(self.open_quote, '"')
+            tail += _CLOSER_FOR.get(self.open_quote, '"')  # ORW-1370: after the released paragraph, never in place of it
             self.repaired += 1
         self.open_quote = None
         return tail

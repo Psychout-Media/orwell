@@ -76,11 +76,18 @@ def _shrink(text, deltas, casting, whole):
     return cur
 
 
+# replies whose shown and stored text legitimately differ for every split (the live path closes an aside / drops stray closers that the raw stored text keeps): unchanged from the base code
+SHOWN_DIFFERS_FROM_STORED = {"ooc_aside_open_end", "stray_closers"}
+
+
 def failures(corpus=CORPUS):
     """[(name, text, label, deltas, whole, got)] for every reply and split whose (shown, stored) differs from the whole-text answer."""
     out = []
     for name, text, casting in corpus:
         whole = run_round([text], casting=casting)
+        if name not in SHOWN_DIFFERS_FROM_STORED and whole[0].strip() != whole[1].strip():
+            out.append((name, text, "whole (shown != stored)", [text], whole, whole))
+            continue
         for label, deltas in splittings(text):
             got = run_round(deltas, casting=casting)
             if got != whole:
@@ -198,3 +205,31 @@ def test_a_held_quote_led_paragraph_survives_a_pre_display_redo_in_the_shown_and
     assert results[0] == results[1]
     assert results[0][0] == '"Fierce." That is fine. Then it ended.'
     assert results[0][1] == ['"Fierce." That is fine. Then it ended.']
+
+
+def test_the_stored_pass_returns_what_the_live_path_showed_for_a_quote_led_paragraph_that_ends_inside_a_quote():
+    """review-Y H2: `finish()` replaced the released paragraph with the closing mark, so `wellformed` stored `"`."""
+    from src.speaker_turns import wellformed
+    text = 'She waits.\n\n"Fierce." She leans in. "Tell me why'
+    assert wellformed(text) == text + '"'
+    assert wellformed('"Fierce." She leans in. "Tell me why') == '"Fierce." She leans in. "Tell me why"'
+    for how, deltas in splittings(text):
+        shown, stored = run_round(deltas)
+        assert shown == text + '"' and stored == text + '"', (how, shown, stored)
+
+
+def test_the_last_sentence_of_a_round_is_rewritten_not_deleted_for_every_split(monkeypatch):
+    """review-Y H1: the round's last stop used to wait for the flush, which drops a conflicting sentence; the stream-end delta sends it down the mid-loop (rewrite) path."""
+    import importlib
+    t408 = importlib.import_module("test_orw408_sentence_rewrite")
+    def go(deltas):
+        extra = {}
+        shown, cont, stored, _n = t408._drive(monkeypatch, rounds_scripts=[{"deltas": deltas}], redo=" Then it ended.", state=t408.STATE, owner="orw1366-last", extra=extra)
+        return shown, len(cont), stored
+    for text in ("The hall is quiet. Sleeper Role walks into the kitchen.", '"Fierce." That is fine. Sleeper Role walks into the kitchen.'):
+        whole = go([text])
+        assert whole[1] == 1 and whole[0].endswith("Then it ended."), whole
+        cut = text.rindex(".")
+        first = text[:text.index(". ") + 2]
+        for deltas in ([text[:cut], "."], [first, text[len(first):]], [text[:cut + 1], ""], list(text[:12]) + [text[12:]], [text[:20], text[20:cut], "."]):
+            assert go([d for d in deltas if d]) == whole, deltas

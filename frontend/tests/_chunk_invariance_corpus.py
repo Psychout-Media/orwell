@@ -87,6 +87,13 @@ CORPUS = [
     ("quote_led_exclaim_abbrev", '"Dr. Lin!" Pia calls out. Mr. Paulo turns around, and Mrs. Okoye laughs.', False),
     ("two_quote_led_paragraphs", '"Yes." Ava nods slowly and waits.\n\n"No." Ben shakes his head and does not look at her.', False),
     ("quote_led_cast_list", '"Baker." I like that. Next, a short answer: where did you grow up?\n\n"A small town." Good, I will note it.', True),
+    # --- review-Y inputs ----------------------------------------------------------------------------------------------------------------------------------
+    ("rvy_quote_led_unclosed_end", 'She waits.\n\n"Fierce." She leans in. "Tell me why', False),
+    ("rvy_quote_led_unclosed_only", '"Fierce." She leans in. "Tell me why', False),
+    ("rvy_dinner_bare", '"Dinner is at eight."\n\nThe kettle clicks off in the next room.', False),
+    ("rvy_bare_two", '"Go."\n\n"Now."', False),
+    ("rvy_curly_bare", '\u201cDinner is at eight.\u201d\n\nThe kettle clicks off.', False),
+    ("rvy_emphasis", '"Never." *Ava* says it like a **verdict**, and the room goes quiet.', False),
     # --- misc / tool opener ------------------------------------------------------------------------------------------------------------------------------
     ("blank_lines", "\n\nAva waits.\n\n\n\n\"Fine.\" She goes.\n\n", False),
     ("only_quote", '"Yes."', False),
