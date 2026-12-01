@@ -694,6 +694,8 @@ export interface LiveSeasonState {
   vetoField?: EntityId[];
   /** ORW-565: the absolute in-game hour ((day-1)*24 + clock hour) the veto DRAW finished (the field was published). Played games only; the competition waits a minimum gap after it. Re-armed each week. */
   vetoDrawnAtAbs?: number;
+  /** ORW-840: the in-game day the open competition began (its round-1 card, or the roll when the player is not in the field); cleared at the crown. Played games only; absent ⇒ none. */
+  compStartDay?: number;
   vetoHolder?: EntityId;
   vetoUsed: boolean;
   saved?: EntityId;
@@ -1646,7 +1648,13 @@ export function finalHohPartDef(part: 1 | 2 | 3, rng: RandomnessSource): Competi
   return pool[rng.int(pool.length)]!;
 }
 
+/** ORW-840: remember the day this competition began, so the schedule can tell it has since crossed the 8am wake. */
+function stampCompStartDay(s: LiveSeasonState): void {
+  if (s.playedGame === true) s.compStartDay ??= s.dayNumber ?? 1;
+}
+
 function resolveHohBeat(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSource): BeatEvent | null {
+  stampCompStartDay(s);
   const threePart = !!ctx.finalHohThreePart && s.active.length === 3;
   const part: 1 | 2 | 3 = threePart ? (s.finalHohPart ?? 1) : 1;
   if (!s.competition) {
@@ -1722,6 +1730,7 @@ export function ensureCompThemeFrozen(s: LiveSeasonState): void {
  * still precedes it). Presentation-only over the single calibrated outcome; crowns the Power of Veto.
  */
 function resolveVetoComp(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSource): BeatEvent | null {
+  stampCompStartDay(s);
   if (!s.competition) {
     const field = s.vetoField!;
     if (field.includes(ctx.player) && s.compIntent === undefined) {
@@ -1994,6 +2003,7 @@ function crownCompetition(s: LiveSeasonState): BeatEvent {
   const winner = c.winner ?? c.stillIn[0]!;
   if (c.effort) s.lastCompEffort = { comp: c.comp, week: s.week, effort: c.effort }; // ORW-269
   s.competition = undefined;
+  s.compStartDay = undefined;
   s.compIntent = undefined;
   s.competitionFiction = undefined; // #1400: the authored fiction is per-comp — clear it as the comp crowns
   creditResume(s, winner); // a broadcast win — the jury's gameRespect read counts it (2026-06-11)
