@@ -1209,6 +1209,25 @@ def set_entrance_voiced(user, voiced: bool) -> None:
         _ENTRANCE_VOICED.pop(k, None)
 
 
+# ORW-1336 / ORW-1335: the player's own line this turn (and the story's previous reply), per user, so the moment prompt can say who the
+# line is aimed at and who it asks about. Set once per player message before the framing; cleared on a turn with no player line.
+_PLAYER_LINE: dict = {}
+_PLAYER_LINE_MAX = 4000
+_PREV_REPLY_MAX = 4000
+
+
+def set_player_line(user, text: str | None, previous_reply: str | None = None) -> None:
+    """ORW-1336: remember this turn's player line for ``getMomentPrompt`` (None or blank clears it). Never raises."""
+    k = str(user or "")
+    if not isinstance(text, str) or not text.strip():
+        _PLAYER_LINE.pop(k, None)
+        return
+    entry = {"playerLine": text[:_PLAYER_LINE_MAX]}
+    if isinstance(previous_reply, str) and previous_reply.strip():
+        entry["previousReply"] = previous_reply[-_PREV_REPLY_MAX:]
+    _PLAYER_LINE[k] = entry
+
+
 async def get_moment_prompt(moment: str | None = None, user: str | None = None, timeout: float | None = None,
                             brief: dict | None = None) -> dict:
     """The managed system prompt to inject for this user's current (or given) moment.
@@ -1222,6 +1241,9 @@ async def get_moment_prompt(moment: str | None = None, user: str | None = None, 
         args["brief"] = brief
     if _ENTRANCE_VOICED.get(str(user or "")):
         args["entranceVoiced"] = True  # ORW-997
+    _pl = _PLAYER_LINE.get(str(user or ""))
+    if _pl:
+        args.update(_pl)  # ORW-1336 / ORW-1335: who the player's line is aimed at, read by the engine
     try:
         from src.zero_clocks import zero_clocks_on
         if zero_clocks_on():
@@ -1284,7 +1306,7 @@ def witness_set_for(initiator, with_ids) -> tuple:
     return witness, dropped
 
 
-async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, user: str | None = None) -> dict:
+async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, pact: dict | None = None, user: str | None = None) -> dict:
     """Record a player-present scene as an engine event (player-witnessed → the player's
     knowledge, never the Vault). An optional `kind` folds the hidden relationship impact (0023);
     an optional Vault-free `consequence` descriptor (ADR 0005) lets the caller PROPOSE which
@@ -1336,6 +1358,10 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
     # well-formed; the engine owns how far each listener believes it and ignores it unless the flag is on (absent / flag off => byte-identical). Never free text, never a number.
     if isinstance(heard_about_me, dict) and heard_about_me.get("nature") in ("targeting", "betrayal"):
         req["heardAboutMe"] = {k: v for k, v in heard_about_me.items() if k in ("nature", "from")}
+    # 0212 / ORW-1340: a vote pact put to the room ({target: a houseguest id, from?: the proposer's id}). Forwarded ONLY when well-formed; the engine checks the vote is live and the target is a nominee, decides who
+    # agrees and who keeps it, and ignores it unless ORWELL_BLOC_PACT=1 (absent / flag off => byte-identical). Never free text, never a number.
+    if isinstance(pact, dict) and isinstance(pact.get("target"), str) and pact.get("target"):
+        req["pact"] = {k: v for k, v in pact.items() if k in ("target", "from") and isinstance(v, str) and v}
     # ORW-586 / 0187: a TYPED promise the scene carried ({what: a closed promise kind, from?: the promiser's id, subject?: who it concerns}). Forwarded ONLY when well-formed; the engine validates the ids and presence again,
     # judges kept or broken itself, and ignores it unless ORWELL_PROMISE_TERMS is on (absent / flag off => byte-identical). Never free text, never a number.
     if isinstance(promise, dict) and isinstance(promise.get("what"), str) and promise.get("what"):
