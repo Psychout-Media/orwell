@@ -55,6 +55,7 @@ def _admin_tool_names() -> set[str]:
 # as mutating and MUST be in the manifest — see the module docstring.
 READ_ONLY_TOOLS = frozenset({
     # Pure reads / Vault-free projections.
+    "turnFacts",  # ORW-1247 S1: a pure read of the frozen turn snapshot
     "getGameState", "gameStatus", "stateDelta", "playerTagline", "finaleView", "hallOfFame",
     "getMomentPrompt", "recallSceneMemories", "getVisibleStateFor", "renderScene",
     "socialRead", "socialInitiatives", "whereabouts", "premiereIntros", "seasonRecap",
@@ -173,7 +174,7 @@ def test_the_current_mutator_set_is_pinned():
     expected = {
         "advanceGame", "submitDecision", "updateCasting", "createCharacter",
         "recordInteraction", "runCompetition", "surfaceInformationTo", "diaryRoom", "recordImageBeat",
-        "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "resolvePlayerMove", "searchForHouseguest",
+        "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "settleWorld", "resolvePlayerMove", "searchForHouseguest",
         "makeDeal", "formAlliance", "joinAlliance", "askJuror",
         "exposeSecret", "tradeSecret", "confront", "accuseTie", "callInFavor", "askToTalkAlone",
         "manageSandbox", "raiseSpectatorChoice",

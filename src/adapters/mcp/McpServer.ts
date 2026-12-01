@@ -102,6 +102,13 @@ function requireShape(name: string, args: Record<string, unknown>): void {
         if (as["kind"] !== "safe" && as["kind"] !== "vote" && as["kind"] !== "loyal") refuse("assurance", "{ kind: 'safe' | 'vote' | 'loyal' } when present");
         if (as["sincerity"] !== undefined && typeof as["sincerity"] !== "number") refuse("assurance", "a numeric sincerity when present");
       }
+      if (args["pact"] !== undefined) {
+        const pc = args["pact"];
+        if (typeof pc !== "object" || pc === null || Array.isArray(pc)) refuse("pact", "an object when present");
+        const ps = pc as Record<string, unknown>;
+        if (!isEntityId(ps["target"])) refuse("pact", "{ target: a houseguest id } when present");
+        if (ps["from"] !== undefined && !isEntityId(ps["from"])) refuse("pact", "a houseguest id for `from` when present");
+      }
       if (args["promise"] !== undefined) {
         const pr = args["promise"];
         if (typeof pr !== "object" || pr === null || Array.isArray(pr)) refuse("promise", "an object when present");
@@ -258,7 +265,15 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "noteMessage":
       if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
       if (args["withIds"] !== undefined && (!Array.isArray(args["withIds"]) || !(args["withIds"] as unknown[]).every((x) => typeof x === "string"))) refuse("withIds", "an array of houseguest ids when present (those in a scene fold still staged from the last reply)");
+      if (args["bedTrades"] !== undefined && typeof args["bedTrades"] !== "boolean") refuse("bedTrades", "a boolean when present (the live web tier opts in to bed trades between houseguests)");
       if (args["worldFirst"] !== undefined && typeof args["worldFirst"] !== "boolean") refuse("worldFirst", "a boolean when present (the front end's per-turn world-first opt-in)");
+      return;
+    case "settleWorld":
+      if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
+      if (args["worldFirst"] !== undefined && typeof args["worldFirst"] !== "boolean") refuse("worldFirst", "a boolean when present");
+      return;
+    case "turnFacts":
+      if (!isStr(args["snapshotId"])) refuse("snapshotId", "a non-empty string (the id settleWorld returned)");
       return;
     case "noteReplyDelivered":
       if (typeof args["text"] !== "string") refuse("text", "the delivered reply's text (string)"); // ORW-1160
@@ -795,7 +810,11 @@ export class McpServer {
         return this.deps.session.hangOut(args as { expectedBeatSeq?: number; maxBeats?: number; maxMinutes?: number; untilBandEnd?: boolean; untilClock?: number; untilEvent?: boolean });
       case "noteMessage":
         // Clock-per-message (Coordinator 2026-11-05): the FE announces each PLAYER MESSAGE once (idempotent per messageId); the announcement steps the in-game clock one message-step.
-        return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}), ...(args["worldFirst"] === true ? { worldFirst: true } : {}) });
+        return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}), ...(args["bedTrades"] === true ? { bedTrades: true } : {}), ...(args["worldFirst"] === true ? { worldFirst: true } : {}) });
+      case "settleWorld": // World first (ORW-1247, S1)
+        return this.deps.session.settleWorld({ messageId: String(args["messageId"]), ...(args["worldFirst"] === true ? { worldFirst: true } : {}) });
+      case "turnFacts":
+        return this.deps.session.turnFacts({ snapshotId: String(args["snapshotId"]) });
       case "makeDeal":
         return this.deps.session.makeDeal(args as unknown as MakeDealReq);
       case "formAlliance": // 0107

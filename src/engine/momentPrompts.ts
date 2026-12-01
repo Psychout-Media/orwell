@@ -1790,6 +1790,7 @@ export function renderGameContext(view: GameStateView): string {
     // ORW-743 (0204 part 2): ONE bit - people are talking about the player. Never what, who or how many; the player may get ahead of it in their own words, never the narrator's.
     ...(view.talkedAboutYou ? ["- PEOPLE ARE TALKING ABOUT THE PLAYER (engine truth, one bit): something about the player is getting around the house. You may let the player feel it (looks, a conversation that stops when they walk in), but never say what it is, who is saying it or how many. If the player chooses to say it themselves, to the room and in their own words, call submitDecision({ kind: \"say-it-first\", statement: <the player's words, exactly> }); never put words in their mouth, never suggest what it might be, and never call it for them."] : []),
     ...(view.keepPromisers?.length ? [`- WHO TOLD THE PLAYER THEY WOULD KEEP THEM (engine truth; the only people who may be said to have promised it; ballots stay anonymous, so never say how any of them voted): ${view.keepPromisers.map((h) => neutralizeForPrompt(h.name)).join(", ")}.`] : []),
+    ...(view.blocPacts?.length ? [`- THE VOTE PACT THE PLAYER MADE (engine truth; agreed out loud in a room the player was in): ${view.blocPacts.map((p) => `${p.with.map((h) => neutralizeForPrompt(h.name)).join(", ")} and the player agreed to vote out ${neutralizeForPrompt(p.target.name)}`).join("; ")}. Whether anyone keeps it is unknown until the votes are read: never say or hint that anyone will or will not.`] : []),
     ...(view.votePromises ? [`- VOTE PROMISES ON THE RECORD (engine truth; names only, what the player was told or heard): ${view.votePromises.map((v) => `${v.nominee.name}: ${v.keepers.length ? v.keepers.map((k) => k.name).join(", ") : "nobody"}`).join("; ")}. A vow that is not listed is not on the record: do not voice it as firm.`] : []),
     ...(view.alliancePitchesOpen?.length ? view.alliancePitchesOpen.map((a) => `- ALLIANCE PITCH (engine truth; open until the player takes it or the houseguest withdraws it): a houseguest has let the player in on the alliance "${a.name}" (allianceId ${a.id}; the roster the player was told: ${a.members.map((m) => m.name).join(", ")}). Work the offer into a scene in that houseguest's own manner when it fits, and do not make the player's answer for them. If the player says yes, call joinAlliance({ allianceId: "${a.id}" }); the game decides whether they are let in.`) : []),
     ...(view.alliancesHeld?.length ? [`- THE PLAYER'S ALLIANCES (engine truth; the only members each one has): ${view.alliancesHeld.map((a) => `"${neutralizeForPrompt(a.name)}": ${a.members.map((m) => neutralizeForPrompt(m.name)).join(", ")}`).join("; ")}. When you name one of these groups or its members, name exactly these people. A group a houseguest describes that is not listed is not the player's alliance until the game joins them to it.`] : []),
@@ -1883,10 +1884,25 @@ const TELLS_YOU_VERB: Record<string, string> = {
 };
 const STATED_ACT: Readonly<Record<string, string>> = { nominate: "naming", replacement: "naming as the replacement", veto: "using the veto to save", "veto-hold": "not using the veto, leaving the nominations of", "hc-pick": "picking to play in the veto", vote: "breaking the tie against", "final-hoh-evict": "evicting" };
 
+/** ORW-1080: what they took the player for on day one, in the narrator's words (a closed set). */
+const FIRST_TOOK_WORDS: Record<"warm" | "cool" | "threat" | "overlooked", string> = {
+  warm: "someone they would get on with",
+  cool: "someone they would not warm to",
+  threat: "a threat in this game",
+  overlooked: "no threat, out early",
+};
+/** ORW-1080: the cue for a first impression that has come back to a houseguest: held or wrong, said straight to a player they are close to, otherwise carried in how they treat the player. */
+function dayOneBackCue(d: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean }): string {
+  const verdict = d.held ? "it has held up" : "they had the player wrong";
+  const how = d.openly ? "they may tell the player so once, a line in their own words, if the moment comes" : "let it colour how they treat the player; they do not confide it";
+  return `first impression come back: on day one they took the player for ${FIRST_TOOK_WORDS[d.firstTook]}, and ${verdict}; ${how}`;
+}
+
 function presentCues(e: NonNullable<GameStateView["presentKnowledge"]>[number]): string {
   const bits: string[] = [];
   if (e.mood) bits.push(`mood ${neutralizeForPrompt(e.mood)}`);
   if (e.currentRead) bits.push(`toward the player ${neutralizeForPrompt(e.currentRead.toward)} (${e.currentRead.drift})`);
+  if (e.dayOneBack) bits.push(dayOneBackCue(e.dayOneBack)); // ORW-1080
   if (e.rivalry) bits.push(`rivalry ${e.rivalry.tone}`);
   return bits.join("; ");
 }

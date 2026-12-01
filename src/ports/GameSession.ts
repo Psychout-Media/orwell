@@ -690,6 +690,8 @@ export interface GameStateView {
   keepPromisers?: NamedRef[];
   /** ORW-750 (moment prompt only): in the week of a nomination, for each nominee, the houseguests whose vote promise IS on the engine's record and that the player was told or heard (an open promise about the nominee, or an assurance to the player when the player is the nominee). Names only: never a ballot, how sincere anyone is, or a number. Absent outside that week or when nobody is on the block. */
   votePromises?: Array<{ nominee: NamedRef; keepers: NamedRef[] }>;
+  /** 0212 / ORW-1340 (moment prompt only, while the vote is live): the bloc vote pacts THE PLAYER agreed this week in a room they were in - who said yes and the nominee agreed. Names only: never a keep chance, a verdict or a ballot, and never a pact the player was not in. Absent when none. */
+  blocPacts?: Array<{ target: NamedRef; with: NamedRef[] }>;
   /** ORW-930 (moment prompt only, the new week's HOH competition and nominations): the player's own deals whose week-long term ran out at the week roll, with a houseguest still in the house and nothing new between the two yet. */
   dealsClosed?: Array<{ with: NamedRef; kind: string }>;
   /**
@@ -2336,6 +2338,27 @@ export interface SearchForHouseguestResult { search: HouseSearchWalk; whereabout
  */
 export interface RoomCardView { room: string; name: string; look?: string; here: string[]; opensOnto: string[] }
 
+/**
+ * World first (ORW-1247, slice S1): why an engine-initiated houseguest move happened. `category` is filled for real in slice S3 (until then every engine caller passes its closest category); `source` is a short code naming
+ * the engine path ("ceremony-gather", "tour", "walk-in", "approach", "premiere-circle"), never free text from hidden state.
+ */
+export type MoveCause = { category: "routine-personality" | "scheme" | "scarcity" | "show-pacing" | "summoned" | "narrator"; source: string };
+/** What `settleWorld` returns: the id of the frozen snapshot, the game minutes this message cost, and how many deferred room moves it applied first. `reason` only when nothing was frozen (no game, or the message did not opt in). */
+export type SettleWorldView = { snapshotId: string; minutes: number; deferredApplied: number; reason?: "no-game" | "not-opted-in" };
+/**
+ * The frozen snapshot of one world-first turn: ids and public words only (no agenda, secret, deal, edge number or hidden reason). `here` = awake houseguests in the player's room; `awake` / `asleep` = the whole house;
+ * `mustVoice` = what the reply must voice this turn (a deferred move applied by this settle: arrival / departure of the player's room; a whole-house event that seated the player: production).
+ */
+export type TurnFactsView = {
+  snapshotId: string;
+  room: string;
+  here: EntityId[];
+  awake: EntityId[];
+  asleep: EntityId[];
+  partOfDay: string;
+  mustVoice: Array<{ id: EntityId; kind: "arrival" | "departure" | "production"; groupId?: string }>;
+};
+
 export interface WhereaboutsView {
   /** The room the player is in. */
   room: string;
@@ -2616,6 +2639,11 @@ export interface NpcVoiceView {
    */
   currentRead?: { toward: string; drift: "warming" | "cooling" | "steady" };
   /**
+   * ORW-1080: their first impression of the player has come back to them: what they took the player for on day one (`firstTook`), whether it `held` or they had the player
+   * wrong, and whether they are close enough now to tell the player straight (`openly`). Closed words only; never the sealed day-one clause, never a number. Absent otherwise.
+   */
+  dayOneBack?: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean };
+  /**
    * Feature 0096 — the Vault-SAFE `rivalry` tone hint: present ONLY for the houseguest currently held
    * as the player's emergent NEMESIS (a sustained, not spiked, threat-toward-player elevation of the
    * existing 0085 campaign + 0086 drive layer), and ONLY inside a live scene with them (no cold-open
@@ -2673,6 +2701,11 @@ export interface PresentKnowledgeView {
    */
   mood?: string;
   currentRead?: { toward: string; drift: "warming" | "cooling" | "steady" };
+  /**
+   * ORW-1080: their first impression of the player has come back to them: what they took the player for on day one (`firstTook`), whether it `held` or they had the player
+   * wrong, and whether they are close enough now to tell the player straight (`openly`). Closed words only; never the sealed day-one clause, never a number. Absent otherwise.
+   */
+  dayOneBack?: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean };
   rivalry?: { tone: "simmering" | "open" };
   /** ORW-314: the same stated reasons `npcVoice` carries, pushed so the narrator voices the DECIDER's reason without the under-called tool. */
   statedReasons?: StatedReasonView[];
@@ -3585,7 +3618,14 @@ export interface GameSession {
    * Clock-per-message (2026-11-05): the front-end announces ONE player message ({messageId}, its stable id); the announcement steps the in-game clock one message-step (~5 minutes), idempotent per id
    * (`accepted: false` for a repeat). From the first announcement on, commits bill the clock nothing - the clock is paid per PLAYER MESSAGE, not per engine mutation. FE clock infra, not a model lever.
    */
-  noteMessage(req: { messageId: string; withIds?: readonly string[]; worldFirst?: boolean }): { accepted: boolean; beatSeq: number; reason?: string };
+  noteMessage(req: { messageId: string; withIds?: readonly string[]; bedTrades?: boolean; worldFirst?: boolean }): { accepted: boolean; beatSeq: number; reason?: string };
+  /**
+   * World first (ORW-1247, S1): settle the world for the message `noteMessage` opened with `worldFirst: true`. Applies last turn's deferred room moves, then freezes the snapshot (`turnFacts`); from here until the next
+   * settle any ENGINE-initiated move into or out of the player's room is deferred. Idempotent per messageId (a retry returns the stored view). A message that did not opt in freezes nothing (`snapshotId: ""`, `reason`).
+   */
+  settleWorld(req: { messageId: string; worldFirst?: boolean }): SettleWorldView;
+  /** World first (ORW-1247, S1): the snapshot `settleWorld` froze for `snapshotId`, exactly as frozen (the last two are kept, memory-only); null when unknown or after a restart. */
+  turnFacts(req: { snapshotId: string }): TurnFactsView | null;
   /** Resolve the current pending decision and continue the loop (validated; 0011). `req` may carry the
    *  optional 0065 `expectedBeatSeq` / `idempotencyKey` (absent ⇒ byte-identical to today). */
   submitDecision(req: SubmitDecisionReq): AdvanceView;

@@ -10,6 +10,7 @@ import { recordClaim, DEDUCED_CLAIM_CONFIDENCE, type BeliefStore } from "./belie
 import type { BondStore } from "./bondRecord";
 import type { PlanStore } from "./dealPlans";
 import { lapseAssurancesAtRoll } from "./assurances";
+import { lapsePactsAtRoll } from "./blocPacts";
 import type { CompetitionType, Intent, Competitor, CompetitionResult } from "../domain/competitionOutcome";
 
 /** The competition intents the player may declare (Bible: compete / throw / play-safe), 0006/0034. */
@@ -825,6 +826,8 @@ export interface LiveSeasonState {
   houseMeetingShown?: { id: string; msg?: string };
   /** B4: the casual-assurance ledger (`assurances.ts` toJSON shape). Created ONLY when ORWELL_ASSURANCES is on (absent => byte-identical season state); persisted with the season. */
   assurances?: { seq: number; items: import("./assurances").Assurance[] };
+  /** 0212 / ORW-1340: the bloc vote pacts (`blocPacts.ts` toJSON shape). VAULT-CLASS, engine-only, never projected; the ledger is its own history (rows are resolved or lapsed, never deleted). Created ONLY when ORWELL_BLOC_PACT=1 in a played game (absent => byte-identical season state). */
+  blocPacts?: import("./blocPacts").PactLedgerJSON;
   /**
    * The per-week eviction ballot record (E12): who voted to evict whom, kept ENGINE-ONLY for
    * manner/deal reconciliation and for the 0048 retrospective UNSEALING. Eviction votes are
@@ -1046,6 +1049,10 @@ export interface LiveSeasonState {
   approachStreak?: { desire: string; count: number; lastHour: number };
   /** ORW-341 (Vault-class, engine-only): `holder>target` -> the week the holder last PITCHED that target in house life for a pull-them-in goal. The alliance tick counts a target pitched this week a little warmer. */
   pitched?: Record<string, number>;
+  /** ORW-1080: houseguest -> their first impression of the player, recorded once when a person starts playing (what they took the player for, and their read then). Engine-only (Vault class); played games. */
+  firstImpressions?: Record<string, { took: "warm" | "cool" | "threat" | "overlooked"; warmth: number; threat: number }>;
+  /** ORW-1080: houseguest -> the morning their first impression came back to them, and how. Once each; engine-only; played games. */
+  firstReturns?: Record<string, { day: number; took: "warm" | "cool" | "threat" | "overlooked"; held: boolean }>;
   /** ORW-963: `holder>target` -> the in-game day of that houseguest pitch, while it is still open (how long depends on the pitcher). Engine-only; played games. */
   pitchedDay?: Record<string, number>;
   /** ORW-963: alliance id -> the in-game day an unanswered pitch to the PLAYER was first seen open. Engine-only; played games. */
@@ -1342,6 +1349,12 @@ export interface SeasonCtx {
   flipVoteFor?: (voter: EntityId, fn: readonly [EntityId, EntityId]) => EntityId | undefined;
   /** ORW-723: the nominee this voter is BOUND to spare by a kept, sincere vote promise (the pull-keyed verdict said keep, and the voter is legally free to vote it). The vote then goes to the other nominee. Absent => byte-identical. */
   assuranceBindsVoteFor?: (voter: EntityId, fn: readonly [EntityId, EntityId]) => EntityId | undefined;
+  /** 0212 / ORW-1340: the nominee this voter's ballot is BOUND to vote out by a bloc pact they agreed and their own keyed roll keeps (legality checked by the adapter: never the player, the HOH or a nominee). Absent => byte-identical. */
+  blocPactBindsVoteFor?: (voter: EntityId, fn: readonly [EntityId, EntityId]) => EntityId | undefined;
+  /** 0212: the vote is live and the nominees are final - the house's bloc pacts for this week are agreed now (once per week; a no-op after). Absent => nothing. */
+  blocPactsAtTally?: (fn: readonly [EntityId, EntityId], voters: readonly EntityId[]) => void;
+  /** 0212: the ballots are counted - each open pact resolves on what its members did, and a break the count shows folds (sealed: pool-split, nobody named). Absent => nothing. */
+  blocPactsAtCount?: (voteOf: ReadonlyMap<EntityId, EntityId>, votes: Readonly<Record<string, number>>, fn: readonly [EntityId, EntityId]) => void;
   /** 0160 / ORW-330 (Ryne's Q3 ruling: "Low trust in the person would create a low trust deal"): how much a deal with `other` weighs for `holder`, 0..1. Absent => 1, byte-identical. */
   dealTrustFor?: (holder: EntityId, other: EntityId) => number;
   /** B6 slice 2 (ORWELL_LOBBYING): the nomination-score tilt from the pitches other houseguests made to `holder` about `subject`. Absent => byte-identical. */
@@ -2520,6 +2533,13 @@ export function voteChoice(
     if (why) why({ kind: "vote", rule: "assurance-bound", options: [{ option: other, role: "chosen", total: 1, terms: [["assurance", 1]] }, { option: spared, role: "runner-up", total: 0, terms: [] }] });
     return other;
   }
+  // 0212 / ORW-1340: a bloc pact the voter agreed and their own keyed roll KEEPS binds the ballot to the pact's target (a broken one leaves the voter's own read; the adapter checks legality).
+  const pactOut = ctx.blocPactBindsVoteFor?.(voter, fn);
+  if (pactOut !== undefined && fn.includes(pactOut)) {
+    const spared = fn[0] === pactOut ? fn[1] : fn[0];
+    if (why) why({ kind: "vote", rule: "bloc-pact", options: [{ option: pactOut, role: "chosen", total: 1, terms: [["bloc", 1]] }, { option: spared, role: "runner-up", total: 0, terms: [] }] });
+    return pactOut;
+  }
   // The REFERENDUM ON THE HOH (PO ruling 2026-11-02): the HOH's target is the nominee the HOH reads
   // as the bigger threat. A voter aligned with the HOH gives it to them; an opposed voter keeps the
   // target and sends the pawn home. No HOH (or the voter IS the HOH, e.g. a tie-break) ⇒ no term.
@@ -2616,6 +2636,7 @@ function countEvictionVotes(s: LiveSeasonState, ctx: SeasonCtx, playerVote?: Ent
   const blocs = currentBlocs(s, ctx); // one derived read for the whole vote — the bloc votes together
   ctx.assuranceKeptAtTally?.(fn); // B4 slice 8: nominees are final here - settle the 'safe' assurances of everyone who stayed off the block
   ctx.favorsAtTally?.(fn, voters); // 0171: pass on and call in the favors owed to a nominee, before the first ballot
+  ctx.blocPactsAtTally?.(fn, voters); // 0212: the week's bloc pacts are agreed before the first ballot (once per week)
   const votes: Record<EntityId, number> = { [fn[0]]: 0, [fn[1]]: 0 };
   const voteOf = new Map<EntityId, EntityId>();
   for (const v of voters) {
@@ -2626,6 +2647,7 @@ function countEvictionVotes(s: LiveSeasonState, ctx: SeasonCtx, playerVote?: Ent
     if (ctx.assuranceKeptAtVote) ctx.assuranceKeptAtVote(v, fn[0] === target ? fn[1] : fn[0], voters); // B4 slice 8 (sealed, ORW-15): voting the OTHER nominee out spares this one => kept
   }
   ctx.votesCast?.(voteOf, fn); // ORW-1079: the steering record reads every eviction's ballots
+  ctx.blocPactsAtCount?.(voteOf, votes, fn); // 0212: each pact resolves on the count; a break the count shows folds, sealed
   return { fn, votes, voteOf };
 }
 
@@ -3111,6 +3133,7 @@ function rollWeek(s: LiveSeasonState): void {
   s.week += 1; s.beat = "hoh-competition";
   // B4 slice 5: an open casual assurance older than the horizon lapses (no longer binding) at the week roll. The ledger exists ONLY when ORWELL_ASSURANCES is on, so off => untouched.
   lapseAssurancesAtRoll(s);
+  lapsePactsAtRoll(s); // 0212: last week's open pacts lapse (absent ledger => no-op)
   if (s.twistPlan) {
     // 0025 REACTIVE: the standing pool watches the live house and arms the ONE twist the house
     // has now earned (if any). Evaluated once per roll ⇒ at most one arms per week (the cooldown).
