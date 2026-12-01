@@ -604,3 +604,39 @@ def test_a_stripped_first_sentence_that_opened_the_quote_still_takes_its_closer_
     kept, stripped, _ = rc.screen_role_units(text, _SIG_772, None)
     assert stripped and _balanced(kept) and "Head of Household" not in kept
     assert kept == _mirror(text, stripped)
+
+
+# ── ORW-1258: a room is a place, not a title (invented sentences) ─────────────────────────────────────────────────
+_ROOM_SIG = dict(phase="nominations", hohName="Hoh Person", nomNames=[])
+_OCCUPANCY = [
+    "The HOH room is yours alone for the moment.",
+    "The HOH room is all yours while she is out.",
+    "The HOH room's yours for now, and the door is open.",
+    "The HOH room is yours to wander, and the bed is made.",
+    "The HOH room is yours alone, and it is very quiet.",
+]
+_FALSE_TITLE = [
+    "The power is yours.",
+    "The crown is yours now.",
+    "You are the Head of Household.",
+    "Your reign as Head of Household begins.",
+    "You won Head of Household.",
+]
+
+
+@pytest.mark.parametrize("text", _OCCUPANCY)
+def test_orw1258_room_occupancy_is_not_a_title_claim(text):
+    kept, out, _ = stripped(text, sig(**_ROOM_SIG))
+    assert out == [] and kept == text
+
+
+@pytest.mark.parametrize("text", _FALSE_TITLE)
+def test_orw1258_false_title_claim_is_still_caught(text):
+    _, out, _ = stripped(text, sig(**_ROOM_SIG))
+    assert out and "HOH is not Player Epsilon" in out[0]["reason"]
+
+
+def test_orw1258_true_title_claim_by_the_holder_passes():
+    for text in ("You are the Head of Household.", "The power is yours."):
+        kept, out, _ = stripped(text, sig(**{**_ROOM_SIG, "hohName": "Player Epsilon"}))
+        assert out == [] and kept == text

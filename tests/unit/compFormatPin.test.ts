@@ -176,14 +176,17 @@ describe("L-F4 (#1743) — the comp format/premise is pinned across a competitio
     expect(pin.format, "the format is still the drawn library format").toBe(libraryFormat);
   });
 
-  it("no pin before a def is drawn (the HOH comp before it stages), and off a comp beat", () => {
+  it("ORW-1257: the HOH def is drawn when the comp becomes due, so the pin exists at the approach card (and is the one that stages)", () => {
     const h = buildHouse(8, 2);
     const s: LiveSeasonState = newLiveSeason(h.active);
     const rng = new SeededRandom(2);
-    // First advance surfaces the HOH comp-round pending — the def is NOT drawn until it resolves.
+    // First advance surfaces the HOH comp-round pending — WHICH comp is drawn now (ORW-1257); the result is still rolled at the commitment.
     advance(s, h.ctx, rng);
     expect(s.pending?.kind, "the HOH comp-round is pending").toBe("comp-round");
-    expect(competitionPresentation(s), "no format/premise exists before the HOH comp stages").toBeNull();
+    const before = competitionPresentation(s);
+    expect(before, "the format/premise exist at the approach card").not.toBeNull();
+    applyDecision(s, { kind: "comp-round", intent: "compete" }, h.ctx, rng);
+    expect(competitionPresentation(s)!.def.id, "the announced comp is the staged one").toBe(before!.def.id);
   });
 });
 
@@ -265,6 +268,26 @@ describe("L-F4 (#1743) — adapter-level themed pin: whereabouts().houseEvent.co
     expect(pin.format.length).toBeGreaterThan(0);
     expect(pin.premise.length).toBeGreaterThan(0);
     expect(/"(physical|mental|social|trust|affinity|threat|scores|temperature)"/i.test(seen[0]!)).toBe(false);
+  });
+
+  it("ORW-1257: the announced name+format+premise at the approach card are the very ones the staged comp carries", () => {
+    const sb = newThemedGame("orw1257-adapter", 31);
+    const s = sb.session;
+    let atCard: string | null = null;
+    for (let i = 0; i < 400; i++) {
+      const a = s.advanceGame();
+      if (a.pending?.kind === "comp-round") {
+        atCard = compPinString(sb); // the narrator's ground truth while the player decides their approach
+        break;
+      }
+      if (a.pending) resolveLegally(s, a.pending);
+      if (a.finished) break;
+    }
+    expect(atCard, "the drawn competition's name + format + premise are in the ground truth at the approach card").not.toBeNull();
+    const pin = JSON.parse(atCard!) as { name: string; format: string; premise: string };
+    expect(pin.premise.length).toBeGreaterThan(0);
+    s.submitDecision({ kind: "comp-round", intent: "compete" });
+    expect(compPinString(sb), "after the commitment the staged comp is the announced one").toBe(atCard);
   });
 
   it("a LATE #1400 fiction write-back (after rounds began) does NOT re-skin the active comp's whereabouts pin", () => {
