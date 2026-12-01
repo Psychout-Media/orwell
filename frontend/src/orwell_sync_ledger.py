@@ -1172,6 +1172,11 @@ def record_turn(
         for _cn, _cc in drained_counters.items():
             merged_counters[_cn] = merged_counters.get(_cn, 0) + _cc
         entry["counters"] = merged_counters  # ORW-1252: measurements, apart from beltsFired
+        try:  # ORW-1259: the cut ledger's counts for this owner since the last row ({rule: {cuts, chars}}; rule names and numbers only)
+            from src import guard_cuts as _gc
+            entry["cutLedger"] = _gc.take_ledger(user)
+        except Exception:  # failsoft-ok: the ledger never blocks a row
+            entry["cutLedger"] = {}
         if turn_token and entry["turnId"] in ("", entry["session"]):
             entry["turnId"] = f"{entry['session'][:60]}#{turn_token}"  # ORW-1225 (b): a real per-turn id; the caller passes the session id as turn_id
         # S6b beat-continuity check: the board must not move MORE than this turn's counted stale

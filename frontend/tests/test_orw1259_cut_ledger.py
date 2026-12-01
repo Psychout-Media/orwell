@@ -307,3 +307,24 @@ def test_comp_repeat_cut_reaches_the_round_text(monkeypatch):
     assert cut not in round_response                           # stored round text equals the live text
     assert " ".join(round_response.split()) == " ".join(g.text.split())
     assert guard_cuts.snapshot()["comp-repeat"]["cuts"] == 1
+
+
+# ── the season accuracy report reads the ledger: per session, cuts by rule (count and characters) and round-text mismatches ── #
+
+def test_the_accuracy_report_carries_cuts_by_rule_and_round_text_mismatches(tmp_path, monkeypatch):
+    ledger = importlib.import_module("src.orwell_sync_ledger")
+    monkeypatch.setattr(ledger, "LEDGER_PATH", tmp_path / "orwell_sync_ledger.json")
+    monkeypatch.setenv("ORWELL_TTFW_FILE", str(tmp_path / "ttfw.jsonl"))
+    ledger.clear("p")
+    guard_cuts.record_cut("zero-clock", "x" * 30, "p")
+    guard_cuts.record_cut("zero-clock", "x" * 20, "p")
+    guard_cuts.record_cut("chyron-rail", "x" * 10, "p")
+    guard_cuts.record_round_text_mismatch("p", 100, 140, "m1")
+    ledger.record_turn("p", session="s1")
+    guard_cuts.record_cut("zero-clock", "x" * 5, "p")
+    ledger.record_turn("p", session="s2")
+    r1 = ledger.accuracy_report("p", "s1")
+    assert r1["cutLedgerByRule"] == {"chyron-rail": {"cuts": 1, "chars": 10}, "zero-clock": {"cuts": 2, "chars": 50}}
+    assert r1["roundTextMismatches"] == 1
+    r2 = ledger.accuracy_report("p", "s2")
+    assert r2["cutLedgerByRule"] == {"zero-clock": {"cuts": 1, "chars": 5}} and r2["roundTextMismatches"] == 0
