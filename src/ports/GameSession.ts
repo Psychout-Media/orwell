@@ -2330,6 +2330,27 @@ export interface SearchForHouseguestResult { search: HouseSearchWalk; whereabout
  */
 export interface RoomCardView { room: string; name: string; look?: string; here: string[]; opensOnto: string[] }
 
+/**
+ * World first (ORW-1247, slice S1): why an engine-initiated houseguest move happened. `category` is filled for real in slice S3 (until then every engine caller passes its closest category); `source` is a short code naming
+ * the engine path ("ceremony-gather", "tour", "walk-in", "approach", "premiere-circle"), never free text from hidden state.
+ */
+export type MoveCause = { category: "routine-personality" | "scheme" | "scarcity" | "show-pacing" | "summoned" | "narrator"; source: string };
+/** What `settleWorld` returns: the id of the frozen snapshot, the game minutes this message cost, and how many deferred room moves it applied first. `reason` only when nothing was frozen (no game, or the message did not opt in). */
+export type SettleWorldView = { snapshotId: string; minutes: number; deferredApplied: number; reason?: "no-game" | "not-opted-in" };
+/**
+ * The frozen snapshot of one world-first turn: ids and public words only (no agenda, secret, deal, edge number or hidden reason). `here` = awake houseguests in the player's room; `awake` / `asleep` = the whole house;
+ * `mustVoice` = what the reply must voice this turn (a deferred move applied by this settle: arrival / departure of the player's room; a whole-house event that seated the player: production).
+ */
+export type TurnFactsView = {
+  snapshotId: string;
+  room: string;
+  here: EntityId[];
+  awake: EntityId[];
+  asleep: EntityId[];
+  partOfDay: string;
+  mustVoice: Array<{ id: EntityId; kind: "arrival" | "departure" | "production"; groupId?: string }>;
+};
+
 export interface WhereaboutsView {
   /** The room the player is in. */
   room: string;
@@ -3590,6 +3611,13 @@ export interface GameSession {
    * (`accepted: false` for a repeat). From the first announcement on, commits bill the clock nothing - the clock is paid per PLAYER MESSAGE, not per engine mutation. FE clock infra, not a model lever.
    */
   noteMessage(req: { messageId: string; withIds?: readonly string[]; bedTrades?: boolean; worldFirst?: boolean }): { accepted: boolean; beatSeq: number; reason?: string };
+  /**
+   * World first (ORW-1247, S1): settle the world for the message `noteMessage` opened with `worldFirst: true`. Applies last turn's deferred room moves, then freezes the snapshot (`turnFacts`); from here until the next
+   * settle any ENGINE-initiated move into or out of the player's room is deferred. Idempotent per messageId (a retry returns the stored view). A message that did not opt in freezes nothing (`snapshotId: ""`, `reason`).
+   */
+  settleWorld(req: { messageId: string; worldFirst?: boolean }): SettleWorldView;
+  /** World first (ORW-1247, S1): the snapshot `settleWorld` froze for `snapshotId`, exactly as frozen (the last two are kept, memory-only); null when unknown or after a restart. */
+  turnFacts(req: { snapshotId: string }): TurnFactsView | null;
   /** Resolve the current pending decision and continue the loop (validated; 0011). `req` may carry the
    *  optional 0065 `expectedBeatSeq` / `idempotencyKey` (absent ⇒ byte-identical to today). */
   submitDecision(req: SubmitDecisionReq): AdvanceView;

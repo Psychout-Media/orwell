@@ -170,6 +170,8 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "surfaceInformationTo": return { entity: PLAYER, fact: { content: "x" }, pathway: "told-by:npc:1" };
     case "diaryRoom": return { entry: "my private read" };
     case "noteMessage": return { messageId: "sentinel-msg-1" }; // per-message clock lever: a non-empty id
+    case "settleWorld": return { messageId: "sentinel-msg-1", worldFirst: true }; // ORW-1247: world-first settle (a non-empty message id)
+    case "turnFacts": return { snapshotId: "0:sentinel-msg-1" }; // ORW-1247: the snapshot id settleWorld returns
     case "makeDeal": return { with: npc(1), kind: "safety", terms: "we ride together" };
     case "formAlliance": return { name: "The Test Alliance", members: [npc(1), npc(2)] }; // 0107
     case "joinAlliance": return { allianceId: "alliance:nope" }; // 0107 Phase B (no such pitch ⇒ null, never throws)
