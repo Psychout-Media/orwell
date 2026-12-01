@@ -300,16 +300,34 @@ CASTING_NO_REASK_NOTE = (
 # player by name rather than re-interrogate. The houseguests still introduce THEMSELVES (they are
 # strangers to the player and each other) — only the PLAYER's basics are already known and must not be
 # re-extracted. Framing only — facts to voice, never a script; the player may still volunteer more.
-PREMIERE_IDENTITY_ON_FILE_NOTE = (
+_PREMIERE_NOTE_HEAD = (
     "PRODUCTION NOTE (not for the player): the player ALREADY introduced themselves in the casting "
     "interview — their NAME, where they're from, and what they do are ON FILE (their identity is in your "
     "GAME CONTEXT). This premiere is a WELCOME, not a fresh intake. Do NOT have production or any "
     "houseguest interrogate the player for their name, hometown, or job again, and do NOT ask them to "
-    "\"introduce themselves\" from scratch as if you don't know who they are — GREET them by name. The "
-    "houseguests still introduce THEMSELVES as they arrive, one at a time (they are strangers to the player "
-    "and to each other; do not describe or stage a champagne toast until the engine reaches it); only the player's own basics are already known to production. The player may of "
+    "\"introduce themselves\" from scratch as if you don't know who they are — GREET them by name. "
+)
+# ORW-1244: the arrivals and the toast are said only until they have happened; the premiere view lasts into the next morning.
+_PREMIERE_NOTE_ARRIVALS = (
+    "The houseguests still introduce THEMSELVES as they arrive, one at a time (they are strangers to the player "
+    "and to each other; do not describe or stage a champagne toast until the engine reaches it); only the player's own basics are already known to production. "
+)
+_PREMIERE_NOTE_BASICS = "The player's own basics are already known to production. "
+_PREMIERE_NOTE_TAIL = (
+    "The player may of "
     "course volunteer more about themselves, but never re-demand the basics they gave in casting."
 )
+PREMIERE_IDENTITY_ON_FILE_NOTE = _PREMIERE_NOTE_HEAD + _PREMIERE_NOTE_ARRIVALS + _PREMIERE_NOTE_TAIL
+
+
+def _premiere_identity_note(premiere) -> str:
+    """ORW-1244: the identity note, without the arrivals / champagne-toast sentence once the engine says the entrances and the toast are done (`champagneCircle` done or `entrance.stage` done)."""
+    p = premiere if isinstance(premiere, dict) else {}
+    ent = p.get("entrance") if isinstance(p.get("entrance"), dict) else {}
+    if p.get("champagneCircle") == "done" or ent.get("stage") == "done":
+        return _PREMIERE_NOTE_HEAD + _PREMIERE_NOTE_BASICS + _PREMIERE_NOTE_TAIL
+    return PREMIERE_IDENTITY_ON_FILE_NOTE
+
 
 # #1034 — casting narration register/framing (live-verify, deepseek). The casting interview reliably
 # slips on register with the live model: a deliberate fourth-wall break ("Let me drop the producer
@@ -939,11 +957,11 @@ _PREMIERE_MSGS: dict = {}  # runway key -> premiere messages seen
 @_counted_steer
 def _premiere_not_yet_steer(ds: Optional[dict] = None, briefing=None) -> str:
     """The one-turn narration cue for the premiere -> first-HOH hold: the first Head of Household competition is production's to call - never on demand.
-    ORW-394: with the engine clock live (`ds` = the board's daySchedule) the when comes from the schedule (never "this afternoon" when it is not today); without it, the premiere morning's "this afternoon"."""
+    ORW-394: with the engine clock live (`ds` = the board's daySchedule) the when comes from the schedule (never "this afternoon" when it is not today); without it (the premiere night, before the day-break) the first HOH is the next afternoon, so "tomorrow afternoon" (ORW-1244: "this afternoon" was said at night)."""
     ds = ds if isinstance(ds, dict) else {}
     from routes.briefing import Briefing
     b = briefing if briefing is not None else Briefing.from_schedule(ds)  # ORW-409: the when comes from the briefing's schedule facts
-    when = b.when("this afternoon") if ds or briefing is not None else "this afternoon"
+    when = b.when("tomorrow afternoon") if ds or briefing is not None else "tomorrow afternoon"
     return (f"PRODUCTION HASN'T CALLED IT YET - the first Head of Household competition is scheduled for {when} and it is not that time yet. The player cannot start, skip to or "
             f"move it, and it is NOT available on request. Keep this scene social (the house is still settling in). If they ask for it, let a houseguest or the house itself say production "
             f"hasn't called it yet - it will be {when}; do NOT offer it on demand, and do NOT narrate the competition starting, a result, or anyone being called to it.")
@@ -1619,7 +1637,7 @@ def _where_is_everyone_directive(player_msg, whereabouts) -> Optional[str]:
         return None
 
 
-def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None) -> Optional[str]:
+def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None, entrance_stage=None) -> Optional[str]:
     """ADR 0009 (D3 Part A) — surface the engine's `whereabouts` as an ENFORCEABLE location fact, the
     way `_pending_barrier_directive` clamps the comp-round still-in set.
 
@@ -1676,7 +1694,8 @@ def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None) -
         count_line = (("In this room: 1 person, you (you are alone). " if counts["others"] == 0 else
                        f"In this room: {counts['room']} people, you included (you + {counts['others']} houseguest{'s' if counts['others'] != 1 else ''}); "
                        f"a houseguest here saying \"all of us\" means {counts['room']}. ")
-                      + f"In the house: {counts['house']} people remain, you included. "
+                      # ORW-1244: while the staged entrances run, "the house remains" would count the people still outside; the entrance block gives the one inside count
+                      + ("" if entrance_stage == "entrances" else f"In the house: {counts['house']} people remain, you included. ")
                       + (f"Voting tonight: {counts['voters']} people (the house minus the HOH and the nominees). " if counts["voters"] is not None else "")
                       + (f"Asleep right now: {counts['asleep']} houseguest{'s' if counts['asleep'] != 1 else ''} (the game's asleep list). " if counts.get("asleep") is not None else "")
                       + "QUOTE these numbers exactly or use no number at all; never count the room yourself. ")
@@ -8719,7 +8738,7 @@ def _engine_count_mismatch(text: str, c: Optional[dict], claims=None):
     return None
 
 
-def _engine_count_directive(claim, c: dict) -> str:
+def _engine_count_directive(claim, c: dict, entrances: bool = False) -> str:
     if claim.kind in ("asleep", "asleep-only"):
         return ("RE-GROUND ON THE HEADCOUNT - last turn you said how many are asleep (\"" + claim.text[:80] + "\"), but the engine's asleep list holds " + str(c.get("asleep")) + " houseguests. "
                 "Quote that number exactly or use no number at all; never count the sleepers yourself.")
@@ -8730,7 +8749,7 @@ def _engine_count_directive(claim, c: dict) -> str:
     voters = f" Voting tonight: {c['voters']} people." if c.get("voters") is not None else ""
     return (
         "RE-GROUND ON THE HEADCOUNT — last turn you counted people yourself (\"" + claim.text[:80] + "\"), but the engine's counts are: "
-        f"In this room: {c['room']} people, you included (you + {c['others']} houseguests). In the house: {c['house']} people remain, you included.{voters} "
+        f"In this room: {c['room']} people, you included (you + {c['others']} houseguests).{'' if entrances else ' In the house: ' + str(c['house']) + ' people remain, you included.'}{voters} "
         "Quote these exactly or use no number at all; never count the room yourself and never leave the player out of \"us\"."
     )
 
@@ -8747,7 +8766,7 @@ async def _live_engine_counts(user) -> Optional[dict]:
 
 def _note_engine_count_hold(user, bad, c: dict) -> None:
     try:
-        _reground_enqueue(_desync_key(user), _engine_count_directive(bad, c))
+        _reground_enqueue(_desync_key(user), _engine_count_directive(bad, c, entrances=_PREMIERE_ENTRANCE_STAGE.get(_runway_key(user)) == "entrances"))
         logger.warning("[orwell] pre-emission guard HELD an engine-count claim for user=%s — stated %d (%s), engine counts %s", user, bad.n, bad.kind, c)
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:_note_engine_count_hold:1", _fs_exc)
@@ -10906,7 +10925,7 @@ async def apply_game_framing(
         # and the model's grounding + the gadget reflect one snapshot (supports D1). Permits narrated
         # movement (D2 records it); forbids only the impossible. Best-effort / fail-open.
         try:
-            _loc = _whereabouts_barrier_directive(game_state.get("whereabouts"), game_state.get("asleep"), game_state.get("playerMove"))
+            _loc = _whereabouts_barrier_directive(game_state.get("whereabouts"), game_state.get("asleep"), game_state.get("playerMove"), entrance_stage=_entrance_stage_of(game_state))
             if _loc:
                 gm_prompt = gm_prompt + "\n\n" + _loc
             # ADR 0009 (D1): pin this same in-memory snapshot as the per-turn occupancy freeze (below).
@@ -10963,7 +10982,7 @@ async def apply_game_framing(
         # additive, best-effort / fail-open.
         try:
             if isinstance(game_state.get("premiere"), dict):
-                gm_prompt = gm_prompt + "\n\n" + PREMIERE_IDENTITY_ON_FILE_NOTE
+                gm_prompt = gm_prompt + "\n\n" + _premiere_identity_note(game_state.get("premiere"))
         except Exception as e:
             logger.warning("[orwell] premiere identity note framing skipped for user=%s: %s", _gkey, e)
         # 0013 §5 / PG-14 / PS-4 — the producer's Diary-Room INVITATION. The engine marks a dramatic

@@ -123,6 +123,7 @@ def test_note_message_is_untouched(monkeypatch):
 
     from src import orwell_engine
     monkeypatch.setattr(orwell_engine, "_call", fake_call)
+    monkeypatch.setenv("ORWELL_BED_TRADES", "0")  # ORW-1157 sends its own opt-in by default; this test is about the zone opt-in alone
     run(orwell_engine.note_message("m", user="u"))
     assert seen["noteMessage"] == {"messageId": "m"}  # nothing opted in: byte-identical on the wire
     orwell_engine.mark_zone_aware("u")

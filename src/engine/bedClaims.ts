@@ -184,10 +184,10 @@ export interface BedMove {
 }
 
 /** `who`'s goal-weighted value of `spot`: the spot itself (`spotScore`) plus the goal people in that room. */
-function goalValue(state: BedsState, who: EntityId, spot: BedId, inHouse: ReadonlySet<EntityId>, r: BedReader, share: (who: EntityId, other: EntityId) => number, g: BedGoals): number {
-  const mates = roommatesIn(state, roomOfBed(spot), inHouse).filter((m) => m !== who);
+function goalValue(state: BedsState, who: EntityId, spot: BedId, inHouse: ReadonlySet<EntityId>, r: BedReader, share: (who: EntityId, other: EntityId) => number, g: BedGoals, away: ReadonlySet<EntityId> = new Set()): number {
+  const mates = roommatesIn(state, roomOfBed(spot), inHouse).filter((m) => m !== who && !away.has(m));
   const count = (xs: readonly EntityId[]) => xs.filter((x) => mates.includes(x)).length;
-  return spotScore(state, who, spot, inHouse, r, share) + BED_MOVES.towardPull * count(g.toward) - BED_MOVES.awayPush * count(g.away);
+  return spotScore(state, who, spot, inHouse, r, share, away) + BED_MOVES.towardPull * count(g.toward) - BED_MOVES.awayPush * count(g.away);
 }
 
 /**
@@ -227,6 +227,59 @@ export function planGoalMove(
 /** Make the move (a free spot only; appended as a "move" claim). False and nothing changed when the spot is not free. */
 export function applyMove(state: BedsState, m: BedMove, day: number, inHouse: ReadonlySet<EntityId>, layout: readonly BedroomSpec[] = BEDROOM_LAYOUT): boolean {
   return claimBed(state, m.who, m.to, day, "move", inHouse, layout);
+}
+
+// ---- trades between houseguests (ORW-1157) --------------------------------------------------------------------------------------------------------------
+
+/** Two houseguests who trade their occupied spots. */
+export interface BedTrade { a: EntityId; b: EntityId }
+
+/**
+ * ORW-1157 (Ryne 2026-11-15 "Swapping should be a shared trade. You can't steal."; 2026-11-28 "you can trade all that stuff about beds"): two houseguests in the house, in different rooms, each owning a
+ * spot, trade when EACH gains more than `careAbove` by the other's spot AND each has a goal behind it (an ally or showmance joined, a betrayer left behind). The sleeper in the other half of either
+ * double has a say, as in a swap with the player: their warmth to the incoming houseguest must reach `swapAcceptAbove`. Pure; changes nothing; the best pair (largest smaller gain), ties by id order.
+ */
+export function planGoalSwap(
+  state: BedsState, movers: readonly EntityId[], inHouse: ReadonlySet<EntityId>, r: BedReader, share: (who: EntityId, other: EntityId) => number,
+  goalsOf: (who: EntityId) => BedGoals,
+): BedTrade | undefined {
+  const ids = [...new Set(movers)].filter((w) => inHouse.has(w) && state.owner[w] !== undefined).sort();
+  const side = (who: EntityId, other: EntityId): number | undefined => {
+    const from = state.owner[who]!; const to = state.owner[other]!;
+    const g = goalsOf(who);
+    const gone = new Set([other]);
+    const gain = goalValue(state, who, to, inHouse, r, share, g, gone) - goalValue(state, who, from, inHouse, r, share, g);
+    if (gain <= BED_MOVES.careAbove) return undefined;
+    const oldMates = roommatesIn(state, roomOfBed(from), inHouse).filter((m) => m !== who);
+    const newMates = roommatesIn(state, roomOfBed(to), inHouse).filter((m) => m !== who && m !== other);
+    const reason = g.toward.some((x) => newMates.includes(x)) || g.away.some((x) => oldMates.includes(x));
+    if (!reason) return undefined;
+    const half = otherHalf(state, to, inHouse, who);
+    if (half !== undefined && half !== other && r.warmth(half, who) < BED_RULES.swapAcceptAbove) return undefined; // the other half of that double says no
+    return gain;
+  };
+  let best: { t: BedTrade; v: number } | undefined;
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      const a = ids[i]!; const b = ids[j]!;
+      const sa = state.owner[a]!; const sb = state.owner[b]!;
+      if (roomOfBed(sa) === roomOfBed(sb)) continue; // same room: only the spot would change; no one trades for that
+      const ga = side(a, b); if (ga === undefined) continue;
+      const gb = side(b, a); if (gb === undefined) continue;
+      const v = Math.min(ga, gb);
+      if (!best || v > best.v) best = { t: { a, b }, v };
+    }
+  }
+  return best?.t;
+}
+
+/** Make the trade: the two owners change places; both claims are appended ("trade"). False and nothing changed when either has no spot or is not in the house. */
+export function tradeBeds(state: BedsState, t: BedTrade, day: number, inHouse: ReadonlySet<EntityId>): boolean {
+  const sa = state.owner[t.a]; const sb = state.owner[t.b];
+  if (!sa || !sb || sa === sb || !inHouse.has(t.a) || !inHouse.has(t.b)) return false;
+  state.owner[t.a] = sb; state.owner[t.b] = sa;
+  state.claims.push({ who: t.a, bed: sb, day, why: "trade" }, { who: t.b, bed: sa, day, why: "trade" });
+  return true;
 }
 
 // ---- the player's own words -------------------------------------------------------------------------------------------------------------------------------

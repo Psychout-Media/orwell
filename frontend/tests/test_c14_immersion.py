@@ -191,8 +191,8 @@ def test_markdown_separates_reasoning_from_the_public_bubble_in_the_game_build()
     assert "if (gameBuildSuppressesThinking())" in pwt
     gated = pwt[pwt.index("if (gameBuildSuppressesThinking())"):]
     gated = gated[:gated.index("let html = ''")]
-    # the reply is still scrubbed (no reasoning preamble bleeds into the public bubble) ...
-    assert "scrubReasoningPreamble(" in gated
+    # ORW-1361: the browser no longer guesses at reasoning in plain reply text (the server delivered it; explicit think markup still folds)
+    assert "scrubReasoningPreamble(" not in gated
     # ... and the reasoning now renders in its own accordion (gated on the show-accordion helper)
     assert "gameBuildShowsThinkingAccordion()" in gated
     assert "createThinkingSection(" in gated

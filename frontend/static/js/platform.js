@@ -176,6 +176,8 @@ export const ORWELL_MUTATING_TOOLS = Object.freeze([
   'noteMessage',
   // ORW-1357: the player's own zone inside a zoned room is printed in the presence panel's head line; the zone join changes what the panel shows.
   'joinConversation',
+  // World first (ORW-1247 S1): settling the world can move houseguests into or out of the room the HUD reads.
+  'settleWorld',
   // Deals & alliances (0039 / 0107).
   'makeDeal', 'formAlliance', 'joinAlliance',
   // The jury house Q&A (0129): a juror's telling lands in the player's knowledge (Journal).

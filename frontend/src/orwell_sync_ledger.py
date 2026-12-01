@@ -178,7 +178,7 @@ NON_BUMPING_WRITES = frozenset({
     # reads that are not in the read cache's PURE_READS
     "getOffscreenSceneSkeletons", "recordPromiseTerm", "dayLedger", "openLedgerHere", "groupsAwaitingWords", "allianceNameTickets", "recallSceneMemories", "seasonRetrospective", "sealedFromHouse",
     "knowledgeScopeManifest", "producerVault", "premiereIntros", "finaleView", "getPortraitPrompt", "sandboxHealth",
-    "inspectNonVaultState", "getBehavioralFlags", "playerTagline", "worldSnapshotView", "endOfSessionSummary", "askProducers",
+    "inspectNonVaultState", "getBehavioralFlags", "playerTagline", "worldSnapshotView", "endOfSessionSummary", "askProducers", "settleWorld", "turnFacts",
 })
 
 # ── ORW-1014: who made the turn's engine change - the narrator's tool call, or a belt? ──
