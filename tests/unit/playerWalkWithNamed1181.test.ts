@@ -53,7 +53,7 @@ describe("ORW-1181 plain named-target walks commit a move", () => {
   it("hedged or future phrasing still moves nothing", () => {
     const { s, put } = start();
     const first = put(0, "kitchen");
-    for (const t of [`maybe I will join ${first} later`, `should I walk with ${first}?`, `I won't go join ${first}`]) expect(say(s, t).playerMove ?? null).toBeNull();
+    for (const t of ["go join the alliance", "I go join in", "go with the plan", "I go with the flow", "walk with the group", "I walk with them", `maybe I will join ${first} later`, `should I walk with ${first}?`, `I won't go join ${first}`]) expect(say(s, t).playerMove ?? null).toBeNull();
     expect(s.whereabouts()!.room).toBe("living-room");
   });
   it("true refusals stay: an unknown name and an unseen houseguest (closed bedroom) move nothing", () => {
