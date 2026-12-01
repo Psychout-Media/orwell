@@ -14,7 +14,9 @@ const isRefusal = (r: unknown): r is DealRefusal => !!r && (r as DealRefusal).re
 function offerStanding(seed: number, sandbox: string) {
   const g = playedGame({ seed, user: sandbox });
   const open = () => g.s.getGameState() as { openDealOffer?: { id: string; kind: string; from: { id: string } }; week?: number };
-  g.playUntil(() => open().openDealOffer !== undefined, 6000, "a standing offer from a houseguest");
+  // A vote pitch (0174, id "pitch:...") asks the player to keep a NOMINEE, not the pitcher: makeDeal with the pitcher is not its answer (submitDecision deal-offer is), so it is not this
+  // test's moment. ORW-480's cast mix made seed 8's first standing offer a pitch.
+  g.playUntil(() => { const o = open().openDealOffer; return o !== undefined && !o.id.startsWith("pitch:"); }, 6000, "a standing offer from a houseguest (not a vote pitch)");
   return g;
 }
 
