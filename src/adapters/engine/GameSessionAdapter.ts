@@ -301,7 +301,7 @@ import { roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
 import { brokenPromiseClaimId, isPromiseWhat, judgePromise, ledgerPlanRetroRows, PROMISE_VETO_LEAN, promiseNote, termAssuranceKind, termIdsKnown, termPlanDealKind, termSubject, uncoveredPlayerAssurances,type PromiseBoardFact, type PromiseTerm, type PromiseWhat, type PromiseWindow } from "../../engine/promiseTerms";
 import { OPEN_LEDGER_BRIEF_MAX, OPEN_LEDGER_PLAYER, openLedgerCommitmentKind,emptyOpenLedger, flagOpenEntriesDue, openLedgerDueEntries, openLedgerLinkable, openLedgerProposal, openLedgerRelevant, openLedgerSameDayDealLine, openLedgerSection, partiesOf, closeOpenEntry, recordDealEntry, recordOpenEntry, resolveOpenEntry, restoreOpenLedger, settleOpenEntryDue, syncOpenLedger, type OpenLedger } from "../../engine/openLedger";
-import { forbiddenFixtureTerm, roomMapEntry } from "../../domain/houseFixtures";
+import { forbiddenCanonTerm, roomMapEntry } from "../../domain/houseFixtures";
 import { notorietyBias, recognitionFor } from "../../engine/notoriety";
 import type { NotorietySummary, OpenSetSeasonOutcome } from "../../engine/notoriety";
 import {
@@ -1400,6 +1400,9 @@ export class GameSessionAdapter implements GameSession {
     this.disclosureEpoch++; // a new player turn: last turn's disclosure events are over
     this.playerTurnNo++; // ORW-877: the turn a held tell belongs to
     if (this.allianceRefusal && this.disclosureEpoch > this.allianceRefusal.epoch + 1) this.allianceRefusal = null; // ORW-913: told for the rest of that turn and the next one, then over
+    this.releaseStuckCircle(); // ORW-1175: the circle's hold always has an exit, even if the narrator never closes it
+    if (this.live?.champagneCircle === "gathered") this.gatherForCeremony(true); // ORW-1175: the hold is re-pinned on a command (never inside a read), before the send-time roster is frozen below
+    this.circleWalkIns = null; // ORW-1175: the walk-ins of the circle's gather were told in the reply the player just answered
     this.ceremonyBeat = null; // ORW-247b: the player spoke - the ceremony scene is over, the house disperses on the calm tick
     // PLAYTEST BUG: freeze WHO IS IN THE ROOM at the moment the player sends - the turn-driven tick that follows this very commit re-seats the house, and a scene recorded later in the reply must
     // not treat a houseguest who walked in AFTER the player spoke as a witness. A frozen copy; cleared if the player changes rooms; replaced by the next send.
@@ -8232,7 +8235,7 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-1169: who the player is in a private talk with now (a view; null when none). */
   private privateTalkView(): { with: NamedRef; room: string } | null {
     const h = this.live?.playedGame === true ? this.talkHoldNow() : null;
-    if (!h || !h.private) return null;
+    if (!h || !h.private || h.npc === PLAYER) return null; // ORW-1167: the player alone is no talk with anyone
     const w = this.named(h.npc);
     return w ? { with: w, room: h.room } : null;
   }
@@ -8892,7 +8895,7 @@ export class GameSessionAdapter implements GameSession {
   private enforceTalkHold(next: Map<EntityId, Room>): void {
     const h = this.talkHoldNow();
     if (!h) return;
-    next.set(h.npc, h.room);
+    if (h.npc !== PLAYER) next.set(h.npc, h.room); // ORW-1167: the player alone holds only the room closed
     if (!h.private) return;
     for (const [id, r] of next) {
       if (id === PLAYER || id === h.npc || r !== h.room) continue;
@@ -8947,6 +8950,7 @@ export class GameSessionAdapter implements GameSession {
     const replay = this.foldReplay<AskToTalkAloneResult | null>(idemKey);
     if (replay.hit) return replay.value;
     this.guardBeatSeq(req.expectedBeatSeq);
+    if (req.alone === true) return this.goOffAlone(req, idemKey);
     const live = this.live;
     const npc = req.npcId;
     if (!live || live.playedGame !== true || !this.house || !this.presence || npc === PLAYER || !this.presenceActive().includes(npc) || !this.presence.has(npc)) return null;
@@ -8982,6 +8986,34 @@ export class GameSessionAdapter implements GameSession {
     this.sendOccupancy = null; this.sendAwake = null; // they are here now: the scene that follows is theirs, not the roster the player spoke to
     if (live.talkAsk?.npc === npc) delete live.talkAsk;
     this.noteConversationPartners([npc]);
+    this.persist();
+    return finish({ outcome: "accepted", room: dest, roomName: this.roomName(dest) });
+  }
+
+  /**
+   * ORW-1167 (season 3, 12-01): the player asked to go somewhere ALONE and named nobody. The nearest EMPTY private room (the one named when it is private and empty; the room the player is in when it already is), the player walks there, and
+   * the room is held closed with the same private hold a one-to-one has (`npc` is the player's own id: the tick, the plans, the approaches, the tour and a narrated arrival all keep everyone else out) until the player leaves or the hold lapses.
+   * Played games only; reads the floor and the clock, draws no rng. `occupied` when every private room has someone in it, `gathered` during a house event: nothing moves.
+   */
+  private goOffAlone(req: AskToTalkAloneReq, idemKey: string | null | undefined): AskToTalkAloneResult | null {
+    const live = this.live;
+    if (!live || live.playedGame !== true || !this.house || !this.presence) return null;
+    const here = this.presence.get(PLAYER);
+    if (here === undefined) return null;
+    const finish = (r: AskToTalkAloneResult): AskToTalkAloneResult => { r.beatSeq = this.beatSeqNow(); return idemKey ? this.rememberFoldIdempotent(idemKey, r) : r; };
+    if (this.houseEventInSession()) return finish({ outcome: "gathered" });
+    const resolved = typeof req.room === "string" && req.room.trim() !== "" ? resolveRoom(req.room, here, this.themedAliases()) : null;
+    if (resolved !== null && resolved.kind !== "ok") {
+      const reason = this.noteRoomRefusal("askToTalkAlone", resolved);
+      return finish({ outcome: reason, ...(resolved.kind === "ambiguous" ? { candidates: [...resolved.candidates] } : {}) });
+    }
+    const dest = talkAloneRoom({ from: here, named: resolved === null ? null : resolved.room, hohInvolved: this.ceremony.hoh === PLAYER, occupiedByOthers: (r) => [...this.presence!].some(([id, where]) => where === r && id !== PLAYER) });
+    if (dest === null) return finish({ outcome: "occupied" });
+    live.talkHold = { npc: PLAYER, room: dest, until: this.absHour() + TALK_ALONE.holdHours, private: true, alone: true }; // written before the walk (ORW-836): the walk's tick must not seat anyone into the room
+    if (dest !== here) this.movePlayer(dest);
+    this.sendOccupancy = null; this.sendAwake = null;
+    this.convoPartners = null; // nobody is in a talk with the player now: the calm-presence hold must not keep a houseguest beside them
+    this.convoTether.clear();
     this.persist();
     return finish({ outcome: "accepted", room: dest, roomName: this.roomName(dest) });
   }
@@ -10276,7 +10308,7 @@ export class GameSessionAdapter implements GameSession {
     return vetoDrawStage(s) || this.ceremonyBeat === "veto-draw" || s.pending?.kind === "houseguests-choice";
   }
   private ceremonyBasePlayerRoom: Room | null = null;
-  private gatherForCeremony(force = false): boolean {
+  private gatherForCeremony(force = false, voiceWalkIns = false, atOnce = false): boolean {
     this.applyTourPlacement(); // ORW-654 / 0206: the tour places the arrived houseguests (a no-op unless the tour is open)
     const ev = this.houseEventInSession();
     const kind = ev?.kind;
@@ -10284,21 +10316,64 @@ export class GameSessionAdapter implements GameSession {
     const room: Room | null = eventStagingRoom(kind, this.live?.playedGame === true); // ORW-740b: the one staging-room function
     if (!room || !this.presence || !this.house) { this.ceremonyHeld = null; return false; }
     if (!force && this.ceremonyHeld === kind) return true;
+    if (!force && kind === "champagne-circle") return true; // ORW-1175: a READ (whereabouts, a move check) never seats the house: the circle's gather and re-pin run on commands only (convening, noteMessage, the presence tick); a read shows the whole-house overlay meanwhile
     if (!this.ceremonyHeld) this.ceremonyBasePlayerRoom = this.presenceBase?.get(this.house.player.id) ?? this.presence.get(this.house.player.id) ?? null;
     this.ceremonyHeld = kind!;
     const away = this.notYetArrived();
     const playerOut = (this.live?.evictionOrder ?? []).includes(this.house.player.id); // an evicted player has left: never gathered back into the house
     const ids = playerOut ? this.presenceActive() : [...this.presenceActive(), this.house.player.id];
     const seatsPlayer = !playerOut && this.presence.get(this.house.player.id) !== room; // a whole-house event that also seats the player is a scene change: applied at once (S1)
+    const awake = this.awakeNow();
     for (const id of ids) {
       if (away?.has(id)) continue;
       if (this.presence.get(id) === room) { if (this.frozen !== null) this.supersedeQueued(id, "ceremony-gather"); continue; } // already seated: a stale waiting move of theirs must not walk them out later
       if (id === this.house.player.id) { this.presence.set(id, room); this.presenceTenure?.set(id, 0); this.presenceZone?.delete(id); continue; }
-      this.engineMoveNpc(id, room, { category: "show-pacing", source: "ceremony-gather" }, { atOnce: seatsPlayer });
+      // ORW-1175: at the champagne circle each houseguest the gather moves walks in for real: the narrator is told who just came in (the same SINCE YOU SPOKE beat), so the story and the presence strip change together
+      const moved = this.engineMoveNpc(id, room, { category: "show-pacing", source: "ceremony-gather" }, { atOnce: seatsPlayer || atOnce });
+      if (moved && voiceWalkIns && kind === "champagne-circle" && (!awake || awake.has(id))) (this.circleWalkIns ??= new Set<EntityId>()).add(id);
     }
     if (seatsPlayer) this.reseatPicture();
     return true;
   }
+  /** ORW-1175: player messages counted while the circle is convened (memory-only; a restart only restarts the count, the bound still ends the hold). */
+  private circleMessages = 0;
+  private circleToastsDoneSeen = false;
+  private circleSpokeSeen = 0;
+  /**
+   * ORW-1175: the circle's hold ends on its own. The gather pins the whole house in the living room until the narrator closes the circle with advanceGame; a narrator that never does would freeze the house.
+   * Each player message while the circle is convened is counted (the count starts over whenever the toast moves, so a slow but advancing narrator is never cut off; only a STALLED hold is released), and the hold is released at the first of: (a) every toast is done (`pe.spoke` holds the full `toastSpeakers` list, the toast flow's own close condition),
+   * or (b) the bound. The bound comes from the toast's pacing: the host plus the cast are released TOAST_BATCH per advance (one advance per message at worst) and one more advance closes the circle, so
+   * `ceil(speakers / TOAST_BATCH) + 1` messages is the longest a narrator that follows the flow can need; +2 more is slack for a message that is only talk. With no staged toast (the legacy circle, or the tour's
+   * call) the circle is one scene: 4 messages. The release is the same close advanceGame makes (stage done where staged, `champagneCircle = "done"`), so the bedrooms open and the house moves again.
+   */
+  private releaseStuckCircle(): void {
+    const s = this.live;
+    if (!s || s.champagneCircle !== "gathered") { this.circleMessages = 0; this.circleToastsDoneSeen = false; this.circleSpokeSeen = 0; return; }
+    const pe = s.premiereEntrance;
+    const speakers = pe && pe.stage === "toast" ? toastSpeakers(pe.order).length : 0;
+    const spoke = speakers > 0 ? pe!.spoke.length : 0;
+    if (spoke !== this.circleSpokeSeen) { this.circleSpokeSeen = spoke; this.circleMessages = 0; } // the toast is moving (a batch was released since the last message): the hold is not stuck, the count starts over
+    this.circleMessages++;
+    const bound = speakers > 0 ? Math.ceil(speakers / TOAST_BATCH) + 3 : 4;
+    // every toast done is the release only once a whole message has passed with it true: the narrator's own closing advance follows the last batch within the same turn, and the engine does not pre-empt it
+    const done = speakers > 0 && pe!.spoke.length >= speakers;
+    const toastsDone = done && this.circleToastsDoneSeen;
+    this.circleToastsDoneSeen = done;
+    if (!toastsDone && this.circleMessages < bound) return;
+    if (pe && pe.stage !== "done") pe.stage = "done";
+    s.champagneCircle = "done";
+    this.circleWalkIns = null;
+    console.warn(`[orwell] soft-fail circle-hold-released: ${toastsDone ? "every toast was done" : "the bound was reached"} but the narrator never closed the circle (messages=${this.circleMessages} bound=${bound}); closed by the engine`);
+    this.circleMessages = 0; this.circleToastsDoneSeen = false; this.circleSpokeSeen = 0; // the caller's own commit (noteMessage's persist) makes the release durable
+  }
+  /** ORW-1175: `sinceSend.arrived` for the circle's gather: the names of those the engine just walked in (only while they are still in the room). Absent otherwise. */
+  private circleWalkInsView(kind: string, here: EntityId[]): { sinceSend?: { arrived: string[]; departed: string[] } } {
+    if (kind !== "champagne-circle" || !this.circleWalkIns?.size) return {};
+    const arrived = here.filter((id) => this.circleWalkIns!.has(id)).map((id) => this.nameOf(id));
+    return arrived.length ? { sinceSend: { arrived, departed: [] } } : {};
+  }
+  /** ORW-1175: the houseguests the champagne-circle gather moved into the living room, told to the narrator once as walk-ins (cleared at the player's next message). Memory-only. */
+  private circleWalkIns: Set<EntityId> | null = null;
 
   /** ORW-1167: is a whole-house event gathering everyone (whereabouts lists the whole house as present, no far zone)? */
   houseEventGathered(): boolean { return this.houseEventInSession() !== null; }
@@ -10501,7 +10576,8 @@ export class GameSessionAdapter implements GameSession {
         // The player is counted in `room`/`house`: until their own entrance is staged they are not in the room, so publish no headcount then.
         ...(notHere?.has(me) ? {} : { counts: this.headCounts(others.length) }),
         tracked: [],
-        houseEvent: { kind: ev.kind, ...(this.eventRoomFactEnabled && isCompOrCeremonyKind(ev.kind) ? { room: room as Room } : {}), ...compSplit, ...(compPin ? { comp: compPin } : {}) }, // ORW-740b: the room the house is gathered in, the same read as `room`
+        ...this.circleWalkInsView(ev.kind, others),
+        houseEvent: { kind: ev.kind, ...(this.eventRoomFactEnabled && (isCompOrCeremonyKind(ev.kind) || (ev.kind === "champagne-circle" && eventStagingRoom(ev.kind, this.live?.playedGame === true))) ? { room: room as Room } : {}), ...compSplit, ...(compPin ? { comp: compPin } : {}) }, // ORW-740b: the room the house is gathered in, the same read as `room`
         ...this.themedRoomsView(room as Room),
       };
     }
@@ -10562,6 +10638,7 @@ export class GameSessionAdapter implements GameSession {
       ...this.leadsFoundWrongView(),
       ...this.sinceSendBeat(me, room, presentPlain, isUp, notHere2),
       ...((): { privateTalk?: { with: NamedRef } } => { const t = this.privateTalkView(); return t && t.room === room ? { privateTalk: { with: t.with } } : {}; })(), // ORW-1169
+      ...((): { alone?: true } => { const h = this.live?.playedGame === true ? this.talkHoldNow() : null; return h && h.private && h.npc === PLAYER && h.room === room ? { alone: true } : {}; })(), // ORW-1167
       ...this.themedRoomsView(room),
       ...this.bedLayoutView(room),
       ...(this.live?.beds?.owner[PLAYER] !== undefined ? { playerBed: true } : {}), // ORW-1190: the player holds a bed, so a reference to it is backed
@@ -11112,6 +11189,7 @@ export class GameSessionAdapter implements GameSession {
       { const seatsPlayer = circleSeatsPlayer;
         for (const [id, room] of this.presenceBase ?? []) if (id !== me && this.presence?.has(id)) this.engineMoveNpc(id, room, { category: "show-pacing", source: "premiere-circle" }, { atOnce: seatsPlayer });
         if (seatsPlayer) this.reseatPicture(); }
+      this.gatherForCeremony(true, true, circleSeatsPlayer); // ORW-1175: the circle is a real gathering - the engine moves every active houseguest and the player into the living room now (and holds them there until it closes)
       this.persist();
       return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "Production calls the house to the living room for the champagne circle", detail: { speakers: [], index: 0, of: toastSpeakers(pe.order).length, called: true } } };
     }
@@ -11125,6 +11203,7 @@ export class GameSessionAdapter implements GameSession {
         pe.stage = "toast";
         s.champagneCircle = "gathered"; // the existing whole-house pin
         if (pe.stage === "toast") this.armMeetTheCast(); // ORW-690: with no tour the circle is still the meet-the-cast moment (it used to arm only on the tour's branch)
+        this.gatherForCeremony(true, true); // ORW-1175: the last arrival convenes the circle - everyone is moved into the living room by the engine
       }
       this.persist();
       const view = this.advanceView(null);
@@ -24218,7 +24297,7 @@ export class GameSessionAdapter implements GameSession {
       idempotencyKey: `room:${p.room}:${canonHash(p.feature)}`, proposals: [p.proposal],
     }, {
       leaksVault: () => false, // the engine-only adapter tier holds no Vault; the lexicon + class fence below is the guard
-      forbiddenTerm: forbiddenFixtureTerm,
+      forbiddenTerm: forbiddenCanonTerm,
       propCategoriesFor: (scope) => (scope.kind === "room" ? roomMapEntry(scope.room)?.allowedProps ?? [] : []),
       isHouseguest: (id) => /^npc:\d+$/.test(id),
     });

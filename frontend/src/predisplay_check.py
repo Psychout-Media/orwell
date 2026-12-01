@@ -41,6 +41,7 @@ FACT_PLAYER_ROOM = "player-room"  # ORW-1003, a hard fact here since ORW-408
 FACT_TIME_JUMP = "time-jump"  # ORW-1150: the narration passes the night (morning comes, hours go by, people wake) while the engine clock still stands at night
 FACT_BED_WORD = "bed-word"  # ORW-1150: a bed word the room's real beds do not have ("double" in a room of singles)
 FACT_SLEEPER_ROOM = "sleeper-room"  # ORW-1150: a sleeping houseguest the engine does not have in the player's room is narrated in a bed there
+FACT_EVENT_SPEAKER = "event-speaker"  # ORW-1175: during a whole-house event a named houseguest speaks from a room other than the event's (the engine has the whole house in the event room)
 FACT_ABSENT = "absent-present"  # ORW-408: someone who is not in the room speaks or acts there (the presence wall detects it)
 FACT_DEAL = "binding-deal"  # ORW-408: a deal with a houseguest the player holds no deal with, or a standing deal narrated as broken
 FACT_MEETING = "meeting-answer"  # ORW-408 (ORW-562): the accused at this week's house meeting voiced answering other than the engine's fixed answer, or the player's answer given for them
@@ -332,7 +333,7 @@ def evictee_conflict(text: str, eviction: Any, ceremony: Any) -> "Optional[str]"
 # While a whole-house event is in session the engine seats everyone in ONE room (`whereabouts.houseEvent.room`, the same read as `whereabouts.room`: ceremonies in the living room, competitions in the
 # backyard). A sentence that CALLS or GATHERS the house into a different room of this house contradicts it. Checked including quoted speech (production's call is spoken). Fail-open: no event in
 # session, no room names, or an unreadable board => no conflict. A sentence that also names the engine's room (a move from one to the other) is never a conflict.
-_EVENT_KINDS = ("hoh-competition", "veto-competition", "nominations", "veto-draw", "veto-ceremony", "eviction")
+_EVENT_KINDS = ("hoh-competition", "veto-competition", "nominations", "veto-draw", "veto-ceremony", "eviction", "champagne-circle")  # ORW-1175: the circle is staged in the living room like a ceremony
 _CALL_RE = re.compile(r"\b(?:called|calls|calling|gather\w*|summon\w*|herd\w*|assembl\w*|everyone|everybody|whole\s+house|all\s+of\s+you|houseguests|spill\w*|files?|filed|filing|fills?|filled)\b", re.IGNORECASE)
 
 
@@ -366,6 +367,51 @@ def event_room_conflict(text: str, whereabouts: Any) -> Optional[str]:
                     return str(names[ev["room"]])
         return None
     except Exception:  # failsoft-ok: orw740b-event-room (an unreadable check never holds narration)
+        return None
+
+
+_SPEECH_RE = re.compile(r'["\u201c\u201d]|@\[|\b(?:says?|said|asks?|asked|calls?|called|shouts?|shouted|yells?|yelled|answers?|answered|replies|replied|laughs?|laughed|speaks?|spoke|whispers?|whispered|announces?|announced|voice)\b', re.IGNORECASE)
+_ELSEWHERE_PLACES = r"(?:stairs|staircase|landing|out\s+back|upstairs|downstairs)"
+
+
+def event_speaker_conflict(text: str, whereabouts: Any, *, in_quote: bool = False) -> Optional[str]:
+    """ORW-1175 (Ryne 11-28: houseguests spoke "from the stairs" and from the kitchen during the champagne circle). While a whole-house event is in session the engine has every houseguest in the event room, so a sentence
+    where a houseguest of the house SPEAKS and the narration (outside quotes) puts them in another room of the house returns that room's name; None otherwise. A sentence that also names the event's room, or that
+    carries no speech, is never a conflict. Fail-open: no event, no room, no names or an unreadable board => None."""
+    try:
+        if not text or not isinstance(whereabouts, dict):
+            return None
+        ev = whereabouts.get("houseEvent")
+        if not isinstance(ev, dict) or ev.get("kind") not in _EVENT_KINDS or not isinstance(ev.get("room"), str):
+            return None
+        names = whereabouts.get("roomNames") if isinstance(whereabouts.get("roomNames"), dict) else {}
+        room = ev["room"]
+        present = [str(p.get("name")) for p in (whereabouts.get("present") or []) if isinstance(p, dict) and p.get("name")]
+        if not present or not names or room not in names:
+            return None
+        firsts: "dict[str, int]" = {}
+        for n in present:
+            firsts[n.split()[0].lower()] = firsts.get(n.split()[0].lower(), 0) + 1
+        who = [f for n in present for f in _name_forms(n) if f == n or firsts.get(f.lower(), 0) == 1]
+        here = _room_words(names[room]) + _room_words(room.replace("-", " "))
+        others = [w for k, v in names.items() if k != room for w in _room_words(v) + _room_words(str(k).replace("-", " "))]
+        place = r"(?:" + "|".join([re.escape(o) for o in others] + [_ELSEWHERE_PLACES]) + r")"
+        loc_re = re.compile(r"\b(?:from|in|inside|on|at|by|out\s+in|up\s+in|down\s+in|over\s+in|up\s+on|out\s+on)\s+(?:the\s+|that\s+|a\s+)?(?:\w+\s+)?" + place + r"\b|\b(?:from|out)\s+" + _ELSEWHERE_PLACES + r"\b", re.IGNORECASE)
+        q = in_quote
+        for sent in _sentences(text):
+            narr = _outside_quotes(sent, q)
+            q = quote_open_after(sent, q)
+            low = narr.lower()
+            if not _SPEECH_RE.search(sent) or any(h in low for h in here):
+                continue
+            if not any(re.search(r"\b" + re.escape(f) + r"\b", narr) for f in who):
+                continue
+            m = loc_re.search(narr)
+            if m:
+                hit = re.search(place, m.group(0), re.IGNORECASE)
+                return hit.group(0) if hit else m.group(0)
+        return None
+    except Exception:  # failsoft-ok: orw1175-event-speaker (an unreadable check never holds narration)
         return None
 
 
@@ -578,6 +624,7 @@ def correction_for(fact: str) -> str:
         FACT_BED_WORD: "A bed was named that the room does not have; name only the room's real beds.",
         FACT_SLEEPER_ROOM: "A sleeping houseguest was put in a bed in the player's room; narrate sleepers only where the game has them.",
         FACT_PLAYER_ROOM: "The narration put the player in a room they are not in; keep them where the game has them.",
+        FACT_EVENT_SPEAKER: "A houseguest spoke from a room other than the event's; during the event the whole house is in the event room.",
         FACT_EVENT_ROOM: "The house is called to, or gathered in, a room other than the one the game staged the event in; name only the engine's room.",
         FACT_DEAL: "A deal was narrated that the player does not hold, or a standing deal was narrated as broken; name only the deals the game lists.",
         FACT_MEETING: "The house meeting's accused was voiced answering other than the game's fixed answer; voice only the engine's answer.",
@@ -970,6 +1017,9 @@ def conflict_details(text: str, state: Any, *, zero_clocks: bool, in_quote: bool
         room = event_room_conflict(text, state.get("whereabouts"))
         if room:
             out.append(Conflict(FACT_EVENT_ROOM, room))
+        spk = event_speaker_conflict(text, state.get("whereabouts"), in_quote=in_quote)
+        if spk:
+            out.append(Conflict(FACT_EVENT_SPEAKER, spk))
         mine = player_room_conflict(text, state.get("whereabouts"), in_quote=in_quote)
         if mine:
             out.append(Conflict(FACT_PLAYER_ROOM, mine))
@@ -1120,6 +1170,8 @@ def _correction_line(c: Conflict) -> str:
         return f"It is {c.detail or 'the part of day the game gave'} now; place nothing in another part of the day."
     if c.fact == FACT_EVENT_ROOM:
         return f"The whole house is gathered in {c.detail} for this event; do not call or place it anywhere else."
+    if c.fact == FACT_EVENT_SPEAKER:
+        return "During this event the whole house is gathered in the event room: every houseguest who speaks is in that room with the player, never in the " + (c.detail or "other room") + ". Voice them there."
     if c.fact == FACT_TIME_JUMP:
         return f"The game's clock has not moved: it is still {c.detail or 'the same part of the day'}. Do not pass the night, wake anyone, or say hours went by; stay in this moment."
     if c.fact == FACT_BED_WORD:

@@ -18,6 +18,7 @@ function openCeremony(sess: any): void {
 /** No whole-house event in session (the game starts inside the premiere entrances, where the board lists everyone as present). */
 function calm(sess: any): void {
   sess.live.premiereEntrance = undefined; sess.live.champagneCircle = undefined; sess.live.pending = undefined; sess.live.competition = undefined; sess.live.ceremony = undefined; sess.ceremonyBeat = null;
+  sess.ceremonyHeld = null; for (const [id, room] of sess.presenceBase ?? []) if (sess.presence.has(id)) sess.presence.set(id, room); // main's game start gathers the champagne circle: let everyone go back to where the house had them
 }
 const cause = { category: "show-pacing", source: "test" } as const;
 const open = (m: string) => ({ messageId: m, worldFirst: true });
@@ -50,10 +51,10 @@ describe("review fixes", () => {
     const { mcp, sess } = await start(seed, user);
     await mcp.callTool("noteMessage", { messageId: "warm" });
     await mcp.callTool("noteMessage", open("m1"));
+    calm(sess);
     const me = sess.house.player.id as string;
     const pr = sess.presence.get(me);
     const w = sess.house.npcs.map((n: any) => n.id as string).find((id: string) => sess.presence.get(id) !== pr)!;
-    calm(sess);
     sess.settleWorld(open("m1"));
     expect(sess.engineMoveNpc(w, pr, { category: "summoned", source })).toBe(false);
     return { mcp, sess, me, pr, w };
@@ -97,6 +98,7 @@ describe("review fixes", () => {
     const elsewhere = ["kitchen", "backyard", "bathroom"].find((r) => r !== pr && r !== sess.presence.get(w))!;
     sess.presence.set(me, elsewhere); sess.presenceBase?.set(me, elsewhere);
     await mcp.callTool("noteMessage", open("m2"));
+    sess.presence.set(w, sess.deferredRoomMoves[0]?.from ?? sess.presence.get(w)); // the tick left them where they were
     const v = sess.settleWorld(open("m2"));
     expect(v.deferredApplied).toBe(1);
     expect(sess.presence.get(w)).toBe(elsewhere);
@@ -158,9 +160,9 @@ describe("review fixes", () => {
     const { mcp, sess } = await start(32, "r8");
     await mcp.callTool("noteMessage", { messageId: "warm" });
     await mcp.callTool("noteMessage", open("m1"));
+    calm(sess); sess.live.playedGame = true;
     const me = sess.house.player.id; const pr = sess.presence.get(me);
     const w = sess.house.npcs.map((n: any) => n.id).find((id: string) => sess.presence.get(id) !== pr);
-    calm(sess); sess.live.playedGame = true;
     sess.settleWorld(open("m1"));
     sess.noteApproach(w, "bond", false, "Got a minute?");
     expect(sess.deferredRoomMoves.map((d: any) => d.cause.source)).toEqual(["approach"]);
