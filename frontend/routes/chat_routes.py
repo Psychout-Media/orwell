@@ -114,6 +114,15 @@ def _game_build_ws_only() -> bool:
         return False
 
 
+def _game_build_on() -> bool:
+    """ORW-1359: True in the game build, where the player's line is speech to the house (settings unreadable -> False: ordinary chat rules)."""
+    try:
+        from src.settings import game_build_enabled
+        return bool(game_build_enabled())
+    except Exception:  # failsoft-ok: settings unreadable -> the ordinary chat rules, which are the old behaviour
+        return False
+
+
 WS_ONLY_ERROR = {"error": "ws-only", "reason": "this network blocks the live connection", "detail": "The game runs over a live (WebSocket) connection only."}
 
 
@@ -875,16 +884,8 @@ def setup_chat_routes(
         # non-streaming path can't be used to bypass).
         _enforce_chat_privileges(request, sess)
 
-        tool_policy = build_effective_tool_policy(last_user_message=message)
-        allow_tool_preprocessing = not tool_policy.block_all_tool_calls
-
-        # Inline memory command
-        memory_response = None
-        if not tool_policy.blocks("manage_memory"):
-            memory_response = await chat_handler.handle_memory_command(sess, message)
-        if memory_response:
-            return {"response": memory_response}
-
+        # ORW-1359 (row 16): the player's line in a game is speech to the house, so the game refusal runs BEFORE the
+        # inline memory command and the guide-only tool policy: "remember ..." / "note ..." / "save ..." is never swallowed.
         # E25: refuse a game turn BEFORE build_chat_context persists the user message —
         # the old post-context 409 left an orphaned transcript row (duplicated on retry).
         # Engine unreachable / no game ⇒ fall through (framing handles feeds-down honestly).
@@ -900,6 +901,16 @@ def setup_chat_routes(
             _pre_state = None
         if isinstance(_pre_state, dict) and _pre_state.get("started"):
             raise HTTPException(409, _game_409)
+
+        tool_policy = build_effective_tool_policy(last_user_message=message)
+        allow_tool_preprocessing = not tool_policy.block_all_tool_calls
+
+        # Inline memory command
+        memory_response = None
+        if not tool_policy.blocks("manage_memory"):
+            memory_response = await chat_handler.handle_memory_command(sess, message)
+        if memory_response:
+            return {"response": memory_response}
 
         # Build shared context (preset, preprocess, preface, compact)
         ctx = await build_chat_context(
@@ -1158,6 +1169,7 @@ def setup_chat_routes(
             no_memory = str(form_data.get("no_memory", "")).lower() == "true"
             pre_context_tool_policy = build_effective_tool_policy(
                 last_user_message=message,
+                game_turn=_game_build_on(),  # ORW-1359: a game-build line is speech, never a guide-only request
             )
             allow_tool_preprocessing = not pre_context_tool_policy.block_all_tool_calls
 
@@ -1396,6 +1408,7 @@ def setup_chat_routes(
         tool_policy = build_effective_tool_policy(
             disabled_tools=disabled_tools,
             last_user_message=message,
+            game_turn=bool(ctx.framed),  # ORW-1359 (row 15): a game or casting turn's line is speech, not a tool instruction
         )
         disabled_tools = tool_policy.all_disabled_names()
         research_blocked_by_policy = bool(
