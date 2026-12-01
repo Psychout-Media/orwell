@@ -607,6 +607,47 @@ export function normalizeThinkingMarkup(text) {
   return normalized;
 }
 
+// ORW-1361 (review T, R4-D13): the game build folds an explicit reasoning label at EXACTLY the boundary the server's save-time
+// split uses, or not at all, so what the player sees is what the server stores. This is a port of the label branch of
+// `_normalize_thinking` + `_extract_thinking_meta` (routes/chat_helpers.py): first a clean `\n\n` boundary (note Python's
+// IGNORECASE makes [A-Z] match any letter), else the last paragraph that is not a list/number/paren line and longer than
+// 5 characters, else a quoted line of 10+ characters inside the text, else no reply: the text stays whole. The reasoning
+// and the reply must both be non-empty (the server keeps the text whole otherwise). Pinned case by case against the Python
+// function by tests/test_orw1361_game_bubble_verbatim.py.
+const _LABEL_PREFIX_RE = /^thinking(?:\s+process)?\s*:\s*/i;
+const _LABEL_CLEAN_BOUNDARY_RE = /^(Thinking(?:\s+Process)?:[\s\S]*?)(\n\n(?=[A-Z]|Hey|Yo|Hi|Sure|I |What|Here|Let|The |This |OK|Ok|Yes|No |So |Well |Thank|Alright|Of course|Absolutely|Great|Hello|As ))/imy;
+function _foldLabelledReasoning(text) {
+  let think = null;
+  let reply = null;
+  if (_LABEL_PREFIX_RE.test(text.trimStart())) {
+    _LABEL_CLEAN_BOUNDARY_RE.lastIndex = 0;
+    const m = _LABEL_CLEAN_BOUNDARY_RE.exec(text);
+    if (m) {
+      think = m[1].replace(_LABEL_PREFIX_RE, '').trim();
+      reply = text.slice(m.index + m[0].length - 2).trim();
+    } else {
+      const parts = text.split('\n\n');
+      for (let i = parts.length - 1; i > 0; i -= 1) {
+        const line = parts[i].trim();
+        if (line && !/^[\d*\-\s(]/.test(line) && [...line].length > 5) {
+          think = parts.slice(0, i).join('\n\n').replace(_LABEL_PREFIX_RE, '').trim();
+          reply = parts.slice(i).join('\n\n').trim();
+          break;
+        }
+      }
+      if (reply === null) {
+        const quotes = [...text.matchAll(/["“]([^"”]{10,})["”]/gu)];
+        if (quotes.length) {
+          reply = quotes[quotes.length - 1][1].trim();
+          think = text.replace(_LABEL_PREFIX_RE, '').trim();
+        }
+      }
+    }
+  }
+  if (!think || !reply) return text;   // the server keeps the whole text: so does the browser
+  return `<think>${think}</think>\n\n${reply}`;
+}
+
 function normalizePlainThinking(text) {
   if (!text) return text;
   text = normalizeThinkingMarkup(text);
@@ -615,7 +656,7 @@ function normalizePlainThinking(text) {
   // "They are", "I can", "The question" ... is story, not a model thinking aloud; only explicit think markup folds there,
   // plus an explicit reasoning LABEL opening the text ("Thinking:" / "Thinking Process:"), which can never be narration
   // (the server splits the same label at save: `_GAME_REASONING_LABEL_RE`).
-  if (_inGameBuild() && !_GAME_REASONING_LABEL_RE.test(text)) return text;
+  if (_inGameBuild()) return _GAME_REASONING_LABEL_RE.test(text) ? _foldLabelledReasoning(text) : text;
 
   const trimmed = text.trimStart();
   if (!startsWithReasoningPrefix(trimmed)) return text;

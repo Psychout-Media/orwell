@@ -18,7 +18,7 @@ const text = (h) => h.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&
 const out = { render: {}, persist: {}, watch: null };
 for (const [k, t] of Object.entries(cases)) {
   const html = md.processWithThinking(t);
-  out.render[k] = { text: text(html), folded: /thinking-section/.test(html) };
+  out.render[k] = { text: text(html), folded: /thinking-section/.test(html), shown: md.extractThinkingBlocks(t).content };
   out.persist[k] = md.scrubMachineryForPersistence(t);
 }
 const w = md.createRestatementWatch();

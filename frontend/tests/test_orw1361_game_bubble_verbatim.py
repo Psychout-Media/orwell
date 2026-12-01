@@ -73,7 +73,26 @@ def _render(tmp_path_factory, mode, cases):
 
 
 LABELLED = "Thinking Process: The user is asking about Dana. I should check the vote tallies before replying.\n\nHey, Dana says, you made it."
+# review T / R4-D13: ONE table, run through the server's save-time split AND the browser; what is shown must be what is stored
+LABEL_TABLE = {
+    "rev1": "Thinking: that is all Kai does lately. Yes, Dana says, I noticed.",
+    "rev2": "Thinking:\nDana frowns at the pool.\nHey, Kai says.",
+    "rev3": "Thinking Process: Dana is lying about the vote.\n\nHey, Dana says, you made it.",
+    "orig_h1_1": LABELLED,
+    "one_paragraph": "Thinking: Dana is lying about the vote and Kai knows it.",
+    "blank_line_narration": "Thinking: Kai checks the tallies.\n\nThe kitchen is quiet. Dana pours coffee.",
+    "label_mid_text": "Dana frowns. Thinking: the vote is close.\n\nHey, Kai says.",
+    "lower_case": "thinking: plan the beat.\n\nhey, Kai says, you made it.",
+    "process_lower": "thinking process: plan the beat.\n\nYes, Kai says, I noticed.",
+    "narrator_line": "Thinking it over, Dana shrugs.\n\nHey, Kai says.",
+    "list_after": "Thinking: plan.\n\n1. Dana nods\n\n- Kai waits",
+    "quoted_reply": "Thinking: draft reply.\n\n1. maybe\n\n* \"Hey Dana, you made it here at last.\"",
+    "empty_think": "Thinking:\n\nHey, Dana says, you made it.",
+    "leading_space": "  Thinking: plan it.\n\nHey, Kai says, hello there.",
+    "three_paras": "Thinking: first thought.\n\nsecond thought here.\n\nThe door opens and Dana walks in.",
+}
 EXTRA = {
+    **{"lt_" + k: v for k, v in LABEL_TABLE.items()},
     "labelled": LABELLED,
     "labelled_short": "Thinking: Dana is lying about the vote.\n\nHey, Dana says, you made it.",
     "think_markup": "<think>Planning the beat.</think>Dana waves you over to the pool.",
@@ -190,3 +209,28 @@ def test_live_hold_uses_the_label_rule_in_the_game_build():
 def test_reload_copy_text_goes_through_the_live_persistence_function():
     r = _src("chatRenderer.js")
     assert "wrap.dataset.raw = role === 'assistant' ? markdownModule.scrubMachineryForPersistence(text) : text;" in r
+
+
+def _norm(t):
+    return " ".join((t or "").split())
+
+
+@pytest.mark.parametrize("case", sorted(LABEL_TABLE))
+def test_label_fold_shows_exactly_what_the_server_stores(game, case):
+    import sys
+    if FRONTEND not in sys.path:
+        sys.path.insert(0, FRONTEND)
+    from routes.chat_helpers import clean_thinking_for_save
+    text = LABEL_TABLE[case]
+    stored, _md = clean_thinking_for_save(text, None, game=True)
+    r = game["render"]["lt_" + case]
+    assert _norm(r["shown"]) == _norm(stored), (case, r["shown"], stored)
+    assert _norm(game["persist"]["lt_" + case]) == _norm(stored), (case, game["persist"]["lt_" + case], stored)
+    # when the server keeps the text whole, nothing is folded in the browser
+    if _norm(stored) == _norm(text):
+        assert r["folded"] is False, (case, r)
+
+def test_label_table_is_not_vacuous(game):
+    folded = [k for k in LABEL_TABLE if game["render"]["lt_" + k]["folded"]]
+    whole = [k for k in LABEL_TABLE if not game["render"]["lt_" + k]["folded"]]
+    assert len(folded) >= 4 and len(whole) >= 4, (folded, whole)
