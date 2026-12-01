@@ -30,6 +30,16 @@ export class SeededRandom implements RandomnessSource {
     this.state = (this.origin + Math.imul(position % 4294967296, 0x6d2b79f5)) >>> 0;
   }
 
+  /**
+   * ORW-1257: an independent copy at the SAME position, so a caller can read what the next draws WILL be without
+   * consuming any from this stream. Engine-only, like `position()`.
+   */
+  clone(): SeededRandom {
+    const copy = new SeededRandom((this.origin ^ 0x9e3779b9) >>> 0);
+    copy.seekTo(this.drawCount);
+    return copy;
+  }
+
   next(): number {
     this.state = (this.state + 0x6d2b79f5) >>> 0;
     this.drawCount++;
