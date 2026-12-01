@@ -349,7 +349,9 @@ export function narrationUsageSection(rec: NarrationUse, hereIds: readonly strin
   if (rec.turns <= 0) return undefined;
   const worn = Object.entries(rec.freq).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, NU_BRIEF_REPEATED).map(([k]) => k);
   const recent = rec.openers.filter((o) => !worn.includes(o)).slice(0, NU_BRIEF_RECENT);
-  let openers = [...worn, ...recent];
+  // ORW-1217: a full name is two folded tokens ("{n} {n} lifts"); the brief shows it as ONE name slot so the narrator can read the shape.
+  const shown = (o: string): string => o.replace(/\{n\}(?: \{n\})+/g, "{n}").replace(/\{n\}/g, "<name>");
+  let openers = [...new Set([...worn, ...recent].map(shown))];
   let closers = rec.closers.slice(0, NU_BRIEF_CLOSERS);
   const guestLines: string[] = [];
   for (const id of hereIds) {
@@ -364,7 +366,7 @@ export function narrationUsageSection(rec: NarrationUse, hereIds: readonly strin
   const anchorLine = anchor && anchor.length ? `- This turn open your first sentences on words starting ${anchor.join(", ")}.` : undefined;
   const build = (): string => {
     const lines: string[] = ["7. ALREADY USED (vary it; a repeat reads as a tic; never reuse a habit for these people; no retold story, no unanswered question asked twice; never tag a line as said flatly, evenly or plainly; raised eyebrows and folded arms once per person)"];
-    if (openers.length) lines.push(`- Openings used: ${openers.map((o) => `"${o}"`).join(", ")} ({n} is a name).`);
+    if (openers.length) lines.push(`- Openings used: ${openers.map((o) => `"${o}"`).join(", ")}; begin this turn's sentences another way: with the place, a sound, an object, spoken words, or what the player just did.`);
     if (closers.length) lines.push(`- Scenes ended: ${closers.map((o) => `"${o}"`).join(", ")}.`);
     if (anchorLine) lines.push(anchorLine);
     lines.push(...guestLines);
