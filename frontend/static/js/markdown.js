@@ -967,7 +967,7 @@ export function scrubMachineryForPersistence(text) {
 // visible chars (no `]`/newline). An optional `(npc:<id>)` id-bearing form is tolerated for
 // robustness (a caller/tool that already holds the id gets an exact cross-surface hue match),
 // but the narrator is instructed to use the name-only form.
-const _SPEAKER_TAG_RE = /^([ \t]*)@\[([^\]\n]{1,80})\](?:\(npc:(\d+)\))?[ \t]*:?[ \t]*/gm;
+const _SPEAKER_TAG_RE = /^([ \t]*)@\[([^\]\n]{1,80})\](?:\(npc:(\d+)\))?[ \t]*(?::|(?:[\u2014\u2013]|-(?=[ \t]))(?=[ \t]*["\u201c]))?[ \t]*/gm;
 // A trailing INCOMPLETE tag at the very end of the (streaming) buffer: `@[` with no closing
 // `]` yet. A complete `@[Name]` always carries a `]`, so this only ever matches a partial.
 const _SPEAKER_TRAILING_PARTIAL_RE = /@\[[^\]\n]{0,80}$/;
@@ -1198,13 +1198,19 @@ export function extractSpeakerTags(text) {
       id: id ? 'npc:' + id : null,
       name: nm,
       showName: !after.startsWith(nm.toLowerCase()),
-      colon: /:[ \t]*$/.test(_m),
+      colon: /(?::|[\u2014\u2013-])[ \t]*$/.test(_m),  // ORW-1227: a dash between the tag and a quote reads as the colon of a speaker label (a dash before prose stays: it is the sentence's own)
     });
     return (lead || '') + '___OWSPK_' + i + '___ ';
   });
   // A dangling partial tag at the very end of a streaming buffer renders as nothing until the
   // next delta closes it. (A complete tag was already replaced above, so this is only a partial.)
   out = out.replace(_SPEAKER_TRAILING_PARTIAL_RE, '');
+  // ORW-1227 — a tagged line is `tag, the speaker's words, then (sometimes) action prose` in ONE paragraph, so the whole run rendered as one speech bubble
+  // (a panel of monologues). The speaker's quoted words stay on the tag line; prose that follows a COMPLETED quote (it ends in . ! ? or an ellipsis
+  // before the closing mark, and the prose opens a new sentence) becomes its own paragraph, marked `___OWNAR___` so restoreSpeakerChips renders it
+  // as narration, not as a continuation of the speech. `"Fine," she says, "go."` (a comma-ended quote) is one sentence and is left whole.
+  out = out.replace(/^([ \t]*___OWSPK_\d+___[ \t]+(?:\*\*[^*\n]{1,80}\*\*:?[ \t]+)?)((?:["\u201c][^"\u201c\u201d\n]*[.!?\u2026]+["\u201d])(?:[ \t]*["\u201c][^"\u201c\u201d\n]*[.!?\u2026]+["\u201d])*)[ \t]+(?=[A-Z*_(\[])(?=[^\n]*[A-Za-z])/gm,
+    (m, head, speech, offset) => codeLines.has(_lineIndexAtOffset(out, offset)) ? m : head + speech + '\n\n___OWNAR___ ');
   // #1638 — SECOND pass, over text with sanctioned tags already swallowed above: a
   // line-leading BOLD houseguest name in the model's own natural house style
   // (`**Full Name** does something.` / `**Full Name:** "quote"`) instead of the sanctioned
@@ -1284,6 +1290,7 @@ function _scanTopLevelBlocks(html) {
         openStart,
         openEnd,
         isSpeakerLine: /class\s*=\s*"[^"]*\bow-speaker-line\b[^"]*"/.test(openTag),
+        isNarration: /class\s*=\s*"[^"]*\bow-narration\b[^"]*"/.test(openTag), // ORW-1227: action prose split off a speech
       });
     } else {
       nodes.push({ kind: 'other' });
@@ -1325,7 +1332,7 @@ function _extendSpeakerContinuations(html, ctx) {
   const markRun = (start) => {
     const run = [];
     let j = start;
-    while (j < nodes.length && nodes[j].kind === 'p' && !nodes[j].isSpeakerLine) {
+    while (j < nodes.length && nodes[j].kind === 'p' && !nodes[j].isSpeakerLine && !nodes[j].isNarration) {
       run.push(j);
       j++;
     }
@@ -1341,7 +1348,7 @@ function _extendSpeakerContinuations(html, ctx) {
   if (ctx) {
     let open = !!ctx.runOpen;
     for (const node of nodes) {
-      if (node.kind !== 'p') open = false;
+      if (node.kind !== 'p' || node.isNarration) open = false;
       else if (node.isSpeakerLine) open = true;
     }
     ctx.runOpenAtEnd = open;
@@ -1373,7 +1380,7 @@ export function restoreSpeakerChips(html, chips, ctx) {
       if (html && sctx.runOpen) return _extendSpeakerContinuations(html, sctx);
       sctx.runOpenAtEnd = !html && !!sctx.runOpen;
     }
-    return html;
+    return html && html.indexOf('___OWNAR___') >= 0 ? String(html).replace(/<p>(\s*)___OWNAR___[ \t]*/g, '<p class="ow-narration">') : html;
   }
   ensureSpeakerCss();
   const chipFor = (i) => {
@@ -1387,14 +1394,15 @@ export function restoreSpeakerChips(html, chips, ctx) {
       : '';
     return _speakerChipHtml(c.id, c.name) + label;
   };
-  let out = String(html).replace(
+  let out = String(html).replace(/<p>(\s*)___OWNAR___[ \t]*/g, '<p class="ow-narration">');
+  out = out.replace(
     /<p>(\s*)___OWSPK_(\d+)___[ \t]*/g,
     (_m, _ws, i) => `<p class="ow-speaker-line">${chipFor(i)}`);
   if (!(ctx && typeof ctx === 'object' && ctx.runs === 'skip')) out = _extendSpeakerContinuations(out, sctx);
   // Fallback: any placeholder mdToHtml did NOT wrap in its own <p> (a list item, an inline
   // position) gets a bare inline chip so the tag never renders as raw text.
   out = out.replace(/___OWSPK_(\d+)___[ \t]*/g, (_m, i) => chipFor(i));
-  return out;
+  return out.replace(/___OWNAR___[ \t]*/g, '');
 }
 
 // ORW-156 `ctx` (optional; only the streaming renderer passes it, every other caller renders the whole reply exactly as before):
