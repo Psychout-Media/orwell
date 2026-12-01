@@ -34,7 +34,7 @@ const GAME_SESSION_METHODS: Record<keyof GameSession, true> = {
   makeDeal: true, markHouseguestMet: true, movePlayer: true, resolvePlayerMove: true, searchForHouseguest: true, npcVoice: true, playerTagline: true,
   preSeedCast: true, preSeedNextSeason: true, premiereIntros: true, producerVaultDump: true,
   recordCastGenesis: true, recordCastIdentity: true, recordCastProfile: true, recordLookExtras: true, recordCompetitionFiction: true, recordHouseguestMove: true, noteReplyDelivered: true,
-  voiceLookup: true, notorietySummary: true, noteMessage: true, settleWorld: true, turnFacts: true, joinConversation: true,
+  voiceLookup: true, notorietySummary: true, noteMessage: true, markCompetitionVoiced: true, settleWorld: true, turnFacts: true, joinConversation: true,
   playerDossier: true,
   playerReceipts: true,
   recordOffscreenSceneTexture: true, recordWorldSnapshot: true, recordNpcTraits: true, recordNpcReflections: true, recordHouseCulture: true, recordGroupIdentity: true, groupsAwaitingWords: true, allianceNameTickets: true, recordAllianceName: true, recordRoomCanon: true, recordOpenLedger: true, recordNarrationUse: true, resolveOpenLedger: true, openLedgerHere: true, recordProducerProfile: true, requestSelfEviction: true,
