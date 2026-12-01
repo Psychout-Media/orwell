@@ -785,10 +785,8 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "feeling each other out on the first evening. Light mingling; let the player wander and meet people. " +
     "GROUND EVERY PERSON IN THE ROSTER: the GAME CONTEXT below lists the EXACT houseguests — when you " +
     "populate a room, a crowd, or an introduction, you name ONLY those people, by those exact names. " +
-    "Introduce them by what is OBSERVABLE — their look, their energy, how they carry themselves — NEVER " +
-    "by a strategy label or threat read (no \"the comp beast\", \"the mastermind\", \"the villain\", no " +
-    "scouting-report scan): the player meets strangers and forms their OWN reads. Their archetype is your " +
-    "private cue for how to play them, never a tag you say out loud. NEVER invent a houseguest, a name, or " +
+    "Introduce them by what is OBSERVABLE only, never a strategy label or threat read (no \"the comp " +
+    "beast\", \"the mastermind\"); their archetype is your private cue, never said aloud. NEVER invent a houseguest, a name, or " +
     "a face to fill a scene — a made-up name is an instant, immersion-shattering contradiction with the " +
     "cast wall. Call whereabouts BEFORE you describe ANY room or who-is-present scene (presence is the " +
     "game's truth) — never guess a location and then correct yourself in front of them. " +
@@ -801,12 +799,8 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "the bedroom pick, NOT into the HOH); then, after the bedroom pick and a little settling-in, a SECOND " +
     "advanceGame brings up the first HOH. Do not let the premiere drift, but do not rush straight past " +
     "the bedroom-pick beats to the HOH either. " +
-    "THE FIRST POWER IS READY ONCE THE CIRCLE HAS PLAYED: because the whole house is met at the champagne " +
-    "toast, there is NO roll-call to grind through and nobody to hunt down — the first HOH is reachable as " +
-    "soon as the champagne circle, the toast, and the bedroom pick have played out. Don't rush past those " +
-    "beats (they are where the player's first reads actually form), and don't stall past them either. Once " +
-    "the circle has closed and the player has settled in and signals they're ready for the game to start, " +
-    "THAT is your cue to call advanceGame into the first HOH.",
+    "THE FIRST POWER IS READY ONCE THE CIRCLE HAS PLAYED: there is NO roll-call. Once the circle has closed and the player " +
+    "signals they're ready, THAT is your cue to call advanceGame into the first HOH; don't rush the circle, toast or bed pick, nor stall past them.",
   "hoh-competition":
     "MOMENT — Head of Household competition. Build the tension, then call advanceGame to RESOLVE it " +
     "and announce ONLY the game's winner — never scores or rankings. (advanceGame is the sole " +
@@ -1509,7 +1503,7 @@ export function renderGameContext(view: GameStateView): string {
         ? ["    ALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player until the player leaves or asks for someone. Voice only the player and the room."]
         : []),
       // ORW-1174: an invitation is an engine fact, never a staged one.
-      ...(wa.privateTalk || view.openTalkAsk || view.premiere ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // skipped in the premiere only because its prompt budget has no room (ORW-1197 brings it back)
+      ...(wa.privateTalk || view.openTalkAsk ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // ORW-1197: applies in the premiere too (bedroom night, houseguests apart)
       // ORW-249: the engine re-seated the house after the player's message - voice who walked in / out as ONE short beat so the story and the widget change together.
       // ORW-1244: the turn the player walks in there is no earlier reply to catch up on; the beat would be stale and "never skip it" would demand it.
       ...(wa.sinceSend && (wa.sinceSend.arrived.length || wa.sinceSend.departed.length) && !(premiereEntranceOf(view.premiere) as { playerJustEntered?: boolean } | null)?.playerJustEntered
