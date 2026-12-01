@@ -51,8 +51,8 @@ describe("the eviction vote line says only what is certain until the block is fi
   }
   it("the player's own position is stated plainly: voter, nominee, Head of Household", () => {
     const at = (id: string) => evictionVoteLines({ hoh: HOH, nominees: NOMS }, "veto-ceremony", id)[0]!;
-    expect(at("p")).toMatch(/the player is neither the HOH nor a nominee, so the player votes/);
-    expect(at("i")).toMatch(/the player is a nominee and does not vote/);
+    expect(at("p")).toMatch(/the player is not on the block as it stands now, and votes unless that changes/);
+    expect(at("i")).toMatch(/the player is on the block as it stands now, and a nominee does not vote/);
     expect(at("i")).not.toMatch(/player votes/);
     expect(at("h")).toMatch(/the player is the HOH and votes only to break a tie/);
     expect(at("h")).not.toMatch(/the player included|player votes\b(?! only)/);

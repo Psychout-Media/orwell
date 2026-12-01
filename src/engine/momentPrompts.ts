@@ -1262,7 +1262,7 @@ export function evictionVoteLines(
 ): string[] {
   if (!cer.hoh && cer.nominees.length === 0) return [];
   if ((phase ?? "").startsWith("final")) return [];
-  const mine = playerId ? (cer.nominees.some((n) => n.id === playerId) ? "the player is a nominee and does not vote" : cer.hoh?.id === playerId ? "the player is the HOH and votes only to break a tie" : "the player is neither the HOH nor a nominee, so the player votes") : "";
+  const mine = playerId ? (cer.nominees.some((n) => n.id === playerId) ? "the player is on the block as it stands now, and a nominee does not vote" : cer.hoh?.id === playerId ? "the player is the HOH and votes only to break a tie" : "the player is not on the block as it stands now, and votes unless that changes") : "";
   return [
     `    Eviction vote (engine truth): the nominees do not vote, and the HOH does not vote either except to break a tie; every other houseguest still in the house does.${mine ? ` As for the player: ${mine}.` : ""} The veto is not resolved yet, so who ends up on the block is not settled: never say who will or will not vote.`,
   ];
