@@ -1034,7 +1034,6 @@ def defer_postreply_arrival_commit(user) -> bool:
     except Exception:
         return False
 _TOAST_FLOW_BATCHES = 3  # ORW-997 / ORW-1131: an explicit next / continue plays up to this many toast batches (ONE speaker each since ORW-1131, Ryne's "keep going" default of 2-3) in one turn; never past the player's slot
-_TOAST_VOICED: dict = {}  # ORW-1130: runway key -> houseguest names a reply has shown GIVING their toast (any reply, released or not); handed to the engine on the next release so nobody toasts twice
 _TOAST_BATCH_NAMED: dict = {}   # runway key -> tuple of the toast batch a reply already voiced
 # ORW-997: the latest staged release (an arrival or a toast batch) and how many framed turns have handed it to the narrator. A release handed once and named in the reply (or handed twice) is VOICED: the next
 # framing of the same release says so (the engine marks the entrance `voiced`), so a no-advance turn never plays it again. A new release (a new signature) starts again at zero.
@@ -1136,44 +1135,10 @@ def arrival_voice_hold(user, narration: str) -> bool:
         return False
 
 
-_TOAST_PARA_RE = re.compile(r"@\[([^\]\n]{2,60})\]")
-_TOAST_LINE_RE = re.compile(r"@\[([^\]\n]{2,60})\]\s*[\u2014\u2013-]+\s*[\"\u201c]([^\n]{0,260})")
-
-
-def toasts_voiced_in(narration: str) -> list:
-    """ORW-1130: the houseguests this reply shows GIVING their toast: a tagged dialogue line whose words introduce the speaker by their own first name ("Stella. Anchorage.", "I'm Ana.", "Name's Jace").
-    A reaction that only names someone else is not a toast. Pure; names as tagged."""
-    out = []
-    try:
-        for para in re.split(r"\n\s*\n", narration or ""):  # the live shape: the tag opens the paragraph, a glass gesture follows, then the quoted words (the speaker need not say their own name)
-            pm = _TOAST_PARA_RE.match(para.strip())
-            if pm and re.search(r"\b(?:glass|flute|champagne)\b|\b(?:lifts|raises|lifted|raised)\s+(?:his|hers|her|their)\b", para[:pm.end() + 160], re.I) and re.search(r"[\"\u201c][^\"\u201d\n]{8,}", para):
-                full = pm.group(1).strip()
-                if full and full not in out:
-                    out.append(full)
-        for m in _TOAST_LINE_RE.finditer(narration or ""):
-            full = m.group(1).strip()
-            first = full.split()[0] if full.split() else ""
-            if len(first) < 2:
-                continue
-            words = m.group(2)
-            f = re.escape(first)
-            if (re.match(rf"\s*{f}(?:\s+{re.escape(full.split()[-1])})?\s*[.,!\u2014\u2013-]", words)
-                    or re.search(rf"\b(?:I'm|I am|I\u2019m|name's|name is|name\u2019s)\s+{f}\b", words, re.I)):
-                if full not in out:
-                    out.append(full)
-    except Exception:
-        return out
-    return sorted(out, key=lambda n: (narration or "").find("@[" + n + "]"))  # reading order
-
-
 def note_premiere_narration(user, narration: str) -> None:
     """ORW-704: after a premiere turn, remember which framed arrivals / which toast batch this reply actually named. Never raises."""
     try:
         key = _runway_key(user)
-        if _PREMIERE_ENTRANCE_STAGE.get(key) == "toast":
-            _v = _TOAST_VOICED.setdefault(key, set())
-            _v.update(toasts_voiced_in(narration))  # ORW-1130: every toast this reply showed, released or not
         named = _ARRIVALS_NAMED.setdefault(key, set())
         for n in _ARRIVALS_FRAMED.get(key) or []:
             if _name_voiced_in(narration, n):
@@ -1251,7 +1216,7 @@ def note_premiere_turn(user, game_state) -> None:
                 _PREMIERE_TOAST_SPEAKERS.pop(key, None)
             return
         _PREMIERE_ENTRANCE_STAGE.pop(key, None)
-        for _d in (_ARRIVALS_NAMED, _ARRIVALS_SHOWN, _ARRIVALS_FRAMED, _ARRIVAL_VOICE_HOLDS, _TOAST_BATCH_NAMED, _ENTRANCE_FRAMES, _TOAST_VOICED):
+        for _d in (_ARRIVALS_NAMED, _ARRIVALS_SHOWN, _ARRIVALS_FRAMED, _ARRIVAL_VOICE_HOLDS, _TOAST_BATCH_NAMED, _ENTRANCE_FRAMES):
             _d.pop(key, None)  # ORW-704: the staged premiere is over (or a new game): nothing is owed
         try:
             from src import orwell_engine as _oe_clear
@@ -9830,8 +9795,6 @@ async def maybe_release_premiere_arrival(user, game_state, *, retry: bool, playe
             _cue = bool(_al_cue._entrance_pacing(0, player_msg or "", False, False, stage="toast")[0])
             if _cue:
                 _kw["toast_batches"] = _TOAST_FLOW_BATCHES  # ORW-997: an explicit "next" plays several batches in this one turn
-            if _TOAST_VOICED.get(key):
-                _kw["toast_voiced"] = sorted(_TOAST_VOICED[key])  # ORW-1130: whoever a reply already showed toasting is recorded as spoken, never released again
         try:
             adv = await orwell_engine.advance_game(expected_beat_seq=last_beat_seq(user), idempotency_key=idem, user=user, **_kw)
         except Exception as _e:

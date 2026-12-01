@@ -75,7 +75,7 @@ describe("item 5 - the toast", () => {
     toToast(sb);
     const first = sb.session.advanceGame();
     const sp = (first.event!.detail as { speakers: unknown[] }).speakers;
-    expect(sp.length).toBeLessThanOrEqual(TOAST_BATCH + 1); // the host + the first speaker (or the host alone when the player's slot is first)
+    expect(sp.length).toBe(TOAST_BATCH + 1); // the host + the first speaker (exact: this cast does not seat the player first)
     expect(sp[0]).toBe("host");
     expect(sb.engine.events.query({ type: "toast-speech" })[0]!.content).toMatch(/^The host/);
     const sizes: number[] = [sp.length];

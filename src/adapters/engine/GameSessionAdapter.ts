@@ -10878,7 +10878,7 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /** A9 - the staged premiere's entrances + toast, one `advanceGame` per release. */
-  private advancePremiereEntrance(toastBatches?: number, toastVoiced?: readonly string[]): AdvanceView {
+  private advancePremiereEntrance(toastBatches?: number): AdvanceView {
     const s = this.live!;
     this.ensurePremiereClock();
     const callingCircle = s.premiereEntrance?.stage === "entrances" && !!s.houseTour && everyoneIn(s); // ORW-654 / 0206: calling the circle is not a new scene - it takes no premiere step, so the clock reads as it did before the tour
@@ -10932,18 +10932,7 @@ export class GameSessionAdapter implements GameSession {
     // stage "toast": release the next batch of speakers.
     const all = toastSpeakers(pe.order);
     const spokeBefore = pe.spoke.length;
-    // ORW-1130 (Ryne's prod premiere, 2026-11-28: one reply voiced 14 toasts while the engine had released two, then every later message re-released the next pair and they toasted AGAIN - 12 repeats):
-    // houseguests the front end saw give their toast in the narration are recorded as spoken here (out of order if need be), so they are never released again. Names, matched to the cast; the player's slot
-    // and the host are never recorded this way (the player's toast is the player's own words; the host opens with the first release).
-    if (Array.isArray(toastVoiced) && toastVoiced.length > 0) {
-      const want = new Set(toastVoiced.map((x) => String(x).trim().toLowerCase()).filter((x) => x.length > 0));
-      for (const id of all) {
-        if (id === "host" || id === me || pe.spoke.includes(id) || !want.has(this.nameOf(id).trim().toLowerCase())) continue;
-        this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, [...pe.order], "toast-speech");
-        pe.spoke.push(id);
-        if (pe.introduced) this.recordIntroduction(id);
-      }
-    }
+    // ORW-1130: who toasted is the engine's own record (`pe.spoke`, persisted): a speaker is recorded at the release below and nothing a reply says can add anyone to it.
     // ORW-368: the circle closes on its OWN advance, after the last speakers have had a turn as the narrator's toast batch (it used to flip to done in the same advance that released the last batch, so the last speaker(s) were
     // never in a toast prompt and the narrator wrapped the circle up on its own). Only a full done list closes it.
     if (all.every((x) => pe.spoke.includes(x))) {
@@ -18502,7 +18491,7 @@ export class GameSessionAdapter implements GameSession {
     return new SeededRandom(hashSeed(`${root}:${this.live?.week}:${this.live?.beat}${cycle}`));
   }
 
-  advanceGame(req: { expectedBeatSeq?: number; idempotencyKey?: string; toastBatches?: number; toastVoiced?: string[] } = {}): AdvanceView {
+  advanceGame(req: { expectedBeatSeq?: number; idempotencyKey?: string; toastBatches?: number } = {}): AdvanceView {
     this.disclosureEpoch++; // B33: an advance ends the previous beat's disclosure events
     // 0065 Part B — an at-most-once replay returns the ORIGINAL view (its beatSeq included) WITHOUT
     // advancing again; it WINS even if beatSeq has since moved (the cache is the authority on the
@@ -18526,7 +18515,7 @@ export class GameSessionAdapter implements GameSession {
     // persist, one beatSeq bump) so the released state is durable; `advanceView(null)` reports no new
     // beat (nothing was resolved — only the toast scene closed).
     if (this.live.premiereEntrance && this.live.premiereEntrance.stage !== "done") { // A9: the staged entrances/toast
-      const staged = this.inOneCommit(() => this.advancePremiereEntrance(req.toastBatches, req.toastVoiced));
+      const staged = this.inOneCommit(() => this.advancePremiereEntrance(req.toastBatches));
       return req.idempotencyKey !== undefined ? this.rememberIdempotent(req.idempotencyKey, staged) : staged;
     }
     if (this.bedRushRunning()) { // ORW-672 / 0201: the circle has closed - each advance is another heat of the bed rush, until every houseguest has a bed (or the window ends)
@@ -19234,9 +19223,7 @@ export class GameSessionAdapter implements GameSession {
       .filter((f) => !(f.subject !== undefined && strangers.ids.has(f.subject as EntityId)) && !strangers.names.some((n) => f.content.includes(n)))
       .map((f) => this.humanizeTidy(f.content));
     // ORW-400: the same overheard/retold line is listed once (first kept, order stable).
-    // 0102 ("the next day's recap never repeats the prior day's content"): a rumor re-heard today that the previous day's recap already listed is not news; it stays in the journal, not the recap.
-    const prevSurfaced = new Set(s.lastDailyRecap?.surfaced ?? []);
-    const surfaced = [...new Set(surfacedRaw)].filter((line) => !prevSurfaced.has(line));
+    const surfaced = [...new Set(surfacedRaw)];
     const hook = this.buildDailyRecapHook(day, surfaced);
     const recap: DailyRecapView = { day, highlights, ...(digest.length > 0 ? { digest } : {}), surfaced, ...(yourDay.length > 0 ? { yourDay } : {}), ...(hook ? { hook } : {}) };
     s.lastDailyRecap = recap;

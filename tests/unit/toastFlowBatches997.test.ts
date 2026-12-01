@@ -18,19 +18,24 @@ function circle(seed: number) {
 const idsOf = (sb: ReturnType<typeof circle>) => (sb.session.premiereIntros()!.entrance!.speakers ?? []).map((x) => (x.host ? "host" : x.isPlayer ? PLAYER : x.id!));
 
 describe("the toast circle flows several batches in one advance", () => {
-  it("a plain advance releases the host and ONE speaker; toastBatches 3 releases up to three speakers, never past the player's slot", () => {
-    const one = circle(51);
+  it("a plain advance releases the host and ONE speaker; toastBatches 3 releases the host and three, all handed to the narrator", () => {
+    const one = circle(52); // the player's slot is late in this cast (position 13), so it does not cut the flow short
     one.session.advanceGame();
-    const ones = idsOf(one);
-    expect(ones[0]).toBe("host");
-    expect(ones.length).toBeLessThanOrEqual(2);
-    const many = circle(51);
+    expect(idsOf(one)).toHaveLength(2);
+    const many = circle(52);
     many.session.advanceGame({ toastBatches: 3 });
-    const got = idsOf(many);
-    expect(got[0]).toBe("host");
-    expect(got.length).toBeGreaterThanOrEqual(ones.length);
-    expect(got.length).toBeLessThanOrEqual(4);
-    expect(got.filter((x) => x === PLAYER).length, "the player's slot never rides with houseguests").toBe(0);
+    expect(idsOf(many)).toHaveLength(4);
+    expect(many.session.premiereIntros()!.entrance!.toastRemaining).toBe(one.session.premiereIntros()!.entrance!.toastRemaining! - 2);
+  });
+
+  it("a flowing release stops just before the player's own slot, which is released alone (ORW-1129)", () => {
+    const sb = circle(51); // the player's slot is third in this cast (position 2)
+    sb.session.advanceGame({ toastBatches: 3 });
+    const got = idsOf(sb);
+    expect(got).toHaveLength(3); // the host and the two houseguests before the player
+    expect(got).not.toContain(PLAYER);
+    sb.session.advanceGame({ toastBatches: 3 });
+    expect(idsOf(sb), "the player's slot comes alone").toEqual([PLAYER]);
   });
 
   it("walking the circle four batches at a time voices every houseguest exactly once, in the engine's order, and then closes", () => {
@@ -44,7 +49,7 @@ describe("the toast circle flows several batches in one advance", () => {
     }
     expect(sb.session.premiereIntros()?.entrance?.stage ?? "done").toBe("done");
     const order = sb.session.snapshot().live!.premiereEntrance?.order ?? [];
-    expect(advances).toBeLessThanOrEqual(9); // 15 houseguests at up to 3 a release, plus the player's own slot alone and the close
+    expect(advances).toBe(7); // 4 + 4 + 4 + 1 houseguests before the player, the player alone, the last 2, and the close
     const people = released.filter((x) => x !== "host" && x !== PLAYER);
     expect(new Set(people).size, "no houseguest twice").toBe(people.length);
     expect(people.length).toBe(15);
@@ -52,8 +57,8 @@ describe("the toast circle flows several batches in one advance", () => {
   });
 
   it("an out-of-range count is clamped to the circle's own limits", () => {
-    const sb = circle(53);
+    const sb = circle(52);
     sb.session.advanceGame({ toastBatches: 99 });
-    expect(idsOf(sb).length).toBeLessThanOrEqual(5); // the host + at most four (clamped), and never past the player's slot
+    expect(idsOf(sb)).toHaveLength(5); // the host + four (clamped)
   });
 });
