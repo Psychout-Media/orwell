@@ -406,9 +406,10 @@ export function parsePlayerPersonIntent(text: string, current: Room | null, them
   for (const c of clauses) {
     if (c.trim() === "") continue;
     let text = c;
-    const segs = c.split(SEG_SPLIT).filter((_, i) => i % 2 === 0);
-    const k = segs.findIndex((x, i) => personTakeback(x) !== null && (i > 0 || out !== null)); // a take-back in its own sentence or after the move inside one: the move does not happen
-    if (k >= 0) { out = null; text = personTakeback(k === 0 ? c : segs[k]!) ?? ""; }
+    const parts = c.split(SEG_SPLIT); // pieces at even indexes, separators between
+    let k = -1;
+    for (let i = 0; i < parts.length; i += 2) if (personTakeback(parts[i]!) !== null) k = i; // the LAST take-back in the clause wins
+    if (k >= 0) { out = null; text = (personTakeback(parts[k]!) ?? "") + parts.slice(k + 1).join(""); text = text.replace(/^[,;\s]+/, ""); } // what is stated AFTER the last take-back is the move; nothing after it is no move
     if (text.trim() === "") continue;
     const r = personFromClause(text, current, themed);
     if (r !== null) out = r;

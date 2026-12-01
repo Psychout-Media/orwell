@@ -22,6 +22,19 @@ describe("a taken-back person move is no move", () => {
   it("a take-back followed by a new person names the new one", () => {
     expect(person("I walk with Dana. Actually no, go find Jake.")).toBe("jake");
   });
+  it.each([
+    ["actually no, go find Jake", "jake"],
+    ["never mind, go find Jake", "jake"],
+    ["scratch that, I follow Jake", "jake"],
+    ["I walk with Dana, actually no, go find Jake", "jake"],
+    ["nvm go find Jake", "jake"],
+    ["wait, go find Jake", "jake"],
+    ["on second thought, walk with Jake", "jake"],
+    ["find Dana, no wait, find Jake", "jake"],
+    ["I walk with Dana, never mind, I follow Mia, scratch that, go find Jake", "jake"],
+    ["go find Jake, actually no, go find Dana, never mind", null],
+    ["I walk with Dana, actually no", null],
+  ])("take-back then a real move in one clause: %s", (t, want) => expect(person(t as string)).toBe(want));
   it("a take-back before any move changes nothing, and a later move still counts", () => {
     expect(person("Wait. I walk with Dana.")).toBe("dana");
     expect(person("I walk with Dana. Jake is a liar.")).toBe("dana");
