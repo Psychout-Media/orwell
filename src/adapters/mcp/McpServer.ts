@@ -102,6 +102,13 @@ function requireShape(name: string, args: Record<string, unknown>): void {
         if (as["kind"] !== "safe" && as["kind"] !== "vote" && as["kind"] !== "loyal") refuse("assurance", "{ kind: 'safe' | 'vote' | 'loyal' } when present");
         if (as["sincerity"] !== undefined && typeof as["sincerity"] !== "number") refuse("assurance", "a numeric sincerity when present");
       }
+      if (args["pact"] !== undefined) {
+        const pc = args["pact"];
+        if (typeof pc !== "object" || pc === null || Array.isArray(pc)) refuse("pact", "an object when present");
+        const ps = pc as Record<string, unknown>;
+        if (!isEntityId(ps["target"])) refuse("pact", "{ target: a houseguest id } when present");
+        if (ps["from"] !== undefined && !isEntityId(ps["from"])) refuse("pact", "a houseguest id for `from` when present");
+      }
       if (args["promise"] !== undefined) {
         const pr = args["promise"];
         if (typeof pr !== "object" || pr === null || Array.isArray(pr)) refuse("promise", "an object when present");

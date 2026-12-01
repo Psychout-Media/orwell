@@ -3686,6 +3686,23 @@ def _validate_assurance(raw, scene_ids) -> dict | None:
     return None
 
 
+def _validate_pact(raw, scene_ids) -> dict | None:
+    """0212 / ORW-1340: validate the scene's optional vote-pact proposal ("we all vote out X this week"). Only the TARGET (a houseguest id; it need not be in the scene) and WHO proposed it come
+    from the model: "player" (the default), or an NPC id that was in the scene. Anything else is dropped (never coerced). The engine checks the vote is live and the target is a nominee, decides who agrees and who
+    keeps it, and ignores the field unless ORWELL_BLOC_PACT=1."""
+    if not isinstance(raw, dict):
+        return None
+    target = raw.get("target")
+    if not (isinstance(target, str) and target.startswith("npc:")) and target != "player":
+        return None
+    by = raw.get("by")
+    if by in (None, "", "player"):
+        return {"target": target}
+    if isinstance(by, str) and by in (scene_ids or []) and by != target:
+        return {"target": target, "from": by}
+    return None
+
+
 # ORW-586 / 0187: the promise kinds the engine JUDGES from the board (the closed set of `PROMISE_WHATS` in src/engine/promiseTerms.ts, minus the open-text `share-info`, which the open-ledger extractor keeps as free text).
 _PROMISE_WHATS = ("no-nominate", "no-evict-vote", "use-veto-on", "not-use-veto-on", "final-two")
 
