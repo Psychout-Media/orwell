@@ -122,12 +122,23 @@ const QUIETING_NUM = 2;
 const QUIETING_DEN = 3;
 const QUIETING_QUIET_MINUTES = 120;
 
-/** ORW-1251: one short line for the narrator's facts: the next scheduled event in house terms ("this afternoon", "tomorrow morning"), and whether production has announced it. Reads only the public schedule fields; `undefined` when nothing is scheduled. */
+/** ORW-1251: an event due within this many in-game minutes is "due soon": the line is stated then (and nowhere else). */
+export const UPCOMING_SOON_MINUTES = 60;
+
+/**
+ * ORW-1251: the ONE statement of what is coming up next, for the narrator's facts, in house terms ("this afternoon", "tomorrow morning"). Reads only the public schedule fields.
+ * Stated only when it helps: an event later today appears once it is due soon (an event due NOW is stated by the GAME CONTEXT's "IT IS TIME" line, so nothing is said twice); an event behind tonight's night
+ * appears every turn, because there it also tells the narrator that nothing is called tonight. `undefined` when nothing is scheduled. (The brief has no player text, so a player asking "what is next" cannot raise it.)
+ */
 export function upcomingLine(ds: GameStateView["daySchedule"]): string | undefined {
-  if (!ds || !(ds.next in MILESTONE_LABEL)) return undefined;
+  if (!ds || ds.due || !(ds.next in MILESTONE_LABEL)) return undefined;
   const what = milestoneLabel(ds.next, ds.finalHohPart);
-  const when = ds.tomorrow || ds.todaysEvent ? `tomorrow ${ds.phase}` : `this ${ds.phase}`;
-  return `Coming up: the ${what}, ${when}. ${ds.due ? "Production has announced it." : "Production has not announced it yet, though the house knows it is on the schedule."} Let it colour the scene when it fits.`;
+  if (ds.tomorrow || ds.todaysEvent) {
+    const today = ds.todaysEvent ? `Today belongs to the ${MILESTONE_LABEL[ds.todaysEvent]}; nothing else` : "Nothing";
+    return `Coming up: the ${what}, tomorrow ${ds.phase}. ${today} is called tonight: the house winds down for the night. Production has not announced it yet.`;
+  }
+  if ((ds.minutesUntil ?? Infinity) > UPCOMING_SOON_MINUTES) return undefined;
+  return `Coming up: the ${what}, this ${ds.phase}, soon. Production has not announced it yet, though the house knows it is on the schedule. Let it colour the scene when it fits.`;
 }
 
 /**
