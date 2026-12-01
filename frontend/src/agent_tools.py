@@ -266,6 +266,7 @@ from src.tool_schemas import (  # noqa: E402, F401
     function_call_to_tool_block,
     with_deal_depth_kinds,
     without_flagged_off_diary_tools,
+    without_felt_minutes,
     current_deal_kinds,
 )
 
