@@ -126,8 +126,10 @@ def reset(user: Optional[str] = None) -> None:
         for _st in list(_STATE.values()):
             _cancel_retry(_st)
         _STATE.clear()
+        _WORLD.clear()
         cancel_next_season(None)
     else:
+        _WORLD.pop(_key(user), None)
         _old = _STATE.pop(_key(user), None)
         if _old is not None:
             _cancel_retry(_old)
@@ -164,10 +166,110 @@ def reset_user_season(user: Optional[str]) -> None:
         orwell_cast_authoring.clear_strict_failed(user)
     except Exception as e:
         logger.info("[prewarm] reset_user_season: authoring latch reset failed: %s", e)
+    try:  # ORW-1205: a new season forgets the durable warm + photo record of the last one
+        from src import orwell_warm_ledger
+        orwell_warm_ledger.clear(user)
+    except Exception as e:
+        logger.info("[prewarm] reset_user_season: warm ledger clear failed: %s", e)
     try:
         reset(user)
     except Exception as e:
         logger.info("[prewarm] reset_user_season: reset failed: %s", e)
+
+
+# ORW-1205: the move-in world snapshot captured during the interview: user key -> running | done | failed.
+_WORLD: dict = {}
+
+
+def start_world_capture(user: Optional[str]) -> None:
+    """ORW-1205: capture the move-in world snapshot in the background, started with the cast warm at the casting
+    interview's start (the prewarm-cast route). Idempotent per user per season."""
+    k = _key(user)
+    if _WORLD.get(k) in ("running", "done"):
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _WORLD[k] = "running"
+
+    async def _run():
+        try:
+            from src import orwell_zeitgeist
+            res = await orwell_zeitgeist.prefetch_capture(user)
+            _WORLD[k] = "done" if isinstance(res, dict) and res.get("accepted") else "failed"
+        except Exception as e:  # failsoft-ok: season start runs the live capture
+            logger.info("[prewarm] move-in snapshot capture failed: %s", e)
+            _WORLD[k] = "failed"
+
+    loop.create_task(_run())
+
+
+def _card_done(card: dict) -> bool:
+    """A houseguest whose deep authoring landed: the engine's `authored` flag, minus a genesis-only draft (ORW-438:
+    genesis marks its draft biography authored too; the writer pass clears `biographyDraft`)."""
+    return card.get("authored") is True and card.get("biographyDraft") is not True
+
+
+def _identity_done(user: Optional[str], seed) -> bool:
+    try:
+        from src import orwell_cast_identity
+        return bool(orwell_cast_identity.applied_for(user, seed))
+    except Exception:  # failsoft-ok: unknown means "run it", the old behaviour
+        return False
+
+
+def _resume_from_engine(user: Optional[str], seed, cast: list) -> None:
+    """ORW-1205: record the season in the durable warm ledger, and infer finished steps from the engine's own durable
+    pre-game cast. Authoring only ever runs after genesis, house and identity (``_run_stages``), so a cast with any
+    authored (or genesis-drafted) houseguest already has its skeleton, house and identity: they are never re-run for
+    this season, even when the process died before the ledger write (or this record predates the ledger)."""
+    try:
+        from src import orwell_warm_ledger as L
+        L.begin_season(user, seed)
+        cards = [c for c in cast if isinstance(c, dict)]
+        if any(_card_done(c) for c in cards):
+            for step in L.STEPS:
+                L.mark_step(user, seed, step)
+        elif any(c.get("biographyDraft") is True or c.get("authored") is True for c in cards):
+            L.mark_step(user, seed, L.GENESIS)  # genesis folds a draft biography (ORW-438) before any writer pass
+    except Exception as e:  # failsoft-ok: best-effort (without the record the warm runs as before)
+        logger.info("[prewarm] warm ledger not updated: %s", e)
+
+
+# ── ORW-1205: casting counts as a live game for the updater ─────────────────────────────────
+# The updater (deploy/orwell-live-game.sh) waits while a player is active. Background cast work (genesis, authoring,
+# photos) runs with no player message for minutes, so it touches this marker (content-free; only its age is read).
+ACTIVITY_MARKER = "cast-activity"
+_ACTIVITY_MIN_GAP_S = 20.0
+_LAST_ACTIVITY = {"at": 0.0}
+
+
+def activity_marker_path():
+    import os
+    from src.constants import DATA_DIR
+    return os.path.join(DATA_DIR, ACTIVITY_MARKER)
+
+
+def _note_activity() -> None:
+    import time
+    now = time.time()
+    if now - _LAST_ACTIVITY["at"] < _ACTIVITY_MIN_GAP_S:
+        return
+    _LAST_ACTIVITY["at"] = now
+    try:
+        p = activity_marker_path()
+        with open(p, "a", encoding="utf-8"):
+            pass
+        import os
+        os.utime(p, None)
+    except Exception:  # failsoft-ok: observability (the updater then falls back to the chat signal)
+        pass
+
+
+def note_activity() -> None:
+    """Public hook: any cast or photo work in progress (the portrait pipeline calls it per shot)."""
+    _note_activity()
 
 
 async def prewarm_cast(user: Optional[str] = None, *, engine=None, authoring=None, identity=None,
@@ -211,6 +313,8 @@ async def prewarm_cast(user: Optional[str] = None, *, engine=None, authoring=Non
     if not isinstance(res, dict) or not res.get("warmed"):
         return {"warmed": False, "count": 0, "refused": (res or {}).get("refused")}
     seed = res.get("seed")
+    _note_activity()
+    _resume_from_engine(user, seed, res.get("house") or [])
     st = _state(user)
     if st.author_started and st.seed == seed:
         if st.ok or st.interview_over or not _warm_failed(user, st):
@@ -423,6 +527,8 @@ async def _run_stages(user: Optional[str], st: "_Warm", seed, cast: list, *, ret
 
     # #544 - the AI-driven IDENTITY seed runs BEFORE deep authoring, so authoring reads the engine-validated
     # heritage. Best-effort + fail-soft; once applied it is not repeated by a retry.
+    if not st.identity_applied and _identity_done(user, seed):
+        st.identity_applied = True  # ORW-1205: applied before a restart for this same season: never re-run
     if not st.identity_applied:
         try:
             if identity is None:
@@ -449,11 +555,13 @@ async def _run_stages(user: Optional[str], st: "_Warm", seed, cast: list, *, ret
 
     def _on_authored(hid: str) -> None:
         # THIS NPC's write-back landed -> open its gate so its portrait shoots now (never before).
+        _note_activity()
         st.npc_event(str(hid)).set()
 
     def _on_done() -> None:
         # Whole-cast authoring finished (success OR failure): release the fallback gate. ADR 0013 - never force-open
         # a per-NPC gate that never fired: an NPC the model could not author gets NO photo until its authoring lands.
+        _note_activity()
         st.author_done.set()
         if _STATE.get(_key(user)) is not st:
             return
@@ -466,9 +574,22 @@ async def _run_stages(user: Optional[str], st: "_Warm", seed, cast: list, *, ret
 
     # A retry re-authors only the houseguests still on the floor (a partial run is never redone from zero).
     todo = cast
+    pending = [c for c in cast if isinstance(c, dict) and not _card_done(c)]
     if retry:
-        pending = [c for c in cast if isinstance(c, dict) and c.get("authored") is not True]
         todo = pending or cast
+    elif len(pending) < len(cast):
+        # ORW-1205: a warm resumed after a restart. The engine kept every profile already written back (durable
+        # pre-game state), so only the unfinished houseguests are authored; the finished ones open their photo gate
+        # now (their stored photo matches their unchanged look, so nothing is shot again).
+        for c in cast:
+            if isinstance(c, dict) and _card_done(c) and c.get("id"):
+                st.npc_event(str(c["id"])).set()
+        logger.info("[prewarm] resuming the cast warm for %s: %d of %d houseguest(s) already authored",
+                    _key(user), len(cast) - len(pending), len(cast))
+        if not pending:
+            _on_done()
+            return
+        todo = pending
     # T0-6: thread the season `seed` so the FacetLedger mints.
     authoring.kickoff_authoring(todo, user, then=_on_done, on_authored=_on_authored, seed=seed)
 
@@ -720,4 +841,58 @@ def cast_progress(user: Optional[str] = None, *, portraits=None) -> dict:
         out["facesRetrying"] = len(portraits.face_retry_pending(user))
     except Exception:  # failsoft-ok: observability
         pass
+    out["readiness"] = _readiness(user, st, phase, authored, faces, total)
     return out
+
+
+# ORW-1205: the named stage the casting status shows while move-in work is pending, in pipeline order.
+READINESS_STAGES = ("cast", "profiles", "photos", "world", "ready")
+
+
+def _readiness(user: Optional[str], st: "_Warm", phase: str, authored: int, faces: int, total: int) -> dict:
+    """``{stage, done, total, pending}``: the first unfinished move-in stage and its own counts. ``cast`` is the
+    skeleton, house and identity (steps of 3); ``profiles`` the deep authoring and ``photos`` the cast photos (per
+    houseguest); ``world`` the move-in snapshot (1 item). ``pending`` lists every stage still running."""
+    pending = []
+    steps_done = 0
+    try:
+        from src import orwell_warm_ledger as L
+        steps_done = sum(1 for s in L.STEPS if L.step_done(user, st.seed, s))
+    except Exception:  # failsoft-ok: observability
+        pass
+    if not st.author_done.is_set() and authored == 0 and steps_done < 3:
+        pending.append(("cast", steps_done, 3))
+    if total and (not st.author_done.is_set() or phase == "retrying") and authored < total:
+        pending.append(("profiles", authored, total))
+    if total and faces < total:
+        pending.append(("photos", faces, total))
+    if _WORLD.get(_key(user)) == "running":
+        pending.append(("world", 0, 1))
+    if not pending:
+        return {"stage": "ready", "done": total, "total": total, "pending": []}
+    stage, done, tot = pending[0]
+    return {"stage": stage, "done": done, "total": tot, "pending": [p[0] for p in pending]}
+
+
+async def ensure_ready(user: Optional[str] = None) -> dict:
+    """ORW-1205: the interview's final step checks move-in readiness. Anything not finished is made to run now (a
+    warm that never started or failed is restarted, an idle portrait warm is started) and the named stage is
+    returned, so the casting status can show it while it finishes. Never raises; never blocks on the work itself."""
+    try:
+        st = _STATE.get(_key(user))
+        if st is None or not st.author_started:
+            return {"stage": "none", "done": 0, "total": 0, "pending": []}  # no warm ran: createCharacter's own path owns the cast
+        else:
+            if _warm_failed(user, st):
+                _ensure_retry(user, st, immediate=True)
+            if st.author_done.is_set() and not st.portraits_started:
+                await warm_portraits(user)
+        prog = cast_progress(user)
+        r = prog.get("readiness") or {"stage": prog.get("phase", "none"), "done": 0, "total": 0, "pending": []}
+        if r.get("stage") != "ready":
+            logger.info("[prewarm] casting finished with move-in work pending for %s: %s %s/%s (pending %s)",
+                        _key(user), r.get("stage"), r.get("done"), r.get("total"), ",".join(r.get("pending") or []))
+        return r
+    except Exception as e:  # failsoft-ok: the check must never break the finalize
+        logger.info("[prewarm] readiness check failed: %s", e)
+        return {"stage": "unknown", "done": 0, "total": 0, "pending": []}
