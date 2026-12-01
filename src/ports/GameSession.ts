@@ -1325,6 +1325,12 @@ export interface MomentPromptReq {
    * the entrance `voiced` and the prompt says so (no re-voicing, no upcoming speaker). Presentation only; absent/false => byte-identical.
    */
   entranceVoiced?: boolean;
+  /**
+   * ORW-1247 (world first, slice S6): with the per-turn opt-in AND the snapshot id `settleWorld` returned, the view carries `worldBlock`, built only from that frozen snapshot.
+   * Either one absent (or an unknown id) => no `worldBlock`, and the response is byte-identical to before.
+   */
+  worldFirst?: boolean;
+  snapshotId?: string;
 }
 
 /**
@@ -1486,6 +1492,10 @@ export interface MomentPromptView {
    * so the cached prompt prefix is untouched.
    */
   showBrief?: ShowBriefView;
+  /** ORW-1247 (S6): the world block text (one heading, rendered from the frozen snapshot); present only for a world-first request with a known snapshot id. */
+  worldBlock?: string;
+  /** ORW-1247 (S6): the block's must-voice items and wakes, by name, for the pre-display check (slice S10). Present exactly when `worldBlock` is. */
+  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string }>; wakes: string[] };
 }
 
 /**
