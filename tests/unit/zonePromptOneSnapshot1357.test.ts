@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { createHash } from "node:crypto";
 
-/** sha256 of (whereabouts JSON, assembled game context, hard constraints) for the fixed fixture below, taken on origin/main (re-taken at 1c096ce74, same value as at 9f2e547ae) in a scratch worktree (no opt-in: the pre-change text). */
-const MAIN_DIGEST = "664b27fb73aa8bcf81191baf7c4388519411e1c13fde0d4d737d926272c01bd3";
+/** sha256 of (whereabouts JSON, assembled game context, hard constraints) for the fixed fixture below, taken on origin/main (re-taken at origin/main 2026-12-01 after the merge of the world-first and guard-port changes) in a scratch worktree (no opt-in: the pre-change text). */
+const MAIN_DIGEST = "4052ca9296181c0eca7ac3e670c19a95b52144f329e8edb258ad44d66e7f645f";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { PLAYER } from "../../src/domain/ids";
 import type { EntityId } from "../../src/domain/ids";
