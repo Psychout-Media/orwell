@@ -126,3 +126,18 @@ export const JURY_LIFE = {
   /** The most trust one juror can lose toward one subject through what other jurors told them, over the whole stay (derived from the recorded impact, nothing extra persisted). */
   shiftCap: 0.12,
 } as const;
+
+/**
+ * ORW-745 (0129 leftovers) - the PLAYER's jury-house pacing, like the show's jury house: a few short talks a day, news when a new juror walks in, and a one-time catch-up on
+ * the public ceremonies since the player left. Presentation and counting only: no rng, no seeded draw, nothing folded into the house.
+ */
+export const JURY_HOUSE_PACING = {
+  /** Conversations (askJuror calls) the player gets with the jurors per in-game day. Past it the jurors are "wrapped up for the day". */
+  talksPerDay: 3,
+  /** The plain reason the narrator voices once the day's talks are used. */
+  wrappedUpReason: "the jurors are wrapped up for the day",
+  /** Most public lines carried for ONE arrival. */
+  arrivalLines: 2,
+  /** Most public ceremony lines in one catch-up. */
+  digestLines: 8,
+} as const;

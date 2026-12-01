@@ -925,6 +925,10 @@ export interface LiveSeasonState {
   spectatorOffered?: boolean;
   /** ORW-650 (0133 couch): the event-record length when the watching player's season-following began (stamped once by the adapter; flag-gated, absent otherwise). */
   couchFromEvent?: number;
+  /** ORW-745 (0129): the event-record length when the player took a juror's seat (stamped once; flag-gated, absent otherwise). The catch-up counts public ceremony lines from here. */
+  juryFromEvent?: number;
+  /** ORW-745: the juror-player's jury-house pacing record. Absent until first used, so a save without it is byte-identical. `seen` is append-only (juror id -> the beat that first showed their arrival). */
+  juryPacing?: { talkDay?: number; talksUsed?: number; seen?: Record<string, number>; digest?: { from: number; to: number; seq: number; day: number } };
   weekDigests?: WeekDigest[];
   finaleInterview?: { stance: ExitStance; message?: string };
   /**
