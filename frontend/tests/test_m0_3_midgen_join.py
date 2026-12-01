@@ -519,6 +519,7 @@ def test_second_window_joins_mid_generation_and_converges(_stack):
 
 # ── ORW-1235: the same two-window join with the reply HELD until checked (the default) ──────────────────────────────────────────────────────────────
 HELD_DELTAS = [f"held-{i:02d}. " for i in range(80)]
+HELD_DELAY_S = 0.5  # 80 x 0.5s ~ 40s of hold: a second window opened under a loaded CI runner still joins well inside it (0.25s left only ~20s)
 
 _HELD_SAMPLE_JS = """
 () => {
@@ -547,7 +548,7 @@ def test_a_joiner_during_a_held_reply_waits_then_converges(_stack):
     STUB.script.append({"deltas": ["The house settles again."], "delay": 0})
     _kick_turn_async(fbase, "Take stock of the house again.", sess).join(timeout=120)
 
-    STUB.script.append({"deltas": HELD_DELTAS, "delay": SLOW_DELAY_S})
+    STUB.script.append({"deltas": HELD_DELTAS, "delay": HELD_DELAY_S})
     slow = _kick_turn_async(fbase, "Walk the hallway and look at every door.", sess)
 
     def watch(page, seconds, need_waiting):
@@ -590,10 +591,13 @@ def test_a_joiner_during_a_held_reply_waits_then_converges(_stack):
 
         def settled(page):
             deadline2 = time.time() + 30
-            stable = 0
+            stable, last = 0, None
             while time.time() < deadline2:
-                stable = stable + 1 if page.evaluate(_HELD_SETTLED_JS) else 0
-                if stable >= 2:
+                snap = page.evaluate(_HELD_SAMPLE_JS) if page.evaluate(_HELD_SETTLED_JS) else None
+                # settled = the settle signal AND the same text for three polls in a row (the live holder's footer/reconcile has finished), so the two windows are compared once both are final
+                stable = stable + 1 if (snap is not None and snap == last) else 0
+                last = snap
+                if stable >= 3:
                     break
                 page.wait_for_timeout(400)
             return page.evaluate(_HELD_SAMPLE_JS)
