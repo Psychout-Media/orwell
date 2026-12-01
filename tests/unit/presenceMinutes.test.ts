@@ -146,6 +146,10 @@ describe("the player's room (TC-2.3 crit 2, and the owners' number)", () => {
     sess.presence.set(c, pr);
     expect(sess.engineMoveNpc(c, elsewhere, { category: "scheme", source: "walk-in" })).toBe(false);
     expect(sess.presence.get(c)).toBe(pr);
+    // before any freeze the held move is queued too, never dropped
+    sess.frozen = null; sess.deferredRoomMoves = [];
+    expect(sess.engineMoveNpc(b, pr, { category: "routine-personality", source: "walk-in" })).toBe(false);
+    expect(sess.deferredRoomMoves.some((d: any) => d.id === b && d.queuedAt === "unfrozen")).toBe(true);
     // a settle while the bound is still full keeps the waiting moves waiting (not applied, not lost); once the ten messages have passed they apply
     await mcp.callTool("noteMessage", { messageId: "m2", worldFirst: true });
     sess.playerRoomTouches = [sess.worldFirstMsgNo, sess.worldFirstMsgNo];
