@@ -324,3 +324,17 @@ def test_stats_report_settle_latency_percentiles(monkeypatch):
     monkeypatch.setitem(wft.SETTLE_STATS, "ms", [10.0, 20.0, 30.0, 40.0, 500.0])
     st = wft.stats()
     assert st["settleMsP50"] == 30.0 and st["settleMsP90"] == 500.0
+
+
+@pytest.mark.parametrize("reason", ["no-game", "not-opted-in"])
+def test_an_empty_snapshot_id_is_no_snapshot_this_turn(monkeypatch, reason):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    eng = Engine(monkeypatch)
+
+    async def empty(message_id, user=None, world_first=True, timeout=None):
+        return {"snapshotId": "", "minutes": 0, "deferredApplied": 0, "reason": reason}
+
+    monkeypatch.setattr(oe, "settle_world", empty)
+    _frame(player_msg="hi", world_first_message_id="m7")
+    assert eng.prompt_kwargs == [{"world_first": True}]
+    assert wft.snapshot_id_for(SID) is None and "turn_facts" not in eng.names()

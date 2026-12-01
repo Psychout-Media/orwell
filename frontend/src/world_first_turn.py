@@ -53,6 +53,7 @@ def facts_for_owner(owner: Any) -> Optional[dict]:
 def note_drift(kind: str) -> None:
     """The live board differed from the turn's snapshot when the check read it (a narrator tool moved someone after the freeze, or the engine moved them anyway): counted, never a conflict."""
     SETTLE_STATS["drift"][kind] = SETTLE_STATS["drift"].get(kind, 0) + 1
+    logger.info("[world-first] drift kind=%s", kind)
 
 
 def _percentile(xs: "list[float]", q: float) -> float:
@@ -85,8 +86,9 @@ async def settle_for_turn(user: Any, session_id: Any, message_id: Any) -> Option
     sid = res.get("snapshotId") if isinstance(res, dict) else None
     SETTLE_STATS["ms"] = (SETTLE_STATS["ms"] + [ms])[-200:]
     if not isinstance(sid, str) or not sid:
+        reason = res.get("reason") if isinstance(res, dict) else None  # "no-game" / "not-opted-in": nothing was frozen, the turn carries on as a failed settle would
         SETTLE_STATS["failed"] += 1
-        logger.warning("[world-first] settleWorld answered without a snapshotId")
+        logger.warning("[world-first] settleWorld froze nothing (reason=%s)", reason if reason in ("no-game", "not-opted-in") else "none")
         return None
     SETTLE_STATS["settled"] += 1
     minutes = res.get("minutes") if isinstance(res, dict) else None

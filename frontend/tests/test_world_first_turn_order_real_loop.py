@@ -70,7 +70,7 @@ def test_each_message_settles_the_world_once_and_the_narrator_prompt_is_the_sett
     sid = _post_form(stack_wf["fe"], "/api/session", {"name": "wfs2", "model": "stub-narrator", "skip_validation": "true", "endpoint_id": stack_wf["endpoint_id"]}, headers=stack_wf["auth"]).get("id")
     assert sid
     problems = []
-    for i, text in enumerate(["Nice to meet you all.", "I wave at everyone.", "Good to be here."]):
+    for i, text in enumerate(["Nice to meet you all.", "I wave at everyone.", "Good to be here."] + [f"Plain line number {n}." for n in range(20)]):
         STUB.script.clear()
         STUB.forced_script.clear()
         STUB.script.append({"deltas": ["The house goes on around the player."], "delay": 0})
@@ -86,4 +86,10 @@ def test_each_message_settles_the_world_once_and_the_narrator_prompt_is_the_sett
         prompts = [json.dumps(q) for q in STUB.requests[req_before:]]
         if prompts and any("feltMinutes" in p for p in prompts):
             problems.append(f"turn {i}: a prompt or schema sent to the model still mentions feltMinutes")
+    import re
+    ms = sorted(float(m) for m in re.findall(r"\[world-first\] settled ms=(\d+)", _log(stack_wf)))
+    if ms:
+        print(f"WF-MEASURE drift={_log(stack_wf).count(chr(91) + 'world-first] drift')} settles={len(ms)} p50={ms[len(ms) // 2]:.0f}ms p90={ms[min(len(ms) - 1, int(0.9 * len(ms)))]:.0f}ms max={ms[-1]:.0f}ms")
+        if len(ms) >= 20 and ms[min(len(ms) - 1, int(0.9 * len(ms)))] >= 300:
+            problems.append("settleWorld p90 is not under the 300 ms budget")
     assert not problems, "; ".join(problems)
