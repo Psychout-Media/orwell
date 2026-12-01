@@ -19837,8 +19837,25 @@ export class GameSessionAdapter implements GameSession {
       const lines = this.publicSeasonLines(from, to);
       if (lines.length > 0) { pacing.digest = { from, to, seq, day }; catchUp = lines.slice(-JURY_HOUSE_PACING.digestLines); }
     }
-    if (!live.juryPacing?.seen && !live.juryPacing?.digest && live.juryPacing?.talkDay === undefined) delete live.juryPacing;
-    return news.length || catchUp?.length ? { ...(news.length ? { news } : {}), ...(catchUp?.length ? { catchUp } : {}) } : undefined;
+    const approach = this.juryApproachNow(pacing, day, seq);
+    if (!live.juryPacing?.seen && !live.juryPacing?.digest && !live.juryPacing?.approach && live.juryPacing?.talkDay === undefined) delete live.juryPacing;
+    return news.length || catchUp?.length || approach ? { ...(news.length ? { news } : {}), ...(catchUp?.length ? { catchUp } : {}), ...(approach ? { approach } : {}) } : undefined;
+  }
+
+  /**
+   * ORW-1390 (0129): once a day a fellow juror comes over to the juror-player on their own - only while the day has a talk left, and only one who is warm or even toward them. Shown to the
+   * narrator once (by beat, like the news); what the juror then shares is still `askJuror`'s decision and counts against the same few talks. Its own keyed pick; no shared rng; a name only.
+   */
+  private juryApproachNow(pacing: NonNullable<LiveSeasonState["juryPacing"]>, day: number, seq: number): NamedRef | undefined {
+    let a = pacing.approach;
+    if (!a || a.day !== day) {
+      if (pacing.talkDay === day && (pacing.talksUsed ?? 0) >= JURY_HOUSE_PACING.talksPerDay) return undefined;
+      const friendly = (this.juryHouseView()?.jurors ?? []).filter((j) => j.bearing === "warm" || j.bearing === "even");
+      if (!friendly.length) return undefined;
+      const roll = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:jury-approach:${day}`)).next();
+      a = pacing.approach = { day, seq, who: friendly[Math.floor(roll * friendly.length)]!.id };
+    }
+    return a.seq === seq ? { id: a.who, name: this.nameOf(a.who) } : undefined;
   }
 
   /** ORW-650: watching from the couch (`ORWELL_COUCH_WATCH`, default ON; `=0` = the 0133 skeleton digests only). */

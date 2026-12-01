@@ -1825,6 +1825,7 @@ export function renderGameContext(view: GameStateView): string {
     ...(view.beds ? [`- BEDS (engine truth; the player claims or swaps a bed in their own words and the engine records it before you write, so never claim, swap or assign one for them): ${view.beds}`] : []),
     ...(view.sourceNote ? [`- WHO TOLD THEM (engine truth; the engine decided this answer before you write, so voice it as the houseguest's own words; tone, hedging and colour are yours, but never change who they name, or that they name no one): ${view.sourceNote}`] : []),
     ...(view.whileYouSlept ? [`- WHILE YOU SLEPT (voice only this; you saw nothing else, never invent what happened elsewhere): ${view.whileYouSlept}`] : []),
+    ...(view.juryNews?.approach ? [`- A JUROR COMES OVER (engine truth): ${view.juryNews.approach.name} comes to find the player to talk. Play the approach; when the player answers, call askJuror with ${view.juryNews.approach.id} for what they share.`] : []),
     ...(view.juryNews?.news?.length ? [`- JURY HOUSE NEWS (engine truth; voice it briefly, as a new juror walking in with what the broadcast showed; add nothing hidden): ${view.juryNews.news.join(" ")}`] : []),
     ...(view.juryNews?.catchUp?.length ? [`- THE HOUSE SINCE YOU LEFT (public results the jurors saw on the broadcast; voice them in a few short lines, invent nothing): ${view.juryNews.catchUp.join(" | ")}`] : []),
     ...(view.producerRead ? [`- THE EXCHANGE (voice this in second person, do NOT state numbers or edges): ${view.producerRead}`] : []),
