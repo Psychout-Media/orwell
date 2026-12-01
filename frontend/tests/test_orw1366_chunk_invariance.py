@@ -233,3 +233,35 @@ def test_the_last_sentence_of_a_round_is_rewritten_not_deleted_for_every_split(m
         first = text[:text.index(". ") + 2]
         for deltas in ([text[:cut], "."], [first, text[len(first):]], [text[:cut + 1], ""], list(text[:12]) + [text[12:]], [text[:20], text[20:cut], "."]):
             assert go([d for d in deltas if d]) == whole, deltas
+
+
+# ----- composition with the hold (#3573 / ORW-1235): the held seam paragraph is flushed before the check's verdict is used; shown once, stored once, in both modes ------------------------------------
+def _hold_run(monkeypatch, deltas, redo, hold):
+    import importlib
+    w = importlib.import_module("test_orw1235_whole_reply")
+    if not hold:
+        w._hold_off(monkeypatch)
+    return w._run(monkeypatch, deltas, redo)
+
+
+@pytest.mark.parametrize("hold", [True, False])
+def test_a_redo_that_is_one_quote_led_paragraph_is_shown_once(monkeypatch, hold):
+    import importlib
+    w = importlib.import_module("test_orw1235_whole_reply")
+    redo = '"Not tonight." Ana Reed stays by the kettle.'
+    shown, cont, stored = _hold_run(monkeypatch, [w.CLEAN_A, w._PHANTOM, w.TAIL], redo, hold)
+    assert len(cont) == 1
+    assert w._PLAIN not in shown, shown
+    assert shown.count("Not tonight.") == 1 and shown.strip().endswith(redo), shown
+    assert stored[0].count("Not tonight.") == 1 and stored[0].strip().endswith(redo), stored
+
+
+@pytest.mark.parametrize("hold", [True, False])
+def test_a_conflict_in_the_last_sentence_of_a_held_or_streamed_reply_is_rewritten_not_deleted(monkeypatch, hold):
+    import importlib
+    w = importlib.import_module("test_orw1235_whole_reply")
+    for deltas in ([w.CLEAN_A, "Bo Lane steps in and sits by the window."], [w.CLEAN_A + "Bo Lane steps in and sits by the window", "."], [w.CLEAN_A + "Bo Lane steps in", " and sits by the window."]):
+        shown, cont, stored = _hold_run(monkeypatch, deltas, w._REDO, hold)
+        assert len(cont) == 1, (hold, deltas, cont)
+        assert "Bo Lane" not in shown and w._REDO in shown, (hold, shown)
+        assert shown.count(w._REDO) == 1 and stored[0].count(w._REDO) == 1, (hold, shown, stored)
