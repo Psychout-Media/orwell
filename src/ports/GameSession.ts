@@ -1329,9 +1329,10 @@ export interface MomentPromptReq {
    * the entrance `voiced` and the prompt says so (no re-voicing, no upcoming speaker). Presentation only; absent/false => byte-identical.
    */
   entranceVoiced?: boolean;
-  /** ORW-1247 (world first, S2): the front end's per-turn opt-in (only sent under ORWELL_WORLD_FIRST). The narrator prompt stops inviting `feltMinutes`. Absent/false => byte-identical. */
+  /** ORW-1247 (world first, S2): the front end's per-turn opt-in (only sent under ORWELL_WORLD_FIRST). The narrator prompt stops inviting `feltMinutes`. Absent/false => byte-identical.
+   * (S6) With the opt-in AND the snapshot id `settleWorld` returned, the view also carries `worldBlock`, built only from that frozen snapshot; either one absent (or an unknown id) => no `worldBlock`. */
   worldFirst?: boolean;
-  /** ORW-1247 (world first): the `snapshotId` `settleWorld` returned for this turn, sent with `worldFirst`. Carried for the world block; ignored while the engine builds none. */
+  /** ORW-1247 (world first): the `snapshotId` `settleWorld` returned for this turn, sent with `worldFirst`. Carried for the world block (S6); ignored while the engine builds none. */
   snapshotId?: string;
   /** ORW-1336 / ORW-1335: the player's own message this turn (never the narration), so the brief can say who it is aimed at and who it asks about. Presentation only; absent => byte-identical. */
   playerLine?: string;
@@ -1500,6 +1501,10 @@ export interface MomentPromptView {
    * so the cached prompt prefix is untouched.
    */
   showBrief?: ShowBriefView;
+  /** ORW-1247 (S6): the world block text (one heading, rendered from the frozen snapshot); present only for a world-first request with a known snapshot id. */
+  worldBlock?: string;
+  /** ORW-1247 (S6): the block's must-voice items and wakes, by name, for the pre-display check (slice S10). Present exactly when `worldBlock` is. */
+  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string; asleep?: true }>; wakes: string[] };
 }
 
 /**
@@ -2367,7 +2372,12 @@ export type TurnFactsView = {
   awake: EntityId[];
   asleep: EntityId[];
   partOfDay: string;
-  mustVoice: Array<{ id: EntityId; kind: "arrival" | "departure" | "production"; groupId?: string }>;
+  /**
+   * S5: an exit of the houseguest the player was talking to carries `wasPartner: true` and its public `cue` (a fixed-table render, never a reason); a houseguest production called away to the Diary Room is a departure too.
+   * `preExit` (optional, memory-only): production's SCHEDULED call is due within a few game minutes, so each conversation partner in the room may be given a cue to play first; absent for a pull that was not scheduled.
+   */
+  mustVoice: Array<{ id: EntityId; kind: "arrival" | "departure" | "production"; groupId?: string; wasPartner?: true; cue?: string }>;
+  preExit?: Array<{ id: EntityId; cue: string }>;
 };
 
 export interface WhereaboutsView {
@@ -2421,6 +2431,8 @@ export interface WhereaboutsView {
    * see - Vault-free; a read-side projection only (no rng, no fold).
    */
   counts?: { room: number; others: number; house: number; voters?: number; asleep?: number };
+  /** ORW-1154: the houseguests asleep in the player's own room (in their own beds). `present` lists only who is AWAKE here; these are in the room too. Absent when nobody is asleep here. */
+  asleepHere?: NamedRef[];
   /**
    * ORW-386 - the HOUSE SEARCH: present ONLY when the caller asks (`whereabouts({search:true})`, the FE does on a turn where the player asks where someone is or
    * searches the house). Walking the whole house is something the player can do, so a search gives each living houseguest's ROOM (and whether the player can walk

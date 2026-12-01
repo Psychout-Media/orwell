@@ -37,6 +37,9 @@ export const CUE_TABLE: Readonly<Record<PublicKind, { inView: string; unseen: st
   plain: { inView: "heads to {room}", unseen: "heads out" },
 };
 
+/** The public words for a houseguest production sent away (a Diary Room call) who is back in the player's room: an arrival like any other, with this fixed cue. */
+export const DIARY_RETURN_CUE = "comes back from the Diary Room";
+
 /** The public words for a move. `to` is given ONLY when the player could see where the houseguest went; `refOf` renders a room's public name (themed or plain). */
 export function cueFor(kind: PublicKind, to: Room | undefined, refOf: (r: Room) => string): string {
   const row = CUE_TABLE[kind];
@@ -47,6 +50,7 @@ export function cueFor(kind: PublicKind, to: Room | undefined, refOf: (r: Room) 
 export function renderableCues(themeId: string | undefined): Set<string> {
   const out = new Set<string>();
   for (const k of PUBLIC_KINDS) for (const to of [undefined, ...HOUSE_ROOMS]) out.add(cueFor(k, to, (r) => roomRef(r, themeId)));
+  out.add(DIARY_RETURN_CUE);
   return out;
 }
 
@@ -56,6 +60,7 @@ export function kindForSource(source: string): PublicKind {
     case "ceremony-gather": case "premiere-circle": case "tour": case "tour-hold": return "production";
     case "approach": return "approach";
     case "summon": return "summoned"; // S9 (TC-2.10): the player called them and they came
+    case "partner-routine": return "routine"; // S5: a conversation partner's routine slot starts: the house can see it is that time of day
     default: return "plain"; // a walk-out when the player walks in, and everything else, looks like any other move
   }
 }
