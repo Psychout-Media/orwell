@@ -9008,8 +9008,10 @@ export class GameSessionAdapter implements GameSession {
       bedtimeOf: (id) => this.effectiveBedDepth(id), // chronotype bedtime HOUR, conflict-drained (0066 Phase-2)
     });
     // ORW-705 PT-10: before the house's wake-up call, a houseguest who woke early and is still tired (their own hidden rest deficit) dozes back off and stays out of the awake set until the call.
-    if (!this.dozeWindowOpen(live)) return new Set(up);
-    return new Set(up.filter((id) => id === house.player.id || !dozesBackToBed(hour, this.restDeficitOf(id))));
+    // ORW-1233 (Ryne 12-01): a houseguest no longer dozes back off after an early wake - everyone wakes at bed + 8h, so an early sleeper is an early riser
+    // and nobody out-sleeps the player who went to bed after them; tiredness is carried into the day by the rest meter instead. The player's own choice to
+    // go back to bed (turnIn in the pre-dawn window, ORW-705) is unchanged.
+    return new Set(up);
   }
 
   private dozeBackEnabled = flagDefaultOn("ORWELL_DOZE_BACK_TO_BED"); // ORW-705 PT-10
