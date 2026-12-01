@@ -25,8 +25,9 @@ describe("the upcoming-event line in the brief (ORW-1251)", () => {
     expect(l).toContain("nomination ceremony");
     expect(l).toContain("tomorrow morning");
   });
-  it("is not said every turn: silent while the event is hours away, and silent once it is due (the game context announces it then)", () => {
-    expect(lineOf(view({ headerPhase: "morning", next: "hoh-competition", phase: "afternoon", due: false, minutesUntil: 240 }))).toBeUndefined();
+  it("is said at every distance while the event is not yet due (only the wording changes), and silent once it is due (the game context announces it then)", () => {
+    for (const m of [240, 90, 30]) expect(lineOf(view({ headerPhase: "morning", next: "hoh-competition", phase: "afternoon", due: false, minutesUntil: m }))).toContain("HOH competition");
+    expect(lineOf(view({ headerPhase: "morning", next: "hoh-competition", phase: "afternoon", due: false, minutesUntil: 240 }))).toContain("later this afternoon");
     expect(lineOf(view({ headerPhase: "afternoon", next: "veto-competition", phase: "afternoon", due: true, minutesUntil: 0 }))).toBeUndefined();
   });
   it("the built prompt holds exactly one statement of the upcoming event: the brief while it is soon, the game context once it is due, never both", () => {

@@ -111,8 +111,9 @@ describe("0118 — the telegraphed schedule rides the view + primes the narrator
     expect(ds!.phase).toBe(DAY_SCHEDULE[ds!.next]);
 
     const ctx = renderGameContext(view);
-    expect(upcomingLine({ ...ds!, due: false, tomorrow: true })).toContain(MILESTONE_LABEL[ds!.next]); // the milestone is named for the narrator (in the brief, once)
-    expect(renderGameContext({ ...view, daySchedule: { ...ds!, due: true } })).toContain(MILESTONE_LABEL[ds!.next]); // and by the game context once it is due
+    const said = (ds!.due ? ctx : upcomingLine(ds)) ?? ""; // ORW-1251: not yet due, the one statement is the brief's line; due, the game context's
+    expect(said).toContain(MILESTONE_LABEL[ds!.next]); // the milestone is named for the narrator
+    expect(said).toMatch(/Coming up|IT IS TIME/i); // it is telegraphed
     // ORW-1251: the not-yet-due statement lives in the brief (one statement); the game context carries only the due ones
     expect(ctx).not.toMatch(/COMING UP/);
   });
@@ -122,14 +123,14 @@ describe("0118 — the telegraphed schedule rides the view + primes the narrator
     toLiveClock(sb);
     const view = sb.session.getGameState();
     for (const todaysEvent of [undefined, "hoh-competition" as const]) {
-      const ds = { ...view.daySchedule!, due: false, tomorrow: true as const, ...(todaysEvent ? { todaysEvent } : {}) };
+      const ds = { ...view.daySchedule!, due: false, ...(todaysEvent ? { todaysEvent } : {}) };
       expect(renderGameContext({ ...view, daySchedule: ds })).not.toMatch(/COMING UP/);
       const line = upcomingLine(ds) ?? "";
       expect(line).toContain(milestoneLabel(view.daySchedule!.next, view.daySchedule!.finalHohPart));
       expect(line).toContain(view.daySchedule!.phase);
       expect(line).not.toMatch(/pitch|last-minute|scheme/i);
       expect(line, "no unresolved placeholder").not.toContain("undefined");
-      expect(line).toContain("tomorrow");
+      if (todaysEvent) expect(line).toContain("tomorrow");
       if (todaysEvent) expect(line).toContain(`Today belongs to the ${MILESTONE_LABEL[todaysEvent]}`);
     }
   });

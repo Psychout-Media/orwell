@@ -132,8 +132,7 @@ describe("ORW-258 — the narrator is told the next event is TOMORROW while it w
     expect(renderGameContext(own)).not.toMatch(/COMING UP/);
     const a = upcomingLine((wait as { daySchedule: never }).daySchedule)!;
     const ownDs = (own as { daySchedule: Record<string, unknown> }).daySchedule;
-    expect(upcomingLine(ownDs as never), "90 minutes out is not yet 'due soon': nothing is said").toBeUndefined();
-    const b = upcomingLine({ ...ownDs, minutesUntil: 30 } as never)!;
+    const b = upcomingLine(ownDs as never)!;
     expect(a).toMatch(/tomorrow evening/);
     expect(a).toMatch(/Today belongs to the .*nothing else is called tonight/);
     expect(b).toMatch(/this evening/);
