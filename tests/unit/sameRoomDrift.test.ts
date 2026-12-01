@@ -104,6 +104,7 @@ describe("ORW-589 reachable in a played game", () => {
     const sb = reg.sandboxFor("u");
     sb.session.setGossipDriftEnabled(driftOn);
     sb.session.createCharacter({ playerName: "P", seed: 5 });
+    sb.session.advanceGame(); // ORW-1175: leave the premiere champagne circle (an open circle seats the whole house in the living room and holds it, so nobody mixes); the narrator closes it with its first advance
     sb.session.noteMessage({ messageId: "m1" });
     const orch = new Orchestrator(reg, new FakeClock(), { seed: 5 });
     for (let i = 0; i < 40; i++) orch.advance("u", "offscreen-tick");
