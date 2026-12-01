@@ -286,6 +286,8 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "noteReplyDelivered":
       if (typeof args["text"] !== "string") refuse("text", "the delivered reply's text (string)"); // ORW-1160
       return;
+    case "markCompetitionVoiced": // ORW-1189 - no-arg FE-driven mark
+      return;
     case "moveHouseguest":
       // ADR 0009 — record a narrated NPC relocation: a houseguest id + a room name (both strings).
       if (!isStr(args["id"])) refuse("id", "a houseguest id (string)");
@@ -826,6 +828,8 @@ export class McpServer {
         return this.deps.session.settleWorld({ messageId: String(args["messageId"]), ...(args["worldFirst"] === true ? { worldFirst: true } : {}) });
       case "turnFacts":
         return this.deps.session.turnFacts({ snapshotId: String(args["snapshotId"]) });
+      case "markCompetitionVoiced": // ORW-1189
+        return this.deps.session.markCompetitionVoiced();
       case "makeDeal":
         return this.deps.session.makeDeal(args as unknown as MakeDealReq);
       case "formAlliance": // 0107

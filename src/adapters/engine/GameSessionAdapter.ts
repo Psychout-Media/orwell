@@ -1389,6 +1389,13 @@ export class GameSessionAdapter implements GameSession {
    */
   private messageMode = false;
   private seenMessageIds: string[] = [];
+  markCompetitionVoiced(): { marked: EntityId[] } {
+    const c = this.live?.competition;
+    if (!c || !c.eliminated?.length) return { marked: [] };
+    c.voiced = [...c.eliminated]; // the reply that just ended voiced every exit the game had recorded when it was framed (and the ones its pre-resolved rounds released)
+    return { marked: [...c.voiced] };
+  }
+
   /**
    * World first (ORW-1247, slice S0): the per-turn opt-in. The front end passes `worldFirst: true` on the call that opens a turn only when its own setting (ORWELL_WORLD_FIRST) is on; the engine reads no environment.
    * Holds the id of the message the opt-in came with, or null. Memory-only (never serialized, a restart forgets it until the next announcement), replaced on every accepted announcement, so a turn that does not opt in clears it.
@@ -7702,7 +7709,7 @@ export class GameSessionAdapter implements GameSession {
     const c = this.live?.competition;
     if (!this.ceremonyFactsEnabled || !c || !this.playedGameNow() || !c.eliminated?.length) return undefined;
     const silent = (this.live?.compSilentOut ?? []).filter((id) => c.eliminated.includes(id));
-    const told = this.compToldOut.filter((id) => c.eliminated.includes(id) && !silent.includes(id));
+    const told = [...new Set([...this.compToldOut, ...(c.voiced ?? [])])].filter((id) => c.eliminated.includes(id) && !silent.includes(id)); // ORW-1189: the persisted, after-the-reply mark joins the (memory-only, one-reply-late) message snapshot
     return { stillIn: c.stillIn.map((id) => ({ id, name: this.nameOf(id) })), out: c.eliminated.map((id) => ({ id, name: this.nameOf(id) })), ...(silent.length ? { justOut: silent.map((id) => ({ id, name: this.nameOf(id) })) } : {}), ...(told.length ? { told: told.map((id) => ({ id, name: this.nameOf(id) })) } : {}) };
   }
 
@@ -9796,6 +9803,20 @@ export class GameSessionAdapter implements GameSession {
     if (this.napAsleep) set.delete(this.house.player.id); // 0148: the player is asleep for the nap's off-screen ticks - they overhear nothing and no rumor is carried to them
     return set;
   }
+  /**
+   * ORW-1156 - the awake set the engine PUBLISHES (the status `asleep` / `awake` lists, their headcount, the house search). A whole-house event (the premiere toast / champagne circle,
+   * a competition, a ceremony) holds the house up for its whole length in a played game, as the long night does: the engine gathers every houseguest into the event room
+   * (`gatherForCeremony`, `whereaboutsBase` lists the whole house present), the player cannot nap or turn in through it, and nobody sleeps through it ("nobody is napping through
+   * the premiere"; no bed is even claimed before the circle closes). So while one is in session nobody is published asleep; once it ends, each houseguest's own bedtime applies again.
+   * A read-side override like the gathered whereabouts it agrees with: the seeded sim (`awakeNow`: the society, overhearing, night owls) is untouched, so played seasons replay
+   * byte-identically. Without it a toast that ran past an early riser's bedtime listed them both asleep and gathered in the room ("With you").
+   */
+  private publishedAwakeNow(): Set<EntityId> | null {
+    const awake = this.awakeNow();
+    if (!awake || this.live?.playedGame !== true || !this.houseEventInSession()) return awake;
+    for (const id of this.presenceActive()) if (id !== this.house?.player.id) awake.add(id);
+    return awake;
+  }
   private awakeSetNow(live: LiveSeasonState, house: NonNullable<GameSessionAdapter["house"]>): Set<EntityId> {
     // ORW-696 (B2-2): on a double-eviction long night nobody turns in until it is over (turn-in is held for the player; the house is awake too), so no bedtime applies.
     if (longNightRunning(live)) return new Set(this.presenceActive().filter((id) => id !== house.player.id || !(live.playerRetired ?? false)));
@@ -10050,7 +10071,7 @@ export class GameSessionAdapter implements GameSession {
 
   /** ORW-383 - the houseguests who are UP and available now (day or night): the arrived, active NPCs in the awake set. Vault-free; `undefined` when the clock is off. */
   private awakeNpcs(): NamedRef[] | undefined {
-    const awake = this.awakeNow();
+    const awake = this.publishedAwakeNow();
     if (!awake) return undefined;
     // ORW-789: only the not-yet-arrived are left out. A houseguest called to the Diary Room is in the house and up, so awake + asleep still name everyone in it (their whereabouts, away, is the narrator's diaryCall fact).
     const notHere = this.notYetArrived();
@@ -10836,7 +10857,7 @@ export class GameSessionAdapter implements GameSession {
    * the field. The player is never listed — their own night is the `turnIn` lever + their rest cue.
    */
   private asleepNpcs(): NamedRef[] | undefined {
-    const awake = this.awakeNow();
+    const awake = this.publishedAwakeNow();
     if (!awake) return undefined;
     return this.presenceActive()
       .filter((id) => id !== PLAYER && !awake.has(id))
@@ -11029,7 +11050,7 @@ export class GameSessionAdapter implements GameSession {
    * `gathered` = a whole-house event is on (everyone is in the player's room).
    */
   private houseSearchView(me: EntityId, myRoom: Room, gathered: boolean, lookingFor?: string): HouseSearchView {
-    const awake = this.awakeNow();
+    const awake = this.publishedAwakeNow();
     const notHere = this.notInHouseNow();
     const houseguests: HouseSearchEntry[] = [];
     const byRoom = new Map<Room, NamedRef[]>();
