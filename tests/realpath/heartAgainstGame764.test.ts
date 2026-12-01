@@ -28,9 +28,11 @@ describe("heart against game, in a played season", () => {
       const vote = (live.voteRecord ?? []).find((v) => String(v.week) === week && (v.voteOf[voter] !== undefined));
       expect(vote, "the voter voted that week").toBeDefined();
       // the fold left a mark: the voter's bond toward their partner (the heart lost) or toward that week's HOH, whose block it was (the heart won), carries strain.
-      // ORW-1175: live.hoh is already cleared at this stop (read after the eviction step), so the week's HOH comes from compHistory.hoh (one winner per week, in order).
+      // ORW-1175: live.hoh is already cleared at this stop (read after the eviction step), and the next HOH is not crowned yet, so the week's HOH is the
+      // last "wins Head of Household" crown event in the engine's own record (its initiator is the winner).
       const strain = (a: string, b: string): number => live.bonds?.[`${a}|${b}`]?.strain ?? 0;
-      const weekHoh = (live as { compHistory?: { hoh?: string[] } }).compHistory?.hoh?.[Number(week) - 1] ?? live.hoh ?? undefined;
+      const crowns = at.engine.events.queryAll().filter((e) => /wins (the final )?Head of Household/.test(String(e.content)));
+      const weekHoh = live.hoh ?? (crowns.length ? crowns[crowns.length - 1]!.initiator : undefined);
       const marked = strain(voter, partner) > 0 || (weekHoh ? strain(voter, weekHoh) > 0 : false);
       expect(marked, "the shaken voter carries strain in a bond").toBe(true);
     }
