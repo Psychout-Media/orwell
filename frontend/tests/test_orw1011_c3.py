@@ -1,4 +1,4 @@
-"""ORW-1011 C3: commit scene records and planned houseguest moves from the pre-reply plan (flag ORWELL_COMMIT_FROM_PLAN, default OFF). Invented names only; no prod text."""
+"""ORW-1011 C3: commit scene records and planned houseguest moves from the pre-reply plan (flag ORWELL_COMMIT_FROM_PLAN, default ON since ORW-1242). Invented names only; no prod text."""
 import asyncio
 import importlib
 import json
@@ -23,11 +23,11 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def test_flag_default_off(monkeypatch):
+def test_flag_default_on(monkeypatch):
     monkeypatch.delenv("ORWELL_COMMIT_FROM_PLAN", raising=False)
+    assert pc.enabled() is True  # ORW-1242: the repo default is what production runs
+    monkeypatch.setenv("ORWELL_COMMIT_FROM_PLAN", "0")
     assert pc.enabled() is False
-    monkeypatch.setenv("ORWELL_COMMIT_FROM_PLAN", "1")
-    assert pc.enabled() is True
 
 
 def test_named_scene_commits_and_bare_ids_are_read():
@@ -102,7 +102,7 @@ def test_the_loop_and_the_slot_are_wired_behind_the_flag():
     root = pathlib.Path(__file__).resolve().parents[1]
     assert "plan_commit" in (root / "src" / "agent_loop.py").read_text()
     assert "commit_before_narrator" in (root / "routes" / "chat_helpers.py").read_text()
-    assert '"commit_from_plan_enabled": False' in (root / "src" / "settings.py").read_text()
+    assert '"commit_from_plan_enabled": True' in (root / "src" / "settings.py").read_text()
 
 
 def test_corpus_labels_are_consistent():

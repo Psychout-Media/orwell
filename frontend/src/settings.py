@@ -47,10 +47,10 @@ DEFAULT_SETTINGS = {
     # _auto_record_scene) exactly as before this feature.
     "force_tool_choice_at_beats": True,
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
-    # answer an open step). OFF by default; read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=1 also turns it on.
-    "act_first_enabled": False,
-    # ORW-1011 C3: commit scene records and planned houseguest moves from a pre-reply plan (the belts stay as the fallback). OFF by default; the env flag ORWELL_COMMIT_FROM_PLAN=1 also turns it on.
-    "commit_from_plan_enabled": False,
+    # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
+    "act_first_enabled": True,
+    # ORW-1011 C3: commit scene records and planned houseguest moves from a pre-reply plan (the belts stay as the fallback). ON by default (ORW-1242); the env flag ORWELL_COMMIT_FROM_PLAN=0 turns it off.
+    "commit_from_plan_enabled": True,
     # #1782 — the veto-ceremony DECIDE→COMMIT→VOICE micro-call pipeline.
     # OFF by default; this is the runtime KILL-SWITCH so the pipeline can be disabled
     # without a redeploy. OFF ⇒ the veto-ceremony handler runs exactly as today (no
