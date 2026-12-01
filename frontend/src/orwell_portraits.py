@@ -2563,10 +2563,27 @@ def studio_generating(user: Optional[str]) -> bool:
     return bool(t is not None and not t.done())
 
 
-async def generate_studio_candidates(user: Optional[str], n: int = 3) -> dict:
-    """Single-flight wrapper (ORW-950): a second call for the same player awaits the run in flight."""
+def _fresh_candidates(user: Optional[str]) -> int:
+    """ORW-1213: how many finished options exist that were made from the CURRENT uploaded photo."""
+    try:
+        d = _intake_dir(user)
+        src = (d / "source.png").stat().st_mtime
+        c = list(d.glob("cand-*.png"))
+        return len(c) if c and min(p.stat().st_mtime for p in c) >= src else 0
+    except OSError:
+        return 0
+
+
+async def generate_studio_candidates(user: Optional[str], n: int = 3, reuse: bool = False) -> dict:
+    """Single-flight wrapper (ORW-950): a second call for the same player awaits the run in flight.
+    ORW-1213: with `reuse`, a call that finds finished options for the current photo returns them and
+    spends no image (a lost response, a reload or a second tab must never buy a second set)."""
     k = _safe_user(user)
     task = _STUDIO_RUNS.get(k)
+    if reuse and (task is None or task.done()):
+        have = _fresh_candidates(user)
+        if have:
+            return {"generated": have}
     if task is None or task.done():
         task = asyncio.ensure_future(_generate_studio_candidates(user, n))
         _STUDIO_RUNS[k] = task
