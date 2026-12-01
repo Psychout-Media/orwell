@@ -145,3 +145,25 @@ describe("the circle's hold always has an exit (ORW-1175)", () => {
     expect(n).toBeLessThanOrEqual(4);
   });
 });
+
+describe("the circle's hold wins over the conversation tether and a private talk (ORW-1175 + ORW-1159/1169)", () => {
+  it("a houseguest tethered to the player in another room, and a private talk lock, are still gathered and held in the living room while the circle is convened", () => {
+    const { sb, s } = circleSession();
+    runToCircle(sb, s);
+    const a = s as unknown as { tetherMark(ids: string[]): void; live: { talkHold?: unknown } };
+    const npcs = sb.session.livingIds().filter((i) => i !== PLAYER);
+    const [x, y] = [npcs[0]!, npcs[1]!];
+    s.presence.set(PLAYER, "kitchen"); s.presence.set(x, "kitchen"); s.presence.set(y, "kitchen");
+    a.tetherMark([x, y]); // both are in a live talk with the player in the kitchen
+    (a.live as { talkHold?: unknown }).talkHold = { npc: x, room: "kitchen", until: 1e9, private: true, scene: true }; // and one is a private talk
+    for (let i = 0; i < 6; i++) {
+      sb.session.presenceTick();
+      expect(s.presence.get(PLAYER)).toBe("living-room");
+      expect(s.presence.get(x)).toBe("living-room");
+      expect(s.presence.get(y)).toBe("living-room");
+    }
+    const w = sb.session.whereabouts()!;
+    expect(w.room).toBe("living-room");
+    expect(w.present.map((p) => p.id)).toEqual(expect.arrayContaining([x, y]));
+  });
+});
