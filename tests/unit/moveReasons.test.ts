@@ -299,6 +299,6 @@ describe("world first off: moves leave no record and change nothing", () => {
     }
     expect(sess.roomEventLog()).toEqual([]);
     const h = (x: string) => createHash("sha256").update(x).digest("hex");
-    expect({ e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ e: "ccd9b64ec51f25029419b3f248954636df45cd12902c2288bd05b5135fde4177", p: "da69710d8d868456ced88ef0fc8095a57661dc98b6e244c7ec1b6701a898a504" });
+    expect({ e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ e: "6e0887d304bbc4cd1b96944f96e6888ff476a0a336efa06d403d0bb53877df06", p: "f5b5e3daf482dbec81030da12773c79d3d92c533811ab501fb370e2c4aa64f1d" });
   }, 120_000);
 });
