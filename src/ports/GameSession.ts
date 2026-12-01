@@ -2346,7 +2346,12 @@ export type TurnFactsView = {
   awake: EntityId[];
   asleep: EntityId[];
   partOfDay: string;
-  mustVoice: Array<{ id: EntityId; kind: "arrival" | "departure" | "production"; groupId?: string }>;
+  /**
+   * S5: an exit of the houseguest the player was talking to carries `wasPartner: true` and its public `cue` (a fixed-table render, never a reason); a houseguest production called away to the Diary Room is a departure too.
+   * `preExit` (optional, memory-only): production's SCHEDULED call is due within a few game minutes, so each conversation partner in the room may be given a cue to play first; absent for a pull that was not scheduled.
+   */
+  mustVoice: Array<{ id: EntityId; kind: "arrival" | "departure" | "production"; groupId?: string; wasPartner?: true; cue?: string }>;
+  preExit?: Array<{ id: EntityId; cue: string }>;
 };
 
 export interface WhereaboutsView {
