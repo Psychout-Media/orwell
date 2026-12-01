@@ -37,7 +37,8 @@ def test_check_that_fails_twice_keeps_the_photo_with_fewer_codes(monkeypatch):
     assert png == b"first" and meta["problems"] == ["wrong-age"] and meta["ok"] is False
 
 
-def test_failed_photo_is_a_bounded_upgrader_candidate():
+def test_failed_photo_is_a_bounded_upgrader_candidate(monkeypatch):
+    monkeypatch.setattr(P, "check_reshoot_cap", lambda user=None: 3)  # ORW-1205 lowered the default to 1 (no upgrader retry); the bound is what is tested
     ok = {"check": {"ok": True, "problems": []}}
     one = {"check": {"ok": False, "problems": ["wrong-age"]}}
     spent = {"check": {"ok": False, "problems": ["wrong-age"]}, "checkRetries": P.PHOTO_CHECK_RETRY_BOUND}
