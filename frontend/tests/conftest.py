@@ -439,6 +439,19 @@ def _reset_player_line_stash():
 
 
 @pytest.fixture(autouse=True)
+def _reset_zone_aware_marker():
+    """ORW-1357: `orwell_engine._ZONE_AWARE_NEXT` (users whose next noteMessage opts into the zone-aware reading) is process-global and is consumed only by the real note_message.
+    A test that stubs note_message after the web tier marks a user leaves the mark set, and a later test that pins the exact noteMessage request for the same user then sees zoneAware ride along. Reset it per test."""
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_ZONE_AWARE_NEXT"):
+        oe._ZONE_AWARE_NEXT.clear()
+    yield
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_ZONE_AWARE_NEXT"):
+        oe._ZONE_AWARE_NEXT.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_scene_cut_streak():
     """ORW-10: the scene circuit-breaker's consecutive-cut streak is process-global state keyed by user. Several guard tests cut a scene as the SAME user across tests with no clean turn between,
     which (correctly, in production) turns the 2nd consecutive cut into the neutral engine-true directive and hides the specific correction the test asserts. Reset it per test."""
