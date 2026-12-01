@@ -916,9 +916,12 @@ def _build_system_prompt(
 
     # Current date/time for every agent request. This is user-local when the
     # browser provided timezone headers, with a server-local fallback.
+    # ORW-1219: not in a live season. The game clock is the only clock there (zero real clocks, ORW-377); the block's calendar/task wording
+    # names tools the game wall does not carry and its zone was the server's (the WebSocket turn carries no tz).
     try:
-        from src.user_time import current_datetime_prompt
-        agent_prompt = current_datetime_prompt() + agent_prompt
+        if game_mode not in (True, "game", "live"):
+            from src.user_time import current_datetime_prompt
+            agent_prompt = current_datetime_prompt() + agent_prompt
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_build_system_prompt:1", _fs_exc)
         pass
