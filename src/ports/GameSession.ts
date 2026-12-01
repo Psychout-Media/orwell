@@ -1329,6 +1329,10 @@ export interface MomentPromptReq {
    * the entrance `voiced` and the prompt says so (no re-voicing, no upcoming speaker). Presentation only; absent/false => byte-identical.
    */
   entranceVoiced?: boolean;
+  /** ORW-1247 (world first, S2): the front end's per-turn opt-in (only sent under ORWELL_WORLD_FIRST). The narrator prompt stops inviting `feltMinutes`. Absent/false => byte-identical. */
+  worldFirst?: boolean;
+  /** ORW-1247 (world first): the `snapshotId` `settleWorld` returned for this turn, sent with `worldFirst`. Carried for the world block; ignored while the engine builds none. */
+  snapshotId?: string;
   /** ORW-1336 / ORW-1335: the player's own message this turn (never the narration), so the brief can say who it is aimed at and who it asks about. Presentation only; absent => byte-identical. */
   playerLine?: string;
   /** ORW-1336: the story's previous reply, to find the one houseguest who spoke last (the "you" of a two-person exchange). Read only with `playerLine`. */

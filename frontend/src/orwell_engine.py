@@ -140,7 +140,7 @@ def _clear_error() -> None:
 # anti-stale ladders do not climb against it.
 _INTEGRITY_REFUSAL: dict = {}
 _REFUSED_TURN: dict = {}
-_MUTATING_OK_CLEARS = frozenset({"advanceGame", "submitDecision", "turnIn", "nap", "createCharacter", "noteMessage", "runCompetition"})
+_MUTATING_OK_CLEARS = frozenset({"advanceGame", "submitDecision", "turnIn", "nap", "createCharacter", "noteMessage", "runCompetition", "settleWorld"})  # ORW-1247 (world first): settleWorld is a committing write like noteMessage
 
 
 def _is_structured_nap_refusal(name: str, data) -> bool:
@@ -1229,14 +1229,20 @@ def set_player_line(user, text: str | None, previous_reply: str | None = None) -
 
 
 async def get_moment_prompt(moment: str | None = None, user: str | None = None, timeout: float | None = None,
-                            brief: dict | None = None) -> dict:
+                            brief: dict | None = None, world_first: bool = False, snapshot_id: str | None = None) -> dict:
     """The managed system prompt to inject for this user's current (or given) moment.
 
     ``brief`` (Showrunner memory, ORWELL_SHOW_BRIEF): when given, the engine also returns ``showBrief`` — the
-    terminal Show Brief for this turn. Omitted (the default) ⇒ the call and its response are byte-identical."""
+    terminal Show Brief for this turn. Omitted (the default) ⇒ the call and its response are byte-identical.
+    ORW-1247 (world first): ``world_first=True`` (only ever passed under ``settings.world_first_enabled()``) sends ``worldFirst`` (the narrator prompt stops inviting ``feltMinutes``) and ``snapshot_id`` sends the
+    ``snapshotId`` ``settleWorld`` returned for this turn; False / None send nothing, so the request is exactly main's."""
     args: dict = {}
     if moment:
         args["moment"] = moment
+    if world_first is True:
+        args["worldFirst"] = True
+        if isinstance(snapshot_id, str) and snapshot_id:
+            args["snapshotId"] = snapshot_id
     if brief is not None:
         args["brief"] = brief
     if _ENTRANCE_VOICED.get(str(user or "")):

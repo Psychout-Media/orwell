@@ -184,6 +184,8 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       // engine re-validates every field and builds the brief from its own Vault-free view. Absent ⇒ unchanged.
       if (args["zeroClocks"] !== undefined && typeof args["zeroClocks"] !== "boolean") refuse("zeroClocks", "a boolean when present");
       if (args["entranceVoiced"] !== undefined && typeof args["entranceVoiced"] !== "boolean") refuse("entranceVoiced", "a boolean when present"); // ORW-997
+      if (args["worldFirst"] !== undefined && typeof args["worldFirst"] !== "boolean") refuse("worldFirst", "a boolean when present"); // ORW-1247
+      if (args["snapshotId"] !== undefined && (typeof args["snapshotId"] !== "string" || (args["snapshotId"] as string).length > 200)) refuse("snapshotId", "a short string when present"); // ORW-1247
       if (args["playerLine"] !== undefined && (typeof args["playerLine"] !== "string" || (args["playerLine"] as string).length > 4000)) refuse("playerLine", "a string of at most 4000 characters when present"); // ORW-1336
       if (args["previousReply"] !== undefined && (typeof args["previousReply"] !== "string" || (args["previousReply"] as string).length > 20000)) refuse("previousReply", "a string of at most 20000 characters when present"); // ORW-1336
       const b = args["brief"];

@@ -2323,6 +2323,8 @@ export interface GatedLeverFlags {
   boothReceipts?: boolean;
   /** A49 (ORWELL_NPC_TELLS): add the instruction to voice the given `tells`. Absent/false => the prompt is byte-identical to before. */
   npcTells?: boolean;
+  /** ORW-1247 (world first, S2): the front end opted this turn in; the base prompt stops inviting `feltMinutes` (time passes by the engine's own steps, never by what the narrator proposes). Absent/false => byte-identical. */
+  worldFirst?: boolean;
   /** A54 (ORWELL_NPC_MEMORY_SPEECH): add the instruction to use `rememberedAboutYou` / `bringUp`. Absent/false => byte-identical. */
   npcMemorySpeech?: boolean;
   /** ORW-317 (ORW_GOAL_MOOD): add the instruction that a voice's `moodCause` is the ONLY reason they may give for their mood. Absent/false => byte-identical. */
@@ -2337,6 +2339,16 @@ export interface GatedLeverFlags {
   askSource?: boolean;
   /** AMEND 3a #1 - the 0094 divergence (ORWELL_GOSSIP_CONSEQUENCE). False ⇒ `confront` always lands, so the prompt must not promise a misfire. */
   confrontMisfire?: boolean;
+}
+
+/** ORW-1247 (world first, S2): drop the sentence that invites `feltMinutes` from the recordInteraction bullet (the clock moves by the engine's own steps; the schemas under the setting no longer ask for it either). */
+function withoutFeltMinutes(base: string): string {
+  const a = "You may\n    include `feltMinutes`";
+  const b = "never by what you propose. Use\n";
+  const i = base.indexOf(a);
+  const j = i < 0 ? -1 : base.indexOf(b, i);
+  if (i < 0 || j < 0) return base;
+  return base.slice(0, i) + "Use\n" + base.slice(j + b.length);
 }
 
 /** A54 - when npcVoice carries `rememberedAboutYou`, tell the narrator these are the ONLY things this houseguest holds about the player and that `bringUp` is the engine's decision. Appended only while the flag is on. */
@@ -2686,6 +2698,7 @@ export function buildSystemPrompt(
   if (levers?.dodging === true) base = withDodgingInstruction(base);
   if (levers?.askSource === true) base = withAskSourceInstruction(base);
   if (levers?.confrontMisfire === false) base = withoutConfrontMisfire(base);
+  if (levers?.worldFirst === true) base = withoutFeltMinutes(base);
   const gate = uncommittedCeremonyGate(moment, view);
   return [
     base,
