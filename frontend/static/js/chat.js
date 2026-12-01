@@ -81,7 +81,7 @@ import { editUserMessage, resendUserMessage, regenerateFrom, forkFrom, deleteMes
 // #1399 single-eval holds; sessions.js's selectSession drain-nudge rides the chatModule re-export.
 import {
   _enqueueSend, _flushSendOutbox, _restoreOutboxFromStorage, _outboxConfirmDelivery,
-  _outboxTrackInflightSend, _outboxReleaseInflightSend, _outboxHasBlockingSendFor,
+  _outboxTrackInflightSend, _outboxReleaseInflightSend, _outboxServerAccepted, _outboxHasBlockingSendFor,
   _requeueOutboxItem, _isNetworkSendFailure, _dedupeOutboxAgainstServer, _setDeliveryState,
   _markSendFailedById, _retryFailedSend, _persistOutbox, _updateOutboxStrip, _outboxOnline,
   _armOutboxRetry, _setQueuedTag, _outboxPeekStorage, _setOutboxDispatch, _setOutboxDeps,
@@ -678,6 +678,22 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
    */
   // ORW-909: reconcile the session from history after a turn whose ack never came (its own function so the send path's catch keeps one shape).
   function _reconcileAfterAckTimeout(sessionId) { return softReloadHistory(sessionId); }
+  // ORW-1223: the server acknowledged a WS turn. It owns the message from here: release the durable in-flight copy (a reload must
+  // never re-send it). A `finished` duplicate means this clientMsgId was already stored and handled (maybe in another chat): no run
+  // starts, so the round is stood down and the chat reconciles from history. Returns true when the caller has nothing left to wait for.
+  function _settleWsTurnAck(ack, clientMsgId, sessionId, round) {
+    try { _outboxServerAccepted(clientMsgId); } catch (_) {}
+    const d = (ack && ack.d) || {};
+    if (!(d.duplicate && d.finished)) return false;
+    try { if (round.spinner) round.spinner.destroy(); } catch (_) {}
+    try { if (round.holder && round.holder.parentNode) round.holder.remove(); } catch (_) {}
+    // the line lives in the chat it was first stored in: never leave a pending copy of it in this one
+    if (d.sessionId && d.sessionId !== sessionId && round.userMsgEl) { try { round.userMsgEl.remove(); } catch (_) {} }
+    _wsResetRound();
+    if (chatState._streamSessionId === sessionId) chatState._streamSessionId = null;
+    try { _reconcileAfterAckTimeout(sessionId); } catch (_) {}
+    return true;
+  }
 
   export async function handleChatSubmit(e, overrideMsg = null, overrideOpts = null) {
     if (e && e.preventDefault) e.preventDefault();
@@ -1750,7 +1766,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
         };
         try {
           // ORW-406: sendTurnWhenLive re-sends (same clientMsgId) only when the frame provably never left the device.
-          await (window.OrwellWs.sendTurnWhenLive || window.OrwellWs.sendTurn)({
+          const _turnAck = await (window.OrwellWs.sendTurnWhenLive || window.OrwellWs.sendTurn)({
             message: _finalMsgWithInject,
             clientMsgId: _clientMsgId,
             mode: isAgentMode ? 'agent' : 'chat',
@@ -1760,6 +1776,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
           // settle on `done` (it releases _streamSessionId + reconciles). Keep the
           // active-stream lock set until then so a racing reconcile defers past us.
           if (clearResponseTimeout) clearResponseTimeout();
+          _settleWsTurnAck(_turnAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223
           return;
         } catch (err) {
           // ── ORW-909: the turn's ack never came (and no run ended to settle it). The frame may well have landed, so nothing is re-sent, the composer text is NOT restored (that would
@@ -1778,7 +1795,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
             // our next sendTurn will get the fresh expectedBeatSeq from lastBeatSeq().
             try {
               // review of #2719: the same reconnect-aware wrapper as the first send, so a socket drop after the stale-beat answer is ridden out, not a failed turn that was never resent.
-              await (window.OrwellWs.sendTurnWhenLive || window.OrwellWs.sendTurn)({
+              const _retryAck = await (window.OrwellWs.sendTurnWhenLive || window.OrwellWs.sendTurn)({
                 message: _finalMsgWithInject,
                 clientMsgId: _clientMsgId,
                 mode: isAgentMode ? 'agent' : 'chat',
@@ -1786,6 +1803,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
               }, undefined, _holdOpts);   // review of #2805: an update hold during the retry shows "one moment…" too
               // Retry ACCEPTED — normal stream flow continues. Keep the pinned round.
               if (clearResponseTimeout) clearResponseTimeout();
+              _settleWsTurnAck(_retryAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223
               return;
             } catch (retryErr) {
               // Retry failed again — fall through to existing cleanup + restore composer.
@@ -6308,6 +6326,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     _outboxConfirmDelivery,      // #891: server-row-observed delivery confirm (browser gate)
     _outboxTrackInflightSend,    // #891 order-stability: durable in-flight record for a direct send (browser gate)
     _outboxReleaseInflightSend,  // #891 order-stability: release a refused send's durable record (browser gate)
+    _outboxServerAccepted,       // ORW-1223: release the durable record on the server's turn ack (browser gate)
     _outboxHasBlockingSendFor,   // #891 order-stability: per-session FIFO gate for fresh sends (browser gate)
     _setDeliveryState,           // #891 F-A7: per-bubble delivery-state projection (browser gate)
     _markSendFailedById,         // #891 F-A7: mark a send terminally failed + durable (browser gate)
