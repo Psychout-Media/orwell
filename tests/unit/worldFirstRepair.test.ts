@@ -256,3 +256,64 @@ describe("review fixes", () => {
     expect(applied).toBeGreaterThan(0); // the generator really produced waiting moves that were applied
   });
 });
+
+describe("witnessing follows what the player saw (a held-back arrival is not yet a witness)", () => {
+  it("an approach waits: the scene that turn lacks the asker; after the next settle applies the arrival, a scene lists them", () => {
+    const reg = new GameSessionRegistry();
+    const sb = reg.sandboxFor("wit"); const sess = sb.session as any;
+    sess.createCharacter({ playerName: "The Player", seed: 32 });
+    const me = sess.house.player.id as string;
+    sess.noteMessage({ messageId: "warm" });
+    calm(sess); sess.live.playedGame = true;
+    sess.presence.set(me, "living-room"); sess.presenceBase?.set(me, "living-room");
+    const w = sess.house.npcs[0].id as string;
+    sess.presence.set(w, "kitchen"); sess.presenceBase?.set(w, "kitchen");
+    sess.noteMessage({ messageId: "m1", worldFirst: true });
+    sess.presence.set(w, "kitchen"); sess.settleWorld(open("m1"));
+    sess.noteApproach(w, "bond", false, "Got a minute?");
+    expect(sess.deferredRoomMoves.map((d: any) => d.cause.source)).toEqual(["approach"]);
+    const witnesses = (content: string): string[] => (sb.engine.events.queryAll().filter((e: any) => e.content === content).pop()?.witnessSet ?? []) as string[];
+    sb.commands.recordInteraction({ initiator: me, witnessSet: [me, w], content: "scene while the asker is on the way", kind: "strategy" } as any);
+    expect(witnesses("scene while the asker is on the way")).not.toContain(w);
+    sess.noteMessage({ messageId: "m2", worldFirst: true });
+    sess.presence.set(w, "kitchen"); // the tick left them where they were
+    sess.settleWorld(open("m2"));
+    expect(sess.presence.get(w)).toBe("living-room");
+    sb.commands.recordInteraction({ initiator: me, witnessSet: [me, w], content: "scene after the arrival was shown", kind: "strategy" } as any);
+    expect(witnesses("scene after the arrival was shown")).toContain(w);
+  });
+});
+
+describe("the base map follows the same rule as without the opt-in while nothing is held back", () => {
+  it("property: twin runs (opted in vs not) over random ticks, ceremonies that seat the player, sleep and moves away from the player's room keep identical base maps; the comparison stops at the first held-back move", async () => {
+    let compared = 0;
+    for (let seq = 0; seq < 6; seq++) {
+      const seed = 60 + seq;
+      const twin = async (wf: boolean) => { const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry; const mcp = reg.resolver()("player", `twin-${seq}`); await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" }); const sess = reg.sandboxFor(`twin-${seq}`).session as any; sess.live.playedGame = true; return { mcp, sess, wf }; };
+      const [off, on] = [await twin(false), await twin(true)];
+      let r = seq * 7919 + 13;
+      const rnd = (n: number) => { r = (r * 1103515245 + 12345) & 0x7fffffff; return r % n; };
+      let held = false;
+      for (let step = 1; step <= 25; step++) {
+        const op = rnd(6);
+        const snapR = r;
+        for (const t of [off, on]) {
+          r = snapR; // both twins draw the same choices
+          const s = t.sess; const me = s.house.player.id as string;
+          const id = s.house.npcs[rnd(s.house.npcs.length)].id as string;
+          if (op === 0) s.presenceTick();
+          else if (op === 1) { s.presence.set(me, "kitchen"); s.presenceBase?.set(me, "kitchen"); openCeremony(s); s.gatherForCeremony(true); } // seats the player too: applied at once
+          else if (op === 2) { s.ceremonyBeat = null; s.ceremonyHeld = null; }
+          else if (op === 3) { const mine = s.presence.get(me); const here = s.presence.get(id); const to = ["backyard", "bathroom", "bedroom-b"].find((x) => x !== mine && x !== here)!; if (here !== mine && !s.houseEventInSession()) t.sess.engineMoveNpc(id, to, cause); }
+          await t.mcp.callTool("noteMessage", t.wf ? open(`s${step}`) : { messageId: `s${step}` });
+          if (t.wf) { s.settleWorld(open(`s${step}`)); if (s.deferredRoomMoves.length > 0) held = true; }
+        }
+        if (on.sess.deferredRoomMoves.length > 0) held = true;
+        if (held) break;
+        expect(JSON.stringify([...on.sess.presenceBase]), `seq ${seq} step ${step}: base map`).toBe(JSON.stringify([...off.sess.presenceBase]));
+        compared++;
+      }
+    }
+    expect(compared).toBeGreaterThan(20);
+  });
+});
