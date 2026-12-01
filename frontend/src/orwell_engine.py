@@ -1771,11 +1771,13 @@ async def call_in_favor(npc_id: str, ask: str | None = None, expected_beat_seq: 
 
 
 async def ask_to_talk_alone(npc_id: str, room: str | None = None, private: bool | None = None,
-                            expected_beat_seq: int | None = None, user: str | None = None, invited: bool | None = None) -> dict:
+                            expected_beat_seq: int | None = None, user: str | None = None, invited: bool | None = None, alone: bool | None = None) -> dict:
     """ORW-727b - the player asks a houseguest for a private word, or to come over. The engine picks the room, asks the
     houseguest's own consent and places both; returns the Vault-free `{outcome, room?, roomName?}` (never a reason or a number);
     null (None) pre-game or for an unknown houseguest."""
-    args: dict = {"npcId": npc_id}
+    args: dict = {"npcId": npc_id} if npc_id else {}
+    if alone:
+        args["alone"] = True  # ORW-1167: the player goes off on their own; the engine picks an empty private room and keeps everyone else out
     if room:
         args["room"] = room
     if private is not None:
