@@ -195,6 +195,41 @@ async def escort_before_narrator(text: Any, user: Optional[str], client_msg_id: 
         return None
 
 
+# ── ORW-1357: the player's own zone follows the player (a room with zones: the yard) ──────────────────────────────────────────
+async def join_conversation_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, engine: Any = None) -> Optional[dict]:
+    """ORW-1357: once per live player message, after the move slots and BEFORE the briefing is built, ask the engine to bring the player's own zone to where the conversation is
+    (`joinConversation`). Targets are the present houseguests the player's words already name (the turn's existing name detection, `plan_commit.named_ids`; no new pattern); with none named the
+    engine's own rule 2 decides. A room without zones is skipped here (no engine call). Behind ORWELL_ZONE_FOLLOWS_PLAYER (on by default). Returns the engine's answer, or None. Never raises."""
+    try:
+        from src.settings import zone_follows_player_enabled
+        if not zone_follows_player_enabled():
+            return None
+        if engine is None:
+            from src import orwell_engine as engine  # type: ignore[no-redef]
+        wa = await engine.whereabouts(user=user)
+        if not isinstance(wa, dict) or not wa.get("zone"):
+            return None  # not a zoned room: nothing to join
+        people = [{"id": str(p.get("id")), "name": str(p.get("name"))} for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("id") and p.get("name")]
+        targets: list = []
+        if isinstance(text, str) and text.strip() and people:
+            from src import plan_commit as _pc
+            targets = [str(i) for i in _pc.named_ids(text, people)]
+        import uuid
+        mid = client_msg_id or f"srv-{uuid.uuid4().hex}"
+        res = await engine.join_conversation(str(mid), user=user, target_ids=targets)
+        if not isinstance(res, dict):
+            return None
+        logger.info("[orwell] zone join user=%s moved=%s refused=%s named=%d", user, res.get("moved"), res.get("refused"), len(targets))  # ids and counts only, no content
+        return res
+    except Exception as exc:
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("zone-join:failed", exc, corrected="the zone stays where it was; the prompt states it as it is", user=user)
+        except Exception:  # failsoft-ok: the recorder itself is down
+            logger.warning("[orwell] zone join failed (fail-soft): %s", exc)
+        return None
+
+
 def apply_escort(user: Optional[str], payload: Optional[dict], client_msg_id: Optional[str] = None) -> None:
     """Hand the escort's notes to the narrator (the stash the agent loop reads), AFTER act-first / the parser ran (each writes its own stash), and mark the player's move decided so the
     after-reply move belt never writes a second move over it. Never raises."""

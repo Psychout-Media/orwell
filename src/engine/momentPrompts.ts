@@ -1401,12 +1401,16 @@ export function renderGameContext(view: GameStateView): string {
   const roomRefHere = (r: string): string => wa?.roomNames?.[r] ?? `the ${r.replace(/-/g, " ")}`;
   const tenureWord = (t: number): string => (t <= 0 ? "just arrived" : t === 1 ? "a moment" : `${t} turns`);
   const whereaboutsLines: string[] = !wa ? [] : (() => {
-    const here = wa.present.length
-      ? wa.present.map((p) => {
+    // ORW-1357: ONE snapshot of who hears the player. "With you" is only those in the player's own zone (everyone, in a room without zones); the far end is listed once, below, with each person's zone. No name is in both.
+    const nearPresent = wa.present.filter((p) => !p.outOfEarshot);
+    const farPresent = wa.present.filter((p) => p.outOfEarshot);
+    const zoneWord = (z: string): string => `the ${z} end`;
+    const here = nearPresent.length
+      ? nearPresent.map((p) => {
           const t = wa.companions.find((c) => c.id === p.id)?.turnsHere ?? 0;
           return t >= 2 ? `${p.name} (lingering, ${tenureWord(t)})` : `${p.name} (${tenureWord(t)})`;
-        }).join(", ")
-      : "no one — you have this room to yourself";
+        }).join(", ") + (wa.zone && farPresent.length ? ` (you are at the ${wa.zone} end)` : "")
+      : farPresent.length ? `no one at your end${wa.zone ? ` (the ${wa.zone} end)` : ""}` : "no one — you have this room to yourself";
     // L-LOC: EVERY room the player can SEE INTO (0077 Phase 2 sightline), occupied AND empty — the
     // engine's occupancy for each visible room is a FACT to voice, so the narrator never invents
     // "empty" for a room the engine populated (the live-playtest bug: the panel showed houseguests in a
@@ -1439,9 +1443,9 @@ export function renderGameContext(view: GameStateView): string {
       // ORW-1167: earshot is the engine's, and it is told plainly. Only a zoned room (the yard) has a far end; elsewhere everyone present hears. A shared room is never private: only askToTalkAlone makes a private room.
       ...(wa.present.length && !outsideNow
         ? (() => {
-            const far = wa.present.filter((p) => p.outOfEarshot).map((p) => p.name);
+            const far = farPresent.map((p) => (p.zone ? `${p.name} (${zoneWord(p.zone)})` : p.name));
             return [
-              ...(far.length ? [`    OUT OF EARSHOT (engine truth, the far end of this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: they do not join, answer or react to what is said at the player's end.`] : []),
+              ...(far.length ? [`    OUT OF EARSHOT (engine truth, across this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: only those listed With you hear and answer; these do not join, answer or react to what is said at the player's end. The player can walk over to them.`] : []),
               // ORW-1169: a recorded one-to-one scene is a real private talk (the engine lock below); the plain-room line would contradict it.
               ...(wa.privateTalk ? [] : ["    EARSHOT: everyone else With you HEARS every word said here, so this is NOT a private conversation. Never say, promise or narrate that it is, or that anyone is out of earshot unless listed above. Real privacy comes only from askToTalkAlone."]),
             ];

@@ -155,6 +155,7 @@ import type { StatedReasonView } from "../../ports/GameSession";
 import type { AskToTalkAloneReq, AskToTalkAloneResult } from "../../ports/GameSession";
 import { TALK_ALONE, decideTalkAlone, talkAloneRoom } from "../../engine/talkAlone";
 import { tetherHolds, type TetherMark } from "../../engine/conversationTether";
+import { decideZoneJoin } from "../../engine/zoneJoin";
 import { goalPull, explainDecision, voiceableReason, type GoalPull, type RealReason, type StatedReasonRecord } from "../../engine/agendaDecisions";
 import { memoryLine, fillSubject, appraiseGoal, mayShareCause } from "../../engine/innerLife";
 import type { GamePhilosophy } from "../../engine/philosophyConstants";
@@ -1429,6 +1430,41 @@ export class GameSessionAdapter implements GameSession {
     this.heatBedRushOnMessage(); // ORW-999: a player message during the premiere's bed rush is one heat of it (the rush no longer waits on the narrator calling advanceGame)
     this.persist(); // the clock moved: one persisted commit (integrity checkpoint + beatSeq), survives a reload
     return { accepted: true, beatSeq: this.beatSeq }; // post-commit token: the FE refreshes its last-seen beatSeq from it (no self-inflicted stale-beat 409)
+  }
+  /** ORW-1357: message ids already joined, with the answer given (memory-only, bounded; a repeat answers the same and moves nothing). */
+  private joinedMessages = new Map<string, { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; refused?: "asleep" | "private-talk" }>();
+  joinConversation(req: { messageId: string; targetIds?: readonly string[] }): { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; refused?: "asleep" | "private-talk" } {
+    const id = String(req.messageId);
+    const seen = this.joinedMessages.get(id);
+    if (seen) return { ...seen, with: [...seen.with] };
+    const idle = (): { moved: "none"; zone: string | null; with: string[] } => ({ moved: "none", zone: null, with: [] });
+    if (!this.house || !this.live || !this.presence) return idle();
+    const me = this.house.player.id;
+    const room = this.presence.get(me);
+    if (!room || !isZonedRoom(room)) return idle(); // an un-zoned room is one space: nothing to join
+    const awake = this.awakeNow();
+    const occupants = [...this.presence].filter(([pid, where]) => where === room && pid !== me && this.presenceActive().includes(pid)).map(([pid]) => ({
+      id: pid as string, zone: this.seatedZone(pid, room) ?? zonesFor(room)[0]!, asleep: awake ? !awake.has(pid) : false,
+    }));
+    const hold = this.live.playedGame === true ? this.talkHoldNow() : null;
+    const partners = [...(this.convoPartners?.ids ?? [])];
+    const d = decideZoneJoin({
+      playerZone: this.seatedZone(me, room) ?? zonesFor(room)[0]!,
+      occupants,
+      ...(req.targetIds?.length ? { targetIds: req.targetIds.map(String) } : {}),
+      lastPartners: partners,
+      privateWith: hold?.private ? hold.npc : null,
+      zones: zonesFor(room),
+    }, me);
+    if (d.seats.length > 0) {
+      const seats = this.presenceZone ? new Map(this.presenceZone) : new Map<EntityId, Zone>();
+      for (const s of d.seats) seats.set(s.id as EntityId, s.zone);
+      this.presenceZone = seats; // zone only: no room, no clock, no rng; the seats persist with the next commit
+    }
+    const out = { moved: d.moved, zone: d.zone, with: d.with, ...(d.refused ? { refused: d.refused } : {}) };
+    this.joinedMessages.set(id, { ...out, with: [...out.with] });
+    if (this.joinedMessages.size > 64) this.joinedMessages.delete(this.joinedMessages.keys().next().value as string);
+    return out;
   }
   /** The occupancy frozen at the player's last SEND (see `noteMessage`); null before any send or after the player moved rooms. Memory-only, never persisted. */
   private sendOccupancy: Occupancy | null = null;
@@ -10331,7 +10367,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1167: earshot is the engine's (0077 sub-zones). In a zoned room, a houseguest seated in another zone than the player is seen, not heard: flag them so the narrator and the scene fold agree with the engine. Pure read-side.
     const myZone = this.seatedZone(me, room);
     const present = isZonedRoom(room)
-      ? present0.map((p) => zonesSameEarshot(room, myZone, this.seatedZone(p.id, room)) ? p : { ...p, outOfEarshot: true as const })
+      ? present0.map((p) => zonesSameEarshot(room, myZone, this.seatedZone(p.id, room)) ? p : { ...p, outOfEarshot: true as const, ...(this.seatedZone(p.id, room) ? { zone: this.seatedZone(p.id, room)! } : {}) })
       : present0;
     // 0077: the TRACKED layer — who the player BELIEVES is behind a closed door (acquired by watching a
     // doorway), with age + a Vault-safe `stale` flag. NEVER the live map — the bedrooms stay blanks in
@@ -23515,7 +23551,7 @@ export class GameSessionAdapter implements GameSession {
     const wa = this.whereabouts();
     if (!s || s.playedGame !== true || !this.house || !wa) return undefined;
     const me = this.house.player.id;
-    const earshot = wa.present.map((p) => p.id).filter((id) => id !== me);
+    const earshot = wa.present.filter((p) => !p.outOfEarshot).map((p) => p.id).filter((id) => id !== me); // ORW-1357: the same set as the prompt's With-you line: someone across the yard is not in earshot
     if (!earshot.length) return undefined;
     const day = s.dayNumber ?? s.week;
     const slips = s.discretionSlips ?? [];

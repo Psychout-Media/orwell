@@ -2023,6 +2023,14 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {})}, user=user)
 
 
+async def join_conversation(message_id: str, user: str | None = None, target_ids: list | None = None) -> dict:
+    """ORW-1357: make the player's own zone follow the player inside a zoned room, once per live player message, before the briefing is built.
+    ``target_ids`` are the houseguests the player's words named; the engine moves a zone only (never a room), draws no random number and bills no game time.
+    Returns ``{moved, zone, with, refused?}``; idempotent per ``message_id``."""
+    ids = [str(i) for i in (target_ids or []) if isinstance(i, str) and i]
+    return await _call("joinConversation", {"messageId": str(message_id), **({"targetIds": ids} if ids else {})}, user=user)
+
+
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:
     """Record a shown portrait/image as a player-witnessed beat (0051): recorded-or-it-didn't-
     happen. `imageRef` is the stored filename/URL the player saw. Player knowledge, never the Vault."""

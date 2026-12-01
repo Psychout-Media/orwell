@@ -67,6 +67,8 @@ READ_ONLY_TOOLS = frozenset({
     # State changes the player HUD does NOT render: raised/cleared confirmations, hidden /
     # off-screen texture write-backs, and cast pre-warm authoring.
     "requestSelfEviction", "cancelSelfEviction", "confide",
+    # ORW-1357: `joinConversation` moves a zone inside the player's room (flavor); the status HUD never renders it.
+    "joinConversation",
     "preSeedCast", "preSeedNextSeason", "recordCastProfile", "recordCastIdentity",
     # 0116 (model-authored cast genesis): an FE-driven PRE-GAME cast-authoring write-back (the
     # producer-LLM proposes the cast skeleton; the engine validates/clamps/folds), moving only the

@@ -2351,7 +2351,7 @@ export interface WhereaboutsView {
    */
   zone?: string;
   /** Who else is in the player's room (names only). A51: with the tells flag on, each may carry `tell` - the strongest closed-vocabulary tell kind (a word). */
-  present: Array<NamedRef & { tell?: string; /** ORW-1167: in a zoned room (the yard), true for a houseguest in another zone than the player: seen, not heard. Absent for everyone who hears (every un-zoned room). */ outOfEarshot?: true }>;
+  present: Array<NamedRef & { tell?: string; /** ORW-1167: in a zoned room (the yard), true for a houseguest in another zone than the player: seen, not heard. Absent for everyone who hears (every un-zoned room). */ outOfEarshot?: true; /** ORW-1357: the far houseguest's zone name (public flavor: "poolside"), present only with `outOfEarshot`. */ zone?: string }>;
   /**
    * Each room the player has SIGHTLINE into (eyeshot — 0077 Phase 2) and who is in it (names only). The
    * open public core sees across itself + into the hallway mouth; a CLOSED door is opaque and never
@@ -3576,6 +3576,13 @@ export interface GameSession {
    * (`accepted: false` for a repeat). From the first announcement on, commits bill the clock nothing - the clock is paid per PLAYER MESSAGE, not per engine mutation. FE clock infra, not a model lever.
    */
   noteMessage(req: { messageId: string; withIds?: readonly string[] }): { accepted: boolean; beatSeq: number; reason?: string };
+  /**
+   * ORW-1357: the player's own zone follows the player, inside the player's room. The web tier calls it once per live player message, AFTER `noteMessage` and BEFORE the prompt is built. With `targetIds` (the houseguests the
+   * player's words named) in the room but in another zone: a lone, free target comes to the player's zone; a target standing in a group makes the player join that zone; an asleep target, or a locked private talk, moves nothing and
+   * `refused` says why. With no target and nobody in the player's zone, the player goes to the zone of their last conversation partners (still in the room), else the fullest zone. Changes a zone only: never a room, no game time,
+   * no random draw; idempotent per `messageId` (a repeat answers the same view and moves nothing). FE infra, not a model lever.
+   */
+  joinConversation(req: { messageId: string; targetIds?: readonly string[] }): { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; refused?: "asleep" | "private-talk" };
   /** Resolve the current pending decision and continue the loop (validated; 0011). `req` may carry the
    *  optional 0065 `expectedBeatSeq` / `idempotencyKey` (absent ⇒ byte-identical to today). */
   submitDecision(req: SubmitDecisionReq): AdvanceView;

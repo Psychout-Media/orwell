@@ -257,6 +257,10 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
       if (args["withIds"] !== undefined && (!Array.isArray(args["withIds"]) || !(args["withIds"] as unknown[]).every((x) => typeof x === "string"))) refuse("withIds", "an array of houseguest ids when present (those in a scene fold still staged from the last reply)");
       return;
+    case "joinConversation":
+      if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
+      if (args["targetIds"] !== undefined && (!Array.isArray(args["targetIds"]) || !(args["targetIds"] as unknown[]).every((x) => typeof x === "string"))) refuse("targetIds", "an array of houseguest ids when present (those the player's words named)");
+      return;
     case "moveHouseguest":
       // ADR 0009 — record a narrated NPC relocation: a houseguest id + a room name (both strings).
       if (!isStr(args["id"])) refuse("id", "a houseguest id (string)");
@@ -789,6 +793,8 @@ export class McpServer {
       case "noteMessage":
         // Clock-per-message (Coordinator 2026-11-05): the FE announces each PLAYER MESSAGE once (idempotent per messageId); the announcement steps the in-game clock one message-step.
         return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}) });
+      case "joinConversation":
+        return this.deps.session.joinConversation({ messageId: String(args["messageId"]), ...(Array.isArray(args["targetIds"]) ? { targetIds: (args["targetIds"] as unknown[]).map(String) } : {}) });
       case "makeDeal":
         return this.deps.session.makeDeal(args as unknown as MakeDealReq);
       case "formAlliance": // 0107

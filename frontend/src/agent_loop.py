@@ -5230,12 +5230,14 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
             _far_dropped = [i for i in ids if i in _far_ids]
             if _far_dropped:
                 ids = [i for i in ids if i not in _far_ids]
-                logger.info(f"[orwell] auto-record: dropped out-of-earshot withIds {_far_dropped} (ORW-1167 - engine zone, seen not heard) user={owner}")
+                from src import fold_ledger as _fl_far
+                _fl_far.note_far_drop(len(_far_dropped), not ids)  # ORW-1357: counted, and named for what it is (not a "solo turn")
+                logger.info(f"[orwell] {_fl_far.FAR_DROP_LOG_PREFIX} {len(_far_dropped)} dropped from the scene record{' (nobody left: the turn is logged without a scene)' if not ids else ''} (ORW-1167/ORW-1357 - engine zone, seen not heard) ids={_far_dropped} user={owner}")
                 if not ids:
-                    from src import fold_ledger as _fl_far
                     if session_id is not None:
                         _fl_far.note_belt_declined(owner, session_id)
                     _fl_far.note_scene_nobody(owner)
+                    _fl_far.note_far_nobody(owner)
                     return False
         if present_ids is not None:
             _off_scene = [i for i in ids if i not in present_ids]
