@@ -2178,9 +2178,17 @@ async def _refresh_context_after_turn_in(messages, owner, turn_in_output) -> boo
                 new_content = drop_movement_cue(new_content)  # the movement cue is a pre-sleep difference: stale by construction in the morning (the morning block says who is there)
                 if briefing is not None:  # the notice / call armed before the turnIn is reconciled against the MORNING schedule (an event that is resolved or due now is kept; a stale one is dropped)
                     new_content = _ch._reconcile_schedule_steer(new_content, briefing, _ch.turn_schedule_arm(owner), after_turn_in=True)
+                    from routes.briefing import repair_presence  # ORW-1156: the morning "With you" follows the same post-turnIn snapshot as the asleep line
+                    try:
+                        new_content, _reps = repair_presence(new_content, briefing)
+                        for _r in _reps:
+                            _ch.record_soft_failure(f"briefing-conflict:{_r['fact']}", ValueError(_r["detail"]), corrected=f"briefing:{_r['reason']}", user=owner)
+                    except Exception as _re:
+                        _ch.record_soft_failure("briefing:presence-repair-failed", _re, corrected="none:report-only", user=owner)
                 m["content"] = new_content
                 if briefing is not None:
                     _ch.set_turn_briefing(owner, briefing)
+                    _ch._note_brief_presence(owner, briefing)
                 _ch._LAST_FRAMED_MOMENT_VOLATILE[key] = txt[i:]
                 return True
         return False
