@@ -1313,6 +1313,15 @@ FUNCTION_TOOL_SCHEMAS = [
                         },
                         "required": ["kind"],
                     },
+                    "pact": {
+                        "type": "object",
+                        "description": "Optional. Set ONLY when, in the scene, someone explicitly put a vote pact to the others present: 'let's all vote out <nominee> this week'. `target` is the nominee's id; `by` is 'player' (default) when the player proposed it, else the id of the houseguest in the scene who proposed it to the player. Never for hints, hopes or a lone opinion. The engine decides who agrees and whether anyone keeps it.",
+                        "properties": {
+                            "target": {"type": "string", "description": "The id of the nominee the pact would vote out."},
+                            "by": {"type": "string", "description": "'player', or the houseguest id (in withIds) who proposed it."},
+                        },
+                        "required": ["target"],
+                    },
                     "actor": {"type": "string", "description": "Optional. Set ONLY when a houseguest, not the player, did the act `kind` names to the player: that houseguest's id (it must be in withIds). Omit it when the player did it."},
                     "heardAboutMe": {
                         "type": "object",
@@ -2027,6 +2036,14 @@ FUNCTION_TOOL_SCHEMAS = [
                             "Never inferred from their name — only record this from what they actually said."
                         ),
                     },
+                    "playerAge": {
+                        "type": "string",
+                        "description": "Their age as a number, from what they said (ORW-1176). \"unstated\" records that they chose not to say. Never guessed.",
+                    },
+                    "playerAppearance": {
+                        "type": "string",
+                        "description": "Their look in their own words: build, hair, what they usually wear (ORW-1176). \"unstated\" records that they chose not to say. Never guessed from a name or a photo.",
+                    },
                 },
                 "required": [],
             },
@@ -2136,6 +2153,23 @@ def with_deal_depth_kinds(schemas: list) -> list:
             props["third"] = {"type": "string", "description": "protect-third only: the id of the THIRD houseguest the deal partner swears not to nominate, replace or vote out (from the roster)."}
             props["parts"] = {"type": "array", "minItems": 2, "maxItems": 2, "description": "package only: exactly TWO promises to bundle, each {kind, third?, terms?} where kind is one of safety / vote / final-two / target-other / protect-third / conditional / information (third as for protect-third).", "items": {"type": "object", "properties": {"kind": {"type": "string"}, "third": {"type": "string"}, "terms": {"type": "string"}}, "required": ["kind"]}}
             props["direction"] = {"type": "string", "enum": ["offer", "ask"], "description": "comp-throw / veto-save only: 'offer' (default) = the player promises to do it for them; 'ask' = the player asks THEM to throw / save for the player."}
+        out.append(s)
+    return out
+
+
+def without_felt_minutes(schemas: list) -> list:
+    """World first (TC-2.2): under ``ORWELL_WORLD_FIRST`` the model is not offered `feltMinutes` on any tool (the clock is the engine's alone). OFF (default) => the SAME list object, so every
+    setting-off request is byte-identical; ON => a copy with the property removed from a deep copy of each tool that has it; the shared base is never mutated."""
+    from src.settings import world_first_enabled
+    if not world_first_enabled():
+        return schemas
+    import copy
+    out = []
+    for s in schemas:
+        props = s.get("function", {}).get("parameters", {}).get("properties") if isinstance(s, dict) else None
+        if isinstance(props, dict) and "feltMinutes" in props:
+            s = copy.deepcopy(s)
+            s["function"]["parameters"]["properties"].pop("feltMinutes", None)
         out.append(s)
     return out
 

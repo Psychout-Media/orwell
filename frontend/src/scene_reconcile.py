@@ -92,6 +92,13 @@ def reset_all() -> None:
     _STREAK.clear()
 
 
+try:  # ORW-1206: the disagreement streak names last season's houseguests; a new season starts with none
+    from src import orwell_engine as _oe_sr_reset
+    _oe_sr_reset.on_season_reset(reset)
+except Exception:  # failsoft-ok: the streak only gates a re-ground; a missed clear ends after one clean turn
+    logger.debug("ORW-1206: scene_reconcile season-reset listener not registered", exc_info=True)
+
+
 def note_contradiction(user, token, room: str, names: Iterable[str]) -> int:
     """Record that this turn's story put `names` in `room` while the engine has them elsewhere. `token` identifies the turn (any object; the same token is the same turn), so several guards
     seeing the same turn count once. Returns how many turns in a row this disagreement has now stood."""

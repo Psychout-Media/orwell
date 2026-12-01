@@ -1,4 +1,5 @@
-# spec-only: design contract for ORW-972, NOT wired into the BDD gate (no step definitions yet); slice 1 of docs/features/0212-bloc-vote-pact.md wires it. Roles only, never names.
+# Feature 0212 - the bloc vote pact (ORW-1340). WIRED into the BDD gate (steps: features/step_definitions/bloc_vote_pact.steps.ts); opt-in behind ORWELL_BLOC_PACT=1. The calibration
+# gates are a runner measurement (tests/calibration/blocPactReport.test.ts), so that scenario is @pending here. Roles only, never names.
 Feature: The bloc vote pact
   Allies agree a vote target in a scene and vote it together, bound by personality and stakes.
 
@@ -16,7 +17,7 @@ Feature: The bloc vote pact
 
   Scenario: A broken pact is a betrayal the house can learn of
     Given a pact whose member's own keyed roll breaks it
-    When the votes are revealed
+    When the pact's votes are revealed
     Then the pact's other members fold a deal-broken memory and a trust drop
     And no ballot names its caster
 
@@ -36,6 +37,7 @@ Feature: The bloc vote pact
     Given the pact flag off
     Then a seeded season is byte-identical to main
 
+  @pending
   Scenario: Calibration gates hold
     Given 200 seeds of the bloc scenario and 300 seeds per play style
     Then the bloc lift minus its noise is above zero

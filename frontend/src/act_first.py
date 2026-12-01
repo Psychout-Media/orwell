@@ -1,4 +1,4 @@
-"""ORW-1014 PR 2 - the ACT-FIRST round (flag ORWELL_ACT_FIRST, default OFF).
+"""ORW-1014 PR 2 - the ACT-FIRST round (flag ORWELL_ACT_FIRST, default ON since ORW-1242).
 
 Before the narrator's prose round, ONE small call with ``tool_choice: "required"`` over a CLOSED toolset turns the player's message into the engine acts it
 plainly states. The engine commits them, then the ordinary narration round runs on the committed facts with no forcing.
@@ -43,12 +43,15 @@ SEARCH_MAX_LEGS = 3
 
 
 def enabled() -> bool:
-    """On when the env flag ORWELL_ACT_FIRST is set OR the runtime setting `act_first_enabled` is true (read per call: flipping it needs no restart)."""
-    if os.environ.get("ORWELL_ACT_FIRST", "0").strip().lower() in ("1", "true", "on", "yes"):
+    """ON by default (ORW-1242: the repo default is what production runs). `ORWELL_ACT_FIRST=0|false|off|no` or the runtime setting `act_first_enabled` set false turns it off (read per call: no restart)."""
+    raw = os.environ.get("ORWELL_ACT_FIRST", "").strip().lower()
+    if raw in ("0", "false", "off", "no"):
+        return False
+    if raw in ("1", "true", "on", "yes"):
         return True
     try:
         from src.settings import get_setting
-        return bool(get_setting("act_first_enabled", False))
+        return bool(get_setting("act_first_enabled", True))
     except Exception:  # failsoft-ok: act-first-fail-soft - a settings read that fails means OFF, the ordinary path
         return False
 
@@ -69,7 +72,8 @@ _CUE = re.compile(
     r"slip|slipping|duck|ducking|retreat|retreating|off to|over to|back to|into|out to|lets|let's|let us|make my way|me to|take me|lead me|bring me|show me|"
     r"get out|come|follow|bed|bunk|sleep|asleep|nap|rest|turn in|night|continue|next|proceed|carry on|keep going|on with|move on|hang|wait|chill|"
     r"search|look for|find|seek|hunt|locate|track down|where is|where's|where are|where did|check|upstairs|downstairs|outside|inside|room|rooms|bedrooms|bunkroom|bunkrooms|kitchen|bathroom|backyard|yard|lounge|hallway|landing|diary|"
-    r"compete|win|throw|safe|deal|accept|decline|agree|yes|no|yeah|nope|ok|okay|sure|pass|refuse)\b", re.I)
+    r"compete|win|throw|safe|deal|accept|decline|agree|yes|no|yeah|nope|ok|okay|sure|pass|refuse|"
+    r"one on one|one-on-one|1 on 1|1:1|alone|private|privately|aside|word with)\b", re.I)
 
 _ALIASES = {
     "kitchen": ("kitchen",), "living-room": ("living room", "livingroom", "living-room", "couch", "sitting room"), "dining-room": ("dining",),
@@ -288,30 +292,43 @@ def step_vetoed(text: str, tool: str = "") -> bool:
 # Prod 2026-11-28: the HOH asked the player for a one-to-one, and ten messages of "sure Ill walk with you!", "Yeah Letsd go Kai", "go join Kai", "Follow Kai inside for our chat.", "GO upstairs with Kai." moved the
 # player alone or nobody (the rule above wants every room named in the player's own words, and the model saw only the player's text). A houseguest's invitation IS their consent: the player's yes commits BOTH walks.
 # The invitation is an engine fact first: an open talk ask (`openTalkAsk`), or a houseguest standing in the player's room whose line in the last reply invites the player along. The words only say yes.
-_YES_WORDS = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine please thanks thank you then ahead go lets let's do it sounds good great like a plan of course oh well sir".split())
-_YES_HEAD = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine sounds".split())
+_YES_WORDS = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine please thanks thank you then ahead go lets let's do it sounds good great like a plan oh well sir certainly".split())
+_YES_HEAD = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine sounds certainly".split())
+# Multi-word yes phrases match as whole phrases (never as loose single words): a head may open a reply, a tail may only follow a head.
+_YES_PHRASE_HEAD = re.compile(r"\b(?:sure thing|of course|why not|gladly|i'?d (?:be )?(?:love|glad|happy)(?: to)?|(?:happy|glad|love) to)\b")
+_YES_PHRASE_TAIL = re.compile(r"\b(?:let'?s go|lead the way|after you)\b")
+_WHY_NOT = re.compile(r"\bwhy not\b")
+_NEGATION = re.compile(r"\b(?:not|never|nothing|none|neither|nor|no one|nobody)\b|n't\b")
+# ORW-1348: a closed list of movement phrasings. Idioms ("go with the flow", "I'm in the mood", "I'll walk it back", "coming from you") and talk about a thing ("let's talk about the vote") are no yes.
+_NOT_A_PLACE = r"(?!\s+(?:with\s+)?\w+'s\b)(?!\s+(?:with\s+)?(?:the|a|an|my|your|our|their|his|her|its|it|that|this|these|those|what|whatever|how|everything|anything|something|nothing|plan|flow|gut|instinct|god|around|clean|forces|in (?:on|the|with|for)|tomorrow|later|rules?|alliance|vote|group|majority|crowd|back|figure|through|over|ahead|about|up with|off|away|down|to think)\b)"
 _ACC_GO = re.compile(
-    r"\blet'?s\w{0,2}\s+(?:go|do it|head|walk|move|talk|chat|get going|follow)\b"
-    r"|\blead (?:the way|on)\b|\bafter you\b|\bi'?m (?:right )?behind you\b|\bi'?m (?:in|coming)\b|\bcoming\b"
-    r"|\b(?:i'?ll|ill|i will|i can|i'?m gonna|im gonna|i'?m going to|i'?d love to|happy to|gladly)\s+(?:walk|come|go|follow|join|tag)\b"
-    r"|\b(?:follow|go with|walk with|come with|go join|join|tag along|go along with|go along)\b"
-    r"|\bgo\s+(?:\w+\s+){0,3}?with\b", re.I)
+    r"\blet'?s\w{0,2}\s+(?:go(?!\s+(?:over|through|ahead|there|figure|back|with the)\b)|do it|head(?!\s+(?:off|back)\b)|walk(?!\s+(?:through|away|it|back)\b)|move(?!\s+(?:on|past|forward)\b)|get going|follow"
+    r"|(?:talk|chat)(?!\s+(?:about|over|through|strategy|game|business|it out|tomorrow|later|numbers)\b))"
+    r"|\blead (?:the way|on)\b|\bafter you\b|\bi'?m (?:right )?behind you\b"
+    r"|\bi'?m in\s*(?:[.!,]|$|then\b|too\b|for (?:it|that|sure)\b|with (?:you|that|it)\b)"
+    r"|\bi'?m coming\s*(?:[.!,]|$|with\b|along\b|too\b|now\b|then\b|right\b|upstairs\b|inside\b|outside\b)"
+    r"|^\W*(?:(?:ok|okay|yes|yeah|sure)\W+)?coming\s*(?:[.!]*$|(?:with|along|too|now|then|right|upstairs|inside|outside)\b)"
+    r"|\b(?:i'?ll|ill|i will|i can|i'?m gonna|im gonna|i'?m going to|i'?d love to|happy to|gladly)\s+(?:walk|come|go|follow|join|tag)\b" + _NOT_A_PLACE +
+    r"|\b(?:follow|go with|walk with|come with|go join|join|tag along|go along with|go along)\b" + _NOT_A_PLACE +
+    r"|\bgo\s+(?:\w+\s+){0,3}?with\b" + _NOT_A_PLACE, re.I)
 _PLAYER_INVITES = re.compile(r"\b(?:join|follow|come|walk|go) (?:with )?(?:me|us)\b|\bcome here\b|\bmeet me\b|\bfollow me\b", re.I)
-_ACC_REFUSE = re.compile(r"\b(?:no|nah|nope|nvm|never ?mind|not now|not yet|not really|rather not|pass|can'?t|cannot|don'?t|do not|won'?t|will not|not going|not gonna|not coming|stay|later|busy|sorry|decline|refuse|leave me alone)\b", re.I)
+_ACC_REFUSE = re.compile(r"\b(?:of course not|certainly not|no|nah|nope|nvm|never ?mind|not now|not yet|not really|rather not|pass|can'?t|cannot|don'?t|do not|won'?t|will not|not going|not gonna|not coming|stay|later|busy|sorry|decline|refuse|leave me alone)\b", re.I)
 _ACC_HEDGE = re.compile(r"\b(?:but|wait|first|hold on|one sec|one second|after|before|maybe|might|unless|except|if)\b", re.I)
 # What an invitation in a houseguest's own line looks like (read on the line of a houseguest who is standing in the player's room; the engine fact is their presence, the words only say they asked).
 _INVITE_A = re.compile(
-    r"\bfollow me\b|\bcome (?:with me|along|on|up|upstairs|inside|outside|in|out|over|here|see|sit|and)\b|\bwalk with me\b|\bwalk and talk\b|\bjoin me\b|\bmeet me\b|\blet'?s (?:go|talk|head|take|step|walk|find|grab|get)\b"
-    r"|\b(?:got|have|spare|free) (?:a )?(?:minute|sec|second|moment)\b|\bcan (?:we|i) (?:talk|chat|have a word|steal you|borrow you|grab you|pull you)\b|\b(?:want|wanna) to (?:talk|chat|walk|go)\b|\bwanna (?:talk|chat|walk|go)\b|\bneed (?:to talk|a word|you)\b"
-    r"|\bsomewhere (?:quiet|private) |\bsomewhere with a door\b|\bwith a door\b", re.I)
+    r"\bfollow me\b|\bcome (?:with me|along|on (?:up|in|over|out|inside|outside|upstairs)(?! to my side)|up|upstairs|inside|outside|in(?! (?:here and|handy|second|first|last|third|fourth|on the))|out(?! (?:of|with|ahead))|over|see|sit)\b(?! often)|\bcome here\b(?! often)|\bwalk with me\b|(?<!'d )(?<!would )\bwalk and talk\b|\bjoin me\b|\bmeet me\b|\blet'?s (?:go(?! (?:there|figure|back|over|through|to (?:commercial|bed|war|work|town|vote))\b)|talk(?=\s*[.!?]|\s*$|\s+(?:in|upstairs|somewhere|privately|alone|outside|inside|for|here|now|over there|downstairs|a (?:minute|sec|bit))\b)|head(?!\s+(?:off|back)\b)|take (?:a|this|it) (?:walk|stroll|minute|moment|outside|upstairs|somewhere)|step(?!\s+(?:up|back|down|on)\b)|walk|find (?:somewhere|a (?:quiet|private)|someplace)|grab (?:a |some )?(?:coffee|bite|seat|minute|moment|sec)|get (?:out|away|some air))"
+    r"|\b(?:got|have|spare|free) (?:a )?(?:minute|sec|second|moment)\b(?! to (?:explain|tell|answer|justify|think|spare))|\bcan (?:we|i) (?:talk|chat|have a word|steal you|borrow you|grab you|pull you)\b|(?<!n't )(?<!not )\b(?:want|wanna) to (?:talk|chat|walk|go(?! home))\b|(?<!n't )(?<!not )\bwanna (?:talk|chat|walk|go(?! home))\b|\bneed (?:to talk|a word|you)\b(?!\s+(?:on|in|as|with)\b)(?! to (?!come|follow|step|walk|talk|go|join)\b)"
+    r"|\b(?:come|go|walk|sit|hang out|chill|step outside) with me\b|\b(?:come|go|walk) (?:to|into|over to|up to) (?:the|my|our) [a-z]+(?: [a-z]+)? with me\b"
+    r"|\b(?:care to|wanna|want to|shall we) (?:step|walk|join|sit|come|hang|grab|head|go(?! home))\b|\bsomewhere (?:quiet|private) |\bsomewhere with a door\b|\bwith a door\b", re.I)
 _INVITE_B = re.compile(r"\b(?:upstairs|inside|outside|somewhere|my room|hoh room|up there|private(?:ly)?|alone)\b", re.I)
-_INVITE_C = re.compile(r"\b(?:talk|chat|word|come|follow|go|walk|head|meet|sit|say)\b", re.I)
+_ALONE_IDIOM = re.compile(r"\b(?:leave|let|left) (?:me|us|him|her|them|it) alone\b|\b(?:all|not|so|feel|felt|feeling) alone\b|\bby (?:myself|yourself)\b", re.I)
+_INVITE_C = re.compile(r"\b(?:talk|chat|come|follow|walk|head|meet)\b", re.I)
 
 
 def invite_line(line: str) -> bool:
     """True when a houseguest's own line plainly invites the player along or asks for a word."""
     low = (line or "").lower().replace("’", "'")
-    return bool(_INVITE_A.search(low) or (_INVITE_B.search(low) and _INVITE_C.search(low)))
+    return bool(_INVITE_A.search(low) or (_INVITE_B.search(_ALONE_IDIOM.sub(' ', low)) and _INVITE_C.search(low) and not _ALONE_IDIOM.search(low)))
 
 
 def _roster_hits(low: str, roster: dict) -> list:
@@ -409,9 +426,12 @@ def accept_intent(text: str, ctx: dict) -> Optional[dict]:
         return None
     toks = re.findall(r"[a-z']+", low)
     first = str(inv.get("name") or "").split()[0].lower() if str(inv.get("name") or "").split() else ""
-    bare = bool(toks) and toks[0] in _YES_HEAD and all(t in _YES_WORDS or t == first for t in toks)
-    if "?" in low and not (toks and toks[0] in _YES_HEAD):
+    if "?" in low or _NEGATION.search(_WHY_NOT.sub(" ", low)):
         return None
+    # whole yes phrases become single marker words, so loose words like why / thing / not / to / love / happy / be / of never count as a yes by themselves
+    marked = _YES_PHRASE_TAIL.sub(" \x01tail ", _YES_PHRASE_HEAD.sub(" \x01head ", low))
+    mtoks = re.findall(r"[a-z'\x01]+", marked)
+    bare = bool(mtoks) and (mtoks[0] in _YES_HEAD or mtoks[0] == "\x01head") and all(t in _YES_WORDS or t in ("\x01head", "\x01tail") or t == first for t in mtoks)
     if bare or _ACC_GO.search(low):
         return {k: inv.get(k) for k in ("id", "name", "room", "source")}
     return None
@@ -785,6 +805,69 @@ def escort_intent(text: str, ctx: dict) -> Optional[dict]:
     return {"id": who, "name": roster[who], "room": dest}
 
 
+
+
+# ── ORW-1201: a PRIVATE TALK, read without the model ──────────────────────────────────────────────────────────────────────
+# Prod 2026-11-30: "start my one on one with Kai." -> act-first-no-cue skip, a scene with 0 moves, the narrator called no tool: no private talk began and three others kept talking in the dining room. The
+# engine's `askToTalkAlone` (private:true: the ENGINE picks the private room, asks the houseguest's own consent, holds both) is the one lever; the words only say who. The houseguest may DECLINE.
+_PT_PHRASE = re.compile(
+    r"\bone[\s-]+on[\s-]+one\b|\b1[\s-]*on[\s-]*1\b|\b1:1\b|\b(?:talk|chat|speak|meet)(?:ing)?\s+(?:alone|privately|in private)\b|\b(?:alone|privately|in private)\s+with\b"
+    r"|\bprivate\s+(?:word|talk|chat|conversation|moment)\b|\ba\s+(?:quick\s+|private\s+)?word\s+with\b|\b(?:pull|take|grab|steal)\s+[\w'\-]+(?:\s+[\w'\-]+)?\s+aside\b"
+    # ORW-1167 (season 3, 12-01): "can I talk to you alone", "let's go somewhere private", "go somewhere outside alone" (typed "alonne") read nothing above, and the scene stayed a group scene.
+    r"|\b(?:talk|chat|speak|meet|sit)(?:ing)?\s+(?:to|with)\s+[\w'\-]+(?:\s+[\w'\-]+)?\s+(?:alone|privately|in private)\b"
+    r"|\bsomewhere\s+(?:\w+\s+){0,2}(?:private|alone|quiet|nobody can hear)\b"
+    r"|\b(?:go|head|step|walk|slip|sneak|get)\s+(?:\w+\s+){0,3}?(?:alone|privately|in private)\b"
+    r"|\bjust\s+(?:the\s+two\s+of\s+us|us\s+two|you\s+and\s+me|me\s+and\s+you)\b|\b(?:be|get)\s+alone\b", re.I)
+# ORW-1167: the words "alone" / "private" as players type them (season 3: "alonne").
+_PT_TYPO = ((re.compile(r"\bal+o+n+e*\b", re.I), "alone"), (re.compile(r"\bpriv[ai]*te+\b", re.I), "private"), (re.compile(r"\bpriv[ai]*te+ly\b", re.I), "privately"))
+# ORW-1167: who the private talk is WITH when no name is said: "you" / "us" / "let's" is the houseguest just addressed; "go somewhere alone" with no one in the words is the player on their own.
+_PT_PAIR = re.compile(r"\b(?:you|ya|u|us|we|let'?s|together|the two of us|you and me|me and you|both of us)\b", re.I)
+
+
+def _pt_text(text: str) -> str:
+    t = clean_text(text).replace("\u2019", "'")
+    for rx, rep in _PT_TYPO:
+        t = rx.sub(rep, t)
+    return t
+
+
+_PT_VETO = re.compile(r"\b(?:should i|what if|if\b|i wish|never ?mind|wonder|whether|would it|would that|why|had|have had|was|were|did|yesterday|last (?:night|week|time)|earlier|used to|after|before|when|stay (?:here|put)|without|instead)\b", re.I)
+
+
+def private_talk_cue(text: str) -> bool:
+    """Cheap gate: do the plain words ask for a private talk now ('start my one on one with Kai')? A refusal, a hypothetical ('should I ask for a one on one?'), sarcasm or a past talk is not one."""
+    t = _pt_text(text)
+    if not t or _PT_VETO.search(t) or _NEG.search(t) or _SARC.search(t):
+        return False
+    return bool(_PT_PHRASE.search(t))
+
+
+def private_talk_intent(text: str, ctx: dict) -> Optional[dict]:
+    """{id, name} when the player's plain words ask ONE houseguest for a private talk: a name in the words, else her / him / them (the houseguest last spoken of), else the one just addressed. Two names, or none: None.
+    ORW-1167: {"alone": True} when the words ask to go off ALONE and point at nobody ("go somewhere outside alone"): the player on their own, nobody follows or joins.
+    ctx: roster {id: name}, recent_ids (most recent first), addressee."""
+    if not private_talk_cue(text):
+        return None
+    t = _pt_text(text)
+    roster = ctx.get("roster") or {}
+    low = t.lower()
+    said: list = []
+    for nm, hid in _first_names(roster).items():
+        if re.search(r"(?<![\w'])" + re.escape(nm) + r"(?![\w'])", low) and hid not in said:
+            said.append(hid)
+    if len(said) == 1:
+        who = said[0]
+    elif said:
+        return None
+    elif re.search(r"\b(?:her|him|them)\b", low):
+        who = next((i for i in (ctx.get("recent_ids") or []) if i in roster), None)
+    elif re.search(r"\balone\b", low) and not _PT_PAIR.search(low) and not re.search(r"\b(?:one[\s-]+on[\s-]+one|1[\s-]*on[\s-]*1|1:1|word|aside)\b", low):
+        return {"alone": True}
+    else:
+        who = ctx.get("addressee")
+    if who is None or who not in roster:
+        return None
+    return {"id": who, "name": roster[who]}
 
 
 @gate_log.logged("search-cue")

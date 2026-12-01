@@ -16,7 +16,8 @@ S = "ZZ-sentinel-965"
 
 SHAPES = {"cast": orwell_routes._BROWSER_CAST_PROGRESS_SHAPE, "hall": orwell_routes._BROWSER_HALL_SHAPE, "knowledge": orwell_routes._BROWSER_KNOWLEDGE_SHAPE}
 ALLOWED = {
-    "cast": {"phase", "total", "faces", "facesRetrying", "stage.type", "stage.v", "stage.job", "stage.stage", "stage.state", "stage.label", "stage.n", "stage.of", "stage.message"},  # ORW-1204: the stage event
+    "cast": {"phase", "total", "faces", "facesRetrying", "stage.type", "stage.v", "stage.job", "stage.stage", "stage.state", "stage.label", "stage.n", "stage.of", "stage.message",  # ORW-1204: the stage event
+             "readiness.stage", "readiness.done", "readiness.total", "readiness.pending[]"},  # ORW-1205: the named move-in stage
     "hall": {"seasons[].season", "seasons[].placement", "seasons[].result", "seasons[].castSize", "seasons[].winnerName", "seasons[].runnerUpName", "seasons[].compWins",
              "seasons[].bestMove.kind", "seasons[].bestMove.actor", "seasons[].bestMove.subject", "seasons[].worstBetrayal.kind", "seasons[].worstBetrayal.actor", "seasons[].worstBetrayal.subject"},
     "knowledge": {"started", "items[].content", "items[].source.kind", "items[].source.who", "items[].source.firsthand", "items[].subject.id", "items[].subject.name"},

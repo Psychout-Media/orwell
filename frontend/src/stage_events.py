@@ -25,12 +25,13 @@ LABELS = {
         "writing": "Writing the scene",
     },
     "cast": {
-        "skeleton": "Casting the houseguests",
-        "house": "Building the house",
-        "identity": "Giving everyone a past",
+        "cast": "Setting up your season",  # ORW-1205: the skeleton, house and identity, before any profile
         "authoring": "Building your cast",
         "retrying": "A cast step hit a snag, trying again",
         "faces": "Taking screen-test photos",
+        "world": "Catching up on the outside world",  # ORW-1205: the move-in snapshot
+        "persona": "Briefing your producer",  # ORW-1212: the producer persona, held for season start
+        "habits": "Settling the houseguests into the house",  # ORW-1212: the habits and house culture, held for season start
     },
     "recap": {
         "writing": "Writing the recap",
@@ -66,12 +67,19 @@ def cast_stage(progress: Optional[dict]) -> Optional[dict]:
         return None
     phase = progress.get("phase")
     total = int(progress.get("total") or 0)
-    if phase == "ready":
+    r = progress.get("readiness")  # ORW-1205: the first pending move-in stage, with its own counts
+    if phase == "ready" and not (isinstance(r, dict) and r.get("stage") in ("world", "persona", "habits")):
         return stage_event("cast", "faces", n=total, of=total, state="done") if total else stage_event("cast", "faces", state="done")
     if phase in (None, "none") or total <= 0:
         return None
-    if phase == "authoring" and progress.get("step") in ("skeleton", "house", "identity"):
-        return stage_event("cast", progress["step"])  # ORW-1204: the steps before the per-houseguest profiles; plain words, no count
+    if phase == "retrying":
+        return stage_event("cast", "retrying")
+    if isinstance(r, dict) and r.get("stage") in ("cast", "profiles", "photos", "world", "persona", "habits"):
+        sid = {"profiles": "authoring", "photos": "faces"}.get(r["stage"], r["stage"])
+        n, of = r.get("done"), r.get("total")
+        if isinstance(n, int) and isinstance(of, int) and 0 <= n <= of and of > 0:
+            return stage_event("cast", sid, n=n, of=of)
+        return stage_event("cast", sid)
     if phase == "authoring":
         return stage_event("cast", "authoring", n=min(int(progress.get("authored") or 0), total), of=total)
     if phase == "retrying":

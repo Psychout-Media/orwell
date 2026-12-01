@@ -343,21 +343,33 @@
     async function studioGenerate() {
       if (st.file) { const ok = await upload("reference"); if (!ok) return; st.file = null; }
       setBusy(true); msg("Generating 3 studio options…");
+      // ORW-1213: "3 more" (options on screen) asks for a fresh set; every other call reuses finished
+      // options for this photo, so a lost response or a retry never buys a second set.
+      const url = "/api/orwell/portrait/studio/generate" + (st.candidates.length ? "" : "?reuse=1");
       const op = opStart("generate", "Generating 3 studio options...", 60000, studioGenerate);
       try {
-        const r = await fetch("/api/orwell/portrait/studio/generate", { method: "POST", credentials: "same-origin", signal: op.signal });
+        const r = await fetch(url, { method: "POST", credentials: "same-origin", signal: op.signal });
         const d = r.ok ? await r.json() : null;
         st.busy = false;
         if (d && d.generated > 0) { st.candidates = d.candidates; st.selected = null; msg("Pick your favorite — or generate 3 more."); ensureOpen(); op.ok(); }
-        else { msg((d && d.reason) || "Couldn't generate options — the photo service may be offline (check Settings)."); op.fail("The studio couldn't make options right now."); }
+        else if (d) { msg(d.reason || "Couldn't generate options — the photo service may be offline (check Settings)."); op.fail("The studio couldn't make options right now."); }
+        else { return resumeAfterLostRequest(); } // the status line stays up while refreshStatus polls
       } catch (e) {
-        // ORW-950: a reload aborts the fetch; that is the page leaving, not a photo-service failure.
+        // ORW-1213: a failed or aborted request is NOT proof the photo service is down (a reload, a
+        // browser timeout on a long request, a flaky network). The server run goes on: poll for it.
         if (pageLeaving) return;
         if (e && e.name === "AbortError") return; // a Retry replaced this attempt
         if (window.OrwellReport) window.OrwellReport.fail("headshot", "studio", e);
-        st.busy = false; msg("The photo service is offline right now."); op.fail("The photo service didn't answer.");
+        return resumeAfterLostRequest();
       }
       render();
+    }
+
+    // ORW-1213: the generate response was lost; the options are on the server (or coming). Never say
+    // "offline": show "still working" and let refreshStatus poll intake until they appear.
+    function resumeAfterLostRequest() {
+      st.busy = true; st.pollBusy = true; msg("Still working on your options…");
+      return refreshStatus();
     }
 
     async function finalizeSelected() {
@@ -395,7 +407,8 @@
       // G32: a generated-but-unpicked photoset must survive a refresh/new session. The
       // candidate images persist server-side (intake reports the count) — rebuild the picker
       // from that count so the options reappear, instead of dropping to the upload chooser.
-      if (st.pollBusy && !status.generating) { st.busy = false; st.pollBusy = false; }
+      let settled = false;
+      if (st.pollBusy && !status.generating) { st.busy = false; st.pollBusy = false;; settled = true; }
       if (status.generating && !status.finalized) {
         // ORW-950: a run is still in flight; don't build a picker from its half-written files, re-check shortly.
         st.busy = true; st.pollBusy = true; msg("Generating 3 studio options…");
@@ -404,6 +417,10 @@
         st.candidates = Array.from({ length: status.candidates },
           (_, i) => ({ index: i, ref: "/api/orwell/portrait/studio/candidate/" + i }));
         ensureOpen(); // L3: restored options reappear expanded, never tucked away
+      }
+      if (settled && waits.generate && waits.generate.state() !== "idle") { // the lost generate response: say how the wait ended
+        if (st.candidates.length || status.finalized) waits.generate.done();
+        else waits.generate.fail("The studio couldn't make options right now.", { onRetry: studioGenerate });
       }
       render();
     }

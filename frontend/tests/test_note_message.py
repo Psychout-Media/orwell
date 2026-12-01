@@ -16,6 +16,21 @@ def test_wrapper_sends_noteMessage_with_the_id(monkeypatch):
         return {"accepted": True}
 
     monkeypatch.setattr(orwell_engine, "_call", fake_call)
+    monkeypatch.delenv("ORWELL_BED_TRADES", raising=False)
+    asyncio.run(orwell_engine.note_message("m1", user="u"))
+    # ORW-1157: the web tier opts in to bed trades on every message by default
+    assert seen == [("noteMessage", {"messageId": "m1", "bedTrades": True}, "u")]
+
+
+def test_wrapper_omits_the_bed_trades_opt_in_when_the_setting_is_off(monkeypatch):
+    seen = []
+
+    async def fake_call(name, args=None, user=None, timeout=None):
+        seen.append((name, args, user))
+        return {"accepted": True}
+
+    monkeypatch.setattr(orwell_engine, "_call", fake_call)
+    monkeypatch.setenv("ORWELL_BED_TRADES", "0")
     asyncio.run(orwell_engine.note_message("m1", user="u"))
     assert seen == [("noteMessage", {"messageId": "m1"}, "u")]
 
@@ -47,7 +62,7 @@ def test_missing_id_gets_a_unique_server_id_and_failure_is_swallowed(monkeypatch
 
 def test_build_context_calls_it_once_before_the_model_call():
     src = open(chat_helpers.__file__).read()
-    assert src.count("await note_player_message(client_msg_id, user)") == 1
+    assert src.count("await note_player_message(client_msg_id, user, session_id)") == 1
 
 
 def test_note_refreshes_the_last_seen_beat_seq(monkeypatch):

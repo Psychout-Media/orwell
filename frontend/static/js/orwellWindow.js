@@ -1106,7 +1106,12 @@ export class OrwellWindow {
     const vb = window.OrwellSlots && window.OrwellSlots.visibleBottom;
     const bottomLimit = vb ? vb(r0.left, r0.width) : window.innerHeight;
     const maxH = Math.min(window.innerHeight - inset - 8, bottomLimit - inset - 8);
-    const widthCeil = windowMaxWidth(this.el, this.o.minWidth);
+    // ORW-993: the ceiling is the VIEWPORT only. It used to be windowMaxWidth() (the content's
+    // max-content width), which is tiny while a window's content is still loading (the dossier's
+    // fetch lands after open): the window was shrunk to its 240px minimum and the photo then sat wider
+    // than the window's body. A window never shrinks below what it was given just because its content is
+    // briefly short; a pointer/keyboard resize still bounds by content (windowResize.js).
+    const widthCeil = Math.max(this.o.minWidth, maxW);
     if (r0.width > widthCeil) {
       this.el.style.maxWidth = 'none';
       this.el.style.width = Math.max(this.o.minWidth, widthCeil) + 'px';
