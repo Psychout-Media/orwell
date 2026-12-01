@@ -64,7 +64,7 @@ import {
   type Campaign, type CampaignActor, type Influence, type Drive, type NemesisTrack, type NemesisCandidate,
 } from "../../engine/campaigns";
 import { whisperConspicuousPairings, whisperLongDiaryStay, type DiaryStaySighting, whisperHabitSighting, type HabitSighting } from "../../engine/houseSuspicion";
-import { issueNightBatch, validateAllianceName, normName, type TraitTable } from "../../engine/allianceNaming";
+import { issueNightBatch, publicTraits, validateAllianceName, normName, type TraitTable } from "../../engine/allianceNaming";
 import { pairKey, isClosePair, inDebriefWindow, habitRoom, nicknameOf, allianceNameFromHouse, noteIdentity, noteWords, validateGroupIdentity, GROUP_IDENTITY, type PairCloseness } from "../../engine/groupIdentity";
 import { runJuryHouseStretch, bearingWord, mannerGrudge } from "../../engine/juryHouse";
 import { JURY_HOUSE, JURY_LIFE, JURY_HOUSE_PACING } from "../../engine/juryHouseConstants";
@@ -16540,6 +16540,9 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-566 part c2: the coarse PUBLIC traits one living houseguest carries (the same facets any housemate can read across the room). Engine-side only; the writer never sees whose they are. */
   private traitTable(): TraitTable {
     const table = new Map<EntityId, string[]>();
+    const usualRoom = new Map<EntityId, string>();
+    for (const [id, room] of this.presenceBase ?? []) usualRoom.set(id, this.roomName(room));
+    const pub = publicTraits({ weekDigests: this.live?.weekDigests, usualRoom, events: this.record?.events() ?? [] });
     const chars = new Map<EntityId, { archetype?: string; strategyStyle?: string; demeanor?: string; age?: number; hometown?: string; vocation?: string }>();
     for (const n of this.house?.npcs ?? []) chars.set(n.id, n.character as never);
     const pc = (this.house?.player as { character?: unknown } | undefined)?.character;
@@ -16555,6 +16558,7 @@ export class GameSessionAdapter implements GameSession {
       const state = c.hometown?.split(",").pop()?.trim();
       if (state) t.push(`from the state or region: ${state}`);
       if (c.vocation) t.push(`work: ${c.vocation}`);
+      t.push(...(pub.get(id) ?? [])); // ORW-788: what they lived through in public (the same k-anonymity floor decides what reaches a prompt)
       table.set(id, t);
     }
     return table;
