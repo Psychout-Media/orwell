@@ -7,7 +7,6 @@ import { readFileSync } from "node:fs";
  */
 const REGISTERED: Array<{ flag: string; card: string; expires: string }> = [
   { flag: "ORWELL_COMP_MECHANICS_MORE", card: "ORW-1118", expires: "2026-12-04" }, // the FE real-loop engine stack only (frontend/tests/test_m0_3_midgen_join.py): test_orw785 and the other seed-pinned real-loop tests, ORW-1118
-  { flag: "ORWELL_COMP_MECHANICS_MORE", card: "ORW-1113", expires: "2026-12-04" }, // the cucumber lane only (cucumber.cjs): 7 seed-pinned scenarios, ORW-1113
 ];
 const read = (p: string): string => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 const pinned = (src: string): string[] => [...src.matchAll(/process\.env\.(ORWELL_COMP_MECHANICS_MORE)\s*=\s*"0"/g)].map((m) => m[1]!);
