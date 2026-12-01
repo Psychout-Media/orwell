@@ -73,37 +73,29 @@ describe("the champagne circle: one toast a turn, the player's slot waits, nobod
     });
   }
 
-  it("toasts the narration already showed are recorded as spoken and never released again (the 11-28 overrun)", () => {
+  it("only the engine's own release records a toast: a houseguest the narration merely showed reacting is NOT recorded and still gets their own turn (ORW-1130 review)", () => {
     const sb = circle(44);
-    sb.session.advanceGame(); // the host + the first speaker
-    const pe = sb.session.snapshot().live!.premiereEntrance!;
-    const ahead = pe.order.filter((x) => x !== PLAYER && !pe.spoke.includes(x)).slice(0, 6);
-    const names = ahead.map((id) => {
-      const h = sb.session.snapshot().house!.npcs.find((x) => x.id === id)! as unknown as { name?: string; character?: { name?: string } };
-      return String(h.character?.name ?? h.name ?? "");
-    });
-    expect(names.every((x) => x.length > 0)).toBe(true);
-    const released: string[] = [];
+    const first = sb.session.advanceGame(); // the host + the first speaker: the engine's own release is recorded as spoken
+    const rel = ((first.event?.detail as { speakers?: Array<string | { id: string }> }).speakers ?? []).map((x) => (typeof x === "string" ? x : x.id)).filter((x) => x !== "host" && x !== PLAYER);
+    expect(rel).toHaveLength(1);
+    const pe = () => sb.session.snapshot().live!.premiereEntrance!;
+    expect(pe().spoke, "the released speaker is in the engine's persisted done list").toContain(rel[0]);
+    const reacting = pe().order.filter((x) => x !== PLAYER && !pe().spoke.includes(x))[0]!;
+    const nameOf = (id: string) => { const h = sb.session.snapshot().house!.npcs.find((x) => x.id === id)! as unknown as { name?: string; character?: { name?: string } }; return String(h.character?.name ?? h.name ?? ""); };
+    expect(nameOf(reacting).length).toBeGreaterThan(0);
+    const before = [...pe().spoke];
+    // a (retired) caller-supplied list of "who the reply showed toasting" must change nothing
+    const second = sb.session.advanceGame({ toastVoiced: [nameOf(reacting)] } as unknown as Parameters<typeof sb.session.advanceGame>[0]);
+    const mid = pe().spoke;
+    expect(mid.slice(0, before.length)).toEqual(before);
+    expect(mid.length - before.length, "only this advance's own release was added").toBeLessThanOrEqual(1);
+    const released: string[] = [...rel];
+    for (const x of ((second.event?.detail as { speakers?: Array<string | { id: string; isPlayer?: boolean }> } | undefined)?.speakers) ?? []) if (typeof x !== "string" && !x.isPlayer) released.push(x.id);
     for (let i = 0; i < 40 && sb.session.premiereIntros()?.entrance?.stage === "toast"; i++) {
-      const v = sb.session.advanceGame(i === 0 ? { toastVoiced: names } : {});
-      for (const x of ((v.event?.detail as { speakers?: Array<string | { id: string; isPlayer?: boolean }> } | undefined)?.speakers) ?? []) {
-        if (typeof x !== "string" && !x.isPlayer) released.push(x.id);
-      }
+      const v = sb.session.advanceGame();
+      for (const x of ((v.event?.detail as { speakers?: Array<string | { id: string; isPlayer?: boolean }> } | undefined)?.speakers) ?? []) if (typeof x !== "string" && !x.isPlayer) released.push(x.id);
     }
-    expect(sb.session.premiereIntros()?.entrance?.stage ?? "done").toBe("done");
-    for (const id of ahead) expect(released, `${id} was voiced already; never released again`).not.toContain(id);
+    expect(released, "the houseguest who only reacted still toasted, from their own release").toContain(reacting);
     expect(new Set(released).size, "no houseguest released twice").toBe(released.length);
-    const spoke = sb.session.snapshot().live!.premiereEntrance!.spoke;
-    expect(new Set(spoke.filter((x) => x !== "host" && x !== PLAYER)).size, "every houseguest is in the done list once").toBe(15);
-  });
-
-  it("an unknown or player name in toastVoiced records nothing", () => {
-    const sb = circle(45);
-    sb.session.advanceGame();
-    const before = [...sb.session.snapshot().live!.premiereEntrance!.spoke];
-    sb.session.advanceGame({ toastVoiced: ["Nobody Here", "The Player"] });
-    const after = sb.session.snapshot().live!.premiereEntrance!.spoke;
-    expect(after.length - before.length, "only this advance's own release was added").toBeLessThanOrEqual(1);
-    expect(after.slice(0, before.length)).toEqual(before);
   });
 });
