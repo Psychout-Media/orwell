@@ -761,6 +761,18 @@ async def ws_session(websocket: WebSocket) -> None:
                 logger.info("[ws] duplicate turn acked without a run cid=%s clientMsgId=%s user=%s", cid, _tok, user)
                 await send({"t": "ack", "ch": "chat", "cid": cid, "d": {"accepted": True, "duplicate": True, "beatSeq": sock.get("beatSeq")}})
                 return
+            # ORW-1222: while house entry is HELD (the cast is still being written) the engine already reads `started`, so the turn is refused here with the same retryable
+            # `update-holding` (nothing was written; the client keeps the message and re-sends it when the hold lifts). Nothing reaches the narrator during the hold.
+            try:
+                from src.orwell_cast_authoring import house_entry_gate_status
+                _entry_held = house_entry_gate_status(user) is not None
+            except Exception:
+                _entry_held = False
+            if _entry_held:
+                logger.info("[ws] turn refused during the house-entry hold cid=%s user=%s", cid, user)
+                await send({"t": "error", "ch": "chat", "cid": cid,
+                            "d": {"code": "update-holding", "retryAfterMs": _turn_inflight.HOLD_RETRY_AFTER_MS, "untilMs": int((__import__("time").time() + 600) * 1000)}})
+                return
             _adm_key = _tok or (str(cid) if cid is not None else f"ws-{id(frame)}")
             _held_until = _turn_inflight.check_and_admit(_adm_key)
             if _held_until is not None:
