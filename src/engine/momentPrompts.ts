@@ -1461,7 +1461,11 @@ export function renderGameContext(view: GameStateView): string {
         : []),
       // ORW-1169: a private talk is a lock the engine keeps: the two are busy until the scene ends.
       ...(wa.privateTalk
-        ? [`    PRIVATE TALK (engine truth): you are talking privately with ${wa.privateTalk.with.name}. Neither of you leaves, and nobody else walks in, until the talk ends (a goodbye, one of you walking off, or an interruption the story shows). Keep the scene with them; do not move ${wa.privateTalk.with.name} elsewhere and do not write anyone else into the room.`]
+        ? [`    PRIVATE TALK (engine truth): you are talking privately with ${wa.privateTalk.with.name}, and only the two of you are in earshot. Neither of you leaves, and nobody else walks in, comes over, interrupts, overhears, calls out or joins, until the player or ${wa.privateTalk.with.name} ends the talk (a goodbye, or one of you walking off). The people In view stay where they are and hear nothing. Keep the scene with the two of them; do not move ${wa.privateTalk.with.name} elsewhere and do not write anyone else into the room.`]
+        : []),
+      // ORW-1167: the player went off alone; the engine holds the room closed.
+      ...(wa.alone
+        ? ["    ALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player until the player leaves or asks for someone. Voice only the player and the room."]
         : []),
       // ORW-1174: an invitation is an engine fact, never a staged one.
       ...(wa.privateTalk || view.openTalkAsk || view.premiere ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // skipped in the premiere only because its prompt budget has no room (ORW-1197 brings it back)

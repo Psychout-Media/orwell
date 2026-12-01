@@ -802,13 +802,31 @@ def escort_intent(text: str, ctx: dict) -> Optional[dict]:
 # engine's `askToTalkAlone` (private:true: the ENGINE picks the private room, asks the houseguest's own consent, holds both) is the one lever; the words only say who. The houseguest may DECLINE.
 _PT_PHRASE = re.compile(
     r"\bone[\s-]+on[\s-]+one\b|\b1[\s-]*on[\s-]*1\b|\b1:1\b|\b(?:talk|chat|speak|meet)(?:ing)?\s+(?:alone|privately|in private)\b|\b(?:alone|privately|in private)\s+with\b"
-    r"|\bprivate\s+(?:word|talk|chat|conversation|moment)\b|\ba\s+(?:quick\s+|private\s+)?word\s+with\b|\b(?:pull|take|grab|steal)\s+[\w'\-]+(?:\s+[\w'\-]+)?\s+aside\b", re.I)
+    r"|\bprivate\s+(?:word|talk|chat|conversation|moment)\b|\ba\s+(?:quick\s+|private\s+)?word\s+with\b|\b(?:pull|take|grab|steal)\s+[\w'\-]+(?:\s+[\w'\-]+)?\s+aside\b"
+    # ORW-1167 (season 3, 12-01): "can I talk to you alone", "let's go somewhere private", "go somewhere outside alone" (typed "alonne") read nothing above, and the scene stayed a group scene.
+    r"|\b(?:talk|chat|speak|meet|sit)(?:ing)?\s+(?:to|with)\s+[\w'\-]+(?:\s+[\w'\-]+)?\s+(?:alone|privately|in private)\b"
+    r"|\bsomewhere\s+(?:\w+\s+){0,2}(?:private|alone|quiet|nobody can hear)\b"
+    r"|\b(?:go|head|step|walk|slip|sneak|get)\s+(?:\w+\s+){0,3}?(?:alone|privately|in private)\b"
+    r"|\bjust\s+(?:the\s+two\s+of\s+us|us\s+two|you\s+and\s+me|me\s+and\s+you)\b|\b(?:be|get)\s+alone\b", re.I)
+# ORW-1167: the words "alone" / "private" as players type them (season 3: "alonne").
+_PT_TYPO = ((re.compile(r"\bal+o+n+e*\b", re.I), "alone"), (re.compile(r"\bpriv[ai]*te+\b", re.I), "private"), (re.compile(r"\bpriv[ai]*te+ly\b", re.I), "privately"))
+# ORW-1167: who the private talk is WITH when no name is said: "you" / "us" / "let's" is the houseguest just addressed; "go somewhere alone" with no one in the words is the player on their own.
+_PT_PAIR = re.compile(r"\b(?:you|ya|u|us|we|let'?s|together|the two of us|you and me|me and you|both of us)\b", re.I)
+
+
+def _pt_text(text: str) -> str:
+    t = clean_text(text).replace("\u2019", "'")
+    for rx, rep in _PT_TYPO:
+        t = rx.sub(rep, t)
+    return t
+
+
 _PT_VETO = re.compile(r"\b(?:should i|what if|if\b|i wish|never ?mind|wonder|whether|would it|would that|why|had|have had|was|were|did|yesterday|last (?:night|week|time)|earlier|used to|after|before|when|stay (?:here|put)|without|instead)\b", re.I)
 
 
 def private_talk_cue(text: str) -> bool:
     """Cheap gate: do the plain words ask for a private talk now ('start my one on one with Kai')? A refusal, a hypothetical ('should I ask for a one on one?'), sarcasm or a past talk is not one."""
-    t = clean_text(text).replace("\u2019", "'")
+    t = _pt_text(text)
     if not t or _PT_VETO.search(t) or _NEG.search(t) or _SARC.search(t):
         return False
     return bool(_PT_PHRASE.search(t))
@@ -816,10 +834,11 @@ def private_talk_cue(text: str) -> bool:
 
 def private_talk_intent(text: str, ctx: dict) -> Optional[dict]:
     """{id, name} when the player's plain words ask ONE houseguest for a private talk: a name in the words, else her / him / them (the houseguest last spoken of), else the one just addressed. Two names, or none: None.
+    ORW-1167: {"alone": True} when the words ask to go off ALONE and point at nobody ("go somewhere outside alone"): the player on their own, nobody follows or joins.
     ctx: roster {id: name}, recent_ids (most recent first), addressee."""
     if not private_talk_cue(text):
         return None
-    t = clean_text(text).replace("\u2019", "'")
+    t = _pt_text(text)
     roster = ctx.get("roster") or {}
     low = t.lower()
     said: list = []
@@ -832,6 +851,8 @@ def private_talk_intent(text: str, ctx: dict) -> Optional[dict]:
         return None
     elif re.search(r"\b(?:her|him|them)\b", low):
         who = next((i for i in (ctx.get("recent_ids") or []) if i in roster), None)
+    elif re.search(r"\balone\b", low) and not _PT_PAIR.search(low) and not re.search(r"\b(?:one[\s-]+on[\s-]+one|1[\s-]*on[\s-]*1|1:1|word|aside)\b", low):
+        return {"alone": True}
     else:
         who = ctx.get("addressee")
     if who is None or who not in roster:
