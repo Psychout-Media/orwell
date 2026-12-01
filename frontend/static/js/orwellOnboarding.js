@@ -580,21 +580,39 @@
   }
   function _castCueStop() {
     if (_castCueTimer) { clearTimeout(_castCueTimer); _castCueTimer = null; }
+    try { const _pc = window.OrwellProgress && window.OrwellProgress.get("cast"); if (_pc) _pc.done(); } catch (_) {}
     _castCueHide();
+  }
+  // ORW-1204: the cue now rides the shared OrwellProgress status line (stage text "Building your cast n/15", a slow
+  // note with Retry, a plain error with Retry when the progress feed fails). The notice-kit body stays as the fallback
+  // when the shared component is absent.
+  let _castFails = 0;
+  function _castProgressCtrl() {
+    const P = window.OrwellProgress;
+    if (!P) return null;
+    return P.create({ id: "cast", host: "default", label: "Building your cast", slowMs: 90000,
+      onRetry: () => { _castFails = 0; _castCuePoll(); } });
   }
   async function _castCuePoll() {
     _castCueTimer = null;
     _castCuePolls += 1;
     if (_castCuePolls > 360) { _castCueStop(); return; }          // ~30 minutes at 5 s: the interview is long over
     let stop = false;
+    const pc = _castProgressCtrl();
     try {
       const r = await fetch("/api/orwell/cast-progress", { credentials: "same-origin" });
-      const p = r && r.ok ? await r.json() : null;
+      if (!r || !r.ok) throw new Error("cast-progress " + (r && r.status));
+      const p = await r.json();
+      _castFails = 0;
       const text = _castCueText(p);
-      if (!p || p.phase === "ready" || p.phase === "none" || !text) {
+      if (pc && p && p.stage && window.OrwellProgress.isStageEvent(p.stage)) {
+        if (p.stage.state === "done" || p.phase === "ready") { pc.done(); stop = true; }
+        else window.OrwellProgress.fromEvent(pc, p.stage);
+      } else if (!p || p.phase === "ready" || p.phase === "none" || !text) {
         stop = !p || p.phase === "ready";
+        if (pc) pc.done();
         _castCueHide();
-      } else if (window.OrwellNoticeKit && typeof window.OrwellNoticeKit.create === "function") {
+      } else if (!pc && window.OrwellNoticeKit && typeof window.OrwellNoticeKit.create === "function") {
         if (!_castCue) {
           _castCue = window.OrwellNoticeKit.create({
             id: _CAST_CUE_ID, kind: "continue", role: "status", title: "",
@@ -604,7 +622,10 @@
         }
         _castCue.setBody(text);
       }
-    } catch (_) { /* advisory only */ }
+    } catch (_) {
+      _castFails += 1;
+      if (pc && _castFails >= 3) { pc.fail("Can't reach production's casting progress. The cast is still being built."); return; }
+    }
     if (stop) { _castCueStop(); return; }
     _castCueTimer = setTimeout(_castCuePoll, 5000);
   }
