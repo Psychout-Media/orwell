@@ -197,32 +197,25 @@ out.asideAt = ASIDE_FENCE.indexOf('((');
   }
   out.random = { cases, stepMismatch, endMismatch, firstBad };
 }
-// ---- the restatement watch makes exactly F-6's decision (markdown.js keeps the rules in two places: _collapseRestatedReply stays
-// self-contained, and createRestatementWatch is its incremental twin). Extract the real function from the source and compare. -------------
+// ---- ORW-1361: the game build renders a restated reply as delivered, so the restatement watch never asks for the whole-reply render.
+// (_collapseRestatedReply stays in markdown.js as a pure helper; nothing calls it from the render.) The same random replies as before. -------------
 {
-  const fs = await import('node:fs');
-  const src = fs.readFileSync(dir + '/markdown.js', 'utf8');
-  const at = src.indexOf('function _collapseRestatedReply(text) {');
-  const collapse = new Function(src.slice(at, src.indexOf('\n}\n', at) + 2) + '\nreturn _collapseRestatedReply;')();
   let seed = 4242; const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }; const pick = (a) => a[Math.floor(rnd() * a.length)];
   const LINES = [LINE, 'You heard what happened in the kitchen last night and what she said about the plan', 'I am not putting my name on that plan until I see the numbers for myself'];
   let u = 0;
   const para = () => (rnd() < 0.6
     ? `@[${pick(SPEAKERS)}] "${rnd() < 0.75 ? pick(LINES) : `fresh line ${++u} with ${u * 3} words and ${u + 5} more`}."`
     : `She ${rnd() < 0.3 ? 'nods.' : `turns away for the ${++u}th time.`}`);
-  let whole = 0; let prefix = 0; let falseNeg = 0; let collapsing = 0; const N = 150;
+  let yes = 0; let cutOff = 0; const N = 150;
   for (let n = 0; n < N; n++) {
     const ps = []; const k = 2 + Math.floor(rnd() * 6); for (let i = 0; i < k; i++) ps.push(para());
     const text = ps.join('\n\n');
-    const expect = collapse(text) !== text; if (expect) collapsing++;
-    if (md.createRestatementWatch()(text) !== expect) whole++;                    // the same verdict on the whole text
-    const w = md.createRestatementWatch();                                        // ...and at every paragraph-aligned prefix
-    for (let i = 1; i <= ps.length; i++) { const pre = ps.slice(0, i).join('\n\n') + (i < ps.length ? '\n\n' : ''); if (w(pre) !== (collapse(pre) !== pre)) { prefix++; break; } }
-    // random-size deltas: never miss a collapse (an early yes only costs speed)
-    const wd = md.createRestatementWatch(); let said = false;
-    for (let i = 1 + Math.floor(rnd() * 7); i < text.length + 7; i += 1 + Math.floor(rnd() * 7)) said = wd(text.slice(0, Math.min(i, text.length))) || said;
-    if (expect && !said) falseNeg++;
+    if (md.createRestatementWatch()(text)) yes++;
+    const w = md.createRestatementWatch();
+    for (let i = 1; i <= ps.length; i++) { if (w(ps.slice(0, i).join('\n\n') + (i < ps.length ? '\n\n' : ''))) { yes++; break; } }
+    // and the render keeps every paragraph's text
+    const html = baseRender(text); for (const q of ps) { const t = q.replace(/^@\[[^\]]*\]\s*/, '').replace(/["\u201c\u201d]/g, ''); if (t && !html.replace(/&quot;|"/g, '').includes(t.replace(/'/g, '').slice(0, 30).replace(/'/g, ''))) { cutOff++; break; } }
   }
-  out.watch = { cases: N, collapsing, whole, prefix, falseNeg };
+  out.watch = { cases: N, yes, cutOff };
 }
 console.log(JSON.stringify(out));

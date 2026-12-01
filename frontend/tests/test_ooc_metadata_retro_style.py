@@ -57,7 +57,7 @@ def test_metadata_classifier_exists_and_is_gated():
 def test_reload_render_honors_the_metadata_mark():
     js = _read("static/js/chatRenderer.js")
     fn = js[js.index("const _ooc = detectOocAside(text);"):]
-    fn = fn[:fn.index("wrap.dataset.raw = text;")]
+    fn = fn[:fn.index("wrap.dataset.raw =")]
     assert "applyOocClassFromMetadata(wrap, metadata, role)" in fn, \
         "addMessage (the reload/settled render) must style a marker-LESS row the server marked OOC"
     # the marker path keeps priority (it also strips the markers from the display text)

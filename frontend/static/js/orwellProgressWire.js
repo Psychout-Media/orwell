@@ -91,5 +91,30 @@
   window.addEventListener("orwell:ws-resync", function () {
     try { if (ctrl && ctrl.state() !== "idle" && started) ctrl.fail("The game restarted and this turn was interrupted.", { onRetry: retrySend }); } catch (_) {}
   });
+  // ORW-1342: a server restart (deploy) on an open page, through the same status component. A drop of a live socket shows "Updating... reconnecting" on its own line (an idle
+  // page has no turn line); the reconnect clears it - with "Updated - you're back" when the hello named a NEW build, and one quiet line for a player who returns after an update.
+  var rctrl = null, updated = null, rTimer = null;
+  function rc() { if (!rctrl) rctrl = P.create({ id: "restart", host: "default", label: "Updating... reconnecting", slowMs: 3600000 }); return rctrl; }
+  function clearLater(ms) { if (rTimer) clearTimeout(rTimer); rTimer = setTimeout(function () { rTimer = null; try { if (rctrl) rctrl.done(); } catch (_) {} }, ms); }
+  window.addEventListener("orwell:ws-dropped", function () {
+    try {
+      if (rTimer) { clearTimeout(rTimer); rTimer = null; }
+      updated = null;
+      rc().reconnecting("Updating... reconnecting");
+    } catch (_) {}
+  });
+  window.addEventListener("orwell:ws-updated", function (e) {
+    try {
+      updated = (e && e.detail) || {};
+      if (updated.returning) { rc().stage("The game was updated while you were away. Nothing was lost."); updated = null; clearLater(8000); }
+    } catch (_) {}
+  });
+  window.addEventListener("orwell:ws-active", function () {
+    try {
+      if (!rctrl || rctrl.state() !== "reconnecting") return;
+      if (updated) { rc().stage("Updated - you're back."); updated = null; clearLater(4000); }
+      else rctrl.done();
+    } catch (_) {}
+  });
   window.OrwellProgressWire = { _onChatFrame: onChatFrame, _begin: begin };
 })();
