@@ -6,6 +6,7 @@ All modules should import from here instead of accessing files directly.
 """
 
 import os
+import re
 import json
 import time
 import logging
@@ -599,6 +600,27 @@ GAME_UI_CONTROL_SECTION = (
 )
 
 _GAME_BUILD_FALSEY = {"0", "false", "no", "off", ""}
+
+
+def world_first_enabled() -> bool:
+    """World first (ORW-1247, turn-contract step 2): the turn order where the world settles before the narrator's prompt is built. OFF by default; ``ORWELL_WORLD_FIRST=1|true|yes|on`` turns
+    it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read ONLY here: the engine reads no environment for it, the front end passes the per-turn opt-in (`worldFirst`) on the calls that
+    open a turn, so a headless, calibration or seeded driver (which never passes it) takes exactly the paths it always did. Read per call so an operator can flip it without a restart."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_WORLD_FIRST", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+_FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
+_FELT_MINUTES_SENTENCE = re.compile(r"Always set `feltMinutes` [^.]*\. ")  # the one prose sentence that asks for it
+
+
+def without_felt_minutes_text(text: str) -> str:
+    """World first (TC-2.2): the narrator and the extraction models never set or propose the clock. Under ``world_first_enabled()`` return an instruction text with its ``"feltMinutes":<...>`` field
+    description removed (the rest of the JSON shape is untouched); with the setting off return ``text`` itself, byte for byte."""
+    if not world_first_enabled():
+        return text
+    return _FELT_MINUTES_SENTENCE.sub("", _FELT_MINUTES_FIELD.sub("", text))
 
 
 def game_build_enabled() -> bool:
