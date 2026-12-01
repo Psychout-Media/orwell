@@ -40,6 +40,16 @@ export interface RepetitionReport {
   copiedExampleSpans: number;
   replayRepeats: number;
   replayNamedInBrief: number;
+  /** ORW-510: re-introductions by full name (the @[ ] tag excluded) and gesture habits an earlier turn used (any subject), per 1,000 sentences. */
+  fullNameRepeatsPer1000: number;
+  wornGestureRepeatsPer1000: number;
+  /** ORW-510: of those, how many the brief named just before they aired (the "Already introduced" and "Gestures worn" lines). */
+  replayFullNameRepeats: number;
+  replayFullNameNamed: number;
+  replayWornGestureRepeats: number;
+  replayWornGestureNamed: number;
+  /** ORW-510: lines that open on a speaker tag followed by prose, per 1,000 sentences. */
+  tagProseLinesPer1000: number;
   seasonLine: string;
   tics: TicReport;
   topPhrases?: { openers: Array<[string, number]>; closers: Array<[string, number]> };
@@ -144,7 +154,8 @@ export function measure(turns: readonly string[], roster: readonly NarrationRost
   const seenFrames = new Set<string>();
   const gramTurns = new Map<string, number>();
   let rec: NarrationUse = emptyNarrationUse();
-  let replayRepeats = 0, replayNamed = 0;
+  let replayRepeats = 0, replayNamed = 0, fnRep = 0, fnNamed = 0, wgRep = 0, wgNamed = 0;
+  const firstOf = new Map(roster.map((r) => [r.id, (r.name.match(/[\p{L}][\p{L}'’-]*/gu) ?? [])[0] ?? ""]));
   for (const t of turns) {
     const sents = sentencesOf(t);
     sentences += sents.length;
@@ -163,7 +174,7 @@ export function measure(turns: readonly string[], roster: readonly NarrationRost
     for (const s of sents) { const w = words(s); for (let i = 0; i + 4 <= w.length; i++) grams.add(w.slice(i, i + 4).join(" ")); }
     for (const g of grams) gramTurns.set(g, (gramTurns.get(g) ?? 0) + 1);
     // replay the live record: what the brief section would have said just before this turn, and which repeats it names
-    const section = narrationUsageSection(rec, Object.keys(rec.guests), (id) => id) ?? "";
+    const section = narrationUsageSection(rec, [...new Set([...Object.keys(rec.guests), ...rec.fullNamed])], (id) => (firstOf.has(id) ? roster.find((r) => r.id === id)!.name : id)) ?? "";
     const out = recordNarration(rec, t, roster);
     const before = rec;
     rec = out.record;
@@ -174,6 +185,12 @@ export function measure(turns: readonly string[], roster: readonly NarrationRost
     if (x.closer && before.closers.includes(x.closer)) replayNamed += named([x.closer]);
     for (const g of x.gestures) if (before.guests[g.id]?.gestures.includes(g.phrase)) replayNamed += named([g.phrase]);
     for (const l of x.lines) if (before.guests[l.id]?.lines.includes(l.phrase)) replayNamed += named([l.phrase]);
+    fnRep += out.check.fullNameRepeats;
+    wgRep += out.check.wornGestureRepeats;
+    const introLine = section.split("\n").find((l) => l.startsWith("- Already introduced:")) ?? "";
+    const seenFn = new Set(before.fullNamed);
+    for (const id of x.fullNames) { if (seenFn.has(id) && introLine.includes(firstOf.get(id) ?? "\u0000")) fnNamed++; seenFn.add(id); }
+    for (const h of new Set(x.habits)) if ((before.gfreq[h] ?? 0) > 0 && section.includes(`"${h}"`)) wgNamed++;
   }
   let repPhrases = 0;
   for (const n of gramTurns.values()) if (n >= 2) repPhrases += n - 1;
@@ -207,6 +224,13 @@ export function measure(turns: readonly string[], roster: readonly NarrationRost
     copiedExampleSpans: copiedSpans,
     replayRepeats,
     replayNamedInBrief: replayNamed,
+    fullNameRepeatsPer1000: per1000(rec.fullNameRepeats),
+    wornGestureRepeatsPer1000: per1000(rec.wornGestureRepeats),
+    replayFullNameRepeats: fnRep,
+    replayFullNameNamed: fnNamed,
+    replayWornGestureRepeats: wgRep,
+    replayWornGestureNamed: wgNamed,
+    tagProseLinesPer1000: per1000(rec.tagProseLines),
     tics: measureTics(turns),
     seasonLine: narrationSeasonLine(rec) + ` (record-check total per 1000: ${repeatsPer1000(rec)})`,
     ...(opts.showPhrases ? { topPhrases: { openers: sorted(openerCount), closers: sorted(closerCount) } } : {}),

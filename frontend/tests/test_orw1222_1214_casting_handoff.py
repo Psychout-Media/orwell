@@ -175,3 +175,18 @@ def test_the_heal_still_clears_an_unstated_guess_across_the_whole_season(monkeyp
     agent_loop._GENDER_HEAL_DONE.discard(agent_loop._belt_key(U))
     assert _run(agent_loop._heal_unstated_player_gender(U, "I'm Sam\nlet's go", whole_season=True)) is True
     assert sent == [{"genderPresentation": "unset"}]
+
+
+def test_a_gender_stated_at_the_start_of_a_long_season_is_still_in_the_season_words(monkeypatch):
+    """ORW-1214 follow-up: the casting answer is the FIRST player row; over 20,000 characters of later play must not push it out
+    (the heal re-arms on every restart, so a tail-only read would clear the saved gender on the next turn after one)."""
+    sess = _season_session()
+    sess.history.extend(ChatMessage(role="user", content="I walk to the kitchen and wait. " * 40, metadata={"phase": "game"})
+                        for _ in range(40))
+    words = chat_routes.season_player_words(sess, True)
+    assert len(words) > 20000 and "I am a man" in words
+    sent = _engine(monkeypatch)
+    agent_loop._GENDER_HEAL_DONE.discard(agent_loop._belt_key(U))
+    assert _run(agent_loop._heal_unstated_player_gender(U, words)) is False
+    assert sent == []
+    agent_loop._GENDER_HEAL_DONE.discard(agent_loop._belt_key(U))

@@ -7,7 +7,7 @@ import type { GameStateView } from "../../src/ports/GameSession";
 /** A9 H2 - the premiere prompt switches on `premiere.entrance`; absent => the old champagne-circle text, byte-identical. Roles only. */
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 // ORW-672 / 0201: re-pinned again - the bed rush instruction joined the bedroom pick. ORW-466: re-pinned - the bedroom pick no longer names the stale "bedroom a"/"bedroom b" (the season's themed names come from the whereabouts).
-const PREMIERE_SHA = "550c590ac4b4decde677a05a46b8e5f5d04bc7f1a358923d46c7930f293d6506";
+const PREMIERE_SHA = "fe26a81f248199f4d6f78eac14262d680816ea7480998f4ab6c7dd0a2bb69928";
 
 function board(): GameStateView {
   const s = new GameSessionAdapter();

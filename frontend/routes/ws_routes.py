@@ -821,6 +821,11 @@ async def ws_session(websocket: WebSocket) -> None:
             _adm_stamp = _turn_inflight.admit_pin(_adm_key)
             _run_started = False
             try:
+                # ORW-1218: the admission read above is the freshest engine beat there is, and the FE's own CAS token (`_LAST_BEAT_SEQ`) was never told about it, so the turn's first engine write carried
+                # the number from before casting finished and drew a `stale-beat` 409. Hand the token the fresh read, unless a run is live (its own writes are mid-flight against the token it holds).
+                if not agent_runs.is_active(sock["canonical"]):
+                    from routes.chat_helpers import _refresh_beat_seq
+                    _refresh_beat_seq(user, _st)
                 producer = _turn_stream_factory(d, sock["canonical"], user)
                 # queue-don't-cancel for GAME turns (ADR 0012 / 0064-C) — two windows serialize behind
                 # one canonical run; the result fans out as chat ``event`` frames (not inline on cid).
