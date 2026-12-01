@@ -49,6 +49,7 @@ describe("B3-4: only a genuinely hostile approach folds a fight; a kind answer f
   it("ORW-839: a milestone ask by a houseguest who holds an open record of their own leaves that record open (the scripted talking player, the first seed that gets there)", async () => {
     // PRECONDITION (the scan): a houseguest steps up to the player with a milestone question (not their goal's) while holding an open record aimed at the player. The house-mix
     // games above (seeds 11-13, 700 messages) never got there; with the scripted talking player a 2026-11-24 search found it in 18 of 40 seeds, so the scan finds one in 1..12.
+    // ORW-1159 drift: the conversation tether moves who walks where, so the seasons moved (5, 6, 2, 1 no longer reach it: those seasons end after 420-1500 messages without the ask); probe found 7, 10, 11, 12 reach it and pass every assertion.
     type Seen = { npc: string; asked: string; open: string[] };
     const memo = new WeakMap<object, { last: string; open: Map<string, string[]>; goal: Set<string> }>();
     let seen: Seen | undefined;
@@ -79,7 +80,7 @@ describe("B3-4: only a genuinely hostile approach folds a fight; a kind answer f
       m.goal = new Set(Object.keys(s.live.goalApproaches ?? {}));
       return hit;
     };
-    const at = await firstStop(milestoneAskOnOpenRecord, wfScan([2, 1], "a milestone ask by a houseguest who holds an open record"));
+    const at = await firstStop(milestoneAskOnOpenRecord, wfScan([7, 10, 11, 12], "a milestone ask by a houseguest who holds an open record"));
     expect(seen, "the stop recorded the ask").toBeDefined();
     const recs = ((at.sess as Sess).live.aimedAtPlayer ?? []).filter((r) => seen!.open.includes(r.id));
     expect(recs.length).toBe(seen!.open.length);

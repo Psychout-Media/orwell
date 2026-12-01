@@ -676,6 +676,10 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
     from src import log_rings as _rings
     t0 = _t.monotonic()
     res = None
+    # ORW-1206 Fix B: a write whose text names someone outside this season's house is refused before it reaches the engine
+    # (the engine checks the ids a write carries, not the names in its text). Raises UnknownHouseguestError; logged as a soft-fail.
+    from src import orwell_roster_guard
+    await orwell_roster_guard.check_write(name, args, user)
     if name not in engine_read_cache.PURE_READS:
         engine_read_cache.invalidate(user)  # ORW-166: a possible mutation starts - nothing cached for this user may be served or joined
     if name in _DISCLOSURE_TOOLS:
@@ -731,6 +735,8 @@ async def update_casting(fields: dict | None = None, user: str | None = None) ->
                # normalizes synonyms (pronouns/gender/…) and validates the value; dropping it
                # here silently severed the schema-advertised field from the engine (PR #1346).
                "genderPresentation",
+               # ORW-1176: the player's age and look, asked during casting ("unstated" = declined).
+               "playerAge", "playerAppearance",
                # The cast photo is the FIRST casting step (optional/skippable): the FE records
                # how it was handled — "uploaded" (photo finalized) or "skipped". A plain string
                # scalar, so the generic `elif str(value).strip()` branch below carries it through.
@@ -1665,12 +1671,14 @@ async def form_alliance(name: str, members: list, expected_beat_seq: int | None 
     return await _call("formAlliance", args, user=user)
 
 
-async def join_alliance(alliance_id: str, expected_beat_seq: int | None = None, user: str | None = None, name: str | None = None) -> dict:
+async def join_alliance(alliance_id: str, expected_beat_seq: int | None = None, user: str | None = None, name: str | None = None, inviter: str | None = None) -> dict:
     """Feature 0107 Phase B — the player ACCEPTS an NPC's pitch and joins their named alliance. The
     engine is the single authority: only a live pitch (the player is `knownTo` but not yet a member)
     AND a close-enough bond with the founder lets them in — a cold "add me" is refused. 0065 Part A —
     the optional `expected_beat_seq` CAS token threads in only when provided."""
-    args: dict = {"allianceId": alliance_id}
+    args: dict = {"allianceId": alliance_id} if alliance_id else {}
+    if inviter:
+        args["inviter"] = inviter  # ORW-1178: the houseguest who invited the player and heard the yes; the engine joins the alliance they are really in (or founds one with them)
     if name:
         args["name"] = name  # ORW-509: the group's own name, authored by the narrator; the engine accepts it only under its naming rules
     if expected_beat_seq is not None:
@@ -1763,7 +1771,7 @@ async def call_in_favor(npc_id: str, ask: str | None = None, expected_beat_seq: 
 
 
 async def ask_to_talk_alone(npc_id: str, room: str | None = None, private: bool | None = None,
-                            expected_beat_seq: int | None = None, user: str | None = None) -> dict:
+                            expected_beat_seq: int | None = None, user: str | None = None, invited: bool | None = None) -> dict:
     """ORW-727b - the player asks a houseguest for a private word, or to come over. The engine picks the room, asks the
     houseguest's own consent and places both; returns the Vault-free `{outcome, room?, roomName?}` (never a reason or a number);
     null (None) pre-game or for an unknown houseguest."""
@@ -1772,6 +1780,8 @@ async def ask_to_talk_alone(npc_id: str, room: str | None = None, private: bool 
         args["room"] = room
     if private is not None:
         args["private"] = bool(private)
+    if invited:
+        args["invited"] = True  # ORW-1174: the houseguest in the player's room just invited the player along: their invitation is their consent
     if expected_beat_seq is not None:
         args["expectedBeatSeq"] = expected_beat_seq
     return await _call("askToTalkAlone", args, user=user)
@@ -1897,6 +1907,8 @@ async def record_open_ledger(entry: dict, user: str | None = None) -> dict:
         args["parties"] = list(entry["parties"])
     if entry.get("about"):  # slice 2: who or what a claim concerns, free text (optional)
         args["about"] = entry["about"]
+    if entry.get("due"):  # ORW-1177: a dated plan's day (today or tomorrow) and part of day; the engine counts the day itself
+        args["due"] = dict(entry["due"])
     if entry.get("claim"):  # 0155 (ORW-330 slice 6): the structured claim, when the entry is one; the engine gives it its truth
         args["claim"] = dict(entry["claim"])
     return await _call("recordOpenLedger", args, user=user)
@@ -2001,11 +2013,14 @@ async def get_portrait_prompt(houseguest_id: str, user: str | None = None) -> di
     return await _call("getPortraitPrompt", {"id": houseguest_id}, user=user)
 
 
-async def note_message(message_id: str, user: str | None = None) -> dict:
+async def note_message(message_id: str, user: str | None = None, with_ids: list | None = None) -> dict:
     """Announce ONE player message to the engine clock (per-message pacing): the engine steps
     the in-game clock one message-step, idempotent per ``message_id`` (a retry / two-window
-    re-drive bills nothing). Returns ``{ accepted }``. Closed-set time only, no Vault."""
-    return await _call("noteMessage", {"messageId": str(message_id)}, user=user)
+    re-drive bills nothing). Returns ``{ accepted }``. Closed-set time only, no Vault.
+    ORW-1159: ``with_ids`` names the houseguests of a scene fold still staged from the last reply; they are
+    in the conversation, so the engine keeps them in the player's room through the tick this message steps."""
+    ids = [str(i) for i in (with_ids or []) if isinstance(i, str) and i]
+    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {})}, user=user)
 
 
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:
@@ -2374,7 +2389,7 @@ def last_pending(user=None):
     return _LAST_PENDING.get(user or "")
 
 
-async def resolve_player_move(text: str, idempotency_key: str | None = None, user: str | None = None, previous_reply: str | None = None, skip: list | None = None) -> dict:
+async def resolve_player_move(text: str, idempotency_key: str | None = None, user: str | None = None, previous_reply: str | None = None, skip: list | None = None, max_legs: int | None = None) -> dict:
     """ORW-419 (intent-first moves): ask the engine to resolve the PLAYER'S OWN move from their message text, BEFORE the
     narrator runs. The engine parses the words, moves the player through the same code as ``moveTo`` (a comp/ceremony pin
     refuses it in fiction) and records the Vault-free ``playerMove`` ``{from, to}`` / ``{refused, reason}`` on the turn
@@ -2387,4 +2402,6 @@ async def resolve_player_move(text: str, idempotency_key: str | None = None, use
         args["idempotencyKey"] = str(idempotency_key)
     if skip:  # ORW-1014: the act-first round already decided this message's move and/or bed claim; the other resolvers in the seam still run
         args["skip"] = [str(x) for x in skip if x in ("move", "bed")]
+    if max_legs is not None:  # ORW-1135: the act-first caller caps the legs of the search it commits (and takes the 'right here' result for a target already in the room)
+        args["maxLegs"] = int(max_legs)
     return await _call("resolvePlayerMove", args, user=user)

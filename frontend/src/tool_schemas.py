@@ -2027,6 +2027,14 @@ FUNCTION_TOOL_SCHEMAS = [
                             "Never inferred from their name — only record this from what they actually said."
                         ),
                     },
+                    "playerAge": {
+                        "type": "string",
+                        "description": "Their age as a number, from what they said (ORW-1176). \"unstated\" records that they chose not to say. Never guessed.",
+                    },
+                    "playerAppearance": {
+                        "type": "string",
+                        "description": "Their look in their own words: build, hair, what they usually wear (ORW-1176). \"unstated\" records that they chose not to say. Never guessed from a name or a photo.",
+                    },
                 },
                 "required": [],
             },

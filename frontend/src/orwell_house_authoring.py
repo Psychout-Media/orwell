@@ -113,10 +113,26 @@ async def author_house(brief: Optional[dict], seed, llm_fn: LlmFn, write_fn: Wri
 _DONE: set = set()  # (user, seed) that already authored (accepted or not): one bounded call per season, never a second grind
 
 
+def _ledger_done(owner: Optional[str], seed) -> bool:
+    try:
+        from src import orwell_warm_ledger
+        return orwell_warm_ledger.step_done(owner, seed, orwell_warm_ledger.HOUSE)
+    except Exception:  # failsoft-ok: a ledger read failure is the old in-memory behaviour
+        return False
+
+
+def _ledger_mark(owner: Optional[str], seed) -> None:
+    try:
+        from src import orwell_warm_ledger
+        orwell_warm_ledger.mark_step(owner, seed, orwell_warm_ledger.HOUSE)
+    except Exception:  # failsoft-ok: best-effort-persistence
+        pass
+
+
 async def run_house(seed, owner: Optional[str]) -> dict:
     """Resolve the live model + the engine write-back and author the house for the warmed season. Idempotent per (user, seed); fail-soft."""
     key = (owner or "default", str(seed))
-    if key in _DONE:
+    if key in _DONE or _ledger_done(owner, seed):
         return {"accepted": False, "attempts": 0, "rejected": {}, "reason": "already-ran"}
     _DONE.add(key)
     try:
@@ -130,7 +146,9 @@ async def run_house(seed, owner: Optional[str]) -> dict:
         async def _write(proposal: dict) -> dict:
             return await orwell_engine.record_cast_genesis(proposal, user=owner)
 
-        return await author_house(genesis.generate_season_brief(int(seed)), seed, llm_fn, _write)
+        res = await author_house(genesis.generate_season_brief(int(seed)), seed, llm_fn, _write)
+        _ledger_mark(owner, seed)  # ORW-1205: one house per season, across restarts too
+        return res
     except Exception as e:
         _DONE.discard(key)  # the call itself failed (a provider error): a retried warm may try again
         from src import log_rings  # #1599: fail-soft, never silent

@@ -222,6 +222,48 @@ slow_steps_check() {
   fi
 }
 
+# ORW-1207: "healthy" said nothing about a failed orwell-* unit or about how the game's turns went. Any orwell-* unit in the systemd
+# failed state is a warning that names it (a stale one is cleared with `systemctl reset-failed <unit>`).
+failed_units_check() {
+  local failed
+  failed="$(systemctl list-units 'orwell-*' --state=failed --no-legend --plain 2>/dev/null | awk 'NF {print $1}' | paste -sd' ' -)"
+  [[ -z "$failed" ]] || warn "systemd unit(s) in failed state: ${failed} (check: systemctl status <unit>; journalctl -u <unit>; clear a stale one: systemctl reset-failed <unit>)"
+}
+
+# ORW-1207: one line from the front end's sync ledger (rows keyed by user): of the last 20 game turns, how many desynced, how many
+# were re-grounded, had an unvoiced beat, had a forced advance, or had no narrator tool call. Warn when more than half desynced.
+# Read with python3 (no sqlite3 on the box); a missing or unreadable ledger is one info line.
+turn_health_check() {
+  local f="${ORWELL_SYNC_LEDGER:-${APP_DIR}/frontend/data/orwell_sync_ledger.json}" line
+  [[ -r "$f" ]] || { info "turn health: no sync ledger yet (${f##*/})"; return 0; }
+  line="$(python3 - "$f" 2>/dev/null <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+rows = [r for v in d.values() if isinstance(v, list) for r in v if isinstance(r, dict)]
+rows.sort(key=lambda r: r.get("ts") if isinstance(r.get("ts"), (int, float)) else 0)
+rows = rows[-20:]
+def belts(r):
+    b = r.get("beltsFired")
+    return [str(k).lower() for k in b] if isinstance(b, dict) else []
+def tools(r):
+    t = r.get("toolsCalled")
+    return len(t) if isinstance(t, list) else 0
+n = len(rows)
+des = sum(1 for r in rows if r.get("desyncDetected") is True)
+rg = sum(1 for r in rows if any("reground" in k for k in belts(r)))
+unv = sum(1 for r in rows if any("unvoiced" in k for k in belts(r)))
+fa = sum(1 for r in rows if any(k.startswith("forced-") for k in belts(r)))
+nt = sum(1 for r in rows if tools(r) == 0)
+print("%d %d %d %d %d %d" % (n, des, rg, unv, fa, nt))
+PY
+)" || line=""
+  [[ -n "$line" ]] || { info "turn health: sync ledger unreadable (${f##*/})"; return 0; }
+  local n des rg unv fa nt
+  read -r n des rg unv fa nt <<<"$line"
+  local msg="turn health (last 20 game turns): desync ${des}, re-grounded ${rg}, unvoiced beats ${unv}, forced advances ${fa}, turns with no narrator tool call ${nt} (of ${n} turns)"
+  if (( n > 0 && des * 2 > n )); then warn "$msg"; else info "$msg"; fi
+}
+
 # DEPLOY-10: nothing anywhere warned about disk pressure on the (12 GB default) LXC disk — it
 # accumulates saves, generated portraits, the fastembed model cache, and (per DEPLOY-9/13/14)
 # backups/logs. A plain `df`-based threshold check, same pass/warn idiom as everything else here.
@@ -336,6 +378,12 @@ token_security_check() {
   fi
 }
 
+# ORW-1173: ORWELL_INTERNAL_TOKEN unset => no ops script can authenticate to /api/admin/ops/*. The check lives in deploy/ensure-internal-token.sh (never prints the value).
+internal_token_check() {
+  [[ -f "$ENV_FILE" && -r "${APP_DIR}/deploy/ensure-internal-token.sh" ]] || return 0
+  bash "${APP_DIR}/deploy/ensure-internal-token.sh" --check "$ENV_FILE" || true
+}
+
 # The HTTP status of the FE health probe ("000" = no answer at all). Any real status — even a
 # 401 from an auth-gated build — proves the front-end PROCESS is up and serving.
 fe_http_code() { curl -s -m 5 -o /dev/null -w '%{http_code}' "${FE_BASE}/api/orwell/health" 2>/dev/null; }
@@ -385,7 +433,7 @@ journal_tail() {
 }
 
 # ORW-206: an update held back because a game is live (orwell-update.sh writes data/ops/update-deferred
-# while it waits; it proceeds by itself once the game is idle, or at the max-defer limit).
+# while it waits; it proceeds by itself once the game is idle; the max-defer limit only raises an alert, ORW-1074).
 update_deferred_check() {
   local f="${ORWELL_RUN_DIR:-/run/orwell}/update-deferred" until_epoch now text
   [[ -f "$f" && ! -L "$f" ]] || return 0
@@ -512,6 +560,7 @@ diagnose() {
   fi
   [[ -f "${APP_DIR}/dist/main.js" ]] && pass "build artifact: dist/main.js" || fail "build artifact missing — run: bash ${APP_DIR}/deploy/orwell-update.sh"
   update_deferred_check
+  internal_token_check
   token_security_check
   engine_http_ok       && pass "engine /health answers"        || fail "engine /health answers (${ENGINE_BASE}/health)"
   # DEPLOY-12 (B2): report which opt-in "living house" behavioral-fidelity layers are live, so an
@@ -521,6 +570,8 @@ diagnose() {
   # DEPLOY-11: surface a silent fastembed→deterministic degradation.
   embeddings_check
   slow_steps_check
+  failed_units_check
+  turn_health_check
   engine_serves_tools  && pass "engine serves player tools"    || fail "engine serves player tools"
   # An engine that ANSWERS while its unit is inactive/missing is running OUTSIDE systemd (a stray
   # manual process). Restarting the unit would fight it for the port — name the situation instead.

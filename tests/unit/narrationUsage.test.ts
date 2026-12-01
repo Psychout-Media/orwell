@@ -122,6 +122,28 @@ describe("the brief section", () => {
   });
 });
 
+describe("ORW-1217: the worn openings are legible and carry one positive instruction", () => {
+  const FULL = "Alexa Quill lifts her chin. Bram Torrey lifts a hand. Down the hall a door clicks shut.";
+  const worn = recordNarration(recordNarration(emptyNarrationUse(), FULL, ROSTER).record, "Alexa Quill lifts her glass. Bram Torrey lifts his coat. Rain ticks on the glass.", ROSTER).record;
+  it("prints a full name as one name slot, not two", () => {
+    const text = narrationUsageSection(worn, ["npc:1"], (i) => i)!;
+    expect(text).not.toContain("{n} {n}");
+    expect(text).toContain('"<name> lifts"');
+  });
+  it("tells the narrator, on the openings line itself, one positive way to begin differently", () => {
+    const line = narrationUsageSection(worn, ["npc:1"], (i) => i)!.split("\n").find((l) => l.startsWith("- Openings used"))!;
+    expect(line).toContain("begin this turn's sentences another way");
+    expect(line).toMatch(/place|sound|object/);
+    expect(/\b(never|do not|don't)\b/i.test(line)).toBe(false);
+  });
+  it("still names the worn shape (the metric is unchanged) and stays inside the cap", () => {
+    const text = narrationUsageSection(worn, ["npc:1"], (i) => i)!;
+    expect(worn.freq["{n} {n} lifts"]).toBe(2);
+    expect(text).toContain("<name> lifts");
+    expect(text.length).toBeLessThanOrEqual(NU_SECTION_MAX_CHARS);
+  });
+});
+
 describe("the section is hard-capped, season-long for worn frames, and anchored", () => {
   const roster = Array.from({ length: 16 }, (_, i) => ({ id: `npc:${i + 1}`, name: `Person${"abcdefghijklmnop"[i]}${"qrstuvwxyzabcdef"[i]} Surname${"abcdefghijklmnop"[i]}` }));
   const season = (turns: number): ReturnType<typeof emptyNarrationUse> => {

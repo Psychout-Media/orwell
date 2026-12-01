@@ -559,9 +559,10 @@ async def do_search_chats(query: str, limit: int = 20, owner: str | None = None)
     will only see legacy/null-owner rows.
     """
     try:
-        from src.session_search import search_session_messages
+        from src.session_search import current_season_only, search_session_messages
 
-        results = search_session_messages(query, limit=limit, owner=owner)
+        # ORW-1051: the narrator's chat search never returns a line from an earlier season of the same chat.
+        results = current_season_only(search_session_messages(query, limit=limit, owner=owner))
         if not results:
             return {"results": f"No chats found matching \"{query}\"."}
 
@@ -4952,6 +4953,14 @@ async def do_create_character(
             return {"error": await _refusal_with_warm(owner, _authoring_latch.refusal_message()), "exit_code": 1}
     except Exception as e:
         logger.warning("[enrichment] strict genesis pre-finalize gate failed open for %s: %s", owner, e)
+    # ORW-1205: the interview's final step checks move-in readiness: anything unfinished is (re)started now and its
+    # named stage is on /cast-progress for the casting status. The house-entry gate below still holds the first
+    # scene until the profiles are written; photos and the move-in snapshot keep finishing in the background.
+    try:
+        from src import orwell_prewarm as _pw_ready
+        await _pw_ready.ensure_ready(owner)
+    except Exception as e:  # failsoft-ok: the check must never block the finalize
+        logger.info("[cast] readiness check skipped for %s: %s", owner, e)
     try:
         res = await orwell_engine.create_character(
             player_name,

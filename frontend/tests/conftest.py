@@ -378,6 +378,22 @@ def _isolate_season_checklist_store(tmp_path, monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_warm_ledger_store(tmp_path, monkeypatch) -> None:
+    """ORW-1205: the durable warm + photo ledger (`orwell_warm_ledger.LEDGER_PATH`, under `DATA_DIR`) remembers which
+    casting steps ran and how many cast photos a season paid for, so a shared file would carry one test's season into
+    the next (a "genesis already committed" or a spent image budget). Redirect it per test, with the cast-activity
+    marker the updater reads."""
+    try:
+        import src.orwell_warm_ledger as _wl
+        import src.orwell_prewarm as _pw
+    except Exception:
+        return
+    monkeypatch.setattr(_wl, "LEDGER_PATH", tmp_path / "orwell_warm_ledger.json")
+    monkeypatch.setattr(_pw, "activity_marker_path", lambda: str(tmp_path / "cast-activity"))
+    _pw._WORLD.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_cast_authoring_ledger() -> None:
     mod = sys.modules.get("src.orwell_cast_authoring")
     if mod is not None:
@@ -581,3 +597,15 @@ def pytest_runtest_teardown(item, nextitem):
                     fd.finish(request)  # runs the fixture's teardown (stops the stack) and clears its cached result: the rerun's setup boots a new one
                 except Exception:  # a stack that will not stop cleanly must not hide the test's own failure
                     pass
+
+
+@pytest.fixture(autouse=True)
+def _season_boundary_marker_never_leaks_between_tests():
+    """ORW-1051: a season created or reset for an owner leaves a one-shot marker that the owner's NEXT chat turn consumes (routes.chat_helpers._PENDING_SEASON_BOUNDARY).
+    A test that creates a season must not hand its marker to a later test that happens to use the same owner name."""
+    try:
+        from routes import chat_helpers
+        chat_helpers._PENDING_SEASON_BOUNDARY.clear()
+    except Exception:
+        pass
+    yield

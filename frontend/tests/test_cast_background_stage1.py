@@ -129,9 +129,10 @@ def test_the_slot_is_released_before_the_vision_check(env, monkeypatch):
     assert i < log.index(("check-end", "prompt 1"))  # the second shot began while the first was still being checked
 
 
-def test_the_reshoot_cap_default_is_todays_behaviour(env):
-    assert P.check_reshoot_cap() == 1 + P.PHOTO_CHECK_RETRY_BOUND == 3
-    assert P.photo_check_retry_bound() == P.PHOTO_CHECK_RETRY_BOUND
+def test_the_reshoot_cap_default_is_one_retry_per_npc(env):
+    # ORW-1205 (Kevin 2026-12-01): one retry per NPC per season, the in-pass re-shoot; no upgrader retries by default
+    assert P.check_reshoot_cap() == 1
+    assert P.photo_check_retry_bound() == 0
 
 
 def _failing_check(monkeypatch):

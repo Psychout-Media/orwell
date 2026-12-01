@@ -250,10 +250,12 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "resolvePlayerMove":
       if (!isStr(args["text"])) refuse("text", "a non-empty string (the player's own message)");
       if (args["skip"] !== undefined && (!Array.isArray(args["skip"]) || !(args["skip"] as unknown[]).every((x) => x === "move" || x === "bed"))) refuse("skip", "an array of \"move\" and/or \"bed\" when present");
+      if (args["maxLegs"] !== undefined && (typeof args["maxLegs"] !== "number" || !Number.isInteger(args["maxLegs"]) || args["maxLegs"] < 1)) refuse("maxLegs", "a whole number of legs, at least 1, when present"); // ORW-1135
       guardSyncFields(true); // optional expectedBeatSeq + idempotencyKey
       return;
     case "noteMessage":
       if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
+      if (args["withIds"] !== undefined && (!Array.isArray(args["withIds"]) || !(args["withIds"] as unknown[]).every((x) => typeof x === "string"))) refuse("withIds", "an array of houseguest ids when present (those in a scene fold still staged from the last reply)");
       return;
     case "moveHouseguest":
       // ADR 0009 — record a narrated NPC relocation: a houseguest id + a room name (both strings).
@@ -290,7 +292,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       return;
     case "joinAlliance": // 0107 Phase B
       guardSyncFields(false);
-      if (!isStr(args["allianceId"])) refuse("allianceId", "an alliance id (string)");
+      if (!isStr(args["allianceId"]) && !isStr(args["inviter"])) refuse("allianceId", "an alliance id (string), or `inviter` (the houseguest id who invited the player)");
       if (args["name"] !== undefined && !isStr(args["name"])) refuse("name", "a name (string) or omitted"); // ORW-509
       return;
     case "confide":
@@ -317,6 +319,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (!isStr(args["npcId"])) refuse("npcId", "a houseguest id (string)");
       if (args["room"] !== undefined && typeof args["room"] !== "string") refuse("room", "a room name (string) when present");
       if (args["private"] !== undefined && typeof args["private"] !== "boolean") refuse("private", "a boolean when present");
+      if (args["invited"] !== undefined && typeof args["invited"] !== "boolean") refuse("invited", "a boolean when present"); // ORW-1174
       return;
     case "exposeSecret":
       // 0093 — out a learned secret. EITHER a real `factId` (a string) OR a `bluff` (a boolean) with a
@@ -785,7 +788,7 @@ export class McpServer {
         return this.deps.session.hangOut(args as { expectedBeatSeq?: number; maxBeats?: number; maxMinutes?: number; untilBandEnd?: boolean; untilClock?: number; untilEvent?: boolean });
       case "noteMessage":
         // Clock-per-message (Coordinator 2026-11-05): the FE announces each PLAYER MESSAGE once (idempotent per messageId); the announcement steps the in-game clock one message-step.
-        return this.deps.session.noteMessage({ messageId: String(args["messageId"]) });
+        return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}) });
       case "makeDeal":
         return this.deps.session.makeDeal(args as unknown as MakeDealReq);
       case "formAlliance": // 0107
@@ -871,6 +874,7 @@ export class McpServer {
           ...(typeof args["expectedBeatSeq"] === "number" ? { expectedBeatSeq: args["expectedBeatSeq"] } : {}),
           ...(typeof args["idempotencyKey"] === "string" && args["idempotencyKey"] !== "" ? { idempotencyKey: args["idempotencyKey"] } : {}),
           ...(Array.isArray(args["skip"]) ? { skip: (args["skip"] as unknown[]).filter((x): x is "move" | "bed" => x === "move" || x === "bed") } : {}),
+          ...(typeof args["maxLegs"] === "number" ? { maxLegs: args["maxLegs"] } : {}),
         });
       case "moveHouseguest":
         // ADR 0009 — record a narrated NPC relocation (open-set; legal-only). Vault-free result.
@@ -891,8 +895,10 @@ export class McpServer {
         return this.deps.session.recordEpisodeTitles(args as unknown as RecordEpisodeTitlesReq);
       case "dayLedger":
         return this.deps.session.dayLedger();
-      case "dailyRecap":
-        return this.deps.session.dailyRecap();
+      case "dailyRecap": {
+        const rd = (args as { rebuildDay?: unknown } | undefined)?.rebuildDay; // ORW-1165: the ops re-issue reads a closed day rebuilt with the current digest (pure read)
+        return this.deps.session.dailyRecap(typeof rd === "number" && Number.isInteger(rd) && rd >= 1 ? { rebuildDay: rd } : undefined);
+      }
       case "hallOfFame":
         return this.deps.session.hallOfFame();
       case "seasonRetrospective":

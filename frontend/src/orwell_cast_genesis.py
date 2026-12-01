@@ -519,9 +519,12 @@ def render_slot_directive(hid: str, d: dict) -> str:
             "the dealt vocation family).") if d.get("physical") else ""
     big = (" BIG PERSONALITY — write them genuinely loud/reactive/unfiltered; do NOT let the accent tone "
            "them down.") if d.get("amplified") else ""
+    _hand = d.get("ledger") if isinstance(d.get("ledger"), dict) else {}
+    # ORW-1127: with a dealt hand, the slot's face comes from that hand (fitted to heritage and age), not the independent pool.
+    _feature = _hand.get("facialFeatures") or d.get("lookFeature")
     look = ("look: visible tattoos ARE part of their look (one of the cast's few inked houseguests — "
             "make the ink specific and personal)") if d.get("ink") else (
-        f"look: NO visible tattoos; distinguishing feature, if any: {d.get('lookFeature')}")
+        f"look: NO visible tattoos; distinguishing feature, if any: {_feature}")
     # T0-6: the dealt FacetLedger hand rides the card as an extra fixed-input clause (absent in a
     # legacy/no-ledger card ⇒ byte-identical output — back-compatible with every existing caller).
     hand = d.get("ledger")
@@ -529,7 +532,7 @@ def render_slot_directive(hid: str, d: dict) -> str:
     if isinstance(hand, dict):
         try:
             from src.orwell_facet_ledger import render_hand
-            rendered = render_hand(hand)
+            rendered = render_hand(hand, hometown=not d.get("dealtHometown"))  # ORW-995: a dealt hometown replaces the size/region hint
             if rendered:
                 hand_clause = f" DEALT FACETS: {rendered}."
         except Exception:  # pragma: no cover - defensive: a ledger hiccup never breaks the card
@@ -541,13 +544,18 @@ def render_slot_directive(hid: str, d: dict) -> str:
         name_clause = (f" NAME ANCHORS (fixed): the surname is {d.get('dealtSurname')}; the person was born around "
                        f"{d.get('birthYear')}. Pick a given name that people born then, with this surname and this "
                        "background, are really given; answer exactly 'GivenName " + str(d.get("dealtSurname")) + "'.")
+    # ORW-995: the engine dealt this slot's HOMETOWN (census frequency); the card shows it, so the writer describes it and never picks one.
+    town_clause = ""
+    if d.get("dealtHometown"):
+        town_clause = (f" HOMETOWN (fixed): {d.get('dealtHometown')}. Write the biography and background from this town; "
+                       "do not choose a different one.")
     return (f"{hid} — cast as: {d.get('role')} ({d.get('roleNote')}); archetype tag: {d.get('archetype')}; "
             f"age ~{d.get('ageLo')}-{d.get('ageHi')} (name from that birth era); {accent}; "
             f"energy: {d.get('energy')}; register: {d.get('register')}; "
             f"expressiveness: {d.get('expressiveness')}; reactivity: {d.get('emotionalRegister')}; "
             f"self-awareness: {d.get('selfAwareness')}; social-gravity: {d.get('socialGravity')}; "
             f"{look}."
-            + phys + big + hand_clause + name_clause)
+            + phys + big + hand_clause + town_clause + name_clause)
 
 
 # ── the envelope vocabulary (mirrors src/engine/castGenesis.ts + genesisConstants.ts) ───────────────────
@@ -653,10 +661,10 @@ _SYSTEM = (
     "casting card's DEALT vocation family (a PHYSICAL COMPETITOR card means a physically credible job in "
     "that family); favor castable, story-rich jobs over generic desk work, and NEVER a job already listed "
     "as taken by an earlier houseguest.\n"
-    '  "hometown": a US hometown (city, state) that fits the season\'s regional flavor. Every houseguest '
-    "comes from a DIFFERENT city — never reuse a hometown listed as taken, and never default to the same "
-    "famous metro: suburbs, small cities, and towns are exactly as castable as big cities (a real cast "
-    "comes from Chula Vista, Waco, and Kenosha as often as from Chicago or San Diego).\n"
+    '  "hometown": the HOMETOWN (fixed) the casting card gives this houseguest, copied exactly (the engine dealt it '
+    "at census frequency and the card shows it; whatever you write here is ignored, so write the biography and "
+    "background from that town). When a card gives none, a US hometown (city, state) that fits the season\'s "
+    "regional flavor, a DIFFERENT city for every houseguest.\n"
     '  "demeanor": a short phrase for how they carry themselves (e.g. "warm but guarded").\n'
     '  "background": a short phrase of life context.\n'
     '  "biography": a 2-3 sentence presentable backstory (their life outside the house), written with NO pronouns '
@@ -1349,7 +1357,16 @@ async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: Wr
     if slot_list:
         try:
             from src.orwell_facet_ledger import mint_facet_ledger
-            hands = mint_facet_ledger(seed, len(roster_ids), [bool(s.get("physical")) for s in slot_list])
+            # ORW-1127: the look is dealt from each slot's heritage and age (the engine's dealt card), not as independent dice.
+            _by = {str(n.get("id")): n for n in (roster or []) if isinstance(n, dict) and n.get("id")}
+            people = []
+            for _i, _hid in enumerate(roster_ids):
+                _c = _by.get(_hid) or {}
+                _age = _c.get("age")
+                if not isinstance(_age, int) or isinstance(_age, bool):
+                    _age = (slot_list[_i].get("ageLo", 0) + slot_list[_i].get("ageHi", 0)) // 2 or None
+                people.append({"ethnicity": _c.get("ethnicity"), "age": _age})
+            hands = mint_facet_ledger(seed, len(roster_ids), [bool(s.get("physical")) for s in slot_list], people)
             if hands and len(hands) == len(slot_list):
                 slot_list = [{**s, "ledger": hands[i]} for i, s in enumerate(slot_list)]
         except Exception as e:  # pragma: no cover - defensive
@@ -1364,6 +1381,9 @@ async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: Wr
             age = card.get("age")
             if len(parts) >= 2 and isinstance(age, int) and 18 <= age <= 99:
                 s_ = {**s_, "dealtSurname": " ".join(parts[1:]), "birthYear": 2026 - age}
+            town = card.get("hometown")
+            if isinstance(town, str) and town.strip():
+                s_ = {**s_, "dealtHometown": town.strip()}
             anchored.append(s_)
         slot_list = anchored
     directives = {hid: slot_list[i] for i, hid in enumerate(roster_ids)} if slot_list else None
@@ -1473,12 +1493,30 @@ def strict_failed(user: Optional[str]) -> bool:
 def genesis_committed(user: Optional[str], seed) -> bool:
     """True iff genesis already committed a skeleton for this user's CURRENT warmed seed — the
     idempotency guard shared by the pre-warm kick and the pre-finalize belt (no duplicate sketch call)."""
-    return seed is not None and _COMMITTED.get(_key(user)) == seed
+    if seed is None:
+        return False
+    if _COMMITTED.get(_key(user)) == seed:
+        return True
+    # ORW-1205: the latch above is process memory; a restart during casting used to re-author the whole skeleton
+    # for the SAME season (new names and looks, so every approved photo was discarded and shot again).
+    try:
+        from src import orwell_warm_ledger
+        if orwell_warm_ledger.step_done(user, seed, orwell_warm_ledger.GENESIS):
+            _COMMITTED[_key(user)] = seed
+            return True
+    except Exception:  # failsoft-ok: a ledger read failure is the old in-memory behaviour
+        pass
+    return False
 
 
 def _mark_committed(user: Optional[str], seed, committed: int) -> None:
     if seed is not None:
         _COMMITTED[_key(user)] = seed
+        try:  # ORW-1205: durable, so a restart never re-authors this season's skeleton
+            from src import orwell_warm_ledger
+            orwell_warm_ledger.mark_step(user, seed, orwell_warm_ledger.GENESIS)
+        except Exception:  # failsoft-ok: best-effort-persistence
+            pass
 
 
 def reset_state(user: Optional[str] = None) -> None:
@@ -1492,6 +1530,11 @@ def reset_state(user: Optional[str] = None) -> None:
     else:
         _STRICT_FAILED.discard(_key(user))
         _COMMITTED.pop(_key(user), None)
+        try:  # ORW-1205: the durable record of this season's skeleton goes with it (a new season starts clean)
+            from src import orwell_warm_ledger
+            orwell_warm_ledger.clear(user)
+        except Exception:  # failsoft-ok: best-effort (a new season's seed replaces the record anyway)
+            pass
         for k in [k for k in _IN_FLIGHT if k[0] == _key(user)]:
             _IN_FLIGHT.pop(k, None)
 

@@ -162,7 +162,8 @@ def test_1051_old_rows_stay_stored_and_viewable():
                    history=_old_season_rows() + [ChatMessage("user", "B", metadata={"season_start": True})])
     assert len(sess.history) == 5
     assert OLD_SEASON not in " ".join(str(m["content"]) for m in sess.get_context_messages(current_season_only=True))
-    assert OLD_SEASON in " ".join(str(m["content"]) for m in sess.get_context_messages())
+    assert OLD_SEASON not in " ".join(str(m["content"]) for m in sess.get_context_messages())  # ORW-1206: current season by default
+    assert OLD_SEASON in " ".join(str(m["content"]) for m in sess.get_context_messages(current_season_only=False))  # still stored
 
 
 def test_1051_recent_seasons_avoid_sets_still_apply_after_the_chat_is_scoped(tmp_path, monkeypatch):

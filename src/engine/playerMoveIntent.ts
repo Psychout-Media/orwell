@@ -61,6 +61,8 @@ const TAKE_VERB = /^(?:take|bring|lead|walk|carry|guide)\s+me\b\s*/;
 const LEAVE_VERB = /^(?:leave|leaves|leaving|exit|exits|exiting|get out of|getting out of|walk out of|walking out of|step out of|stepping out of|head out of|heading out of|go out of|going out of|go out from|walk out from)\b\s*/;
 // Prepositions (and a few adverbs) between the verb and the destination.
 const PREP = /^(?:(?:back|right|straight|over|down|up|out|on)\s+)*(?:(?:in\s*to|into|to|toward|towards|through|in|inside)\b\s*)?(?:(?:back|right|straight|over|down|up)\s+)*(?:(?:to|into)\s+)?/;
+// ORW-1180: a thing IN a room is no room. "get out of the pool" / "get off the sofa" leaves the thing, never the room: the player stays where they are. ("pool" is also a backyard alias, so "leave the pool" read as leaving the backyard.)
+const FEATURE_WORDS = /^(?:(?:the|my|our|a|an|this|that)\s+)?(?:(?:hot|cold|swimming|plunge|kiddie|inflatable)\s+)?(?:pool|tub|bathtub|bath|jacuzzi|spa|hammock|sofa|couch|chair|armchair|lounger|sun ?lounger|deck ?chair|bunk|bed|beds|water|shower)$/;
 const ARTICLE = /^(?:the|my|our|your|this|that|a|an)\s+/;
 // The destination phrase ends at the first of these joiners ("to the kitchen and say hi", "... to talk to X").
 const PHRASE_END = /\s+(?:and|to|so|with|then|because|but|for|while|where|now|please|again|real quick|quickly|slowly|quietly|carefully|silently|alone|together|too|also|first|next|just)\b.*$/;
@@ -236,6 +238,7 @@ function parseClauseText(raw: string, current: Room | null, themed?: Themed): Ro
     const via = /\s+(?:in\s*to|into|to|for|toward|towards)\s+(.+)$/.exec(s.slice(m[0].length)); // "I leave the kitchen for the backyard": the room named after the door is the move
     if (via) { const to = roomFromPhrase(via[1]!, current, themed); if (to !== null) return to; }
     const rest = s.slice(m[0].length).replace(PHRASE_END, "").trim().replace(ARTICLE, "").trim();
+    if (FEATURE_WORDS.test(rest)) return null; // ORW-1180: stepping out of the pool / off the sofa is not leaving the room
     if (rest === "" || /^(?:here|room|the room|this room)$/.test(rest)) return exitRoomFrom(current);
     const named = roomFromPhrase(rest, current, themed);
     // Only "leave the room you are in" is a clear exit; leaving a room you are not in is unsure.
@@ -346,6 +349,7 @@ export function parsePlayerMoveIntent(text: string, current: Room | null, themed
 const FIND_VERB = /^(?:try to find|trying to find|find|finds|finding|look for|looks for|looking for|seek out|seeking out|search for|searching for|track down|tracking down|locate|go find|go look for|go see|go and find)\b\s*/;
 
 const FOLLOW_VERB = /^(?:follow|follows|following|trail|trails|trailing)\b\s*/;
+const JOIN_VERB = /^(?:(?:go|head|come)\s+(?:and\s+)?join|walk with|walk along with|meet up with)\s+(?!me\b|us\b|the\b|in\b|them\b|her\b|him\b|my\b|our\b)/; // ORW-1181: "walk with <X>", "go join <X>": a plain walk to the named houseguest (a room or place named after it is the move parser's)
 const FOLLOW_TAIL = /\s+(?:inside|outside|indoors|back|in|out|into|to|and|then|wherever|where|so|with|through)\b.*$/;
 
 function personFromClause(raw: string, current: Room | null, themed?: Themed): string | null {
@@ -358,11 +362,13 @@ function personFromClause(raw: string, current: Room | null, themed?: Themed): s
   s = s.replace(/^(?:try to|trying to)\s+(?=find\b)/, "try to ");
   let rest: string | null = null;
   const f = FIND_VERB.exec(s);
+  const jn = /\s(?:in|inside|at|to|into|for|about)\s/.test(s) ? null : JOIN_VERB.exec(s);
   const fo = FOLLOW_VERB.exec(s); // ORW-926: "I follow <X> inside to wherever they went": walking after a person is a move to where that person is (when the player can see them)
   const tk = /^(?:take|bring|lead|walk|guide)\s+me\s+(?:over\s+)?to\s+(.+)$/.exec(s);
   if (f) rest = s.slice(f[0].length);
   else if (tk) rest = tk[1]!;
   else if (fo) rest = s.slice(fo[0].length).replace(FOLLOW_TAIL, "");
+  else if (jn) rest = s.slice(jn[0].length).replace(FOLLOW_TAIL, "");
   else {
     const g = GO_VERB.exec(s);
     if (g) {
@@ -425,6 +431,8 @@ export function parseVagueGo(text: string): VagueGo | null {
 // ORW-934 - "look for X / find X / search the house for X / where is X": the player is SEARCHING for a houseguest. The parser only extracts the name phrase; the engine decides what the search can reveal (the
 // route follows recorded sightings, never the hidden whereabouts) and the phrase must still match one active houseguest. Hedged or future phrasing ("maybe I'll look for", "later") is not a search.
 const SEARCH_WHERE = /^(?:(?:and|so|ok|okay|hey|wait|um|well|now|hmm)\b[,\s]*)*where(?:'s| is| are| was| did| has)\s+(.+)$/;
+// ORW-1135: "where is X sleeping / going to sleep / X's bed" asks about a bed, not for X: no walk.
+const SEARCH_BED_QUESTION = /\b(?:sleep\w*|slept|beds?|bunks?|bunking|snor\w+|nap\w*)\b/;
 const SEARCH_FIND = /(?:^|\s)(?:go\s+|and\s+|to\s+|try\s+to\s+|help\s+me\s+)?(?:find|look for|looking for|search for|searching for|search (?:the )?(?:whole |entire )?house for|searching (?:the )?(?:whole |entire )?house for|hunt for|hunting for|seek out|seeking out|track down|tracking down|locate)\s+(.+)$/;
 const SEARCH_NOT_A_NAME = new Set(["he", "she", "they", "him", "her", "them", "it", "everyone", "everybody", "anyone", "anybody", "someone", "somebody", "no one", "nobody", "a", "an", "some", "the", "my", "out", "us", "you", "me", "something", "anything", "everything", "the others", "the rest", "answers", "a way", "the exit"]);
 const SEARCH_TAIL = /\s+(?:go|goes|going|went|gone|get|got|disappear(?:ed)?|run off|ran off|end up|ended up|now|today|anywhere|right now|and|to|so|with|then|because|but|for|while|please|again|real quick|quickly|first|next|just|in the|in|at|on|until|before|after)\b.*$/;
@@ -441,7 +449,7 @@ export function parseSearchIntent(text: string, current: Room | null, themed?: T
     s = s.replace(LEAD_IN, "").replace(/^.*\buntil i\s+(?=find|locate)/, "i ");
     let rest: string | null = null;
     const w = SEARCH_WHERE.exec(s);
-    if (w) rest = w[1]!;
+    if (w) { if (SEARCH_BED_QUESTION.test(w[1]!)) continue; rest = w[1]!; }
     else {
       if (NOT_A_MOVE.test(moveHead(asNow(s))) || QUESTION_START.test(s)) continue;
       const f = SEARCH_FIND.exec(asNow(s));

@@ -65,3 +65,42 @@ def test_oobe_and_factory_reset_clear_the_player_archives(tmp_path, script, same
     assert not (saves / "player-1").exists()
     for name in _ARCHIVES:
         assert not (saves / name).exists(), f"a fresh install must not keep {name}"
+
+
+def _prod_layout(tmp_path):
+    """The production layout: config dir <app>/data, save dir <app>/data/saves (ORWELL_DATA_DIR in .env)."""
+    saves, env = _layout(tmp_path, same_dir=False)
+    app = tmp_path / "app"
+    new_saves = app / "data" / "saves"
+    shutil.rmtree(saves)
+    new_saves.mkdir(parents=True)
+    (app / "data" / ".env").write_text(f"ORWELL_DATA_DIR={new_saves}\n")
+    env["ORWELL_DATA_DIR"] = str(new_saves)
+    (new_saves / "6161").mkdir()
+    (new_saves / "6161" / "v000001.json").write_text("{}")
+    for name in _ARCHIVES:
+        (new_saves / name).mkdir()
+        (new_saves / name / "6162.json").write_text("[]")
+    (new_saves / "save-archive" / "6060" / "2026-01-01").mkdir(parents=True)
+    (new_saves / "save-archive" / "6060" / "2026-01-01" / "v1.json").write_text("{}")
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    (stub / "systemctl").write_text("#!/bin/sh\nexit 0\n")
+    (stub / "systemctl").chmod(0o755)
+    env["PATH"] = f"{stub}:{env['PATH']}"
+    return new_saves, env
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash required")
+def test_game_reset_with_saves_under_config_dir_keeps_archive_and_player_subtrees(tmp_path):
+    """ORW-1202: save dir = <config dir>/saves. The config-dir scrub used to rm -rf the save dir itself."""
+    saves, env = _prod_layout(tmp_path)
+    _run(_GAME, env)
+    assert saves.is_dir(), "the save dir must survive the config-dir scrub"
+    assert not (saves / "6161").exists(), "the season's sandbox must leave play"
+    archived = list((saves / "save-archive" / "6161").glob("*/v000001.json"))
+    assert len(archived) == 1, "the save archive written by this very run must survive"
+    assert (saves / "save-archive" / "6060" / "2026-01-01" / "v1.json").exists(), "older archives survive"
+    for name in _ARCHIVES:
+        assert (saves / name / "6162.json").exists(), f"a new season must keep {name}"
+    assert (tmp_path / "app" / "data" / ".env").exists()
