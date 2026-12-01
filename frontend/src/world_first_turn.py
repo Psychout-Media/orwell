@@ -17,7 +17,7 @@ _TURN_SNAPSHOT: "dict[str, str]" = {}  # session id -> the snapshotId settleWorl
 _OWNER_SNAPSHOT: "dict[str, str]" = {}  # owner key -> the same id, for readers that only know the owner (the reply check, the judge)
 _FACTS: "dict[str, dict]" = {}  # owner key -> the frozen facts (turnFacts) of that owner's snapshot, read once per turn
 _MAX = 256
-SETTLE_STATS: "dict[str, Any]" = {"settled": 0, "failed": 0, "snapshotMissing": 0, "ms": []}  # `ms`: the last 200 settle latencies, for the p50/p90 measure (budget: p90 under 300 ms)
+SETTLE_STATS: "dict[str, Any]" = {"settled": 0, "failed": 0, "snapshotMissing": 0, "drift": {}, "ms": []}  # `ms`: the last 200 settle latencies, for the p50/p90 measure (budget: p90 under 300 ms)
 
 
 def _okey(owner: Any) -> str:
@@ -50,6 +50,11 @@ def facts_for_owner(owner: Any) -> Optional[dict]:
     return _FACTS.get(_okey(owner))
 
 
+def note_drift(kind: str) -> None:
+    """The live board differed from the turn's snapshot when the check read it (a narrator tool moved someone after the freeze, or the engine moved them anyway): counted, never a conflict."""
+    SETTLE_STATS["drift"][kind] = SETTLE_STATS["drift"].get(kind, 0) + 1
+
+
 def _percentile(xs: "list[float]", q: float) -> float:
     s = sorted(xs)
     return s[min(len(s) - 1, int(q * len(s)))] if s else 0.0
@@ -58,7 +63,7 @@ def _percentile(xs: "list[float]", q: float) -> float:
 def stats() -> "dict[str, Any]":
     """Counts and the settle latency percentiles, for the admin health snapshot. No text, no names."""
     ms = list(SETTLE_STATS["ms"])
-    return {"settled": SETTLE_STATS["settled"], "failed": SETTLE_STATS["failed"], "snapshotMissing": SETTLE_STATS["snapshotMissing"],
+    return {"settled": SETTLE_STATS["settled"], "failed": SETTLE_STATS["failed"], "snapshotMissing": SETTLE_STATS["snapshotMissing"], "drift": dict(SETTLE_STATS["drift"]),
             "settleMsP50": round(_percentile(ms, 0.5), 1), "settleMsP90": round(_percentile(ms, 0.9), 1)}
 
 

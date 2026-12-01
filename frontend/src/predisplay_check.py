@@ -684,35 +684,47 @@ def _claim_stats() -> "dict[str, Any]":
 
 
 def with_turn_facts(state: Any, facts: Any) -> Any:
-    """ORW-1247 (world first): `state` with the player's room, who is in it and who sleeps taken from the turn's frozen snapshot (`turnFacts`), so the check reads the SAME facts the narrator's prompt was
-    built from, not a board the engine has moved since. A NEW dict (inputs unchanged). Entries are matched by id; a houseguest the snapshot names but the live board cannot name stays out (the check works
-    from names). No facts, or an unreadable shape => `state` as it is."""
+    """ORW-1247 (world first): `state` read together with the turn's frozen snapshot (`turnFacts`), the facts the narrator's prompt was built from. A NEW dict (inputs unchanged).
+
+    The snapshot FILLS what the live board lacks (no room on the board: the snapshot's room) and is never allowed to override a live change: the narrator's own tools may move the player or a houseguest after
+    the freeze (plan s5 point 3), and a reply that voices its own tool result must not be held to the earlier picture. So a live room that differs from the snapshot's, or company not in the snapshot, is DRIFT:
+    counted (`world_first_turn.note_drift`), never a conflict. No facts, or an unreadable shape => `state` as it is."""
     try:
         if not isinstance(state, dict) or not isinstance(facts, dict):
             return state
-        out = dict(state)
-        wh = dict(state.get("whereabouts")) if isinstance(state.get("whereabouts"), dict) else None
-        here = facts.get("here")
-        if wh is not None:
-            if isinstance(facts.get("room"), str) and facts["room"]:
-                wh["room"] = facts["room"]
-            if isinstance(here, list):
-                keep = {str(i) for i in here}
-                wh["present"] = [p for p in (wh.get("present") or []) if isinstance(p, dict) and str(p.get("id")) in keep]
-            out["whereabouts"] = wh
-        asleep = facts.get("asleep")
-        if isinstance(asleep, list) and isinstance(state.get("asleep"), list):
-            sleepers = {str(i) for i in asleep}
-            out["asleep"] = [a for a in state["asleep"] if isinstance(a, dict) and str(a.get("id")) in sleepers]
-        return out
+        wh = state.get("whereabouts")
+        snap_room = facts.get("room") if isinstance(facts.get("room"), str) and facts.get("room") else None
+        if isinstance(wh, dict) and wh.get("room"):
+            if snap_room and wh.get("room") != snap_room:
+                _drift("room")
+            elif isinstance(facts.get("here"), list) and isinstance(wh.get("present"), list):
+                keep = {str(i) for i in facts["here"]}
+                live = [str(p.get("id")) for p in wh["present"] if isinstance(p, dict) and p.get("id")]
+                if any(i not in keep for i in live) or any(i not in live for i in keep):
+                    _drift("company")
+            return state
+        if isinstance(wh, dict) and snap_room:
+            out = dict(state)
+            out["whereabouts"] = {**wh, "room": snap_room}
+            return out
+        return state
     except Exception:  # failsoft-ok: an unreadable snapshot never changes the check
         return state
+
+
+def _drift(kind: str) -> None:
+    try:
+        from src import world_first_turn
+        world_first_turn.note_drift(kind)
+    except Exception:  # failsoft-ok: counter only
+        pass
 
 
 def _turn_facts_of(owner: Any) -> Any:
     try:
         from src import world_first_turn
-        return world_first_turn.facts_for_owner(owner)
+        from src.settings import world_first_enabled
+        return world_first_turn.facts_for_owner(owner) if world_first_enabled() else None
     except Exception:  # failsoft-ok: no snapshot module state means no overlay
         return None
 

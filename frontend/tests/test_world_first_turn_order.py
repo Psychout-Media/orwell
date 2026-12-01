@@ -232,13 +232,30 @@ BOARD = {"whereabouts": {"room": "kitchen", "present": [{"id": "npc:ida", "name"
          "asleep": [{"id": "npc:bo", "name": "Bo Kestrel"}, {"id": "npc:tal", "name": "Tal Moss"}]}
 
 
-def test_with_turn_facts_overlays_room_company_and_sleepers_without_touching_the_input():
-    facts = {"snapshotId": "6:m1", "room": "living-room", "here": ["npc:wren"], "asleep": ["npc:bo"]}
-    out = pd.with_turn_facts(BOARD, facts)
-    assert out["whereabouts"]["room"] == "living-room"
-    assert [p["name"] for p in out["whereabouts"]["present"]] == ["Wren Alder"]
-    assert [a["name"] for a in out["asleep"]] == ["Bo Kestrel"]
-    assert len(BOARD["whereabouts"]["present"]) == 2 and len(BOARD["asleep"]) == 2
+def _drift_counts():
+    return dict(wft.SETTLE_STATS["drift"])
+
+
+@pytest.fixture
+def _drift_clean():
+    wft.SETTLE_STATS["drift"].clear()
+    yield
+    wft.SETTLE_STATS["drift"].clear()
+
+
+def test_with_turn_facts_fills_a_missing_room_and_never_overrides_a_live_change(_drift_clean):
+    same = {"snapshotId": "6:m1", "room": "kitchen", "here": ["npc:ida", "npc:wren"], "asleep": ["npc:bo", "npc:tal"]}
+    assert pd.with_turn_facts(BOARD, same) == BOARD and _drift_counts() == {}
+    # the narrator's own tool moved the player after the freeze: the live room stands (no conflict), and the drift is counted
+    moved = {"snapshotId": "6:m1", "room": "living-room", "here": ["npc:wren"], "asleep": []}
+    assert pd.with_turn_facts(BOARD, moved) == BOARD and _drift_counts() == {"room": 1}
+    # someone walked in through a narrator tool call: live company stands, counted
+    other = {"snapshotId": "6:m1", "room": "kitchen", "here": ["npc:wren"], "asleep": []}
+    assert pd.with_turn_facts(BOARD, other) == BOARD and _drift_counts() == {"room": 1, "company": 1}
+    # a board with no room takes the snapshot's, in a NEW dict
+    bare = {"whereabouts": {"present": []}}
+    out = pd.with_turn_facts(bare, same)
+    assert out["whereabouts"]["room"] == "kitchen" and "room" not in bare["whereabouts"]
 
 
 @pytest.mark.parametrize("facts", [None, "x", {}, {"here": "nope", "asleep": 3}])
@@ -246,17 +263,17 @@ def test_with_turn_facts_is_a_noop_on_missing_or_unreadable_facts(facts):
     assert pd.with_turn_facts(BOARD, facts) == BOARD
 
 
-def test_the_check_state_is_the_snapshot_when_one_exists_and_the_live_board_otherwise(monkeypatch):
+def test_the_check_reads_the_snapshot_only_under_the_setting(monkeypatch, _drift_clean):
     async def live(owner):
         return dict(BOARD), ""
 
     monkeypatch.setattr(pd, "_live_state", live)
+    wft._FACTS[OWNER] = {"snapshotId": "6:m1", "room": "living-room", "here": ["npc:wren"], "asleep": []}
+    _run(pd._usable_state(OWNER))
+    assert _drift_counts() == {}, "setting off: a leftover snapshot is never read"
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
     state, _ = _run(pd._usable_state(OWNER))
-    assert len(state["whereabouts"]["present"]) == 2, "no snapshot: the live board, as on main"
-    wft._FACTS[OWNER] = {"snapshotId": "6:m1", "room": "kitchen", "here": ["npc:wren"], "asleep": []}
-    state, _ = _run(pd._usable_state(OWNER))
-    assert [p["name"] for p in state["whereabouts"]["present"]] == ["Wren Alder"]
-    assert state["asleep"] == []
+    assert state == BOARD and _drift_counts() == {"room": 1}
 
 
 def test_the_faithfulness_judge_start_snapshot_reads_the_frozen_room(monkeypatch):
