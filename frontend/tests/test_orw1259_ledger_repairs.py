@@ -214,7 +214,6 @@ _ALLOWED = {
     ("src/agent_loop.py", "_persisted_round_text"): 1,              # closes a partial think tag in the stored round text (markup, not reply words)
     ("src/agent_loop.py", "_apply_mirror_ops"): 1,                  # mirrors cuts the callers recorded
     ("src/agent_loop.py", "_oc_pipeline"): 3,                       # ORW-1249: the rewrite through the same helpers; the scrubs and guards record inside themselves
-    ("src/agent_loop.py", "_realign"): 1,                           # introduced by the hold (ORW-1235, #3573, via audit/chunkinvariant): `_HeldReply._realign` calls strip_ungrounded_closed_set, the held-text twin of the route's S2a excision. It DOES remove a sentence (an ungrounded closed-set claim), so this allowance is a known unledgered cut, not a harmless one; slice S9 ledgers it. The test was already red on the base
     ("src/agent_loop.py", "_guard_stream_chunk"): 2,                # delegates to _emit_guarded_scene, which records
     ("src/agent_loop.py", "_stream_agent_loop_impl"): 29,           # the stream loop: leak scrubs record inside their own functions; mirrors follow recorded cuts; see test_the_stream_loops_cut_sites
     ("routes/chat_helpers.py", "_aside_claim_contradicts_board"): 1,  # a predicate
