@@ -72,7 +72,8 @@ Given("a live eviction night where an NPC deal partner votes with the house to e
       if (wronged === PLAYER) continue;
       const suspects = votersAgainst(parked, wronged);
       const breaker = suspects.find((s) => s !== PLAYER && !betrayed(control, wronged, s));
-      if (suspects.length >= 3 && breaker) return { wronged, breaker, suspects };
+      // every suspect's read must have room to fall: trust already at the floor would hide the shock
+      if (suspects.length >= 3 && breaker && suspects.every((s) => trust(control, wronged, s) > 0.15)) return { wronged, breaker, suspects };
     }
     return undefined;
   });

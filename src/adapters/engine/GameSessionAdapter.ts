@@ -32,7 +32,7 @@ import { currentBeatCause } from "../../ports/BeatCause";
 import { applyClosedFacetGuard, monitorLegacyInkGuard } from "../../engine/facetDiff";
 import { humanizeIds, humanizeForRetrospective, tidyPathwaySlugs } from "./humanize";
 import { singlePickId } from "./decisionFields";
-import type { GameEvent } from "../../domain/event";
+import { sceneKindOf, type GameEvent } from "../../domain/event";
 import { assignRooms, zoneFor, type MovementIntent, type MovementPull } from "../../engine/presence";
 import { ROOM_EVENTS_MAX, classifyPlan, DIARY_RETURN_CUE, cueFor, isMoveCategory, kindForSource, type MoveCategory, type PublicKind, type RoomEvent } from "../../engine/roomEvents";
 import { moodWord, voiceFingerprint, repairVoiceConflicts } from "../../engine/voice";
@@ -2866,12 +2866,12 @@ export class GameSessionAdapter implements GameSession {
    * 0154 trigger 1: the eviction count has just become PUBLIC (the staged reveal's last ballot). Reads the public count only (who left, how many votes read "evict", who was eligible) - never a ballot.
    * Every "I voted to keep <the evictee>" told this week that the count rules out is a caught lie.
    */
-  evictionCountPublic(tally: PublicTally): void {
+  evictionCountPublic(tally: PublicTally, voteWeek: number | undefined = this.live?.week): void {
     if (!this.liesCaughtWriting || !this.live?.claims) return;
     const live = this.live;
     const believed = (holder: EntityId, claimId: string): boolean => (live.beliefs?.[holder] ?? []).some((b) => plantedBy(b, claimId) && !b.refuted) // ORW-591: a repeat that joined an earlier belief is found too;
     for (const c of live.claims!.items) {
-      if (c.week !== live.week || c.listener === PLAYER || !voteCountRulesOut(tally, c)) continue;
+      if ((c.voteWeek ?? c.week) !== voteWeek || c.listener === PLAYER || !voteCountRulesOut(tally, c)) continue; // ORW-1387: this count judges only claims about this vote
       if (!believed(c.listener, c.id)) continue;   // already caught
       this.catchLie({ holder: c.listener, liar: c.speaker, claimId: c.id, confidence: CAUGHT_LIE.impossible });
     }
@@ -2879,7 +2879,7 @@ export class GameSessionAdapter implements GameSession {
     // ones they trust least (a deduction, it can be wrong). Only claims they still believe; once caught, never again.
     const byListener = new Map<EntityId, SpokenClaim[]>();
     for (const c of live.claims!.items) {
-      if (c.week !== live.week || c.listener === PLAYER || c.kind !== "voted-to-keep" || c.object !== tally.evictee || !believed(c.listener, c.id)) continue;
+      if ((c.voteWeek ?? c.week) !== voteWeek || c.listener === PLAYER || c.kind !== "voted-to-keep" || c.object !== tally.evictee || !believed(c.listener, c.id)) continue;
       (byListener.get(c.listener) ?? byListener.set(c.listener, []).get(c.listener)!).push(c);
     }
     for (const [holder, heard] of [...byListener].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -2999,7 +2999,7 @@ export class GameSessionAdapter implements GameSession {
       });
       if (!said) continue;
       // The evictee has just left the house, so the claim is told against the house as it stood at the vote.
-      const told = this.tellClaimIn(said.claim, [...listeners, ...nominees.filter((n) => !listeners.includes(n))]);
+      const told = this.tellClaimIn(said.claim, [...listeners, ...nominees.filter((n) => !listeners.includes(n))], rec.week);
       if (!told) continue;
       out.push(told);
       if (told.listener === PLAYER) {
@@ -3018,17 +3018,17 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     // The count was public before anyone spoke: a vote claim it rules out (a unanimous count, "I voted to keep" the evictee) is caught the moment it is told (0154 trigger 1; the PUBLIC tally only, never a ballot).
-    if (out.length > 0) this.evictionCountPublic({ evictee: rec.evictee, evictVotes: Object.values(rec.voteOf).filter((t) => t === rec.evictee).length, voters: Object.keys(rec.voteOf) });
+    if (out.length > 0) this.evictionCountPublic({ evictee: rec.evictee, evictVotes: Object.values(rec.voteOf).filter((t) => t === rec.evictee).length, voters: Object.keys(rec.voteOf) }, rec.week);
     if (log.items.length === 0) delete live.claims;
     return out;
   }
   /** `tellClaim` against an explicit house (vote talk names the evictee, who has already left `livingIds()`). */
-  private tellClaimIn(input: ClaimInput, living: readonly EntityId[]): SpokenClaim | undefined {
+  private tellClaimIn(input: ClaimInput, living: readonly EntityId[], voteWeek?: number): SpokenClaim | undefined {
     const live = this.live!;
     const log = (live.claims ??= { seq: 0, items: [] });
     const beliefs = this.npcBeliefsEnabled ? (live.beliefs ??= {}) : undefined;
     return tellClaim(log, beliefs, input, {
-      week: live.week, ...(live.dayNumber !== undefined ? { day: live.dayNumber } : {}), living,
+      week: live.week, ...(live.dayNumber !== undefined ? { day: live.dayNumber } : {}), ...(voteWeek !== undefined ? { voteWeek } : {}), living,
       trustOf: (listener, speaker) => this.rel.edge(listener, speaker).trust,
       credited: (listener, speaker) => this.reliabilityReader?.(listener).has(speaker) ?? false,
       ...(BELIEF_RULES.strength === "full" ? { credulity: (listener: EntityId) => this.credulityOf(listener) } : {}), // 0160
@@ -3060,7 +3060,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.roleScenesCache?.n === events.length) return this.roleScenesCache.scenes;
     const SCENES = new Set(["conflict", "betrayal", "bonding", "showmance", "gossip", "strategy", "alliance", "conversation"]);
     const scenes: RoleScene[] = [];
-    for (const e of events.slice(-2 * ROLES.recentEvents)) if (SCENES.has(e.type) && e.witnessSet.length >= 2) scenes.push({ type: e.type, initiator: e.initiator, people: e.witnessSet, seenBy: e.houseLife?.seenBy ?? [] });
+    for (const e of events.slice(-2 * ROLES.recentEvents)) if (SCENES.has(e.type) && e.witnessSet.length >= 2) scenes.push({ type: sceneKindOf(e), /* ORW-833 */ initiator: e.initiator, people: e.witnessSet, seenBy: e.houseLife?.seenBy ?? [] });
     this.roleScenesCache = { n: events.length, scenes };
     return scenes;
   }
@@ -19064,7 +19064,7 @@ export class GameSessionAdapter implements GameSession {
     if (!c || c.n !== events.length) {
       const pairs = new Set<string>();
       for (const e of events) {
-        if (e.type !== "showmance" || e.witnessSet.length < 2) continue;
+        if (sceneKindOf(e) !== "showmance" || e.witnessSet.length < 2) continue; // ORW-833: a player's showmance scene too
         if (!e.witnessSet.includes(holder) && !(e.houseLife?.seenBy ?? []).includes(holder)) continue;
         const people = e.witnessSet.filter((x) => x !== holder);
         if (people.length === 2) pairs.add([...people].sort().join("|"));
@@ -19331,14 +19331,15 @@ export class GameSessionAdapter implements GameSession {
     const soothed = new Set<string>();
     for (let i = from; i < events.length; i++) {
       const e = events[i]!;
-      if ((e.type !== "bonding" && e.type !== "alliance" && e.type !== "showmance") || e.witnessSet.length < 2) continue;
+      const kind = sceneKindOf(e); // ORW-833
+      if ((kind !== "bonding" && kind !== "alliance" && kind !== "showmance") || e.witnessSet.length < 2) continue;
       for (const a of e.witnessSet) for (const b of e.witnessSet) if (a !== b) soothed.add(jealousyKey(a, b));
     }
     live.jealousyCursor = events.length;
     const scenes: SeenScene[] = [];
     for (let i = Math.max(0, events.length - BOND_JEALOUSY.window); i < events.length; i++) {
       const e = events[i]!;
-      if (SCENE_FOLDS.has(e.type) && e.witnessSet.length >= 2 && (e.houseLife || e.witnessSet.length <= 4)) scenes.push({ witnessSet: e.witnessSet, ...(e.houseLife?.seenBy ? { seenBy: e.houseLife.seenBy } : {}) });
+      if (SCENE_FOLDS.has(sceneKindOf(e)) && e.witnessSet.length >= 2 && (e.houseLife || e.witnessSet.length <= 4)) scenes.push({ witnessSet: e.witnessSet, ...(e.houseLife?.seenBy ? { seenBy: e.houseLife.seenBy } : {}) });
     }
     const overlay = live.jealousy;
     if (overlay) for (const [k, j] of Object.entries(overlay)) if (soothed.has(jealousyKey(k.split("|")[0]!, j.close))) j.value = 0; // handled: a bonding scene with the close friend came first
@@ -23121,14 +23122,15 @@ export class GameSessionAdapter implements GameSession {
       const pairs = new Map<string, number>();
       const net = new Map<string, number>();
       for (const e of events) {
-        const valence = Object.hasOwn(OWN_VIEW.sceneValence, e.type) ? OWN_VIEW.sceneValence[e.type]! : 0;
+        const kind = sceneKindOf(e); // ORW-833: a player scene counts by its kind, as an NPC pair's does
+        const valence = Object.hasOwn(OWN_VIEW.sceneValence, kind) ? OWN_VIEW.sceneValence[kind]! : 0;
         if (valence === 0) continue;
         const inScene = e.witnessSet.includes(holder);
         if (!inScene && !(e.houseLife?.seenBy ?? []).includes(holder)) continue; // ORW-539 v2: a scene they were in OR saw from the same room
         const people = e.witnessSet.filter((x) => x !== holder);
         if (people.length !== 2) continue;
         const k = [...people].sort().join("|");
-        if (e.type === "bonding" || e.type === "showmance") pairs.set(k, (pairs.get(k) ?? 0) + 1);
+        if (kind === "bonding" || kind === "showmance") pairs.set(k, (pairs.get(k) ?? 0) + 1);
         net.set(k, (net.get(k) ?? 0) + valence); // ORW-596: every warm or cold scene between them the holder saw
       }
       cache = { n: events.length, pairs, net };

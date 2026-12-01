@@ -49,6 +49,8 @@ function resolveLive(s: GameSessionAdapter, p: NonNullable<AdvanceView["pending"
     case "houseguests-choice": return submit({ kind: "houseguests-choice", vote: p.options[0]!.id });
     case "replacement": return submit({ kind: "replacement", replacement: p.options[0]!.id });
     case "secret-veto": return submit({ kind: "secret-veto", use: true });
+    case "spectator-choice": return submit({ kind: "spectator-choice", vote: "watch" });
+    case "finale-interview": return submit({ kind: "finale-interview", vote: (p as { stances?: string[] }).stances?.[0] ?? "gracious" } as SubmitDecisionReq);
     case "goodbye-message": return submit({ kind: "goodbye-message", vote: (p as { options: { id: string }[] }).options[0]!.id });
     case "finale-statement": return submit({ kind: "finale-statement", statement: "x" });
     case "finale-answer": return submit({ kind: "finale-answer", appeal: (p as { appeals: string[] }).appeals![0]! });
