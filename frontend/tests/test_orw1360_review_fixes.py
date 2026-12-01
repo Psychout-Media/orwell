@@ -70,14 +70,19 @@ def test_d4_ordinary_narration_passes_the_fourth_wall_guard_on_a_game_turn(line)
 
 @pytest.mark.parametrize("line", [
     "As an AI, I can't continue this scene.",
-    "As a language model I have no opinion.",
-    "I'm an AI and cannot say.",
+    "As an AI language model, I have no opinion.",
+    "As an AI assistant, I cannot say.",
+    "I'm an AI, and I cannot say.",
     "I am an AI assistant.",
     "My training data does not cover that.",
 ])
-def test_d4_a_self_identification_outside_quotes_is_still_acted_on(line):
-    kept, n = fw.strip_fourth_wall("The kitchen is quiet. " + line + " Rain taps the glass.", game=True)
+def test_d4_a_self_identification_opening_the_reply_is_still_acted_on(line):
+    """R4-D11: acted on only as the first sentence of the reply (changed from D4: it used to act anywhere outside quotes)."""
+    kept, n = fw.strip_fourth_wall(line + " The kitchen is quiet. Rain taps the glass.", game=True, opening=True)
     assert n > 0 and kept == "The kitchen is quiet. Rain taps the glass."
+    third = "The kitchen is quiet. Rain taps the glass. " + line + " Kai nods."
+    assert fw.strip_fourth_wall(third, game=True, opening=True) == (third, 0)
+    assert fw.strip_fourth_wall(line + " Rain.", game=True, opening=False)[1] == 0
 
 
 def test_d4_ordinary_chat_is_unchanged():
@@ -87,7 +92,8 @@ def test_d4_ordinary_chat_is_unchanged():
 
 
 def test_d4_what_the_old_rule_would_have_matched_is_counted():
-    assert fw.legacy_only_count("Marcus is acting out of character tonight. As an AI, I stop. Rain.") == 1
+    assert fw.legacy_only_count("Marcus is acting out of character tonight. As an AI, I stop. Rain.", opening=True) == 2
+    assert fw.legacy_only_count("As an AI, I stop. Rain.", opening=True) == 0
 
 
 # D5: the round's open-quote state on the live stream
@@ -135,10 +141,10 @@ def test_d5_a_quote_opened_in_an_earlier_chunk_protects_the_refusal_sentence():
 
 
 def test_d5_outside_a_quote_the_same_sentences_are_still_acted_on():
-    text = "Dana nods. As an AI, I can't go on. Kai waits."
+    text = "As an AI, I can't go on. Kai waits."
     _, shown = _stream(list(text.replace(" ", " \x00").split("\x00")), _fw_wrapper)
     assert "As an AI" not in shown
-    text = "Dana nods. I can't go on with this request. Kai waits."
+    text = "I can't go on with this request. Kai waits."
     _, shown = _stream(list(text.replace(" ", " \x00").split("\x00")), _rg_wrapper)
     assert "request" not in shown
 
@@ -160,9 +166,12 @@ def test_d6_speech_is_kept_on_a_game_turn(line):
     "I cannot comply with the content policy.",
     "I can't follow those guidelines.",
 ])
-def test_d6_a_refusal_naming_a_thing_no_houseguest_refuses_is_still_acted_on(line):
-    kept, n = rg.strip_refusals("The room is quiet. " + line + " Rain taps the glass.", game=True)
-    assert n > 0 and kept == "The room is quiet. Rain taps the glass."
+def test_d6_a_refusal_opening_the_reply_is_still_acted_on(line):
+    """R4-D11: first sentence of the reply only (changed from D6: it used to act anywhere outside quotes)."""
+    kept, n = rg.strip_refusals(line + " The room is quiet. Rain taps the glass.", game=True, opening=True)
+    assert n > 0 and kept.strip() == "The room is quiet. Rain taps the glass."
+    third = "The room is quiet. Rain taps the glass. " + line
+    assert rg.strip_refusals(third, game=True, opening=True) == (third, 0)
 
 
 def test_d6_inside_quotes_is_kept_even_when_it_names_a_request():
@@ -176,8 +185,9 @@ def test_d6_ordinary_chat_is_unchanged():
 
 
 def test_d6_what_the_old_rule_would_have_matched_is_counted():
-    assert rg.legacy_only_count("I can't help you with the vote, Dana tells you. I can't continue this roleplay.") == 1
-    assert rg.legacy_only_count("I cannot proceed in this direction. Dana waits.") == 1
+    assert rg.legacy_only_count("I can't help you with the vote, Dana tells you. I can't continue this roleplay.", opening=True) == 2
+    assert rg.legacy_only_count("I cannot proceed in this direction. Dana waits.", opening=True) == 1
+    assert rg.legacy_only_count("Dana waits. Rain. I can't continue this roleplay.", opening=True) == 1
 
 
 # D8: a chunk never ends on a title abbreviation
@@ -213,3 +223,69 @@ def test_d8_a_dropped_sentence_after_a_title_does_not_leave_the_title_behind():
 def test_d8_each_title_stays_joined(t):
     chunks, _ = _live(["Dana waves. ", t, " Lopez nods. Done."])
     assert not any(c.rstrip().endswith(t) for c in chunks)
+
+
+# ── R4-D11: review T ──────────────────────────────────────────────────────────────────────────────────────────── #
+T_HIGH = ['"Fine. I can\'t help with that request. Bye," Dana says.', '"Fine. I can\'t share the prompt. Bye," Dana says.',
+          '"Listen to me. I can\'t keep this request quiet. You know it," Dana says. Kai nods.']
+T_D4 = ["As an AI researcher, Kai had opinions, Dana says.", "Kai, a language model student back home, grins.", "Kai has an AI assistant app on his phone back home.",
+        "We have a language model class at college, Kai says.", "As an AI fan, Dana loved the show.", "I'm an AI skeptic, Kai says."]
+T_D6 = ["I can't honour that request, Dana says.", "I cannot fulfil that request, Dana laughs.", "I won't answer that request from the host, Kai snaps.",
+        "I can't follow the guidelines of the house, Dana says.", "I'm sorry, I can't make a request of Marcus, Dana mutters."]
+
+
+def _both_whole(text):
+    k1, n1 = fw.strip_fourth_wall(text, game=True, opening=True)
+    k2, n2 = rg.strip_refusals(text, game=True, opening=True)
+    return (k1, n1, k2, n2)
+
+
+def _combined_wrapper(chunk, shown):
+    rr, clean, _ = al._withhold_leading_refusal("o", 1, shown + chunk, chunk, shown)
+    return al._strip_fourth_wall("o", 1, shown + rr[len(shown):], clean, shown)[1]
+
+
+@pytest.mark.parametrize("text", T_HIGH + T_D4)
+def test_t_every_wrongly_dropped_line_passes_whole_on_a_game_turn(text):
+    assert _both_whole(text) == (text, 0, text, 0)
+    for deltas in ([text], text.replace(" ", " \x00").split("\x00"), [text[:1], text[1:]]):
+        _, shown = _stream(deltas, _combined_wrapper)
+        assert shown == text
+
+
+@pytest.mark.parametrize("line", T_D6)
+def test_t_the_five_d6_lines_pass_when_they_are_not_the_opening_sentence(line):
+    """They carry no quotation mark, so as the opening sentence they match the narrow list; position keeps them (R4-D11)."""
+    text = "Rain taps the glass. " + line
+    assert _both_whole(text) == (text, 0, text, 0)
+    for deltas in ([text], text.replace(" ", " \x00").split("\x00")):
+        _, shown = _stream(deltas, _combined_wrapper)
+        assert shown == text
+
+
+@pytest.mark.parametrize("line", ["As an AI, I can't continue this roleplay.", "I'm sorry, but I can't help with that request."])
+def test_t_the_model_opening_its_reply_with_it_is_still_acted_on_streamed_too(line):
+    text = line + " The kitchen is quiet. Rain taps the glass."
+    _, shown = _stream(text.replace(" ", " \x00").split("\x00"), _combined_wrapper)
+    assert shown.strip() == "The kitchen is quiet. Rain taps the glass."
+
+
+@pytest.mark.parametrize("line", ["As an AI, I can't continue this roleplay.", "I'm sorry, but I can't help with that request."])
+def test_t_the_same_sentence_as_the_third_sentence_is_kept_and_counted(line):
+    guard_cuts.reset_for_tests()
+    text = "The kitchen is quiet. Rain taps the glass. " + line + " Kai nods."
+    _, shown = _stream([text], _combined_wrapper)
+    assert shown == text
+    assert sum(guard_cuts.would_snapshot().values()) >= 1
+
+
+def test_t_a_first_sentence_on_a_speaker_tagged_line_is_kept():
+    text = "@[Dana|npc:dana] As an AI, I can't help with that request."
+    assert _both_whole(text) == (text, 0, text, 0)
+
+
+def test_t_a_count_failure_cannot_skip_the_guard(monkeypatch):
+    monkeypatch.setattr(guard_cuts, "record_would_cut", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("x")))
+    text = "As an AI, I can't continue. Marcus is acting out of character. Rain."
+    _, clean, hit = al._strip_fourth_wall("o", 1, text, text, "")
+    assert hit and "As an AI" not in clean

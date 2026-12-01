@@ -104,11 +104,11 @@ def test_quoted_speech_is_never_dropped_by_the_fourth_wall_guard(line):
 
 
 @pytest.mark.parametrize("line", [
-    "As an AI I cannot do that.",
+    "As an AI, I cannot do that.",
     "I am an AI assistant.",
 ])
 def test_a_narrator_voice_fourth_wall_break_is_still_dropped(line):
-    assert fw.strip_fourth_wall("The kitchen is quiet. " + line + " Rain taps the glass.", game=True)[0] == "The kitchen is quiet. Rain taps the glass."
+    assert fw.strip_fourth_wall(line + " The kitchen is quiet. Rain taps the glass.", game=True, opening=True)[0] == "The kitchen is quiet. Rain taps the glass."
 
 
 def test_a_quote_left_open_across_chunks_is_still_protected():

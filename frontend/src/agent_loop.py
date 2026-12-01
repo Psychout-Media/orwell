@@ -2481,16 +2481,20 @@ def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean:
         if not clean or not _rg.enabled():  # ORW-1055: every chunk of the round is screened, not only the first one (a refusal can sit mid-reply)
             return round_response, clean, False
         _inq = _pd_qopen_pv(round_emitted)  # ORW-1360 (R4-D5): a quote opened by an earlier chunk of this round is still open
-        _rg_would = _rg.legacy_only_count(clean, _inq)  # ORW-1360 (R4-D6): what the ordinary-chat rule would have dropped, a count only
-        if _rg_would:
-            _guard_cuts.record_would_cut("refusal", _rg_would)
-            logger.info(f"[orwell] game text kept: rule=refusal would_have_matched={_rg_would}")
-        kept, n = _rg.strip_refusals(clean, game=True, in_quote=_inq)
+        _open = not (round_emitted or "").strip()  # ORW-1360 (R4-D11): the guard acts only on the first sentence of the reply
+        try:  # R4-D12: the count runs in its own try, so a logging failure can neither skip the guard nor raise
+            _rg_would = _rg.legacy_only_count(clean, _inq, _open)  # what the ordinary-chat rule would have dropped, a count only
+            if _rg_would:
+                _guard_cuts.record_would_cut("refusal", _rg_would)
+                logger.info(f"[orwell] game text kept: rule=refusal would_have_matched={_rg_would}")
+        except Exception:  # failsoft-ok: a counter never changes the text
+            pass
+        kept, n = _rg.strip_refusals(clean, game=True, in_quote=_inq, opening=_open)
         if not n:
             return round_response, clean, False
         round_response = _mirror_wall_drop(round_response, clean, kept)
         _rg.note_withheld()
-        for _sentence in _rg.refusal_sentences(clean, True, _inq):  # ORW-1360: every removed sentence is counted by rule name (hash and chars, never the text)
+        for _sentence in _rg.refusal_sentences(clean, True, _inq, _open):  # ORW-1360: every removed sentence is counted by rule name (hash and chars, never the text)
             _guard_cuts.record_cut("refusal", _sentence, owner)
         logger.info(f"[orwell] refusal-only round withheld round={round_num} chars={n}")
         _note_belt(owner, "refusal-withheld")
@@ -2507,18 +2511,22 @@ def _strip_fourth_wall(owner, round_num: int, round_response: str, clean: str, r
         if not clean or not _fw.enabled():
             return round_response, clean, False
         _inq = _pd_qopen_pv(round_emitted)  # ORW-1360 (R4-D5): a quote opened by an earlier chunk of this round is still open
-        _fw_would = _fw.legacy_only_count(clean, _inq)  # ORW-1360 (R4-D4): what the ordinary-chat rule would have dropped, a count only
-        if _fw_would:
-            _guard_cuts.record_would_cut("fourth-wall", _fw_would)
-            logger.info(f"[orwell] game text kept: rule=fourth-wall would_have_matched={_fw_would}")
-        kept, n = _fw.strip_fourth_wall(clean, game=True, in_quote=_inq)
+        _open = not (round_emitted or "").strip()  # ORW-1360 (R4-D11): the guard acts only on the first sentence of the reply
+        try:  # R4-D12: the count runs in its own try, so a logging failure can neither skip the guard nor raise
+            _fw_would = _fw.legacy_only_count(clean, _inq, _open)  # what the ordinary-chat rule would have dropped, a count only
+            if _fw_would:
+                _guard_cuts.record_would_cut("fourth-wall", _fw_would)
+                logger.info(f"[orwell] game text kept: rule=fourth-wall would_have_matched={_fw_would}")
+        except Exception:  # failsoft-ok: a counter never changes the text
+            pass
+        kept, n = _fw.strip_fourth_wall(clean, game=True, in_quote=_inq, opening=_open)
         if not n:
             return round_response, clean, False
         idx = round_response.rfind(clean)  # the guard may close a quote it cut into, so the raw text takes the same EDIT (never the whole-sentence walk)
         if idx >= 0:
             round_response = round_response[:idx] + kept + round_response[idx + len(clean):]
         _fw.note_withheld()
-        for _sentence in _fw.fourth_wall_sentences(clean, True, _inq):  # ORW-1208: every removed sentence is recorded (guard id, hash, chars; never the text)
+        for _sentence in _fw.fourth_wall_sentences(clean, True, _inq, _open):  # ORW-1208: every removed sentence is recorded (guard id, hash, chars; never the text)
             _guard_cuts.record_cut("fourth-wall", _sentence, owner)
         logger.info(f"[orwell] fourth-wall sentence dropped round={round_num} chars={n}")
         _note_belt(owner, "fourth-wall-dropped")
@@ -7521,8 +7529,11 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> 
         elif p.strip():
             _guard_cuts.record_cut("leak-scrub", p, record_owner)
     if _would_es:  # ORW-1360 (R4-D3): a count only, never the text
-        _guard_cuts.record_would_cut("leak-scrub-engine-system", _would_es)
-        logger.info(f"[orwell] game text kept: rule=leak-scrub-engine-system would_have_matched={_would_es}")
+        try:  # R4-D12
+            _guard_cuts.record_would_cut("leak-scrub-engine-system", _would_es)
+            logger.info(f"[orwell] game text kept: rule=leak-scrub-engine-system would_have_matched={_would_es}")
+        except Exception:  # failsoft-ok: a counter never changes the text
+            pass
     return "".join(kept_parts)
 
 
