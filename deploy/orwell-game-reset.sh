@@ -336,8 +336,11 @@ fi
 if [[ "$CONFIG_DIR" != "$ENGINE_SAVE_DIR" ]]; then
   msg "scrubbing config dir ${CONFIG_DIR} (keeping ${ENV_KEEP})"
   if [[ -d "$CONFIG_DIR" ]]; then
+    # ORW-1202: when the save dir is a child of the config dir (the prod layout: data/ + data/saves), step 2a has
+    # already archived its users INTO <save dir>/save-archive; treating the save dir itself as a stray sandbox here
+    # would rm -rf it and take save-archive, season-archive, hall-of-fame and notoriety with it. Never touch it.
     while IFS= read -r -d '' entry; do archive_or_rm "$entry"; done \
-      < <(find "$CONFIG_DIR" -mindepth 1 -maxdepth 1 -type d ! -name models ! -name ops "${PLAYER_KEEP[@]}" -print0)
+      < <(find "$CONFIG_DIR" -mindepth 1 -maxdepth 1 -type d ! -name models ! -name ops ! -path "$ENGINE_SAVE_DIR" "${PLAYER_KEEP[@]}" -print0)
   fi
 fi
 # ORW-783: keep each user's archive inside its cap now that this season's saves are in it.
