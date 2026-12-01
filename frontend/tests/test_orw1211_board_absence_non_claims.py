@@ -71,7 +71,7 @@ EVICTION_NON_CLAIMS = [
     "Has anyone been evicted?",
     "You haven't been evicted, relax.",
     "Nobody was voted out; it is the first night.",
-    "I bet the player is evicted first.",
+    "I bet the HOH nominates the player first.",
     "Someone will be evicted on Thursday.",
     "Nobody is going to be voted out tonight.",
     "I wonder who is evicted first.",
@@ -118,3 +118,61 @@ def test_true_hoh_fabrications_are_still_caught(s):
 def test_a_denial_next_to_a_fabrication_in_one_reply_still_cuts():
     t = "Nobody has been nominated yet. Then the HOH nominated you."
     assert "NOMINATION" in (ch._unbacked_outcome_absent(t, LIVE) or "")
+
+
+# ORW-1211 review fixes: a guess word or a negation near a statement that the outcome HAPPENED does not exempt it.
+REVIEW_CAUGHT = [
+    ("Maybe she nominated you.", "NOMINATION"),
+    ("Nobody expected it, you are evicted from the house.", "EVICTION"),
+    ("Perhaps the player was evicted last night.", "EVICTION"),
+    ("Probably she nominated you.", "NOMINATION"),
+    ("I bet she nominated you already.", "NOMINATION"),
+    ("No wonder she nominated you.", "NOMINATION"),
+    ("Not gonna lie, she nominated you.", "NOMINATION"),
+    ("Not gonna lie she nominated you.", "NOMINATION"),
+    ("Who would have thought: you're on the block.", "NOMINATION"),
+    ("Which of us is on the block, you are.", "NOMINATION"),
+    ("Probably you're on the block.", "NOMINATION"),
+    ("Maybe you've been nominated.", "NOMINATION"),
+    ("Perhaps she put you on the block.", "NOMINATION"),
+    ("Perhaps the nominee wins the veto, who knows? She wins the veto.", "VETO"),
+    ("I wonder, she nominated you.", "NOMINATION"),
+    ("Not surprisingly she nominated you.", "NOMINATION"),
+    ("Who would've guessed, she nominated you.", "NOMINATION"),
+    ("I wonder if you noticed, you've been nominated.", "NOMINATION"),
+    ("She nominated you?", "NOMINATION"),
+    ("Guess what? You're nominated.", "NOMINATION"),
+    ("No doubt the HOH nominated you.", "NOMINATION"),
+    ("Not that it matters, she nominated you.", "NOMINATION"),
+    ("Maybe it was a joke, but you are the new HOH.", "HEAD OF HOUSEHOLD"),
+    ("Probably the player was evicted from the house.", "EVICTION"),
+    ("Nobody told me, but the nominee wins the veto.", "VETO"),
+]
+REVIEW_PASSED = [
+    "Nobody's going to be nominated tonight.",
+    "She won't put anyone on the block until the ceremony.",
+    "Will she nominate you?",
+    "Did she put me on the block?",
+    "I bet the HOH nominates the quiet one.",
+    "Whoever she nominates tomorrow will hate her.",
+    "She will probably put me on the block.",
+    "He might nominate you.",
+    "You were not evicted.",
+    "Nobody has put anyone on the block.",
+    "Maybe she nominates both of us.",
+    "Probably the HOH puts me on the block.",
+    "I wonder who ends up on the block.",
+    "I wonder if she nominates the player.",
+    "Nobody here has won the veto.",
+    "Is anyone on the block?",
+]
+
+
+@pytest.mark.parametrize("s,label", REVIEW_CAUGHT)
+def test_review_a_guess_or_negation_beside_a_stated_outcome_is_still_caught(s, label):
+    assert label in (ch._unbacked_outcome_absent(s, LIVE) or ""), s
+
+
+@pytest.mark.parametrize("s", REVIEW_PASSED)
+def test_review_open_or_negated_outcomes_still_pass(s):
+    assert ch._unbacked_outcome_absent(s, LIVE) is None, s

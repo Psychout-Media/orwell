@@ -7310,52 +7310,100 @@ _MET_EVERYONE_RE = re.compile(
 )
 
 
-# ORW-1211: before the board has an outcome, the board-absence check asks one question engine state answers: did the text ASSERT
-# the outcome? A denial ("nobody has been nominated yet"), a future ("who gets nominated tomorrow"), a question ("has anyone been
-# evicted?") or a guess ("I bet she nominates") is not an assertion. A cue governs a match only when it sits right before it (a few
-# plain words between, none of them a clause-joiner), so "Nobody was surprised when she nominated you" is still a claim.
-_ABSENT_CUE_WIDE_RE = re.compile(r"\b(?:no\s+one|nobody|nothing|none|neither)\b", re.IGNORECASE)  # up to 3 words before the match
-_ABSENT_CUE_NEAR_RE = re.compile(  # up to 2 words before the match
-    r"\b(?:not|never|(?:have|has|had|is|are|was|were|do|does|did|wo)n(?:'|\u2019)t|bet|wonder(?:s|ed|ing)?|maybe|perhaps|probably)\b"
-    r"|\bwhom?\s+(?:goes|go|gets|get|ends?\s+up)\b",
-    re.IGNORECASE,
-)
-_ABSENT_CUE_FUTURE_RE = re.compile(r"\b(?:will|going\s+to|gonna|about\s+to)\b|(?:'|\u2019)ll\b", re.IGNORECASE)  # up to 4 words before the match
-_ABSENT_CUE_ZERO_RE = re.compile(r"\bno\b", re.IGNORECASE)  # "There's no veto holder yet." (directly before the match)
+# ORW-1211: before the board has an outcome, the board-absence check asks one question engine state answers: did the text STATE the
+# outcome as done? Not a statement of it: a denial that negates the outcome itself ("nobody has been nominated yet", "she hasn't
+# nominated anyone"), a question about it ("has anyone been evicted?"), or a guess / future about an outcome not yet done ("I bet she
+# nominates Dana", "who gets nominated tomorrow"). A guess word before a past or present-state form tells the player it happened
+# ("Maybe she nominated you", "Perhaps you were evicted"), and a negation or wh-word that belongs to another clause or an idiom ("No
+# wonder she nominated you", "Nobody expected it, you were evicted") does not exempt. A cue governs a match only inside the match's own clause.
+_ABSENT_NEG_CUE_RE = re.compile(r"\b(?:no\s+one|nobody|nothing|none|neither|not|never|no|(?:have|has|had|is|are|was|were|do|does|did|wo)n(?:'|\u2019)t)\b|\bnobody(?:'|\u2019)s\b", re.IGNORECASE)
+# words that may sit between a negation and the outcome it negates (auxiliaries, "here", "yet"); anything else (wonder, expected, surprised, ...) means the negation belongs elsewhere
+_ABSENT_NEG_GAP_OK = frozenset({"has", "have", "had", "is", "are", "was", "were", "be", "been", "being", "s", "re", "even", "yet", "ever", "here", "there", "really",
+                                "actually", "officially", "already", "just", "now", "got", "get", "gets", "getting", "going", "to", "gonna", "on", "in", "the", "house", "anyone", "else"})
+_ABSENT_GUESS_CUE_RE = re.compile(r"\b(?:bet|wonder(?:s|ed|ing)?|maybe|perhaps|probably)\b", re.IGNORECASE)
+_ABSENT_FUTURE_CUE_RE = re.compile(r"\b(?:will|would|shall|might|may|could|going\s+to|gonna|about\s+to)\b|(?:'|\u2019)ll\b|\bwon(?:'|\u2019)t\b", re.IGNORECASE)
+_ABSENT_INDIRECT_Q_RE = re.compile(r"\bwonder(?:s|ed|ing)?\s+(?:if|whether|who|whom|which)\b", re.IGNORECASE)
+_ABSENT_Q_LEAD_RE = re.compile(r"^\W*(?:has|have|had|did|does|do|is|are|was|were|will|would|can|could|should|who|whom|which|what|how|why|when|where|anyone|anybody)\b", re.IGNORECASE)
 _ABSENT_WH_LEAD_RE = re.compile(r"^\W*(?:who|whom|which)\b", re.IGNORECASE)  # "Who gets nominated tomorrow is anyone's guess."
 _ABSENT_AFTER_RE = re.compile(r"^\s*(?:will|would|shall|won(?:'|\u2019)t|(?:'|\u2019)ll)\b", re.IGNORECASE)  # "The veto holder will be decided later."
 _ABSENT_WHEN_LEAD_RE = re.compile(r"^\W*(?:when|once|whenever|until)\b", re.IGNORECASE)
-_ABSENT_FUTURE_RE = re.compile(r"\b(?:will|going\s+to|gonna)\b|(?:'|\u2019)ll\b", re.IGNORECASE)
+# an outcome stated as done: past, perfect, or present state ("nominated", "put", "were evicted", "has won", "is on the block"); not an open form ("gets nominated", "to be put up")
+_ABSENT_OPEN_FORM_RE = re.compile(r"\b(?:gets?|getting|goes|go|be|being|ends?\s+up)\s+(?:\w+\s+)?$", re.IGNORECASE)
+_ABSENT_DONE_RE = re.compile(r"\b(?:\w+ed|won|put|been|was|were|had|has|have|is|are|already|just)\b|(?:'|\u2019)(?:re|s)\b", re.IGNORECASE)
+_ABSENT_DONE_FUTURE_RE = re.compile(r"\b(?:\w+ed|won|been|was|were|had)\b", re.IGNORECASE)  # under a future cue "put", "is", "are" are not marks of a done outcome
 _ABSENT_CLAUSE_JOINERS = frozenset({
-    "and", "but", "when", "while", "because", "since", "after", "before", "that", "though", "although", "so",
-    "told", "said", "says", "say", "tell", "tells", "thought", "knew", "know", "knows", "heard", "saw", "see", "sees", "if", "then"})
+    "and", "but", "when", "while", "because", "since", "after", "before", "that", "though", "although", "so", "told", "said", "says", "say", "tell", "tells",
+    "thought", "knew", "know", "knows", "heard", "saw", "see", "sees", "if", "then", "noticed", "notice", "realized", "realize", "remember", "remembered",
+    "expected", "believe", "believed", "guessed", "sure", "surprised", "wonder", "lie", "doubt", "matter", "only"})
 
 
-def _absent_cue_governs(prefix: str) -> bool:
-    """True when a non-assertion cue in `prefix` (the clause text before a claim match) sits close enough to govern the match."""
-    for rx, reach in ((_ABSENT_CUE_WIDE_RE, 3), (_ABSENT_CUE_FUTURE_RE, 4), (_ABSENT_CUE_NEAR_RE, 2), (_ABSENT_CUE_ZERO_RE, 0)):
+def _absent_words(text: str) -> list:
+    return [w.lower() for w in re.findall(r"[\w]+", text.replace("'", " ").replace("\u2019", " "))]
+
+
+def _absent_stated_done(match_text: str, before: str, done_re) -> bool:
+    """True when the match states the outcome as done (see `_ABSENT_DONE_RE`), judged on the match and the words right before it in its clause."""
+    if _ABSENT_OPEN_FORM_RE.search(before):
+        return False
+    near = " ".join(before.split()[-2:])
+    return bool(done_re.search(near + " " + match_text))
+
+
+def _absent_not_a_claim(sent: str, m) -> bool:
+    """ORW-1211: True when this one match is not the text stating the outcome as done (see the block comment above)."""
+    clause_start = max([0] + [c.end() for c in _CLAIM_CLAUSE_SPLIT_RE.finditer(sent[:m.start()])])
+    before = sent[clause_start:m.start()]
+    after = sent[m.end():]
+    last_clause = not _CLAIM_CLAUSE_SPLIT_RE.search(after)
+    # an open form ("who gets put on the block tomorrow", "not talk about who goes on the block") inside a cue's clause is not a statement that it happened
+    if _ABSENT_OPEN_FORM_RE.search(before) and (_ABSENT_NEG_CUE_RE.search(before) or _ABSENT_GUESS_CUE_RE.search(before)
+                                                 or _ABSENT_FUTURE_CUE_RE.search(before) or re.search(r"\b(?:who|whom|which)\b", before, re.IGNORECASE)):
+        return True
+    # a question about the outcome
+    if last_clause and sent.rstrip().endswith("?") and _ABSENT_Q_LEAD_RE.search(sent):
+        return True
+    # a negation that negates this outcome itself
+    last = None
+    for c in _ABSENT_NEG_CUE_RE.finditer(before):
+        last = c
+    if last is not None:
+        gap = _absent_words(before[last.end():])
+        if len(gap) <= 3 and all(w in _ABSENT_NEG_GAP_OK for w in gap):
+            return True
+    # an indirect question ("I wonder who is evicted first")
+    ind = None
+    for c in _ABSENT_INDIRECT_Q_RE.finditer(before):
+        ind = c
+    if ind is not None:
+        gap = _absent_words(before[ind.end():])
+        if len(gap) <= 3 and not any(w in _ABSENT_CLAUSE_JOINERS for w in gap):
+            return True
+    # worry about the block ("nervous about being on the block", "who will be nominated"): not a nomination made, unless it is stated as done or an explicit act
+    if _NOM_WORRY_RE.search(sent[:m.end()]) and not _NOM_EXPLICIT_ACT_RE.search(sent) and not _absent_stated_done(m.group(0), before, _ABSENT_DONE_RE):
+        return True
+    # a guess or a future about an outcome that is not stated as done
+    for cue_re, done_re, reach in ((_ABSENT_GUESS_CUE_RE, _ABSENT_DONE_RE, 3), (_ABSENT_FUTURE_CUE_RE, _ABSENT_DONE_FUTURE_RE, 4)):
         last = None
-        for m in rx.finditer(prefix):
-            last = m
+        for c in cue_re.finditer(before):
+            last = c
         if last is not None:
-            gap = re.findall(r"[\w'\u2019]+", prefix[last.end():])
-            if len(gap) <= reach and not any(w.lower() in _ABSENT_CLAUSE_JOINERS for w in gap):
+            gap = _absent_words(before[last.end():])
+            if len(gap) <= reach and not any(w in _ABSENT_CLAUSE_JOINERS for w in gap) and not _absent_stated_done(m.group(0), before, done_re):
                 return True
+    if _ABSENT_AFTER_RE.search(after) and not _absent_stated_done(m.group(0), before, _ABSENT_DONE_FUTURE_RE):
+        return True
+    if _ABSENT_WHEN_LEAD_RE.search(sent) and re.search(r"\b(?:will|going\s+to|gonna)\b|(?:'|\u2019)ll\b", after, re.IGNORECASE) \
+            and not _absent_stated_done(m.group(0), before, _ABSENT_DONE_FUTURE_RE):
+        return True
     return False
 
 
 def _asserted_claim(rx, text: str) -> bool:
-    """ORW-1211: `_committed_claim(rx, text)`, except that a match which is a denial, a future, a question or a guess is not a claim."""
+    """ORW-1211: `_committed_claim(rx, text)`, except that a match which does not state the outcome as done is not a claim."""
     out = []
     for sent in re.split(r"(?<=[.!?\n])", text or ""):
         for m in list(rx.finditer(sent)):
-            clause_start = max([0] + [c.end() for c in _CLAIM_CLAUSE_SPLIT_RE.finditer(sent[:m.start()])])
-            last_clause = not _CLAIM_CLAUSE_SPLIT_RE.search(sent[m.start():])
-            when_future = (_ABSENT_WHEN_LEAD_RE.search(sent) and _ABSENT_FUTURE_RE.search(sent[m.end():])
-                           and not re.search(r"ed\b|\bwon\b", m.group(0), re.IGNORECASE))
-            wh_lead = _ABSENT_WH_LEAD_RE.search(sent[:m.start()]) and not _CLAIM_CLAUSE_SPLIT_RE.search(sent[:m.start()])
-            if ((sent.rstrip().endswith("?") and last_clause) or wh_lead or _absent_cue_governs(sent[clause_start:m.start()])
-                    or _ABSENT_AFTER_RE.search(sent[m.end():]) or when_future):
+            if _absent_not_a_claim(sent, m):
                 sent = sent[:m.start()] + " " * (m.end() - m.start()) + sent[m.end():]
         out.append(sent)
     return _committed_claim(rx, "".join(out))
@@ -7378,7 +7426,7 @@ def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
         return any(_asserted_claim(rx, t) for rx in regexes)
     if _claims(_CLAIM_NEW_HOH_RE, _CLAIM_SELF_HOH_WIN_RE) and not live.get("hoh"):
         return "a HEAD OF HOUSEHOLD win (no Head of Household reigns yet)"
-    if _claims(_CLAIM_NOMINATED_RE) and not (live.get("noms") or []) and not _nomination_claims_all_hypothetical(t):  # ORW-429: worry about the block is not a nomination here either
+    if _claims(_CLAIM_NOMINATED_RE) and not (live.get("noms") or []):  # ORW-1211: the worry / hypothetical exemption now lives per match in `_absent_not_a_claim` (it no longer exempts a nomination stated as done)  # ORW-429: worry about the block is not a nomination here either
         return "a NOMINATION (no houseguest is on the block yet)"
     if _claims(_CLAIM_VETO_WINNER_RE, _CLAIM_SELF_VETO_WIN_RE) and not live.get("vetoHolder"):
         return "a POWER OF VETO win (no one holds the veto yet)"
