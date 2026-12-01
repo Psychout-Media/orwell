@@ -62,9 +62,10 @@ function tourRun(): { exportDigest: string; promptDigest: string } {
   const h = (x: string) => createHash("sha256").update(x).digest("hex");
   return { exportDigest: h(JSON.stringify(s.snapshot())), promptDigest: h(prompts.join("\n--\n")) };
 }
+// ORW-1220/1221: re-pinned on purpose. The tour digests changed because Ryne's ruling (12-01) changed what the tour does: the house stays gathered in the living room until the last arrival is in, and each houseguest then has one stable tour spot. Same fixture, deterministic (run twice), no assertion removed.
 describe("world first off: the tour, the circle, a walk-out and an approach", () => {
   it("give the pinned digests", () => {
     expect(tourRun()).toEqual(tourRun());
-    expect(tourRun()).toEqual({ exportDigest: "ec68e93446e6c78ef302e5eadcb0a8ec58f1800971fcd3d26d504e96734c54c9", promptDigest: "e416c468bd609afb32242be55f3ba8cace9b3a5c671690357146ec6ebb378f80" });
+    expect(tourRun()).toEqual({ exportDigest: "0d832e01cdfde2e0a2b24bdaf2ba73259af4806135a42576c5058cc0bc6e77d8", promptDigest: "46017219a5014f832c7717597357013f45159d382d34972cd58654357e2c68db" });
   });
 });

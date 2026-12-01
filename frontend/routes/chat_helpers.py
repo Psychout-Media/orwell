@@ -1086,7 +1086,7 @@ def _note_entrance_frame(user, key, stage, ent) -> bool:
                 named = bool(people) and _TOAST_BATCH_NAMED.get(key) == people
             else:
                 named = bool(sig[2]) and sig[2] in _ARRIVALS_NAMED.get(key, set())
-            voiced = n >= 1 and (named or n >= 2)
+            voiced = n >= 1 and (named or n >= 2 or not sig[2])  # ORW-1220: the player's own entrance has no name in its signature; one framed turn voiced it
             _ENTRANCE_FRAMES[key] = (sig, n + 1, voiced)
     except Exception:
         voiced = False
@@ -10034,8 +10034,12 @@ def _premiere_arrival_due(user, game_state, player_msg) -> bool:
             if not _entrance_release_resolved(user, game_state):
                 return False
             return True  # ORW-997: a watch-only circle flows - any player message brings the next batch once the one on the board is voiced; the player's own words ride the same reply
-        if ent.get("playerEntrance") or not ent.get("total") or int(ent.get("index") or 0) >= int(ent.get("total") or 0):
-            return False  # the player's own entrance is the narrator's to voice; nobody left to release
+        if not ent.get("total") or int(ent.get("index") or 0) >= int(ent.get("total") or 0):
+            return False  # nobody left to release
+        # ORW-1220: the engine view says `playerInside` / `playerPosition` (1-based); it never carried the `playerEntrance` this guard used to read. When the next slot is the PLAYER'S OWN walk-in, it is committed
+        # on this turn, before the reply, so the narrator is framed on it and stages it (it used to ride the lull cadence and land silently on a later message).
+        if ent.get("playerInside") is False and int(ent.get("index") or 0) == int(ent.get("playerPosition") or 0) - 1:
+            return True
         turns = _al._TURNS_SINCE_PROGRESS.get(_al._belt_key(user), 0) + 1
         due, _ = _al._entrance_pacing(turns, player_msg or "", False, False, stage="entrances")
         return bool(due)

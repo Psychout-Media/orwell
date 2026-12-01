@@ -2402,6 +2402,8 @@ export interface PremiereEntranceShape {
   /** ORW-653 / 0205: the circle is the meet-the-cast moment. */
   meetTheCast?: true;
   playerEntrance?: boolean;
+  /** ORW-1220: what the engine's entrance view really carries when the latest release was the player's own walk-in (`GameSession.premiereIntros().entrance.playerJustEntered`). */
+  playerJustEntered?: boolean;
   /** ORW-368: where the player's own toast slot stands (toast stage): not yet, in this batch, or passed. */
   playerToast?: "later" | "now" | "done";
   /** ORW-368: speakers still to be released after this batch (the engine's done list). */
@@ -2478,9 +2480,16 @@ function premiereEntranceLines(
   unarrived = 0,
 ): string[] {
   const inside = ent.arrivedNames.length ? ent.arrivedNames.join(", ") : "nobody yet";
+  // ORW-1220: the player's own walk-in. The engine view names it `playerJustEntered`; the older `playerEntrance` spelling is kept. Read both, so neither side of the contract can be renamed past a test.
+  const playerNow = !!(ent.playerEntrance || ent.playerJustEntered);
   if (ent.stage === "entrances" && ent.tour?.open) {
     // ORW-654 / 0206: the self-guided tour. The player is inside and free; the engine places people, the narrator voices what the whereabouts shows. Rules, not samples.
     return [
+      ...(playerNow
+        ? [ent.voiced
+            ? `- PREMIERE \u2014 THE PLAYER'S ENTRANCE HAS ALREADY BEEN VOICED on an earlier turn (engine truth): do not narrate them walking in again; play only what the player says or does now.`
+            : `- PREMIERE \u2014 THIS ARRIVAL IS THE PLAYER (engine truth, this turn): the player has just walked in through the front door. Open this reply with their entrance from THEIR point of view: the room turns, the houseguests listed as inside see them for the first time. Then answer what they said.`]
+        : []),
       `- PREMIERE \u2014 THE SELF-GUIDED TOUR (engine truth): the player has walked in and may look round the house on their own. They walk where they choose; the game never walks them anywhere and you never move them. ` +
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. Never count the room yourself. ` : "") +
         `Voice only the rooms and the people the whereabouts shows: most houseguests stand about in the open common area and a few are elsewhere in the house, so never gather the house or place anyone yourself. ` +
@@ -2503,10 +2512,10 @@ function premiereEntranceLines(
         `Nobody else has arrived \u2014 never place anyone else in the room, and never introduce a new arrival yourself (the game does, via advanceGame). ` +
         (unarrived > 0 ? `RECAP RULE: ${unarrived} houseguest${unarrived === 1 ? " has" : "s have"} not walked in. A beat that must refer to one of them may call them only a not-yet-introduced arrival, never by name, until their own entrance; a recap beat may name only houseguests the player has met. ` : "") +
         ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside, and call advanceGame when the player lulls or asks for the next.`,
-      ...(ent.voiced && (ja || ent.playerEntrance)
-        ? [`- PREMIERE \u2014 THE LATEST ARRIVAL, ${ent.playerEntrance || !ja ? "the player" : ja.name}, HAS ALREADY BEEN VOICED on an earlier turn (engine truth): nothing new was committed this turn. Do not voice that arrival again, do not introduce them again and do not bring in anyone else; play only what the player says or does now, with those already inside.`]
+      ...(ent.voiced && (ja || playerNow)
+        ? [`- PREMIERE \u2014 THE LATEST ARRIVAL, ${playerNow || !ja ? "the player" : ja.name}, HAS ALREADY BEEN VOICED on an earlier turn (engine truth): nothing new was committed this turn. Do not voice that arrival again, do not introduce them again and do not bring in anyone else; play only what the player says or does now, with those already inside.`]
         : []),
-      ...(ent.voiced && (ja || ent.playerEntrance) ? [] : ent.playerEntrance
+      ...(ent.voiced && (ja || playerNow) ? [] : playerNow
         ? [`- PREMIERE \u2014 THIS ARRIVAL IS THE PLAYER: narrate their own entrance from THEIR point of view \u2014 the room turns, the houseguests inside see them for the first time.`]
         : ja
           ? [
