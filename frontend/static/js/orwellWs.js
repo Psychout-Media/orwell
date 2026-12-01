@@ -346,6 +346,9 @@
         // its `done` event (or a drop) clears it.
         if (frame.d && frame.d.hasRun === false) { _chatTailActive = false; _liveRunKnown = false; }
         else if (frame.d && frame.d.hasRun === true) _liveRunKnown = true; // ORW-217: positive evidence of a live (or buffered, until `done`) run
+        // ORW-1235: a reply is being written right now (a game reply is held until checked, so no delta may come for a while): tell the render layer to show the waiting state.
+        // Fires on every chat subscribe (fresh window, reload, reconnect); the render side mounts it only for an observer round that has no text yet.
+        if (frame.d && frame.d.hasRun === true && frame.d.running === true) _emitWindow("orwell:ws-run-inflight", { runId: frame.d.runId != null ? frame.d.runId : null });
         // #1087 reconcile-by-id: the ack names the run this subscribe attached to (the run whose
         // buffer replays/tails). Record it so a later ring-replayed `run-started` for the SAME run
         // is recognized as stale and ignored.

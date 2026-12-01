@@ -57,7 +57,7 @@ import { openAttachment, _setAttachmentsApiBase } from './chatAttachments.js';
 // (_renderLiveStream — the R2 render seam; softReloadHistory — reconcile; _senderLabel — the single-
 // source sender label) via _setWsSpliceDeps, mirroring the PR2/PR3 injection pattern. None of these
 // are on the chatModule public API. Imported here only, so #1399 single-eval holds.
-import { _wsChatActive, _wsResetRound, _wsPinRound, _wsRegisterChat, _onWsResync, _onWsRunBoundary, _setWsSpliceDeps } from './chatWsSplice.js';
+import { _wsChatActive, _wsResetRound, _wsPinRound, _wsRegisterChat, _onWsResync, _onWsRunBoundary, _onWsRunInFlight, _setWsSpliceDeps } from './chatWsSplice.js';
 // #1414 (R3 PR5): the per-message actions cluster — edit / resend / regenerate / variant-nav /
 // fork / delete / rewrite / continue. Behavior-preserving: the 8 action functions are called
 // cross-file by chatRenderer.js via window.chatModule.<fn> (the per-message footer buttons), so
@@ -6258,6 +6258,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // resets its live round so the new run mounts a FRESH incremental container (mirror-parity) + shows
     // an immediate "responding…" spinner. DISTINCT from `orwell:gamechanged` (g15 rule untouched).
     window.addEventListener('orwell:ws-run-boundary', _onWsRunBoundary);
+    window.addEventListener('orwell:ws-run-inflight', _onWsRunInFlight);  // ORW-1235: a held reply is being written (join / reload / reconnect)
   }
 
   // Public API

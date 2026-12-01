@@ -276,6 +276,17 @@ export function _onWsRunBoundary() {
   }
 }
 
+// ORW-1235 (hold until checked): a window that joins, reloads or reconnects while a game reply is being written gets no delta until the whole checked
+// reply lands, so the chat subscribe ack's `running` flag (orwellWs → `orwell:ws-run-inflight`) is its only sign a reply is coming. Mount the observer's
+// holder + the same "Responding" spinner the run boundary mounts; the first delta destroys it as usual. The sender keeps its own spinner (guard as above).
+export function _onWsRunInFlight() {
+  try { if (chatState._streamSessionId) return; } catch (_) { /* observer path only */ }
+  const round = _wsEnsureRound();
+  if (round && round.holder && !round._spinner && !round.reply) {
+    try { round._spinner = _mountThinkingSpinner(round.holder); } catch (_) { /* best-effort UX only */ }
+  }
+}
+
 // The persistent inbound consumer — registered ONCE, drives every `chat` event frame.
 // F-2/F-4/T0-3 — the production CHYRON on the WebSocket leg. The SSE loop (chat.js) dispatches
 // `orwell:announcements` from (a) the OWED `{"announcements":[…]}` event the agent loop emits for a beat the

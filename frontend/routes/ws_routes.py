@@ -579,9 +579,11 @@ async def ws_session(websocket: WebSocket) -> None:
                 start = head + 1
             # `runId` (#1087): name the run this subscribe attaches to, so the client can later
             # recognize a ring-replayed `run-started` edge for the SAME run as stale (reconcile-by-id).
+            # ORW-1235: `running` says the reply is still being written. With a game reply held until checked a joining / reloading window gets no delta to learn that from,
+            # so the client shows its waiting state off this flag (a finished-but-buffered run is False: it replays straight to its reply).
             await send({"t": "ack", "ch": "chat", "cid": cid,
                         "d": {"fromSeq": start, "headSeq": head, "hasRun": True,
-                              "runId": agent_runs.run_id(canonical)}})
+                              "runId": agent_runs.run_id(canonical), "running": agent_runs.is_active(canonical)}})
             seq = start
             try:
                 async for raw in agent_runs.subscribe(canonical, from_seq=start):

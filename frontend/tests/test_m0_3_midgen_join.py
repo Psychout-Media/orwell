@@ -518,25 +518,40 @@ def test_second_window_joins_mid_generation_and_converges(_stack):
 
 
 # ── ORW-1235: the same two-window join with the reply HELD until checked (the default) ──────────────────────────────────────────────────────────────
+# Deterministic: the stub streams the whole reply at once and then holds its stream open on a GATE the test releases, so the turn is in flight (and the
+# reply held) for exactly as long as the test needs; no sleeps, no poll counts. While held, every window must show the waiting state, and a window that
+# joins or reloads must have received the server's in-flight signal (the chat subscribe ack's `running`, turned into `orwell:ws-run-inflight`).
 HELD_DELTAS = [f"held-{i:02d}. " for i in range(80)]
-HELD_DELAY_S = 0.5  # 80 x 0.5s ~ 40s of hold: a second window opened under a loaded CI runner still joins well inside it (0.25s left only ~20s)
 
 _HELD_SAMPLE_JS = """
 () => {
   const box = document.getElementById('chat-history');
   if (!box) return { ready: false };
   const ai = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(el => !(el.style && el.style.display === 'none'));
-  return { ready: true, bodies: ai.map(el => (el.textContent || '').trim()), waiting: ai.some(el => !!el.querySelector('.ai-spinner')) };
+  return { ready: true, bodies: ai.map(el => (el.textContent || '').trim()), waiting: ai.some(el => !!el.querySelector('.ai-spinner')),
+           inflight: window.__inflight || 0 };
 }
 """
 
+_HELD_WAITING_JS = """
+() => {
+  const box = document.getElementById('chat-history');
+  if (!box) return false;
+  const ai = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(el => !(el.style && el.style.display === 'none'));
+  return ai.some(el => !!el.querySelector('.ai-spinner')) && !ai.some(el => (el.textContent || '').includes('held-00'));
+}
+"""
+
+_INFLIGHT_PROBE = "window.__inflight = 0; window.addEventListener('orwell:ws-run-inflight', () => { window.__inflight++; });"
+
 _HELD_SETTLED_JS = _SETTLED_JS.replace("beat-79", "held-79")
+_HELD_REPLY_JS = "() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).filter(e => (e.textContent || '').includes('held-79')).map(e => ({ db: (e.dataset && e.dataset.dbId) || '', body: ((e.querySelector('.body') || {}).textContent || '').trim() }))"
 
 
 @pytest.mark.flaky(reruns=0)
 def test_a_joiner_during_a_held_reply_waits_then_converges(_stack):
-    """With the hold on, no window sees part of the reply: a window open from the start and one that joins mid-hold both show the waiting state (the
-    "Responding" spinner, never a blank or stuck pane), then both receive the whole checked reply and settle on the identical text, one bubble each."""
+    """With the hold on, no window sees part of the reply: two windows that open while the reply is held, and one of them reloaded mid-hold, all receive
+    the in-flight signal and show the waiting state (the "Responding" spinner, never a blank pane); after release both settle on one identical bubble."""
     from playwright.sync_api import sync_playwright
 
     fbase = _stack["fe"]
@@ -548,65 +563,51 @@ def test_a_joiner_during_a_held_reply_waits_then_converges(_stack):
     STUB.script.append({"deltas": ["The house settles again."], "delay": 0})
     _kick_turn_async(fbase, "Take stock of the house again.", sess).join(timeout=120)
 
-    STUB.script.append({"deltas": HELD_DELTAS, "delay": HELD_DELAY_S})
+    release = threading.Event()
+    STUB.script.append({"deltas": HELD_DELTAS, "delay": 0, "gate": release})
     slow = _kick_turn_async(fbase, "Walk the hallway and look at every door.", sess)
 
-    def watch(page, seconds, need_waiting):
-        """Polls the page; returns (saw the waiting state with no reply text yet, every reply text seen). Stops early once the waiting state is seen if `need_waiting`."""
-        waited, seen = False, []
-        deadline = time.time() + seconds
-        while time.time() < deadline:
-            s = page.evaluate(_HELD_SAMPLE_JS)
-            texts = [b for b in (s.get("bodies") or []) if "held-00" in b]
-            seen += texts
-            if s.get("waiting") and not texts:
-                waited = True
-                if need_waiting:
-                    break
-            if texts and "held-79" in texts[-1]:
-                break
-            page.wait_for_timeout(250)
-        return waited, seen
-
-    with sync_playwright() as pw:
+    def waits(page, label):
         try:
-            browser = pw.chromium.launch()
-        except Exception as e:
-            pytest.skip(f"chromium unavailable: {e}")
-        page_a = browser.new_context().new_page()
-        page_a.goto(fbase + "/", wait_until="load", timeout=30000)
-        waited_a, seen_a = watch(page_a, 15, need_waiting=True)
-        assert waited_a, f"window A never showed the waiting state while the reply was held (seen: {seen_a[:1]!r})"
+            page.wait_for_function(_HELD_WAITING_JS, timeout=30000)
+        except Exception:
+            raise AssertionError(f"{label} never showed the waiting state while the reply was held: {page.evaluate(_HELD_SAMPLE_JS)}")
+        s = page.evaluate(_HELD_SAMPLE_JS)
+        assert s["inflight"] >= 1, f"{label} never received the in-flight signal: {s}"
 
-        page_b = browser.new_context().new_page()  # joins mid-hold: a second device
-        page_b.goto(fbase + "/", wait_until="load", timeout=30000)
-        waited_b, seen_b = watch(page_b, 15, need_waiting=True)
-        assert waited_b, f"window B (joined mid-hold) never showed the waiting state (seen: {seen_b[:1]!r})"
+    try:
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except Exception as e:
+                pytest.skip(f"chromium unavailable: {e}")
+            ctx_a, ctx_b = browser.new_context(), browser.new_context()
+            ctx_a.add_init_script(_INFLIGHT_PROBE)
+            ctx_b.add_init_script(_INFLIGHT_PROBE)
+            page_a = ctx_a.new_page()
+            page_a.goto(fbase + "/", wait_until="load", timeout=30000)
+            waits(page_a, "window A (joined while held)")
+            page_b = ctx_b.new_page()  # a second device joins while the reply is still held
+            page_b.goto(fbase + "/", wait_until="load", timeout=30000)
+            waits(page_b, "window B (joined while held)")
+            page_a.reload(wait_until="load", timeout=30000)  # the single-window reload during the hold: same mechanism
+            waits(page_a, "window A after a reload while held")
 
-        _, more_a = watch(page_a, 60, need_waiting=False)
-        _, more_b = watch(page_b, 60, need_waiting=False)
-        for t in seen_a + more_a + seen_b + more_b:
-            assert "held-79" in t, f"a window showed PART of a held reply: {t[:80]!r}"
-        slow.join(timeout=120)
+            release.set()
+            slow.join(timeout=120)
 
-        def settled(page):
-            deadline2 = time.time() + 30
-            stable, last = 0, None
-            while time.time() < deadline2:
-                snap = page.evaluate(_HELD_SAMPLE_JS) if page.evaluate(_HELD_SETTLED_JS) else None
-                # settled = the settle signal AND the same text for three polls in a row (the live holder's footer/reconcile has finished), so the two windows are compared once both are final
-                stable = stable + 1 if (snap is not None and snap == last) else 0
-                last = snap
-                if stable >= 3:
-                    break
-                page.wait_for_timeout(400)
-            return page.evaluate(_HELD_SAMPLE_JS)
+            def settled(page):
+                page.wait_for_function(_HELD_SETTLED_JS, timeout=60000)
+                return page.evaluate(_HELD_SAMPLE_JS)
 
-        sa, sb = settled(page_a), settled(page_b)
-        full_a = [b for b in sa["bodies"] if "held-79" in b]
-        full_b = [b for b in sb["bodies"] if "held-79" in b]
-        assert len(full_a) == 1 and len(full_b) == 1, f"each window holds exactly one settled reply bubble: A={sa} B={sb}"
-        for piece in (f"held-{j:02d}" for j in (0, 26, 52, 79)):
-            assert piece in full_a[0], f"settled reply truncated (missing {piece})"
-        assert full_a[0] == full_b[0], f"the two windows settled on different text:\nA: {full_a[0][:120]!r}\nB: {full_b[0][:120]!r}"
-        browser.close()
+            settled(page_a), settled(page_b)
+            # Compare the REPLY, not the bubble chrome: the role header, the retry glyph and the adaptive-ink styling are decorated asynchronously per window
+            # (the ORW-293 artifact class), while the reply body and the saved message id are what the player reads and what was stored.
+            ra, rb = page_a.evaluate(_HELD_REPLY_JS), page_b.evaluate(_HELD_REPLY_JS)
+            assert len(ra) == 1 and len(rb) == 1, f"each window holds exactly one settled reply bubble: A={ra} B={rb}"
+            assert ra[0]["db"] and ra[0]["db"] == rb[0]["db"], f"both windows show the same saved message: A={ra[0]['db']!r} B={rb[0]['db']!r}"
+            assert ra[0]["body"] == rb[0]["body"] == "".join(HELD_DELTAS).strip(), (
+                f"the delivered reply differs between windows or from the whole reply:\nA: {ra[0]['body'][:160]!r}\nB: {rb[0]['body'][:160]!r}")
+            browser.close()
+    finally:
+        release.set()  # never leave the stub's stream open
