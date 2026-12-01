@@ -9,6 +9,7 @@ import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { HOUSE_ADJACENCY, roomDisplayName } from "../../src/domain/house";
 import { renderableCues } from "../../src/engine/roomEvents";
+import { routineKey } from "../../src/engine/routineLife";
 import { PARTNER_PULL, PRE_EXIT_CUE, bandAtMinute, firstHopToward, preExitDue, routinePullAllowed, slotStartsWithin } from "../../src/engine/partnerPull";
 
 /**
@@ -104,6 +105,7 @@ describe("TC-2.6 crit 1: a production call for the partner is an exit item with 
   it("a routine whose hard slot starts within the step takes the partner: the settle reports their exit with a routine cue", async () => {
     const { mcp, sess, a, b, room, dest } = await talking(32, "s5-slot");
     withRoutines(sess, a, [routine("evening", dest)]);
+    (sess.live.routineSightings ??= {})[a] = { [routineKey(routine("evening", dest) as any)]: [1, 2, 3, 4] }; // the player has seen this habit on enough days (review M3: the routine cue needs that)
     sess.lastStepAbsMinute = 15 * 60 + 50; // the last settle was ten minutes before the evening began (16:00); this message's step crosses it
     sess.tetherMark([a, b]);
     await mcp.callTool("noteMessage", { messageId: "m2", worldFirst: true });
@@ -203,7 +205,7 @@ describe("TC-2.6 crit 3 (property): the partner never leaves the player's room w
       for (const x of gone) {
         expect(out.some((m) => m.id === x && m.from === room), `step ${i}: ${x} left with no exit item`).toBe(true);
         const ev = lastEvent(sess, x);
-        expect(ev && closed.has(ev.cue) && ev.kind === "routine", `step ${i}: the exit has its cue`).toBe(true);
+        expect(ev && closed.has(ev.cue) && ev.kind === "plain", `step ${i}: the exit has its cue (an unseen habit: the plain cue, review M3)`).toBe(true);
         expect(sess.roomEventLog().length).toBeGreaterThan(0);
         expect(t - lastPull, `step ${i}: an hour between pulls`).toBeGreaterThanOrEqual(PARTNER_PULL.minMinutesBetweenPulls);
         lastPull = t; pulls++;
