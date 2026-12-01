@@ -3155,10 +3155,29 @@ export function raiseSpectatorChoice(s: LiveSeasonState, player: EntityId): bool
   return true;
 }
 
-/** Atomic eviction (record manner + remove + roll) — used by the non-staged paths (Final-3 0045). */
+/**
+ * ORW-1195: the Final HOH's eviction (third place) gets the same send-off every staged eviction does - the remaining finalists' goodbye messages (folded into the
+ * evictee's manner, exactly as `goodbye` does) and the evictee's exit interview (stance + the crowd they walked out to), recorded for `exitInterviews`. No rng.
+ * A PLAYER evictee's interview and a player finalist's goodbye are their own pending decisions (the engine never authors them) and stay outside this inline path.
+ */
+function finalSendOff(s: LiveSeasonState, ctx: SeasonCtx, evictee: EntityId, week: number, crowd: import("./audience").CrowdReaction | undefined): void {
+  if (evictee === ctx.player) return;
+  const row = (s.mannerByEvictee ??= {})[evictee] ??= {};
+  for (const sender of s.active) {
+    if (sender === evictee || sender === ctx.player) continue;
+    row[sender] = { ...(row[sender] ?? {}), ...goodbyeMannerFor(goodbyeTone(sender, evictee, ctx)) };
+  }
+  (s.exitInterviews ??= []).push({ week, evictee, stance: npcExitStance(evictee, s), ...(crowd ? { crowd } : {}) });
+}
+
+/** Atomic eviction (record manner + remove + roll) - used by the non-staged paths (Final-3 0045). */
 function applyEviction(s: LiveSeasonState, evictee: EntityId, ctx: SeasonCtx, responsible: EntityId[]): void {
+  const finalEviction = s.active.length === 3; // ORW-1195: only the Final HOH's eviction (the sole caller with three left) gets the send-off
+  const week = s.week;
+  const crowd = finalEviction && evictee !== ctx.player ? ctx.exitCrowd?.(evictee) : undefined;
   recordEvictionManner(s, evictee, responsible, ctx);
   removeEvictee(s, evictee);
+  if (finalEviction) finalSendOff(s, ctx, evictee, week, crowd);
   if (s.active.length === 2) ctx.promiseFinalTwoSettled?.([...s.active]); // ORW-586 slice 4: the Final 2 is set
   rollWeek(s);
 }
