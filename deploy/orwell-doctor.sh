@@ -17,7 +17,7 @@
 #
 # For the systemd install (orwell-install.sh): units orwell-engine / orwell-frontend
 # (legacy bbai-* detected automatically), app in /opt/orwell or legacy /opt/bbai
-# (override: ORWELL_HOME), config in <app>/data/.env. Exit 0 = healthy at the end;
+# (override: ORWELL_HOME), config in <app>/data/.env. Exit 0 = healthy at the end (a failed orwell-* unit or mostly out-of-sync turns is "degraded", non-zero);
 # non-zero = still broken (the script prints the failing unit's recent journal so you
 # can see why).
 #
@@ -108,6 +108,7 @@ APP_DIR="$(find_app || echo "${ORWELL_HOME:-/opt/orwell}")"
 ENV_FILE="${APP_DIR}/data/.env"
 
 fails=0
+DEGRADED_REASONS=()   # ORW-1207: warn-level findings that still stop the verdict from saying healthy (one line each at the end)
 pass() { echo "  ok   — $*"; }
 warn() { echo "  warn — $*"; }
 fail() { echo "  FAIL — $*"; fails=$((fails + 1)); }
@@ -225,9 +226,17 @@ slow_steps_check() {
 # ORW-1207: "healthy" said nothing about a failed orwell-* unit or about how the game's turns went. Any orwell-* unit in the systemd
 # failed state is a warning that names it (a stale one is cleared with `systemctl reset-failed <unit>`).
 failed_units_check() {
-  local failed
+  local failed core="" aux="" u
   failed="$(systemctl list-units 'orwell-*' --state=failed --no-legend --plain 2>/dev/null | awk 'NF {print $1}' | paste -sd' ' -)"
-  [[ -z "$failed" ]] || warn "systemd unit(s) in failed state: ${failed} (check: systemctl status <unit>; journalctl -u <unit>; clear a stale one: systemctl reset-failed <unit>)"
+  # ORW-1207: the core services (front end, engine) failing is "still broken"; a failed auxiliary one-shot unit (an update runner, a backup) alone is "degraded", one named reason per unit
+  for u in $failed; do
+    case "${u%.service}" in
+      "${ENGINE_SVC:-orwell-engine}"|"${FRONTEND_SVC:-orwell-frontend}") core+="${core:+ }${u}" ;;
+      *) aux+="${aux:+ }${u}"; DEGRADED_REASONS+=("auxiliary unit failed: ${u}") ;;
+    esac
+  done
+  [[ -z "$core" ]] || fail "core service in failed state: ${core} (check: systemctl status <unit>; journalctl -u <unit>)"
+  [[ -z "$aux" ]] || warn "auxiliary systemd unit(s) in failed state: ${aux} (check: systemctl status <unit>; journalctl -u <unit>; clear a stale one: systemctl reset-failed <unit>)"
 }
 
 # ORW-1207: one line from the front end's sync ledger (rows keyed by user): of the last 20 game turns, how many desynced, how many
@@ -261,6 +270,7 @@ PY
   local n des rg unv fa nt
   read -r n des rg unv fa nt <<<"$line"
   local msg="turn health (last 20 game turns): desync ${des}, re-grounded ${rg}, unvoiced beats ${unv}, forced advances ${fa}, turns with no narrator tool call ${nt} (of ${n} turns)"
+  if (( n > 0 && des * 2 > n )); then DEGRADED_REASONS+=("turn health: ${des} of the last ${n} game turns out of sync (more than half)"); fi
   if (( n > 0 && des * 2 > n )); then warn "$msg"; else info "$msg"; fi
 }
 
@@ -657,6 +667,40 @@ bounce() {
   return 0
 }
 
+# ORW-1207: the verdict is computed from the checks, never printed as a constant. A failing check is "still broken"; a warn-level reason
+# collected in DEGRADED_REASONS (a failed orwell-* unit, mostly out-of-sync turns) is "degraded". Only neither is "healthy". Returns the exit code.
+final_verdict() {
+  local nreasons=${#DEGRADED_REASONS[@]} r
+  if [[ $fails -eq 0 && $nreasons -eq 0 ]]; then
+    echo "VERDICT: healthy."
+    return 0
+  fi
+  if [[ $fails -gt 0 ]]; then
+    echo "VERDICT: still broken (${fails} failing check(s) — journals above)."
+  else
+    echo "VERDICT: degraded (${nreasons} reason(s) below; nothing is failing hard)."
+  fi
+  if [[ $nreasons -gt 0 ]]; then
+    for r in "${DEGRADED_REASONS[@]}"; do echo "  reason: ${r}"; done
+  fi
+  if [[ $fails -gt 0 ]]; then
+    echo "Next steps:"
+    echo "  journalctl -u ${ENGINE_SVC} -n 100 --no-pager     # engine crash reason"
+    echo "  journalctl -u ${FRONTEND_SVC} -n 100 --no-pager   # front-end crash reason"
+    echo "  bash ${APP_DIR}/deploy/orwell-update.sh            # rebuild + restart from git"
+  fi
+  return $((fails + nreasons))
+}
+
+# ORW-1207: after a repair action the verdict comes from the state AFTER it: the reasons collected before the restart are dropped and the checks that produce them run again
+# (`fails` already holds the post-bounce picture: a failed wait inside bounce counted itself).
+recheck_after_repair() {
+  echo "==> re-checking after the repair"
+  DEGRADED_REASONS=()
+  failed_units_check
+  turn_health_check
+}
+
 # ---- main ------------------------------------------------------------------------------
 case "$MODE" in
   --status)
@@ -666,6 +710,7 @@ case "$MODE" in
     diagnose
     fails=$SEASON_HOLD_FAILS  # the pre-bounce picture is informational; the verdict is post-bounce health, plus a stuck season hold (a restart re-holds)
     bounce || true
+    recheck_after_repair
     ;;
   --fix|*)
     diagnose
@@ -673,6 +718,7 @@ case "$MODE" in
       echo "==> $((fails - SEASON_HOLD_FAILS)) problem(s) found — bouncing"
       fails=$SEASON_HOLD_FAILS   # a stuck season hold is not cured by a restart (it re-holds); it stays in the verdict
       bounce || true
+      recheck_after_repair
     else
       echo "==> everything healthy — nothing to fix (use --bounce to force a restart)"
     fi
@@ -680,13 +726,5 @@ case "$MODE" in
 esac
 
 echo
-if [[ $fails -eq 0 ]]; then
-  echo "VERDICT: healthy."
-else
-  echo "VERDICT: still broken (${fails} failing check(s) — journals above)."
-  echo "Next steps:"
-  echo "  journalctl -u ${ENGINE_SVC} -n 100 --no-pager     # engine crash reason"
-  echo "  journalctl -u ${FRONTEND_SVC} -n 100 --no-pager   # front-end crash reason"
-  echo "  bash ${APP_DIR}/deploy/orwell-update.sh            # rebuild + restart from git"
-fi
-exit "$fails"
+final_verdict
+exit $?
