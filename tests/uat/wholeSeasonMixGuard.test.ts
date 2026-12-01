@@ -85,6 +85,7 @@ describe("whole-season house-life mix guard", () => {
     // ORW-991 (Ryne 2026-11-26): the agreed bands are a REPORT (tracked weekly), never a failure; only a broken mix (tests/support/brokenBounds.ts) fails the build.
     for (const r of results) console.log(`MIXWS report ${r.pass ? "in-band" : "out-of-band"} ${r.id} value ${r.value} miss ${r.miss}`);
     // ORW-991 (leftover of ORW-749): a deal the player pitched that the houseguest accepted while the narrator was told they "will decline" (target 0). A report, like the bands.
+    // Refusals are split by cause (illegal-<reason> = a legality rule, consent = the houseguest said no, null = no deal at all); only a consent refusal after "will-accept" contradicts the stance.
     const stances: Record<string, number> = {};
     for (const r of per) for (const [k, n] of Object.entries(r.dealStances ?? {})) stances[k] = (stances[k] ?? 0) + n;
     const against = stances["will-decline>accepted"] ?? 0, pitched = Object.values(stances).reduce((a, b) => a + b, 0);

@@ -198,7 +198,8 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   const pitchDeal = async (req: Record<string, unknown>): Promise<any> => {
     const stance: string = (typeof req.with === "string" ? sess().dealConsentStanceFor?.(req.with) : undefined) ?? "none";
     const d = await social("makeDeal", req);
-    const key = `${stance}>${d && !d.refused ? "accepted" : "refused"}`;
+    // refused: by a legality rule (an illegal or duplicate deal: `illegal`), by the houseguest's consent (a stated `reason`), or a bare null (no deal at all)
+    const key = `${stance}>${d && !d.refused ? "accepted" : d?.illegal ? `refused:illegal-${d.illegal}` : d?.refused ? "refused:consent" : "refused:null"}`;
     rec.dealStances = rec.dealStances ?? {};
     rec.dealStances[key] = (rec.dealStances[key] ?? 0) + 1;
     return d;
