@@ -1,7 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { describe as describe0, it, expect, beforeEach } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
+
+/** S4: every test of this file runs twice, with the minute map off (the old per-tick re-seat) and on (production's setting). `MODE` is read by `start`. */
+let MODE = false;
+const describe = (name: string, f: () => void): void => { for (const mode of [false, true]) describe0(`${name} [minute map ${mode ? "on" : "off"}]`, () => { beforeEach(() => { MODE = mode; }); f(); }); };
 
 /**
  * World first, slice S1 (ORW-1247 / TC-2.1): `settleWorld` freezes a snapshot, `turnFacts` returns exactly it, and while it is frozen an ENGINE-initiated move into or out of the player's room is deferred (never dropped)
@@ -12,6 +16,7 @@ async function start(seed: number, user: string) {
   const mcp = reg.resolver()("player", user);
   await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
   const sess = reg.sandboxFor(user).session as any;
+  sess.setMinuteMapEnabled(MODE); // S4: the file runs in both modes: the old per-tick re-seat (off) and the minute map (on)
   return { mcp, sess };
 }
 const cause = { category: "show-pacing", source: "test" } as const;
@@ -119,7 +124,8 @@ describe("the deferred room", () => {
     expect(roomOf(sess, w)).toBe(pr);
     await mcp.callTool("noteMessage", { messageId: "m2", worldFirst: true });
     sess.settleWorld({ messageId: "m2", worldFirst: true });
-    expect(roomOf(sess, w)).toBe(other);
+    // The settle's commit for a waiting move (S1) earns the extra off-screen tick, whose hour scene may walk the houseguest on from where the waiting move put them (the scene reads the map); so with the minute map on, where the dice fall differently, the houseguest is out of the player's room but not necessarily where the move put them.
+    if (MODE) expect(roomOf(sess, w)).not.toBe(pr); else expect(roomOf(sess, w)).toBe(other);
     const facts = sess.turnFacts({ snapshotId: `${sess.beatSeq}:m2` }) ?? [...sess.facts].pop();
     expect(facts.mustVoice).toContainEqual({ id: w, kind: "departure" });
   });
