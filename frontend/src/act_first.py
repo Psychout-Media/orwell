@@ -289,8 +289,8 @@ def step_vetoed(text: str, tool: str = "") -> bool:
 # Prod 2026-11-28: the HOH asked the player for a one-to-one, and ten messages of "sure Ill walk with you!", "Yeah Letsd go Kai", "go join Kai", "Follow Kai inside for our chat.", "GO upstairs with Kai." moved the
 # player alone or nobody (the rule above wants every room named in the player's own words, and the model saw only the player's text). A houseguest's invitation IS their consent: the player's yes commits BOTH walks.
 # The invitation is an engine fact first: an open talk ask (`openTalkAsk`), or a houseguest standing in the player's room whose line in the last reply invites the player along. The words only say yes.
-_YES_WORDS = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine please thanks thank you then ahead go lets let's do it sounds good great like a plan of course oh well sir".split())
-_YES_HEAD = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine sounds".split())
+_YES_WORDS = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine please thanks thank you then ahead go lets let's do it sounds good great like a plan of course oh well sir thing why not gladly glad happy love i'd be to certainly".split())
+_YES_HEAD = frozenset("sure yes yeah yea yep yup ya ok okay alright absolutely definitely fine sounds of gladly certainly i'd".split())
 _ACC_GO = re.compile(
     r"\blet'?s\w{0,2}\s+(?:go|do it|head|walk|move|talk|chat|get going|follow)\b"
     r"|\blead (?:the way|on)\b|\bafter you\b|\bi'?m (?:right )?behind you\b|\bi'?m (?:in|coming)\b|\bcoming\b"
@@ -298,13 +298,13 @@ _ACC_GO = re.compile(
     r"|\b(?:follow|go with|walk with|come with|go join|join|tag along|go along with|go along)\b"
     r"|\bgo\s+(?:\w+\s+){0,3}?with\b", re.I)
 _PLAYER_INVITES = re.compile(r"\b(?:join|follow|come|walk|go) (?:with )?(?:me|us)\b|\bcome here\b|\bmeet me\b|\bfollow me\b", re.I)
-_ACC_REFUSE = re.compile(r"\b(?:no|nah|nope|nvm|never ?mind|not now|not yet|not really|rather not|pass|can'?t|cannot|don'?t|do not|won'?t|will not|not going|not gonna|not coming|stay|later|busy|sorry|decline|refuse|leave me alone)\b", re.I)
+_ACC_REFUSE = re.compile(r"\b(?:of course not|certainly not|no|nah|nope|nvm|never ?mind|not now|not yet|not really|rather not|pass|can'?t|cannot|don'?t|do not|won'?t|will not|not going|not gonna|not coming|stay|later|busy|sorry|decline|refuse|leave me alone)\b", re.I)
 _ACC_HEDGE = re.compile(r"\b(?:but|wait|first|hold on|one sec|one second|after|before|maybe|might|unless|except|if)\b", re.I)
 # What an invitation in a houseguest's own line looks like (read on the line of a houseguest who is standing in the player's room; the engine fact is their presence, the words only say they asked).
 _INVITE_A = re.compile(
     r"\bfollow me\b|\bcome (?:with me|along|on|up|upstairs|inside|outside|in|out|over|here|see|sit|and)\b|\bwalk with me\b|\bwalk and talk\b|\bjoin me\b|\bmeet me\b|\blet'?s (?:go|talk|head|take|step|walk|find|grab|get)\b"
     r"|\b(?:got|have|spare|free) (?:a )?(?:minute|sec|second|moment)\b|\bcan (?:we|i) (?:talk|chat|have a word|steal you|borrow you|grab you|pull you)\b|\b(?:want|wanna) to (?:talk|chat|walk|go)\b|\bwanna (?:talk|chat|walk|go)\b|\bneed (?:to talk|a word|you)\b"
-    r"|\bsomewhere (?:quiet|private) |\bsomewhere with a door\b|\bwith a door\b", re.I)
+    r"|\b(?:come|sit|hang(?: out)?|chill|walk|step outside|go)\b[^.?!]{0,30}\bwith me\b|\bcare to (?:step|walk|join|sit|come)\b|\bwanna (?:grab|sit|hang|step)\b|\bsomewhere (?:quiet|private) |\bsomewhere with a door\b|\bwith a door\b", re.I)
 _INVITE_B = re.compile(r"\b(?:upstairs|inside|outside|somewhere|my room|hoh room|up there|private(?:ly)?|alone)\b", re.I)
 _INVITE_C = re.compile(r"\b(?:talk|chat|word|come|follow|go|walk|head|meet|sit|say)\b", re.I)
 
