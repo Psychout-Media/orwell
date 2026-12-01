@@ -1077,6 +1077,20 @@ def _correction_line(c: Conflict) -> str:
     return correction_for(c.fact)
 
 
+def whole_reply_fallback(detail: str) -> str:
+    """ORW-1235: the short plain line the player gets when the presence check tripped TWICE (the redo still placed someone who is elsewhere): who really is in the room, from the engine's own
+    list (`detail` is the correction's name list, "nobody else", or ""). Never a cut reply."""
+    d = (detail or "").strip()
+    if d == "nobody else":
+        return "Nobody else is here with you right now."
+    if not d:
+        return "The room is quiet for a moment."
+    names = [n.strip() for n in d.split(",") if n.strip()]
+    if len(names) == 1:
+        return f"{names[0]} is the only one here with you right now."
+    return f"{', '.join(names[:-1])} and {names[-1]} are the only ones here with you right now."
+
+
 _TAIL_CHARS = 200
 
 

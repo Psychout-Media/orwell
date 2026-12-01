@@ -10750,6 +10750,8 @@ async def _stream_agent_loop_impl(
         _pd_op = -1
         _pd_all_tail = ""
         _pd_rw_cont = False  # ORW-408: the round's flush is the redo's text (a still-conflicting sentence is dropped whole)
+        _pd_whole = False  # ORW-1235: the presence wall tripped: the redo REPLACES this round's whole reply (a kept fragment + a stitched continuation is never shown)
+        _pd_whole_drop, _pd_whole_detail, _pd_whole_done = 0, "", False
         _pd_rw_round = False  # ORW-408: THIS round withheld a sentence (the turn-scoped `_pd_rewrite_used` must not switch the tail check off for LATER rounds; review of #2751)
         _pd_tail = ""  # ORW-408: the raw text read (and discarded) AFTER a sentence was withheld; only inspected for a text-protocol tool-call opener
         native_tool_calls = []  # populated if model uses function calling
@@ -11536,13 +11538,14 @@ async def _stream_agent_loop_impl(
                                                 _pd_split = _pd_wall_fn(_pw_in, _guarded_text, owner)
                                                 if _pd_split is not None:
                                                     _pw_carry.clear()  # the cut lines are never shown, so no quote or drop carries on from them
+                                                    _pd_whole = True  # ORW-1235
                                         except Exception:  # failsoft-ok: orw408-split-call
                                             _pd_split = None
                                         if _pd_split is not None:
                                             _pd_rw_pending = _pd_split
                                             _pd_rewrite_used = True
                                             _pd_rw_round = True
-                                            _guarded_text = _pd_split.keep
+                                            _guarded_text = "" if _pd_whole else _pd_split.keep  # ORW-1235: the whole draft is replaced, so no fragment of it is shown
                                     # Greptile P1 (#1746): mirror any DROP back into the raw round
                                     # buffer so a phantom sentence the player never saw also never
                                     # survives into the persisted/reload text or a post-turn belt.
@@ -11744,13 +11747,25 @@ async def _stream_agent_loop_impl(
                     logger.warning("[orwell] ORW-1156 claim commit skipped: %s", _cc_err)
                 # ONE non-streaming continuation from exactly where the shown text ends; it then flows through the SAME guard chain below (the flush site).
                 _redo = ""
+                if _pd_whole:
+                    _pd_whole_detail = next((c.detail for c in _pd_rw_pending.conflicts if c.detail), "")
                 async for _pd_beat, _pd_val in _pd_redo_with_keepalive(
-                        messages, _round_emitted_text, _pd_rw_pending, endpoint_url, model, headers, _effective_max_tokens, owner):
+                        messages, "" if _pd_whole else _round_emitted_text, _pd_rw_pending, endpoint_url, model, headers, _effective_max_tokens, owner):
                     if _pd_beat:
                         yield _pd_beat
                     else:
                         _redo = _pd_val or ""
                 _pd_rw_pending = None
+                if _pd_whole:  # ORW-1235: a whole fresh reply (or the plain line when the redo failed) takes the place of everything this round showed
+                    from src.predisplay_check import whole_reply_fallback as _pd_fb_fn
+                    _redo = _redo.strip() or _pd_fb_fn(_pd_whole_detail)
+                    _pd_whole_drop = len(_round_emitted_text)
+                    if _pd_whole_drop and full_response.endswith(_round_emitted_text):
+                        full_response = full_response[:len(full_response) - _pd_whole_drop]
+                    else:
+                        _pd_whole_drop = 0
+                    _round_emitted_text = ""
+                    round_response = ""
                 if _redo:
                     round_response += _redo
                     _game_buf = _redo
@@ -11826,6 +11841,7 @@ async def _stream_agent_loop_impl(
                 round_response = _mirror_confession_replace(round_response, _pv_ops)
                 _guarded = _guarded._replace(text=_pv_text)
                 _guarded_text = await _knowledge_wall_guard(_guarded.text, owner)
+                _pw_in_f = _guarded_text
                 _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
                 # Greptile P1 (#1746): mirror any DROP back into the raw round buffer (see
                 # `_mirror_wall_drop`'s docstring) so a phantom sentence never survives into the
@@ -11855,6 +11871,11 @@ async def _stream_agent_loop_impl(
                         if _di >= 0:
                             round_response = round_response[:_di] + round_response[_di + len(_pd_cut):]
                     _guarded_text = _pd_kept
+                    if _pd_whole and (_pd_dropped or (_guarded_text or "") != (_pw_in_f or "")):
+                        # ORW-1235: the redo still places someone who is elsewhere: the player gets the short plain line from the engine's facts, never the redo with holes in it
+                        from src.predisplay_check import whole_reply_fallback as _pd_fb_fn2
+                        _guarded_text = _pd_fb_fn2(_pd_whole_detail)
+                        round_response = _guarded_text
                 _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response)  # ORW-1028
                 _round_emitted_text += _guarded_text or ""
                 if _guarded_text:
@@ -11862,8 +11883,19 @@ async def _stream_agent_loop_impl(
                     if _guarded_text.strip():
                         _emitted_visible = True
                         _round_visible_emitted = True
-                    yield f'data: {json.dumps({"delta": _guarded_text})}\n\n'
+                    if _pd_whole and _pd_whole_drop:  # ORW-1235: swap the first draft for the redo in the player's bubble in one step
+                        _pd_whole_done = True
+                        yield f'data: {json.dumps({"type": "reply_replace", "drop": _pd_whole_drop, "text": _guarded_text})}\n\n'
+                    else:
+                        _pd_whole_done = True
+                        yield f'data: {json.dumps({"delta": _guarded_text})}\n\n'
 
+        if _pd_whole and _pd_whole_drop and not _pd_whole_done:  # ORW-1235: nothing of the redo survived to show: the plain line still replaces the first draft
+            from src.predisplay_check import whole_reply_fallback as _pd_fb_fn3
+            _fb3 = _pd_fb_fn3(_pd_whole_detail)
+            round_response, _round_emitted_text, full_response = _fb3, _round_emitted_text + _fb3, full_response + _fb3
+            _pd_whole_done = True
+            yield f'data: {json.dumps({"type": "reply_replace", "drop": _pd_whole_drop, "text": _fb3})}\n\n'
         _ts_tail = _ts_seam.finish()  # ORW-1028: a quote the round still has open is closed (unless the halt close below or the pre-display close already did)
         if _ts_tail and not _scene_broken and _round_emitted_text and _speaker_turns.quote_open_at_end(_round_emitted_text):
             _round_emitted_text += _ts_tail

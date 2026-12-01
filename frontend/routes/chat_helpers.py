@@ -4909,11 +4909,14 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict) 
     """The name of an off-scene/evicted houseguest STAGED as acting in `sentence`, or None. Evicted
     is checked first (the stronger, unambiguous claim) then off-scene."""
     _exempt = facts.get("exempt") or ()
+    # ORW-1235: a houseguest TALKED ABOUT inside a closed quote ("Mara sits upstairs most nights," Ana says) is a mention, not a placement. Judge the NARRATION with each closed quote reduced to an
+    # empty quote mark, so a speaker line ("Name: \"...\"", "@[Name] - \"...\"") still reads as staged. An unclosed quote is left as written (the old reading).
+    _narr_only = _QUOTED_SPEECH_RE.sub('""', sentence or "")
     for n in facts.get("evicted") or ():
-        if n not in _exempt and _name_staged_unique(sentence, n, first_counts):
+        if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
             return n
     for n in facts.get("active_offscene") or ():
-        if n not in _exempt and _name_staged_unique(sentence, n, first_counts):
+        if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
             return n
     # ORW-249 (the hard roster): someone in an ADJACENT room who is staged speaking or acting IN the player's scene is as absent as someone across the house. The one legitimate form is the
     # glimpse/overhear framed as the OTHER room ("you hear Mara laughing in the backyard", "from next door, Mara's voice..."), which stays.
