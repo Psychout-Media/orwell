@@ -191,3 +191,39 @@ def test_the_committed_list_survives_a_projection_over_the_size_cap():
             "knowledge": [{"t": "x" * 200}] * 100}
     out = json.loads(serialize_projection(proj, 1500))
     assert out["committedThisTurn"] == ["the player moved to the hall"]
+
+
+# ── ORW-1239 second review: a held act-first call and a room-less search ──
+
+def test_a_held_act_first_clock_step_is_not_a_committed_change():
+    from src.agent_loop import _faith_committed_changes
+    ev = {"round": 1, "tool": "advanceGame", "command": "{}", "output": "", "exit_code": 0, "applied": False}
+    assert _faith_committed_changes([ev]) == []
+
+
+def test_an_act_first_clock_step_that_succeeded_is_listed():
+    from src.agent_loop import _faith_committed_changes
+    ev = {"round": 1, "tool": "advanceGame", "command": "{}", "output": "", "exit_code": 0, "applied": True}
+    assert any("clock" in c for c in _faith_committed_changes([ev]))
+
+
+def _search_event(frm, to, field="engine_result"):
+    return {"round": 1, "tool": "searchForHouseguest", "command": json.dumps({"name": "Dana"}), "output": "", "exit_code": 0,
+            field: json.dumps({"search": {"from": frm, "to": to, "outcome": "found", "legs": []}, "whereabouts": {"room": to}})}
+
+
+def test_a_search_is_listed_with_the_room_the_engine_moved_the_player_to():
+    from src.agent_loop import _faith_committed_changes
+    got = _faith_committed_changes([_search_event("kitchen", "garden")])
+    assert got == ["the player moved to the garden"]
+
+
+def test_a_search_that_did_not_move_the_player_is_not_listed():
+    from src.agent_loop import _faith_committed_changes
+    assert _faith_committed_changes([_search_event("kitchen", "kitchen")]) == []
+
+
+def test_a_search_with_no_engine_room_is_not_listed():
+    from src.agent_loop import _faith_committed_changes
+    ev = {"round": 1, "tool": "searchForHouseguest", "command": "{}", "output": "", "exit_code": 0}
+    assert _faith_committed_changes([ev]) == []

@@ -5784,6 +5784,24 @@ async def _faith_build_start_snapshot(owner):
 _FAITH_MOVE_TOOLS = frozenset({"moveTo", "searchForHouseguest"})
 
 
+def _faith_search_room(ev: dict) -> str:
+    """ORW-1239 review: the room a searchForHouseguest walk ENDED in, from the engine's own result on the event (`engine_result`, else `output`); "" when the player did not move or no result is on the event."""
+    for key in ("engine_result", "output"):
+        raw = ev.get(key)
+        if not (isinstance(raw, str) and raw.strip().startswith("{")):
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        search = data.get("search") if isinstance(data, dict) else None
+        if not isinstance(search, dict):
+            continue
+        frm, to = str(search.get("from") or "").strip(), str(search.get("to") or "").strip()
+        return to[:60] if to and to != frm else ""
+    return ""
+
+
 def _faith_committed_changes(tool_events) -> list:
     """ORW-1239 review: the changes the engine committed DURING this turn, read from the turn's own tool events (the loop's record of every applied
     write, act-first commits included), never from a second read of the board: the player moved, the clock stepped. A held or failed call is left out.
@@ -5802,7 +5820,9 @@ def _faith_committed_changes(tool_events) -> list:
                 pass
             out.append(f"the player moved to the {room}" if room else "the player moved to another room")
         elif tool == "searchForHouseguest":
-            out.append("the player moved through the house looking for a houseguest")
+            room = _faith_search_room(ev)  # the room the engine moved the player to; none when the player did not move (or the result is not on the event)
+            if room:
+                out.append(f"the player moved to the {room}")
         elif tool in _FAITH_TIME_ADVANCING_TOOLS:
             out.append("the clock moved forward; houseguests may have arrived, left or gone to bed")
     seen = set()
@@ -5961,7 +5981,7 @@ def _faith_turn_advanced_time(tool_events) -> bool:
 def _faith_event_applied(ev: dict) -> bool:
     """False for a tool event that did not apply: a failed call (non-zero exit code) or an engine `held` / `error` refusal in its output. A held or failed write left the clock where it was,
     so it must not switch the judge's time dimension off (review of #2741). An event with no output (the belts' own calls) is judged on its exit code alone."""
-    if ev.get("exit_code") not in (0, None):
+    if ev.get("exit_code") not in (0, None) or ev.get("applied") is False:  # `applied` (ORW-1239 review): the act-first path's own success flag, set because its events carry no output
         return False
     out = ev.get("output")
     if isinstance(out, str) and out.strip().startswith("{"):
@@ -11232,12 +11252,14 @@ async def _stream_agent_loop_impl(
                             tool_policy=tool_policy, owner=owner, workspace=workspace)
                         _af_out = str((_af_result.get("output") or _af_result.get("error") or "") if isinstance(_af_result, dict) else "")
                         yield f'data: {json.dumps({"type": "tool_output", "tool": _af_tool, "command": _af_json, "output": "", "exit_code": _af_result.get("exit_code") if isinstance(_af_result, dict) else None})}\n\n'
-                        tool_events.append({"round": round_num, "tool": _af_tool, "command": _af_json, "output": "", "exit_code": (_af_result or {}).get("exit_code")})
+                        _af_ev = {"round": round_num, "tool": _af_tool, "command": _af_json, "output": "", "exit_code": (_af_result or {}).get("exit_code")}
+                        tool_events.append(_af_ev)
                         if _af_tool == "turnIn":
                             _af_ok = _turn_in_applied(_af_result)
                         else:
                             _af_ok = (isinstance(_af_result, dict) and not _af_result.get("error") and _af_result.get("exit_code") in (0, None)
                                       and not re.search(r'"(?:refused|illegal|held|error)"\s*:\s*(?!false|null)', _af_out))
+                        _af_ev["applied"] = bool(_af_ok)  # ORW-1239 review: the call's own success, so the faithfulness judge is never told a held step moved the clock
                         _af.note_commit("advance" if _af_act[0] == "advance" else _af_act[0], bool(_af_ok))
                         _af_id = f"call_{round_num}_actfirst_{len(tool_events)}"
                         messages.append({"role": "assistant", "content": None, "tool_calls": [{"id": _af_id, "type": "function", "function": {"name": _af_tool, "arguments": _af_json}}]})
