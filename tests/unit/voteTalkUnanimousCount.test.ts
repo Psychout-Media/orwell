@@ -15,6 +15,7 @@ type Impact = { trust?: number; affinity?: number };
 type Seam = {
   live: { playedGame?: boolean; week: number; claims?: { seq: number; items: Array<{ id: string; listener: string; speaker: string; subject: string; object?: string; kind: string }> }; beliefs?: Record<string, BeliefClaim[]>; voteRecord?: Array<{ week: number; evictee: string; voteOf: Record<string, string> }> };
   rel: { edge(a: string, b: string): { trust: number; affinity: number } };
+  evictionCountPublic(tally: { evictee: string; evictVotes: number; voters: string[] }): void;
   talkAboutTheVote(): Array<{ id: string; listener: string; speaker: string; subject: string; object?: string }>;
 };
 
@@ -57,5 +58,27 @@ describe("a unanimous count catches every believed keep claim at once (ORW-1198,
       }
     }
     expect(proven, "some seed tells, lies, is believed and earns a credit that the count then takes back").toBeGreaterThan(0);
+  });
+});
+
+describe("vote talk told after the week rolled is judged by its own count only (ORW-1387)", () => {
+  it("a truthful keep claim is not caught when the same houseguest is evicted unanimously the next week", () => {
+    let proven = 0;
+    for (let seed = 1; seed <= 200 && proven < 3; seed++) {
+      const { s, evictee, voters } = unanimousHouse(seed);
+      const gone = voters[voters.length - 1]!;
+      const kept = voters.filter((v) => v !== gone);
+      s.live.voteRecord = [{ week: s.live.week, evictee: gone, voteOf: Object.fromEntries(kept.map((v, i) => [v, i === 0 ? evictee : gone])) }]; // one vote the other way, so the nominee who stayed is on the record
+      s.live.week += 1; // the vote talk runs once the week has rolled
+      const told = s.talkAboutTheVote().filter((c) => c.listener !== PLAYER && c.object === evictee && kept.slice(1).includes(c.subject)); // true: they voted the other nominee out
+      const believed = told.filter((c) => (s.live.beliefs?.[c.listener] ?? []).some((x) => plantedBy(x, c.id) && !(x as { refuted?: boolean }).refuted));
+      if (!believed.length) continue;
+      s.evictionCountPublic({ evictee, evictVotes: kept.length, voters: kept }); // the NEXT week's unanimous count
+      for (const c of believed) {
+        expect((s.live.beliefs?.[c.listener] ?? []).some((x) => plantedBy(x, c.id) && !(x as { refuted?: boolean }).refuted), `claim about last week's vote stays believed (seed ${seed})`).toBe(true);
+        proven++;
+      }
+    }
+    expect(proven, "some seed tells a believed keep of the nominee who stayed").toBeGreaterThan(0);
   });
 });
