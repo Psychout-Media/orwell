@@ -1313,6 +1313,15 @@ FUNCTION_TOOL_SCHEMAS = [
                         },
                         "required": ["kind"],
                     },
+                    "pact": {
+                        "type": "object",
+                        "description": "Optional. Set ONLY when, in the scene, someone explicitly put a vote pact to the others present: 'let's all vote out <nominee> this week'. `target` is the nominee's id; `by` is 'player' (default) when the player proposed it, else the id of the houseguest in the scene who proposed it to the player. Never for hints, hopes or a lone opinion. The engine decides who agrees and whether anyone keeps it.",
+                        "properties": {
+                            "target": {"type": "string", "description": "The id of the nominee the pact would vote out."},
+                            "by": {"type": "string", "description": "'player', or the houseguest id (in withIds) who proposed it."},
+                        },
+                        "required": ["target"],
+                    },
                     "actor": {"type": "string", "description": "Optional. Set ONLY when a houseguest, not the player, did the act `kind` names to the player: that houseguest's id (it must be in withIds). Omit it when the player did it."},
                     "heardAboutMe": {
                         "type": "object",

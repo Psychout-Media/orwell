@@ -68,7 +68,7 @@ def test_reentry_regrounds_a_reopened_session_from_engine_truth():
     # NOT a reduced/history-only context. buildSystemPrompt always appends renderGameContext (the
     # roster); the engine-side pin proves the roster is present for moment="re-entry".
     reentry_at = src.index("moment = RE_ENTRY_MOMENT")
-    after = src[reentry_at:reentry_at + 1200]
+    after = src[reentry_at:reentry_at + 3200]  # ORW-1247: the world-first settle sits between the re-entry choice and the fetch (2260 chars)
     assert "orwell_engine.get_moment_prompt(moment" in after, (
         "after selecting RE_ENTRY_MOMENT the framing must fetch the roster-bearing moment prompt, so a "
         "resumed session re-grounds names from engine truth")

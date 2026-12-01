@@ -34,7 +34,8 @@ ALLOWED = {
     "whereabouts": {"whereabouts.room", "whereabouts.roomNames{}", "whereabouts.zone", "whereabouts.present[].id", "whereabouts.present[].name", "whereabouts.present[].tell",
                     "whereabouts.nearby[].room", "whereabouts.nearby[].present[].id", "whereabouts.nearby[].present[].name", "whereabouts.tracked[].id", "whereabouts.tracked[].name",
                     "whereabouts.tracked[].room", "whereabouts.tracked[].stale", "whereabouts.conspicuous[]", "whereabouts.privateTalk.with.id", "whereabouts.privateTalk.with.name", "unavailable"},
-    "recap": {"recap.finished", "recap.winner.id", "recap.winner.name", "recap.weeksPlayed", "recap.highlights[]", "recap.placement", "recap.margin"},
+    "recap": {"recap.finished", "recap.winner.id", "recap.winner.name", "recap.weeksPlayed", "recap.highlights[]", "recap.placement", "recap.margin",
+               "stage.type", "stage.v", "stage.job", "stage.stage", "stage.state", "stage.label", "stage.n", "stage.of", "stage.message"},  # ORW-1204: the stage event
     "finale": {"finale.stage", "finale.finalists[].id", "finale.finalists[].name", "finale.asking.id", "finale.asking.name", "finale.reveals[].juror.id", "finale.reveals[].juror.name",
                "finale.reveals[].votedFor.id", "finale.reveals[].votedFor.name"},
     "roster": {"roster[].id", "roster[].name", "roster[].status", "roster[].isPlayer", "roster[].portrait", "roster[].evictedSeq", "roster[].lastSeenMood", "portraitLastRun.generated",

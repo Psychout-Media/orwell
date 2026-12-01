@@ -27,6 +27,40 @@ function _setChatSwitchingBar(on) {
   if (!c) return;
   c.classList.toggle('chat-switching', !!on);
   c.setAttribute('aria-busy', on ? 'true' : 'false');
+  _switchStatus(on);
+}
+
+// ORW-1204: the session-switch wait on the shared status component: "Loading this chat..." at once, "taking longer" when slow, and a plain
+// error + Retry when the history could not be loaded (the thin top bar stays as it was). Observes only: it never touches the chat DOM.
+function _switchHost() {
+  const c = document.getElementById('chat-container');
+  if (!c) return null;
+  let h = document.getElementById('session-switch-progress');
+  if (!h) { h = document.createElement('div'); h.id = 'session-switch-progress'; c.insertBefore(h, c.firstChild); }
+  return h;
+}
+function _switchCtrl() {
+  const P = window.OrwellProgress;
+  if (!P) return null;
+  return P.create({ id: 'session-switch', host: _switchHost, label: 'Loading this chat...', slowMs: 10000 });
+}
+function _switchStatus(on) {
+  try {
+    const c = _switchCtrl();
+    if (!c) return;
+    if (on) c.start('Loading this chat...');
+    else if (c.state() !== 'error') c.done(); // a failure stays up until Retry or the next switch
+  } catch (_) {}
+}
+function _switchFailed(id) {
+  try {
+    const c = _switchCtrl();
+    if (!c) return;
+    c.fail("Couldn't load this chat.", { onRetry: () => {
+      c.start('Loading this chat...');
+      Promise.resolve(selectSession(id)).finally(() => { if (c.state() !== 'error') c.done(); });
+    } });
+  } catch (_) {}
 }
 
 const SIDEBAR_MAX_VISIBLE = 10;
@@ -1620,6 +1654,7 @@ export async function selectSession(id, { keepSidebar = false } = {}) {
       // destructive — it never touches #chat-history; cleared in `finally`.
       if (prevSessionId !== id) _setChatSwitchingBar(true);
       const res = await fetch(`${API_BASE}/api/history/${id}`);
+      if (res.status >= 500) throw new Error('the server could not load this chat (' + res.status + ')'); // ORW-1204: a server failure is an error with Retry, not a silently empty chat
       const data = await res.json();
       if (navToken !== _sessionNavToken || currentSessionId !== id) return;
       msgHistory = data.history || [];
@@ -1851,6 +1886,7 @@ export async function selectSession(id, { keepSidebar = false } = {}) {
   } catch (error) {
     console.error('Error in selectSession:', error);
     uiModule.showError('Failed to load session: ' + error.message);
+    if (navToken === _sessionNavToken) _switchFailed(id);
   } finally {
     // #11 snappy UX: clear the session-switch loading bar. Guard on navToken so a
     // STALE selectSession (superseded mid-flight by a newer switch) doesn't tear

@@ -45,3 +45,6 @@ orwell-debug-bundle-unsealed*.json
 __pycache__/
 .vitest-durations/
 .bdd-report.json
+
+# ORW-1378: the front-end runtime data dir (LLM I/O archive llm-io.jsonl, rings, ledgers, caches) is generated; test runs used to fill it with GBs
+/frontend/data/

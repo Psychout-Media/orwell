@@ -1218,6 +1218,10 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // silently override their explicit cancel. Read by the finally block alongside
     // `_orwellPremiereRecoveryArmed`.
     let _orwellUserStoppedThisTurn = false;
+    // ORW-1235: the turn was ACCEPTED over the WebSocket and handed to the persistent consumer (_onWsChatFrame), which owns the settle: its `done` releases the
+    // active-stream lock and reconciles. The `finally` below must then leave both alone, or a reconcile rebuilds the chat while the reply is still being written
+    // and wipes the sender's live bubble (with a reply held until checked, a blank pane for the whole wait).
+    let _wsTurnHandedOff = false;
     // Are we currently inside an unclosed <think> block? Toggled per think/answer
     // cycle so a multi-round agent response (one reasoning phase PER round) wraps each
     // round's reasoning in its own <think>…</think> instead of leaking rounds 2+ as text.
@@ -1776,7 +1780,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
           // settle on `done` (it releases _streamSessionId + reconciles). Keep the
           // active-stream lock set until then so a racing reconcile defers past us.
           if (clearResponseTimeout) clearResponseTimeout();
-          _settleWsTurnAck(_turnAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223
+          _wsTurnHandedOff = !_settleWsTurnAck(_turnAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223; ORW-1235
           return;
         } catch (err) {
           // ── ORW-909: the turn's ack never came (and no run ended to settle it). The frame may well have landed, so nothing is re-sent, the composer text is NOT restored (that would
@@ -1803,7 +1807,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
               }, undefined, _holdOpts);   // review of #2805: an update hold during the retry shows "one moment…" too
               // Retry ACCEPTED — normal stream flow continues. Keep the pinned round.
               if (clearResponseTimeout) clearResponseTimeout();
-              _settleWsTurnAck(_retryAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223
+              _wsTurnHandedOff = !_settleWsTurnAck(_retryAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223; ORW-1235
               return;
             } catch (retryErr) {
               // Retry failed again — fall through to existing cleanup + restore composer.
@@ -2412,7 +2416,8 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                 const _replyPrefixes = ['Hey', 'Hi ', 'Hi!', 'Hello', 'Sure', 'Yes', 'No ', 'No,', 'Yo', 'OK', 'Here', 'Absolutely', 'Of course', 'Great', 'Alright', 'Thanks', 'Welcome', 'Good ', "I'm happy", "I'd be"];
                 if (!hasUnclosedThink && !/<(?:think(?:ing)?|thought)(?:\s+[^>]*)?>|<\|channel>thought/i.test(roundText)) {
                   const _trimmedRT = roundText.trimStart();
-                  const _isReasoning = markdownModule.startsWithReasoningPrefix(_trimmedRT);
+                  // ORW-1361: in the game build only an explicit "Thinking:" / "Thinking Process:" label holds (a narrator reply that opens "They are ..." is story)
+                  const _isReasoning = isGameBuild() ? markdownModule.startsWithReasoningLabel(_trimmedRT) : markdownModule.startsWithReasoningPrefix(_trimmedRT);
                   if (_isReasoning) {
                     // Check if we can see a reply boundary yet (newline then reply pattern)
                     const _lines = _trimmedRT.split('\n');
@@ -3113,9 +3118,8 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                   // tool follows. Only a truly-EMPTY tool-only round is hidden. The old L6b rule hid
                   // every intermediate round in the game build, which structurally lost a multi-line
                   // interview ("4 answers go away" — prod casting loop). `dt` is reply-only (reasoning
-                  // → accordion) and game-build scrubbed by processWithThinking (scrubReasoningPreamble
-                  // strips planning preambles / raw npc:<id>), so a planning round still scrubs down
-                  // (often to empty → hidden) without losing real narration. Game + non-game identical.
+                  // → accordion) and rendered by processWithThinking as delivered (ORW-1361: only raw npc:<id> tokens are
+                  // redacted; no planning-preamble scrub runs any more), so narration is never lost. Game + non-game identical.
                   if (dt.trim()) {
                     var _body3 = roundHolder.querySelector('.body');
                     var _contentEl3 = _ensureStreamLayout(_body3);
@@ -4590,7 +4594,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // (the two-tabs-streaming-concurrently residual the ADR-0008 live verification found). Guarded to
       // `=== streamSessionId` so a newer stream's session isn't cleared by a late-settling old finally;
       // a backgrounded stream stays covered by _backgroundStreams in hasActiveStream.
-      if (chatState._streamSessionId === streamSessionId) chatState._streamSessionId = null;
+      if (chatState._streamSessionId === streamSessionId && !_wsTurnHandedOff) chatState._streamSessionId = null;   // ORW-1235: a handed-off WS turn keeps it until its `done`
       // ADR 0008: read-your-writes. The turn has persisted, so reconcile the sender's optimistic
       // bubbles to the authoritative {id, seq} log (the adopt pass is cheap + flicker-free; it only
       // rebuilds if a PEER also wrote during this turn). Was: the sender never re-fetched, so its DOM
@@ -4614,7 +4618,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // after the reconcile's softReloadHistory settles, so the peer's user turn is adopted first and
       // its reply attaches on top (matching sessionSync's "rebuild lands before the live bubble"
       // ordering). flushPendingPeerResume is a no-op in the common case (no peer resume deferred).
-      try {
+      if (!_wsTurnHandedOff) try {   // ORW-1235: a handed-off WS turn reconciles at its own `done` (chatWsSplice), never while its reply is being written
         setTimeout(() => {
           try {
             Promise.resolve(flushPendingReconcile(streamSessionId)).then(function () {

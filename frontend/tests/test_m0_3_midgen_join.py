@@ -622,8 +622,8 @@ _LIVE_JS = """() => { const cm = window.chatModule, sm = window.sessionModule; c
 
 def _type_send(page, text):
     page.wait_for_function("() => { const m = document.querySelector('#message'); return !!m && !m.disabled; }", timeout=60000)
-    page.click("#message")
-    page.fill("#message", text)
+    page.click("#message", timeout=30000)
+    page.fill("#message", text, timeout=30000)
     page.keyboard.press("Enter")
 
 
@@ -660,7 +660,13 @@ def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
             assert most == 1, f"the sending window showed {most} spinners while its reply was held"
 
             page.reload(wait_until="load", timeout=30000)  # now an observer of its own run
-            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 1", timeout=30000)
+            try:
+                page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 1", timeout=30000)
+            except Exception:
+                raise AssertionError("the reloaded window shows no waiting state while its own reply is held: "
+                                     f"{page.evaluate(_LIVE_JS)} inflight={page.evaluate('window.__inflight || 0')} "
+                                     f"ws={page.evaluate('() => window.OrwellWs ? [window.OrwellWs.mode && window.OrwellWs.mode(), window.OrwellWs.isChatSubscribed && window.OrwellWs.isChatSubscribed()] : null')} "
+                                     f"bodies={[b[-60:] for b in page.evaluate(_HELD_SAMPLE_JS)['bodies'][-3:]]}")
 
             stopped = _post_json(fbase, f"/api/chat/stop/{canon}", {})
             assert stopped.get("stopped") is True, f"the held run was not stoppable: {stopped}"
@@ -681,3 +687,63 @@ def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
             browser.close()
     finally:
         release.set()
+
+
+@pytest.mark.flaky(reruns=0)
+def test_send_stop_send_keeps_the_second_turns_waiting_state(_stack):
+    """ORW-1235: the player sends, presses Stop while the reply is held, and sends again at once. The stopped run's end-of-run signal must not settle the NEW
+    turn: the second turn shows its waiting spinner (never none) until its own reply lands, and that reply is delivered."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    first, second = threading.Event(), threading.Event()
+    try:
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except Exception as e:
+                pytest.skip(f"chromium unavailable: {e}")
+            page = browser.new_context().new_page()
+            page.goto(fbase + "/", wait_until="load", timeout=30000)
+            page.wait_for_function("(id) => window.sessionModule && window.sessionModule.getCurrentSessionId() === id", arg=canon, timeout=30000)
+
+            first_entry = {"deltas": ["firstrun-00."], "delay": 0, "gate": first}
+            STUB.script.append(first_entry)
+            _type_send(page, "Count the cups on the shelf.")
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            # Stop as another window presses it (the stop endpoint): on the WebSocket path the sending window's button returns to idle once the turn is handed off
+            # (reported separately), so the sender's own Stop button is not available to click during a held turn.
+            # Stop only once the run has reached the narrator (the stub took its entry): a run stopped before that leaves the entry queued for the NEXT turn.
+            _deadline = time.time() + 60
+            while time.time() < _deadline and any(e is first_entry for e in STUB.script):
+                time.sleep(0.1)
+            assert not any(e is first_entry for e in STUB.script), "the first turn never reached the narrator"
+            _stopped = False
+            while time.time() < _deadline and not _stopped:
+                _stopped = _post_json(fbase, f"/api/chat/stop/{canon}", {}).get("stopped") is True
+                if not _stopped:
+                    time.sleep(0.2)
+            assert _stopped, "the first held run never became stoppable"
+            STUB.script.append({"deltas": ["secondrun-00."], "delay": 0, "gate": second})
+            _type_send(page, "Forget the cups, sit by the fire.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).some(e => (e.textContent || '').includes('sit by the fire'))", timeout=30000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            low = 9
+            for _ in range(16):  # the second turn is held (its gate is closed): its spinner must stay up
+                low = min(low, page.evaluate(_SPINNERS_JS))
+                page.wait_for_timeout(250)
+            assert low >= 1, f"the second turn lost its waiting state while its reply was held: {page.evaluate(_LIVE_JS)}"
+            second.set()
+            try:
+                page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('secondrun-00'))", timeout=60000)
+            except Exception:
+                with open(_stack["fe_log"], encoding="utf-8", errors="replace") as fh:
+                    tail = [l for l in fh.read().splitlines() if "agent-run" in l or "secondrun" in l or "held-reply" in l or "ws" in l.lower()][-25:]
+                raise AssertionError(f"the second reply never landed: {page.evaluate(_HELD_SAMPLE_JS)['bodies'][-3:]} live={page.evaluate(_LIVE_JS)} stub_left={[e.get('deltas') for e in STUB.script]}\n" + "\n".join(tail))
+            assert "firstrun-00" not in " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"]), "the stopped reply is never shown"
+            browser.close()
+    finally:
+        first.set()
+        second.set()
