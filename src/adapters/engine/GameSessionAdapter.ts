@@ -8322,13 +8322,16 @@ export class GameSessionAdapter implements GameSession {
     const s = this.live;
     if (!this.houseTourEnabled || !tourFree(s) || s!.playedGame !== true || !this.presence || !this.house) return;
     const away = this.notYetArrived();
-    const step = `${s!.premiereEntrance!.arrived}:${this.seenMessageIds.length}`;
+    // ORW-1221 defect 1: one stable spot per houseguest for the whole tour. The key used to carry the arrival count and the player-message count, which re-rolled every houseguest on every message.
+    // Ryne's ruling (12-01, ORW-1221): the house stays gathered in the living room until the last arrival is in (ORW-654, "gather in the open common area"), and only then does the tour spread people out.
+    const step = "tour";
+    const spread = everyoneIn(s);
     const hold = this.talkHoldNow(); // ORW-1194 (plan 3.10 rule 4: the player's own say is not overruled): a private talk in progress is respected by the tour; the partner stays and no one else is placed in the held room
     for (const n of this.house.npcs) {
       if (this.seatOf(n.id) !== "active" || away?.has(n.id)) continue;
       if (hold && n.id === hold.npc) { if (this.presence.get(n.id) !== hold.room) this.presence.set(n.id, hold.room); continue; }
-      let room = tourRoomFor(this.gameSeed ?? 0, n.id, step);
-      if (hold?.private && room === hold.room) room = this.presence.get(n.id) !== hold.room ? (this.presence.get(n.id) as Room) : "living-room";
+      let room: Room = spread ? tourRoomFor(this.gameSeed ?? 0, n.id, step) : "living-room";
+      if (hold?.private && room === hold.room) room = this.presence.get(n.id) !== hold.room ? (this.presence.get(n.id) as Room) : (hold.room === "living-room" ? "kitchen" : "living-room"); // ORW-1194 still wins over the gathering: the held room is private, so an outsider waits in the next open-plan room
       if (this.presence.get(n.id) === room) continue;
       this.presence.set(n.id, room);
       this.presenceTenure?.set(n.id, 0);
