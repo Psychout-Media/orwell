@@ -480,6 +480,7 @@ import type { PersistedCanon } from "../../domain/canon";
 import { diffuseGossip, makeSocialGraph, gossipEdgeAffinity, GOSSIP, GOSSIP_HEARD, legendFrom, legendSeedProbability } from "../../engine/gossip";
 import { notablePlayerActs } from "../../engine/legends";
 import { stripNonActs } from "../../engine/playerText";
+import { resolvePlayerAddress } from "../../engine/addressee";
 /** ORW-1138: the player's own words make the walk a group walk. */
 /** ORW-1169: an invite put to someone ("want to come?", "care to join me", "come along", "come on"): the invited person may accept or decline. */
 const INVITE_RE = /\b(?:want to (?:come|join|walk|go)|care to (?:come|join|walk)|would you (?:like to )?(?:come|join)|come along|come on|join me|walk with me|come (?:with|outside|over)\b)/i;
@@ -8867,15 +8868,18 @@ export class GameSessionAdapter implements GameSession {
     const s = this.live;
     if (!this.houseTourEnabled || !tourFree(s) || s!.playedGame !== true || !this.presence || !this.house) return;
     const away = this.notYetArrived();
-    const step = `${s!.premiereEntrance!.arrived}:${this.seenMessageIds.length}`;
+    // ORW-1221 defect 1: one stable spot per houseguest for the whole tour. The key used to carry the arrival count and the player-message count, which re-rolled every houseguest on every message.
+    // Ryne's ruling (12-01, ORW-1221): the house stays gathered in the living room until the last arrival is in (ORW-654, "gather in the open common area"), and only then does the tour spread people out.
+    const step = "tour";
+    const spread = everyoneIn(s);
     const hold = this.talkHoldNow(); // ORW-1194 (plan 3.10 rule 4: the player's own say is not overruled): a private talk in progress is respected by the tour; the partner stays and no one else is placed in the held room
     const tethered = this.tetheredIds(); // ORW-1228
     for (const n of this.house.npcs) {
       if (this.seatOf(n.id) !== "active" || away?.has(n.id)) continue;
       if (tethered.has(n.id) && this.presence.get(n.id) === this.presence.get(this.house.player.id)) continue; // ORW-1228: a houseguest the story walked into the player's room and who is in the talk stays; the tour never re-places them
       if (hold && n.id === hold.npc) { if (this.presence.get(n.id) !== hold.room) this.engineMoveNpc(n.id, hold.room, { category: "show-pacing", source: "tour-hold" }, { bare: true }); continue; }
-      let room = tourRoomFor(this.gameSeed ?? 0, n.id, step);
-      if (hold?.private && room === hold.room) room = this.presence.get(n.id) !== hold.room ? (this.presence.get(n.id) as Room) : "living-room";
+      let room: Room = spread ? tourRoomFor(this.gameSeed ?? 0, n.id, step) : "living-room"; // ORW-1221: gathered in the living room until the last arrival is in
+      if (hold?.private && room === hold.room) room = this.presence.get(n.id) !== hold.room ? (this.presence.get(n.id) as Room) : (hold.room === "living-room" ? "kitchen" : "living-room"); // ORW-1194 still wins over the gathering: the held room is private, so an outsider waits in the next open-plan room
       if (this.presence.get(n.id) === room) { if (this.frozen !== null) this.supersedeQueued(n.id, "tour"); continue; }
       this.engineMoveNpc(n.id, room, { category: "show-pacing", source: "tour" });
     }
@@ -24335,6 +24339,23 @@ export class GameSessionAdapter implements GameSession {
     }
   }
 
+  /**
+   * ORW-1336 / ORW-1335: read the player's own line (sent by the FE with the moment-prompt request) against the room: who it is aimed at
+   * (one houseguest, several, or the whole room) and who it asks about. A pure read: nothing is stored. Names only reach the view.
+   * No line, no live whereabouts, or nothing read => the view is unchanged (byte-identical prompt).
+   */
+  private withPlayerAddress<V extends GameStateView>(v: V, req: MomentPromptReq): V {
+    const wa = v.whereabouts;
+    if (typeof req.playerLine !== "string" || !req.playerLine.trim() || !wa || !v.started) return v;
+    const asleep = new Set((v.asleep ?? []).map((a) => a.id));
+    const present = wa.present.filter((p) => !p.outOfEarshot && !asleep.has(p.id)).map((p) => ({ id: p.id, name: p.name }));
+    const house = v.house.filter((h) => h.status === "active").map((h) => ({ id: h.id, name: h.name }));
+    const pt = wa.privateTalk?.with;
+    const a = resolvePlayerAddress({ text: req.playerLine, present, house, ...(pt ? { privateTalkWith: { id: pt.id, name: pt.name } } : {}), ...(typeof req.previousReply === "string" ? { previousReply: req.previousReply } : {}) });
+    if ((a.kind === "none" || a.kind === "room" || a.to.length === 0) && a.about.length === 0) return v; // nothing to add: the room-wide rule (ORW-1227) stands
+    return { ...v, playerAddress: { kind: a.kind === "none" || a.to.length === 0 && a.kind !== "room" ? "unknown" : a.kind, to: a.to.map((p) => p.name), about: a.about.map((p) => p.name) } };
+  }
+
   getMomentPrompt(req: MomentPromptReq): MomentPromptView {
     // #1792 — one-shot Producer Read: consume the pending ExchangeAccounting and clear
     // it so it never fires again (not even on the shared view()/HUD path). Convert to
@@ -24393,9 +24414,10 @@ export class GameSessionAdapter implements GameSession {
       ? (({ clockLabel: _c, ...rest }) => ({ ...rest, clockBand: formatClockBandLabel(this.live!.nightDepth as number, this.live!.dayNumber ?? 1) }))(view)
       : view;
     // ORW-997: the FE reports the latest staged-premiere release (arrival or toast batch) was already voiced by an earlier reply. A presentation-only mark on the narration view (never the HUD / getGameState view).
-    const narrView = req.entranceVoiced === true && narrView0.premiere?.entrance && narrView0.premiere.entrance.stage !== "done"
+    const narrView1 = req.entranceVoiced === true && narrView0.premiere?.entrance && narrView0.premiere.entrance.stage !== "done"
       ? { ...narrView0, premiere: { ...narrView0.premiere, entrance: { ...narrView0.premiere.entrance, voiced: true as const } } }
       : narrView0;
+    const narrView = this.withPlayerAddress(narrView1, req); // ORW-1336 / ORW-1335: who the player's line is aimed at, and who it asks about
     const moment = req.moment ?? view.moment;
     // #1735 (A4) — the terminal HARD-CONSTRAINTS block, a SEPARATE field from `systemPrompt` so the
     // caller (the front-end) can append it as the LAST message before generation instead of folding it

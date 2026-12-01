@@ -1988,6 +1988,30 @@ export function playerGenderRule(g: "man" | "woman" | "nonbinary" | undefined | 
     : `The player's gender is unstated: say "you", no gendered noun or pronoun for them; never guess it from the name.`;
 }
 
+/**
+ * ORW-1336 / ORW-1335: who the player's line this turn is aimed at, and who it asks about (the engine's read of their words against the room).
+ * A line to ONE houseguest is answered by that houseguest, with at most one other voice; a group the player addressed may each answer; a
+ * question ABOUT someone is answered about them, never turned into a question about the player. Nothing read => no lines.
+ */
+export function playerAddressLines(a: GameStateView["playerAddress"], privateTalk = false): string[] {
+  if (!a) return [];
+  const list = (xs: string[]): string => xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+  const out: string[] = [];
+  if (a.kind === "one" && a.to.length === 1) {
+    const who = a.to[0]!;
+    // ORW-1167: in a private talk nobody else is in earshot, so the one-other allowance is left out (the PRIVATE TALK line rules).
+    out.push(privateTalk
+      ? `ADDRESSED TO ONE (engine read of the player's words this turn): the player is speaking to ${who}, in their private talk. ${who} answers; nobody else speaks.`
+      : `ADDRESSED TO ONE (engine read of the player's words this turn): the player is speaking to ${who}. ${who} answers, and their answer comes first. At most ONE other houseguest may speak aloud, and only one the player's words named or one who overhears and would plausibly cut in; everyone else in the room stays quiet (a look or a reaction in narration at most). This is a one-on-one exchange, not a panel.`);
+  } else if (a.kind === "group" && a.to.length >= 2) {
+    out.push(`ADDRESSED TO ${a.to.length === 2 ? "TWO" : "SEVERAL"} (engine read of the player's words this turn): the player is speaking to ${list(a.to)}. Each of them may answer; anyone else in the room stays quiet unless something is overheard and in character, and then at most one.`);
+  }
+  if (a.about.length) {
+    out.push(`THE PLAYER IS ASKING ABOUT ${list(a.about)}: the subject of the question is ${list(a.about)} (${a.about.length === 1 ? "their" : "each one's"} list, bed, deal, vote, plans or doings, whatever the words ask), not the player. Answer about ${list(a.about)}; never answer as if the player had asked about themself.`);
+  }
+  return out;
+}
+
 export function renderHardConstraints(view: GameStateView): string | undefined {
   if (!view.started || !view.player) return undefined;
   const wa = view.whereabouts ?? null;
@@ -2013,6 +2037,7 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
   lines.push(`- ${playerGenderRule(view.player.genderPresentation)}`);
   // ORW-725: the player is plugged in. Rule only (no example lines): the playtest showed first-person narration voicing the player and a houseguest reciting the player's own message as their speech.
   lines.push("- PLAYER'S VOICE: the player's words and choices are only what their own message this turn states. Show their typed action as it looks and sounds (second person, never first), then stop where the player would next have to speak or choose: write no line, answer, decision, promise or feeling for them (an earlier question to them stays theirs to answer). A houseguest who answers does so in their own voice, never the player's words as that houseguest's speech. ROOM-WIDE LINES: when the player speaks to the whole room, usually one or two houseguests answer aloud and the rest react in a line of narration; anyone the player's words name, ask or address may also answer.");
+  for (const l of playerAddressLines(view.playerAddress, wa.privateTalk !== undefined)) lines.push(`- ${l}`); // ORW-1336 / ORW-1335
   const houseById = new Map(view.house.map((h) => [h.id, h] as const));
   for (const p of wa.present) {
     const h = houseById.get(p.id);
@@ -2377,6 +2402,8 @@ export interface PremiereEntranceShape {
   /** ORW-653 / 0205: the circle is the meet-the-cast moment. */
   meetTheCast?: true;
   playerEntrance?: boolean;
+  /** ORW-1220: what the engine's entrance view really carries when the latest release was the player's own walk-in (`GameSession.premiereIntros().entrance.playerJustEntered`). */
+  playerJustEntered?: boolean;
   /** ORW-368: where the player's own toast slot stands (toast stage): not yet, in this batch, or passed. */
   playerToast?: "later" | "now" | "done";
   /** ORW-368: speakers still to be released after this batch (the engine's done list). */
@@ -2453,9 +2480,16 @@ function premiereEntranceLines(
   unarrived = 0,
 ): string[] {
   const inside = ent.arrivedNames.length ? ent.arrivedNames.join(", ") : "nobody yet";
+  // ORW-1220: the player's own walk-in. The engine view names it `playerJustEntered`; the older `playerEntrance` spelling is kept. Read both, so neither side of the contract can be renamed past a test.
+  const playerNow = !!(ent.playerEntrance || ent.playerJustEntered);
   if (ent.stage === "entrances" && ent.tour?.open) {
     // ORW-654 / 0206: the self-guided tour. The player is inside and free; the engine places people, the narrator voices what the whereabouts shows. Rules, not samples.
     return [
+      ...(playerNow
+        ? [ent.voiced
+            ? `- PREMIERE \u2014 THE PLAYER'S ENTRANCE HAS ALREADY BEEN VOICED on an earlier turn (engine truth): do not narrate them walking in again; play only what the player says or does now.`
+            : `- PREMIERE \u2014 THIS ARRIVAL IS THE PLAYER (engine truth, this turn): the player has just walked in through the front door. Open this reply with their entrance from THEIR point of view: the room turns, the houseguests listed as inside see them for the first time. Then answer what they said.`]
+        : []),
       `- PREMIERE \u2014 THE SELF-GUIDED TOUR (engine truth): the player has walked in and may look round the house on their own. They walk where they choose; the game never walks them anywhere and you never move them. ` +
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. Never count the room yourself. ` : "") +
         `Voice only the rooms and the people the whereabouts shows: most houseguests stand about in the open common area and a few are elsewhere in the house, so never gather the house or place anyone yourself. ` +
@@ -2478,10 +2512,10 @@ function premiereEntranceLines(
         `Nobody else has arrived \u2014 never place anyone else in the room, and never introduce a new arrival yourself (the game does, via advanceGame). ` +
         (unarrived > 0 ? `RECAP RULE: ${unarrived} houseguest${unarrived === 1 ? " has" : "s have"} not walked in. A beat that must refer to one of them may call them only a not-yet-introduced arrival, never by name, until their own entrance; a recap beat may name only houseguests the player has met. ` : "") +
         ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside, and call advanceGame when the player lulls or asks for the next.`,
-      ...(ent.voiced && (ja || ent.playerEntrance)
-        ? [`- PREMIERE \u2014 THE LATEST ARRIVAL, ${ent.playerEntrance || !ja ? "the player" : ja.name}, HAS ALREADY BEEN VOICED on an earlier turn (engine truth): nothing new was committed this turn. Do not voice that arrival again, do not introduce them again and do not bring in anyone else; play only what the player says or does now, with those already inside.`]
+      ...(ent.voiced && (ja || playerNow)
+        ? [`- PREMIERE \u2014 THE LATEST ARRIVAL, ${playerNow || !ja ? "the player" : ja.name}, HAS ALREADY BEEN VOICED on an earlier turn (engine truth): nothing new was committed this turn. Do not voice that arrival again, do not introduce them again and do not bring in anyone else; play only what the player says or does now, with those already inside.`]
         : []),
-      ...(ent.voiced && (ja || ent.playerEntrance) ? [] : ent.playerEntrance
+      ...(ent.voiced && (ja || playerNow) ? [] : playerNow
         ? [`- PREMIERE \u2014 THIS ARRIVAL IS THE PLAYER: narrate their own entrance from THEIR point of view \u2014 the room turns, the houseguests inside see them for the first time.`]
         : ja
           ? [
