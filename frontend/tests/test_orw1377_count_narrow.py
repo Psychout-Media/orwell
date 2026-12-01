@@ -84,47 +84,64 @@ def test_a_pair_matching_the_engine_passes(monkeypatch):
 def test_narrowed_matches_are_counted_not_acted_on(monkeypatch):
     _fake(monkeypatch, _wa(others=13, house=16))
     before = guard_cuts.would_snapshot().get("engine-count-narrowed", 0)
-    t = "The kitchen is full, and then " + "the three of us" + " is said in a joke. Seven of you are still standing."
+    t = "The kitchen is full, and then " + "the three of us" + " is said in a joke. Seven of you are still standing at the wall."
     assert _wall(t) == t
     after = guard_cuts.would_snapshot().get("engine-count-narrowed", 0)
     assert after > before
     assert "three of us" not in str(guard_cuts.would_snapshot())
 
 
-# --- the narrowing is judged against MAIN's predicate: verdicts pinned from main at 1cbe465a5 (the commit this branch is built on) ---
+# --- the narrowing is judged LIVE against main's reading: `narrow=False` is main's predicate exactly; production calls with narrowing on ---
 from support_orw1377_cases import ORDINARY_CASES, TRUE_CASES  # noqa: E402
 
-MAIN_TRUE = [True, True, True, True, True, False, True, True, True, True, True, True, True, True, True, True, True, True, False, True, True, True,
-             True, True, True, True, True, True, True, True, False, False, False, False, False]
-MAIN_ORDINARY = [True, True, True, True, True, False, False, True, True, False, False, True, True, False, False, False, False, False]
 
-
-def _verdict(text, others, house):
+def _verdict(text, others, house, narrow=True):
     wa = _wa(others=others, house=house, voters=4)
     wa["counts"]["asleep"] = 1
-    return chat_helpers._engine_count_mismatch(text, chat_helpers._engine_counts_of(wa)) is not None
+    c = chat_helpers._engine_counts_of(wa)
+    claims = chat_helpers._engine_count_claims(text, c.get("room_names"), narrow=narrow)
+    return chat_helpers._engine_count_mismatch(text, c, claims) is not None
 
 
-def test_the_pinned_tables_match_their_cases():
-    assert len(MAIN_TRUE) == len(TRUE_CASES) and len(MAIN_ORDINARY) == len(ORDINARY_CASES)
+@pytest.mark.parametrize("case", TRUE_CASES, ids=range(len(TRUE_CASES)))
+def test_every_true_contradiction_the_old_reading_reports_is_still_reported(case):
+    if _verdict(*case, narrow=False):
+        assert _verdict(*case, narrow=True), case[0]
 
 
-@pytest.mark.parametrize("i", range(len(TRUE_CASES)))
-def test_every_true_contradiction_main_reports_is_still_reported(i):
-    if MAIN_TRUE[i]:
-        assert _verdict(*TRUE_CASES[i]), TRUE_CASES[i][0]
+@pytest.mark.parametrize("case", ORDINARY_CASES, ids=range(len(ORDINARY_CASES)))
+def test_ordinary_sentences_report_fewer_never_more(case):
+    assert _verdict(*case, narrow=True) <= _verdict(*case, narrow=False)
 
 
-@pytest.mark.parametrize("i", range(len(ORDINARY_CASES)))
-def test_ordinary_sentences_report_fewer_never_more(i):
-    assert _verdict(*ORDINARY_CASES[i]) <= MAIN_ORDINARY[i]
+def test_the_comparison_has_teeth():
+    assert sum(_verdict(*c, narrow=False) for c in TRUE_CASES) >= 40  # most true cases are reported by the old reading
+    assert sum(_verdict(*c, narrow=False) and not _verdict(*c, narrow=True) for c in ORDINARY_CASES) >= 4  # and narrowing spares ordinary ones
 
 
 def test_the_stored_shapes_are_spared_by_the_claim_form_alone():
-    # speech is handled exactly as on main; none of these relies on a quote or speaker-tag mask
     for text, others, house in ORDINARY_CASES[6:]:
         assert not _verdict(text, others, house), text
 
 
 def test_speech_is_handled_as_on_main():
     assert _verdict('The HOH says, "the kitchen is empty," and laughs.', 4, 12)  # known, unchanged on main
+
+
+@pytest.mark.parametrize("text,others,house", [
+    ("The kitchen is empty by now, emptied of everyone.", 3, 12),
+    ("The kitchen, emptying fast, is empty.", 3, 12),
+    ("Two of you are left.", 3, 12),
+    ("Eight of you are still standing in the house.", 3, 12),
+    ("The three of us are all that is left in here.", 3, 12),
+])
+def test_third_pass_losses_are_reported(monkeypatch, text, others, house):
+    _fake(monkeypatch, _wa(others=others, house=house))
+    assert _emit(text) is False
+
+
+def test_the_pair_is_spared_only_when_the_engine_agrees(monkeypatch):
+    _fake(monkeypatch, _wa(others=1, house=12))
+    assert _emit("The two of you are left.") is True  # player plus one: the room holds two
+    _fake(monkeypatch, _wa(others=3, house=12))
+    assert _emit("The two of you are left.") is False

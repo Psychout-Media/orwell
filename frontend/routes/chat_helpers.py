@@ -8590,7 +8590,7 @@ def _empty_room_claims(text: str, room_names=None, narrow: bool = False) -> list
     for sentence in re.split(r"(?<=[.!?\n])", clean):
         for m in _EC_EMPTY_WORD_RE.finditer(sentence):
             lead = sentence[:m.start()]
-            if narrow and _EC_PROCESS_EMPTY_RE.search(sentence):
+            if narrow and _EC_PROCESS_EMPTY_RE.search(lead):
                 continue  # ORW-1377: "the room starts to empty": a process, not a count
             if _EC_NEG_TAIL_RE.search(lead):
                 continue  # "the kitchen is not empty"
@@ -8630,7 +8630,16 @@ def _empty_room_claims(text: str, room_names=None, narrow: bool = False) -> list
     return out
 
 
-_EC_PROCESS_EMPTY_RE = re.compile(r"\b(?:start(?:s|ed|ing)?|begin(?:s|ning)?|began|about)\s+to\s+empty\b|\bempt(?:ies|ied|ying)\b", re.IGNORECASE)
+_EC_PROCESS_EMPTY_RE = re.compile(r"\b(?:start(?:s|ed|ing)?|begin(?:s|ning)?|began|about)\s+to\s+$", re.IGNORECASE)  # ORW-1377: read on the words right BEFORE the empty word only
+_EC_COMPETITION_RE = re.compile(r"\b(?:wall|platform|rounds?|competition|comp|challenge|endurance|hoh|veto|keys?)\b", re.IGNORECASE)
+_EC_ALL_PRESENT_RE = re.compile(r"\b(?:all\s+(?:that|there)\s+(?:is|are|remain\w*)(?:\s+left)?|the\s+only\s+(?:ones|people|three|two|four|five|six)|only\s+ones|(?:nobody|no\s+one)\s+else|and\s+no\s+one\s+else)\b", re.IGNORECASE)
+
+
+def _ec_clause(text: str, pos: int) -> str:
+    """ORW-1377: the clause (cut at . ! ? ; , and line breaks) around `pos`: the scope of an exclusion is the claim's own clause, never the whole sentence."""
+    a = max((text.rfind(ch, 0, pos) for ch in ".!?;,\n"), default=-1)
+    b = [k for k in (text.find(ch, pos) for ch in ".!?;,\n") if k >= 0]
+    return text[a + 1:(min(b) if b else len(text))]
 
 
 def _ec_num(word: str) -> Optional[int]:
@@ -8668,7 +8677,7 @@ def _engine_count_claims(text: str, room_names=None, narrow: bool = True) -> lis
         anchored = bool(m.group(1) or m.group(3))
         if n == 2 and not anchored:
             continue  # "the two of us": a pair, not the room
-        if narrow and not anchored and not re.match(r"(?:all|only)\s", m.group(0), re.IGNORECASE):
+        if narrow and not anchored and not re.match(r"(?:all|only)\s", m.group(0), re.IGNORECASE) and not _EC_ALL_PRESENT_RE.search(re.split(r"[.!?\n]", text[m.start():], maxsplit=1)[0]):
             continue  # ORW-1377: "the three of us", "just the five of us": a sub-group unless the sentence says they are ALL (all / only / there are / in here)
         if _EC_SUBGROUP_RE.match(text[m.end():]):
             continue  # "the three of us should ...": a subgroup, not a headcount
@@ -8682,14 +8691,12 @@ def _engine_count_claims(text: str, room_names=None, narrow: bool = True) -> lis
         if n is None or n < 2:
             continue
         who = re.sub(r"\s+", " ", m.group("who").lower())
-        if narrow and (n == 2 and who in ("of us", "of you")):
-            continue  # ORW-1377: "the two of you" is the player plus one: ambiguous between all and others, so the guard does not act
-        if narrow and re.search(r"\bstanding\s*$", m.group(0), re.IGNORECASE):
-            continue  # ORW-1377: people "still standing" are a competition's standings, not a house count
-        out.append(_EcClaim("house" if who in ("of us", "of you") else "house-loose", n, m.group(0).strip()))  # "of you" says the player is in the count too
+        if narrow and re.search(r"\bstanding\s*$", m.group(0), re.IGNORECASE) and _EC_COMPETITION_RE.search(_ec_clause(text, m.start())):
+            continue  # ORW-1377: "still standing at the wall": a competition's standings (competition words in the claim's own clause), not a house count
+        out.append(_EcClaim("house" if who in ("of us", "of you") else "house-loose", n, m.group(0).strip(), ("pair",) if narrow and n == 2 and who in ("of us", "of you") else ()))  # "of you" says the player is in the count too
     for m in _EC_GATHERED_RE.finditer(text):
         n = _ec_num(m.group(1))
-        if narrow and re.search(r"\bstill\s+standing\b", m.group(0), re.IGNORECASE):
+        if narrow and re.search(r"\bstill\s+standing\b", m.group(0), re.IGNORECASE) and _EC_COMPETITION_RE.search(_ec_clause(text, m.start())):
             continue  # ORW-1377: a competition's standings
         if n is not None and n >= 3:  # a pair or less is no gathering
             out.append(_EcClaim("room-gathered", n, m.group(0).strip()))
@@ -8737,7 +8744,8 @@ def _engine_count_ok(claim, c: dict) -> bool:
     if claim.kind == "others":
         return n in (c["others"], c["others"] - 1)  # the speaker may be one of the others
     if claim.kind == "house":
-        return n == c["house"]
+        # ORW-1377: "the two of you" is the player plus one other: acceptable only when the engine agrees (a room of two); compared like with like otherwise
+        return n == c["house"] or ("pair" in claim.rooms and c["room"] == 2)
     if claim.kind == "house-loose":
         return n in (c["house"], c["house"] - 1)  # "houseguests"/"people" may leave the player out
     if claim.kind == "votes":
