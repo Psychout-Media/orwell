@@ -196,7 +196,7 @@ def test_sourcepin_kit_reclamps_open_windows_on_viewport_resize():
     # it skips docked + sheet + minimized windows (the rail owns docked; a sheet's
     # geometry is CSS-owned — #893; minimized are hidden). Window widened for the
     # #893 skip-comment lines; the pinned jobs below are unchanged.
-    reclamp = js[js.index("_reclamp() {"):js.index("_reclamp() {") + 1800]
+    reclamp = js[js.index("_reclamp() {"):js.index("_reclamp() {") + 2800]
     assert "this._docked" in reclamp and "isMinimized()" in reclamp
     assert "this._sheet" in reclamp, "#893: _reclamp must skip sheet-presented windows"
     # all three jobs: slot re-clamp (restack), position clamp into the viewport (full
