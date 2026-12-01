@@ -1746,7 +1746,7 @@ def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None) -
 # re-grounded into the next turn, the same way a committed ceremony beat the reply skipped is (`note_ceremony_beat_for_voicing`).
 _EXITS_UNVOICED: dict = {}  # runway key -> [{"name": full name, "to": room words or "", "why": reason or ""}]
 _EXIT_CUE_RE = re.compile(
-    r"\b(?:left|leaves|leaving|leave|walk(?:s|ed|ing)?\s+(?:out|off|away)|step(?:s|ped|ping)?\s+(?:out|off|away)|head(?:s|ed|ing)?\s+(?:out|off|to|for|into|toward|towards)|slip(?:s|ped|ping)?\s+(?:out|off|away)"
+    r"\b(?:left|leaves|leaving|leave|walk(?:s|ed|ing)?\s+(?:out|off|away)|step(?:s|ped|ping)?\s+(?:out|off|away)|head(?:s|ed|ing)?\s+(?:out|off|to|for|into|toward|towards)|slip(?:s|ped|ping)?\s+(?:out|off|away)|(?:strid(?:e|es|ing)|stroll(?:s|ed|ing)?|storm(?:s|ed|ing)?|march(?:es|ed|ing)?)\s+(?:out|off|away)"
     r"|gone|exit(?:s|ed|ing)?|excus(?:e|es|ed|ing)\s+(?:her|him|them)sel(?:f|ves)|disappear(?:s|ed|ing)?|retreat(?:s|ed|ing)?|wander(?:s|ed|ing)?\s+(?:off|out|away)|made\s+(?:her|his|their)\s+way|door\s+(?:clicks|closes|shuts|swings)"
     r"|turn(?:s|ed|ing)?\s+in|go(?:es)?\s+to\s+bed|called\s+(?:in|to)|summoned|pulled\s+(?:away|out))\b", re.IGNORECASE)
 
@@ -4794,6 +4794,7 @@ def _presence_facts(state: dict, user=None) -> Optional[dict]:
     # ORW-249 part (4): the engine's send-time snapshot (`whereabouts.sinceSend`, #2321) says who walked in or out SINCE the player's last message. The narrator is told to voice it as one short beat, so the
     # guard must read the SAME snapshot: someone who left since the send is legitimately staged in that departure beat even though they are no longer in the room (an arrival is already in `present`).
     exempt: set = set()
+    exempt_left: set = set()
     _ss = wa.get("sinceSend")
     if isinstance(_ss, dict):
         for _k in ("departed", "arrived"):
@@ -4803,7 +4804,9 @@ def _presence_facts(state: dict, user=None) -> Optional[dict]:
     # ORW-1160: the brief's own "show in this reply" list (exits and entrances since the last brief, a longer window than `sinceSend`): a sentence that stages one of them is the narrator voicing what the engine handed over this turn.
     try:
         from src.orwell_show_brief import handed_over as _handed_over
-        exempt.update(_handed_over(user))
+        _ho = _handed_over(user)
+        exempt.update(_ho.get("arrived") or [])  # handed over as ARRIVING: may be shown present
+        exempt_left.update(_ho.get("left") or [])  # handed over as LEAVING: excused only in a sentence that shows the exit (`_exempt_in`)
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:_presence_facts:handed", _fs_exc)
     evicted: set = set()
@@ -4827,7 +4830,7 @@ def _presence_facts(state: dict, user=None) -> Optional[dict]:
             exempt.add(_r["name"].strip())
     return {"room": wa.get("room"), "in_view": in_view, "room_present": room_present,
             "evicted": evicted, "active_offscene": active_offscene,
-            "far_zone": far_zone, "adjacent": adjacent, "adjacent_rooms": adjacent_rooms, "exempt": exempt, "npc_rooms": npc_rooms, "room_names": room_names,
+            "far_zone": far_zone, "adjacent": adjacent, "adjacent_rooms": adjacent_rooms, "exempt": exempt, "exempt_left": exempt_left, "npc_rooms": npc_rooms, "room_names": room_names,
             **({"adjacent_room_ids": adjacent_room_ids} if adjacent_room_ids else {})}
 
 
@@ -4924,10 +4927,22 @@ def _presence_desync_directive(narration: str, facts: dict) -> Optional[str]:
 #       are mentioned anywhere (not merely unstaged) — a scene that focuses on one of three present
 #       houseguests and leaves the other two silent is normal storytelling, not a population swap.
 
+def _exempt_in(facts: dict, text: str) -> set:
+    """ORW-1160: the names excused for `text`. The ordinary exemptions hold for the whole text; a name the brief handed over as LEAVING is excused only in a sentence that has an exit cue and names them (shown leaving, never sitting at the table afterwards)."""
+    out = set(facts.get("exempt") or ())
+    for n in facts.get("exempt_left") or ():
+        words = [w for w in {n, n.split()[0]} if len(w) >= 3]
+        for sent in re.split(r"(?<=[.!?])\s+", text or ""):
+            if _EXIT_CUE_RE.search(sent) and any(re.search(r"(?<![\w'-])" + re.escape(w) + r"(?![\w-])", sent, re.IGNORECASE) for w in words):
+                out.add(n)
+                break
+    return out
+
+
 def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict) -> Optional[str]:
     """The name of an off-scene/evicted houseguest STAGED as acting in `sentence`, or None. Evicted
     is checked first (the stronger, unambiguous claim) then off-scene."""
-    _exempt = facts.get("exempt") or ()
+    _exempt = _exempt_in(facts, sentence)
     for n in facts.get("evicted") or ():
         if n not in _exempt and _name_staged_unique(sentence, n, first_counts):
             return n
@@ -4955,7 +4970,7 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict) 
 
 def _far_zone_speaker(sentence: str, facts: dict, first_counts: dict) -> Optional[str]:
     """ORW-1167: the houseguest the engine seats out of earshot (the far end of a big room) who is staged SPEAKING in `sentence` (a quoted line, or a speaker line), or None. Only speech counts: describing where they stand or what they do over there stays."""
-    far = (facts.get("far_zone") or set()) - set(facts.get("exempt") or ())
+    far = (facts.get("far_zone") or set()) - _exempt_in(facts, sentence)
     if not far or not re.search(r'["\u201c\u201d]|@\[', sentence or ""):
         return None
     for n in sorted(far):
@@ -5029,7 +5044,7 @@ def _presence_staged_absent(narration: str, facts: dict) -> list:
     unique-name staging test the other presence guards use."""
     roster = set(facts["in_view"]) | set(facts["active_offscene"]) | set(facts["evicted"])
     counts = _first_name_counts(roster)
-    pool = (set(facts["active_offscene"]) | set(facts.get("adjacent") or ())) - set(facts.get("exempt") or ())
+    pool = (set(facts["active_offscene"]) | set(facts.get("adjacent") or ())) - _exempt_in(facts, narration or "")
     return sorted(n for n in pool if _name_staged_unique(narration or "", n, counts))[:_PRESENCE_MOVE_MAX_NAMES]
 
 
@@ -5149,7 +5164,7 @@ _SPEECH_ACT_ALT = (r"says|say|asks|ask|adds|add|replies|reply|mutters|mutter|mur
 def _absent_holds_floor(narration: str, facts: dict, first_counts: dict) -> Optional[str]:
     """The absent houseguest the narration (quotes already blanked) shows acting or speaking, or None."""
     for n in list(facts.get("evicted") or ()) + list(facts.get("active_offscene") or ()):
-        if n in (facts.get("exempt") or ()):
+        if n in _exempt_in(facts, narration):
             continue
         forms = [n]
         first = n.split()[0]
@@ -5529,7 +5544,7 @@ async def record_post_turn_wrong_room_check(user, narration: str) -> None:
         facts = _presence_facts(state if isinstance(state, dict) else {}, user)
         if not facts or not facts.get("npc_rooms"):
             return
-        hits = _wrong_room_claims(narration, {n: r for n, r in facts["npc_rooms"].items() if n not in (facts.get("exempt") or ())}, facts.get("room_names"))
+        hits = _wrong_room_claims(narration, {n: r for n, r in facts["npc_rooms"].items() if n not in _exempt_in(facts, narration)}, facts.get("room_names"))
         if not hits:
             return
         shown = hits[:_PRESENCE_MOVE_MAX_NAMES]
@@ -12236,8 +12251,8 @@ async def build_chat_context(
     # Showrunner memory — the Show Brief (ORWELL_SHOW_BRIEF, default OFF): a terminal system message AFTER the
     # transcript and right BEFORE the HARD CONSTRAINTS block (which keeps its measured last position). The cached
     # prefix (system prompt + transcript) is untouched. Off, or no brief this turn ⇒ nothing is appended.
+    _brief_text = _show_brief.pop(session_id, user)  # every turn, flag on or off: it also clears the previous turn's handed-over list
     if _brief_kw:
-        _brief_text = _show_brief.pop(session_id, user)
         if _brief_text:
             messages = messages + [{"role": "system", "content": _brief_text}]
     if _hard_constraints:

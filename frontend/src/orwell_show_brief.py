@@ -140,7 +140,7 @@ def stash(session_id, mp: Any) -> None:
     sb = mp.get("showBrief") if isinstance(mp, dict) else None
     if isinstance(sb, dict) and isinstance(sb.get("text"), str) and sb["text"].strip():
         ho = sb.get("handedOver") if isinstance(sb.get("handedOver"), dict) else {}
-        names = [n.strip() for k in ("left", "arrived") for n in (ho.get(k) if isinstance(ho.get(k), list) else []) if isinstance(n, str) and n.strip()]
+        names = {k: [n.strip() for n in (ho.get(k) if isinstance(ho.get(k), list) else []) if isinstance(n, str) and n.strip()] for k in ("left", "arrived")}
         _STASH[key] = {"text": sb["text"], "seen": sb.get("seen") if isinstance(sb.get("seen"), dict) else None, "handed": names}
     else:
         _STASH.pop(key, None)
@@ -153,17 +153,20 @@ def clear(session_id) -> None:
 def pop(session_id, user=None) -> Optional[str]:
     """Consume this session's brief (one-shot) and remember its ``seen`` state as what the narrator last saw."""
     item = _STASH.pop(session_id or "default", None)
+    _HANDED.pop(_owner(user), None)  # ORW-1160: cleared at the start of every turn; a turn that serves no brief has an empty list
     if not item:
         return None
     if isinstance(item.get("seen"), dict):
         _SEEN[_owner(user)] = copy.deepcopy(item["seen"])
-    _HANDED[_owner(user)] = list(item.get("handed") or [])  # ORW-1160: this turn's list replaces the last one
+    if item.get("handed"):
+        _HANDED[_owner(user)] = item["handed"]
     return item["text"]
 
 
-def handed_over(user) -> list:
+def handed_over(user) -> dict:
     """ORW-1160: the names of the exits and entrances the brief served this turn told the narrator to show. A sentence that stages one of them is voicing what the engine handed over, never a phantom placement."""
-    return list(_HANDED.get(_owner(user)) or [])
+    h = _HANDED.get(_owner(user)) or {}
+    return {"left": list(h.get("left") or []), "arrived": list(h.get("arrived") or [])}
 
 
 def _order(pid: str):

@@ -8906,13 +8906,14 @@ export class GameSessionAdapter implements GameSession {
       const has = (w: string) => w.length >= 3 && new RegExp(`(?<![\\p{L}\\p{N}'-])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}-])`, "u").test(text);
       return has(full) || has(full.split(/\s+/)[0]!);
     };
+    if (this.live) delete this.live.shownMoves; // the previous turn's shown moves were handed to this turn's brief(s); reading them never clears them, so a second build in one turn sees the same map
     let shown = 0;
     for (const [id, m] of pending) {
       if (!this.live || !text || !named(id)) continue;
       (this.live.shownMoves ??= {})[id] = m.dir;
       shown++;
     }
-    if (shown) this.backgroundPersist(); // saved, but no commit and no beatSeq bump: this is not a game fact
+    this.backgroundPersist(); // saved, but no commit and no beatSeq bump: this is not a game fact
     return { shown };
   }
   /**
@@ -23664,7 +23665,6 @@ export class GameSessionAdapter implements GameSession {
       try {
         showBrief = buildShowBrief(narrView, req.brief, this.roomCanonEnabled && played ? (room) => roomCanonSection(room, activeCanon(this.canonLedger)) : undefined, played ? this.openThreadLines() : undefined, this.openLedgerEnabled && played ? (here) => openLedgerSection(this.openLedger, here, (id) => this.nameOf(id as never), this.beatSeq, { day: this.ledgerDay() ?? 1, ...(this.live?.timeOfDay ? { part: this.live.timeOfDay } : {}) }) : undefined, this.narrationUsageEnabled && played ? (here) => narrationUsageSection(this.narrationUse, here as readonly string[], (id) => this.nameOf(id as never), narrationAnchor(this.gameSeed ?? 0, this.narrationUse.turns)) : undefined, played ? (here, rm) => doingNowSection((id) => this.routinePicks.get(id), here, rm, this.live?.timeOfDay, (id) => this.nameOf(id as never)) : undefined, played ? new Map(Object.entries(this.live?.shownMoves ?? {}).map(([id, dir]) => [id as EntityId, { dir: dir as "in" | "out" }])) : undefined);
         this.pendingMoves.clear(); // a new narration begins: moves pending from an earlier attempt were never delivered
-        if (this.live?.shownMoves) delete this.live.shownMoves; // ORW-1160: each shown move is handed to the brief once (the next brief's seen state then holds it)
         if (!showBrief && played && view.started && view.player && view.whereabouts) this.noteBriefFailure("empty");
       } catch {
         showBrief = undefined;

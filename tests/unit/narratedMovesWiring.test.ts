@@ -63,15 +63,6 @@ describe("narrated moves: shown only when the reply that voiced them was deliver
     expect(t).not.toContain(`${nameOf(a!)} left`);
     expect(t).toContain(`${nameOf(b!)} left`);
   });
-  it("is handed to the brief once: the next brief announces nothing more for a shown move", () => {
-    const { g, p, npcs, nameOf } = setup();
-    const [a] = npcs; p.presence.set(a!, "living-room");
-    const first = g.getMomentPrompt({ brief: {} }).showBrief!;
-    g.recordHouseguestMove(a!, "bathroom");
-    g.noteReplyDelivered({ text: `${nameOf(a!)} leaves.` });
-    changed(g, first.seen);
-    expect(p.live.shownMoves ?? {}).toEqual({});
-  });
   it("the brief names the handed-over exits and entrances so the presence check can excuse them", () => {
     const { g, p, npcs, nameOf } = setup();
     const [a, b] = npcs; p.presence.set(a!, "living-room");
@@ -80,5 +71,32 @@ describe("narrated moves: shown only when the reply that voiced them was deliver
     const sb = g.getMomentPrompt({ brief: { seen: first.seen } }).showBrief as unknown as { handedOver?: { left: string[]; arrived: string[] } };
     expect(sb.handedOver?.left).toEqual([nameOf(a!)]);
     expect(sb.handedOver?.arrived).toEqual([nameOf(b!)]);
+  });
+});
+
+describe("reading the shown moves is side-effect free within a turn (ORW-1160 round 4)", () => {
+  it("building the brief twice in one turn announces the same, and the shown move stays hidden both times", () => {
+    const { g, p, npcs, nameOf } = setup();
+    const [a, b] = npcs; p.presence.set(a!, "living-room"); p.presence.set(b!, "living-room");
+    const first = g.getMomentPrompt({ brief: {} }).showBrief!;
+    g.recordHouseguestMove(a!, "bathroom");
+    g.noteReplyDelivered({ text: `${nameOf(a!)} leaves.` });
+    p.presence.set(b!, "bathroom");
+    const one = changed(g, first.seen);
+    expect(p.live.shownMoves?.[a!]).toBe("out"); // still saved after the first read
+    const two = changed(g, first.seen);
+    expect(two).toBe(one);
+    expect(two).not.toContain(`${nameOf(a!)} left`);
+    expect(two).toContain(`${nameOf(b!)} left`);
+  });
+  it("the previous turn's shown moves are cleared when the next reply is delivered", () => {
+    const { g, p, npcs, nameOf } = setup();
+    const [a] = npcs; p.presence.set(a!, "living-room");
+    g.getMomentPrompt({ brief: {} });
+    g.recordHouseguestMove(a!, "bathroom");
+    g.noteReplyDelivered({ text: `${nameOf(a!)} leaves.` });
+    expect(p.live.shownMoves?.[a!]).toBe("out");
+    g.noteReplyDelivered({ text: "Nothing else happens." });
+    expect(p.live.shownMoves ?? {}).toEqual({});
   });
 });
