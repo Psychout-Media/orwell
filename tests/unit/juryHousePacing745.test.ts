@@ -128,3 +128,30 @@ describe("ORW-745 (2)(3) news on arrival and the since-you-left catch-up, each h
     expect(sb.session.snapshot().live!.juryPacing).toBeUndefined();
   });
 });
+
+describe("ORW-1390: a juror comes over on their own, within the day's talks", () => {
+  const line = (text: string) => text.split("\n").find((l) => l.startsWith("- A JUROR COMES OVER")) ?? "";
+
+  it("once a day, a warm or even juror; the same prompt repeats it, the next beat does not; the talk still counts", () => {
+    const sb = jurorGame();
+    const first = line(prompt(sb));
+    expect(first, "a juror comes over").not.toBe("");
+    const jurors = sb.session.getGameState().juryHouse!.jurors;
+    const who = jurors.find((j) => first.includes(j.name))!;
+    expect(["warm", "even"]).toContain(who.bearing);
+    expect(line(prompt(sb)), "the same beat shows it again").toBe(first);
+    for (let i = 0; i < JURY_HOUSE_PACING.talksPerDay; i++) expect(sb.session.askJuror(who.id)!.refused).toBeUndefined();
+    expect(sb.session.askJuror(who.id)!.refused, "an approach adds no talk").toBe("wrapped-up-for-the-day");
+    expect(line(prompt(sb)), "a later beat of the same day does not show it again").toBe("");
+  });
+
+  it("nobody comes over once the day's talks are used, or with the flag off", () => {
+    const used = jurorGame();
+    const j = used.session.getGameState().juryHouse!.jurors[0]!.id;
+    for (let i = 0; i < JURY_HOUSE_PACING.talksPerDay; i++) used.session.askJuror(j);
+    expect(line(prompt(used))).toBe("");
+    const off = jurorGame();
+    off.session.setJuryHousePacingEnabled(false);
+    expect(line(prompt(off))).toBe("");
+  });
+});
