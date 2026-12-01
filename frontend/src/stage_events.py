@@ -87,3 +87,10 @@ def cast_stage(progress: Optional[dict]) -> Optional[dict]:
     if phase == "faces":
         return stage_event("cast", "faces", n=min(int(progress.get("faces") or 0), total), of=total)
     return None
+
+
+def recap_stage(ok: bool, message: Optional[str] = None) -> dict:
+    """The recap route's stage event: done when the recap was built, an error with plain words when it could not be."""
+    if ok:
+        return stage_event("recap", "writing", state="done")
+    return stage_event("recap", "writing", state="error", message=message or "The recap could not be written. Try again.")

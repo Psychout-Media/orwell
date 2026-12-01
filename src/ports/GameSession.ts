@@ -2357,6 +2357,11 @@ export type MoveCause = { category: "routine-personality" | "scheme" | "scarcity
 /** What `settleWorld` returns: the id of the frozen snapshot, the game minutes this message cost, and how many deferred room moves it applied first. `reason` only when nothing was frozen (no game, or the message did not opt in). */
 export type SettleWorldView = { snapshotId: string; minutes: number; deferredApplied: number; reason?: "no-game" | "not-opted-in" };
 /**
+ * World first (ORW-1247, slice S9 / TC-2.10): the engine's answer to the player calling a houseguest who is in another room. `cue` is a fixed public phrase (what the player could see or hear); `lead` is present only
+ * when the player watched the houseguest head somewhere this turn or last and the call was declined. The same room is the zones rule's, not this one: the method returns null there.
+ */
+export type SummonOutcome = { outcome: "comes" | "on-the-way" | "not-coming"; cue: string; lead?: { roomName: string } };
+/**
  * The frozen snapshot of one world-first turn: ids and public words only (no agenda, secret, deal, edge number or hidden reason). `here` = awake houseguests in the player's room; `awake` / `asleep` = the whole house;
  * `mustVoice` = what the reply must voice this turn (a deferred move applied by this settle: arrival / departure of the player's room; a whole-house event that seated the player: production).
  */
@@ -3655,6 +3660,13 @@ export interface GameSession {
   settleWorld(req: { messageId: string; worldFirst?: boolean }): SettleWorldView;
   /** World first (ORW-1247, S1): the snapshot `settleWorld` froze for `snapshotId`, exactly as frozen (the last two are kept, memory-only); null when unknown or after a restart. */
   turnFacts(req: { snapshotId: string }): TurnFactsView | null;
+  /**
+   * World first (ORW-1247, S9 / TC-2.10): the player called houseguest `id` (who is in ANOTHER room) in the message `messageId` that opened with `worldFirst: true`. The engine decides: free and awake and not in a locked private
+   * talk and not held by a ceremony and not refusing: "comes" (next door or in view: an arrival at this turn's `settleWorld`, cue "comes over when you call"; call it BEFORE `settleWorld`) or "on-the-way" (across the house: the
+   * arrival at the next settle); otherwise "not-coming" with only what the player could perceive. A summons outranks the houseguest's idle move. One answer per message (a retry returns it; a second houseguest in the same message,
+   * the same room, an unknown id, a message that did not opt in: null). The answer reaches the narrator through the world block's `summon` field.
+   */
+  summonHouseguest(req: { id: EntityId; messageId: string }): SummonOutcome | null;
   /** ORW-1189: the front end calls this at the END of a narrated turn: every houseguest out of the staged competition right now has had their exit voiced by the reply that just ended (persisted on the competition, so a restart keeps it). No clock step, no beat. `marked` is the ids now recorded as voiced (empty when no competition is live). */
   markCompetitionVoiced(): { marked: EntityId[] };
   /** Resolve the current pending decision and continue the loop (validated; 0011). `req` may carry the
