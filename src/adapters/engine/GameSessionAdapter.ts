@@ -8019,6 +8019,7 @@ export class GameSessionAdapter implements GameSession {
   /** A recorded player scene's NPC partners: the houseguests the player is talking to (memory-only). */
   noteConversationPartners(ids: readonly EntityId[]): void {
     this.convoPartners = { ids: ids.filter((i) => i !== PLAYER), tick: this.presenceTickCount };
+    { const pe = this.live?.premiereEntrance; if (pe && pe.stage !== "done") { const seen = pe.spokeWithPlayer ?? (pe.spokeWithPlayer = []); for (const i of this.convoPartners.ids) if (!seen.includes(i)) seen.push(i); } } // ORW-1130: the circle does not introduce this houseguest to the player a second time
     this.tetherMark(ids); // ORW-1159: the same people are tethered to the room, bounded (a one-to-one talk is also the ORW-1169 lock, below)
     this.lockPrivateTalk(this.convoPartners.ids);
   }
@@ -10788,13 +10789,13 @@ export class GameSessionAdapter implements GameSession {
     const me = this.house!.player.id;
     const arrivedIds = pe.order.slice(0, pe.arrived);
     const lastId = pe.arrived > 0 ? pe.order[pe.arrived - 1] : undefined;
-    const speakerOf = (x: string): { id?: string; name: string; host?: true; isPlayer?: true; manner?: "drawn-to" | "even" | "guarded" } => {
+    const speakerOf = (x: string): { id?: string; name: string; host?: true; isPlayer?: true; metPlayer?: true; manner?: "drawn-to" | "even" | "guarded" } => {
       if (x === "host") return { name: "The host", host: true };
       if (x === me) return { id: x, name: this.nameOf(x), isPlayer: true };
       const lean = pe.introduced ? this.meetLean(x) : undefined; // ORW-653 / 0205: the visible manner of an introduced houseguest toward the player, a plain word
-      return { id: x, name: this.nameOf(x), ...(lean !== undefined ? { manner: meetMannerOf(lean) } : {}) };
+      return { id: x, name: this.nameOf(x), ...(pe.spokeWithPlayer?.includes(x) ? { metPlayer: true as const } : {}), ...(lean !== undefined ? { manner: meetMannerOf(lean) } : {}) }; // ORW-1130: metPlayer = already spoke with the player before the circle
     };
-    let speakers: Array<{ id?: string; name: string; host?: true; isPlayer?: true; manner?: "drawn-to" | "even" | "guarded" }> | undefined;
+    let speakers: Array<{ id?: string; name: string; host?: true; isPlayer?: true; metPlayer?: true; manner?: "drawn-to" | "even" | "guarded" }> | undefined;
     if (pe.stage !== "entrances" && pe.spoke.length > 0) {
       const len = pe.spoke.length;
       const from = pe.lastRelease !== undefined && pe.lastRelease > 0 && pe.lastRelease <= len ? len - pe.lastRelease : (len % TOAST_BATCH === 0 ? len - TOAST_BATCH : len - (len % TOAST_BATCH));

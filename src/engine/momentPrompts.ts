@@ -2308,7 +2308,7 @@ export interface PremiereEntranceShape {
   headcount?: string;
   arrivedNames: string[];
   justArrived?: { id: string; name: string };
-  speakers?: { id?: string; name: string; manner?: string }[];
+  speakers?: { id?: string; name: string; manner?: string; metPlayer?: true }[];
   /** ORW-653 / 0205: the circle is the meet-the-cast moment. */
   meetTheCast?: true;
   playerEntrance?: boolean;
@@ -2324,6 +2324,18 @@ export interface PremiereEntranceShape {
 
 // ORW-653 / 0205: the circle is the meet-the-cast moment. A rule, never a sample line.
 const MEET_THE_CAST_LINE = `- PREMIERE \u2014 MEET THE CAST (engine truth): each speaker this batch is officially introduced to the house and to the player, in their own voice, from their facts. Where a speaker's facts say how they come across on meeting the player, show it in how they greet the player (conduct and tone only); never state it, never turn it into a number or a verdict, and never say what the player feels about anyone. The player introduces themselves in their own words when they choose; you never write their introduction or their first impressions.`;
+
+/** ORW-1130: the meet-the-cast rule for THIS batch. Houseguests the player already spoke with before the circle are not introduced a second time (ORW-653 makes the circle the introduction, it never asks for one twice). */
+function meetTheCastLineFor(ent: PremiereEntranceShape): string {
+  const people = (ent.speakers ?? []).filter((x) => !(x as { host?: boolean }).host && !(x as { isPlayer?: boolean }).isPlayer);
+  const met = people.filter((x) => x.metPlayer).map((x) => x.name);
+  if (met.length === 0) return MEET_THE_CAST_LINE;
+  const fresh = people.filter((x) => !x.metPlayer).map((x) => x.name);
+  const metRule = `${met.join(", ")} ${met.length === 1 ? "has" : "have"} already met the player (they spoke with the player before the circle): ${met.length === 1 ? "their" : "each"} toast is NOT a first introduction, so they must not restate name, job or home town as news; they give a short toast of another kind (to the house, to the night, a wry line from what the player has already seen of them) and greet the player as someone they already know. `;
+  return fresh.length === 0
+    ? `- PREMIERE \u2014 MEET THE CAST (engine truth): ${metRule}Never write the player's introduction or their first impressions.`
+    : MEET_THE_CAST_LINE.replace("each speaker this batch is officially introduced", `only ${fresh.join(", ")} ${fresh.length === 1 ? "is" : "are"} officially introduced`) + ` ${metRule}`;
+}
 
 function premiereEntranceOf(pr: unknown): PremiereEntranceShape | null {
   const e = (pr as { entrance?: PremiereEntranceShape } | null | undefined)?.entrance;
@@ -2441,7 +2453,7 @@ function premiereEntranceLines(
           `IT IS THE PLAYER'S TURN TO TOAST, AND THE CIRCLE WAITS FOR THEM. No houseguest gives a toast or introduces themselves in this reply. In a line or two the room turns to the player (the host, or whoever spoke last, hands them the floor, glasses up) and invites their toast \u2014 invite it once, never force it \u2014 and the reply ENDS on that invitation. ` +
           `Never write the player's toast, never speak for them, never move the circle on and do not call advanceGame: the game hands the next toast out only after the player has spoken (their toast, or a pass). ` +
           (typeof ent.toastRemaining === "number" && ent.toastRemaining > 0 ? `THE TOAST IS NOT OVER: ${ent.toastRemaining} more speaker${ent.toastRemaining === 1 ? "" : "s"} still to come after the player. ` : ""),
-        ...(ent.meetTheCast ? [MEET_THE_CAST_LINE] : []),
+        ...(ent.meetTheCast ? [meetTheCastLineFor(ent)] : []),
       ];
     }
     const single = !playerOnly && (ent.speakers ?? []).filter((x) => !(x as { host?: boolean }).host && !(x as { isPlayer?: boolean }).isPlayer).length === 1;
@@ -2476,10 +2488,10 @@ function premiereEntranceLines(
         const id = (x as { id?: string }).id;
         const card = id ? (met as ReadonlyArray<{ houseguest: { id: string; name: string } }>).find((m) => m.houseguest.id === id) : undefined;
         const manner = (x as { manner?: string }).manner;
-        return card && !(x as { isPlayer?: boolean }).isPlayer ? [`- THE TOAST \u2014 ${x.name}'s facts (voice their toast from these only, woven into the scene, never read out as a list):${(observable as (fi: unknown) => string)(card)}${ent.meetTheCast && manner ? ` On meeting the player they come across as ${manner}.` : ""}`] : [];
+        return card && !(x as { isPlayer?: boolean }).isPlayer ? [`- THE TOAST \u2014 ${x.name}'s facts (voice their toast from these only, woven into the scene, never read out as a list):${(observable as (fi: unknown) => string)(card)}${ent.meetTheCast && manner && !(x as { metPlayer?: boolean }).metPlayer ? ` On meeting the player they come across as ${manner}.` : ""}`] : [];
       })),
       // ORW-653 / 0205: the circle is the meet-the-cast moment. A rule, never a sample line.
-      ...(ent.meetTheCast ? [MEET_THE_CAST_LINE] : []),
+      ...(ent.meetTheCast ? [meetTheCastLineFor(ent)] : []),
     ];
   }
   return [];
