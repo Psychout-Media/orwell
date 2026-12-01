@@ -84,6 +84,10 @@ describe("a bed trade in a played season (ORW-1157)", () => {
     const spotA = beds.owner[a]!; const spotB = beds.owner[b]!;
     s.setBedMoveChance(1);
     s.bedsTick();
+    expect(beds.owner[a], "off unless the live web tier opts in: a seeded season is main's").toBe(spotA);
+    expect(beds.owner[b]).toBe(spotB);
+    s.setBedTradesEnabled(true); // the web tier passes bedTrades:true on noteMessage; the unit test opts in explicitly
+    s.bedsTick();
     expect(beds.owner[a]).toBe(spotB);
     expect(beds.owner[b]).toBe(spotA);
     const note = sb.engine.events.queryAll().filter((e) => e.type === "bed-claim" && e.content.includes("trade"));
