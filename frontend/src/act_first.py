@@ -1,4 +1,4 @@
-"""ORW-1014 PR 2 - the ACT-FIRST round (flag ORWELL_ACT_FIRST, default OFF).
+"""ORW-1014 PR 2 - the ACT-FIRST round (flag ORWELL_ACT_FIRST, default ON since ORW-1242).
 
 Before the narrator's prose round, ONE small call with ``tool_choice: "required"`` over a CLOSED toolset turns the player's message into the engine acts it
 plainly states. The engine commits them, then the ordinary narration round runs on the committed facts with no forcing.
@@ -43,12 +43,15 @@ SEARCH_MAX_LEGS = 3
 
 
 def enabled() -> bool:
-    """On when the env flag ORWELL_ACT_FIRST is set OR the runtime setting `act_first_enabled` is true (read per call: flipping it needs no restart)."""
-    if os.environ.get("ORWELL_ACT_FIRST", "0").strip().lower() in ("1", "true", "on", "yes"):
+    """ON by default (ORW-1242: the repo default is what production runs). `ORWELL_ACT_FIRST=0|false|off|no` or the runtime setting `act_first_enabled` set false turns it off (read per call: no restart)."""
+    raw = os.environ.get("ORWELL_ACT_FIRST", "").strip().lower()
+    if raw in ("0", "false", "off", "no"):
+        return False
+    if raw in ("1", "true", "on", "yes"):
         return True
     try:
         from src.settings import get_setting
-        return bool(get_setting("act_first_enabled", False))
+        return bool(get_setting("act_first_enabled", True))
     except Exception:  # failsoft-ok: act-first-fail-soft - a settings read that fails means OFF, the ordinary path
         return False
 
