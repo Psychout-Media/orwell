@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 
 from test_m0_3_midgen_join import _stack  # noqa: F401  (the shared real-stack fixture)
-from _a64_walk import _walk_week_one, _path, _fresh, _session, _start_day, _send, _engine
+from _a64_walk import _walk_week_one, _path, _fresh, _session, _start_day, _send, _engine, _turn_the_house
 
 pytestmark = pytest.mark.browser
 
@@ -16,18 +16,6 @@ pytestmark = pytest.mark.browser
 # recordInteraction, kind "betrayal": the engine folds its own trust/threat impact), so an NPC HOH puts the player on the block and the house votes them out. A seed only decides who wins HOH
 # (a player HOH is never on the block), so the walk takes the first season in order where that happened; the old pinned list (5, 18, 10, ...) moved whenever the cast or a gameplay rule did.
 SEEDS = tuple(range(1, 9))
-BETRAYALS = 3  # rounds of a betrayal scene toward every living houseguest
-
-
-def _turn_the_house(stack, seed):
-    """The built precondition: the player betrays every living houseguest on record, BETRAYALS times (the engine decides what that costs them)."""
-    st = _engine(stack, "getGameState")
-    others = [h["id"] for h in st.get("house") or [] if h.get("status") in (None, "active") and h.get("id") != "player"]
-    for r in range(BETRAYALS):
-        _engine(stack, "recordInteraction", {"initiator": "player", "witnessSet": ["player"], "toward": others, "kind": "betrayal",
-                                              "content": "The player tells the house they will cut every one of them the first chance they get.", "idempotencyKey": f"orw785-turn-{seed}-{r}"})
-
-
 def _board(stack):
     st = _engine(stack, "getGameState")
     return (st.get("eviction") or {}).get("stage"), (st.get("pending") or {}).get("kind")
