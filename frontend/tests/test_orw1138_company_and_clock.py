@@ -33,10 +33,6 @@ def test_an_ordinary_message_gets_no_where_is_everyone_line():
     assert ch._where_is_everyone_directive("where is the kitchen", W) is None
 
 
-def test_the_part_of_the_day_is_one_hard_line(monkeypatch):
-    zc = importlib.import_module("src.zero_clocks")
-    monkeypatch.setattr(zc, "zero_clocks_on", lambda: False)
-    out = ch._clock_light_directive({"started": True, "timeOfDay": "night"})
-    assert out and "NIGHT" in out and "never call it any other part of the day" in out
-    assert ch._clock_light_directive({"started": True}) is None
-    assert ch._clock_light_directive(None) is None
+def test_the_part_of_the_day_is_not_restated_at_the_tail():
+    # ORW-1236: the part of the day is stated once, with its light, in the engine's GAME CONTEXT; no second statement rides at the end of the prompt
+    assert not hasattr(ch, "_clock_light_directive")

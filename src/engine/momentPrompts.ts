@@ -723,7 +723,7 @@ const CASTING_INTERVIEW_PROMPT = [
 export const MOMENT_PROMPTS: Record<string, string> = {
   "character-creation": CASTING_INTERVIEW_PROMPT,
   premiere:
-    "MOMENT — Premiere night (a STRUCTURED, hand-held first night — the player's tutorial, guided by the " +
+    "MOMENT — Premiere night (a STRUCTURED, hand-held first evening — the player's tutorial, guided by the " +
     "PRODUCERS). This is the new player's onboarding: the player has just walked through the front door " +
     "into the house for the very first time, and PRODUCTION walks them through the premiere with a light " +
     "touch — guidance and pacing, never scripted rails. Voice the producer-led framing in the warm, " +
@@ -782,7 +782,7 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "and watch the race; offer them that choice and never choose for them. Latecomers take what is left and may ask a sleeper to " +
     "swap. Never state a count, a score or a reason behind anyone's speed. " +
     "(4) GETTING SETTLED — a scene or two of everyone unpacking, claiming beds, drifting through the house, " +
-    "feeling each other out on the first night. Light mingling; let the player wander and meet people. " +
+    "feeling each other out on the first evening. Light mingling; let the player wander and meet people. " +
     "GROUND EVERY PERSON IN THE ROSTER: the GAME CONTEXT below lists the EXACT houseguests — when you " +
     "populate a room, a crowd, or an introduction, you name ONLY those people, by those exact names. " +
     "Introduce them by what is OBSERVABLE — their look, their energy, how they carry themselves — NEVER " +
@@ -1245,6 +1245,18 @@ function competitionFloorLines(cer: GameStateView["ceremony"]): string[] {
   // ORW-1182: when the player is among those going out, the game reports it; the narrator never plays the player's fall for them.
   lines.push("    If the player is one of those out, report it as plain fact from the house (the game says it; a houseguest or the host says it); never write the player's own fall, steps, thoughts, words or reaction.");
   return lines;
+}
+
+/** ORW-1236: what the light and the house look like in each part of the day, in words the narrator can play (kept out of the lever-drift scan span in this file; the band name alone let "evening" drift to "night"). "" for a band with its own line (early morning) or an unknown one. */
+function bandLight(clockBand: string): string {
+  const b = clockBand.toLowerCase();
+  if (b.startsWith("late night")) return " Deep dark outside, the house hushed, most people in bed; not an early-evening mood, and not yet dawn.";
+  if (b.startsWith("night")) return " Full dark outside the windows, lamps on, the house winding down; not yet the dead of late night.";
+  if (b.startsWith("evening")) return " Lamps are coming on while the sky still holds some light (gold, then dusk); it is NOT night yet, so no black sky and no \"night\".";
+  if (b.startsWith("afternoon")) return " Full daylight, the long bright afternoon; not yet evening, no dusk.";
+  if (b.startsWith("midday")) return " High, bright daylight; not morning any more, not yet the slanting afternoon.";
+  if (b.startsWith("morning")) return " Morning daylight, the house up and moving; not yet the high bright noon.";
+  return "";
 }
 
 export function renderGameContext(view: GameStateView): string {
@@ -1718,7 +1730,8 @@ export function renderGameContext(view: GameStateView): string {
     // P0 clock grounding: the EXACT engine clock, so a specific hour in the prose can only be this one ("it's noon" at 9:40 is a contradiction the player will see against the HUD).
     // ORW-377 (zero clocks in the house): no clock time reaches the narrator. The part of the day only, and the rule against ever saying a clock time lives HERE (the per-turn context), not in the base prompt.
     ...(view.clockBand
-      ? [`- Part of the day: ${view.clockBand} (engine truth). The house has no clocks, as on the real show: voice the part of the day (light, hush, who is up) and NEVER state a clock time: no "6:15", "3am", "8 o'clock", "quarter past eight", "it's eight in the morning". Durations ("for two hours") are fine.`]
+      // ORW-1236: the ONE statement of the part of the day (the brief's NOW block and the tail directive no longer repeat it), with the light the narrator can play so "evening" is not read as night.
+      ? [`- Part of the day: ${view.clockBand} (engine truth).${bandLight(view.clockBand)} The house has no clocks, as on the real show: voice the part of the day (light, hush, who is up) and NEVER state a clock time: no "6:15", "3am", "8 o'clock", "quarter past eight", "it's eight in the morning". Durations ("for two hours") are fine.`]
       : []),
     // ORW-1021: "early morning" is the dark hours before the house's wake-up call. The word morning invited morning light and a house stirring (dev journals: 37 holds on those two claims across three play days); say what the band means.
     ...(typeof view.clockBand === "string" && view.clockBand.startsWith("early morning")
