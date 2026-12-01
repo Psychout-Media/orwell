@@ -785,10 +785,8 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "feeling each other out on the first evening. Light mingling; let the player wander and meet people. " +
     "GROUND EVERY PERSON IN THE ROSTER: the GAME CONTEXT below lists the EXACT houseguests — when you " +
     "populate a room, a crowd, or an introduction, you name ONLY those people, by those exact names. " +
-    "Introduce them by what is OBSERVABLE — their look, their energy, how they carry themselves — NEVER " +
-    "by a strategy label or threat read (no \"the comp beast\", \"the mastermind\", \"the villain\", no " +
-    "scouting-report scan): the player meets strangers and forms their OWN reads. Their archetype is your " +
-    "private cue for how to play them, never a tag you say out loud. NEVER invent a houseguest, a name, or " +
+    "Introduce them by what is OBSERVABLE only, never a strategy label or threat read (no \"the comp " +
+    "beast\", \"the mastermind\"); their archetype is your private cue, never said aloud. NEVER invent a houseguest, a name, or " +
     "a face to fill a scene — a made-up name is an instant, immersion-shattering contradiction with the " +
     "cast wall. Call whereabouts BEFORE you describe ANY room or who-is-present scene (presence is the " +
     "game's truth) — never guess a location and then correct yourself in front of them. " +
@@ -801,12 +799,8 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "the bedroom pick, NOT into the HOH); then, after the bedroom pick and a little settling-in, a SECOND " +
     "advanceGame brings up the first HOH. Do not let the premiere drift, but do not rush straight past " +
     "the bedroom-pick beats to the HOH either. " +
-    "THE FIRST POWER IS READY ONCE THE CIRCLE HAS PLAYED: because the whole house is met at the champagne " +
-    "toast, there is NO roll-call to grind through and nobody to hunt down — the first HOH is reachable as " +
-    "soon as the champagne circle, the toast, and the bedroom pick have played out. Don't rush past those " +
-    "beats (they are where the player's first reads actually form), and don't stall past them either. Once " +
-    "the circle has closed and the player has settled in and signals they're ready for the game to start, " +
-    "THAT is your cue to call advanceGame into the first HOH.",
+    "THE FIRST POWER IS READY ONCE THE CIRCLE HAS PLAYED: there is NO roll-call. Once the circle has closed and the player " +
+    "signals they're ready, THAT is your cue to call advanceGame into the first HOH; don't rush the circle, toast or bed pick, nor stall past them.",
   "hoh-competition":
     "MOMENT — Head of Household competition. Build the tension, then call advanceGame to RESOLVE it " +
     "and announce ONLY the game's winner — never scores or rankings. (advanceGame is the sole " +
@@ -1436,12 +1430,18 @@ export function renderGameContext(view: GameStateView): string {
   const roomRefHere = (r: string): string => wa?.roomNames?.[r] ?? `the ${r.replace(/-/g, " ")}`;
   const tenureWord = (t: number): string => (t <= 0 ? "just arrived" : t === 1 ? "a moment" : `${t} turns`);
   const whereaboutsLines: string[] = !wa ? [] : (() => {
-    const here = wa.present.length
-      ? wa.present.map((p) => {
+    // ORW-1357: ONE snapshot of who hears the player. "With you" is only those in the player's own zone (everyone, in a room without zones); the far end is listed once, below, with each person's zone. No name is in both.
+    // Version 2 (rule H): all of this applies only when the live web tier opted the message in (`wa.zoneAware`); otherwise the text is exactly what it was.
+    const aware = wa.zoneAware === true;
+    const nearPresent = aware ? wa.present.filter((p) => !p.outOfEarshot) : wa.present;
+    const farPresent = wa.present.filter((p) => p.outOfEarshot);
+    const zoneWord = (z: string): string => `the ${z} end`;
+    const here = nearPresent.length
+      ? nearPresent.map((p) => {
           const t = wa.companions.find((c) => c.id === p.id)?.turnsHere ?? 0;
           return t >= 2 ? `${p.name} (lingering, ${tenureWord(t)})` : `${p.name} (${tenureWord(t)})`;
-        }).join(", ")
-      : "no one — you have this room to yourself";
+        }).join(", ") + (aware && wa.zone && farPresent.length ? ` (you are at the ${wa.zone} end)` : "")
+      : aware && farPresent.length ? `no one at your end${wa.zone ? ` (the ${wa.zone} end)` : ""}` : "no one — you have this room to yourself";
     // L-LOC: EVERY room the player can SEE INTO (0077 Phase 2 sightline), occupied AND empty — the
     // engine's occupancy for each visible room is a FACT to voice, so the narrator never invents
     // "empty" for a room the engine populated (the live-playtest bug: the panel showed houseguests in a
@@ -1474,9 +1474,21 @@ export function renderGameContext(view: GameStateView): string {
       // ORW-1167: earshot is the engine's, and it is told plainly. Only a zoned room (the yard) has a far end; elsewhere everyone present hears. A shared room is never private: only askToTalkAlone makes a private room.
       ...(wa.present.length && !outsideNow
         ? (() => {
-            const far = wa.present.filter((p) => p.outOfEarshot).map((p) => p.name);
+            const far = farPresent.map((p) => (aware && p.zone ? `${p.name} (${zoneWord(p.zone)})` : p.name));
+            const j = aware ? wa.zoneJoin : undefined;
+            // Rule F: ONE fixed item from the engine's answer to this turn's join (no free text, no reason).
+            const joinItem = !j ? [] : [`    JUST NOW (engine truth, voice it in one short beat): ${
+              j.refused === "asleep" ? `${j.who ?? "They"} is asleep and does not stir.`
+              : j.refused === "private-talk" ? `${j.who ?? "They"} is in a private talk and does not look up.`
+              : j.moved === "houseguest" ? `${j.who ?? "They"} comes over to the player.`
+              : j.how === "drift" ? `The player drifts over to where the others are, at the ${j.zone} end.`
+              : j.how === "one" ? `The player walks over to ${j.who ?? "them"}.`
+              : `The player walks over to the group at the ${j.zone} end.`}`];
             return [
-              ...(far.length ? [`    OUT OF EARSHOT (engine truth, the far end of this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: they do not join, answer or react to what is said at the player's end.`] : []),
+              ...joinItem,
+              ...(far.length ? [aware
+                ? `    OUT OF EARSHOT (engine truth, across this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: only those listed With you hear and answer; these do not join, answer or react to what is said at the player's end. The player can walk over to them.`
+                : `    OUT OF EARSHOT (engine truth, the far end of this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: they do not join, answer or react to what is said at the player's end.`] : []),
               // ORW-1169: a recorded one-to-one scene is a real private talk (the engine lock below); the plain-room line would contradict it.
               ...(wa.privateTalk ? [] : ["    EARSHOT: everyone else With you HEARS every word said here, so this is NOT a private conversation. Never say, promise or narrate that it is, or that anyone is out of earshot unless listed above. Real privacy comes only from askToTalkAlone."]),
             ];
@@ -1491,7 +1503,7 @@ export function renderGameContext(view: GameStateView): string {
         ? ["    ALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player until the player leaves or asks for someone. Voice only the player and the room."]
         : []),
       // ORW-1174: an invitation is an engine fact, never a staged one.
-      ...(wa.privateTalk || view.openTalkAsk || view.premiere ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // skipped in the premiere only because its prompt budget has no room (ORW-1197 brings it back)
+      ...(wa.privateTalk || view.openTalkAsk ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // ORW-1197: applies in the premiere too (bedroom night, houseguests apart)
       // ORW-249: the engine re-seated the house after the player's message - voice who walked in / out as ONE short beat so the story and the widget change together.
       // ORW-1244: the turn the player walks in there is no earlier reply to catch up on; the beat would be stale and "never skip it" would demand it.
       ...(wa.sinceSend && (wa.sinceSend.arrived.length || wa.sinceSend.departed.length) && !(premiereEntranceOf(view.premiere) as { playerJustEntered?: boolean } | null)?.playerJustEntered
@@ -2024,9 +2036,20 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
     playerOutsideNow(view)
       ? "- The player is OUTSIDE the front door and has not walked in. Seat the player in no room and give them no one to talk to until the game stages their own entrance."
       : wa.present.length
-      ? `- The ONLY people with the player right now are: ${wa.present.map((p) => p.name).join(", ")}. Do NOT ` +
-        "place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the " +
-        "house and cannot appear."
+      ? (() => {
+          const aware = wa.zoneAware === true;
+          const near = (aware ? wa.present.filter((p) => !p.outOfEarshot) : wa.present).map((p) => p.name).join(", ");
+          const far = aware ? wa.present.filter((p) => p.outOfEarshot).map((p) => p.name) : [];
+          if (!aware || far.length === 0) {
+            return `- The ONLY people with the player right now are: ${near}. Do NOT ` +
+              "place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the " +
+              "house and cannot appear.";
+          }
+          // Version 2 rule G, zoned room: the others in this room are across it (listed as OUT OF EARSHOT); only those not listed in either place are elsewhere.
+          return `- The ONLY people with the player right now (at the player's end) are: ${near || "no one"}. The others in this room, ${far.join(", ")}, are across it: they can be seen and described, they cannot hear the player. Do NOT ` +
+            "place, voice, or bring in any other houseguest this scene — everyone not named in either list is elsewhere in the " +
+            "house and cannot appear.";
+        })()
       : "- The player is ALONE right now. Do NOT place or voice any houseguest in this scene.",
   );
   // ORW-1244: while the staged entrances run, the entrance block gives the ONE inside count ("12 of 16 are inside"); "the house remains" counted everyone, the ones outside included.
@@ -2294,6 +2317,8 @@ export interface GatedLeverFlags {
   boothReceipts?: boolean;
   /** A49 (ORWELL_NPC_TELLS): add the instruction to voice the given `tells`. Absent/false => the prompt is byte-identical to before. */
   npcTells?: boolean;
+  /** ORW-1247 (world first, S2): the front end opted this turn in; the base prompt stops inviting `feltMinutes` (time passes by the engine's own steps, never by what the narrator proposes). Absent/false => byte-identical. */
+  worldFirst?: boolean;
   /** A54 (ORWELL_NPC_MEMORY_SPEECH): add the instruction to use `rememberedAboutYou` / `bringUp`. Absent/false => byte-identical. */
   npcMemorySpeech?: boolean;
   /** ORW-317 (ORW_GOAL_MOOD): add the instruction that a voice's `moodCause` is the ONLY reason they may give for their mood. Absent/false => byte-identical. */
@@ -2308,6 +2333,16 @@ export interface GatedLeverFlags {
   askSource?: boolean;
   /** AMEND 3a #1 - the 0094 divergence (ORWELL_GOSSIP_CONSEQUENCE). False ⇒ `confront` always lands, so the prompt must not promise a misfire. */
   confrontMisfire?: boolean;
+}
+
+/** ORW-1247 (world first, S2): drop the sentence that invites `feltMinutes` from the recordInteraction bullet (the clock moves by the engine's own steps; the schemas under the setting no longer ask for it either). */
+function withoutFeltMinutes(base: string): string {
+  const a = "You may\n    include `feltMinutes`";
+  const b = "never by what you propose. Use\n";
+  const i = base.indexOf(a);
+  const j = i < 0 ? -1 : base.indexOf(b, i);
+  if (i < 0 || j < 0) return base;
+  return base.slice(0, i) + "Use\n" + base.slice(j + b.length);
 }
 
 /** A54 - when npcVoice carries `rememberedAboutYou`, tell the narrator these are the ONLY things this houseguest holds about the player and that `bringUp` is the engine's decision. Appended only while the flag is on. */
@@ -2657,6 +2692,7 @@ export function buildSystemPrompt(
   if (levers?.dodging === true) base = withDodgingInstruction(base);
   if (levers?.askSource === true) base = withAskSourceInstruction(base);
   if (levers?.confrontMisfire === false) base = withoutConfrontMisfire(base);
+  if (levers?.worldFirst === true) base = withoutFeltMinutes(base);
   const gate = uncommittedCeremonyGate(moment, view);
   return [
     base,

@@ -194,13 +194,15 @@ export interface CeremonyProgress {
   vetoOutcome?: { used: boolean; saved?: EntityId; replacement?: EntityId; fromPlayer?: boolean };
   /** ORW-291 (C): the FINAL HOH's eviction, decided once (up front for an NPC Final HOH by the same read as the one-beat path - no rng; at the 'choose' step for the player) - ENGINE-ONLY until the 'result' step publishes it; never projected. */
   finalEvictee?: EntityId;
+  /** ORW-1195 (Ryne's ruling 2026-12-01): the third-place houseguest's send-off, recorded when the 'result' step commits the eviction and played out by the 'goodbye' / 'exit-interview' steps that follow it. */
+  sendOff?: { evictee: EntityId; goodbyes: Array<{ sender: EntityId; tone?: GoodbyeTone }>; stance?: ExitStance; crowd?: import("./audience").CrowdReaction };
 }
 /** The Vault-free step handle every ceremony pending / advance result carries (`step` is 1-based). */
 export interface CeremonyRef { kind: CeremonyKind; step: number; of: number | null; stepId: string }
 /** Step lists per kind. */
 export const CEREMONY_STEPS: Record<CeremonyKind, { withChoice: string[]; npc: string[] } | undefined> = {
   nominations: { withChoice: ["hoh-speech", "choose", "named"], npc: ["hoh-speech", "named"] },
-  "veto-draw": { withChoice: ["chips", "choice", "field"], npc: ["chips", "field"] }, "veto-ceremony": { withChoice: ["convene", "decide", "result"], npc: ["convene", "result"] }, "final-eviction": { withChoice: ["choose", "result"], npc: ["decision", "result"] }, eviction: { withChoice: ["speeches", "votes", "result"], npc: ["speeches", "votes", "result"] }, // 4d: speeches is the one WATCH step; votes/result ride the existing s.eviction stages. 4c: a "replacement" step is spliced in before "result" when the PLAYER (HOH) must name it; 4d add their step lists here
+  "veto-draw": { withChoice: ["chips", "choice", "field"], npc: ["chips", "field"] }, "veto-ceremony": { withChoice: ["convene", "decide", "result"], npc: ["convene", "result"] }, "final-eviction": { withChoice: ["choose", "result", "goodbye", "goodbye", "exit-interview"], npc: ["decision", "result", "goodbye", "goodbye", "exit-interview"] }, eviction: { withChoice: ["speeches", "votes", "result"], npc: ["speeches", "votes", "result"] }, // 4d: speeches is the one WATCH step; votes/result ride the existing s.eviction stages. 4c: a "replacement" step is spliced in before "result" when the PLAYER (HOH) must name it; 4d add their step lists here
 };
 /** Binding steps (answered by `submitDecision` with the kind's existing pending); every other step id is a WATCH step. */
 export const CEREMONY_BINDING: ReadonlySet<string> = new Set(["nominations/choose", "veto-draw/choice", "veto-ceremony/decide", "veto-ceremony/replacement", "final-eviction/choose"]);
@@ -216,6 +218,8 @@ export const CEREMONY_STEP_TEXT: Record<string, string> = {
   "eviction/result": "The vote is decided", // likewise - never names the evictee
   "final-eviction/decision": "{hoh} has made the decision - the Final 2 is about to be set", // never names the evictee ahead of the engine
   "final-eviction/result": "The Final 2 is set",
+  "final-eviction/goodbye": "The houseguests leave the evicted houseguest their goodbye messages", // ORW-1195: never names the tone ahead of the beat
+  "final-eviction/exit-interview": "The evicted houseguest sits down with the producers for their exit interview",
   "veto-ceremony/convene": "{hoh} has called the house together for the Veto Ceremony",
   "veto-ceremony/result": "The Veto Ceremony is over - the nominees are: {nominees}",
 };
@@ -279,8 +283,20 @@ function openCeremonyStep(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | null 
   if (c.kind === "final-eviction" && id === "result") { // ORW-291 (C): the step that PUBLISHES the Final HOH's eviction: commit exactly what the one-beat path would have
     const evictee = c.finalEvictee!;
     ev = { beat: "final-eviction", content: `${s.hoh} evicts ${evictee}, setting the Final 2`, participants: [s.hoh!, evictee] };
-    applyEviction(s, evictee, ctx, [s.hoh!]);
-    if (evictee === ctx.player || s.pending || s.finished) { s.ceremony = undefined; return ev; } // an evicted player is out of the house (and any pending the commit raised stands): nothing left to watch
+    const sendOff = applyEviction(s, evictee, ctx, [s.hoh!]);
+    if (s.pending || s.finished) { s.ceremony = undefined; return ev; } // any pending the commit raised stands
+    if (sendOff) c.sendOff = sendOff; // ORW-1195: the goodbyes (one per finalist left, always two) and the exit interview follow the result, on finale night
+    else c.steps = c.steps.slice(0, c.at + 1);
+  }
+  if (c.kind === "final-eviction" && c.sendOff && id === "goodbye") { // ORW-1195: one goodbye message per remaining finalist (already folded into the manner when the result committed)
+    const k = c.steps.slice(0, c.at + 1).filter((x) => x === "goodbye").length - 1; // the nth goodbye step
+    const g = c.sendOff.goodbyes[k]!;
+    if (g.sender === ctx.player) { s.pending = { kind: "goodbye-message", by: ctx.player, evictee: c.sendOff.evictee, tones: [...GOODBYE_TONES] }; return null; } // E34: the engine never authors the player's goodbye
+    ev = { beat: "eviction-goodbye", content: `${g.sender} leaves ${c.sendOff.evictee} a ${g.tone} goodbye message`, participants: [g.sender, c.sendOff.evictee] };
+  }
+  if (c.kind === "final-eviction" && c.sendOff && id === "exit-interview") {
+    if (c.sendOff.evictee === ctx.player) { s.pending = { kind: "exit-interview", by: ctx.player, evictee: ctx.player, stances: [...EXIT_STANCES] }; return null; } // the player evictee's interview is their own decision
+    ev = { beat: "exit-interview", content: exitInterviewContent(c.sendOff.evictee, c.sendOff.stance!, c.sendOff.crowd), participants: [c.sendOff.evictee] };
   }
   if (c.kind === "nominations" && id === "named") {
     const [a, b] = c.outcome!.nominees;
@@ -487,6 +503,8 @@ export interface CompetitionProgress {
   round: number;
   /** The houseguests eliminated so far, in drop order (engine bookkeeping; never crosses the wall). */
   eliminated: EntityId[];
+  /** ORW-1189: the exits a narrator reply has VOICED, marked by the front end after the reply (`markCompetitionVoiced`); persisted with the competition, so a restart mid-competition keeps what was told. Absent until the first reply ends. */
+  voiced?: EntityId[];
   /**
    * The CALIBRATED winner of this competition (anti-sycophancy, the 0006 single-outcome authority).
    * The outcome is decided ONCE, up front, by the EXACT pre-staging single-shot resolution: the comp
@@ -3197,12 +3215,46 @@ export function raiseSpectatorChoice(s: LiveSeasonState, player: EntityId): bool
   return true;
 }
 
-/** Atomic eviction (record manner + remove + roll) — used by the non-staged paths (Final-3 0045). */
-function applyEviction(s: LiveSeasonState, evictee: EntityId, ctx: SeasonCtx, responsible: EntityId[]): void {
+/**
+ * ORW-1195: the Final HOH's eviction (third place) gets the same send-off every staged eviction does - the remaining finalists' goodbye messages (folded into the
+ * evictee's manner, exactly as `goodbye` does) and the evictee's exit interview (stance + the crowd they walked out to), recorded for `exitInterviews`. No rng.
+ * A PLAYER evictee's interview and a player finalist's goodbye are their own pending decisions (the engine never authors them): the ceremony's steps raise them.
+ */
+function finalSendOff(s: LiveSeasonState, ctx: SeasonCtx, evictee: EntityId, week: number, crowd: import("./audience").CrowdReaction | undefined): NonNullable<CeremonyProgress["sendOff"]> {
+  const row = (s.mannerByEvictee ??= {})[evictee] ??= {};
+  const goodbyes: Array<{ sender: EntityId; tone?: GoodbyeTone }> = [];
+  for (const sender of s.active) {
+    if (sender === evictee || sender === ctx.player) continue;
+    const tone = goodbyeTone(sender, evictee, ctx);
+    row[sender] = { ...(row[sender] ?? {}), ...goodbyeMannerFor(tone) };
+    goodbyes.push({ sender, tone });
+  }
+  if (s.active.includes(ctx.player) && evictee !== ctx.player) goodbyes.push({ sender: ctx.player }); // a surviving player's goodbye is theirs, last (as in a staged eviction)
+  if (evictee === ctx.player) return { evictee, goodbyes, ...(crowd ? { crowd } : {}) }; // the player's own interview is a pending decision, recorded when they answer
+  const stance = npcExitStance(evictee, s);
+  (s.exitInterviews ??= []).push({ week, evictee, stance, ...(crowd ? { crowd } : {}) });
+  return { evictee, goodbyes, stance, ...(crowd ? { crowd } : {}) };
+}
+
+/** ORW-1195: after the player answers a goodbye or exit-interview card inside the Final HOH's eviction ceremony, hand the ceremony back to its watch steps (the last step closes it). */
+function resumeFinalEvictionSendOff(s: LiveSeasonState): void {
+  const c = s.ceremony;
+  if (c?.kind !== "final-eviction" || !c.sendOff) return;
+  if (c.at + 1 >= c.steps.length) s.ceremony = undefined;
+  else s.pending = { kind: "ceremony-step", by: s.hoh ?? c.sendOff.evictee, binding: false };
+}
+
+/** Atomic eviction (record manner + remove + roll) - used by the non-staged paths (Final-3 0045). */
+function applyEviction(s: LiveSeasonState, evictee: EntityId, ctx: SeasonCtx, responsible: EntityId[]): CeremonyProgress["sendOff"] {
+  const finalEviction = s.active.length === 3; // ORW-1195: only the Final HOH's eviction (the sole caller with three left) gets the send-off
+  const week = s.week;
+  const crowd = finalEviction ? ctx.exitCrowd?.(evictee) : undefined;
   recordEvictionManner(s, evictee, responsible, ctx);
   removeEvictee(s, evictee);
+  const sendOff = finalEviction ? finalSendOff(s, ctx, evictee, week, crowd) : undefined;
   if (s.active.length === 2) ctx.promiseFinalTwoSettled?.([...s.active]); // ORW-586 slice 4: the Final 2 is set
   rollWeek(s);
+  return sendOff;
 }
 
 // --- Self-eviction (0061): the player's voluntary walk-out ----------------------
@@ -4536,15 +4588,16 @@ export function applyDecision(
       const p = s.pending;
       if (!p || p.kind !== "goodbye-message") throw new Error("no pending goodbye message");
       if (!GOODBYE_TONES.includes(input.tone)) throw new Error("a legal goodbye tone is required (warm / respectful / cold)");
-      const e = s.eviction!;
+      const e = s.eviction;
       s.pending = undefined;
-      e.goodbyeIx += 1;
-      const row = (s.mannerByEvictee![e.evictee!] ??= {});
+      if (e) e.goodbyeIx += 1;
+      const row = ((s.mannerByEvictee ??= {})[p.evictee] ??= {});
       row[p.by] = { ...(row[p.by] ?? {}), ...goodbyeMannerFor(input.tone) };
+      resumeFinalEvictionSendOff(s); // ORW-1195: on finale night the ceremony carries on to its next step
       return {
         beat: "eviction-goodbye",
-        content: `${p.by} leaves ${e.evictee} a ${input.tone} goodbye message`,
-        participants: [p.by, e.evictee!],
+        content: `${p.by} leaves ${p.evictee} a ${input.tone} goodbye message`,
+        participants: [p.by, p.evictee],
       };
     }
     case "exit-interview": {
@@ -4554,15 +4607,16 @@ export function applyDecision(
       const p = s.pending;
       if (!p || p.kind !== "exit-interview") throw new Error("no pending exit interview");
       if (!EXIT_STANCES.includes(input.stance)) throw new Error("a legal exit stance is required (gracious / defiant / bitter)");
-      const e = s.eviction!;
+      const e = s.eviction;
       s.pending = undefined;
-      e.exitInterviewDone = true;
-      const crowd = s.audience?.crowd.find((c) => c.week === s.week && c.evictee === e.evictee)?.reaction; // ORW-624: the crowd the player walked out to
-      (s.exitInterviews ??= []).push({ week: s.week, evictee: e.evictee!, stance: input.stance, ...(input.message ? { message: input.message } : {}), ...(crowd ? { crowd } : {}) });
+      if (e) e.exitInterviewDone = true;
+      const crowd = s.audience?.crowd.find((c) => c.week === s.week && c.evictee === p.evictee)?.reaction; // ORW-624: the crowd the player walked out to
+      (s.exitInterviews ??= []).push({ week: s.week, evictee: p.evictee, stance: input.stance, ...(input.message ? { message: input.message } : {}), ...(crowd ? { crowd } : {}) });
+      resumeFinalEvictionSendOff(s); // ORW-1195
       return {
         beat: "exit-interview",
-        content: exitInterviewContent(e.evictee!, input.stance),
-        participants: [e.evictee!],
+        content: exitInterviewContent(p.evictee, input.stance),
+        participants: [p.evictee],
       };
     }
     // --- early eviction (0133) -------------------------------------------------
