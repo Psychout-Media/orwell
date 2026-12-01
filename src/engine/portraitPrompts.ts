@@ -14,6 +14,8 @@ import { COMMON_WORD_NAMES } from "./commonWordNames";
 import type { PhysicalCharacteristics } from "../domain/physicalCharacteristics";
 import { genderPresentationPhrase } from "../domain/gender";
 import { dealPortraitPlans, faceSentence, type PortraitPlan, type ShotSheet } from "./shotCards";
+import { tagKind } from "../domain/castRealism";
+import type { TraitId } from "./performance";
 
 export { genderPresentationPhrase };
 
@@ -303,6 +305,54 @@ export function stripGlossWords(t: string): string {
 }
 
 /**
+ * ORW-1338 (Kevin 11-28: the photos read as caricatures and the people do not look like their jobs). The job shows only SUBTLY: in grooming,
+ * hands and how the person wears their own (dealt) clothes, and in the feel of the (dealt) place; never a costume, a uniform or a work prop.
+ * Keyed by the casting table's job sector (castRealism.json, the same tagger the ORW-480 caps use). Nothing here names a garment or an object,
+ * so the dealt wardrobe, place and prop always stand.
+ */
+export const SECTOR_LOOK: Readonly<Record<string, { styling: string; place: string }>> = {
+  "care-and-public-service": { styling: "practical and tidy, short clean nails, comfortable shoes", place: "orderly and practical" },
+  "trades-labor": { styling: "strong, capable hands, sturdy practical layers", place: "practical, things in everyday use" },
+  "food-hospitality": { styling: "sociable and casual, hair kept out of the way", place: "lived-in and sociable" },
+  "sales-business": { styling: "put-together smart-casual, a plain watch", place: "kept up and presentable" },
+  "office-admin": { styling: "tidy, practical office-casual taste, a plain watch", place: "tidy and ordered" },
+  "tech-science": { styling: "low-key, practical casual", place: "plain and functional" },
+  "creative-media": { styling: "one personal, considered touch in how they dress", place: "personal, things they chose or made" },
+  "coaching-fitness": { styling: "an active build, athletic-casual taste", place: "lived-in by someone active" },
+  "education-youth": { styling: "approachable, practical casual", place: "warm and a little busy" },
+};
+
+/**
+ * ORW-1338: the person's manner from the DEALT performance trait (the same trait that chose the dealt expression and posture), as a real person
+ * shows it: the dealt moment is kept word for word; this line only says the register, so a guarded accountant and an outgoing bartender read
+ * differently without either being pushed into a performed face.
+ */
+export const TRAIT_MANNER: Readonly<Record<TraitId, string>> = {
+  loud: "outgoing and sociable, an open, lively face",
+  sly: "quietly knowing, a contained face that gives little away",
+  shy: "reserved and a little self-conscious, a gentle, contained face",
+  intense: "focused and driven, a steady, direct face",
+  warm: "warm and easygoing, a soft, open face",
+  guarded: "reserved and self-contained, a composed face, little gesture",
+  cocky: "self-assured, a relaxed, confident face",
+  dreamy: "gentle and a little absent, a soft, unhurried face",
+  playful: "playful and quick, a lively, mischievous face",
+  poised: "composed and gracious, a calm face, an easy carriage",
+};
+/** ORW-1338: the realism constraint on the dealt face card and the dealt performance: every named feature, the expression and the pose at the strength of a real person. */
+export const NATURAL_STRENGTH = "Every facial feature is subtle and in natural proportion; expression and pose are natural and unforced, as a real person holds them";
+
+/** ORW-1338: the job cue sentence (empty when there is no job; a generic line when the job's sector is not in the table). */
+export function jobCueSentence(vocation: string | undefined): string {
+  const job = (vocation ?? "").trim();
+  if (job === "") return "";
+  const look = SECTOR_LOOK[tagKind("sector", { vocation: job })[0] ?? "other"];
+  return look === undefined
+    ? sentence("Their job shows only subtly, in grooming and how they wear their clothes, never dressed up as the job")
+    : sentence(`Their job shows only subtly: ${look.styling}; the place feels ${look.place}; never dressed up as the job`);
+}
+
+/**
  * Build the photo-brief v4 prompt (ORW-480): ONE paragraph from the public facets and the SHOT CARD and FACE CARD dealt
  * across the cast (`dealPortraitPlans`). One portrait format for everyone; the place (somewhere from the person's ordinary day), the light,
  * the performance (expression, posture, hands, from their casting read, demeanor, voice energy) from the shot card; the face structure from
@@ -349,6 +399,10 @@ export function buildPortraitPrompt(
   // A minor mark goes inside the face sentence, once (a tooth gap is never sent).
   const markPhrase = signatureMarkClause(look?.distinguishingMark).replace(/\.$/, "").toLowerCase();
   const faceLine = faceSentence(face, markPhrase !== "" ? markPhrase : undefined);
+  // ORW-1338: the job shows subtly, the dealt trait sets the manner, and every dealt feature and performance is held at natural strength
+  const jobLine = jobCueSentence(job);
+  const mannerLine = sentence(`Manner: ${TRAIT_MANNER[shot.trait] ?? TRAIT_MANNER.warm}`);
+  const realismLine = sentence(NATURAL_STRENGTH);
 
   // Hair: the shoot-day line, or the written cut trimmed; the written length and volume stated plainly.
   const photoHair = stripGlossWords(clean(look?.photoHair));
@@ -378,7 +432,7 @@ export function buildPortraitPrompt(
 
   const opener = variant === "minimal" ? sentence(OPENER.minimal) : sentence(OPENER[variant]);
   const prompt = [
-    opener, sentence(`${who}${withClause}`), lifeLine, faceLine, hairLine, clothesLine, ownMoment, settingLine, lightLine, momentLine, propLine, format, TAIL[variant],
+    opener, sentence(`${who}${withClause}`), lifeLine, jobLine, mannerLine, faceLine, realismLine, hairLine, clothesLine, ownMoment, settingLine, lightLine, momentLine, propLine, format, TAIL[variant],
   ].filter((x) => x !== "").join(" ");
 
   return { houseguestId, name, prompt, lookKey: portraitLookKey(facets) };
