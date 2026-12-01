@@ -722,11 +722,12 @@ _BROWSER_DOSSIER_SHAPE = {
 }
 _BROWSER_SEASON_SHAPE = {"season": _T}
 #   ORW-965 (wall audit 3c): the three small routes outside the ORW-768 audit.
-#   /cast-progress (orwellOnboarding `_castCueText`): reads `phase`, `total`, `faces` and `facesRetrying`; NOT read: `authored` and `attempts` (the warm's own bookkeeping).
+#   /cast-progress (orwellOnboarding `_castCueText`): reads `phase`, `total`, `faces` and `facesRetrying`; ORW-1205 adds `readiness` {stage, done, total, pending} for the casting status component (ORW-1204); NOT read: `authored` and `attempts` (the warm's own bookkeeping).
 #   /hall-of-fame (orwellHallOfFame): each season's season, placement, result, castSize, winnerName, runnerUpName, compWins and the bestMove / worstBetrayal facts (kind, actor, subject names).
 #   /knowledge (orwellMemoryWall): started, and each item's content, its qualitative source (kind, who, firsthand) and the houseguest it is about; never a number or the undistorted origin of a belief.
 _BROWSER_CAST_PROGRESS_SHAPE = {"phase": _T, "total": _T, "faces": _T, "facesRetrying": _T,
-                                "stage": {"type": _T, "v": _T, "job": _T, "stage": _T, "state": _T, "label": _T, "n": _T, "of": _T, "message": _T}}  # ORW-1204: the stage event (src/stage_events.py), counts and plain words only
+                                "stage": {"type": _T, "v": _T, "job": _T, "stage": _T, "state": _T, "label": _T, "n": _T, "of": _T, "message": _T},  # ORW-1204: the stage event (src/stage_events.py), counts and plain words only
+                                "readiness": {"stage": _T, "done": _T, "total": _T, "pending": [_T]}}  # ORW-1205: the named move-in stage (counts only)
 _HALL_FACT = {"kind": _T, "actor": _T, "subject": _T}
 _BROWSER_HALL_SHAPE = {"seasons": [{"season": _T, "placement": _T, "result": _T, "castSize": _T, "winnerName": _T, "runnerUpName": _T, "compWins": _T, "bestMove": _HALL_FACT, "worstBetrayal": _HALL_FACT}]}
 _BROWSER_KNOWLEDGE_SHAPE = {"started": _T, "items": [{"content": _T, "source": {"kind": _T, "who": _T, "firsthand": _T}, "subject": _NAMED}]}
@@ -1646,7 +1647,10 @@ def setup_orwell_routes() -> APIRouter:
         user = _current_user(request)
         try:
             from src import orwell_prewarm
-            return await orwell_prewarm.prewarm_cast(user)
+            res = await orwell_prewarm.prewarm_cast(user)
+            if isinstance(res, dict) and res.get("warmed"):
+                orwell_prewarm.start_world_capture(user)  # ORW-1205: the move-in snapshot starts with the cast
+            return res
         except Exception as e:  # never block onboarding on a pre-warm hiccup
             logger.info(f"[orwell] prewarm-cast failed: {e}")
             return {"warmed": False, "count": 0}
