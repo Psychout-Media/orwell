@@ -70,6 +70,7 @@ def test_note_message_sends_the_opt_in_only_when_asked(monkeypatch):
         return {"accepted": True}
 
     monkeypatch.setattr(oe, "_call", fake_call)
+    monkeypatch.setenv("ORWELL_BED_TRADES", "0")  # ORW-1157 sends its own opt-in by default; this test is about the world-first opt-in alone (the bed-trades request is pinned in test_note_message.py)
     asyncio.run(oe.note_message("m1", user="u"))
     asyncio.run(oe.note_message("m2", user="u", world_first=False))
     asyncio.run(oe.note_message("m3", user="u", world_first=True))

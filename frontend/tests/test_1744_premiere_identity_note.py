@@ -58,7 +58,7 @@ def test_premiere_identity_note_exists_and_is_premiere_gated():
     assert "PREMIERE_IDENTITY_ON_FILE_NOTE" in src
     m = re.search(
         r'if isinstance\(game_state\.get\("premiere"\), dict\):\s*\n\s*'
-        r'gm_prompt = gm_prompt \+ "\\n\\n" \+ PREMIERE_IDENTITY_ON_FILE_NOTE',
+        r'gm_prompt = gm_prompt \+ "\\n\\n" \+ _premiere_identity_note\(game_state\.get\("premiere"\)\)',
         src,
     )
     assert m, "F2 note must be appended to gm_prompt gated on the engine's `premiere` view"
