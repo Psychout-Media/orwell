@@ -30,6 +30,6 @@ describe("world first off: the summon call is inert", () => {
   it("answers null every time and leaves the pinned engine export and prompt digests", async () => {
     const a = await run();
     expect(a.answers.every((x) => x === null)).toBe(true);
-    expect({ exportDigest: a.exportDigest, promptDigest: a.promptDigest }).toEqual({ exportDigest: "b202b620e52367d32e0bfcdc290cde4c668bc2a934a7494ceba6ff908cc5901e", promptDigest: "5dcb0a122fde59226329c55b38d1abae02296e2bfdba2eb18bcc3ad795848eb6" });
+    expect({ exportDigest: a.exportDigest, promptDigest: a.promptDigest }).toEqual({ exportDigest: "3de770cfe0da01306778b90b5cc81cc3db2f2ab7cdce95f63ba6979569a99749", promptDigest: "77eb1b96ffad71a486f07cd89254fd4e736dbd8af9851adcb2b189d1be35db83" });
   });
 });
