@@ -2013,6 +2013,14 @@ async def get_portrait_prompt(houseguest_id: str, user: str | None = None) -> di
     return await _call("getPortraitPrompt", {"id": houseguest_id}, user=user)
 
 
+#: ORW-1357: users whose NEXT noteMessage opts into the zone-aware reading (set by the web tier just before the call, consumed by it). A module flag, so the function's signature is unchanged.
+_ZONE_AWARE_NEXT: set = set()
+
+
+def mark_zone_aware(user: str | None) -> None:
+    _ZONE_AWARE_NEXT.add(user or "")
+
+
 async def note_message(message_id: str, user: str | None = None, with_ids: list | None = None) -> dict:
     """Announce ONE player message to the engine clock (per-message pacing): the engine steps
     the in-game clock one message-step, idempotent per ``message_id`` (a retry / two-window
@@ -2020,7 +2028,9 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     ORW-1159: ``with_ids`` names the houseguests of a scene fold still staged from the last reply; they are
     in the conversation, so the engine keeps them in the player's room through the tick this message steps."""
     ids = [str(i) for i in (with_ids or []) if isinstance(i, str) and i]
-    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {})}, user=user)
+    zone = (user or "") in _ZONE_AWARE_NEXT
+    _ZONE_AWARE_NEXT.discard(user or "")
+    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"zoneAware": True} if zone else {})}, user=user)
 
 
 async def join_conversation(message_id: str, user: str | None = None, text: str | None = None, call_over: list | None = None, addressed: str | None = None) -> dict:

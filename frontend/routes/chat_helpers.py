@@ -10412,6 +10412,9 @@ async def note_player_message(client_msg_id, user, session_id=None) -> None:
             _tether_ids = _fl_tether.pending_fold_with_ids(user, session_id) if session_id else []
         except Exception as _fs_exc:
             _failsoft_note("chat_helpers:note_player_message:tether", _fs_exc)
+        from src.settings import zone_follows_player_enabled as _zone_on
+        if _zone_on():
+            orwell_engine.mark_zone_aware(user)  # ORW-1357: opt this message into the zone-aware reading BEFORE the tick it steps (default on; the setting off sends nothing new)
         res = await orwell_engine.note_message(_mid, user=user, **({"with_ids": _tether_ids} if _tether_ids else {}))
         # noteMessage persists (bumps beatSeq): track the new token so the next progression call is not stale-409.
         _r = res if isinstance(res, dict) else {}

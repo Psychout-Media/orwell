@@ -794,7 +794,7 @@ export class McpServer {
         return this.deps.session.hangOut(args as { expectedBeatSeq?: number; maxBeats?: number; maxMinutes?: number; untilBandEnd?: boolean; untilClock?: number; untilEvent?: boolean });
       case "noteMessage":
         // Clock-per-message (Coordinator 2026-11-05): the FE announces each PLAYER MESSAGE once (idempotent per messageId); the announcement steps the in-game clock one message-step.
-        return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}) });
+        return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}), ...(args["zoneAware"] === true ? { zoneAware: true } : {}) });
       case "joinConversation":
         return this.deps.session.joinConversation({ messageId: String(args["messageId"]), ...(typeof args["text"] === "string" ? { text: args["text"] } : {}), ...(Array.isArray(args["callOver"]) ? { callOver: (args["callOver"] as unknown[]).map(String) } : {}), ...(typeof args["addressed"] === "string" ? { addressed: args["addressed"] } : {}) });
       case "makeDeal":

@@ -3,7 +3,7 @@
  * (`approach`, `callOver`, `addressed`) and who stands in which zone, answer which zone moves. The adapter applies the answer to the persisted seats. The first rule that applies decides;
  * the player is never moved away from an awake houseguest in their own zone except by rule A.
  *  A. The player says they go over to X (same room): the player moves to X's zone; refused (nothing moves) if X is asleep or in a locked private talk.
- *  B. The player calls X over or addresses X at the start of the message (X awake, another zone, not locked): with an awake houseguest already with the player, X comes; with nobody with the player and X in a
+ *  B. The player addresses X at the start of the message or calls X over by a closed first-person form (the address is evaluated first) (X awake, another zone, not locked): with an awake houseguest already with the player, X comes; with nobody with the player and X in a
  *     group, the player joins X's zone; both alone: X comes. With several named, the first decides.
  *  C. A name merely mentioned moves nobody (the caller passes none of the three).
  *  D. Nothing addressed and no awake houseguest in the player's zone: the player joins the zone of their last conversation partners (awake, in the room), else the fullest zone of awake houseguests.
@@ -35,6 +35,8 @@ export interface ZoneJoinDecision {
   readonly refused?: ZoneJoinRefusal;
   /** The houseguest the move (or refusal) is about: who came, whose group the player joined, who is asleep or in a private talk. */
   readonly who?: string;
+  /** For a move of the player: toward a group, toward one person, or by rule D (the player said nothing about walking: they drift to where the others are). */
+  readonly how?: "group" | "one" | "drift";
   /** Seats to write (id -> zone); empty when nothing moves. */
   readonly seats: ReadonlyArray<{ readonly id: string; readonly zone: string }>;
 }
@@ -45,7 +47,7 @@ export function decideZoneJoin(input: ZoneJoinInput, playerId: string): ZoneJoin
   const awakeWith = occupants.filter((o) => o.zone === playerZone && !o.asleep);
   const withAt = (zone: string, comer?: string): string[] => occupants.filter((o) => o.zone === zone || o.id === comer).map((o) => o.id);
   const none = (refused?: ZoneJoinRefusal, who?: string): ZoneJoinDecision => ({ moved: "none", zone: playerZone, with: withAt(playerZone), ...(refused ? { refused } : {}), ...(who ? { who } : {}), seats: [] });
-  const playerGoes = (x: ZoneOccupant): ZoneJoinDecision => ({ moved: "player", zone: x.zone, with: withAt(x.zone), who: x.id, seats: [{ id: playerId, zone: x.zone }] });
+  const playerGoes = (x: ZoneOccupant): ZoneJoinDecision => ({ moved: "player", zone: x.zone, with: withAt(x.zone), who: x.id, how: occupants.filter((o) => o.zone === x.zone).length >= 2 ? "group" : "one", seats: [{ id: playerId, zone: x.zone }] });
   const comes = (x: ZoneOccupant): ZoneJoinDecision => ({ moved: "houseguest", zone: playerZone, with: withAt(playerZone, x.id), who: x.id, seats: [{ id: x.id, zone: playerZone }] });
   const locked = (id: string): boolean => !!input.privateWith && id !== input.privateWith;
 
@@ -59,10 +61,10 @@ export function decideZoneJoin(input: ZoneJoinInput, playerId: string): ZoneJoin
   }
 
   // B. the player calls X over or addresses X: the first named decides.
-  const named = [...new Set([...(input.callOver ?? []), ...(input.addressed !== undefined ? [input.addressed] : [])])].map((id) => byId.get(id)).filter((o): o is ZoneOccupant => !!o);
+  // The address is evaluated first; a call-over form applies only to its own object. The first one who is away from the player's zone decides.
+  const named = [...new Set([...(input.addressed !== undefined ? [input.addressed] : []), ...(input.callOver ?? [])])].map((id) => byId.get(id)).filter((o): o is ZoneOccupant => !!o && o.zone !== playerZone);
   if (named.length > 0) {
     const x = named[0]!;
-    if (x.zone === playerZone) return none();
     if (x.asleep) return none("asleep", x.id);
     if (locked(x.id)) return none("private-talk", x.id);
     if (awakeWith.length > 0) return comes(x);
@@ -84,5 +86,5 @@ export function decideZoneJoin(input: ZoneJoinInput, playerId: string): ZoneJoin
   }
   if (dest === undefined || dest === playerZone) return none();
   const who = partner?.id ?? awakeAll.find((o) => o.zone === dest)?.id;
-  return { moved: "player", zone: dest, with: withAt(dest), ...(who ? { who } : {}), seats: [{ id: playerId, zone: dest }] };
+  return { moved: "player", zone: dest, with: withAt(dest), ...(who ? { who } : {}), how: "drift", seats: [{ id: playerId, zone: dest }] };
 }

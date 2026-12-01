@@ -59,9 +59,15 @@ def test_addressed_only_for_the_name_that_is_the_address():
         assert pm.addressed_id(t, PEOPLE) == "npc:1", f"missed the address: {t!r}"
 
 
-CALL = ["Wren, come over here", "Can you bring Wren over?", "Come over, Wren", "call over Juno", "summon Tobin", "beckon Ines"]
-NOT_CALL = ["I think Wren is lying", "Don't tell Wren to come over", "I'd never ask Bram to join us", "Do you trust Wren?", "Keep your voice down, Wren is right over there",
-            "tell Wren hi", "Wren and Bram are close", "Nobody should call Wren over", "What does Wren think?", "I saw Wren earlier", "Wren is next", "I won't bring Tobin over"]
+CALL = ["I call Wren over", "I wave Juno over", "I beckon Tobin over", "I motion Ines over", "I ask Juno to come over", "I invite Bram to join me", "I tell Tobin to join us", "I ask Ines to sit with me",
+        "I invite Wren to sit with us", "call Juno over", "Please call Tobin over", "wave Ines over", "beckon Bram over", "call over Juno", "I signal Bram over", "I ask Juno to join us",
+        "I tell Bram to come over", "I invite Ines to come over", "I wave Wren over and smile", "First I call Tobin over"]
+NOT_CALL = ["I think Wren is lying", "Don't tell Wren to come over", "I'd never ask Bram to join us", "Do you trust Wren?", "Keep your voice down, Wren is right over there", "tell Wren hi",
+            "Wren and Bram are close", "Nobody should call Wren over", "What does Wren think?", "I saw Wren earlier", "Wren is next", "I won't bring Tobin over",
+            "I think Juno is coming for you", "Jo, I think Juno is coming for me", "Is Wren coming to the comp?", "I bet Wren comes crawling back", "Wren and Bram are coming after me",
+            'I said "Wren, come here" yesterday', "I wish Wren would come over", "Hope Wren comes over later", "They call Wren over every time", "I called Juno over yesterday", "Juno joins us later",
+            "I call Wren a liar", "I tell Bram to leave", "I ask Juno about the vote", "She waves Tobin over", "Bram wants Ines to join him", "I invite you to join me", "Wren keeps coming at me",
+            "Bring Juno over, not Wren", "Tell Ines to come over"]
 
 
 def test_call_over_forms_and_denials():
@@ -69,8 +75,22 @@ def test_call_over_forms_and_denials():
         assert pm.call_over_ids(t, PEOPLE), f"missed a call-over: {t!r}"
     for t in NOT_CALL:
         assert pm.call_over_ids(t, PEOPLE) == [], f"wrongly called someone over: {t!r}"
-    # the first named decides: order of naming is kept
-    assert pm.call_over_ids("Come over, Juno. Come over, Wren.", PEOPLE) == ["npc:3", "npc:1"]
+    # each form applies to its own object only; the order of naming is kept
+    assert pm.call_over_ids("I call Wren over", PEOPLE) == ["npc:1"]
+    assert pm.call_over_ids("I call Juno over. I wave Wren over.", PEOPLE) == ["npc:3", "npc:1"]
+
+
+STAY = ["Wren, stay where you are", "Wren, stay there", "Wren, don't come over", "Wren, do not come over here", "Wren, wait there", "Wren, never mind", "Wren, not you", "Wren, I'll talk to you later",
+        "Hey Wren, stay put", "Wren, hold on a moment", "Wren: stay", "Wren? never mind"]
+
+
+def test_an_address_that_tells_them_to_stay_moves_nobody_and_quotes_count_for_nothing():
+    for t in STAY:
+        assert pm.addressed_id(t, PEOPLE) is None, f"told to stay but still addressed: {t!r}"
+    assert pm.addressed_id("Wren, come here", PEOPLE) == "npc:1"
+    assert pm.addressed_id('"Wren, come here" I said yesterday', PEOPLE) is None
+    assert pm.addressed_id("Juno, I think Wren is coming for me", PEOPLE) == "npc:3"
+    assert pm.call_over_ids("Juno, I think Wren is coming for me", PEOPLE) == []
 
 
 def test_a_mention_sends_none_of_the_three(monkeypatch):
@@ -83,8 +103,8 @@ def test_a_mention_sends_none_of_the_three(monkeypatch):
 def test_an_address_and_a_call_over_are_passed_on(monkeypatch):
     monkeypatch.delenv("ORWELL_ZONE_FOLLOWS_PLAYER", raising=False)
     eng = FakeEngine()
-    run(pm.join_conversation_before_narrator("Bram, come over here", "u", "m2", engine=eng))
-    assert eng.joins[0]["addressed"] == "npc:2" and eng.joins[0]["call_over"] == ["npc:2"]
+    run(pm.join_conversation_before_narrator("Bram, I wave Juno over", "u", "m2", engine=eng))
+    assert eng.joins[0]["addressed"] == "npc:2" and eng.joins[0]["call_over"] == ["npc:3"]
 
 
 def test_setting_off_makes_no_engine_call_at_all(monkeypatch):
@@ -104,7 +124,12 @@ def test_note_message_is_untouched(monkeypatch):
     from src import orwell_engine
     monkeypatch.setattr(orwell_engine, "_call", fake_call)
     run(orwell_engine.note_message("m", user="u"))
-    assert seen["noteMessage"] == {"messageId": "m"}  # the opt-in is the join call itself: nothing else on the wire changes
+    assert seen["noteMessage"] == {"messageId": "m"}  # nothing opted in: byte-identical on the wire
+    orwell_engine.mark_zone_aware("u")
+    run(orwell_engine.note_message("m", user="u"))
+    assert seen["noteMessage"] == {"messageId": "m", "zoneAware": True}
+    run(orwell_engine.note_message("m", user="u"))
+    assert seen["noteMessage"] == {"messageId": "m"}  # once: the mark is consumed
 
 
 def test_a_room_without_zones_makes_no_join_call(monkeypatch):
@@ -129,3 +154,22 @@ def test_the_turn_calls_it_once_after_the_move_slots_and_before_the_briefing():
     assert src.count("join_conversation_before_narrator(message, user, client_msg_id)") == 1
     i_join = src.index("join_conversation_before_narrator(message, user, client_msg_id)")
     assert src.index("apply_escort(user, _escort, client_msg_id)") < i_join < src.index("_fe_src = front_end_context_sources(incognito=incognito)", i_join)
+
+
+def test_the_turn_opts_the_announcement_in_only_with_the_setting_on(monkeypatch):
+    import importlib
+    from src import orwell_engine
+    chat_helpers = importlib.import_module("routes.chat_helpers")
+    seen = []
+
+    async def fake_note(message_id, user=None, **kw):
+        seen.append("u" in orwell_engine._ZONE_AWARE_NEXT)
+        orwell_engine._ZONE_AWARE_NEXT.discard("u")
+        return {"accepted": True}
+
+    monkeypatch.setattr(orwell_engine, "note_message", fake_note)
+    monkeypatch.delenv("ORWELL_ZONE_FOLLOWS_PLAYER", raising=False)
+    run(chat_helpers.note_player_message("c1", "u"))
+    monkeypatch.setenv("ORWELL_ZONE_FOLLOWS_PLAYER", "0")
+    run(chat_helpers.note_player_message("c2", "u"))
+    assert seen == [True, False]

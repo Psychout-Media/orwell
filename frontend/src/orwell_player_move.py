@@ -202,38 +202,70 @@ async def escort_before_narrator(text: Any, user: Optional[str], client_msg_id: 
 #  addressed - X is the ADDRESS at the very start of the message (one small closed form, below).
 _GREETING = r"(?:hey|hi|hello|yo|okay|ok|so|well|um|oh|sorry|excuse me)"
 _DENY_RE = re.compile(r"\b(?:don'?t|do not|never|won'?t|will not|not|no one|nobody|can'?t|cannot|shouldn'?t)\b", re.I)
+#: Rule B exception: the rest of the message tells the addressed person NOT to come or to stay, so the address moves nobody.
+_STAY_RE = re.compile(r"\b(?:stay (?:where you are|there|put|right there)|stay\b|don'?t come|do not come|wait (?:there|here|a (?:sec|second|minute|moment))|never ?mind|not you|talk to you later|i'?ll talk to you later|hold on|hang on|one moment)\b", re.I)
+_QUOTED_RE = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d|\u2018[^\u2019]*\u2019(?=\W|$)')
+
+
+def _unquoted(text: str) -> str:
+    """The message with everything inside quotation marks removed (reported or quoted speech counts for nothing here)."""
+    return _QUOTED_RE.sub(" ", text)
+
+
+def _name_alt(name: str) -> str:
+    forms = {name, name.split()[0]}
+    return "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
 
 
 def addressed_id(text: Any, people: list) -> Optional[str]:
     """The id of the houseguest the message is ADDRESSED to: their name (full or first) at the very start, optionally after one short greeting word, followed by a comma, colon, dash, question or exclamation mark, or the name alone.
-    "Wren, come here", "Hey Wren, what do you think?", "Wren?" count; "I think Wren is lying", "tell Wren hi", "Wren is next" (a name that only starts a statement) do not. One closed check, not a parser."""
+    "Wren, come here", "Hey Wren, what do you think?", "Wren?" count; "I think Wren is lying", "tell Wren hi", "Wren is next" (a name that only starts a statement) do not. When the rest of the message tells them NOT to come or to
+    stay ("Wren, stay where you are", "Wren, don't come over"), nobody is addressed. Nothing inside quotation marks counts. One closed check, not a parser."""
     if not isinstance(text, str) or not text.strip():
+        return None
+    t = _unquoted(text)
+    if not t.strip():
         return None
     for p in people:
         name = str(p.get("name") or "").strip()
         if not name:
             continue
-        forms = {name, name.split()[0]}
-        alt = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
-        if re.match(r"^\s*(?:" + _GREETING + r"[,!]?\s+)?(?:" + alt + r")(?:\s*[,:?!]|\s+[-\u2013\u2014]\s|\s*$)", text, re.I):
-            return str(p.get("id"))
+        m = re.match(r"^\s*(?:" + _GREETING + r"[,!]?\s+)?(?:" + _name_alt(name) + r")(?:\s*[,:?!]|\s+[-\u2013\u2014]\s|\s*$)", t, re.I)
+        if m:
+            return None if _STAY_RE.search(t[m.end():]) else str(p.get("id"))
     return None
 
 
+# A call-over is ONLY one of these first-person ACTION forms naming X as the OBJECT (or the bare imperative "call X over" to nobody, a narrated action); the address rule above covers "Wren, come here".
+_CALL_FORMS = (
+    r"(?:i\s+)?(?:call|wave|beckon|motion|signal)\s+NAME\s+over\b",
+    r"(?:i\s+)?(?:call|wave|beckon|motion|signal)\s+over\s+NAME\b",
+    r"i\s+(?:ask|invite|tell)\s+NAME\s+to\s+(?:come\s+over|join\s+(?:me|us)|sit\s+with\s+(?:me|us))\b",
+)
+
+
 def call_over_ids(text: Any, people: list) -> list:
-    """Ids of the houseguests the player CALLS OVER (the existing call-over forms, `plan_commit._summoned`), in the order they were named; a clause that denies it ("don't ask Wren to come over") calls nobody."""
+    """Ids of the houseguests the player CALLS OVER by a closed first-person action form ("I call / wave / beckon / motion X over", "I ask / invite / tell X to come over / join me / join us / sit with me / with us", the bare
+    imperative "call X over"); X is the object of the form. Nothing inside quotation marks counts; a clause that denies it calls nobody; coming, comes, joins and every third-person or future form call nobody."""
     if not isinstance(text, str) or not text.strip():
         return []
-    from src import plan_commit as _pc
     hits = []
-    for ci, clause in enumerate(re.split(r"[.!?;\n]+", text)):
-        if not clause.strip() or _DENY_RE.search(clause):
+    for ci, clause in enumerate(re.split(r"[.!?;\n]+", _unquoted(text))):
+        c = clause.strip()
+        if not c or _DENY_RE.search(c):
             continue
         for p in people:
-            nm = str(p.get("name") or "")
-            if nm and _pc._summoned(clause, nm):
-                m = re.search(r"(?<![\w'])" + re.escape(nm.split()[0]) + r"(?![\w'])", clause, re.I)
-                hits.append(((ci, m.start() if m else 0), str(p.get("id"))))
+            nm = str(p.get("name") or "").strip()
+            if not nm:
+                continue
+            alt = _name_alt(nm)
+            for form in _CALL_FORMS:
+                rx = form.replace("NAME", r"(?:" + alt + r")")
+                m = re.search(r"(?<![\w'])" + rx, c, re.I)
+                # "i call Wren over" and the bare imperative at the clause start are the closed forms; "call" elsewhere in a sentence ("they call Wren over") is not.
+                if m and (m.start() == 0 or re.match(r"i\b", m.group(0), re.I) or re.match(r"(?:please|and|then|so)\s*,?\s*$", c[:m.start()], re.I)):
+                    hits.append(((ci, m.start()), str(p.get("id"))))
+                    break
     hits.sort(key=lambda h: h[0])
     out: list = []
     for _, hid in hits:

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createHash } from "node:crypto";
 
-/** sha256 of (whereabouts JSON, assembled game context, hard constraints) for the fixed fixture below, taken on origin/main 9f2e547ae in a scratch worktree (no opt-in: the pre-change text). */
+/** sha256 of (whereabouts JSON, assembled game context, hard constraints) for the fixed fixture below, taken on origin/main (re-taken at 1c096ce74, same value as at 9f2e547ae) in a scratch worktree (no opt-in: the pre-change text). */
 const MAIN_DIGEST = "664b27fb73aa8bcf81191baf7c4388519411e1c13fde0d4d737d926272c01bd3";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { PLAYER } from "../../src/domain/ids";
@@ -13,7 +13,7 @@ import { renderGameContext, renderHardConstraints } from "../../src/engine/momen
 /**
  * ORW-1357 point 3: the narrator is told who is WITH the player and who is ACROSS the room from one snapshot (the zone named); no name is both with the player and out of earshot, in any line of the world block.
  */
-type Priv = { presence: Map<EntityId, Room>; presenceZone: Map<EntityId, Zone> | null; live: { playedGame?: boolean } };
+type Priv = { presence: Map<EntityId, Room>; presenceZone: Map<EntityId, Zone> | null; live: { playedGame?: boolean; talkHold?: unknown } };
 function scene(zones: Array<[number | "P", Zone]>, optIn = true): { text: string; hard: string; names: string[]; s: GameSessionAdapter } {
   const s = new GameSessionAdapter();
   s.createCharacter({ playerName: "The Player", seed: 31 });
@@ -49,7 +49,7 @@ describe("ORW-1357 the prompt states one snapshot", () => {
       expect(near && far, `${n} in both`).toBe(false);
     }
     // Version 2 rule G: the binding constraints block uses the same set.
-    const onlyLine = hard.split("\n").find((l) => l.includes("The ONLY people with the player")) ?? "";
+    const onlyLine = (hard.split("\n").find((l) => l.includes("The ONLY people with the player")) ?? "").split("The others in this room")[0]!; // the with-player part of the line; the far people are named after it, as across the room
     expect(onlyLine).toContain(names[0]!);
     for (const n of names.slice(2)) expect(onlyLine, `${n} in the ONLY-people line and out of earshot`).not.toContain(n);
     // The earshot list is built from the same set (2 near, 4 far): never all six.
@@ -75,18 +75,58 @@ describe("ORW-1357 the prompt states one snapshot", () => {
     expect(line(text, /With you:/)).toContain("(");
   });
 
-  it("rule F: the join's answer reaches the narrator as ONE fixed item in the same block, no reason given", () => {
-    const { s, names } = scene([["P", "poolside"], [1, "poolside"], [2, "workout"], [3, "workout"]]);
-    const ids = (s as unknown as { house: GameHouse }).house.npcs.slice(0, 3).map((n) => n.id);
-    s.joinConversation({ messageId: "f1", callOver: [ids[1]!] });
-    const text = (t: GameSessionAdapter): string => renderGameContext({ ...t.getGameState(), whereabouts: t.whereabouts() } as unknown as Parameters<typeof renderGameContext>[0]);
-    const item = text(s).split("\n").find((l) => l.includes("JUST NOW")) ?? "";
-    expect(item).toContain(`${names[1]!} walks over to the player.`);
-    // a player who walks over, a sleeper and a private talk each get their one line
-    const g = scene([["P", "poolside"], [1, "workout"], [2, "workout"], [3, "workout"], [4, "workout"], [5, "workout"], [6, "workout"]]);
-    const gid = (g.s as unknown as { house: GameHouse }).house.npcs[0]!.id;
-    g.s.joinConversation({ messageId: "f2", addressed: gid });
-    expect(text(g.s)).toContain("The player walks over to the group at the workout end.");
+  it("rule F: one distinct fixed sentence per outcome, the right person named, and nothing else (no reason)", () => {
+    const render = (t: GameSessionAdapter): string => renderGameContext({ ...t.getGameState(), whereabouts: t.whereabouts() } as unknown as Parameters<typeof renderGameContext>[0]);
+    const itemOf = (t: GameSessionAdapter): string => render(t).split("\n").find((l) => l.includes("JUST NOW")) ?? "";
+    const allFar = [["P", "poolside"], [1, "workout"], [2, "workout"], [3, "workout"], [4, "workout"], [5, "workout"], [6, "workout"]] as Array<[number | "P", Zone]>;
+    const idsOf = (t: GameSessionAdapter): EntityId[] => (t as unknown as { house: GameHouse }).house.npcs.slice(0, 6).map((n) => n.id);
+    // X came over to the player
+    const a = scene([["P", "poolside"], [1, "poolside"], [2, "workout"], [3, "workout"], [4, "workout"], [5, "workout"], [6, "workout"]]);
+    a.s.joinConversation({ messageId: "f1", addressed: idsOf(a.s)[1]! });
+    expect(itemOf(a.s)).toContain(`${a.names[1]!} comes over to the player.`);
+    // the player walked over to a GROUP
+    const b = scene(allFar);
+    b.s.joinConversation({ messageId: "f2", addressed: idsOf(b.s)[0]! });
+    expect(itemOf(b.s)).toContain("The player walks over to the group at the workout end.");
+    // the player walked over to ONE person
+    const c = scene([["P", "poolside"], [1, "poolside"], [2, "patio"], [3, "workout"], [4, "workout"], [5, "workout"], [6, "workout"]]);
+    c.s.joinConversation({ messageId: "f3", text: `I walk over to ${c.names[1]!.split(" ")[0]}` });
+    expect(itemOf(c.s)).toContain(`The player walks over to ${c.names[1]!}.`);
+    // rule D: the player said nothing about walking: the engine moved them
+    const d = scene([["P", "poolside"], [1, "patio"], [2, "patio"], [3, "patio"], [4, "patio"], [5, "patio"], [6, "patio"]]);
+    d.s.joinConversation({ messageId: "f4" });
+    expect(itemOf(d.s)).toContain("The player drifts over to where the others are, at the patio end.");
+    expect(itemOf(d.s)).not.toContain("walks over");
+    // asleep, and the called person (not their talk partner) in the private-talk line
+    const e = scene([["P", "poolside"], [1, "poolside"], [2, "workout"], [3, "workout"], [4, "workout"], [5, "workout"], [6, "workout"]]);
+    (e.s as unknown as { awakeNow(): Set<EntityId> | null }).awakeNow = () => new Set(idsOf(e.s).filter((id) => id !== idsOf(e.s)[1]));
+    e.s.joinConversation({ messageId: "f5", addressed: idsOf(e.s)[1]! });
+    expect(itemOf(e.s)).toContain(`${e.names[1]!} is asleep and does not stir.`);
+    const f = scene([["P", "poolside"], [1, "poolside"], [2, "workout"], [3, "workout"], [4, "workout"], [5, "workout"], [6, "workout"]]);
+    (f.s as unknown as Priv).live.talkHold = { npc: idsOf(f.s)[0]!, room: "backyard", until: 1e9, private: true };
+    f.s.joinConversation({ messageId: "f6", addressed: idsOf(f.s)[1]! });
+    expect(itemOf(f.s)).toContain(`${f.names[1]!} is in a private talk and does not look up.`);
+    expect(itemOf(f.s)).not.toContain(f.names[0]!);
+  });
+
+  it("rule F: the item is handed over exactly once, even on a later turn that carries a vote or ceremony beat (no new announcement)", () => {
+    const { s } = scene([["P", "poolside"], [1, "patio"], [2, "patio"], [3, "patio"], [4, "patio"], [5, "patio"], [6, "patio"]]);
+    s.joinConversation({ messageId: "once" });
+    expect(s.whereabouts()!.zoneJoin).toBeDefined();
+    s.getMomentPrompt({ moment: "social" }); // the turn's prompt is built: the item is handed over
+    expect(s.whereabouts()!.zoneJoin).toBeUndefined();
+    const again = renderGameContext({ ...s.getGameState(), whereabouts: s.whereabouts() } as unknown as Parameters<typeof renderGameContext>[0]);
+    expect(again).not.toContain("JUST NOW");
+  });
+
+  it("rule G (zoned room): the binding line is true: others in this room are across it, and the far people keep their pronoun locks", () => {
+    const { hard, names } = scene([["P", "poolside"], [1, "poolside"], [2, "workout"], [3, "workout"], [4, "workout"], [5, "workout"], [6, "workout"]]);
+    const only = hard.split("\n").find((l) => l.includes("The ONLY people with the player")) ?? "";
+    expect(only).toContain("are across it");
+    expect(only).toContain(names[2]!);
+    expect(only).not.toContain("everyone else is elsewhere");
+    expect(only).toContain("everyone not named in either list is elsewhere");
+    for (const n of names.slice(0, 6)) expect(hard, `no pronoun lock for ${n}`).toContain(`PRONOUN LOCK: ${n} uses`);
   });
 
   it("rule H (inert): with nothing opted in the engine export and the assembled prompt for a fixed backyard fixture equal origin/main's", () => {

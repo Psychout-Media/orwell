@@ -1383,7 +1383,7 @@ export class GameSessionAdapter implements GameSession {
    */
   private messageMode = false;
   private seenMessageIds: string[] = [];
-  noteMessage(req: { messageId: string; withIds?: readonly string[] }): { accepted: boolean; beatSeq: number; reason?: string } {
+  noteMessage(req: { messageId: string; withIds?: readonly string[]; zoneAware?: boolean }): { accepted: boolean; beatSeq: number; reason?: string } {
     // A message announced before any game exists (the casting interview) steps no in-game clock and changes nothing: refuse it plainly (accepted false + a reason; the transport counts it on /health) instead of
     // answering accepted:true with a small rising counter that makes pre-game chat look like in-game time.
     if (!this.house || !this.live) return { accepted: false, beatSeq: this.beatSeq, reason: "no-game" };
@@ -1393,6 +1393,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.seenMessageIds.length > 256) this.seenMessageIds.shift();
     this.disclosureEpoch++; // a new player turn: last turn's disclosure events are over
     this.playerTurnNo++; // ORW-877: the turn a held tell belongs to
+    this.zoneOptTurn = req.zoneAware === true ? this.playerTurnNo : undefined; // ORW-1357 rule H: the live web tier opts this message in BEFORE the tick this message steps (rule E holds that tick too); anything else reads as before
     if (this.allianceRefusal && this.disclosureEpoch > this.allianceRefusal.epoch + 1) this.allianceRefusal = null; // ORW-913: told for the rest of that turn and the next one, then over
     this.ceremonyBeat = null; // ORW-247b: the player spoke - the ceremony scene is over, the house disperses on the calm tick
     // PLAYTEST BUG: freeze WHO IS IN THE ROOM at the moment the player sends - the turn-driven tick that follows this very commit re-seats the house, and a scene recorded later in the reply must
@@ -1438,7 +1439,7 @@ export class GameSessionAdapter implements GameSession {
   private zoneOptTurn: number | undefined = undefined;
   private zoneAware(): boolean { return this.zoneOptTurn !== undefined && this.zoneOptTurn === this.playerTurnNo; }
   /** The join this turn did, for the narrator's one fixed item (rule F). Memory-only. */
-  private zoneJoinSeen: { turn: number; moved: "player" | "houseguest" | "none"; zone: string; who?: EntityId; refused?: "asleep" | "private-talk" } | null = null;
+  private zoneJoinSeen: { turn: number; moved: "player" | "houseguest" | "none"; zone: string; how?: "group" | "one" | "drift"; who?: EntityId; refused?: "asleep" | "private-talk" } | null = null;
   joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string }): JoinAnswer {
     const id = String(req.messageId);
     this.zoneOptTurn = this.playerTurnNo; // the web tier asked for it on this message
@@ -1474,7 +1475,7 @@ export class GameSessionAdapter implements GameSession {
       this.presenceZone = seats; // zone only: no room, no clock, no rng; the seats persist with the next commit
     }
     const out: JoinAnswer = { moved: d.moved, zone: d.zone, with: d.with, ...(d.who ? { who: d.who } : {}), ...(d.refused ? { refused: d.refused } : {}) };
-    this.zoneJoinSeen = d.moved !== "none" || d.refused ? { turn: this.playerTurnNo, moved: d.moved, zone: d.zone, ...(d.who ? { who: d.who as EntityId } : {}), ...(d.refused ? { refused: d.refused } : {}) } : null;
+    this.zoneJoinSeen = d.moved !== "none" || d.refused ? { turn: this.playerTurnNo, moved: d.moved, zone: d.zone, ...(d.how ? { how: d.how } : {}), ...(d.who ? { who: d.who as EntityId } : {}), ...(d.refused ? { refused: d.refused } : {}) } : null;
     this.joinedMessages.set(id, { ...out, with: [...out.with] });
     if (this.joinedMessages.size > 64) this.joinedMessages.delete(this.joinedMessages.keys().next().value as string);
     return out;
@@ -10432,7 +10433,7 @@ export class GameSessionAdapter implements GameSession {
       ...this.leadsFoundWrongView(),
       ...this.sinceSendBeat(me, room, presentPlain, isUp, notHere2),
       ...((): { privateTalk?: { with: NamedRef } } => { const t = this.privateTalkView(); return t && t.room === room ? { privateTalk: { with: t.with } } : {}; })(), // ORW-1169
-      ...(this.zoneAware() ? { zoneAware: true as const, ...(this.zoneJoinSeen && this.zoneJoinSeen.turn === this.playerTurnNo ? { zoneJoin: { moved: this.zoneJoinSeen.moved, zone: this.zoneJoinSeen.zone, ...(this.zoneJoinSeen.who ? { who: this.nameOf(this.zoneJoinSeen.who) } : {}), ...(this.zoneJoinSeen.refused ? { refused: this.zoneJoinSeen.refused } : {}) } } : {}) } : {}), // ORW-1357
+      ...(this.zoneAware() && isZonedRoom(room) ? { zoneAware: true as const, ...(this.zoneJoinSeen && this.zoneJoinSeen.turn === this.playerTurnNo ? { zoneJoin: { moved: this.zoneJoinSeen.moved, zone: this.zoneJoinSeen.zone, ...(this.zoneJoinSeen.how ? { how: this.zoneJoinSeen.how } : {}), ...(this.zoneJoinSeen.who ? { who: this.nameOf(this.zoneJoinSeen.who) } : {}), ...(this.zoneJoinSeen.refused ? { refused: this.zoneJoinSeen.refused } : {}) } } : {}) } : {}), // ORW-1357
       ...this.themedRoomsView(room),
       ...this.bedLayoutView(room),
       ...(this.live?.beds?.owner[PLAYER] !== undefined ? { playerBed: true } : {}), // ORW-1190: the player holds a bed, so a reference to it is backed
@@ -23659,6 +23660,7 @@ export class GameSessionAdapter implements GameSession {
     // ADR 0019 Layer 2: augment the NARRATION view (only) with each present houseguest's own knowledge
     // scope. Absent when nobody present holds anything ⇒ byte-identical prompt.
     const pk = this.presentKnowledgeForPrompt();
+    this.zoneJoinSeen = null; // ORW-1357 rule F: the join's one item is handed over exactly once (the view above already carries it)
     const disc = this.discretionForPrompt(); // ORW-1171: who in earshot is in on what, and the engine's discretion call
     // Augment the narration view with the one-shot Producer Read string (if any).
     // Present ONLY in the getMomentPrompt path — the shared view() never carries it,

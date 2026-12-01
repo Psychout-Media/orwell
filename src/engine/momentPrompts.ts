@@ -1451,7 +1451,9 @@ export function renderGameContext(view: GameStateView): string {
             const joinItem = !j ? [] : [`    JUST NOW (engine truth, voice it in one short beat): ${
               j.refused === "asleep" ? `${j.who ?? "They"} is asleep and does not stir.`
               : j.refused === "private-talk" ? `${j.who ?? "They"} is in a private talk and does not look up.`
-              : j.moved === "houseguest" ? `${j.who ?? "They"} walks over to the player.`
+              : j.moved === "houseguest" ? `${j.who ?? "They"} comes over to the player.`
+              : j.how === "drift" ? `The player drifts over to where the others are, at the ${j.zone} end.`
+              : j.how === "one" ? `The player walks over to ${j.who ?? "them"}.`
               : `The player walks over to the group at the ${j.zone} end.`}`];
             return [
               ...joinItem,
@@ -1965,9 +1967,20 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
     playerOutsideNow(view)
       ? "- The player is OUTSIDE the front door and has not walked in. Seat the player in no room and give them no one to talk to until the game stages their own entrance."
       : wa.present.length
-      ? `- The ONLY people with the player right now are: ${(wa.zoneAware === true ? wa.present.filter((p) => !p.outOfEarshot) : wa.present).map((p) => p.name).join(", ") || "no one at the player's end (those across the room can be seen, not heard)"}. Do NOT ` +
-        "place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the " +
-        "house and cannot appear."
+      ? (() => {
+          const aware = wa.zoneAware === true;
+          const near = (aware ? wa.present.filter((p) => !p.outOfEarshot) : wa.present).map((p) => p.name).join(", ");
+          const far = aware ? wa.present.filter((p) => p.outOfEarshot).map((p) => p.name) : [];
+          if (!aware || far.length === 0) {
+            return `- The ONLY people with the player right now are: ${near}. Do NOT ` +
+              "place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the " +
+              "house and cannot appear.";
+          }
+          // Version 2 rule G, zoned room: the others in this room are across it (listed as OUT OF EARSHOT); only those not listed in either place are elsewhere.
+          return `- The ONLY people with the player right now (at the player's end) are: ${near || "no one"}. The others in this room, ${far.join(", ")}, are across it: they can be seen and described, they cannot hear the player. Do NOT ` +
+            "place, voice, or bring in any other houseguest this scene — everyone not named in either list is elsewhere in the " +
+            "house and cannot appear.";
+        })()
       : "- The player is ALONE right now. Do NOT place or voice any houseguest in this scene.",
   );
   for (const l of headcountLines(wa)) lines.push(`- ${l}`);

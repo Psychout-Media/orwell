@@ -41,10 +41,20 @@ describe("ORW-1357 the decision (pure)", () => {
     expect(decideZoneJoin(base({ occupants: [oc("x", "patio"), oc("jo", "poolside")], callOver: ["x"], privateWith: "jo" }), "me")).toMatchObject({ moved: "none", refused: "private-talk" });
     expect(decideZoneJoin(base({ occupants: [oc("x", "poolside"), oc("y", "workout")], addressed: "x" }), "me").moved).toBe("none");
   });
-  it("B: with several named, the first named decides", () => {
+  it("B: with several named, the first named decides; the address is evaluated first and a call-over applies to its own object (the review's second-pass case)", () => {
     const occ = [oc("jo", "poolside"), oc("a", "workout"), oc("b", "patio")];
     expect(decideZoneJoin(base({ occupants: occ, callOver: ["a", "b"] }), "me").who).toBe("a");
     expect(decideZoneJoin(base({ occupants: occ, callOver: ["b", "a"] }), "me").who).toBe("b");
+    expect(decideZoneJoin(base({ occupants: occ, addressed: "b", callOver: ["a"] }), "me").who).toBe("b");
+    // addressed Jo (already with the player) and a call-over aimed at someone else: the call-over still applies to its own object
+    expect(decideZoneJoin(base({ occupants: occ, addressed: "jo", callOver: ["a"] }), "me").who).toBe("a");
+    // the address alone, with the addressed person already here: nobody moves
+    expect(decideZoneJoin(base({ occupants: occ, addressed: "jo" }), "me").moved).toBe("none");
+  });
+  it("how the player moved: a group, one person, or by rule D (drift)", () => {
+    expect(decideZoneJoin(base({ occupants: [oc("x", "patio"), oc("y", "patio")], addressed: "x" }), "me").how).toBe("group");
+    expect(decideZoneJoin(base({ occupants: [oc("jo", "poolside"), oc("x", "patio")], approach: "x" }), "me").how).toBe("one");
+    expect(decideZoneJoin(base({ occupants: [oc("x", "patio")] }), "me").how).toBe("drift");
   });
   it("C: nothing done (a name merely mentioned) and an awake houseguest at the player's end: nobody moves", () => {
     expect(decideZoneJoin(base({ occupants: [oc("jo", "poolside"), oc("w", "workout"), oc("k", "workout")] }), "me")).toMatchObject({ moved: "none", seats: [] });
@@ -137,29 +147,31 @@ describe("ORW-1357 joinConversation on the engine", () => {
     expect(s.joinConversation({ messageId: "m9" })).toMatchObject({ moved: "none", zone: null });
   });
 
-  it("E: while opted in, the player and the houseguests in conversation with them keep their zone through presence ticks (a tick after the join, as the turn's commits make); others may drift", () => {
+  it("E: while opted in, the player and the houseguests in conversation with them keep their zone through the tick that follows the announcement AND the ticks after the join; without the opt-in the same seeds drift", () => {
     let held = 0;
     let drifted = 0;
     for (const optIn of [true, false]) {
-      for (let seed = 1; seed <= 6; seed++) {
+      for (let seed = 1; seed <= 8; seed++) {
         const { s, h, p } = yard({ P: "poolside", H1: "poolside", H2: "poolside", H3: "patio", H4: "patio", H5: "workout" });
         (p as unknown as { gameSeed: number }).gameSeed = seed;
         p.live.playedGame = true;
         const tether = (): void => (s as unknown as { tetherMark(ids: EntityId[]): void }).tetherMark([h[0]!, h[1]!]);
-        for (let i = 0; i < 12; i++) {
-          s.noteMessage({ messageId: `t${seed}-${i}` });
-          if (optIn) s.joinConversation({ messageId: `j${seed}-${i}` }); // the live web tier's call opts this message in
+        const together = (): boolean => [PLAYER, h[0]!, h[1]!].every((id) => p.presenceZone!.get(id) === "poolside");
+        const stay = (): boolean => [PLAYER, h[0]!, h[1]!].every((id) => p.presence.get(id) === "backyard");
+        for (let i = 0; i < 8; i++) {
+          s.noteMessage(optIn ? { messageId: `t${seed}-${i}`, zoneAware: true } : { messageId: `t${seed}-${i}` });
           tether();
-          s.presenceTick();
-          const z = p.presenceZone!;
-          const stay = [PLAYER, h[0]!, h[1]!].every((id) => p.presence.get(id) === "backyard");
-          if (!stay) break;
-          const together = [PLAYER, h[0]!, h[1]!].every((id) => z.get(id) === "poolside");
-          if (optIn) { expect(together).toBe(true); held++; } else if (!together) drifted++;
+          s.presenceTick(); // the tick the announcement steps: BEFORE the join
+          if (!stay()) break;
+          if (optIn) { expect(together(), "after the announcement tick, before the join").toBe(true); held++; } else if (!together()) drifted++;
+          if (optIn) s.joinConversation({ messageId: `j${seed}-${i}` });
+          s.presenceTick(); // a tick during the reply
+          if (!stay()) break;
+          if (optIn) { expect(together(), "after the join").toBe(true); held++; } else if (!together()) drifted++;
         }
       }
     }
-    expect(held).toBeGreaterThan(10);
-    expect(drifted).toBeGreaterThan(0); // without the opt-in the same seeds do drift: the hold is what keeps them together
+    expect(held).toBeGreaterThan(20);
+    expect(drifted).toBeGreaterThan(0);
   });
 });
