@@ -1436,12 +1436,18 @@ export function renderGameContext(view: GameStateView): string {
   const roomRefHere = (r: string): string => wa?.roomNames?.[r] ?? `the ${r.replace(/-/g, " ")}`;
   const tenureWord = (t: number): string => (t <= 0 ? "just arrived" : t === 1 ? "a moment" : `${t} turns`);
   const whereaboutsLines: string[] = !wa ? [] : (() => {
-    const here = wa.present.length
-      ? wa.present.map((p) => {
+    // ORW-1357: ONE snapshot of who hears the player. "With you" is only those in the player's own zone (everyone, in a room without zones); the far end is listed once, below, with each person's zone. No name is in both.
+    // Version 2 (rule H): all of this applies only when the live web tier opted the message in (`wa.zoneAware`); otherwise the text is exactly what it was.
+    const aware = wa.zoneAware === true;
+    const nearPresent = aware ? wa.present.filter((p) => !p.outOfEarshot) : wa.present;
+    const farPresent = wa.present.filter((p) => p.outOfEarshot);
+    const zoneWord = (z: string): string => `the ${z} end`;
+    const here = nearPresent.length
+      ? nearPresent.map((p) => {
           const t = wa.companions.find((c) => c.id === p.id)?.turnsHere ?? 0;
           return t >= 2 ? `${p.name} (lingering, ${tenureWord(t)})` : `${p.name} (${tenureWord(t)})`;
-        }).join(", ")
-      : "no one — you have this room to yourself";
+        }).join(", ") + (aware && wa.zone && farPresent.length ? ` (you are at the ${wa.zone} end)` : "")
+      : aware && farPresent.length ? `no one at your end${wa.zone ? ` (the ${wa.zone} end)` : ""}` : "no one — you have this room to yourself";
     // L-LOC: EVERY room the player can SEE INTO (0077 Phase 2 sightline), occupied AND empty — the
     // engine's occupancy for each visible room is a FACT to voice, so the narrator never invents
     // "empty" for a room the engine populated (the live-playtest bug: the panel showed houseguests in a
@@ -1474,9 +1480,21 @@ export function renderGameContext(view: GameStateView): string {
       // ORW-1167: earshot is the engine's, and it is told plainly. Only a zoned room (the yard) has a far end; elsewhere everyone present hears. A shared room is never private: only askToTalkAlone makes a private room.
       ...(wa.present.length && !outsideNow
         ? (() => {
-            const far = wa.present.filter((p) => p.outOfEarshot).map((p) => p.name);
+            const far = farPresent.map((p) => (aware && p.zone ? `${p.name} (${zoneWord(p.zone)})` : p.name));
+            const j = aware ? wa.zoneJoin : undefined;
+            // Rule F: ONE fixed item from the engine's answer to this turn's join (no free text, no reason).
+            const joinItem = !j ? [] : [`    JUST NOW (engine truth, voice it in one short beat): ${
+              j.refused === "asleep" ? `${j.who ?? "They"} is asleep and does not stir.`
+              : j.refused === "private-talk" ? `${j.who ?? "They"} is in a private talk and does not look up.`
+              : j.moved === "houseguest" ? `${j.who ?? "They"} comes over to the player.`
+              : j.how === "drift" ? `The player drifts over to where the others are, at the ${j.zone} end.`
+              : j.how === "one" ? `The player walks over to ${j.who ?? "them"}.`
+              : `The player walks over to the group at the ${j.zone} end.`}`];
             return [
-              ...(far.length ? [`    OUT OF EARSHOT (engine truth, the far end of this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: they do not join, answer or react to what is said at the player's end.`] : []),
+              ...joinItem,
+              ...(far.length ? [aware
+                ? `    OUT OF EARSHOT (engine truth, across this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: only those listed With you hear and answer; these do not join, answer or react to what is said at the player's end. The player can walk over to them.`
+                : `    OUT OF EARSHOT (engine truth, the far end of this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: they do not join, answer or react to what is said at the player's end.`] : []),
               // ORW-1169: a recorded one-to-one scene is a real private talk (the engine lock below); the plain-room line would contradict it.
               ...(wa.privateTalk ? [] : ["    EARSHOT: everyone else With you HEARS every word said here, so this is NOT a private conversation. Never say, promise or narrate that it is, or that anyone is out of earshot unless listed above. Real privacy comes only from askToTalkAlone."]),
             ];
@@ -2024,9 +2042,20 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
     playerOutsideNow(view)
       ? "- The player is OUTSIDE the front door and has not walked in. Seat the player in no room and give them no one to talk to until the game stages their own entrance."
       : wa.present.length
-      ? `- The ONLY people with the player right now are: ${wa.present.map((p) => p.name).join(", ")}. Do NOT ` +
-        "place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the " +
-        "house and cannot appear."
+      ? (() => {
+          const aware = wa.zoneAware === true;
+          const near = (aware ? wa.present.filter((p) => !p.outOfEarshot) : wa.present).map((p) => p.name).join(", ");
+          const far = aware ? wa.present.filter((p) => p.outOfEarshot).map((p) => p.name) : [];
+          if (!aware || far.length === 0) {
+            return `- The ONLY people with the player right now are: ${near}. Do NOT ` +
+              "place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the " +
+              "house and cannot appear.";
+          }
+          // Version 2 rule G, zoned room: the others in this room are across it (listed as OUT OF EARSHOT); only those not listed in either place are elsewhere.
+          return `- The ONLY people with the player right now (at the player's end) are: ${near || "no one"}. The others in this room, ${far.join(", ")}, are across it: they can be seen and described, they cannot hear the player. Do NOT ` +
+            "place, voice, or bring in any other houseguest this scene — everyone not named in either list is elsewhere in the " +
+            "house and cannot appear.";
+        })()
       : "- The player is ALONE right now. Do NOT place or voice any houseguest in this scene.",
   );
   // ORW-1244: while the staged entrances run, the entrance block gives the ONE inside count ("12 of 16 are inside"); "the house remains" counted everyone, the ones outside included.

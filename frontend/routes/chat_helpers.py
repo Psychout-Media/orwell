@@ -10696,6 +10696,9 @@ async def note_player_message(client_msg_id, user, session_id=None) -> None:
         except Exception as _fs_exc:
             _failsoft_note("chat_helpers:note_player_message:tether", _fs_exc)
         from src.settings import world_first_enabled as _wf_enabled
+        from src.settings import zone_follows_player_enabled as _zone_on
+        if _zone_on():
+            orwell_engine.mark_zone_aware(user)  # ORW-1357: opt this message into the zone-aware reading BEFORE the tick it steps (default on; the setting off sends nothing new)
         res = await orwell_engine.note_message(_mid, user=user, **({"with_ids": _tether_ids} if _tether_ids else {}), **({"world_first": True} if _wf_enabled() else {}))  # ORW-1247: the per-turn opt-in rides only under the setting
         # noteMessage persists (bumps beatSeq): track the new token so the next progression call is not stale-409.
         _r = res if isinstance(res, dict) else {}
@@ -11507,7 +11510,15 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
     # NOT the model skipping a recordInteraction - there is no scene with anyone to fold, and the flat floor digest it used to write recorded a phantom, participant-less "scene" and counted as an under-call. An in-loop belt that
     # already found nobody stands the guard down here; our own extraction below does the same. The WARN + counter now mean what they say: a real under-call.
     if _nobody:
-        logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (a solo / board-took-the-beat turn), nothing to fold (ORW-346) user=%s", user)
+        try:
+            from src import fold_ledger as _fl_farn
+            _far_nobody = _fl_farn.consume_far_nobody(user)
+        except Exception:
+            _far_nobody = False
+        if _far_nobody:  # ORW-1357: not a solo turn: the houseguests the player talked with were seated out of earshot and dropped (counted where they were dropped)
+            logger.info("[orwell] E22 guard: stood down - participants out of earshot were dropped from the scene record, nothing left to fold (ORW-1357) user=%s", user)
+        else:
+            logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (a solo / board-took-the-beat turn), nothing to fold (ORW-346) user=%s", user)
         return False
     _warned = False
 
@@ -11548,7 +11559,15 @@ async def ensure_turn_recorded(user, player_message, narration, tools_called, be
         except Exception:
             _nobody = False
         if _nobody:  # ORW-346: our own extraction answered "nobody engaged"; not an under-call, no phantom digest
-            logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (ORW-346) user=%s", user)
+            try:
+                from src import fold_ledger as _fl_farn2
+                _far_nobody2 = _fl_farn2.consume_far_nobody(user)
+            except Exception:
+                _far_nobody2 = False
+            if _far_nobody2:  # ORW-1357: see above
+                logger.info("[orwell] E22 guard: stood down - participants out of earshot were dropped from the scene record, nothing left to fold (ORW-1357) user=%s", user)
+            else:
+                logger.info("[orwell] E22 guard: stood down - the scene extraction found no houseguest engaged (ORW-346) user=%s", user)
             return False
         _count_underwrite()
         # LAST resort: the bounded `kind`-floor digest (no model, a solo beat, or a hiccup above).
@@ -12357,6 +12376,9 @@ async def build_chat_context(
             elif not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply):
                 await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             apply_escort(user, _escort, client_msg_id)
+            # ORW-1357: the player's own zone follows the player (a zoned room): once per message, after the move slots, before the briefing is built. Fail-soft; ORWELL_ZONE_FOLLOWS_PLAYER turns it off.
+            from src.orwell_player_move import join_conversation_before_narrator
+            await join_conversation_before_narrator(message, user, client_msg_id)
             # ORW-1011 C3 (flag ORWELL_COMMIT_FROM_PLAN, default ON): plan, check and commit the scene record and the planned houseguest moves before the reply.
             from src import plan_commit as _pc_c3
             if _pc_c3.enabled():

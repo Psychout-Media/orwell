@@ -2041,6 +2041,14 @@ async def get_portrait_prompt(houseguest_id: str, user: str | None = None) -> di
     return await _call("getPortraitPrompt", {"id": houseguest_id}, user=user)
 
 
+#: ORW-1357: users whose NEXT noteMessage opts into the zone-aware reading (set by the web tier just before the call, consumed by it). A module flag, so the function's signature is unchanged.
+_ZONE_AWARE_NEXT: set = set()
+
+
+def mark_zone_aware(user: str | None) -> None:
+    _ZONE_AWARE_NEXT.add(user or "")
+
+
 async def note_reply_delivered(text: str, user: str | None = None) -> dict:
     """ORW-1160: the reply just reached the player (called at the one save point, after every check and redo). The engine records each houseguest move the narration made that this reply names as SHOWN
     (kept in the saved state), so the next brief does not announce it again; a move this reply never names stays unshown and is announced. No game fact changes and beatSeq does not move."""
@@ -2057,7 +2065,24 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     ids = [str(i) for i in (with_ids or []) if isinstance(i, str) and i]
     # ORW-1157: bed trades between houseguests are a live-game rule the web tier opts in to on every message (ORWELL_BED_TRADES=0 turns them off); headless and seeded drivers never pass it.
     _bed_trades = os.getenv("ORWELL_BED_TRADES", "1").strip().lower() not in ("0", "false", "off", "no")
-    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"bedTrades": True} if _bed_trades else {}), **({"worldFirst": True} if world_first is True else {})}, user=user)
+    zone = (user or "") in _ZONE_AWARE_NEXT
+    _ZONE_AWARE_NEXT.discard(user or "")
+    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"bedTrades": True} if _bed_trades else {}), **({"worldFirst": True} if world_first is True else {}), **({"zoneAware": True} if zone else {})}, user=user)
+
+
+async def join_conversation(message_id: str, user: str | None = None, text: str | None = None, call_over: list | None = None, addressed: str | None = None) -> dict:
+    """ORW-1357: make the player's own zone follow what the player DID inside a zoned room, once per live player message, before the briefing is built. ``text`` is read only by the engine's own "walk over to X" parser;
+    ``call_over`` are the houseguests the player calls over, ``addressed`` the one the message is addressed to (a name merely mentioned sets none). Zone only: never a room, no game time, no random draw.
+    Returns ``{moved, zone, with, who?, refused?}``; idempotent per ``message_id``. Calling it also opts this message into the engine's zone-aware reading."""
+    ids = [str(i) for i in (call_over or []) if isinstance(i, str) and i]
+    args: dict = {"messageId": str(message_id)}
+    if isinstance(text, str) and text.strip():
+        args["text"] = text
+    if ids:
+        args["callOver"] = ids
+    if addressed:
+        args["addressed"] = str(addressed)
+    return await _call("joinConversation", args, user=user)
 
 
 async def settle_world(message_id: str, user: str | None = None, world_first: bool = True, timeout: float | None = None) -> dict:
