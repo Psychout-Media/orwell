@@ -602,6 +602,11 @@ export interface SessionCore {
     pendingProduction?: Array<{ id: EntityId; groupId: string }>;
     roomEvents?: Array<{ id: EntityId; from?: string; to: string; category: string; kind: string; cue: string; atMinute: number; msg: string }>;
     roomEventsRefused?: number;
+    /**
+     * S5 - who the player is in conversation with and the partner-pull bound, so a reload right after a partner pull continues the same game: the game minute of the last routine pull, the player-message counter the tether
+     * marks are measured against, the tether marks, and the calm-presence hold's partners. Written only when one of them is set.
+     */
+    partner?: { lastPull: number | null; turnNo: number; tether: Array<{ id: EntityId; turn: number; hour?: number }>; convo?: { ids: EntityId[]; tick: number }; away?: EntityId[] };
     /** The per-turn memory of S0 and S1 (plain data, bounded: the last two facts and settled views, the shown set at most the size of the house): the opted-in message the game stands on, the frozen picture and what the player was shown. */
     /** The marker: present only while an opted-in turn is in progress (a key without it means none). */
     turn?: string;

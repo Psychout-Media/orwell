@@ -442,7 +442,13 @@ export function rollOverhears(deps: {
   /** ORW-579: what a listener could actually hear (built from the act, never from the engine's motive label). When given, it IS the fragment (a prefix of the line cut before the label); absent = the player's own words, sliced as before. */
   heard?: string;
   zoneOf?: (id: EntityId) => Zone | undefined;
+  /**
+   * World first S5 (TC-2.7, OPT-IN): the room of a private talk the game granted. A scene in it is heard by nobody - no listener, no gate draw, no overheard item. ABSENT => the listener set and every draw are
+   * BYTE-IDENTICAL to before (only an opted-in turn passes it).
+   */
+  lockedRoom?: Room;
 }): EntityId[] {
+  if (deps.lockedRoom !== undefined && deps.room === deps.lockedRoom) return [];
   const listeners: EntityId[] = [];
   for (const [id, where] of deps.occupancy) {
     if (deps.participants.includes(id)) continue; // you can't overhear your own scene
