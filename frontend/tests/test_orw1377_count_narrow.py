@@ -99,3 +99,57 @@ def test_narrowed_matches_are_counted_not_acted_on(monkeypatch):
     after = guard_cuts.would_snapshot().get("engine-count-narrowed", 0)
     assert after > before
     assert "three of us" not in str(guard_cuts.would_snapshot())
+
+
+# --- review-AC fixes: narration beside a speaker's line or a quote is still checked; chunks carry the open-quote state ---
+def _wall_q(text, in_quote=False):
+    return _run(chat_helpers.screen_headcount_wall(_USER, text, in_quote))
+
+
+def test_tagged_paragraph_narration_after_the_line_is_checked(monkeypatch):
+    _fake(monkeypatch, _wa(others=3))
+    for t in ('@[Role A] "Fine." He looks around; the kitchen is empty.', 'Role A waves.\n@[Role A] "Fine." The kitchen is empty.'):
+        out = _wall(t)  # the turn seam, not this wall, repairs the quote mark the sentence split leaves behind
+        assert "kitchen is empty" not in out and "Fine." in out
+
+
+def test_tagged_paragraph_narration_before_the_line_is_checked(monkeypatch):
+    _fake(monkeypatch, _wa(others=3))
+    out = _wall('@[Role A] - "Fine." She nods. The kitchen is empty. "Truly."')
+    assert "kitchen is empty" not in out and "She nods." in out
+
+
+def test_a_tagged_line_without_quote_marks_is_speech(monkeypatch):
+    _fake(monkeypatch, _wa(others=3))
+    t = "@[Role A] - the kitchen is empty, I swear."
+    assert _wall(t) == t
+
+
+def test_chunk_that_starts_inside_a_speech_uses_the_carried_state(monkeypatch):
+    _fake(monkeypatch, _wa(others=3))
+    c1, c2 = 'Role A hugs Role B. "I am done.', ' Goodbye," she says. The kitchen is empty.'
+    assert _wall_q(c1) == c1
+    assert _wall_q(c2, in_quote=True) == ' Goodbye," she says.'
+
+
+def test_chunk_that_ends_inside_a_speech_keeps_its_narration_check(monkeypatch):
+    _fake(monkeypatch, _wa(others=3))
+    assert _wall('The kitchen is empty. "I am done.') == ' "I am done.'
+    assert _wall('She leaves. The kitchen is empty. "Not a word') == 'She leaves. "Not a word'
+
+
+def test_no_state_unbalanced_tail_is_speech_from_the_last_mark(monkeypatch):
+    _fake(monkeypatch, _wa(others=3))
+    t = 'Role A nods. "Look, the kitchen is empty, I tell you.'
+    assert _wall(t) == t
+
+
+@pytest.mark.parametrize("sentence,others,house", TRUE)
+def test_true_contradiction_beside_tagged_speech(monkeypatch, sentence, others, house):
+    wa = _wa(others=others, house=house, voters=4)
+    wa["counts"]["asleep"] = 1
+    _fake(monkeypatch, wa)
+    out = _wall('@[Role A] "Hold on." ' + sentence + ' Role A shrugs.')
+    assert sentence not in out and "Role A shrugs." in out
+    out = _wall_q(' hold on," Role A says. ' + sentence + ' Fine.', in_quote=True)
+    assert sentence not in out and "Fine." in out

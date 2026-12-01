@@ -8631,6 +8631,7 @@ def _empty_room_claims(text: str, room_names=None, narrow: bool = False) -> list
 
 
 _EC_TAG_PARA_RE = re.compile(r"^\s*@\[[^\]]+\]")
+_EC_TAG_RE = re.compile(r"@\[[^\]]+\]")
 _EC_SINGLE_QUOTE_RE = re.compile(r"(?<![\w])['\u2018][^'\u2018\u2019\n]+['\u2019](?!\w)")
 _EC_PROCESS_EMPTY_RE = re.compile(r"\b(?:start(?:s|ed|ing)?|begin(?:s|ning)?|began|about)\s+to\s+empty\b|\bempt(?:ies|ied|ying)\b", re.IGNORECASE)
 
@@ -8639,24 +8640,18 @@ def _ec_blank(s: str) -> str:
     return re.sub(r"[^\n]", " ", s)
 
 
-def _ec_mask_speech(text: str) -> str:
-    """ORW-1377: `text` with every quotation (double, curly, single) and every speaker-tagged paragraph blanked to spaces (offsets and newlines kept): a head-count is the NARRATOR's statement, never a
-    character's line. An odd number of straight double quotes in a paragraph is ambiguous (the chunk may open inside a quote), so that whole paragraph is blanked (do not act)."""
+def _ec_mask_speech(text: str, in_quote: bool = False) -> str:
+    """ORW-1377: `text` with SPEECH blanked to spaces (offsets and length kept): every quoted span (double, curly, single) and the spoken part of a speaker-tagged paragraph that has no quote marks of its own.
+    A head-count is the NARRATOR's statement; narration beside a quote, in the same paragraph, is still read. `in_quote`: the round's carried state (an earlier chunk left a quote open); without it, the text
+    outside balanced pairs is narration and an unbalanced tail is speech from its last unmatched mark onward. The speaker tag itself is blanked, so masking twice changes nothing."""
+    from src.predisplay_check import _outside_quotes
     out = []
-    for para in (text or "").split("\n"):
-        if _EC_TAG_PARA_RE.match(para) or para.count('"') % 2 == 1:
-            out.append(_ec_blank(para))
+    for para, masked in zip((text or "").split("\n"), _outside_quotes(text or "", in_quote).split("\n")):
+        if _EC_TAG_PARA_RE.match(para) and not re.search(r"[\"\u201c\u201d]", para) and not in_quote:
+            out.append(_ec_blank(para))  # a tagged line with no quote marks is all speech
             continue
-        para = re.sub(r'"[^"]*"', lambda m: _ec_blank(m.group(0)), para)
-        para = re.sub(r"\u201c[^\u201d]*\u201d", lambda m: _ec_blank(m.group(0)), para)
-        if "\u201c" in para and para.rfind("\u201c") > para.rfind("\u201d"):
-            i = para.rfind("\u201c")
-            para = para[:i] + _ec_blank(para[i:])
-        if "\u201d" in para:
-            i = para.find("\u201d")
-            para = _ec_blank(para[:i + 1]) + para[i + 1:]
-        para = _EC_SINGLE_QUOTE_RE.sub(lambda m: _ec_blank(m.group(0)), para)
-        out.append(para)
+        masked = _EC_TAG_RE.sub(lambda m: _ec_blank(m.group(0)), masked)
+        out.append(_EC_SINGLE_QUOTE_RE.sub(lambda m: _ec_blank(m.group(0)), masked))
     return "\n".join(out)
 
 
@@ -8841,7 +8836,7 @@ def _note_engine_count_hold(user, bad, c: dict) -> None:
 _PREMIERE_COUNT_KINDS = ("empty", "asleep", "asleep-only", "room-gathered")  # ORW-1175: + the circle's ring count
 
 
-async def screen_headcount_wall(user, text: str) -> str:
+async def screen_headcount_wall(user, text: str, in_quote: bool = False) -> str:
     """ORW-205 — the same-turn headcount wall for one streamed chunk: `text` with every sentence whose
     stated headcount the engine's live entrance count contradicts DROPPED (delimiters preserved for the
     rest, the same `[.!?\\n]` split the presence wall uses, so `_mirror_wall_drop` can mirror it). Cheap hot
@@ -8863,7 +8858,7 @@ async def screen_headcount_wall(user, text: str) -> str:
         elif any(c.kind in _PREMIERE_COUNT_KINDS for c in _engine_count_claims(text, _rn)):
             counts = await _live_engine_counts(user)
         kept = []
-        _mtext, _pos = _ec_mask_speech(text), 0  # ORW-1377: quotes and speaker-tagged lines are read on the whole chunk, then cut per sentence
+        _mtext, _pos = _ec_mask_speech(text, in_quote), 0  # ORW-1377: quotes and speaker-tagged lines are read on the whole chunk, then cut per sentence
         for part in re.split(r"(?<=[.!?\n])", text):
             mpart, _pos = _mtext[_pos:_pos + len(part)], _pos + len(part)
             if ent is not None:

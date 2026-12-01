@@ -8165,7 +8165,7 @@ def _count_spoken_for(text: str, owner, player_msg, state, in_quote: bool = Fals
 
 
 
-async def _headcount_wall_guard(text: str, owner) -> str:
+async def _headcount_wall_guard(text: str, owner, in_quote: bool = False) -> str:
     """ORW-205 — the PRE-EMISSION headcount wall: drops any sentence that STATES how many houseguests are
     inside (or still to come) during the premiere entrances when the engine's live count contradicts it
     ("ten of the cast in the house now" with twelve inside). The engine supplies the one true headcount
@@ -8176,7 +8176,7 @@ async def _headcount_wall_guard(text: str, owner) -> str:
         return text
     try:
         from routes import chat_helpers
-        return await chat_helpers.screen_headcount_wall(owner, text)
+        return await chat_helpers.screen_headcount_wall(owner, text, in_quote)
     except Exception:
         return text
 
@@ -8612,7 +8612,7 @@ def _hold_generic_cutaway(guarded, cutaway_before: bool, live_game: bool):
 
 
 async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_visible: bool,
-                              cutaway_emitted: bool) -> "_GuardedScene":
+                              cutaway_emitted: bool, in_quote: bool = False) -> "_GuardedScene":
     """A2 (2026-07-03) — run one leak-scrubbed stream chunk through BOTH the whole-scene circuit-breaker
     and the per-sentence pre-emission guard, returning (text_to_emit, scene_broken, cutaway_emitted).
 
@@ -8693,7 +8693,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_emit_guarded_scene:comp-repeat", _fs_exc)
         screened = _pre_repeat
-    counted = await _headcount_wall_guard(screened, owner) if screened.strip() else screened
+    counted = await _headcount_wall_guard(screened, owner, in_quote) if screened.strip() else screened
     emptied_by_count = (bool(screened.strip()) and not counted.strip()) or emptied_by_repeat
     guarded = await _pre_emission_outcome_guard(counted, owner) if counted.strip() else counted
     if not guarded.strip() and clean.strip() and not emitted_visible and not cutaway_emitted and not emptied_by_count:
@@ -8825,7 +8825,7 @@ def _strip_stray_closers(text: str) -> str:
 
 
 async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool, emitted_visible: bool,
-                              cutaway_emitted: bool, flush: bool = False) -> "tuple[_GuardedChunk, str]":
+                              cutaway_emitted: bool, flush: bool = False, in_quote: bool = False) -> "tuple[_GuardedChunk, str]":
     """N-6 (playtest, Med): a production answer in `((...))` restates the board ("the nominees are X and Y; Z holds the veto") and used to be cut by
     the A2 scene circuit-breaker with the "live feeds cut away" line. The breaker is for fabricated NARRATION, so aside text is exempt from it and
     from the cutaway line ONLY. It is still held to the truth: each COMPLETE aside is checked claim-by-claim against the live board STATE
@@ -8849,7 +8849,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
         outside = _strip_stray_closers(text)
         if not outside.strip():
             return _GuardedChunk(outside, scene_broken, cutaway_emitted, text, ()), held
-        g = await _emit_guarded_scene(outside, owner, scene_broken=scene_broken, emitted_visible=emitted_visible, cutaway_emitted=cutaway_emitted)
+        g = await _emit_guarded_scene(outside, owner, scene_broken=scene_broken, emitted_visible=emitted_visible, cutaway_emitted=cutaway_emitted, in_quote=in_quote)
         return _GuardedChunk(g.text, g.scene_broken, g.cutaway_emitted, text, _scene_ops(outside, g)), held
     out: "list[str]" = []
     consumed: "list[str]" = []
@@ -8880,7 +8880,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
             if not seg.strip():
                 out.append(seg)
                 continue
-            g = await _emit_guarded_scene(seg, owner, scene_broken=scene_broken, emitted_visible=shown, cutaway_emitted=ce)
+            g = await _emit_guarded_scene(seg, owner, scene_broken=scene_broken, emitted_visible=shown, cutaway_emitted=ce, in_quote=(in_quote and idx == 0))
             if g.scene_broken:
                 return _GuardedChunk(g.text, g.scene_broken, g.cutaway_emitted, text, ()), ""  # a fabricated scene cuts the whole chunk, as before
             ce = g.cutaway_emitted
@@ -11879,6 +11879,7 @@ async def _stream_agent_loop_impl(
                                         scene_broken=_scene_broken,
                                         emitted_visible=_emitted_visible,
                                         cutaway_emitted=_cutaway_emitted,
+                                        in_quote=_pd_qopen_pv(_round_emitted_text),  # ORW-1377: a quote an earlier chunk left open is speech, not narration
                                     )
                                     _scene_broken = _guarded.scene_broken
                                     _guarded, _cut_held = _hold_generic_cutaway(_guarded, _cutaway_emitted, _is_live_game)
@@ -12202,6 +12203,7 @@ async def _stream_agent_loop_impl(
                     scene_broken=_scene_broken,
                     emitted_visible=_emitted_visible,
                     cutaway_emitted=_cutaway_emitted,
+                    in_quote=_pd_qopen_pv(_round_emitted_text),  # ORW-1377
                     flush=True,
                 )
                 _scene_broken = _guarded.scene_broken
