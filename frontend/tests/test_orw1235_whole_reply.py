@@ -266,3 +266,34 @@ def test_the_detector_reads_the_middle_of_a_long_quotation_as_speech():
     fc = c._first_name_counts({"Bo Lane", "Ana Reed"})
     assert c._sentence_stages_absent_npc(" Bo Lane sits upstairs most nights.", facts, fc, quote_before='"') is None
     assert c._sentence_stages_absent_npc(" Bo Lane sits upstairs most nights.", facts, fc) == "Bo Lane"
+
+
+# ── REVIEW-J second pass: the reply is released only before the turn's metrics, after every belt that can alter it ─────────────────────────────────
+def test_a_token_capped_turn_delivers_the_corrected_outcome(monkeypatch):
+    _s2a(monkeypatch, "The house is still waiting on the competition.")
+    extra = {}
+    _run(monkeypatch, None, "", rounds=[{"deltas": ["Ana Reed takes the top spot tonight. ", "She grins."], "finish": "length"}], extra=extra)
+    assert any('"truncated"' in c for c in extra["chunks"])
+    text = _route_text(extra["chunks"])
+    assert "takes the top spot tonight" not in text and "She grins." in text and "The house is still waiting on the competition." in text
+    assert len(_prose_frames(extra["chunks"])) == 1
+
+
+def test_a_round_capped_turn_delivers_the_corrected_outcome(monkeypatch):
+    _s2a(monkeypatch, "The house is still waiting on the competition.")
+    calls = [{"name": "advanceGame", "arguments": "{}"}]
+    extra = {}
+    rounds = [{"deltas": ["Ana Reed takes the top spot tonight. ", "She grins."], "calls": calls}, {"deltas": [], "calls": calls}, {"deltas": [], "calls": calls}]
+    _run(monkeypatch, None, "", rounds=rounds, extra=extra)
+    assert any('"rounds_exhausted"' in c for c in extra["chunks"])
+    text = _route_text(extra["chunks"])
+    assert "takes the top spot tonight" not in text and "She grins." in text and "The house is still waiting on the competition." in text
+
+
+def test_an_empty_token_capped_turn_never_glues_two_lines(monkeypatch):
+    extra = {}
+    _run(monkeypatch, None, "", rounds=[{"deltas": [], "finish": "length"}], extra=extra)
+    frames = _prose_frames(extra["chunks"])
+    text = _route_text(extra["chunks"])
+    assert len(frames) == 1 and text.strip()
+    assert not (_PLAIN in text and text.strip() != _PLAIN), "the plain line is only ever the whole reply, never glued to another line"
