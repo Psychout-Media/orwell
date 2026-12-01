@@ -50,5 +50,7 @@ export function isCompOrCeremonyKind(k: LiveHouseEventKind | undefined): boolean
 export function eventStagingRoom(kind: string | undefined | null, playedGame: boolean): Room | null {
   if (kind === "nominations" || kind === "veto-draw" || kind === "veto-ceremony" || kind === "eviction") return "living-room";
   if ((kind === "hoh-competition" || kind === "veto-competition") && playedGame) return "backyard";
+  // ORW-1175: the champagne circle is a whole-house event in the living room like a ceremony - the engine seats every active houseguest and the player there for the whole circle (a played game only).
+  if (kind === "champagne-circle" && playedGame) return "living-room";
   return null;
 }

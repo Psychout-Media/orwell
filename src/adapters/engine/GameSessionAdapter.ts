@@ -10814,6 +10814,7 @@ export class GameSessionAdapter implements GameSession {
       this.presence?.set(me, "living-room"); this.presenceBase?.set(me, "living-room");
       // The tour's placement was a player-facing overlay only: when it ends the house goes back to the seats its own (untouched) movement gave it, so the tour leaves no trace on the week-1 society
       for (const [id, room] of this.presenceBase ?? []) if (id !== me && this.presence?.has(id)) { this.presence.set(id, room); this.presenceTenure?.set(id, 0); this.presenceZone?.delete(id); }
+      this.gatherForCeremony(true); // ORW-1175: the circle is a real gathering - the engine moves every active houseguest and the player into the living room now (and holds them there until it closes)
       this.persist();
       return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "Production calls the house to the living room for the champagne circle", detail: { speakers: [], index: 0, of: toastSpeakers(pe.order).length, called: true } } };
     }
@@ -10827,6 +10828,7 @@ export class GameSessionAdapter implements GameSession {
         pe.stage = "toast";
         s.champagneCircle = "gathered"; // the existing whole-house pin
         if (pe.stage === "toast") this.armMeetTheCast(); // ORW-690: with no tour the circle is still the meet-the-cast moment (it used to arm only on the tour's branch)
+        this.gatherForCeremony(true); // ORW-1175: the last arrival convenes the circle - everyone is moved into the living room by the engine
       }
       this.persist();
       const view = this.advanceView(null);
