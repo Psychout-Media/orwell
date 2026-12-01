@@ -1329,6 +1329,10 @@ export interface MomentPromptReq {
    * the entrance `voiced` and the prompt says so (no re-voicing, no upcoming speaker). Presentation only; absent/false => byte-identical.
    */
   entranceVoiced?: boolean;
+  /** ORW-1247 (world first, S2): the front end's per-turn opt-in (only sent under ORWELL_WORLD_FIRST). The narrator prompt stops inviting `feltMinutes`. Absent/false => byte-identical. */
+  worldFirst?: boolean;
+  /** ORW-1247 (world first): the `snapshotId` `settleWorld` returned for this turn, sent with `worldFirst`. Carried for the world block; ignored while the engine builds none. */
+  snapshotId?: string;
   /** ORW-1336 / ORW-1335: the player's own message this turn (never the narration), so the brief can say who it is aimed at and who it asks about. Presentation only; absent => byte-identical. */
   playerLine?: string;
   /** ORW-1336: the story's previous reply, to find the one houseguest who spoke last (the "you" of a two-person exchange). Read only with `playerLine`. */
@@ -2338,6 +2342,8 @@ export interface SearchForHouseguestResult { search: HouseSearchWalk; whereabout
  */
 export interface RoomCardView { room: string; name: string; look?: string; here: string[]; opensOnto: string[] }
 
+/** ORW-1357: the answer to `joinConversation`. */
+export interface JoinAnswer { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; who?: string; refused?: "asleep" | "private-talk" }
 /**
  * World first (ORW-1247, slice S1): why an engine-initiated houseguest move happened. `category` is filled for real in slice S3 (until then every engine caller passes its closest category); `source` is a short code naming
  * the engine path ("ceremony-gather", "tour", "walk-in", "approach", "premiere-circle"), never free text from hidden state.
@@ -2381,8 +2387,12 @@ export interface WhereaboutsView {
    * room-wide; the zone only scopes earshot.
    */
   zone?: string;
+  /** ORW-1357: present only when the live web tier opted this message into the zone-aware reading. */
+  zoneAware?: true;
+  /** ORW-1357: what this turn's zone join did, for the narrator's one fixed item (names only: no reason). Present only with `zoneAware`, only on a turn the join moved something or was refused. */
+  zoneJoin?: { moved: "player" | "houseguest" | "none"; zone: string; how?: "group" | "one" | "drift"; who?: string; refused?: "asleep" | "private-talk" };
   /** Who else is in the player's room (names only). A51: with the tells flag on, each may carry `tell` - the strongest closed-vocabulary tell kind (a word). */
-  present: Array<NamedRef & { tell?: string; /** ORW-1167: in a zoned room (the yard), true for a houseguest in another zone than the player: seen, not heard. Absent for everyone who hears (every un-zoned room). */ outOfEarshot?: true }>;
+  present: Array<NamedRef & { tell?: string; /** ORW-1167: in a zoned room (the yard), true for a houseguest in another zone than the player: seen, not heard. Absent for everyone who hears (every un-zoned room). */ outOfEarshot?: true; /** ORW-1357: the far houseguest's zone name (public flavor: "poolside"), present only with `outOfEarshot`. */ zone?: string }>;
   /**
    * Each room the player has SIGHTLINE into (eyeshot — 0077 Phase 2) and who is in it (names only). The
    * open public core sees across itself + into the hallway mouth; a CLOSED door is opaque and never
@@ -3618,7 +3628,14 @@ export interface GameSession {
    * Clock-per-message (2026-11-05): the front-end announces ONE player message ({messageId}, its stable id); the announcement steps the in-game clock one message-step (~5 minutes), idempotent per id
    * (`accepted: false` for a repeat). From the first announcement on, commits bill the clock nothing - the clock is paid per PLAYER MESSAGE, not per engine mutation. FE clock infra, not a model lever.
    */
-  noteMessage(req: { messageId: string; withIds?: readonly string[]; bedTrades?: boolean; worldFirst?: boolean }): { accepted: boolean; beatSeq: number; reason?: string };
+  noteMessage(req: { messageId: string; withIds?: readonly string[]; bedTrades?: boolean; worldFirst?: boolean; zoneAware?: boolean }): { accepted: boolean; beatSeq: number; reason?: string };
+  /**
+   * ORW-1357 (determination, version 2): the player's own zone follows what the player DID, inside a zoned room. The live web tier calls it once per player message, AFTER `noteMessage` and BEFORE the prompt is built; the call also
+   * opts that message into the zone-aware reading (the with-you statement, the earshot set, the zone on far houseguests). `text` is the player's words (read only by the engine's existing "go to / walk over to X" parser: rule A),
+   * `callOver` the houseguests the player calls over (rule B), `addressed` the one the message is addressed to at its very start (rule B); a plain mention sets none. Refused (`refused`) when the target is asleep or in a
+   * locked private talk; `who` is who the move or refusal is about. Zone only: never a room, no game time, no random draw; idempotent per `messageId`. FE infra, not a model lever.
+   */
+  joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string }): JoinAnswer;
   /**
    * World first (ORW-1247, S1): settle the world for the message `noteMessage` opened with `worldFirst: true`. Applies last turn's deferred room moves, then freezes the snapshot (`turnFacts`); from here until the next
    * settle any ENGINE-initiated move into or out of the player's room is deferred. Idempotent per messageId (a retry returns the stored view). A message that did not opt in freezes nothing (`snapshotId: ""`, `reason`).

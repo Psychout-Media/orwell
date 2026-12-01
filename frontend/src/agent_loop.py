@@ -5337,12 +5337,14 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
             _far_dropped = [i for i in ids if i in _far_ids]
             if _far_dropped:
                 ids = [i for i in ids if i not in _far_ids]
-                logger.info(f"[orwell] auto-record: dropped out-of-earshot withIds {_far_dropped} (ORW-1167 - engine zone, seen not heard) user={owner}")
+                from src import fold_ledger as _fl_far
+                _fl_far.note_far_drop(len(_far_dropped), not ids)  # ORW-1357: counted, and named for what it is (not a "solo turn")
+                logger.info(f"[orwell] {_fl_far.FAR_DROP_LOG_PREFIX} {len(_far_dropped)} dropped from the scene record{' (nobody left: the turn is logged without a scene)' if not ids else ''} (ORW-1167/ORW-1357 - engine zone, seen not heard) ids={_far_dropped} user={owner}")
                 if not ids:
-                    from src import fold_ledger as _fl_far
                     if session_id is not None:
                         _fl_far.note_belt_declined(owner, session_id)
                     _fl_far.note_scene_nobody(owner)
+                    _fl_far.note_far_nobody(owner)
                     return False
         if present_ids is not None:
             _off_scene = [i for i in ids if i not in present_ids]
@@ -5882,7 +5884,21 @@ async def _faith_build_start_snapshot(owner):
             return None
         t = _faith_time_block(gs)
         t["asOf"] = "turn-start"
-        return {"time": t, "board": {k: gs.get(k) for k in _FAITH_PRESENCE_FIELDS if k in gs}}
+        board = {k: gs.get(k) for k in _FAITH_PRESENCE_FIELDS if k in gs}
+        try:  # ORW-1247 (world first): the room and company the narrator's prompt was built from are the turn's frozen snapshot, not a read taken after the engine moved on
+            from src.settings import world_first_enabled as _wf_on_j
+            from src import world_first_turn as _wft
+            _facts = _wft.facts_for_owner(owner) if _wf_on_j() else None
+            if _facts is not None:
+                if isinstance(_facts.get("room"), str) and _facts["room"] and "room" in board:
+                    board["room"] = _facts["room"]
+                # the engine's `here` is awake-only and the board's `present` lists sleepers too: sleepers stay, marked asleep
+                board["present"] = _wft.present_from_facts(board.get("present"), [a.get("id") for a in (gs.get("asleep") or []) if isinstance(a, dict)], _facts) if "present" in board else None
+                if board["present"] is None:
+                    board.pop("present")
+        except Exception as _fs_exc:
+            _failsoft_note("agent_loop:_faith_build_start_snapshot:world-first", _fs_exc)
+        return {"time": t, "board": board}
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_faith_build_start_snapshot", _fs_exc)
         return None
