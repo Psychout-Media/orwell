@@ -259,6 +259,6 @@ def test_leak_scrub_records_each_sentence_it_removes_without_the_text(caplog):
 
 def test_fourth_wall_guard_records_its_cut():
     from src import agent_loop as al, guard_cuts
-    rr, kept, did = al._strip_fourth_wall("u6", 1, "Sam waves. As an AI I cannot say. Then he sits.", "Sam waves. As an AI I cannot say. Then he sits.")
+    rr, kept, did = al._strip_fourth_wall("u6", 1, "As an AI, I cannot say. Sam waves. Then he sits.", "As an AI, I cannot say. Sam waves. Then he sits.")  # ORW-1360: a game turn acts on the opening sentence only
     assert did and "As an AI" not in kept
     assert guard_cuts.snapshot()["fourth-wall"]["cuts"] == 1

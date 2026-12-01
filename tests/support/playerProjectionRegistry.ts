@@ -74,6 +74,7 @@ export const PLAYER_PROJECTION_REGISTRY: readonly ProjectionEntry[] = [
   { method: "preSeedCast", coveredBy: "pre-game", note: "pre-game warm of the cast; a no-op refusal once started (liveSentinel sweeps)" },
   { method: "preSeedNextSeason", coveredBy: "pre-game", note: "next-season warm; liveSentinel sweeps" },
   { method: "noteMessage", coveredBy: "receipt", note: "{accepted, beatSeq} - no text" },
+  { method: "noteReplyDelivered", coveredBy: "receipt", note: "ORW-1160: FE infra; returns only { shown: number } (a count) - no text, no ids, no game state" },
   { method: "recordDaySummary", coveredBy: "write-back", note: "FE write-back; bare status result" },
   { method: "recordEpisodeTitles", coveredBy: "write-back", note: "ORW-807 FE write-back after the crown; bare status result" },
   { method: "recordWorldSnapshot", coveredBy: "write-back", note: "FE write-back; bare status result" },

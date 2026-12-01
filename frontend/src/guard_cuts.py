@@ -61,6 +61,26 @@ def record_cut(guard_id: str, text: str, owner=None, *, corrected: Optional[str]
         pass
 
 
+_would: Dict[str, int] = {}   # ORW-1360: rule name -> sentences an ordinary-chat rule WOULD have removed from game text (kept on a game turn; a count only)
+
+
+def record_would_cut(rule: str, n: int = 1) -> None:
+    """ORW-1360: count sentences a rule that is off (or narrowed) on game turns would have matched. Rule name and number only, never the text; nothing is cut. Never raises."""
+    try:
+        if n <= 0:
+            return
+        with _lock:
+            key = str(rule) if (str(rule) in _would or len(_would) < _MAX_GUARDS) else "overflow"
+            _would[key] = _would.get(key, 0) + int(n)
+    except Exception:  # failsoft-ok: a counter never breaks the reply
+        pass
+
+
+def would_snapshot() -> dict:
+    with _lock:
+        return dict(sorted(_would.items()))
+
+
 def take_question_cut(owner) -> bool:
     """True once if a cut this turn removed a sentence carrying a question to the player (consumed, with a short expiry)."""
     try:
@@ -110,3 +130,4 @@ def reset_for_tests() -> None:
         _turn_cuts.clear()
         _turn_chars.clear()
         _last_guard.clear()
+        _would.clear()
