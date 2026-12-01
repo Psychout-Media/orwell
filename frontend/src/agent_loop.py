@@ -12467,6 +12467,7 @@ async def _stream_agent_loop_impl(
             _round_emitted_text += _ts_held
             full_response += _ts_held
             _pd_whole_done = True  # ORW-1370: a released paragraph IS what the redo showed (the plain line below must not follow it)
+            _emitted_visible = _round_visible_emitted = True  # ORW-1366: a paragraph released at the round's end IS visible text (an empty-looking turn would otherwise skip the casting finalize)
             yield f'data: {json.dumps({"delta": _ts_held})}\n\n'
         if _pd_whole_redo and not _pd_whole_done:  # ORW-1235: nothing of the redo survived to show: the plain line takes the held draft's place
             from src.predisplay_check import whole_reply_fallback as _pd_fb_fn3
