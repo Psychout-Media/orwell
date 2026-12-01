@@ -1,4 +1,4 @@
-"""ORW-1011 C3 - COMMIT FROM THE PLAN for scene records and houseguest moves (flag ORWELL_COMMIT_FROM_PLAN, default OFF).
+"""ORW-1011 C3 - COMMIT FROM THE PLAN for scene records and houseguest moves (flag ORWELL_COMMIT_FROM_PLAN, default ON since ORW-1242).
 
 Before the reply, ONE small JSON call names the scene the player's message starts (who it is with, its kind, one sentence of what the PLAYER said or did) and any houseguest
 the player's words send to a room. The pure C1 checker (`orwell_scene_plan.check_plan`) trims it against engine state (present, awake, known ids, rooms): it may only
@@ -49,12 +49,15 @@ _STASH_TTL_S = 300.0
 
 
 def enabled() -> bool:
-    """On when ORWELL_COMMIT_FROM_PLAN is set OR the runtime setting `commit_from_plan_enabled` is true (read per call)."""
-    if os.environ.get("ORWELL_COMMIT_FROM_PLAN", "0").strip().lower() in ("1", "true", "on", "yes"):
+    """ON by default (ORW-1242: the repo default is what production runs). `ORWELL_COMMIT_FROM_PLAN=0|false|off|no` or the runtime setting `commit_from_plan_enabled` set false turns it off (read per call)."""
+    raw = os.environ.get("ORWELL_COMMIT_FROM_PLAN", "").strip().lower()
+    if raw in ("0", "false", "off", "no"):
+        return False
+    if raw in ("1", "true", "on", "yes"):
         return True
     try:
         from src.settings import get_setting
-        return bool(get_setting("commit_from_plan_enabled", False))
+        return bool(get_setting("commit_from_plan_enabled", True))
     except Exception:  # failsoft-ok: plan-commit-fail-soft - a settings read that fails means OFF, the ordinary belts
         return False
 
