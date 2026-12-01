@@ -731,6 +731,8 @@ async def update_casting(fields: dict | None = None, user: str | None = None) ->
                # normalizes synonyms (pronouns/gender/…) and validates the value; dropping it
                # here silently severed the schema-advertised field from the engine (PR #1346).
                "genderPresentation",
+               # ORW-1176: the player's age and look, asked during casting ("unstated" = declined).
+               "playerAge", "playerAppearance",
                # The cast photo is the FIRST casting step (optional/skippable): the FE records
                # how it was handled — "uploaded" (photo finalized) or "skipped". A plain string
                # scalar, so the generic `elif str(value).strip()` branch below carries it through.

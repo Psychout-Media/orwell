@@ -880,6 +880,16 @@ export interface UpdateCastingReq {
    * Never gates `ready`/`finalizable` — a player may decline to answer.
    */
   genderPresentation?: string;
+  /**
+   * ORW-1176: the player's age, as they said it (digits, e.g. "34"), or `"unstated"` when they chose not to say. Asked during
+   * casting; `finalize` seats the player with it (an "unstated" or unreadable age takes a seeded producer-assigned age, never 0).
+   */
+  playerAge?: string;
+  /**
+   * ORW-1176: the player's look in their own words (build, hair, what they wear), or `"unstated"` when they chose not to say.
+   * Asked during casting; `finalize` seats the player with it (an "unstated" look takes a seeded producer-assigned look, never blank).
+   */
+  playerAppearance?: string;
 }
 
 /** Where the casting interview stands (0050) — Vault-free; it echoes only the player's own words. */
@@ -899,6 +909,11 @@ export interface CastingStatusView {
    * circuit minted a default-archetype "floater with no stats" after only name+photo. Vault-free.
    */
   finalizable: boolean;
+  /**
+   * ORW-1176: true once the player's age AND look are on file (a recorded "unstated" counts: they were asked). The front end's
+   * automatic finalize waits for it so no player reaches the game with age 0 or a blank look. Never gates `ready`/`finalizable`.
+   */
+  identityOnFile?: boolean;
   /**
    * Scalar fields this update OVERWROTE — an already-captured value replaced by a different one
    * (audit C8's third sub-item). Present only on the `updateCasting` that caused it, so the
