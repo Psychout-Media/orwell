@@ -17,7 +17,7 @@ The cause was not the narrator's context. That chat already carried a `season_st
 | Store | Scoping | Before | ORW-1206 | Test (`frontend/tests/`) |
 |---|---|---|---|---|
 | Staged scene folds (`fold_ledger._PENDING`, persisted in `orwell_belt_state.json`) | (owner, chat), no season | **Unsafe: the root cause** | Cleared on every season reset. A fold anchored above the chat's newest `season_start` row is dropped at settle, so the fix holds even if the reset ran with the services down. | `test_orw1206_season_leftovers.py` (reset, anchored, settle) |
-| Deferred-fold retry queue (`chat_helpers._DEFERRED_FOLDS`) | owner | **Unsafe** | Cleared on reset | same file |
+| Deferred-fold retry queue (`chat_helpers._DEFERRED_FOLDS`) | owner | **Unsafe** | Cleared on reset (ORW-1206) | same file |
 | Text that names people in an engine write (`recordInteraction`, `surfaceInformationTo`, off-screen texture, day summary) | none; the engine checked ids only | **Unsafe** | A roster guard on `orwell_engine._call` refuses a former houseguest who is not on the current roster. The refusal is logged as a RED soft-fail, and the model gets a corrective tool error. | `test_orw1206_season_leftovers.py` (b) |
 | Chat rows fed to a model (`Session.get_context_messages`) | chat; `season_start` row | **Unsafe by default**: only callers that asked got the current season | The current season is the default. A fork opts out. | `..._current_season_by_default`, `test_orw718_new_season_context.py` |
 | Pending season boundary (`_PENDING_SEASON_BOUNDARY`) | owner, in memory | **Unsafe across a restart** | Persisted in the belt state | `..._boundary_survives_a_restart` |
