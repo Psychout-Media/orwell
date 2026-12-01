@@ -18,6 +18,11 @@ _lock = threading.Lock()
 _counts: Dict[str, int] = {}
 _chars: Dict[str, int] = {}
 _question_cut: Dict[str, float] = {}
+_turn_cuts: Dict[str, list] = {}   # owner -> the cut texts of the running turn (memory only, never logged), for the post-turn "was it voiced" checks
+_last_guard: Dict[str, str] = {}   # sentence hash -> guard id of the latest cut (bounded), so the speaker-turn seam knows WHY a head was cut
+_turn_chars: Dict[str, int] = {}
+_MAX_TURN_CUTS = 40
+_MAX_HASHES = 400
 _MAX_GUARDS = 200
 _QUESTION_TTL_S = 180.0
 
@@ -41,6 +46,13 @@ def record_cut(guard_id: str, text: str, owner=None, *, corrected: Optional[str]
                 gid = "overflow"
             _counts[gid] = _counts.get(gid, 0) + 1
             _chars[gid] = _chars.get(gid, 0) + n_chars
+            _turn_chars[_key(owner)] = _turn_chars.get(_key(owner), 0) + n_chars
+            tl = _turn_cuts.setdefault(_key(owner), [])
+            if len(tl) < _MAX_TURN_CUTS:
+                tl.append(str(text or ""))
+            if len(_last_guard) >= _MAX_HASHES:
+                _last_guard.clear()
+            _last_guard[sentence_hash(text)] = gid
             if "?" in str(text or ""):
                 _question_cut[_key(owner)] = time.monotonic()
         from src import log_rings
@@ -59,6 +71,31 @@ def take_question_cut(owner) -> bool:
         return False
 
 
+def take_turn_cuts(owner) -> list:
+    """The texts the guards cut this turn (consumed). In memory only; the callers use them to ask whether a beat was VOICED by the model, never to show or log."""
+    with _lock:
+        _turn_chars.pop(_key(owner), None)
+        return _turn_cuts.pop(_key(owner), [])
+
+
+def turn_cut_chars(owner) -> int:
+    """Characters the guards cut so far this turn (read only)."""
+    with _lock:
+        return _turn_chars.get(_key(owner), 0)
+
+
+def heavy_cut(owner, shown_chars: int, *, min_cut: int = 200, ratio: float = 3.0) -> bool:
+    """True when the guards removed most of the model's reply this turn (at least `min_cut` chars and `ratio` times what the player was shown): the answer is gone, not trimmed."""
+    cut = turn_cut_chars(owner)
+    return cut >= min_cut and cut >= ratio * max(0, int(shown_chars))
+
+
+def cut_by(text: str) -> Optional[str]:
+    """The id of the guard that last cut exactly this sentence, or None (not recorded: a structural cut such as the presence wall)."""
+    with _lock:
+        return _last_guard.get(sentence_hash(text))
+
+
 def snapshot() -> dict:
     """{guard_id: {"cuts": n, "chars": n}} for the doctor / admin health."""
     with _lock:
@@ -70,3 +107,6 @@ def reset_for_tests() -> None:
         _counts.clear()
         _chars.clear()
         _question_cut.clear()
+        _turn_cuts.clear()
+        _turn_chars.clear()
+        _last_guard.clear()

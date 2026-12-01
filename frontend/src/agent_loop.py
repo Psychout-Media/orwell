@@ -2491,6 +2491,9 @@ def _strip_fourth_wall(owner, round_num: int, round_response: str, clean: str):
         if idx >= 0:
             round_response = round_response[:idx] + kept + round_response[idx + len(clean):]
         _fw.note_withheld()
+        for _m in _fw._SENTENCE.finditer(clean):  # ORW-1208: every removed sentence is recorded (guard id, hash, chars; never the text)
+            if _fw.is_fourth_wall_sentence(_m.group(0)):
+                _guard_cuts.record_cut("fourth-wall", _m.group(0), owner)
         logger.info(f"[orwell] fourth-wall sentence dropped round={round_num} chars={n}")
         _note_belt(owner, "fourth-wall-dropped")
         return round_response, kept, True
@@ -7306,7 +7309,10 @@ def _cut_markup_keeping_one_space(rx, text: str) -> str:
     return combined.sub(repl, text)
 
 
-def _scrub_game_leak(text: str) -> str:
+_NO_RECORD = object()
+
+
+def _scrub_game_leak(text: str, record_owner=_NO_RECORD) -> str:
     """Drop whole sentences that are operator asides / tool-process narration; keep the rest
     verbatim (delimiters preserved). Used both on the live stream and on the saved message.
 
@@ -7342,7 +7348,15 @@ def _scrub_game_leak(text: str) -> str:
         if _SEASON_CONTINUITY_RE.search(p):
             return False
         return True
-    return "".join(p for p in parts if _keep_sentence(p))
+    if record_owner is _NO_RECORD:
+        return "".join(p for p in parts if _keep_sentence(p))
+    kept_parts = []
+    for p in parts:  # ORW-1208: the live-stream call records each sentence it removes (guard id, hash, chars; never the text); the saved-message call does not, so a cut is counted once
+        if _keep_sentence(p):
+            kept_parts.append(p)
+        elif p.strip():
+            _guard_cuts.record_cut("leak-scrub", p, record_owner)
+    return "".join(kept_parts)
 
 
 # ── T0-5 (#1771 F3) — inline-planning / debugger-monologue leak scrub ────────────────────
@@ -7815,13 +7829,17 @@ def _mirror_placeholder_cut(round_response: str, text: str):
     return round_response, cut
 
 
-def _turn_seam_apply(seam, pre: str, post: str, round_response: str) -> "tuple[str, str]":
+def _turn_seam_apply(seam, pre: str, post: str, round_response: str, owner=None) -> "tuple[str, str]":
     """ORW-1028 - run the speaker-turn seam over one chunk (`pre` as the guards received it, `post` as they left it). Returns (text to emit, round_response with the seam's whole-part
     cuts erased, so the stored text equals what is shown). Fail-open: a hiccup emits `post` unchanged."""
     try:
         out = seam.feed(pre, post)
+        for old, new in seam.take_reheads():  # ORW-1208: a re-headed paragraph reads the same in the stored text (reload == live)
+            idx = round_response.rfind(old)
+            if idx >= 0:
+                round_response = round_response[:idx] + new + round_response[idx + len(old):]
         for cut in seam.take_cuts():
-            _guard_cuts.record_cut("speaker-turn-seam", cut, None, corrected="turn dropped whole")  # ORW-1208: the amplifier is counted, with hash and chars, never silent
+            _guard_cuts.record_cut("speaker-turn-seam", cut, owner, corrected="turn dropped whole")  # ORW-1208: the amplifier is counted, with hash and chars, never silent
             idx = round_response.rfind(cut)
             if idx >= 0:
                 round_response = round_response[:idx] + round_response[idx + len(cut):]
@@ -9386,8 +9404,8 @@ async def _pd_redo_with_keepalive(*args):
 
 
 _QUESTION_CUT_RETRY = (
-    "A safety check withheld a sentence of your last draft that carried a question to the player, so your reply ended without it. Ask that question once more now, in fresh wording, "
-    "as the last line of your reply. Do not repeat anything the player has already read, and do not state clock times (name the part of the day instead)."
+    "A safety check withheld part of your last draft (a question to the player, or a houseguest's answer to them), so your reply ended without it. Give it once more now, in fresh wording, "
+    "as the end of your reply: the answer from someone who is in the player's room, the question as the last line. Do not repeat anything the player has already read, and do not state clock times (name the part of the day instead)."
 )
 
 
@@ -10398,6 +10416,7 @@ async def _stream_agent_loop_impl(
     # `max_tokens_budget` settings) — that each narration LLM call then sends. Non-game platform chat
     # resolves no policy ⇒ byte-identical (no reasoning override on the general assistant).
     _call_class = "casting" if game_mode == "casting" else ("narration" if _is_live_game else None)
+    _guard_cuts.take_turn_cuts(owner)  # ORW-1208: this turn starts with no remembered cut text
     _guard_cuts.take_question_cut(owner)  # ORW-1208: a stale question-cut flag from an earlier turn never triggers this turn's correction
     _TURN_IS_CASTING.set(game_mode == "casting")  # ORW-1208: the game-state text guards (zero-clock) stand down on the casting interview
     _token_policy = None
@@ -11388,7 +11407,7 @@ async def _stream_agent_loop_impl(
                                 _visible_emitted_len = len(round_response)
                             _complete, _game_buf = _split_complete_sentences(_game_buf, release_number_dot=_opener_halt)
                             if _complete:
-                                _clean = _scrub_game_leak(_complete)
+                                _clean = _scrub_game_leak(_complete, record_owner=owner)
                                 # T0-5: the inline-planning/debugger-monologue scrub, gated on this
                                 # round's reasoning channel having come back empty (see the function's
                                 # docstring — a model WITH a genuine reasoning channel is untouched).
@@ -11498,7 +11517,7 @@ async def _stream_agent_loop_impl(
                                         round_response = _round_emitted_text + (_guarded_text or "")
                                         _pd_tail = _game_buf + _pd_tail  # the unterminated remainder of this chunk is also unshown: scan it for a tool opener too
                                         _game_buf = ""
-                                    _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response)  # ORW-1028
+                                    _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response, owner)  # ORW-1028
                                     _round_emitted_text += _guarded_text or ""
                                     _shown_piece = _guarded_text or ""
                                     if _guarded_text:
@@ -11711,7 +11730,7 @@ async def _stream_agent_loop_impl(
         # nothing the round produced is left unshown or leaks through.
         if _scrub_active and _game_buf:
             _pre_scrub_tail = _game_buf
-            _clean = _scrub_game_leak(_game_buf)
+            _clean = _scrub_game_leak(_game_buf, record_owner=owner)
             # T0-5: same inline-planning/debugger-monologue scrub as the mid-loop emit above.
             _clean = _scrub_inline_planning_leak(
                 _clean, reasoning_empty=not round_reasoning.strip(),
@@ -11795,7 +11814,7 @@ async def _stream_agent_loop_impl(
                         if _di >= 0:
                             round_response = round_response[:_di] + round_response[_di + len(_pd_cut):]
                     _guarded_text = _pd_kept
-                _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response)  # ORW-1028
+                _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response, owner)  # ORW-1028
                 _round_emitted_text += _guarded_text or ""
                 if _guarded_text:
                     full_response += _guarded_text
@@ -11927,10 +11946,17 @@ async def _stream_agent_loop_impl(
         round_texts.append(cleaned_round)
 
         # ORW-1208: a guard cut removed a sentence that carried a question to the player (the casting interview's closing question): ONE bounded re-voice instead of a silent hole.
-        if (_is_live_game or _scrub_active) and not tool_blocks and not _question_cut_retry_used and _guard_cuts.take_question_cut(owner):
+        if (_is_live_game or _scrub_active) and not tool_blocks and not _question_cut_retry_used and (_guard_cuts.take_question_cut(owner) or _guard_cuts.heavy_cut(owner, len(_round_emitted_text))):
             _question_cut_retry_used = True
             logger.info(f"[orwell] a guard cut a question to the player - one in-turn correction round {round_num} user={owner}")
-            messages.append({"role": "system", "content": _QUESTION_CUT_RETRY})
+            _qc_truth = ""
+            try:
+                from routes import chat_helpers as _qc_ch
+                _qc_segs = _qc_ch._reground_segments(_qc_ch._desync_key(owner))
+                _qc_truth = (" " + _qc_segs[-1]) if _qc_segs else ""  # the engine truth a guard queued for this cut, if any
+            except Exception:  # failsoft-ok: the correction goes without the extra line
+                _qc_truth = ""
+            messages.append({"role": "system", "content": _QUESTION_CUT_RETRY + _qc_truth})
             yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
             continue
 
@@ -14516,7 +14542,7 @@ async def _stream_agent_loop_impl(
             _desync_tool_names = {ev.get("tool") for ev in (tool_events or [])
                                   if isinstance(ev, dict) and ev.get("tool")}
             _desync_progressed = bool(_desync_tool_names & _PROGRESSION_TOOLS)
-            await record_post_turn_desync_check(owner, _turn_narration_full, _desync_progressed)
+            await record_post_turn_desync_check(owner, _turn_narration_full, _desync_progressed, pre_guard_narration="\n".join(_guard_cuts.take_turn_cuts(owner)))  # ORW-1208: "was it voiced" reads what the model wrote, not only what the guards left
         except Exception as _desync_err:
             logger.warning(f"[orwell] post-turn desync check failed: {_desync_err}")
 
