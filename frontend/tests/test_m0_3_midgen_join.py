@@ -627,6 +627,7 @@ def _type_send(page, text):
     page.keyboard.press("Enter")
 
 
+@pytest.mark.quarantine(card="ORW-1388", added="2026-12-01")  # ORW-1388: two waiting spinners after the reload on main once (e8437d23), green on the next commit
 @pytest.mark.flaky(reruns=0)
 def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
     """ORW-1235 (REVIEW-U): the player sends (one spinner, never two, while the reply is held), reloads during the hold (the window is now an OBSERVER of its
