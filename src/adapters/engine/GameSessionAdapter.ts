@@ -8320,13 +8320,13 @@ export class GameSessionAdapter implements GameSession {
     const s = this.live;
     if (!this.houseTourEnabled || !tourFree(s) || s!.playedGame !== true || !this.presence || !this.house) return;
     const away = this.notYetArrived();
-    const step = `${s!.premiereEntrance!.arrived}:${this.seenMessageIds.length}`;
+    const step = "tour"; // ORW-1221: one stable spot per houseguest for the whole tour (no re-roll on a player message or an arrival)
     const hold = this.talkHoldNow(); // ORW-1194 (plan 3.10 rule 4: the player's own say is not overruled): a private talk in progress is respected by the tour; the partner stays and no one else is placed in the held room
     for (const n of this.house.npcs) {
       if (this.seatOf(n.id) !== "active" || away?.has(n.id)) continue;
       if (hold && n.id === hold.npc) { if (this.presence.get(n.id) !== hold.room) this.presence.set(n.id, hold.room); continue; }
       let room = tourRoomFor(this.gameSeed ?? 0, n.id, step);
-      if (hold?.private && room === hold.room) room = this.presence.get(n.id) !== hold.room ? (this.presence.get(n.id) as Room) : "living-room";
+      if (hold?.private && room === hold.room) room = this.presence.get(n.id) !== hold.room ? (this.presence.get(n.id) as Room) : hold.room === "living-room" ? "kitchen" : "living-room"; // ORW-1221: never "move" an outsider into the held room itself
       if (this.presence.get(n.id) === room) continue;
       this.presence.set(n.id, room);
       this.presenceTenure?.set(n.id, 0);

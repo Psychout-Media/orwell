@@ -167,3 +167,39 @@ describe("the tour: flag off is the old premiere", () => {
     expect(liveOf(s).champagneCircle).toBe("gathered");
   });
 });
+
+describe("ORW-1221: the tour placement does not re-roll on every player message", () => {
+  const presenceOf = (s: GameSessionAdapter) => new Map((s as unknown as { presence: Map<string, string> }).presence);
+  it("after the player has walked in, three more player messages move nobody, over several seeds", () => {
+    for (const seed of [2, 4, 6, 8, 10, 12]) {
+      const s = start(seed);
+      toWalkedIn(s);
+      s.whereabouts(); // a read places the arrived houseguests
+      const before = presenceOf(s);
+      for (const m of ["m2", "m3", "m4"]) { s.noteMessage({ messageId: m }); s.whereabouts(); }
+      const after = presenceOf(s);
+      const moved = [...before].filter(([id, room]) => id !== "player" && after.get(id) !== room).map(([id]) => id);
+      expect(moved, `seed ${seed}: nobody moves because the player spoke`).toEqual([]);
+    }
+  });
+  it("an arrival does not re-roll the houseguests who were already inside", () => {
+    for (const seed of [2, 4, 6, 8, 10, 12]) {
+      const s = start(seed);
+      toWalkedIn(s);
+      s.whereabouts();
+      if (pe(s).arrived >= pe(s).order.length) continue;
+      const before = presenceOf(s);
+      const inside = new Set(pe(s).order.slice(0, pe(s).arrived)); // the newcomer is placed for the first time and is not in this set
+      step(s);
+      s.whereabouts();
+      const after = presenceOf(s);
+      const moved = [...before].filter(([id, room]) => inside.has(id) && after.get(id) !== room).map(([id]) => id);
+      expect(moved, `seed ${seed}`).toEqual([]);
+    }
+  });
+  it("placement is still a real draw: some houseguest stands outside the common area for a given spot", () => {
+    let out = 0;
+    for (let i = 0; i < 200; i++) if (!isCommonArea(tourRoomFor(1, `x${i}`, "tour"))) out++;
+    expect(out).toBeGreaterThan(0);
+  });
+});
