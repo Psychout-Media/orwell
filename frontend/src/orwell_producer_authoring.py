@@ -248,7 +248,23 @@ async def run_authoring(owner: Optional[str]) -> dict:
     """Resolve the live deps and deepen the producer. Silent no-op (not accepted) when no model resolves
     — the engine's seeded producer floor then stands byte-identically, exactly like when no provider is
     configured. The producer is player-INDEPENDENT (the same off-camera voice for everyone); the player's
-    identity is never threaded in. Never raises."""
+    identity is never threaded in. Never raises.
+
+    ORW-1212: when the casting interview already deepened the producer (the pre-game buffer, held so the casting
+    voice did not change mid-interview), that overlay is written now with no model call."""
+    try:
+        from src import orwell_pregame_buffer as _B
+        from src import orwell_warm_ledger as _L
+        held = await _B.take_producer(owner)
+        if held:
+            from src import orwell_engine as _eng
+            res = await _eng.record_producer_profile(held, user=owner)
+            _B.drop(owner, _L.PREGAME_PRODUCER)  # adopted once, never twice
+            if isinstance(res, dict) and res.get("accepted"):
+                logger.info("[producer-authoring] adopted the producer persona deepened during the casting interview")
+                return {**res, "adopted": True}
+    except Exception as e:  # failsoft-ok: the live deepening below runs instead, as before
+        logger.info("[producer-authoring] buffered producer persona not adopted: %s", e)
     try:
         # Reuse the SHARED background-utility completion resolver (the same one zeitgeist / off-screen
         # texture use) — an image-only / absent endpoint resolves to None ⇒ a clean no-op. BOTH the

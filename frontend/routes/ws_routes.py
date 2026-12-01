@@ -72,6 +72,15 @@ from src.orwell_engine import DECISION_KINDS as _DECISION_KINDS  # ONE source (o
 
 # ── monkeypatchable seams (kept module-level so tests can swap them without a booted app) ──────────
 
+def _server_build() -> str:
+    """The deployed build id (short SHA) for the hello ack (ORW-1342); never raises."""
+    try:
+        from src.orwell_version import get_build
+        return str(get_build() or "")
+    except Exception:
+        return ""
+
+
 def _auth_disabled() -> bool:
     """True when the operator turned auth off (``AUTH_ENABLED=false``). Mirrors the parse the rest of
     the FE uses; single-tenant then, so every socket is the one ``default`` bucket."""
@@ -704,6 +713,7 @@ async def ws_session(websocket: WebSocket) -> None:
             await send({"t": "ack", "cid": cid, "d": {
                 "canonicalId": canonical, "adopted": adopted,
                 "beatSeq": sock["beatSeq"], "live": live,
+                "build": _server_build(),   # ORW-1342: lets the page tell a deploy restart from a plain drop
             }})
             return True
 

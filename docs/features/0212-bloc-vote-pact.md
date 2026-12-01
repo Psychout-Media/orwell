@@ -1,7 +1,8 @@
 # 0212 - The bloc vote: allies agree a target in a scene and vote it together
 
 > **Status:** **Spec for Ryne, before build** (ORW-972, 2026-11-26; Kevin's decision: design a real bloc vote rather than settle for shielding only). No shipping code is in this PR. Amends 0043 (emergent blocs) and 0107 / 0172 (named alliances, group life) once approved.
-> **Executable spec:** [`0212-bloc-vote-pact.feature`](./0212-bloc-vote-pact.feature) (spec-only until slice 1 wires it).
+> **Executable spec:** [`0212-bloc-vote-pact.feature`](./0212-bloc-vote-pact.feature) (wired, ORW-1340; the calibration scenario is `@pending`, measured on a runner).
+> **Build (ORW-1340, 2026-12-01):** slices 2-4 are built behind `ORWELL_BLOC_PACT=1` (default OFF until the section 5 gates pass); slice 1's report is `tests/calibration/blocPactReport.test.ts`. Choices made where this note is silent are listed on ORW-1340 as open questions for Ryne.
 
 ## 1. Problem (measured, on the ORW-972 card)
 

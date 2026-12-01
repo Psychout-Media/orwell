@@ -10,6 +10,7 @@ import type { EntityId } from "../domain/ids";
 import type { RandomnessSource } from "../ports/RandomnessSource";
 import type { KnowledgeService } from "../ports/KnowledgeService";
 import { PRESENCE, MOVEMENT_PERSONALITY, MOVEMENT_INTENT } from "./presenceConstants";
+import { classifyMove, SCARCE_CROWD, type MoveCategory } from "./roomEvents";
 
 /** A tiny deterministic string hash (FNV-1a) — pure, draws no rng. Used only to seat zones reproducibly. */
 function zoneHash(s: string): number {
@@ -128,6 +129,8 @@ export interface MovementPull {
   weight: number;
   /** `true` ⇒ keep DISTANCE (de-weight their room) rather than seek it. Default `false` ⇒ drawn toward. */
   avoid?: boolean;
+  /** ORW-1247 (S3): this pull is a ROUTINE's haunt (a usual place and time), not an agenda. Read only to name the reason of a move; changes no weight. */
+  routine?: boolean;
 }
 
 /** A houseguest's full motivation this tick (feature 0078): the set of others they have an agenda about. */
@@ -195,6 +198,10 @@ export interface PresenceDeps {
   previousZones?: ReadonlyMap<EntityId, Zone> | null;
   /** The per-game salt (the game seed) for the deterministic fresh-seat fallback (issue #792). */
   zoneSalt?: string | number;
+  /**
+   * ORW-1247 (S3): when supplied, each houseguest who really MOVES gets the reason category of the winning pull written here (read off state already computed; no rng, no placement change). ABSENT => no work, byte-identical.
+   */
+  reasonsOut?: Map<EntityId, MoveCategory>;
 }
 
 /** The signed social deviation from center, used by both the move-rate and seek-pull nudges. */
@@ -275,6 +282,17 @@ function intentMoveProb(base: number, pursuit: number): number {
   const I = MOVEMENT_INTENT;
   const raised = base + Math.min(1, pursuit) * I.pursuitMoveBias * I.moveIntentStrength;
   return Math.max(M.moveProbFloor, Math.min(M.moveProbCeil, raised));
+}
+
+/** ORW-1247 (S3): why this houseguest left `here` for `chosen`, read off the pulls and the crowd already in view (no rng). Agenda chasing and avoiding win; then a routine haunt; then a crowded room left for an emptier one. */
+function reasonOfMove(id: EntityId, here: Room, chosen: Room, intent: MovementIntent | null, placed: ReadonlyMap<EntityId, Room>, previous: Occupancy | null): MoveCategory {
+  let scheme = false, routine = false;
+  for (const pull of intent ?? []) {
+    if (pull.avoid ? placed.get(pull.target) === here : placed.get(pull.target) === chosen) { if (pull.routine) routine = true; else scheme = true; }
+  }
+  let atHere = 0, atThere = 0;
+  if (previous) for (const [other, r] of previous) { if (other === id) continue; if (r === here) atHere++; else if (r === chosen) atThere++; }
+  return classifyMove({ pull: { scheme, routine }, crowded: atHere + 1 >= SCARCE_CROWD && atThere * 2 < atHere + 1 });
 }
 
 /**
@@ -364,6 +382,7 @@ export function assignRooms(
       if (roll <= 0) { chosen = candidates[i]!; break; }
     }
     if (here && chosen !== here) { movers++; if (calm && moveOrigin === null) moveOrigin = here; }
+    if (deps.reasonsOut && here && chosen !== here) deps.reasonsOut.set(id, reasonOfMove(id, here, chosen, intent, next, previous));
     next.set(id, chosen);
   }
   if (calm) { // restore the stable (caller) insertion order the rotation scrambled - pinned first, then `active` order

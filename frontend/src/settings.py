@@ -101,6 +101,9 @@ DEFAULT_SETTINGS = {
     # Casting in the background: the most check-driven re-shoots one face may get (the in-pass one plus the upgrader's).
     # ORW-1205 (Kevin 2026-12-01): 1, the in-pass re-shoot only (one retry per NPC per season); 0 turns them off.
     "portrait_check_reshoot_cap": 1,
+    # ORW-1337: how many cast-authoring model calls run at once (the concurrency trial, 2 toward 5 on the DeepSeek API;
+    # clamped 1..8). 4 halves the 15-card wall measured at 2; each run logs a `[cast-authoring] trial:` line to compare.
+    "cast_author_concurrency": 4,
     # ORW-1205: the most cast photos one season may generate (all paths; the player's own photo is outside it).
     "portrait_season_image_budget": 20,
     "portrait_gemini_fallback": False,  # ORW-480: allow the Gemini chat route when GPT Image fails (off: a fallback image can carry a visible watermark)

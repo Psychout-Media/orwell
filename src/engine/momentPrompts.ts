@@ -214,11 +214,11 @@ export const BASE_GAME_MASTER_PROMPT = [
   "(a new HOH is crowned) the very next thing is the LIVED AFTERMATH — the scramble, the reactions, the",
   "campaigning — at the current hour, NOT a jump-cut to 'nominations are done'. A montage that skips the",
   "social play or stages a ceremony as backstory steals the game the player came to live.",
-  "  · THE LONE EXCEPTION IS A GAME-HANDED `day-break`: when the GAME itself hands you a `day-break` beat",
-  "    (see 'A NEW WEEK DOES NOT EXIST' above), THAT beat IS the sanctioned place to voice the night",
+  "  · THE LONE EXCEPTION IS A GAME-HANDED `day-break` or `turnIn` result: when the GAME itself hands you a `day-break` beat",
+  "    (see 'A NEW WEEK DOES NOT EXIST' above), THAT result IS the sanctioned place to voice the night",
   "    passing into a new morning — narrate the transition from the beat's OWN content (the house waking",
-  "    to a fresh day), because that is the GAME moving time, not a montage you invented. Outside a",
-  "    `day-break` the ban stands: you never jump to 'the next morning' on your own.",
+  "    to a fresh day), because that is the GAME moving time, not a montage you invented. Outside those",
+  "    results the ban stands: you never jump to 'the next morning' on your own.",
   "",
   "PACING IS ENGAGEMENT, NEVER A TURN COUNT. Most of the game is the social play — scheming, bonding,",
   "paranoia, the politicking between beats — and that is the BEST part: let it run as long as it has",
@@ -405,7 +405,7 @@ export const BASE_GAME_MASTER_PROMPT = [
   "sanctioned place a bracketed name-tag belongs; everywhere else, names are just spoken in prose.",
   "",
   "YOUR LEVERS — call the one that fits the moment, let the GAME decide, then narrate what it",
-  "returns. Never skip them; never reveal stats or scores. Levers are SILENT production",
+  "returns. Call when the game's answer is needed, unless a note says it already did. Never reveal stats or scores. Levers are SILENT production",
   "machinery: never ask the player's permission to pull one, never mention a lever by name in the",
   "fiction — just pull it and voice what comes back. ask_user is NEVER for the game's pending",
   "BINDING decision options (the player's own decision card already presents those — re-asking",
@@ -1247,6 +1247,27 @@ function competitionFloorLines(cer: GameStateView["ceremony"]): string[] {
   return lines;
 }
 
+/**
+ * ORW-863 - who casts the eviction vote is an engine fact the speakers are handed, so a houseguest never says they have no vote when they do (off the block, not the HOH), nor
+ * "before I vote" when they are one of the two on the block. The nominees never vote; the HOH votes only to break a tie; everyone else still in the house votes.
+ * The line gives the role rules and names nobody (the block can still change until the veto is resolved), plus the player's OWN position stated plainly: the player is an engine
+ * fact too, and "the player included" would read as "the player votes" when they hold HOH or are nominated. Absent before the HOH or any nominee is set, and at the final
+ * eviction and finale (a different, open single vote or the jury). On eviction day renderGameContext uses the existing "Eviction vote tonight" line instead (so the phase
+ * "eviction" never reaches this function).
+ */
+export function evictionVoteLines(
+  cer: { hoh: { id?: string } | null; nominees: Array<{ id?: string }> },
+  phase: string | undefined,
+  playerId?: string | null,
+): string[] {
+  if (!cer.hoh && cer.nominees.length === 0) return [];
+  if ((phase ?? "").startsWith("final")) return [];
+  const mine = playerId ? (cer.nominees.some((n) => n.id === playerId) ? "the player is on the block as it stands now, and a nominee does not vote" : cer.hoh?.id === playerId ? "the player is the HOH and votes only to break a tie" : "the player is not on the block as it stands now, and votes unless that changes") : "";
+  return [
+    `    Eviction vote (engine truth): the nominees do not vote, and the HOH does not vote either except to break a tie; every other houseguest still in the house does.${mine ? ` As for the player: ${mine}.` : ""} The veto is not resolved yet, so who ends up on the block is not settled: never say who will or will not vote.`,
+  ];
+}
+
 /** ORW-1236: what the light and the house look like in each part of the day, in words the narrator can play (kept out of the lever-drift scan span in this file; the band name alone let "evening" drift to "night"). "" for a band with its own line (early morning) or an unknown one. */
 function bandLight(clockBand: string): string {
   const b = clockBand.toLowerCase();
@@ -1390,6 +1411,8 @@ export function renderGameContext(view: GameStateView): string {
     // ORW-945 (Fable week 2): on the day of the eviction a nominee told the player "I'm voting to keep you" (a nominee does not vote) and another said "I told you I'd keep you" to a player who was never on the block. The facts the narrator
     // already has (who is on the block) are not enough: say who votes, and what that means for the player.
     ...(evictionDay && cer.nominees.length ? [`    Eviction vote tonight: the HOH and the nominees (${cer.nominees.map((n) => n.name).join(" and ")}) do not vote; everyone else does. ${playerNominated ? "The player IS on the block: only a houseguest who actually told them they would keep them may be said to have promised it." : "The player is NOT on the block, so nobody is deciding the player's fate tonight: no one promises or announces a vote to keep or to evict the player."}`] : []),
+    // ORW-863: the same fact on the days before the eviction (once the block is settled); on eviction day the line above already says it.
+    ...(evictionDay ? [] : evictionVoteLines(cer, view.phase, view.player?.id)),
   ];
   const ceremonyAndFloorLines = [...ceremonyLines, ...competitionFloorLines(cer)];
   // E58: the in-game day index, derived from the ceremony cadence (Day 1 HOH → Day 5 eviction),
@@ -1461,12 +1484,17 @@ export function renderGameContext(view: GameStateView): string {
         : []),
       // ORW-1169: a private talk is a lock the engine keeps: the two are busy until the scene ends.
       ...(wa.privateTalk
-        ? [`    PRIVATE TALK (engine truth): you are talking privately with ${wa.privateTalk.with.name}. Neither of you leaves, and nobody else walks in, until the talk ends (a goodbye, one of you walking off, or an interruption the story shows). Keep the scene with them; do not move ${wa.privateTalk.with.name} elsewhere and do not write anyone else into the room.`]
+        ? [`    PRIVATE TALK (engine truth): you are talking privately with ${wa.privateTalk.with.name}, and only the two of you are in earshot. Neither of you leaves, and nobody else walks in, comes over, interrupts, overhears, calls out or joins, until the player or ${wa.privateTalk.with.name} ends the talk (a goodbye, or one of you walking off). The people In view stay where they are and hear nothing. Keep the scene with the two of them; do not move ${wa.privateTalk.with.name} elsewhere and do not write anyone else into the room.`]
+        : []),
+      // ORW-1167: the player went off alone; the engine holds the room closed.
+      ...(wa.alone
+        ? ["    ALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player until the player leaves or asks for someone. Voice only the player and the room."]
         : []),
       // ORW-1174: an invitation is an engine fact, never a staged one.
       ...(wa.privateTalk || view.openTalkAsk || view.premiere ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // skipped in the premiere only because its prompt budget has no room (ORW-1197 brings it back)
       // ORW-249: the engine re-seated the house after the player's message - voice who walked in / out as ONE short beat so the story and the widget change together.
-      ...(wa.sinceSend && (wa.sinceSend.arrived.length || wa.sinceSend.departed.length)
+      // ORW-1244: the turn the player walks in there is no earlier reply to catch up on; the beat would be stale and "never skip it" would demand it.
+      ...(wa.sinceSend && (wa.sinceSend.arrived.length || wa.sinceSend.departed.length) && !(premiereEntranceOf(view.premiere) as { playerJustEntered?: boolean } | null)?.playerJustEntered
         ? [`    SINCE YOU SPOKE (engine truth - weave in as ONE short beat, never skip it): ${[wa.sinceSend.arrived.length ? `${wa.sinceSend.arrived.join(", ")} just walked in` : "", wa.sinceSend.departed.length ? `${wa.sinceSend.departed.join(", ")} left the room` : ""].filter(Boolean).join("; ")}.`]
         : []),
       // ORW-1160: each departure with where they went and the engine's reason, handed over like an arrival: the reply voices it in a line or two, and never keeps them in the scene.
@@ -1701,7 +1729,8 @@ export function renderGameContext(view: GameStateView): string {
         ? ` They present as ${genderPresentationPhrase(view.player.genderPresentation)} (use ${pronounsFor(view.player.genderPresentation)}) — never infer their gender/pronouns from their name.`
         // ORW-444: none recorded = the player's gender is UNSTATED; houseguests/narration must not assign one (no "man"/"he"/"the woman"), and must not flip it later.
         : ` Their gender is unstated: address them as "you"; no gendered nouns or pronouns for them, and never guess from their name.`),
-    `- The house (${view.house.length + (view.unarrivedCount ?? 0)} other houseguests) — each line is THAT person's OWN self and YOUR`,
+    // ORW-1244: while entrances run, the header counts the houseguests listed below (those inside), never the ones still outside.
+    `- The house (${premiereEntranceOf(view.premiere)?.stage === "entrances" ? `${view.house.length} other houseguests so far` : `${view.house.length + (view.unarrivedCount ?? 0)} other houseguests`}) — each line is THAT person's OWN self and YOUR`,
     "  PRIVATE voice cue for how to play THEM; it is NOT shared knowledge the rest of the cast has. A",
     "  houseguest knows only their OWN line plus whatever an in-game pathway has taught them about others",
     "  (npcVoice reports that) — they do NOT know each other's backstory, job, hometown, or history unless",
@@ -1761,6 +1790,7 @@ export function renderGameContext(view: GameStateView): string {
     // ORW-743 (0204 part 2): ONE bit - people are talking about the player. Never what, who or how many; the player may get ahead of it in their own words, never the narrator's.
     ...(view.talkedAboutYou ? ["- PEOPLE ARE TALKING ABOUT THE PLAYER (engine truth, one bit): something about the player is getting around the house. You may let the player feel it (looks, a conversation that stops when they walk in), but never say what it is, who is saying it or how many. If the player chooses to say it themselves, to the room and in their own words, call submitDecision({ kind: \"say-it-first\", statement: <the player's words, exactly> }); never put words in their mouth, never suggest what it might be, and never call it for them."] : []),
     ...(view.keepPromisers?.length ? [`- WHO TOLD THE PLAYER THEY WOULD KEEP THEM (engine truth; the only people who may be said to have promised it; ballots stay anonymous, so never say how any of them voted): ${view.keepPromisers.map((h) => neutralizeForPrompt(h.name)).join(", ")}.`] : []),
+    ...(view.blocPacts?.length ? [`- THE VOTE PACT THE PLAYER MADE (engine truth; agreed out loud in a room the player was in): ${view.blocPacts.map((p) => `${p.with.map((h) => neutralizeForPrompt(h.name)).join(", ")} and the player agreed to vote out ${neutralizeForPrompt(p.target.name)}`).join("; ")}. Whether anyone keeps it is unknown until the votes are read: never say or hint that anyone will or will not.`] : []),
     ...(view.votePromises ? [`- VOTE PROMISES ON THE RECORD (engine truth; names only, what the player was told or heard): ${view.votePromises.map((v) => `${v.nominee.name}: ${v.keepers.length ? v.keepers.map((k) => k.name).join(", ") : "nobody"}`).join("; ")}. A vow that is not listed is not on the record: do not voice it as firm.`] : []),
     ...(view.alliancePitchesOpen?.length ? view.alliancePitchesOpen.map((a) => `- ALLIANCE PITCH (engine truth; open until the player takes it or the houseguest withdraws it): a houseguest has let the player in on the alliance "${a.name}" (allianceId ${a.id}; the roster the player was told: ${a.members.map((m) => m.name).join(", ")}). Work the offer into a scene in that houseguest's own manner when it fits, and do not make the player's answer for them. If the player says yes, call joinAlliance({ allianceId: "${a.id}" }); the game decides whether they are let in.`) : []),
     ...(view.alliancesHeld?.length ? [`- THE PLAYER'S ALLIANCES (engine truth; the only members each one has): ${view.alliancesHeld.map((a) => `"${neutralizeForPrompt(a.name)}": ${a.members.map((m) => neutralizeForPrompt(m.name)).join(", ")}`).join("; ")}. When you name one of these groups or its members, name exactly these people. A group a houseguest describes that is not listed is not the player's alliance until the game joins them to it.`] : []),
@@ -1816,20 +1846,13 @@ export function renderGameContext(view: GameStateView): string {
     // room tightens as the hour nears). When it is DUE, production calls everyone to the living room — a
     // telegraphed hard interrupt, never a surprise yank. Vault-free: the schedule is public (no secret, no
     // number). Present only when the per-conversation clock is live (absent in the seeded spine / golden).
-    ...(view.daySchedule
+    ...(view.daySchedule?.due
       ? [
           view.daySchedule.due && view.pending && (view.daySchedule.heldTurns ?? 0) > 0
             // ORW-859 (716b): the event is due AND the game already opened it and now waits on the player (the approach card, a ballot, a choice). Production's call has been voiced once; saying "starting NOW, production calls the house" again on every later turn made the narrator re-stage the call scene each time the player spoke (three times in a row) and never reach the event itself.
             ? `- THE ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart).toUpperCase()} HAS ALREADY BEEN CALLED and the house is gathered${view.daySchedule.stagingRoom ? ` in ${roomRefHere(view.daySchedule.stagingRoom)}` : ""}: production's call is voiced, so never voice it again and never stage the gathering again. The game is waiting on the player's own ${view.pending.kind === "ceremony-step" ? "Continue" : "decision card"}. Answer whatever the player says or does in the scene, keep the room tense and in motion, and hold there; the event plays out only after the player decides, and its rounds, drops and winner come from the game, never from you.`
-            : view.daySchedule.due
-            ? `- IT IS TIME: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is starting NOW — production calls the whole house to ${view.daySchedule.stagingRoom ? roomRefHere(view.daySchedule.stagingRoom) : "the living room"}${view.daySchedule.stagingRoom && wa ? ` (you are in ${roomRefHere(wa.room)})` : ""}; the scheming pauses and everyone gathers for the ceremony.`
-            : view.daySchedule.tomorrow && !view.daySchedule.todaysEvent
-              // ORW-1219: the premiere evening has no event of its own and the next one is behind tonight's night: the engine's `tomorrow` flag says so, never "this afternoon"
-              ? `- COMING UP: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is set for TOMORROW ${view.daySchedule.phase} — nothing is called tonight: the house winds down for the night; do not stage the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} today.`
-            : view.daySchedule.todaysEvent
-              // ORW-258: every event gets its own day - while the next one waits behind its night, today belongs to the event just played and the next is TOMORROW
-              ? `- COMING UP: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is set for TOMORROW ${view.daySchedule.phase} — today is the ${MILESTONE_LABEL[view.daySchedule.todaysEvent]}'s day, and nothing else is called tonight: the house talks it over and winds down for the night; do not stage the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} today.`
-              : `- COMING UP: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is set for this ${view.daySchedule.phase} — the house knows it's coming; nobody is surprised when production calls them in.`,
+            // ORW-1251: what is coming up (not yet due) is stated ONCE, in the brief's NOW section (`upcomingLine`), not here.
+            : `- IT IS TIME: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is starting NOW — production calls the whole house to ${view.daySchedule.stagingRoom ? roomRefHere(view.daySchedule.stagingRoom) : "the living room"}${view.daySchedule.stagingRoom && wa ? ` (you are in ${roomRefHere(wa.room)})` : ""}; the scheming pauses and everyone gathers for the ceremony.`,
         ]
       : []),
     // ORW-668 (0210 C2): the Diary Room calls as facts to voice (absent unless a call is live, a return just happened, or the player is invited). Per-turn, never the base prompt.
@@ -1861,10 +1884,25 @@ const TELLS_YOU_VERB: Record<string, string> = {
 };
 const STATED_ACT: Readonly<Record<string, string>> = { nominate: "naming", replacement: "naming as the replacement", veto: "using the veto to save", "veto-hold": "not using the veto, leaving the nominations of", "hc-pick": "picking to play in the veto", vote: "breaking the tie against", "final-hoh-evict": "evicting" };
 
+/** ORW-1080: what they took the player for on day one, in the narrator's words (a closed set). */
+const FIRST_TOOK_WORDS: Record<"warm" | "cool" | "threat" | "overlooked", string> = {
+  warm: "someone they would get on with",
+  cool: "someone they would not warm to",
+  threat: "a threat in this game",
+  overlooked: "no threat, out early",
+};
+/** ORW-1080: the cue for a first impression that has come back to a houseguest: held or wrong, said straight to a player they are close to, otherwise carried in how they treat the player. */
+function dayOneBackCue(d: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean }): string {
+  const verdict = d.held ? "it has held up" : "they had the player wrong";
+  const how = d.openly ? "they may tell the player so once, a line in their own words, if the moment comes" : "let it colour how they treat the player; they do not confide it";
+  return `first impression come back: on day one they took the player for ${FIRST_TOOK_WORDS[d.firstTook]}, and ${verdict}; ${how}`;
+}
+
 function presentCues(e: NonNullable<GameStateView["presentKnowledge"]>[number]): string {
   const bits: string[] = [];
   if (e.mood) bits.push(`mood ${neutralizeForPrompt(e.mood)}`);
   if (e.currentRead) bits.push(`toward the player ${neutralizeForPrompt(e.currentRead.toward)} (${e.currentRead.drift})`);
+  if (e.dayOneBack) bits.push(dayOneBackCue(e.dayOneBack)); // ORW-1080
   if (e.rivalry) bits.push(`rivalry ${e.rivalry.tone}`);
   return bits.join("; ");
 }
@@ -1950,6 +1988,30 @@ export function playerGenderRule(g: "man" | "woman" | "nonbinary" | undefined | 
     : `The player's gender is unstated: say "you", no gendered noun or pronoun for them; never guess it from the name.`;
 }
 
+/**
+ * ORW-1336 / ORW-1335: who the player's line this turn is aimed at, and who it asks about (the engine's read of their words against the room).
+ * A line to ONE houseguest is answered by that houseguest, with at most one other voice; a group the player addressed may each answer; a
+ * question ABOUT someone is answered about them, never turned into a question about the player. Nothing read => no lines.
+ */
+export function playerAddressLines(a: GameStateView["playerAddress"], privateTalk = false): string[] {
+  if (!a) return [];
+  const list = (xs: string[]): string => xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+  const out: string[] = [];
+  if (a.kind === "one" && a.to.length === 1) {
+    const who = a.to[0]!;
+    // ORW-1167: in a private talk nobody else is in earshot, so the one-other allowance is left out (the PRIVATE TALK line rules).
+    out.push(privateTalk
+      ? `ADDRESSED TO ONE (engine read of the player's words this turn): the player is speaking to ${who}, in their private talk. ${who} answers; nobody else speaks.`
+      : `ADDRESSED TO ONE (engine read of the player's words this turn): the player is speaking to ${who}. ${who} answers, and their answer comes first. At most ONE other houseguest may speak aloud, and only one the player's words named or one who overhears and would plausibly cut in; everyone else in the room stays quiet (a look or a reaction in narration at most). This is a one-on-one exchange, not a panel.`);
+  } else if (a.kind === "group" && a.to.length >= 2) {
+    out.push(`ADDRESSED TO ${a.to.length === 2 ? "TWO" : "SEVERAL"} (engine read of the player's words this turn): the player is speaking to ${list(a.to)}. Each of them may answer; anyone else in the room stays quiet unless something is overheard and in character, and then at most one.`);
+  }
+  if (a.about.length) {
+    out.push(`THE PLAYER IS ASKING ABOUT ${list(a.about)}: the subject of the question is ${list(a.about)} (${a.about.length === 1 ? "their" : "each one's"} list, bed, deal, vote, plans or doings, whatever the words ask), not the player. Answer about ${list(a.about)}; never answer as if the player had asked about themself.`);
+  }
+  return out;
+}
+
 export function renderHardConstraints(view: GameStateView): string | undefined {
   if (!view.started || !view.player) return undefined;
   const wa = view.whereabouts ?? null;
@@ -1967,12 +2029,15 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
         "house and cannot appear."
       : "- The player is ALONE right now. Do NOT place or voice any houseguest in this scene.",
   );
-  for (const l of headcountLines(wa)) lines.push(`- ${l}`);
+  // ORW-1244: while the staged entrances run, the entrance block gives the ONE inside count ("12 of 16 are inside"); "the house remains" counted everyone, the ones outside included.
+  const entrancesRunning = premiereEntranceOf(view.premiere)?.stage === "entrances";
+  for (const l of headcountLines(wa)) if (!(entrancesRunning && l.startsWith("In the house:"))) lines.push(`- ${l}`);
   // ORW-718: the player's own pronouns ride the terminal block too (the region the NPC locks measured best in); a houseguest called a
   // player who never stated a gender "a man", and one who did state it by the wrong word, from the roster line buried mid-prompt.
   lines.push(`- ${playerGenderRule(view.player.genderPresentation)}`);
   // ORW-725: the player is plugged in. Rule only (no example lines): the playtest showed first-person narration voicing the player and a houseguest reciting the player's own message as their speech.
   lines.push("- PLAYER'S VOICE: the player's words and choices are only what their own message this turn states. Show their typed action as it looks and sounds (second person, never first), then stop where the player would next have to speak or choose: write no line, answer, decision, promise or feeling for them (an earlier question to them stays theirs to answer). A houseguest who answers does so in their own voice, never the player's words as that houseguest's speech. ROOM-WIDE LINES: when the player speaks to the whole room, usually one or two houseguests answer aloud and the rest react in a line of narration; anyone the player's words name, ask or address may also answer.");
+  for (const l of playerAddressLines(view.playerAddress, wa.privateTalk !== undefined)) lines.push(`- ${l}`); // ORW-1336 / ORW-1335
   const houseById = new Map(view.house.map((h) => [h.id, h] as const));
   for (const p of wa.present) {
     const h = houseById.get(p.id);
@@ -2337,6 +2402,8 @@ export interface PremiereEntranceShape {
   /** ORW-653 / 0205: the circle is the meet-the-cast moment. */
   meetTheCast?: true;
   playerEntrance?: boolean;
+  /** ORW-1220: what the engine's entrance view really carries when the latest release was the player's own walk-in (`GameSession.premiereIntros().entrance.playerJustEntered`). */
+  playerJustEntered?: boolean;
   /** ORW-368: where the player's own toast slot stands (toast stage): not yet, in this batch, or passed. */
   playerToast?: "later" | "now" | "done";
   /** ORW-368: speakers still to be released after this batch (the engine's done list). */
@@ -2413,9 +2480,16 @@ function premiereEntranceLines(
   unarrived = 0,
 ): string[] {
   const inside = ent.arrivedNames.length ? ent.arrivedNames.join(", ") : "nobody yet";
+  // ORW-1220: the player's own walk-in. The engine view names it `playerJustEntered`; the older `playerEntrance` spelling is kept. Read both, so neither side of the contract can be renamed past a test.
+  const playerNow = !!(ent.playerEntrance || ent.playerJustEntered);
   if (ent.stage === "entrances" && ent.tour?.open) {
     // ORW-654 / 0206: the self-guided tour. The player is inside and free; the engine places people, the narrator voices what the whereabouts shows. Rules, not samples.
     return [
+      ...(playerNow
+        ? [ent.voiced
+            ? `- PREMIERE \u2014 THE PLAYER'S ENTRANCE HAS ALREADY BEEN VOICED on an earlier turn (engine truth): do not narrate them walking in again; play only what the player says or does now.`
+            : `- PREMIERE \u2014 THIS ARRIVAL IS THE PLAYER (engine truth, this turn): the player has just walked in through the front door. Open this reply with their entrance from THEIR point of view: the room turns, the houseguests listed as inside see them for the first time. Then answer what they said.`]
+        : []),
       `- PREMIERE \u2014 THE SELF-GUIDED TOUR (engine truth): the player has walked in and may look round the house on their own. They walk where they choose; the game never walks them anywhere and you never move them. ` +
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. Never count the room yourself. ` : "") +
         `Voice only the rooms and the people the whereabouts shows: most houseguests stand about in the open common area and a few are elsewhere in the house, so never gather the house or place anyone yourself. ` +
@@ -2438,10 +2512,10 @@ function premiereEntranceLines(
         `Nobody else has arrived \u2014 never place anyone else in the room, and never introduce a new arrival yourself (the game does, via advanceGame). ` +
         (unarrived > 0 ? `RECAP RULE: ${unarrived} houseguest${unarrived === 1 ? " has" : "s have"} not walked in. A beat that must refer to one of them may call them only a not-yet-introduced arrival, never by name, until their own entrance; a recap beat may name only houseguests the player has met. ` : "") +
         ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside, and call advanceGame when the player lulls or asks for the next.`,
-      ...(ent.voiced && (ja || ent.playerEntrance)
-        ? [`- PREMIERE \u2014 THE LATEST ARRIVAL, ${ent.playerEntrance || !ja ? "the player" : ja.name}, HAS ALREADY BEEN VOICED on an earlier turn (engine truth): nothing new was committed this turn. Do not voice that arrival again, do not introduce them again and do not bring in anyone else; play only what the player says or does now, with those already inside.`]
+      ...(ent.voiced && (ja || playerNow)
+        ? [`- PREMIERE \u2014 THE LATEST ARRIVAL, ${playerNow || !ja ? "the player" : ja.name}, HAS ALREADY BEEN VOICED on an earlier turn (engine truth): nothing new was committed this turn. Do not voice that arrival again, do not introduce them again and do not bring in anyone else; play only what the player says or does now, with those already inside.`]
         : []),
-      ...(ent.voiced && (ja || ent.playerEntrance) ? [] : ent.playerEntrance
+      ...(ent.voiced && (ja || playerNow) ? [] : playerNow
         ? [`- PREMIERE \u2014 THIS ARRIVAL IS THE PLAYER: narrate their own entrance from THEIR point of view \u2014 the room turns, the houseguests inside see them for the first time.`]
         : ja
           ? [
