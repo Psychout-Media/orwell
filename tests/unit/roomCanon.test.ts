@@ -8,6 +8,7 @@ import { buildSandbox } from "../support/sandbox";
 import { ROOM_CANON_FEATURE_MAX, roomCanonProposal, roomCanonSection } from "../../src/engine/roomCanon";
 import { emptyCanonLedger, recordCanon } from "../../src/engine/canonLedger";
 import { HOUSE_ROOMS } from "../../src/domain/house";
+import { forbiddenCanonTerm } from "../../src/domain/houseFixtures";
 import type { MomentPromptView } from "../../src/ports/GameSession";
 
 /**
@@ -230,5 +231,20 @@ describe("the write-back reaches the engine over the MCP boundary (four-place wi
     await expect(server.callTool("recordRoomCanon", { feature: "a rug" })).rejects.toThrow(/roomId/);
     const extra = (await server.callTool("recordRoomCanon", { roomId: "kitchen", feature: "a rug", hiddenFactId: "x" })) as { accepted: boolean; reason: string };
     expect(extra).toEqual({ accepted: false, reason: "bad-shape" });
+  });
+});
+
+describe("ORW-1229: a dinner plate is room texture, a plate device is not", () => {
+  it("the canon lexicon passes everyday plates and still fences license / name / armor plates", () => {
+    for (const t of ["plate of food held at the edge of the rug", "plate on the slab table", "empty plates stacked by the sink"]) expect(forbiddenCanonTerm(t)).toBeUndefined();
+    for (const t of ["a license plate on the wall", "brass name plate by the door", "armor plate under the bed"]) expect(forbiddenCanonTerm(t)).toBe("plate");
+    expect(forbiddenCanonTerm("a hidden hatch")).toBeDefined();
+  });
+
+  it("the engine records the refused prod shapes", () => {
+    const g = played();
+    const r = HOUSE_ROOMS.find((x) => x !== "diary-room")!;
+    expect(g.recordRoomCanon({ roomId: r, feature: "plate on the slab table" }).accepted).toBe(true);
+    expect(g.recordRoomCanon({ roomId: r, feature: "a license plate on the wall" })).toEqual({ accepted: false, reason: "lexicon" });
   });
 });
