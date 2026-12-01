@@ -64,7 +64,7 @@ describe("a betrayal rumor records its victim from the real betrayal event (play
       const victim = betrayed(s).find((x) => room(s).includes(x))!;
       const { o: bystander } = await tellTheRoom(s, victim);
       return heardTold(s, bystander) ? { s, victim, bystander } : undefined;
-    }, wfScan([15, 4, 13], // ORW-1154 drift: probe 1-16 on the merged tree found only 15 reaches it. ORW-1159 on the ORW-995 cast: probe found 4, 13 (seeds 1-20; main's 15, 16, 18 do not reach it with the tether)
+    }, wfScan([12, 5, 7, 4, 13], // ORW-1175: the champagne circle seats the whole house at the premiere, which moves the seeded draws again; probed one per process on that tree: seeds 1, 2, 4, 10, 11, 13, 14 do not reach it, seed 12 does and passes; main's 5, 7, 4, 13 (ORW-1228 drift probe on the tree without the circle) follow as fallbacks. ORW-1159 had 4, 13 (seeds 1-20)
        "a played season where the player breaks a deal at the secret ballot and the bystander hears the told rumor"));
     const at = found.at.s, v = found.at.victim, o = found.at.bystander;
     const deal = dealsOf(at).find((d) => d.status === "broken" && d.brokenBy === PLAYER && d.parties.includes(v)) as Deal & { secretVote?: boolean };

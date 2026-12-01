@@ -7,6 +7,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import { Orchestrator } from "../../src/composition/orchestrator";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { renderGameContext } from "../../src/engine/momentPrompts";
+import { upcomingLine } from "../../src/engine/showBrief";
 import { nextMilestone, MILESTONE_LABEL, DAY_SCHEDULE } from "../../src/engine/daySchedule";
 import { resolvePending } from "../support/answerPending";
 import { PLAYER } from "../../src/domain/ids";
@@ -82,8 +83,11 @@ Then("the day schedule names the coming ceremony and its in-game phase", functio
 
 Then("the narrator is primed that the ceremony is coming", function (this: BbWorld) {
   const ds = this.dscSandbox!.session.getGameState().daySchedule!;
-  assert.ok(this.dscContext!.includes(MILESTONE_LABEL[ds.next]), "the narrator context names the ceremony");
-  assert.match(this.dscContext!, /COMING UP|IT IS TIME/, "the narrator context telegraphs it");
+  // ORW-1251: what is coming up is stated once, in the brief's NOW section (`upcomingLine`); the game context carries only the due call ("IT IS TIME").
+  const said = (ds.due ? this.dscContext! : upcomingLine(ds)) ?? "";
+  assert.ok(said.includes(MILESTONE_LABEL[ds.next]), "the narrator's facts name the ceremony");
+  assert.match(said, /Coming up|IT IS TIME/i, "the narrator's facts telegraph it");
+  assert.doesNotMatch(this.dscContext!, /COMING UP/, "and the game context does not say it a second time");
 });
 
 Then("the ceremony is marked due", function (this: BbWorld) {

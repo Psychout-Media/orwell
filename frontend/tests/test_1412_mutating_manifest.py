@@ -55,6 +55,7 @@ def _admin_tool_names() -> set[str]:
 # as mutating and MUST be in the manifest — see the module docstring.
 READ_ONLY_TOOLS = frozenset({
     # Pure reads / Vault-free projections.
+    "turnFacts",  # ORW-1247 S1: a pure read of the frozen turn snapshot
     "getGameState", "gameStatus", "stateDelta", "playerTagline", "finaleView", "hallOfFame",
     "getMomentPrompt", "recallSceneMemories", "getVisibleStateFor", "renderScene",
     "socialRead", "socialInitiatives", "whereabouts", "premiereIntros", "seasonRecap",
@@ -75,6 +76,8 @@ READ_ONLY_TOOLS = frozenset({
     # which an engine-only PR skips — the lever-drift trap — so it landed latent on main until an
     # FE-touching PR ran fe-unit.)
     "recordCastGenesis",
+    # ORW-1160: FE infra at the delivery point; records which narrated moves the player saw in hidden saved state. Not a game action, no beat advance, nothing the HUD renders.
+    "noteReplyDelivered",
     "recordWorldSnapshot", "recordNpcTraits", "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "groupsAwaitingWords", "recordAllianceName", "allianceNameTickets", "recordDaySummary", "dayLedger", "recordOffscreenSceneTexture", "recordCompetitionFiction",
     # #1626 (increment 3): `recordProducerProfile` is an FE-driven write-back that DEEPENS the
     # OFF-CAMERA producer persona — it moves only the seeded producer's public voice prose, which
@@ -171,7 +174,7 @@ def test_the_current_mutator_set_is_pinned():
     expected = {
         "advanceGame", "submitDecision", "updateCasting", "createCharacter",
         "recordInteraction", "runCompetition", "surfaceInformationTo", "diaryRoom", "recordImageBeat",
-        "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "resolvePlayerMove", "searchForHouseguest",
+        "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "settleWorld", "resolvePlayerMove", "searchForHouseguest",
         "makeDeal", "formAlliance", "joinAlliance", "askJuror",
         "exposeSecret", "tradeSecret", "confront", "accuseTie", "callInFavor", "askToTalkAlone",
         "manageSandbox", "raiseSpectatorChoice",

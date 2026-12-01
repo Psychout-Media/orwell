@@ -10,6 +10,7 @@ import { recordClaim, DEDUCED_CLAIM_CONFIDENCE, type BeliefStore } from "./belie
 import type { BondStore } from "./bondRecord";
 import type { PlanStore } from "./dealPlans";
 import { lapseAssurancesAtRoll } from "./assurances";
+import { lapsePactsAtRoll } from "./blocPacts";
 import type { CompetitionType, Intent, Competitor, CompetitionResult } from "../domain/competitionOutcome";
 
 /** The competition intents the player may declare (Bible: compete / throw / play-safe), 0006/0034. */
@@ -825,6 +826,8 @@ export interface LiveSeasonState {
   houseMeetingShown?: { id: string; msg?: string };
   /** B4: the casual-assurance ledger (`assurances.ts` toJSON shape). Created ONLY when ORWELL_ASSURANCES is on (absent => byte-identical season state); persisted with the season. */
   assurances?: { seq: number; items: import("./assurances").Assurance[] };
+  /** 0212 / ORW-1340: the bloc vote pacts (`blocPacts.ts` toJSON shape). VAULT-CLASS, engine-only, never projected; the ledger is its own history (rows are resolved or lapsed, never deleted). Created ONLY when ORWELL_BLOC_PACT=1 in a played game (absent => byte-identical season state). */
+  blocPacts?: import("./blocPacts").PactLedgerJSON;
   /**
    * The per-week eviction ballot record (E12): who voted to evict whom, kept ENGINE-ONLY for
    * manner/deal reconciliation and for the 0048 retrospective UNSEALING. Eviction votes are
@@ -989,6 +992,12 @@ export interface LiveSeasonState {
   /** This week's drawn veto comp (def id) — held across a Houseguest's-Choice pause so the resume runs the SAME comp. */
   vetoComp?: string;
   /**
+   * ORW-1257: the Head of Household competition's id, drawn when the competition became due (before the approach card was raised) so the
+   * announcement names the real one. A READ of the next draw (the stream is not consumed): the result is still rolled, and the draw still taken,
+   * only after the player commits. Cleared when the competition stages. Absent on a legacy save (no premise until the commitment, as before).
+   */
+  hohComp?: string;
+  /**
    * The in-game TIME OF DAY (ADR 0006). OPTIONAL by design: the pure seeded sims + legacy saves omit
    * it, and when absent the clock simply isn't running — every outcome is BYTE-IDENTICAL (the golden
    * calibration spine never reads it). Advanced by PLAY on the live turn path; reset to morning when a
@@ -1040,6 +1049,10 @@ export interface LiveSeasonState {
   approachStreak?: { desire: string; count: number; lastHour: number };
   /** ORW-341 (Vault-class, engine-only): `holder>target` -> the week the holder last PITCHED that target in house life for a pull-them-in goal. The alliance tick counts a target pitched this week a little warmer. */
   pitched?: Record<string, number>;
+  /** ORW-1080: houseguest -> their first impression of the player, recorded once when a person starts playing (what they took the player for, and their read then). Engine-only (Vault class); played games. */
+  firstImpressions?: Record<string, { took: "warm" | "cool" | "threat" | "overlooked"; warmth: number; threat: number }>;
+  /** ORW-1080: houseguest -> the morning their first impression came back to them, and how. Once each; engine-only; played games. */
+  firstReturns?: Record<string, { day: number; took: "warm" | "cool" | "threat" | "overlooked"; held: boolean }>;
   /** ORW-963: `holder>target` -> the in-game day of that houseguest pitch, while it is still open (how long depends on the pitcher). Engine-only; played games. */
   pitchedDay?: Record<string, number>;
   /** ORW-963: alliance id -> the in-game day an unanswered pitch to the PLAYER was first seen open. Engine-only; played games. */
@@ -1053,7 +1066,7 @@ export interface LiveSeasonState {
   /** ORW-1171 (engine-only, persisted, played games only): each time a houseguest let a private alliance or deal slip in front of people not in on it (the engine's discretion call): the tie, who slipped, who learned it, the in-game day and the beat. Append-only. */
   discretionSlips?: Array<{ tie: string; by: string; learnedBy: string[]; day: number; beat: number }>;
   /** ORW-727b (engine-only, persisted, played games only): the houseguest who agreed to a private word or to come over: the room they wait in and the in-game hour the hold lapses. One at a time (a newer ask replaces it). `private` = the room is closed to everyone else while it holds. */
-  talkHold?: { npc: string; room: string; until: number; private: boolean; /** ORW-1169: set when the lock came from a recorded one-to-one scene, not an askToTalkAlone. */ scene?: true };
+  talkHold?: { npc: string; room: string; until: number; private: boolean; /** ORW-1167: the player went off alone (`npc` is the player's own id): the room is held closed to everyone. */ alone?: true; /** ORW-1169: set when the lock came from a recorded one-to-one scene, not an askToTalkAlone. */ scene?: true };
   /** ORW-727b (engine-only, persisted, played games only): a houseguest's OWN ask for a private word, standing until the hour it lapses; the player accepts it through the same lever (the room, when the houseguest has one in mind). */
   talkAsk?: { npc: string; until: number; /** ORW-1174: the room they have in mind (a new HOH's own room); the player's yes goes there unless they name another. */ room?: string };
   /** ORW-701 (engine-only, persisted): the running sequence that keeps every aimed-at-player record's id unique. Only ever grows. */
@@ -1071,6 +1084,8 @@ export interface LiveSeasonState {
   npcRoutineSightings?: Record<EntityId, import("./routineLife").RoutineSightings>;
   /** ORW-981: the days each houseguest was in the room with the PLAYER at a time of day (`slot:room` -> distinct in-game days). Hidden, engine-only, monotonic; kept apart from `npcRoutineSightings` (those are a houseguest's sightings of someone's ROUTINE and each one becomes a learned fact; the player has no routine row). */
   playerHaunts?: Record<EntityId, Record<string, number[]>>;
+  /** ORW-1160: houseguest moves into or out of the player's room that a DELIVERED reply voiced (shown to the player), until the next brief hands them over once. Hidden-free (ids and a direction); absent after a restart means "not yet shown" (announced once more, never hidden). */
+  shownMoves?: Record<EntityId, "in" | "out">;
   /** 0208 / ORW-663 (B1, engine-only): the houseguest seats that carry a RETURNER from a season this player played, by seat id: which archived season, how many seasons ago, and the public finish (placement, juror). Fixed at casting; never thinned. The feelings and claims they carried live only in the hidden layer. */
   returners?: Record<EntityId, { season: number; seasonsAgo: number; placement: number; juror: boolean }>;
   interruption?: { npc: string; desire: string; atHour: number; /** ORW-261: a VOLUNTEERED (nobody asked) private-orientation disclosure the houseguest chose to make as they step in (the engine-authored sentence; also recorded as a told-by fact). */ tells?: string; /** ORW-611 follow-up: a speech step aimed at the player, told once this framing's view is built. */ say?: AimedSay };
@@ -1334,6 +1349,12 @@ export interface SeasonCtx {
   flipVoteFor?: (voter: EntityId, fn: readonly [EntityId, EntityId]) => EntityId | undefined;
   /** ORW-723: the nominee this voter is BOUND to spare by a kept, sincere vote promise (the pull-keyed verdict said keep, and the voter is legally free to vote it). The vote then goes to the other nominee. Absent => byte-identical. */
   assuranceBindsVoteFor?: (voter: EntityId, fn: readonly [EntityId, EntityId]) => EntityId | undefined;
+  /** 0212 / ORW-1340: the nominee this voter's ballot is BOUND to vote out by a bloc pact they agreed and their own keyed roll keeps (legality checked by the adapter: never the player, the HOH or a nominee). Absent => byte-identical. */
+  blocPactBindsVoteFor?: (voter: EntityId, fn: readonly [EntityId, EntityId]) => EntityId | undefined;
+  /** 0212: the vote is live and the nominees are final - the house's bloc pacts for this week are agreed now (once per week; a no-op after). Absent => nothing. */
+  blocPactsAtTally?: (fn: readonly [EntityId, EntityId], voters: readonly EntityId[]) => void;
+  /** 0212: the ballots are counted - each open pact resolves on what its members did, and a break the count shows folds (sealed: pool-split, nobody named). Absent => nothing. */
+  blocPactsAtCount?: (voteOf: ReadonlyMap<EntityId, EntityId>, votes: Readonly<Record<string, number>>, fn: readonly [EntityId, EntityId]) => void;
   /** 0160 / ORW-330 (Ryne's Q3 ruling: "Low trust in the person would create a low trust deal"): how much a deal with `other` weighs for `holder`, 0..1. Absent => 1, byte-identical. */
   dealTrustFor?: (holder: EntityId, other: EntityId) => number;
   /** B6 slice 2 (ORWELL_LOBBYING): the nomination-score tilt from the pitches other houseguests made to `holder` about `subject`. Absent => byte-identical. */
@@ -1615,17 +1636,27 @@ function resolveHohBeat(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSourc
     // Anti-sycophancy: the player commits their approach BEFORE the comp resolves. If they are in the
     // field and have not committed one, pause for round 1 (no rng consumed — exactly the baseline pause).
     if (field.includes(ctx.player) && s.compIntent === undefined) {
+      // ORW-1257: WHICH competition is drawn now, so the narrator announces and stages the real one. The draw is read from a COPY of the stream
+      // (`clone`), consuming nothing: the commitment below takes the very same draw from the same position, and only then rolls the result.
+      if (s.hohComp === undefined && rng instanceof SeededRandom) {
+        const ahead = rng.clone();
+        s.hohComp = (threePart ? finalHohPartDef(part, ahead) : drawFor(s, "hoh", ahead, ctx)).id;
+      }
       s.pending = { kind: "comp-round", by: ctx.player, comp: "hoh-competition", round: 1, stillIn: [...field], binding: true };
       return null;
     }
     // Resolve ONCE with the baseline RNG pattern (byte-identical crown), then stage the reveals. The
     // committed `s.compIntent` (round 1's approach) is NOT cleared here — `advanceCompetition` consumes
     // it as round 1's expression and reveals the first drop, so round 1 is asked exactly once.
-    const def = threePart ? finalHohPartDef(part, rng) : drawFor(s, "hoh", rng, ctx);
+    // ORW-1257: the competition announced at the card is the one staged. The draw is STILL taken from the real stream (so every later roll
+    // is unchanged) but its value is discarded when the card stored one - a setting changed between card and commitment cannot swap it.
+    const drawn = threePart ? finalHohPartDef(part, rng) : drawFor(s, "hoh", rng, ctx);
+    const def = (s.hohComp ? competitionById(s.hohComp) : undefined) ?? drawn;
     const result = resolveComp(field, def, ctx, rng, s.compIntent ?? "compete", threePart && part === 2);
     if (threePart) s.finalHohPart = part; // 0128: the live part (crownCompetition advances it); persisted so a restart resumes
     else recordDraw(s, "hoh", def); // committed for the week — the next hoh draw avoids it (0042)
     s.vetoComp = undefined;
+    s.hohComp = undefined; // ORW-1257: staged now - the recorded draw (compHistory) is the record from here
     s.competition = beginStaged(s, ctx, rng, "hoh-competition", def, field, result);
     freezeCompTheme(s); // L-F4 (#1743): pin the theme inputs at draw so the presentation can't flip mid-comp
   }
@@ -2168,9 +2199,10 @@ export function competitionPresentation(s: LiveSeasonState): CompetitionPresenta
     def = competitionDefFor(s, s.competition);
   } else if (s.pending && (s.pending.kind === "comp-intent" || s.pending.kind === "comp-round")) {
     // A comp has surfaced but not yet staged. The VETO def was drawn at the chip-draw stage (`vetoComp`);
-    // the HOH def is not drawn until the comp resolves, so there is no premise to pin yet (return null).
+    // the HOH def is drawn when the comp becomes due (`hohComp`, ORW-1257); a legacy save without it has no premise to pin yet (null).
     comp = s.pending.comp;
     if (comp === "veto-competition") def = s.vetoComp ? competitionById(s.vetoComp) : undefined;
+    else def = s.hohComp ? competitionById(s.hohComp) : undefined; // ORW-1257: the HOH def is drawn when the comp becomes due
   }
   if (!comp || !def) return null;
   const f = s.competitionFiction;
@@ -2501,6 +2533,13 @@ export function voteChoice(
     if (why) why({ kind: "vote", rule: "assurance-bound", options: [{ option: other, role: "chosen", total: 1, terms: [["assurance", 1]] }, { option: spared, role: "runner-up", total: 0, terms: [] }] });
     return other;
   }
+  // 0212 / ORW-1340: a bloc pact the voter agreed and their own keyed roll KEEPS binds the ballot to the pact's target (a broken one leaves the voter's own read; the adapter checks legality).
+  const pactOut = ctx.blocPactBindsVoteFor?.(voter, fn);
+  if (pactOut !== undefined && fn.includes(pactOut)) {
+    const spared = fn[0] === pactOut ? fn[1] : fn[0];
+    if (why) why({ kind: "vote", rule: "bloc-pact", options: [{ option: pactOut, role: "chosen", total: 1, terms: [["bloc", 1]] }, { option: spared, role: "runner-up", total: 0, terms: [] }] });
+    return pactOut;
+  }
   // The REFERENDUM ON THE HOH (PO ruling 2026-11-02): the HOH's target is the nominee the HOH reads
   // as the bigger threat. A voter aligned with the HOH gives it to them; an opposed voter keeps the
   // target and sends the pawn home. No HOH (or the voter IS the HOH, e.g. a tie-break) ⇒ no term.
@@ -2597,6 +2636,7 @@ function countEvictionVotes(s: LiveSeasonState, ctx: SeasonCtx, playerVote?: Ent
   const blocs = currentBlocs(s, ctx); // one derived read for the whole vote — the bloc votes together
   ctx.assuranceKeptAtTally?.(fn); // B4 slice 8: nominees are final here - settle the 'safe' assurances of everyone who stayed off the block
   ctx.favorsAtTally?.(fn, voters); // 0171: pass on and call in the favors owed to a nominee, before the first ballot
+  ctx.blocPactsAtTally?.(fn, voters); // 0212: the week's bloc pacts are agreed before the first ballot (once per week)
   const votes: Record<EntityId, number> = { [fn[0]]: 0, [fn[1]]: 0 };
   const voteOf = new Map<EntityId, EntityId>();
   for (const v of voters) {
@@ -2607,6 +2647,7 @@ function countEvictionVotes(s: LiveSeasonState, ctx: SeasonCtx, playerVote?: Ent
     if (ctx.assuranceKeptAtVote) ctx.assuranceKeptAtVote(v, fn[0] === target ? fn[1] : fn[0], voters); // B4 slice 8 (sealed, ORW-15): voting the OTHER nominee out spares this one => kept
   }
   ctx.votesCast?.(voteOf, fn); // ORW-1079: the steering record reads every eviction's ballots
+  ctx.blocPactsAtCount?.(voteOf, votes, fn); // 0212: each pact resolves on the count; a break the count shows folds, sealed
   return { fn, votes, voteOf };
 }
 
@@ -3092,6 +3133,7 @@ function rollWeek(s: LiveSeasonState): void {
   s.week += 1; s.beat = "hoh-competition";
   // B4 slice 5: an open casual assurance older than the horizon lapses (no longer binding) at the week roll. The ledger exists ONLY when ORWELL_ASSURANCES is on, so off => untouched.
   lapseAssurancesAtRoll(s);
+  lapsePactsAtRoll(s); // 0212: last week's open pacts lapse (absent ledger => no-op)
   if (s.twistPlan) {
     // 0025 REACTIVE: the standing pool watches the live house and arms the ONE twist the house
     // has now earned (if any). Evaluated once per roll ⇒ at most one arms per week (the cooldown).

@@ -63,7 +63,7 @@ def test_helpers_exist_and_run_in_the_game_build_branch():
     pwt = md[md.index("export function processWithThinking"):]
     gated = pwt[pwt.index("if (gameBuildSuppressesThinking())"):]
     gated = gated[:gated.index("let html = ''")]
-    assert "_collapseRestatedReply(" in gated, "restated replies are collapsed in the game-build render"
+    assert "_collapseRestatedReply(" not in gated, "ORW-1361: a restated reply is rendered as delivered (the pure helper stays defined and tested here, but no render path calls it; there is no server twin)"
     assert "_extractInlineOocAsides(" in gated, "inline asides are pulled out in the game-build render"
 
 

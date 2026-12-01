@@ -333,6 +333,9 @@ def _trim_preserving_system(messages: List[Dict], budget: int, used: int) -> Lis
             kept = [shrunk if m is last else m for m in kept]
     result = _sanitize_tool_messages(kept)
     final = estimate_tokens(result)
+    if dropped:
+        # ORW-1359 (row 13): a measurement for the season report. Counts only, never text.
+        logger.info("[measure] oldest_turns_dropped_from_transcript count=%d", dropped)
     if final > budget:
         logger.warning(
             "[context] game-turn prompt exceeds the input budget even after dropping %d old turn(s): "

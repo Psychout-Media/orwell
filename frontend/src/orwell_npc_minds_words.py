@@ -227,16 +227,32 @@ def _unarrived(state) -> int:
     return n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
 
 
+def _has_buffer(owner: Optional[str]) -> bool:
+    """ORW-1212: whether the casting interview left habits or a house culture in the pre-game buffer (or is still making them)."""
+    try:
+        from src import orwell_pregame_buffer as B
+        from src import orwell_warm_ledger as L
+        p = L.pregame(owner)
+        return bool(p.get(L.PREGAME_TRAITS) or p.get(L.PREGAME_CULTURE)) or B._running(owner, B.HABITS)
+    except Exception:  # failsoft-ok: no buffer means today's live path
+        return False
+
+
 async def run_words(owner: Optional[str]) -> dict:
     """Resolve the utility model and the PUBLIC cast cards, run lanes 1 and 2, alert on anything skipped. No model ⇒ alert once and
-    return (the engine's own habits and leanings stand). Never raises."""
+    return (the engine's own habits and leanings stand). Never raises.
+
+    ORW-1212: what the casting interview already made (the pre-game buffer) is adopted with no model call; only the rest is authored here."""
+    buffered = _has_buffer(owner)
     try:
         from src.orwell_cast_authoring import _resolve_llm_fn
         llm_fn = await _resolve_llm_fn(owner)
     except Exception as e:  # noqa: BLE001 - failsoft-ok: handled-by-terminal (_alert -> log_rings.record_soft_failure, RED)
-        _alert(owner, "npc-minds:resolver-failed", e)
-        return {"traits": None, "culture": None, "reason": "resolver-failed"}
-    if llm_fn is None:
+        if not buffered:
+            _alert(owner, "npc-minds:resolver-failed", e)
+            return {"traits": None, "culture": None, "reason": "resolver-failed"}
+        llm_fn = None
+    if llm_fn is None and not buffered:
         _alert(owner, "npc-minds:no-model", "no utility model resolved")
         return {"traits": None, "culture": None, "reason": "no-model"}
     from src import orwell_engine
@@ -279,10 +295,50 @@ async def _author_words(owner: Optional[str], llm_fn, house: list) -> dict:
     async def _write_culture(req: dict) -> dict:
         return await orwell_engine.record_house_culture(req, user=owner)
 
-    traits = await author_traits(house, llm_fn, _write_traits)
+    # ORW-1212: adopt what the casting interview buffered (one write, no model call); author only the rest.
+    held: dict = {"traits": [], "pending": house, "culture": None}
+    try:
+        from src import orwell_pregame_buffer as B
+        held = await B.take_words(owner, house)
+    except Exception as e:  # failsoft-ok: no buffer means every item is authored live, as before
+        logger.info("[npc-minds-words] pre-game buffer not read: %s", e)
+    adopted = {"accepted": 0, "rejected": 0}
+    if held["traits"]:
+        try:
+            adopted = await _write_traits({"traits": held["traits"]}) or adopted
+            logger.info("[npc-minds-words] adopted habits for %d houseguest(s) from the casting interview", len(held["traits"]))
+        except Exception as e:  # failsoft-ok: handled-by-caller (the alert below)
+            logger.warning("[npc-minds-words] buffered traits write-back failed: %s", e)
+            adopted = {"accepted": 0, "rejected": len(held["traits"]), "writeFailed": True}
+    pending = held["pending"]
+    if pending and llm_fn is not None:
+        traits = await author_traits(pending, llm_fn, _write_traits)
+    else:
+        traits = {"accepted": 0, "rejected": 0, "skipped": [c.get("id") for c in pending]}
+    if held["traits"]:
+        traits = {**traits, "accepted": (traits.get("accepted") or 0) + (adopted.get("accepted") or 0),
+                  "rejected": (traits.get("rejected") or 0) + (adopted.get("rejected") or 0),
+                  "adopted": len(held["traits"]), **({"writeFailed": True} if adopted.get("writeFailed") else {})}
     if traits.get("skipped") or traits.get("writeFailed"):
         _alert(owner, "npc-minds:traits-skipped", f"{len(traits.get('skipped') or [])} houseguest(s) skipped")
-    culture = await author_culture(house, llm_fn, _write_culture)
+    if held["culture"]:
+        try:
+            culture = await _write_culture(held["culture"]) or {"accepted": False, "reason": "write-failed"}
+            if isinstance(culture, dict):
+                culture = {**culture, "adopted": True}
+        except Exception as e:  # failsoft-ok: handled-by-caller (the alert below)
+            logger.warning("[npc-minds-words] buffered culture write-back failed: %s", e)
+            culture = {"accepted": False, "reason": "write-failed"}
+    elif llm_fn is not None:
+        culture = await author_culture(house, llm_fn, _write_culture)
+    else:
+        culture = {"accepted": False, "reason": "no-model"}
+    try:
+        from src import orwell_pregame_buffer as B
+        from src import orwell_warm_ledger as L
+        B.drop(owner, L.PREGAME_TRAITS, L.PREGAME_CULTURE)  # adopted once, never twice
+    except Exception:  # failsoft-ok: a new season clears the ledger anyway
+        pass
     if not (isinstance(culture, dict) and culture.get("accepted")) and (culture or {}).get("reason") != "frozen":
         _alert(owner, "npc-minds:culture-skipped", (culture or {}).get("reason", "unknown"))
     return {"traits": traits, "culture": culture}
