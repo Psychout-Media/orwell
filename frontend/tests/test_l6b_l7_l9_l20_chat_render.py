@@ -50,11 +50,11 @@ def test_markdown_scrubs_plain_content_reasoning_preamble():
     assert "npc:" in md
     for opener in ("let me", "looking at", "the game state", "i need", "i should"):
         assert opener in md.lower()
-    # the game-build render path calls the scrub before rendering the reply
+    # ORW-1361: the game-build render path no longer drops reasoning-looking lines from a delivered reply
     pwt = md[md.index("export function processWithThinking"):]
     gated = pwt[pwt.index("if (gameBuildSuppressesThinking())"):]
     gated = gated[:gated.index("let html = ''")]
-    assert "scrubReasoningPreamble(" in gated
+    assert "scrubReasoningPreamble(" not in gated
 
 
 # L6c (2026-06-21) SUPERSEDES L6b: a multi-round agent turn (the casting interview, a multi-beat

@@ -102,6 +102,12 @@ export interface RecordInteractionReq {
    */
   assurance?: { kind: "safe" | "vote" | "loyal"; from?: EntityId; sincerity?: number };
   /**
+   * 0212 / ORW-1340 (behind ORWELL_BLOC_PACT, opt-in): in this scene someone put a vote pact to the others present - "we all vote out `target` this week". `from` is the proposer (default the initiator; an NPC
+   * only when proposing to the player). The model proposes only that a pact was made: the ENGINE checks the vote is live and `target` is a nominee, decides who of the others present agrees, and later whether each
+   * member keeps it. The player is never bound. Refused or malformed => ignored, never an error.
+   */
+  pact?: { target: EntityId; from?: EntityId };
+  /**
    * ORW-586 / 0187 (behind ORWELL_PROMISE_TERMS, default ON): this scene carried a TYPED promise (what the speaker said they would or would not do on the board). `what` is the closed engine set (`PROMISE_WHATS`,
    * `src/engine/promiseTerms.ts`); `subject` (optional) is who it concerns when that is not the person it was said to; `from` is the promiser (default the initiator). The ENGINE validates the ids and the presence of
    * everyone involved and writes the termed open-ledger entry (and the matching assurance row), then judges kept or broken itself from the board; a malformed or refused promise is ignored, never an error.

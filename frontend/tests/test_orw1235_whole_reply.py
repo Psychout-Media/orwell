@@ -297,3 +297,27 @@ def test_an_empty_token_capped_turn_never_glues_two_lines(monkeypatch):
     text = _route_text(extra["chunks"])
     assert len(frames) == 1 and text.strip()
     assert not (_PLAIN in text and text.strip() != _PLAIN), "the plain line is only ever the whole reply, never glued to another line"
+
+
+def test_a_closed_set_excision_in_the_held_reply_writes_a_ledger_line(monkeypatch):
+    """ORW-1259 with ORW-1235: the held round-end belt removes words from the reply, so it is a cut like any other: one ledger line (rule and characters, never the text)."""
+    import asyncio
+    from src import agent_loop as al
+    from src import guard_cuts
+    from routes import chat_helpers as ch
+    guard_cuts.reset_for_tests()
+    original = "Ana Reed takes the top spot tonight. She grins."
+
+    async def strip(user, text, tools):
+        return "She grins.", True
+
+    monkeypatch.setattr(ch, "strip_ungrounded_closed_set", strip)
+    h = al._HeldReply("u1235-ledger")
+    h.text = original
+
+    async def go():
+        await h.feed('data: {"type": "realign_body", "beat": ""}\n\n')
+    asyncio.get_event_loop().run_until_complete(go())
+    assert h.text == "She grins."
+    snap = guard_cuts.ledger_snapshot("u1235-ledger")
+    assert snap["realign-excision"]["cuts"] == 1 and snap["realign-excision"]["chars"] == len(original) - len("She grins.")

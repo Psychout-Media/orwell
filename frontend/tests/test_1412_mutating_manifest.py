@@ -55,12 +55,15 @@ def _admin_tool_names() -> set[str]:
 # as mutating and MUST be in the manifest — see the module docstring.
 READ_ONLY_TOOLS = frozenset({
     # Pure reads / Vault-free projections.
+    "turnFacts",  # ORW-1247 S1: a pure read of the frozen turn snapshot
     "getGameState", "gameStatus", "stateDelta", "playerTagline", "finaleView", "hallOfFame",
     "getMomentPrompt", "recallSceneMemories", "getVisibleStateFor", "renderScene",
     "socialRead", "socialInitiatives", "whereabouts", "premiereIntros", "seasonRecap",
     "dailyRecap", "seasonRetrospective", "npcVoice", "getPortraitPrompt",
     # #1800 / #1793: pure reads of the player's OWN Diary-Room record.
     "playerReceipts", "playerDossier",
+    # ORW-1189: FE bookkeeping at the end of a turn (marks the competition exits a reply voiced); moves no HUD field.
+    "markCompetitionVoiced",
     # (sealedFromHouse / knowledgeScopeManifest moved to INFRA_TOOL_NAMES, #1870 — no longer PLAYER_TOOLS.)
     "askProducers", "endOfSessionSummary", "worldSnapshotView", "getOffscreenSceneSkeletons",
     "competitionStagingView",
@@ -173,7 +176,7 @@ def test_the_current_mutator_set_is_pinned():
     expected = {
         "advanceGame", "submitDecision", "updateCasting", "createCharacter",
         "recordInteraction", "runCompetition", "surfaceInformationTo", "diaryRoom", "recordImageBeat",
-        "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "resolvePlayerMove", "searchForHouseguest",
+        "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "settleWorld", "resolvePlayerMove", "searchForHouseguest", "joinConversation",
         "makeDeal", "formAlliance", "joinAlliance", "askJuror",
         "exposeSecret", "tradeSecret", "confront", "accuseTie", "callInFavor", "askToTalkAlone",
         "manageSandbox", "raiseSpectatorChoice",

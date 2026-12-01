@@ -14,13 +14,13 @@ from routes import chat_helpers
 from src import guard_cuts
 
 al = importlib.import_module("src.agent_loop")
-_ROOT = pathlib.Path(__file__).resolve().parent.parent
+_FE_DIR = pathlib.Path(__file__).resolve().parent.parent
 
 
 
 def _load_o408():
     import importlib.util
-    spec = importlib.util.spec_from_file_location("o408_for_1259", _ROOT / "tests" / "test_orw408_sentence_rewrite.py")
+    spec = importlib.util.spec_from_file_location("o408_for_1259", _FE_DIR / "tests" / "test_orw408_sentence_rewrite.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -225,7 +225,7 @@ _ALLOWED = {
 
 
 def _tree(path):
-    return ast.parse((_ROOT / path).read_text())
+    return ast.parse((_FE_DIR / path).read_text())
 
 
 def _all_functions():
@@ -265,7 +265,7 @@ def test_helper_calls_never_outnumber_ledger_calls_beyond_the_listed_allowance()
 
 def test_the_stream_loops_cut_sites_are_ledgered_one_for_one():
     """Inside `_stream_agent_loop_impl` every site that removes text names its rule: the ledger calls that must be there, by rule name."""
-    src = (_ROOT / "src/agent_loop.py").read_text()
+    src = (_FE_DIR / "src/agent_loop.py").read_text()
     for rule in ("orphan-continuation", "predisplay-withhold", "predisplay-drop", "scene-breaker-remainder"):
         assert f'record_cut("{rule}"' in src, rule
     # no new `drop_conflicting_sentences` call without a ledger call beside it
