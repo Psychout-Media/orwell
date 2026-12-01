@@ -528,6 +528,48 @@ async def follow_before_narrator(text: Any, user: Optional[str], client_msg_id: 
         return False
 
 
+# ── ORW-1167: "go somewhere alone" (no one named): the player goes off on their own; the engine picks an empty private room and nobody follows, joins or walks in ──────────────────────
+async def _go_off_alone(text: str, user: Optional[str], client_msg_id: Optional[str], here: str, engine: Any, *, previous_reply: Optional[str] = None) -> bool:
+    """ORW-1167 (season 3, 12-01 02:55Z): "go somewhere outside alone" read no cue, no move was made, and a houseguest walked straight over. The engine's askToTalkAlone(alone) picks the nearest EMPTY private room, walks the player
+    there and holds it closed (the same private hold a one-to-one has: no approach, no plan, no tick and no narrated move puts anyone in). True when this slot owned the message. Never raises (the caller's try)."""
+    from src import act_first as af
+    from routes import chat_helpers as _ch
+    res = await engine.ask_to_talk_alone(None, None, True, user=user, alone=True)
+    if not isinstance(res, dict):
+        return False
+    outcome = res.get("outcome")
+    try:
+        _ch._refresh_beat_seq(user, res)
+    except Exception:  # failsoft-ok: the next engine call reconciles a stale token
+        pass
+    came = outcome == "accepted"
+    room = res.get("room") if came else None
+    label = str(res.get("roomName") or (room or "").replace("-", " ") or "a private room")
+    done: list = []
+    if came:
+        if room and room != here:
+            done = [("moveTo", {"room": room}, True)]
+            af.note_commit("moveTo", True)
+        notes = [f"The player went off ALONE: the engine has them on their own in {label} now" + (" (they walked there)" if done else "")
+                 + ". ALONE (engine truth): nobody follows, approaches, walks in, calls out or speaks to the player there; voice only the player and the room until the player leaves or asks for someone."]
+    else:
+        notes = [f"The player wanted to be alone but the game has no empty private room just now ({outcome or 'no answer'}): nobody moved. Voice that in the fiction; nobody walks over to the player because of it."]
+    key = user or "default"
+    af.put_stash(key, {"outcome": "private-talk", "text": text, "done": done, "pending": [], "blocked": [], "notes": notes})
+    if came:
+        af.put_commit_memo(key, client_msg_id, notes)
+    _DECIDED.add(user or "")
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_belt_fire(user, "private-alone" if came else "private-alone-none")
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+    logger.info("[orwell] private-talk alone user=%s outcome=%s", user, outcome)  # no content
+    extra = {"previous_reply": previous_reply} if previous_reply else {}
+    await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)
+    return True
+
+
 # ── ORW-1201: a PRIVATE TALK ("start my one on one with Kai") commits the engine's askToTalkAlone before the narrator ────────────
 async def private_talk_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, previous_reply: Optional[str] = None,
                                        recent_user=(), engine: Any = None) -> bool:
@@ -557,6 +599,8 @@ async def private_talk_before_narrator(text: Any, user: Optional[str], client_ms
                                                "addressee": _last_speaker(previous_reply, roster, present)})
         if not intent:
             return False
+        if intent.get("alone"):
+            return await _go_off_alone(text, user, client_msg_id, here, engine, previous_reply=previous_reply)
         hid, who = intent["id"], intent["name"]
         from routes import chat_helpers as _ch
         res = await engine.ask_to_talk_alone(hid, None, True, user=user)

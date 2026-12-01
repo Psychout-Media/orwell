@@ -1247,6 +1247,27 @@ function competitionFloorLines(cer: GameStateView["ceremony"]): string[] {
   return lines;
 }
 
+/**
+ * ORW-863 - who casts the eviction vote is an engine fact the speakers are handed, so a houseguest never says they have no vote when they do (off the block, not the HOH), nor
+ * "before I vote" when they are one of the two on the block. The nominees never vote; the HOH votes only to break a tie; everyone else still in the house votes.
+ * The line gives the role rules and names nobody (the block can still change until the veto is resolved), plus the player's OWN position stated plainly: the player is an engine
+ * fact too, and "the player included" would read as "the player votes" when they hold HOH or are nominated. Absent before the HOH or any nominee is set, and at the final
+ * eviction and finale (a different, open single vote or the jury). On eviction day renderGameContext uses the existing "Eviction vote tonight" line instead (so the phase
+ * "eviction" never reaches this function).
+ */
+export function evictionVoteLines(
+  cer: { hoh: { id?: string } | null; nominees: Array<{ id?: string }> },
+  phase: string | undefined,
+  playerId?: string | null,
+): string[] {
+  if (!cer.hoh && cer.nominees.length === 0) return [];
+  if ((phase ?? "").startsWith("final")) return [];
+  const mine = playerId ? (cer.nominees.some((n) => n.id === playerId) ? "the player is on the block as it stands now, and a nominee does not vote" : cer.hoh?.id === playerId ? "the player is the HOH and votes only to break a tie" : "the player is not on the block as it stands now, and votes unless that changes") : "";
+  return [
+    `    Eviction vote (engine truth): the nominees do not vote, and the HOH does not vote either except to break a tie; every other houseguest still in the house does.${mine ? ` As for the player: ${mine}.` : ""} The veto is not resolved yet, so who ends up on the block is not settled: never say who will or will not vote.`,
+  ];
+}
+
 /** ORW-1236: what the light and the house look like in each part of the day, in words the narrator can play (kept out of the lever-drift scan span in this file; the band name alone let "evening" drift to "night"). "" for a band with its own line (early morning) or an unknown one. */
 function bandLight(clockBand: string): string {
   const b = clockBand.toLowerCase();
@@ -1390,6 +1411,8 @@ export function renderGameContext(view: GameStateView): string {
     // ORW-945 (Fable week 2): on the day of the eviction a nominee told the player "I'm voting to keep you" (a nominee does not vote) and another said "I told you I'd keep you" to a player who was never on the block. The facts the narrator
     // already has (who is on the block) are not enough: say who votes, and what that means for the player.
     ...(evictionDay && cer.nominees.length ? [`    Eviction vote tonight: the HOH and the nominees (${cer.nominees.map((n) => n.name).join(" and ")}) do not vote; everyone else does. ${playerNominated ? "The player IS on the block: only a houseguest who actually told them they would keep them may be said to have promised it." : "The player is NOT on the block, so nobody is deciding the player's fate tonight: no one promises or announces a vote to keep or to evict the player."}`] : []),
+    // ORW-863: the same fact on the days before the eviction (once the block is settled); on eviction day the line above already says it.
+    ...(evictionDay ? [] : evictionVoteLines(cer, view.phase, view.player?.id)),
   ];
   const ceremonyAndFloorLines = [...ceremonyLines, ...competitionFloorLines(cer)];
   // E58: the in-game day index, derived from the ceremony cadence (Day 1 HOH → Day 5 eviction),
@@ -1479,7 +1502,11 @@ export function renderGameContext(view: GameStateView): string {
         : []),
       // ORW-1169: a private talk is a lock the engine keeps: the two are busy until the scene ends.
       ...(wa.privateTalk
-        ? [`    PRIVATE TALK (engine truth): you are talking privately with ${wa.privateTalk.with.name}. Neither of you leaves, and nobody else walks in, until the talk ends (a goodbye, one of you walking off, or an interruption the story shows). Keep the scene with them; do not move ${wa.privateTalk.with.name} elsewhere and do not write anyone else into the room.`]
+        ? [`    PRIVATE TALK (engine truth): you are talking privately with ${wa.privateTalk.with.name}, and only the two of you are in earshot. Neither of you leaves, and nobody else walks in, comes over, interrupts, overhears, calls out or joins, until the player or ${wa.privateTalk.with.name} ends the talk (a goodbye, or one of you walking off). The people In view stay where they are and hear nothing. Keep the scene with the two of them; do not move ${wa.privateTalk.with.name} elsewhere and do not write anyone else into the room.`]
+        : []),
+      // ORW-1167: the player went off alone; the engine holds the room closed.
+      ...(wa.alone
+        ? ["    ALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player until the player leaves or asks for someone. Voice only the player and the room."]
         : []),
       // ORW-1174: an invitation is an engine fact, never a staged one.
       ...(wa.privateTalk || view.openTalkAsk || view.premiere ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // skipped in the premiere only because its prompt budget has no room (ORW-1197 brings it back)
