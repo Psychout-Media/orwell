@@ -125,11 +125,11 @@ export function nextMilestone(live: LiveSeasonState | null | undefined): NextMil
 }
 
 /**
- * ORW-840: a staged competition already under way that has crossed the 8am wake (the day rolled since it began; a played game, the only kind stamped). The schedule STARTS an event, it never splits one
+ * ORW-840: a staged competition already under way that has crossed the 8am wake (the day rolled since it began AND the clock has reached 8am, so a player up early after a bed can still doze back; a played game, the only kind stamped). The schedule STARTS an event, it never splits one
  * (ORW-837): the clock reads morning again, but the competition stays due until it is crowned. Before, the rest of it was held until the afternoon and the board read "not due" mid-competition.
  */
 function competitionAcrossWake(live: LiveSeasonState, m: NextMilestone): boolean {
-  return live.competition?.comp === m.beat && live.compStartDay !== undefined && (live.dayNumber ?? 1) > live.compStartDay;
+  return live.competition?.comp === m.beat && live.compStartDay !== undefined && (live.dayNumber ?? 1) > live.compStartDay && (live.nightDepth ?? WAKE_HOUR) >= WAKE_HOUR;
 }
 
 /**
