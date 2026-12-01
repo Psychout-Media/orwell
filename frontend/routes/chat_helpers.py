@@ -9746,8 +9746,11 @@ def _premiere_arrival_due(user, game_state, player_msg) -> bool:
             if not _entrance_release_resolved(user, game_state):
                 return False
             return True  # ORW-997: a watch-only circle flows - any player message brings the next batch once the one on the board is voiced; the player's own words ride the same reply
-        if ent.get("playerEntrance") or not ent.get("total") or int(ent.get("index") or 0) >= int(ent.get("total") or 0):
+        # ORW-1220: the engine's field is `playerJustEntered` (`playerEntrance` is only on the advance event, never on this view).
+        if ent.get("playerJustEntered") or not ent.get("total") or int(ent.get("index") or 0) >= int(ent.get("total") or 0):
             return False  # the player's own entrance is the narrator's to voice; nobody left to release
+        if ent.get("playerInside") is False and int(ent.get("index") or 0) == int(ent.get("playerPosition") or 0) - 1:
+            return True  # the next slot is the player's own: commit it before the first reply so that reply stages it
         turns = _al._TURNS_SINCE_PROGRESS.get(_al._belt_key(user), 0) + 1
         due, _ = _al._entrance_pacing(turns, player_msg or "", False, False, stage="entrances")
         return bool(due)

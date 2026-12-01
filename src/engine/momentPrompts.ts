@@ -1416,10 +1416,18 @@ export function renderGameContext(view: GameStateView): string {
         ? `    · ${roomLabel(n.room)}: ${n.present.map((p) => p.name).join(", ")}.`
         : `    · ${roomLabel(n.room)}: empty.`,
     );
+    // ORW-1219 (a): during the staged entrances the cast is NOT all in; (b): until the player's own entrance they are outside, not seated in the room.
+    const stagedEnt = premiereEntranceOf(view.premiere);
+    const staged = stagedEnt?.stage === "entrances";
+    const playerOutside = staged && stagedEnt?.playerInside === false;
     return [
       "- WHERE YOU ARE (engine truth — voice THIS room and THESE people EXACTLY; NEVER invent positions,",
-      "  room changes, or \"still to arrive\" houseguests — the whole cast is already in the house):",
-      `    Your room: ${roomRefHere(wa.room)} (you've been here ${tenureWord(wa.turnsHere)}).`,
+      staged
+        ? "  room changes or arrivals — houseguests who have not walked in yet are not in the house; only the game brings each one in):"
+        : "  room changes, or \"still to arrive\" houseguests — the whole cast is already in the house):",
+      playerOutside
+        ? `    The player has not walked in yet: they are outside the front door and the game stages their own entrance. The room below (${roomRefHere(wa.room)}) is where the houseguests already inside stand; do not seat the player in it.`
+        : `    Your room: ${roomRefHere(wa.room)} (you've been here ${tenureWord(wa.turnsHere)}).`,
       ...(wa.roomLook ? [`    This season it looks like this (dress the scene with it; never read it out as a list): ${wa.roomLook}`] : []),
       // ORW-654 / 0206: the one-time room card - the player has just stepped into this room for the first time.
       ...(wa.roomCard
@@ -1803,6 +1811,9 @@ export function renderGameContext(view: GameStateView): string {
             ? `- THE ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart).toUpperCase()} HAS ALREADY BEEN CALLED and the house is gathered${view.daySchedule.stagingRoom ? ` in ${roomRefHere(view.daySchedule.stagingRoom)}` : ""}: production's call is voiced, so never voice it again and never stage the gathering again. The game is waiting on the player's own ${view.pending.kind === "ceremony-step" ? "Continue" : "decision card"}. Answer whatever the player says or does in the scene, keep the room tense and in motion, and hold there; the event plays out only after the player decides, and its rounds, drops and winner come from the game, never from you.`
             : view.daySchedule.due
             ? `- IT IS TIME: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is starting NOW — production calls the whole house to ${view.daySchedule.stagingRoom ? roomRefHere(view.daySchedule.stagingRoom) : "the living room"}${view.daySchedule.stagingRoom && wa ? ` (you are in ${roomRefHere(wa.room)})` : ""}; the scheming pauses and everyone gathers for the ceremony.`
+            : view.daySchedule.tomorrow && !view.daySchedule.todaysEvent
+              // ORW-1219 (c): the premiere evening has no event of its own, so the engine flags the next one as tomorrow's; "this afternoon" on the Day 1 evening was wrong.
+              ? `- COMING UP: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is set for TOMORROW ${view.daySchedule.phase} — nothing is called tonight; do not stage it today.`
             : view.daySchedule.todaysEvent
               // ORW-258: every event gets its own day - while the next one waits behind its night, today belongs to the event just played and the next is TOMORROW
               ? `- COMING UP: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is set for TOMORROW ${view.daySchedule.phase} — today is the ${MILESTONE_LABEL[view.daySchedule.todaysEvent]}'s day, and nothing else is called tonight: the house talks it over and winds down for the night; do not stage the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} today.`
@@ -2312,6 +2323,8 @@ export interface PremiereEntranceShape {
   /** ORW-653 / 0205: the circle is the meet-the-cast moment. */
   meetTheCast?: true;
   playerEntrance?: boolean;
+  /** ORW-1220: the engine's own flag (GameSession port) that the latest entrant is the player; `playerEntrance` is the older name that was never sent. */
+  playerJustEntered?: boolean;
   /** ORW-368: where the player's own toast slot stands (toast stage): not yet, in this batch, or passed. */
   playerToast?: "later" | "now" | "done";
   /** ORW-368: speakers still to be released after this batch (the engine's done list). */
@@ -2382,9 +2395,14 @@ function premiereEntranceLines(
   unarrived = 0,
 ): string[] {
   const inside = ent.arrivedNames.length ? ent.arrivedNames.join(", ") : "nobody yet";
+  // ORW-1220: the latest entrant is the player (the engine sends `playerJustEntered`; `playerEntrance` was read and never sent).
+  const playerLatest = !!(ent.playerEntrance || ent.playerJustEntered);
   if (ent.stage === "entrances" && ent.tour?.open) {
     // ORW-654 / 0206: the self-guided tour. The player is inside and free; the engine places people, the narrator voices what the whereabouts shows. Rules, not samples.
     return [
+      ...(playerLatest && !ent.voiced
+        ? [`- PREMIERE \u2014 THIS ARRIVAL IS THE PLAYER (engine truth, this turn): the player has just walked in through the front door. Open with their own entrance from THEIR point of view \u2014 the room turns, the houseguests listed With you see them for the first time \u2014 then answer what they said.`]
+        : []),
       `- PREMIERE \u2014 THE SELF-GUIDED TOUR (engine truth): the player has walked in and may look round the house on their own. They walk where they choose; the game never walks them anywhere and you never move them. ` +
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. Never count the room yourself. ` : "") +
         `Voice only the rooms and the people the whereabouts shows: most houseguests stand about in the open common area and a few are elsewhere in the house, so never gather the house or place anyone yourself. ` +
@@ -2403,10 +2421,10 @@ function premiereEntranceLines(
         `Nobody else has arrived \u2014 never place anyone else in the room, and never introduce a new arrival yourself (the game does, via advanceGame). ` +
         (unarrived > 0 ? `RECAP RULE: ${unarrived} houseguest${unarrived === 1 ? " has" : "s have"} not walked in. A beat that must refer to one of them may call them only a not-yet-introduced arrival, never by name, until their own entrance; a recap beat may name only houseguests the player has met. ` : "") +
         ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside, and call advanceGame when the player lulls or asks for the next.`,
-      ...(ent.voiced && (ja || ent.playerEntrance)
-        ? [`- PREMIERE \u2014 THE LATEST ARRIVAL, ${ent.playerEntrance || !ja ? "the player" : ja.name}, HAS ALREADY BEEN VOICED on an earlier turn (engine truth): nothing new was committed this turn. Do not voice that arrival again, do not introduce them again and do not bring in anyone else; play only what the player says or does now, with those already inside.`]
+      ...(ent.voiced && (ja || playerLatest)
+        ? [`- PREMIERE \u2014 THE LATEST ARRIVAL, ${playerLatest || !ja ? "the player" : ja.name}, HAS ALREADY BEEN VOICED on an earlier turn (engine truth): nothing new was committed this turn. Do not voice that arrival again, do not introduce them again and do not bring in anyone else; play only what the player says or does now, with those already inside.`]
         : []),
-      ...(ent.voiced && (ja || ent.playerEntrance) ? [] : ent.playerEntrance
+      ...(ent.voiced && (ja || playerLatest) ? [] : playerLatest
         ? [`- PREMIERE \u2014 THIS ARRIVAL IS THE PLAYER: narrate their own entrance from THEIR point of view \u2014 the room turns, the houseguests inside see them for the first time.`]
         : ja
           ? [
