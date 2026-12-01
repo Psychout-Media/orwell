@@ -1826,6 +1826,7 @@ def setup_chat_routes(
                                     # what the narrator last saw rides on its reply's row, so a restart or another
                                     # window briefs "changed since your last turn" from here (K6 §5.1).
                                     brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
+                                    owner=ctx.user,  # ORW-1259: the cut ledger keys its counts by the owner
                                 )
                                 _final_saved = True
                                 if _saved_id and ctx.game_active:
@@ -1878,6 +1879,7 @@ def setup_chat_routes(
                             game_week=(current_game_week(ctx.user) if ctx.game_active else None),
                             game_day=(current_game_day(ctx.user) if ctx.game_active else None),
                             incognito=incognito,
+                            owner=ctx.user, session_id=session,  # ORW-1259: the cut ledger keys its counts by owner and session
                         )
                     raise
                 finally:
@@ -2135,6 +2137,7 @@ def setup_chat_routes(
                                     # what the narrator last saw rides on its reply's row, so a restart or another
                                     # window briefs "changed since your last turn" from here (K6 §5.1).
                                     brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
+                                    owner=ctx.user,  # ORW-1259: the cut ledger keys its counts by the owner
                                 )
                                 _final_saved = True
                                 if _saved_id and ctx.game_active:
@@ -2203,6 +2206,7 @@ def setup_chat_routes(
                                 game_day=(current_game_day(ctx.user) if ctx.game_active else None),
                                 announcements=_owed_anns,
                                 incognito=incognito,
+                                owner=ctx.user, session_id=session,  # ORW-1259
                             )
                     except Exception:
                         logger.exception("Failed to save partial response on disconnect (session %s)", session)
