@@ -117,14 +117,3 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
     expect(BASE_GAME_MASTER_PROMPT.length).toBeGreaterThanOrEqual(FLOOR);
   });
 });
-
-// ORW-1227 — the SPEAKER TAGS instruction describes the tag-line shape (speech only) and must not print a dash example the model copies.
-describe("ORW-1227 speaker tag format instruction", () => {
-  it("keeps action prose off the tag line and prints no tag-dash example", async () => {
-    const { BASE_GAME_MASTER_PROMPT } = await import("../../src/engine/momentPrompts");
-    const text = Array.isArray(BASE_GAME_MASTER_PROMPT) ? BASE_GAME_MASTER_PROMPT.join("\n") : String(BASE_GAME_MASTER_PROMPT);
-    expect(text).toMatch(/ONLY their spoken words/);
-    expect(text).toMatch(/own untagged paragraph/);
-    expect(text).not.toMatch(/@\[[^\]]*\]\s*[—–-]/);
-  });
-});

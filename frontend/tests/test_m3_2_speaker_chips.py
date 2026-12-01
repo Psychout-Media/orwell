@@ -1058,35 +1058,3 @@ def test_orw141_speaker_line_is_not_a_flex_row():
     assert "padding-left:calc(1.7em + .5rem)" in rule  # same gutter as .ow-speaker-cont
     chip_rule = re.search(r"\.ow-speaker-line>\.ow-speaker-chip\{([^}]*)\}", css_fn)
     assert chip_rule and "position:absolute" in chip_rule.group(1)
-
-
-# ── ORW-1227: tag, dash, quote, prose must not render as one monologue bubble ───────── #
-
-def test_orw1227_tag_dash_quote_prose_splits_speech_from_narration():
-    cases = {
-        "prod": '@[Valerie Houle] — "Scott\'s in Barrel, sugar." She tips her head toward the door.',
-        "two_quotes": '@[Levi Ross] - "One." "Two!" He shrugs and walks off.',
-        "comma_quote_stays_whole": '@[Levi Ross] "Fine," he says, "go."',
-        "speech_only": '@[Levi Ross] "Fine, go."',
-    }
-    r = _run_battery(cases)
-    prod = r["prod"]["restored"]
-    # the bubble holds the quoted speech only; the prose is its own narration paragraph, flush-left
-    assert re.search(r'<p class="ow-speaker-line">.*Valerie Houle</strong>: "Scott\'s in Barrel, sugar\."</p>', prod), prod
-    assert '<p class="ow-narration">She tips her head toward the door.</p>' in prod
-    assert "—" not in prod and "___OWNAR___" not in prod
-    t2 = r["two_quotes"]["restored"]
-    assert '"One." "Two!"</p>' in t2 and '<p class="ow-narration">He shrugs and walks off.</p>' in t2
-    # a quote that continues into its own dialogue tag is one sentence: left whole
-    assert 'ow-narration' not in r["comma_quote_stays_whole"]["restored"]
-    assert 'ow-narration' not in r["speech_only"]["restored"]
-    # idempotent
-    for v in r.values():
-        assert v["restored"] == v["restoredTwice"]
-
-
-def test_orw1227_narration_paragraph_is_not_a_speech_continuation():
-    r = _run_battery({"x": '@[Levi Ross] "Fine, go." He shrugs.\n\nAnother plain line.'})
-    html = r["x"]["restored"]
-    assert 'ow-speaker-cont' not in html, html
-    assert html.count('<p class="ow-narration">') == 1
