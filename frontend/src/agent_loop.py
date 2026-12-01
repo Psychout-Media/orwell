@@ -7580,6 +7580,8 @@ def _split_complete_sentences(buf: str, release_number_dot: bool = False):
         # (the clock check never saw "3 a.m." and the stored-text mirror cut between them). The round's flush resolves it if nothing follows.
         if mid_time and m.end() == len(buf):
             continue
+        if not release_number_dot and m.end() == len(buf) and buf[-1] != "\n":
+            continue  # ORW-1366 (R5-4): a stop that ends the buffer may be the start of "..." or sit before a closing quote the next chunk brings; only the next character says, so it is judged with it (the round's flush releases it)
         last = m.end()
     return (buf[:last], buf[last:]) if last >= 0 else ("", buf)
 
@@ -8308,6 +8310,17 @@ def _turn_seam_apply(seam, pre: str, post: str, round_response: str, owner=None)
         return out, round_response
     except Exception:  # failsoft-ok: the seam never blocks a reply
         return post, round_response
+
+
+def _turn_seam_release(seam, round_response: str, owner=None) -> "tuple[str, str]":
+    """ORW-1366 (R5-4): the seam holds an untagged paragraph that opens with a quote until the paragraph is complete; this settles it NOW (the round has ended) and returns (text to emit, round_response with
+    the cuts of that judgement erased). Fail-open: a hiccup emits nothing extra."""
+    try:
+        held = seam.release()
+        _, round_response = _turn_seam_apply(seam, "", "", round_response, owner)
+        return held, round_response
+    except Exception:  # failsoft-ok: the seam never blocks a reply
+        return "", round_response
 
 
 def _mirror_wall_drop(round_response: str, before: str, after: str,
@@ -9779,6 +9792,19 @@ _PD_BEAT_S = 2.0  # ORW-408: how often a keepalive comment goes out while the pl
 # WebSocket leg ever saw it). `{"type": "keepalive"}` is a type the client ignores (the SSE reader and the WS splice both fall through on an unknown type), and the WS relay carries it as a plain
 # `chat` event payload.
 _PD_KEEPALIVE = 'data: {"type": "keepalive"}\n\n'
+
+
+_STREAM_END_DELTA = 'data: {"delta": "", "stream_end": true}\n\n'
+
+
+async def _with_stream_end(stream, enabled: bool):
+    """ORW-1370: pass the stream through, then (live game scrub path only) one empty delta that says the stream has ended. A stop that ends the buffer waits for the next character
+    (`_split_complete_sentences`); at the end there is none, so this delta lets the round's LAST sentence take the same mid-loop path as every other sentence (the pre-display check
+    rewrites a conflict there; the flush only drops one)."""
+    async for chunk in stream:
+        yield chunk
+    if enabled:
+        yield _STREAM_END_DELTA
 
 
 async def _pd_bounded_stream(stream, armed, drain: dict, wait_s: float = None, beat_s: float = None, hard_deadline: float = None):
@@ -11871,7 +11897,7 @@ async def _stream_agent_loop_impl(
         _round_deadline = time.time() + max(agent_stream_timeout * 4, 1200)
         _pd_drain = {"timed_out": False}
         _rounds_sent += 1  # ORW-554: this round's request IS issued here — count it even if the response never carries a usage block
-        async for chunk in _pd_bounded_stream(_narrator_stream_with_outage_pause(
+        async for chunk in _with_stream_end(_pd_bounded_stream(_narrator_stream_with_outage_pause(
             _candidates,
             _volatile_tail_wire(messages) if (game_mode == "game" and _volatile_tail_enabled()) else messages,
             owner=_force_owner,
@@ -11886,7 +11912,7 @@ async def _stream_agent_loop_impl(
             pin_provider=(_pin_threshold > 0 and last_round_input_tokens >= _pin_threshold),
             provider_opts=_provider_opts,
             tool_choice=_forced_tool_choice,  # #1154: None on ordinary turns ⇒ byte-identical
-        ), lambda: _pd_rw_pending is not None, _pd_drain, hard_deadline=time.monotonic() + max(_round_deadline - time.time(), 0.0)):
+        ), lambda: _pd_rw_pending is not None, _pd_drain, hard_deadline=time.monotonic() + max(_round_deadline - time.time(), 0.0)), _scrub_active):
             if chunk == _PD_KEEPALIVE:  # ORW-408: the player is waiting on a withheld sentence; keep the connection alive
                 yield chunk
                 continue
@@ -12055,7 +12081,7 @@ async def _stream_agent_loop_impl(
                                 _visible_emitted_len = len(round_response)
                             elif _scene_broken:
                                 _sb_withheld += len(data["delta"])  # ORW-1259: the round's remainder after a scene cut is never shown
-                            _complete, _game_buf = _split_complete_sentences(_game_buf, release_number_dot=_opener_halt)
+                            _complete, _game_buf = _split_complete_sentences(_game_buf, release_number_dot=_opener_halt or bool(data.get("stream_end")))  # ORW-1370: the end of the stream releases the last stop
                             if _complete:
                                 _clean = _scrub_game_leak(_complete, record_owner=owner, game=True)
                                 # T0-5: the inline-planning/debugger-monologue scrub, gated on this
@@ -12171,12 +12197,17 @@ async def _stream_agent_loop_impl(
                                     if _pd_rw_pending is not None:
                                         # ORW-408: stored text must equal what was shown: cut the raw round buffer to exactly the emitted text (the earlier emitted text + the kept prefix of this chunk),
                                         # never by searching for the withheld sentence (a guard may have rewritten it, leaving it in the stored text).
-                                        round_response = _round_emitted_text + (_guarded_text or "")
+                                        round_response = _round_emitted_text + _ts_seam.held_text() + (_guarded_text or "")  # ORW-1366: a paragraph the seam holds is text already on its way to the player
                                         _pd_tail = _game_buf + _pd_tail  # the unterminated remainder of this chunk is also unshown: scan it for a tool opener too
                                         _game_buf = ""
                                     _guarded_text, round_response = _turn_seam_apply(_ts_seam, _clean, _guarded_text or "", round_response, owner)  # ORW-1028
+                                    if _pd_rw_pending is not None:  # ORW-1366: a pre-display redo continues from exactly the shown text, so a paragraph the seam holds is settled now
+                                        _ts_held, round_response = _turn_seam_release(_ts_seam, round_response, owner)
+                                        _guarded_text = (_guarded_text or "") + _ts_held
                                     _round_emitted_text += _guarded_text or ""
                                     _shown_piece = _guarded_text or ""
+                                    if _ts_seam.pending:  # ORW-1366: a paragraph the seam holds is this round's opening text: nothing after it is the start of the bubble (the held text is shown or removed whole at its end)
+                                        _emitted_visible = _round_visible_emitted = True
                                     if _guarded_text:
                                         full_response += _guarded_text
                                         if _guarded_text.strip():
@@ -12187,7 +12218,7 @@ async def _stream_agent_loop_impl(
                                         # A2: the scene is cut — halt the rest of the round's visible
                                         # stream (reuse the tool-opener halt), and drop the buffered tail.
                                         _visible_halted = True
-                                _prev_chunk_dropped = _chunk_ended_in_drop(_complete, _shown_piece)  # ORW-437
+                                _prev_chunk_dropped = _chunk_ended_in_drop(_complete, _shown_piece) and _ts_seam.pending is None  # ORW-437 (ORW-1366: text the seam holds is not a drop)
                             if _visible_halted:
                                 if _opener_halt and _game_buf:
                                     # ORW-453 (Kevin: "save only what was shown"): the unfinished sentence buffered before the opener is never shown, so it is cut from the STORED text as well
@@ -12521,6 +12552,13 @@ async def _stream_agent_loop_impl(
                     _pd_whole_done = True
                     yield f'data: {json.dumps({"delta": _guarded_text})}\n\n'
 
+        _ts_held, round_response = _turn_seam_release(_ts_seam, round_response, owner)  # ORW-1366: the paragraph the seam still holds is judged at the round's end and shown whole (or removed whole)
+        if _ts_held:
+            _round_emitted_text += _ts_held
+            full_response += _ts_held
+            _pd_whole_done = True  # ORW-1370: a released paragraph IS what the redo showed (the plain line below must not follow it)
+            _emitted_visible = _round_visible_emitted = True  # ORW-1366: a paragraph released at the round's end IS visible text (an empty-looking turn would otherwise skip the casting finalize)
+            yield f'data: {json.dumps({"delta": _ts_held})}\n\n'
         if _pd_whole_redo and not _pd_whole_done:  # ORW-1235: nothing of the redo survived to show: the plain line takes the held draft's place
             from src.predisplay_check import whole_reply_fallback as _pd_fb_fn3
             _fb3 = _pd_fb_fn3(_pd_whole_detail)
