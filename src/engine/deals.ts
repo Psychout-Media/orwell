@@ -320,6 +320,25 @@ export class DealLedger {
   }
 
   /**
+   * ORW-1123 - the season is over (the crown): close every deal still open, once. A season-scoped promise (final-two, target-other, protect-third) binds "until broken or the
+   * season ends"; nothing closed it at the end, so the one promise that was fully honoured (two partners who reached the final two together) stayed "open" forever and no
+   * season-scoped deal ever ended kept. Now: a deal never broken whose parties both reached the final two ran its whole course, so it is KEPT; an untested one (a conditional
+   * pact, an undelivered information promise) or one with a party who is not a finalist LAPSES (neutral). Status only, the same as `expireWeekScoped`'s kept-at-term (the
+   * season is over: there is no play left for a reputation or favor fold to act on). Pure over the ledger; no rng. Returns what it closed.
+   */
+  settleAtSeasonEnd(finalists: readonly EntityId[]): { kept: Deal[]; lapsed: Deal[] } {
+    const kept: Deal[] = [], lapsed: Deal[] = [];
+    const fin = new Set(finalists);
+    for (const deal of this.deals) {
+      if (deal.status !== "open") continue;
+      const untested = deal.kind === "conditional" || (deal.kind === "information" && !deal.delivered);
+      if (!untested && deal.parties.every((p) => fin.has(p))) { deal.status = "kept"; kept.push(deal); }
+      else { deal.status = "lapsed"; lapsed.push(deal); }
+    }
+    return { kept, lapsed };
+  }
+
+  /**
    * 0142 idea 4 - a QUIET, DELIBERATE break: the promisor `breaker` chose to walk the deal back (`dealTemptation.ts`). Shares `applyBreak` with `reconcile`, so the fallout is the ordinary one
    * (betrayal-shock, loyalty-streak reset, jury demerit, the reveal and witness sinks). The deal's `sealedBallot` is set so `dealView` keeps showing it OPEN to the wronged party: the player learns
    * only through the existing witness pathways or the 0048 unseal. The caller supplies a `reveal` sink that keeps the event Vault-side. Returns the wronged party, or undefined when nothing was broken.
