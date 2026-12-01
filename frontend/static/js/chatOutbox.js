@@ -330,6 +330,9 @@ export function _setOutboxDeps(deps) {
    *  item `needsDedupe` (at-most-once: the pre-send history check drops already-delivered rows), and
    *  kick the drain. Idempotent (runs once per page); scheduled past the boot renders so the bubbles
    *  land after the history paint. Returns the number of items restored (test seam). */
+  // ORW-1223: a restored send older than this is never re-sent (it may have run already, in another chat).
+  const OUTBOX_MAX_REPLAY_AGE_MS = 10 * 60 * 1000;
+
   function _restoreOutboxFromStorage() {
     if (chatState._outboxRestoreDone) return 0;
     if (!document.getElementById('chat-history')) return 0; // too early — a later boot attempt retries
@@ -405,6 +408,7 @@ export function _setOutboxDeps(deps) {
         restoredFailed++;
         continue;
       }
+      if (Date.now() - (Number(it.ts) || 0) > OUTBOX_MAX_REPLAY_AGE_MS) continue; // ORW-1223: too old to replay — dropped
       const item = {
         clientMsgId: it.clientMsgId,
         text: it.text,

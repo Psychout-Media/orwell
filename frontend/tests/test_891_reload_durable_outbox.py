@@ -54,6 +54,8 @@ import urllib.request
 
 import pytest
 
+_NOW_MS = int(time.time() * 1000)  # ORW-1223: a restored record older than the replay limit is dropped
+
 from _settle import frames as _frames
 
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -522,7 +524,7 @@ def test_restored_item_already_on_server_never_double_sends(_app):
         "v": 1,
         "items": [{
             "clientMsgId": "c-891-dup", "text": "already delivered turn",
-            "sessionId": "sess-891-dup", "ts": 1, "retries": 0, "state": "inflight",
+            "sessionId": "sess-891-dup", "ts": _NOW_MS, "retries": 0, "state": "inflight",
         }],
     })
     init = (
@@ -649,9 +651,9 @@ def test_restored_item_never_bleeds_into_another_session(_app):
         "v": 1,
         "items": [
             {"clientMsgId": "c-a-pending", "text": "turn for session A",
-             "sessionId": "sess-a-891", "ts": 1, "retries": 0, "state": "queued"},
+             "sessionId": "sess-a-891", "ts": _NOW_MS, "retries": 0, "state": "queued"},
             {"clientMsgId": "c-a-delivered", "text": "already delivered in A",
-             "sessionId": "sess-a-891", "ts": 2, "retries": 0, "state": "inflight"},
+             "sessionId": "sess-a-891", "ts": _NOW_MS + 1, "retries": 0, "state": "inflight"},
         ],
     })
     init = (

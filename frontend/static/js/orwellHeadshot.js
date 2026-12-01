@@ -315,20 +315,46 @@
       if (ok) { avatarChanged(); st.candidates = []; st.selected = null; await refreshStatus(); }
     }
 
+    // ORW-1213: the generate request is long; a lost or aborted one says nothing about the photo service.
+    // Poll the server's intake status until the options appear (or the run is over), then show them.
+    let polling = false;
+    async function pollStudioOptions() {
+      if (polling) return;
+      polling = true;
+      msg("Still working on your options…"); render();
+      try {
+        for (let n = 0; n < 200 && !pageLeaving; n++) {
+          await new Promise((res) => setTimeout(res, 3000));
+          const ik = await jget("/api/orwell/portrait/intake");
+          if (!ik || ik.generating) continue;
+          st.busy = false;
+          const count = ik.candidates || 0;
+          if (count > 0) {
+            st.candidates = Array.from({ length: count }, (_, i) => ({ index: i, ref: `/api/orwell/portrait/studio/candidate/${i}` }));
+            st.selected = null; msg("Pick your favorite — or generate 3 more."); ensureOpen();
+          } else { msg("Couldn't generate options — try again."); }
+          render();
+          return;
+        }
+      } finally { polling = false; }
+    }
+
     async function studioGenerate() {
       if (st.file) { const ok = await upload("reference"); if (!ok) return; st.file = null; }
       setBusy(true); msg("Generating 3 studio options…");
       try {
         const r = await fetch("/api/orwell/portrait/studio/generate", { method: "POST", credentials: "same-origin" });
         const d = r.ok ? await r.json() : null;
+        if (!d) { await pollStudioOptions(); return; }
         st.busy = false;
-        if (d && d.generated > 0) { st.candidates = d.candidates; st.selected = null; msg("Pick your favorite — or generate 3 more."); ensureOpen(); }
-        else { msg((d && d.reason) || "Couldn't generate options — the photo service may be offline (check Settings)."); }
+        if (d.generated > 0) { st.candidates = d.candidates; st.selected = null; msg("Pick your favorite — or generate 3 more."); ensureOpen(); }
+        else { msg(d.reason || "Couldn't generate options — the photo service may be offline (check Settings)."); }
       } catch (e) {
         // ORW-950: a reload aborts the fetch; that is the page leaving, not a photo-service failure.
         if (pageLeaving) return;
         if (window.OrwellReport) window.OrwellReport.fail("headshot", "studio", e);
-        st.busy = false; msg("The photo service is offline right now.");
+        await pollStudioOptions();
+        return;
       }
       render();
     }
