@@ -2040,7 +2040,7 @@ def setup_orwell_routes() -> APIRouter:
             try:
                 from routes.chat_helpers import _is_stale_beat_error, _handle_stale_beat
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="http_decision")
                     _cur = await orwell_engine.get_game_state(user=user)
                     orwell_engine.remember_pending(_cur, user=user)
                     _publish_game_updated(user)
@@ -2113,7 +2113,7 @@ def setup_orwell_routes() -> APIRouter:
             try:
                 from routes.chat_helpers import _is_stale_beat_error, _handle_stale_beat
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="ceremony_continue")
                     cur = await orwell_engine.get_game_state(user=user)
                     orwell_engine.remember_pending(cur, user=user)
                     _publish_game_updated(user)

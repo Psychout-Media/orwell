@@ -2640,7 +2640,7 @@ def _is_stale_beat_error(exc) -> bool:
     return _STALE_BEAT_MARKER in (str(exc) or "").lower()  # fallback ONLY for an engine/stub that sends no code
 
 
-async def _handle_stale_beat(user, exc) -> None:
+async def _handle_stale_beat(user, exc, caller: str = "unknown") -> None:
     """Reconcile a 409 `stale-beat` refusal (0065 Part A) — the whole point of the spine: the board
     moved under a write computed against a stale token, so we DON'T crash or blindly retry into a
     stomp. We (1) refresh last-seen from the fresh `beatSeq` the engine put in the message, then
@@ -2650,6 +2650,7 @@ async def _handle_stale_beat(user, exc) -> None:
     global _STALE_BEAT_REJECTIONS
     try:
         _STALE_BEAT_REJECTIONS += 1
+        _sent_seq = _LAST_BEAT_SEQ.get(_beat_seq_key(user))  # ORW-1218: the token the refused write carried, read BEFORE the refresh below overwrites it
         # The fresh beatSeq: prefer the STRUCTURED field (audit A-S5 — the thin client now surfaces
         # the 409 body's `beatSeq`); fall back to parsing the message marker "…(now N)…" only when it
         # is absent (older engine / test stub). Decoupling reconcile from prose closes the wording-
@@ -2675,8 +2676,8 @@ async def _handle_stale_beat(user, exc) -> None:
         _sb_key = _desync_key(user)
         if _sb_key is not None:
             _reground_enqueue(_sb_key, _STALE_BEAT_REGROUND)
-        logger.info("[orwell] reconciled a stale-beat 409 for user=%s (count=%d)",
-                    user, _STALE_BEAT_REJECTIONS)
+        logger.info("[orwell] reconciled a stale-beat 409 for user=%s (count=%d) caller=%s sent=%s current=%s",
+                    user, _STALE_BEAT_REJECTIONS, caller, _sent_seq, getattr(exc, "beat_seq", None))
     except Exception as e:
         logger.warning("[orwell] stale-beat reconcile skipped for user=%s: %s", user, _exc_detail(e))
 
@@ -2709,7 +2710,7 @@ async def retry_progression_after_stale(owner, exc, retry_fn, *, action):
     error on the retry propagates unchanged (the caller's fail-closed handler owns it). Bounded — exactly
     one retry, never a loop; both the initial and the persistent-after-retry stale are counted (ledger-
     visible via ``stale_beat_rejections`` → the turn's ``staleRejections``)."""
-    await _handle_stale_beat(owner, exc)          # reconcile the FIRST 409 (refresh last-seen + count → ledger-visible)
+    await _handle_stale_beat(owner, exc, caller="progression_retry")          # reconcile the FIRST 409 (refresh last-seen + count → ledger-visible)
     # Concurrency guard (CodeRabbit on #1694): the retry below is a NETWORK round-trip, during which a
     # DIFFERENT same-owner flow (a two-window peer / the background pre-resolve — real per ship-gate F4)
     # can advance `_LAST_BEAT_SEQ` and/or re-stash `_DESYNC_REGROUND[_dk]`. Capture WHAT OUR reconcile
@@ -2724,7 +2725,7 @@ async def retry_progression_after_stale(owner, exc, retry_fn, *, action):
     except Exception as _e2:
         if not _is_stale_beat_error(_e2):
             raise                                 # a non-stale error → the caller's fail-closed handler owns it
-        await _handle_stale_beat(owner, _e2)      # reconcile + count the SECOND 409 → ledger-visible
+        await _handle_stale_beat(owner, _e2, caller="progression_retry_2")      # reconcile + count the SECOND 409 → ledger-visible
         try:
             from src import log_rings as _lr
             _lr.record_soft_failure(
@@ -2881,7 +2882,7 @@ async def _drain_deferred_folds(user) -> None:
                 result = await entry["fn"](*entry["args"], expected_beat_seq=last_beat_seq(user), **entry["kwargs"])
             except Exception as e:
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="drain_deferred_folds")
                     entry["attempts"] = entry.get("attempts", 0) + 1
                     if entry["attempts"] >= _DEFERRED_FOLD_MAX_DRAINS:
                         # #1731 (C2) / A-S3: repeated stale-409s on the SAME deferred fold across successive
@@ -4361,7 +4362,7 @@ async def drain_player_eviction_to_card(user) -> int:
                 adv = await _oe.advance_game(expected_beat_seq=last_beat_seq(user), idempotency_key=_mint_idempotency_key(), user=user)
             except Exception as e:
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="drain_player_eviction")
                 break
             if not isinstance(adv, dict) or adv.get("held"):
                 break
@@ -9639,7 +9640,7 @@ async def _advance_one_watch_step(user, pending) -> bool:
         adv = await orwell_engine.advance_game(expected_beat_seq=last_beat_seq(user), idempotency_key=_mint_idempotency_key(), user=user)
     except Exception as e:
         if _is_stale_beat_error(e):
-            await _handle_stale_beat(user, e)
+            await _handle_stale_beat(user, e, caller="watch_step")
         from src import log_rings as _lr
         _lr.record_soft_failure("progression:watch-step-advance", e, corrected="step-not-advanced", user=user)
         return False
@@ -9701,7 +9702,7 @@ async def _walk_eviction_ballots(user, pending) -> int:
             adv = await orwell_engine.advance_game(expected_beat_seq=last_beat_seq(user), idempotency_key=_mint_idempotency_key(), user=user)
         except Exception as e:
             if _is_stale_beat_error(e):
-                await _handle_stale_beat(user, e)
+                await _handle_stale_beat(user, e, caller="eviction_ballots")
             from src import log_rings as _lr
             _lr.record_soft_failure("progression:ballot-walk-advance", e, corrected="walk-stopped", user=user)
             break
@@ -9791,7 +9792,7 @@ async def maybe_release_premiere_arrival(user, game_state, *, retry: bool, playe
         except Exception as _e:
             if not _is_stale_beat_error(_e):
                 raise
-            await _handle_stale_beat(user, _e)
+            await _handle_stale_beat(user, _e, caller="premiere_arrival")
             adv = await orwell_engine.advance_game(expected_beat_seq=last_beat_seq(user), idempotency_key=idem, user=user, **_kw)  # SAME key: the engine dedupes
         if not isinstance(adv, dict) or (adv.get("held") and not adv.get("event")):
             return game_state  # nothing committed: the end-of-turn belt remains the net
@@ -10009,7 +10010,7 @@ async def _pre_resolve_npc_ceremony(user, game_state: dict, *, retry: bool, play
         except Exception as _adv_e:
             if not _is_stale_beat_error(_adv_e):
                 raise
-            await _handle_stale_beat(user, _adv_e)  # refresh last-seen to the fresh beatSeq
+            await _handle_stale_beat(user, _adv_e, caller="pre_resolve_advance")  # refresh last-seen to the fresh beatSeq
             try:
                 # RE-FIRE once — fresh CAS token, SAME idempotency key (engine dedupes a double-apply).
                 adv = await orwell_engine.advance_game(
@@ -10020,7 +10021,7 @@ async def _pre_resolve_npc_ceremony(user, game_state: dict, *, retry: bool, play
             except Exception as _adv_e2:
                 if not _is_stale_beat_error(_adv_e2):
                     raise
-                await _handle_stale_beat(user, _adv_e2)
+                await _handle_stale_beat(user, _adv_e2, caller="pre_resolve_advance_retry")
                 _arm_advance_escalation(user, "double-stale-409")  # S1b — the beat is still un-advanced; force next round
                 try:
                     from src import log_rings as _lr_adv
