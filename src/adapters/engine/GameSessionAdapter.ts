@@ -8997,6 +8997,12 @@ export class GameSessionAdapter implements GameSession {
     return set;
   }
   private awakeSetNow(live: LiveSeasonState, house: NonNullable<GameSessionAdapter["house"]>): Set<EntityId> {
+    // ORW-1156: a whole-house event (the premiere toast / champagne circle, a competition, a ceremony) holds the house up for its whole length, as the long night does: the engine gathers
+    // every houseguest into the event room (`gatherForCeremony`, `whereaboutsBase`), the player cannot nap or turn in through it, and nobody sleeps through it ("nobody is napping through the
+    // premiere"). So no bedtime applies while it is in session; once it ends, each houseguest's own bedtime takes over again. Without this, a toast that ran past an early riser's bedtime
+    // listed them both asleep (`status.asleep`) and gathered in the room (`whereabouts.present`, the "With you" line). A PLAYED game only, like the gather itself (`eventStagingRoom`):
+    // a headless sim keeps no gather and no narrator, so its night society (and the clock-on society tests) is unchanged.
+    if (live === this.live && live.playedGame === true && this.houseEventInSession()) return new Set(this.presenceActive().filter((id) => id !== house.player.id || !(live.playerRetired ?? false)));
     // ORW-696 (B2-2): on a double-eviction long night nobody turns in until it is over (turn-in is held for the player; the house is awake too), so no bedtime applies.
     if (longNightRunning(live)) return new Set(this.presenceActive().filter((id) => id !== house.player.id || !(live.playerRetired ?? false)));
     const hour = live.nightDepth ?? WAKE_HOUR; // the clock-HOUR (8..32) — the 24-hour model (#1125)
