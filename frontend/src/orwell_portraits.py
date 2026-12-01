@@ -999,6 +999,12 @@ def portrait_ref(user: Optional[str], houseguest_id: str) -> Optional[str]:
     return f"{ref}?v={epoch}" if epoch else ref
 
 
+def _shown_ref(user: Optional[str], houseguest_id) -> str:
+    """ORW-1206: the ref an image-shown beat records (it lands in the engine's events and the chat), stamped with the
+    cast epoch like `portrait_ref`, so a later season's reused id (`npc:3`) never points a browser at a cached old face."""
+    return f"/api/orwell/portrait/{_safe_id(str(houseguest_id))}?v={_ensure_cast_epoch(user)}"
+
+
 def portrait_file(user: Optional[str], houseguest_id: str) -> Optional[Path]:
     """The on-disk path for a stored portrait (for the serving route), or None."""
     note_user_seen(user)  # G20: a portrait fetch enrolls this user in the reconciler sweep
@@ -2707,7 +2713,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
                 log_attempt(str(hid), True, None, 0)
                 generated += 1
                 prepass_applied.add(_safe_id(str(hid)))  # counted here — the main loop must not re-count it
-                newly_shown.append((str(hid), f"/api/orwell/portrait/{_safe_id(hid)}"))
+                newly_shown.append((str(hid), _shown_ref(user, hid)))
             except Exception as e:
                 # #1599 (CodeRabbit finding b): a broken chosen-headshot fallback must show RED on
                 # /admin/status, not silently leave the player on a placeholder.
@@ -2953,7 +2959,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
                 if not silent:
                     _progress_tick(user)  # L15: one more face landed — the panel sees the live count move
                 _push_portrait_arrival(user)  # WS push edge: refresh the (poll-stood-down) cast panel now
-                newly_shown.append((str(hid), f"/api/orwell/portrait/{_safe_id(hid)}"))
+                newly_shown.append((str(hid), _shown_ref(user, hid)))
             except Exception as e:
                 logger.info("[portraits] failed to persist %s: %s", hid, e)
                 log_attempt(str(hid), False, "persist-failed", duration_ms)
@@ -2987,7 +2993,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
                 # regen is a RE-generation, so its beat is engine-METERED (S8): mark it so the
                 # burst's budget pre-check gates it and never over-fires into the per-turn cap.
                 for hid in dedup.get("regeneratedIds", []):
-                    newly_shown.append((str(hid), f"/api/orwell/portrait/{_safe_id(hid)}"))
+                    newly_shown.append((str(hid), _shown_ref(user, hid)))
                     reshoot_ids.add(_safe_id(str(hid)))
         except Exception as e:  # failsoft-ok: best-effort-enrichment (the L17 distinctness pass is a refinement; the as-generated cast portraits stand)
             logger.info("[portraits] L17 distinctness pass failed: %s", e)
@@ -2998,7 +3004,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
         try:
             look = await cast_look_pass(prompts, user)
             for hid in look.get("reshotIds", []):
-                newly_shown.append((str(hid), f"/api/orwell/portrait/{_safe_id(hid)}"))
+                newly_shown.append((str(hid), _shown_ref(user, hid)))
                 reshoot_ids.add(_safe_id(str(hid)))
         except Exception as e:  # failsoft-ok: best-effort-enrichment (the cast-level look is a refinement; the shot cast stands)
             logger.info("[portraits] cast look failed: %s", e)

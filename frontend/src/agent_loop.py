@@ -3937,6 +3937,15 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
 
 
 # ── #1728 (B2) — settle a deferred scene fold ──────────────────────────────────────────────────
+def _fl_softfail(kind: str, detail: str, owner) -> None:
+    """ORW-1206: a counted, visible soft-fail for a fold the settle refused (never silent, never raises)."""
+    try:
+        from src import log_rings
+        log_rings.record_soft_failure(kind, detail, corrected="fold-dropped", user=owner)
+    except Exception:  # failsoft-ok: recorder-self (the warning below still logs it)
+        logger.warning("[orwell] %s: %s user=%s", kind, detail, owner)
+
+
 async def _settle_pending_fold(owner, session_id) -> bool:
     """Commit every fold `_auto_record_scene` STAGED (`fold_ledger.stage_pending_fold`) on PRIOR
     turns, now that a NEW turn is beginning for this session — proof those prior takes were
@@ -3991,6 +4000,11 @@ async def _settle_pending_fold(owner, session_id) -> bool:
                 f"removed it; the content is gone from the render log so the fold must not land as "
                 f"a phantom user={owner}")
             continue  # nothing to retry — keep draining the rest of the queue
+        if not _fl.entry_in_current_season(session_id, entry.get("row_anchor")):
+            # ORW-1206: the fold was staged in an EARLIER season of this chat (its row sits above the newest season start).
+            # Its ids now name different people, so it is dropped, never settled and never re-queued.
+            _fl_softfail("fold-ledger:earlier-season-fold-dropped", f"kind={entry.get('kind')} with={entry.get('with_ids')}", owner)
+            continue
         try:
             # #1728 (B2, PR #1825 fix #4 — SINGLE CUSTODY): defer_fold=False, DELIBERATELY, unlike
             # every OTHER fold-bearing `_backfill_with_cas` call site in this file. An anchored
@@ -4012,6 +4026,10 @@ async def _settle_pending_fold(owner, session_id) -> bool:
                 **({"promise": entry["promise"]} if entry.get("promise") else {}),
                 **({"statement": entry["statement"]} if entry.get("statement") else {}))
         except Exception as _e:
+            from src.orwell_roster_guard import UnknownHouseguestError
+            if isinstance(_e, UnknownHouseguestError):
+                # ORW-1206: the content names someone not in this season's house. Retrying cannot fix it: drop it (the guard already logged the soft-fail).
+                continue
             logger.warning(f"[orwell] settle deferred fold failed, re-queuing at front for retry: {_e}")
             _fl.requeue_pending_fold_front(owner, session_id, entry)
             break  # never settle a newer entry ahead of this one still stuck retrying
