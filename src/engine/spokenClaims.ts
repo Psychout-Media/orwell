@@ -66,6 +66,8 @@ export interface SpokenClaim {
   label?: string;
   week: number;
   day?: number;
+  /** ORW-1387: for a claim about a past vote told after the week rolled, the week of THAT vote (absent: `week`). The public count that can catch it is that week's. */
+  voteWeek?: number;
   /** The engine's truth: false means the speaker lied. Engine-only. */
   isTrue: boolean;
   /** What the speaker really meant by it. Engine-only. */
@@ -89,6 +91,8 @@ export interface ClaimInput {
 export interface ClaimContext {
   week: number;
   day?: number;
+  /** ORW-1387: see `SpokenClaim.voteWeek`. */
+  voteWeek?: number;
   /** The houseguests in the house (the speaker, listener, subject and object must all be among them). */
   living: readonly EntityId[];
   /** The listener's trust in the speaker, 0..1 (the hidden relationship edge). */
@@ -173,7 +177,7 @@ export function tellClaim(log: ClaimLog, beliefs: BeliefStore | undefined, input
   const claim: SpokenClaim = {
     id: `claim:${log.seq}`, speaker: input.speaker, listener: input.listener, kind: input.kind, subject: input.subject,
     ...(input.object !== undefined ? { object: input.object } : {}), ...(input.label !== undefined ? { label: input.label } : {}),
-    week: ctx.week, ...(ctx.day !== undefined ? { day: ctx.day } : {}),
+    week: ctx.week, ...(ctx.day !== undefined ? { day: ctx.day } : {}), ...(ctx.voteWeek !== undefined && ctx.voteWeek !== ctx.week ? { voteWeek: ctx.voteWeek } : {}),
     isTrue: input.isTrue, intent: input.intent, origin: input.origin ?? "engine",
   };
   log.items.push(claim);

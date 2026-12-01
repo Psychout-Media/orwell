@@ -955,12 +955,14 @@ _IN_BED_RE = re.compile(r"\b(?:in\s+(?:his|her|their|the|a)\s+(?:own\s+)?(?:beds
 
 
 def sleeper_room_conflict(text: str, state: Any, *, in_quote: bool = False) -> Optional[str]:
-    """The names (the engine's present list, for the correction) when a sentence puts an asleep houseguest who is not present in the player's room into a bed in it; None otherwise."""
+    """The names (who the engine has in the room, for the correction) when a sentence puts an asleep houseguest the engine does not have in the player's room into a bed in it; None otherwise."""
     try:
         wh = state.get("whereabouts") if isinstance(state, dict) else None
         if not text or not isinstance(wh, dict) or not wh.get("room"):
             return None
         here = {str(p.get("name")) for p in (wh.get("present") or []) if isinstance(p, dict) and p.get("name")}
+        # ORW-1154 seats sleepers in their own beds and lists the ones in THIS room apart from `present`: narrating them in bed here is right.
+        here |= {str(p.get("name")) for p in (wh.get("asleepHere") or []) if isinstance(p, dict) and p.get("name")}
         sleepers = [str(a.get("name")) for a in (state.get("asleep") or []) if isinstance(a, dict) and a.get("name") and str(a.get("name")) not in here]
         if not sleepers:
             return None

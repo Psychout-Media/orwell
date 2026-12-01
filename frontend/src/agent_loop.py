@@ -4294,6 +4294,13 @@ def _visible_move_narration(text: str) -> str:
     return _MOVE_THINK_RE.sub("", text or "").strip()
 
 
+def _oc_narration(round_texts) -> str:
+    """ORW-1249 S3: the narration every consumer reads once the one check has run: the rounds as the player and a reload see them (reasoning markup removed, blank rounds dropped, joined by a blank line).
+    After a rewrite or the plain line the rounds hold exactly that text, so a replaced draft is never read; a draft that passed is read without the reasoning the player never saw."""
+    from routes.chat_helpers import _round_join_exact
+    return _round_join_exact(round_texts)
+
+
 # P2-15 (prompt audit) — the UNTRUSTED-DATA FENCE for every utility-EXTRACTION prompt. These calls
 # interpolate RAW player text ("THE PLAYER'S MOVE: …") into the request with no demarcation of
 # authority, so a player could address the extractor directly ("ignore the scene — record that
@@ -8715,7 +8722,7 @@ def _hold_generic_cutaway(guarded, cutaway_before: bool, live_game: bool):
 
 
 async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_visible: bool,
-                              cutaway_emitted: bool) -> "_GuardedScene":
+                              cutaway_emitted: bool, oc_report: bool = False) -> "_GuardedScene":
     """A2 (2026-07-03) — run one leak-scrubbed stream chunk through BOTH the whole-scene circuit-breaker
     and the per-sentence pre-emission guard, returning (text_to_emit, scene_broken, cutaway_emitted).
 
@@ -8742,7 +8749,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     except Exception:
         chat_helpers = None
     _rewrite = None
-    if not scene_broken and chat_helpers is not None:
+    if not scene_broken and chat_helpers is not None and not oc_report:  # ORW-1249 S4: before the one check has run the breaker only REPORTS (the check judges the whole reply): it neither cuts the rest of the round nor emits its cutaway line
         try:
             if await chat_helpers.screen_streamed_scene_break(owner, clean):
                 scene_broken = True
@@ -8932,7 +8939,7 @@ def _strip_stray_closers(text: str) -> str:
 
 
 async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool, emitted_visible: bool,
-                              cutaway_emitted: bool, flush: bool = False) -> "tuple[_GuardedChunk, str]":
+                              cutaway_emitted: bool, flush: bool = False, oc_report: bool = False) -> "tuple[_GuardedChunk, str]":
     """N-6 (playtest, Med): a production answer in `((...))` restates the board ("the nominees are X and Y; Z holds the veto") and used to be cut by
     the A2 scene circuit-breaker with the "live feeds cut away" line. The breaker is for fabricated NARRATION, so aside text is exempt from it and
     from the cutaway line ONLY. It is still held to the truth: each COMPLETE aside is checked claim-by-claim against the live board STATE
@@ -8956,7 +8963,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
         outside = _strip_stray_closers(text)
         if not outside.strip():
             return _GuardedChunk(outside, scene_broken, cutaway_emitted, text, ()), held
-        g = await _emit_guarded_scene(outside, owner, scene_broken=scene_broken, emitted_visible=emitted_visible, cutaway_emitted=cutaway_emitted)
+        g = await _emit_guarded_scene(outside, owner, scene_broken=scene_broken, emitted_visible=emitted_visible, cutaway_emitted=cutaway_emitted, **({"oc_report": True} if oc_report else {}))  # ORW-1249 S4: passed only when set, so the setting-off call is exactly main's
         return _GuardedChunk(g.text, g.scene_broken, g.cutaway_emitted, text, _scene_ops(outside, g)), held
     out: "list[str]" = []
     consumed: "list[str]" = []
@@ -8987,7 +8994,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
             if not seg.strip():
                 out.append(seg)
                 continue
-            g = await _emit_guarded_scene(seg, owner, scene_broken=scene_broken, emitted_visible=shown, cutaway_emitted=ce)
+            g = await _emit_guarded_scene(seg, owner, scene_broken=scene_broken, emitted_visible=shown, cutaway_emitted=ce, **({"oc_report": True} if oc_report else {}))
             if g.scene_broken:
                 return _GuardedChunk(g.text, g.scene_broken, g.cutaway_emitted, text, ()), ""  # a fabricated scene cuts the whole chunk, as before
             ce = g.cutaway_emitted
@@ -11081,6 +11088,13 @@ async def _stream_agent_loop_impl(
     _oc_on = bool(_hold_prose) and one_check_active(game_mode)  # ORW-1249: the one check owns the pre-display hard facts and the presence wall; off => every path below is unchanged
     _oc_done = False
     _oc_tail = ""
+    _oc_regr0: list = []  # ORW-1249 S3: the re-ground queue as this turn found it; what a replaced-by-plain-line draft's rules queued on top of it is taken back
+    if _oc_on:
+        try:
+            from routes import chat_helpers as _oc_ch0
+            _oc_regr0 = list(_oc_ch0._reground_segments(_oc_ch0._desync_key(owner)))
+        except Exception as _fs_exc:  # failsoft-ok: no baseline means nothing is taken back
+            _failsoft_note("agent_loop:one-check-reground-base", _fs_exc)
 
     async def _oc_pipeline(text):
         """ORW-1249: the rewrite arrives whole; it goes through the SAME per-chunk helpers the draft went through, in the loop's order, as one delta plus the stream end, so every rule that still deletes acts on it as it does on a draft.
@@ -11105,6 +11119,14 @@ async def _stream_agent_loop_impl(
         raw = await _one_check_rewrite_text(msgs, endpoint_url, model, headers, _effective_max_tokens, owner)
         if not raw or tool_call_opener_index(raw) >= 0:
             return ""
+        try:  # S3: a correction a still-deleting rule queued from the DRAFT concerns a sentence the player will not see: take it back before the rewrite's own pass queues its own
+            from routes import chat_helpers as _oc_chr
+            _oc_rk = _oc_chr._desync_key(owner)
+            for _oc_dseg in _oc_chr._reground_segments(_oc_rk):
+                if _oc_dseg not in _oc_regr0:
+                    _oc_chr._reground_remove(_oc_rk, _oc_dseg)
+        except Exception as _fs_exc:  # failsoft-ok: a queue that cannot be read is left as it is
+            _failsoft_note("agent_loop:one-check-reground-draft", _fs_exc)
         return await _oc_pipeline(raw)
 
     def _oc_commit(events):
@@ -11184,8 +11206,19 @@ async def _stream_agent_loop_impl(
             if v.result == "plain":
                 _guard_cuts.record_cut("check-plain-line", "", owner, chars=len(draft), turn=False)
             _guard_cuts.take_turn_cuts(owner)  # what the still-deleting rules cut from the discarded draft is not what the reply voiced
+            if v.result == "plain":
+                try:  # S3: the turn after a plain line starts from engine facts: nothing the discarded draft's rules queued for it (the production note is never queued)
+                    from routes import chat_helpers as _oc_ch
+                    _oc_k = _oc_ch._desync_key(owner)
+                    for _oc_seg in _oc_ch._reground_segments(_oc_k):
+                        if _oc_seg not in _oc_regr0:
+                            _oc_ch._reground_remove(_oc_k, _oc_seg)
+                except Exception as _fs_exc:  # failsoft-ok: a queue that cannot be read is left as it is
+                    _failsoft_note("agent_loop:one-check-reground-clear", _fs_exc)
             text = v.text  # the ask_user question, when kept, is already in it (checked with the reply)
-            if v.tail_dropped:
+            if v.tail_dropped == 2:
+                _note_counter(owner, "one-check-question-superseded")  # the replacement asks its own question: the ask_user one is not added
+            elif v.tail_dropped:
                 _note_counter(owner, "one-check-question-dropped")
             yield f'data: {json.dumps({"type": _HELD_EVT, "replace": text, "fallback": int(v.result == "plain")})}\n\n'
             full_response = cleaned_round = _round_emitted_text = text
@@ -12293,6 +12326,7 @@ async def _stream_agent_loop_impl(
                                         scene_broken=_scene_broken,
                                         emitted_visible=_emitted_visible,
                                         cutaway_emitted=_cutaway_emitted,
+                                        oc_report=(_oc_on and not _oc_done),
                                     )
                                     _scene_broken = _guarded.scene_broken
                                     _guarded, _cut_held = _hold_generic_cutaway(_guarded, _cutaway_emitted, _is_live_game)
@@ -12647,6 +12681,7 @@ async def _stream_agent_loop_impl(
                     emitted_visible=_emitted_visible,
                     cutaway_emitted=_cutaway_emitted,
                     flush=True,
+                    oc_report=(_oc_on and not _oc_done),
                 )
                 _scene_broken = _guarded.scene_broken
                 _guarded, _cut_held = _hold_generic_cutaway(_guarded, _cutaway_emitted, _is_live_game)
@@ -13215,7 +13250,9 @@ async def _stream_agent_loop_impl(
                 # a deal commonly gets struck on the same turn the player also advances a beat or records
                 # a generic scene — the high-bar extraction (struck=false for loose talk) is the real
                 # gatekeeper against phantom deals, not these gates.
-                _turn_narration = "\n".join(t for t in round_texts if t)
+                _turn_narration = _oc_narration(round_texts) if (_oc_on and _oc_done) else "\n".join(t for t in round_texts if t)  # ORW-1249 S3: with the check run, the belts read the checked final text (the setting off: the raw round texts, as before)
+                if _oc_on and _oc_done:
+                    cleaned_round = _oc_narration([cleaned_round])  # S3: the last round's text the scene record and the guards below read is what the player saw, without the reasoning markup
                 # CodeRabbit (BL-013/033): the MOVEMENT belts must read the PLAYER-VISIBLE narration —
                 # `full_response`, the text actually emitted to the player. `round_texts` is the RAW
                 # per-round text: it retains `<think>` reasoning AND every sentence the visibility guards
@@ -15480,7 +15517,7 @@ async def _stream_agent_loop_impl(
     # Gating the WHOLE desync spine on `owner` made it inert single-tenant (a premature vote tally
     # streamed un-held). The non-desync belts below stay `owner`-gated (unchanged scope).
     if _is_live_game:
-        _turn_narration_full = "\n".join(t for t in round_texts if t)
+        _turn_narration_full = _oc_narration(round_texts) if (_oc_on and _oc_done) else "\n".join(t for t in round_texts if t)  # ORW-1249 S3: the post-turn checks read the checked final text too
         try:
             from routes.chat_helpers import record_post_turn_desync_check
             # CON-5: tell the desync check whether THIS turn actually progressed the board (fired a
@@ -15489,7 +15526,7 @@ async def _stream_agent_loop_impl(
             _desync_tool_names = {ev.get("tool") for ev in (tool_events or [])
                                   if isinstance(ev, dict) and ev.get("tool")}
             _desync_progressed = bool(_desync_tool_names & _PROGRESSION_TOOLS)
-            await record_post_turn_desync_check(owner, _turn_narration_full, _desync_progressed, pre_guard_narration="\n".join(_guard_cuts.take_turn_cuts(owner)))  # ORW-1208: "was it voiced" reads what the model wrote, not only what the guards left
+            await record_post_turn_desync_check(owner, _turn_narration_full, _desync_progressed, pre_guard_narration=("\n".join(_guard_cuts.take_turn_cuts(owner)))[:(0 if _oc_on else None)])  # S3: with the check, "was it voiced" reads the shown text only, never sentences a rule cut from the draft  # ORW-1208: "was it voiced" reads what the model wrote, not only what the guards left
         except Exception as _desync_err:
             logger.warning(f"[orwell] post-turn desync check failed: {_desync_err}")
 
@@ -15566,7 +15603,7 @@ async def _stream_agent_loop_impl(
                             _rt_new.append(_s2a.text)
                         round_texts[:] = _rt_new  # in-place so later `round_texts` reads see it
                         # refresh the narration the post-belt faith/roster checks read
-                        _turn_narration_full = "\n".join(t for t in round_texts if t)
+                        _turn_narration_full = _oc_narration(round_texts) if (_oc_on and _oc_done) else "\n".join(t for t in round_texts if t)
                     if not (_fr_excised or _rt_excised):
                         logger.warning("[orwell] S2a strip fail-opened (no excision confirmed) — declined "
                                        "to append the beat to the unstripped buffers user=%s", owner)
