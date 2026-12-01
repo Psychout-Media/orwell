@@ -326,7 +326,7 @@ import { roomLabel, roomRef, roomLook, roomNamesFor, themedRoomAliases, drawHous
 const MAX_PRIOR_HOUSE_THEMES = 6;
 import { BED_RUSH, arrivalTick, claimKeepsFloor, type BedRushState } from "../../engine/bedRush";
 import { tourFree, tourRoomFor, everyoneIn } from "../../engine/houseTour";
-import { BED_MOVES, BED_RULES, applyMove, bedmateShare, bedroomNames, decideSwap, freeBedIn, otherHalf, parsePlayerBedIntent, pickBedFor, planGoalMove, spotScore, swapBeds, type BedGoals, type BedReader } from "../../engine/bedClaims";
+import { BED_MOVES, BED_RULES, applyMove, bedmateShare, bedroomNames, decideSwap, freeBedIn, otherHalf, parsePlayerBedIntent, pickBedFor, planGoalMove, planGoalSwap, tradeBeds, spotScore, swapBeds, type BedGoals, type BedReader } from "../../engine/bedClaims";
 import { BEDROOM_LAYOUT, spotsIn } from "../../engine/data/bedrooms";
 import { recohereCastingTypes } from "../../domain/castingTypes";
 import { familyForLabel } from "../../domain/styleFamilies";
@@ -9963,16 +9963,34 @@ export class GameSessionAdapter implements GameSession {
       this.onPlayerEvent?.(`${this.nameOf(gone)}'s ${what} in ${this.roomName(room)} sits empty now that they are gone${mates.length ? `; ${mates.map((m) => this.nameOf(m)).join(", ")} ${mates.length === 1 ? "sleeps" : "sleep"} there` : ""}`, witness, "bed-claim");
     }
     this.reactToHalfJoins(beds, day, living); // ORW-1090
-    const movedToday = beds.claims.filter((c) => c.why === "move" && c.day === day && c.who !== PLAYER).length;
+    const movedToday = beds.claims.filter((c) => (c.why === "move" || c.why === "trade") && c.day === day && c.who !== PLAYER).length;
     if (movedToday >= BED_MOVES.maxPerDay) return;
     if (new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:bed-moves:${day}`)).next() >= this.bedMoveChance) return;
     const r = this.bedReader();
     const movers = [...living].filter((id) => id !== PLAYER);
     const move = planGoalMove(beds, movers, living, r, this.bedShare(r), (who) => this.bedGoalsOf(who, living));
-    if (!move || !applyMove(beds, move, day, living)) return;
+    if (!move) { this.tradeNpcBeds(beds, movers, living, r, day); return; } // ORW-1157: no free spot worth taking: two houseguests may trade occupied ones
+    if (!applyMove(beds, move, day, living)) return;
     this.logBedChange(move.who, move.from, move.to, "move", "npc-goal");
     this.noteBedChoice(beds, move.who, roomOfBed(move.to), living, move.freedBy !== undefined ? `moves into ${this.nameOf(move.freedBy)}'s old ${isDoubleSpot(move.to) ? "half of a double" : "bed"} in` : "moves their things to a bed in");
     this.foldBedMove(move.who, move.left, move.joined, day);
+  }
+
+  /** ORW-1157: two houseguests who each want the other's spot trade them (both agree; a double's other half has a say). A public event, and felt like any move. The player is never one of them (their bed changes only on their own act). */
+  private tradeNpcBeds(beds: BedsState, movers: readonly EntityId[], living: ReadonlySet<EntityId>, r: BedReader, day: number): void {
+    const t = planGoalSwap(beds, movers, living, r, this.bedShare(r), (who) => this.bedGoalsOf(who, living));
+    if (!t) return;
+    const before = { a: bedPartner(beds, t.a, living), b: bedPartner(beds, t.b, living) };
+    const was = { a: beds.owner[t.a]!, b: beds.owner[t.b]! };
+    if (!tradeBeds(beds, t, day, living)) return;
+    this.logBedChange(t.a, was.a, beds.owner[t.a]!, "trade", `npc-trade:${t.b}`);
+    this.logBedChange(t.b, was.b, beds.owner[t.b]!, "trade", `npc-trade:${t.a}`);
+    const roomA = roomOfBed(beds.owner[t.a]!); const roomB = roomOfBed(beds.owner[t.b]!);
+    this.onPlayerEvent?.(`${this.nameOf(t.a)} and ${this.nameOf(t.b)} traded beds: ${this.nameOf(t.a)} now sleeps in ${this.roomName(roomA)}, ${this.nameOf(t.b)} in ${this.roomName(roomB)}`, [...new Set([PLAYER, ...living])], "bed-claim");
+    for (const [who, prev] of [[t.a, before.a], [t.b, before.b]] as const) {
+      const now = bedPartner(beds, who, living);
+      this.foldBedMove(who, prev !== undefined && prev !== now ? [prev] : [], now !== undefined && now !== prev ? [now] : [], day);
+    }
   }
 
   /** ORW-466: the player's bed - the bed left over at their first bedtime if they never picked one (as on the show) - and the player in it (the HOH room for the HOH). Inside a commit only. */
