@@ -1619,22 +1619,6 @@ def _where_is_everyone_directive(player_msg, whereabouts) -> Optional[str]:
         return None
 
 
-def _clock_light_directive(board) -> Optional[str]:
-    """ORW-1138: the part of the day, as one hard line in the per-turn context, so the light, the sky and the mood are written to the engine clock (evening light at night was voiced while the clock said night). Pure; None
-    with no running clock."""
-    try:
-        if not isinstance(board, dict) or not board.get("started", True):
-            return None
-        from routes.briefing import _part_of_day
-        from src.zero_clocks import zero_clocks_on
-        band = _part_of_day(board, bool(zero_clocks_on()))
-        if not band:
-            return None
-        return (f"THE PART OF THE DAY IS {band.upper()} (engine truth): write the light, the sky, the sounds and the mood of this turn to {band}; never call it any other part of the day, and never name another part of the day's light.")
-    except Exception:
-        return None
-
-
 def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None) -> Optional[str]:
     """ADR 0009 (D3 Part A) — surface the engine's `whereabouts` as an ENFORCEABLE location fact, the
     way `_pending_barrier_directive` clamps the comp-round still-in set.
@@ -10693,9 +10677,7 @@ async def apply_game_framing(
             _wie = _where_is_everyone_directive(player_msg, game_state.get("whereabouts"))
             if _wie:
                 gm_prompt = gm_prompt + "\n\n" + _wie
-            _clk = _clock_light_directive(game_state)
-            if _clk:
-                gm_prompt = gm_prompt + "\n\n" + _clk
+            # ORW-1236: no tail directive: the part of the day is stated once, with its light, in the GAME CONTEXT
         except Exception as e:
             logger.warning("[orwell] location grounding skipped for user=%s: %s", _gkey, e)
         # ORW-934: the engine walked the player's search for a houseguest this turn (before the narrator): the narrator voices the legs as one passage. Best-effort / fail-open.
