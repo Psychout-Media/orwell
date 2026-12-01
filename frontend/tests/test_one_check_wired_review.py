@@ -353,3 +353,83 @@ def test_the_plain_line_carries_public_tool_outcomes_from_whitelisted_fields_onl
     assert v.result == "plain" and "You went to the kitchen." in v.text and "Wren Alder is the only one here" in v.text
     blob = json.dumps(sent) + v.text
     assert not any(h in blob for h in ("HiddenVote-Zed", "HiddenAgenda-Q", "HIDDEN OUTPUT", "HiddenTerms", "Bo Kestrel", "attic"))
+
+
+# ---- second pass: N1 ask_user question, N2 fresh player-voice state, N3 outcomes after the commit, multi-round rewrite ------------------------------------
+ASK = [{"name": "ask_user", "arguments": json.dumps({"question": "Q", "options": ["a", "b"]})}]
+
+
+def _ask_exec(q):
+    return lambda b: {"output": "{}", "exit_code": 0, "ask_user": {"question": q, "options": ["a", "b"]}}
+
+
+def test_n1_a_question_that_holds_the_finding_is_not_re_attached_after_a_plain_line(monkeypatch):
+    _on(monkeypatch)
+    _rw(monkeypatch, "")
+    q = 'Bo Lane says, "I was never gone." Who gets your vote?'
+    shown, _c, _r = _drive2(monkeypatch, [{"deltas": [CLEAN_A], "calls": ASK}], exec_fn=_ask_exec(q))
+    assert shown.strip() == PLAIN and "never gone" not in shown and "Who gets your vote" not in shown
+
+
+def test_n1_a_clean_question_is_kept_after_a_rewrite_that_does_not_ask_and_not_doubled_when_it_does(monkeypatch):
+    _on(monkeypatch)
+    _rw(monkeypatch, _REDO)
+    shown, _c, _r = _drive2(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM], "calls": ASK}], exec_fn=_ask_exec("Which door do you take?"))
+    assert shown.strip() == _REDO + "\n\nWhich door do you take?"
+    _rw(monkeypatch, _REDO + " Which door will you take?")
+    shown, _c, _r = _drive2(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM], "calls": ASK}], exec_fn=_ask_exec("Which door do you take?"))
+    assert shown.count("?") == 1
+
+
+def test_n1_the_dropped_question_is_counted(monkeypatch):
+    _on(monkeypatch)
+    _rw(monkeypatch, _REDO)
+    noted = []
+    q = 'Bo Lane says, "Pick one." Which door?'
+    shown, _c, _r = _drive2(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM], "calls": ASK}], exec_fn=_ask_exec(q), noted=noted)
+    assert shown.strip() == _REDO and "one-check-question-dropped" in noted
+
+
+def test_n2_the_rewrite_pass_gets_a_fresh_player_voice_state(monkeypatch):
+    from src import agent_loop as al
+    states = []
+    real = al._player_voice_guard
+
+    async def spy(text, owner, msg, state, in_quote=False):
+        states.append(state)
+        return await real(text, owner, msg, state, in_quote)
+    monkeypatch.setattr(al, "_player_voice_guard", spy)
+    _on(monkeypatch)
+    _rw(monkeypatch, _REDO)
+    _drive2(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}])
+    drafts = [s for s in states[:-1] if s is not None]
+    last = states[-1]
+    if last is not None and drafts:
+        assert all(last is not d for d in drafts)
+        assert not last.__dict__.get("dropping_quote") and not last.__dict__.get("after_first_person")
+
+
+def test_n3_the_plain_line_after_a_claim_commit_voices_what_the_player_just_took(monkeypatch):
+    _on(monkeypatch)
+    _rw(monkeypatch, "")
+    state = dict(_state("bedroom-a", present=[], house=_house(active=["Ana Reed", "Bo Lane"])), timeOfDay="night", asleep=[], beatSeq=4)
+    state["whereabouts"].update({"roomNames": {}, "bedLayout": {"singles": 2, "doubles": 0}})
+    shown, _c, runs = _drive2(monkeypatch, [{"deltas": ['You claim the single bed by the window. Bo Lane says, "Sleep well." ']}], state=state, user="I claim a single bed in here.")
+    assert runs == ["claimBed"] and "You took a bed." in shown, shown
+
+
+def test_a_two_prose_round_turn_with_a_finding_in_round_one_is_rewritten_whole(monkeypatch):
+    from routes import chat_helpers as ch
+    _on(monkeypatch)
+    whole = "Ana Reed nods and signs the form.\n\nEverything is on file."
+    calls = _rw(monkeypatch, whole)
+    shown, chunks, runs = _drive2(monkeypatch, [{"deltas": ["Ana Reed nods. ", _PHANTOM], "calls": CALLS}, {"deltas": ["Everything is on file."]}])
+    assert shown.strip() == whole and runs == ["advanceGame"] and len(calls) == 1
+    hist = calls[0]
+    assert hist[-2] == {"role": "assistant", "content": ('Ana Reed nods. ' + _PHANTOM.strip() + "\n\nEverything is on file.")}, "the draft is both rounds, joined as they are stored"
+    m = _metrics(chunks)
+    assert ch._round_join_exact(m["round_texts"]) == shown.strip() and len(m["round_texts"]) == 2
+    assert [e["round"] for e in m["tool_events"]] == [1] and m["tool_events"][0]["tool"] == "advanceGame", "the tool event keeps its round"
+    md = {"round_texts": list(m["round_texts"]), "tool_events": m["tool_events"]}
+    ch._reconcile_round_texts(md, shown.strip(), "oc2r")
+    assert md["round_texts"] == m["round_texts"], "reload equals live"

@@ -10978,7 +10978,8 @@ async def _stream_agent_loop_impl(
         guarded, _ooc = await _guard_stream_chunk(clean, owner, ooc_open="", scene_broken=False, emitted_visible=False, cutaway_emitted=False, flush=True)
         guarded, _held_cut = _hold_generic_cutaway(guarded, False, _is_live_game)
         cf_text, _ops = await _confession_guard(guarded.text, owner, _pv_msg)
-        pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, _pv_state, False)
+        from src.player_voice_guard import PlayerVoiceState as _PVS2
+        pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, (_PVS2() if _pv_state is not None else None), False)  # a FRESH carry: the draft's open quote and recent words are not the rewrite's
         shown = await _knowledge_wall_guard(pv_text, owner)
         seam = _speaker_turns.TurnSeam()
         shown, rr = _turn_seam_apply(seam, clean, shown or "", rr, owner)
@@ -11043,8 +11044,8 @@ async def _stream_agent_loop_impl(
             return
         _oc_done = True
         evts: list = []
-        task = asyncio.ensure_future(_oct.check_turn(owner, draft, messages=messages, rewrite=_oc_rewrite, tool_events=_landed_tool_events(tool_events), alt_state=_pre_bed_state,
-                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts)))
+        task = asyncio.ensure_future(_oct.check_turn(owner, draft, messages=messages, rewrite=_oc_rewrite, tool_events=tool_events, alt_state=_pre_bed_state,
+                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts), tail=_oc_tail))
         try:
             while not (await asyncio.wait({task}, timeout=_PD_BEAT_S))[0]:
                 yield _PD_KEEPALIVE
@@ -11069,9 +11070,9 @@ async def _stream_agent_loop_impl(
             if v.result == "plain":
                 _guard_cuts.record_cut("check-plain-line", "", owner, chars=len(draft), turn=False)
             _guard_cuts.take_turn_cuts(owner)  # what the still-deleting rules cut from the discarded draft is not what the reply voiced
-            text = v.text
-            if _oc_tail.strip() and _oc_tail not in text:
-                text = (text + "\n\n" + _oc_tail).strip()
+            text = v.text  # the ask_user question, when kept, is already in it (checked with the reply)
+            if v.tail_dropped:
+                _note_counter(owner, "one-check-question-dropped")
             yield f'data: {json.dumps({"type": _HELD_EVT, "replace": text, "fallback": int(v.result == "plain")})}\n\n'
             full_response = cleaned_round = _round_emitted_text = text
             round_texts[:] = [""] * (len(round_texts) - 1) + [text]  # rounds joined == the text shown and stored

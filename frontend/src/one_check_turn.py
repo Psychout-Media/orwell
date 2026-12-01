@@ -25,6 +25,7 @@ class Verdict(NamedTuple):
     check_ms: int
     rewrite_ms: int
     capped: int  # findings beyond MAX_FINDINGS (counted, not sent)
+    tail_dropped: int = 0  # 1 when the ask_user question did not pass the check with the replacement and was left out
 
 
 def journal_line(v: Verdict) -> str:
@@ -65,7 +66,7 @@ def _plain(snap_facts: dict, outcomes=()) -> Optional[str]:
     return one_check.plain_line(facts, "game")
 
 
-async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None) -> Verdict:
+async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="") -> Verdict:
     """The verdict for the whole held `draft`. `rewrite(messages) -> text` is the caller's model call (no tools, temperature 0, non-streaming; "" when it failed or asked for a tool); it is
     bounded here by REWRITE_TIMEOUT_S. The caller's `rewrite` also runs the text through the still-deleting per-chunk rules. `commit(relevant)` (ORW-1156, decision L2) is awaited BEFORE the
     check when the draft claims a bed or a room: the engine runs the player's own request, and the state is read after it (the claim facts are never findings). A Stop (cancellation) is never swallowed. pause = the game state could not be read (decision O3) or no plain line can be composed: the caller gives the
@@ -73,10 +74,9 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
     from src.one_check_rules import register_all
     register_all()
     tools_called = [ev.get("tool") for ev in tool_events or () if isinstance(ev, dict)]
-    outs = tool_outcomes(tool_events)
 
     def new_ctx():
-        c = one_check.CheckContext(owner, "game", reader=reader, tools_called=tools_called, tool_outcomes=outs)
+        c = one_check.CheckContext(owner, "game", reader=reader, tools_called=tools_called)
         c.alt_state, c.skip_facts = alt_state, tuple(skip_facts or ())
         return c
     ctx = new_ctx()
@@ -88,6 +88,8 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
             rel = [(c, sent) for _n, _o, sent, c in scan_facts(draft, snap0, owner, ctx.skip_facts) if c.fact in COMMIT_FACTS]
             if rel and await commit(rel):
                 ctx = new_ctx()  # the engine's own writes changed the board: ONE fresh read, then the same context serves both checks
+    outs = tool_outcomes(tool_events)  # AFTER the claim commit: a bed or room the player just took is in the plain line
+    ctx.tool_outcomes = tuple(outs)
     res = await one_check.run_check(ctx, draft)
     check_ms = int((time.monotonic() - t0) * 1000)
     if res.result == one_check.RESULT_UNREADABLE:
@@ -112,7 +114,19 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
         logger.warning("[one-check] rewrite failed")
     rewrite_ms = int((time.monotonic() - t1) * 1000)
     base = (len(res.findings), rules, 1, check_ms, rewrite_ms, len(res.findings) - len(found))
+    async def with_tail(text):
+        """The ask_user question is shown with the reply, so it is checked with it: kept only when the replacement does not already ask something and the whole passes the same check."""
+        t = (tail or "").strip()
+        if not t or t in text or "?" in text:
+            return text, 0
+        cand = (text + "\n\n" + t).strip()
+        again = await one_check.run_check(ctx, cand, attempt=1)
+        return (cand, 0) if again.result == one_check.RESULT_PASS and not again.findings else (text, 1)
     if good:
-        return Verdict("rewritten", good, *base)
+        text, dropped = await with_tail(good)
+        return Verdict("rewritten", text, *base, dropped)
     line = _plain(snap_facts, outs)
-    return Verdict("plain", line, *base) if line else Verdict("pause", None, *base)
+    if not line:
+        return Verdict("pause", None, *base)
+    text, dropped = await with_tail(line)
+    return Verdict("plain", text, *base, dropped)
