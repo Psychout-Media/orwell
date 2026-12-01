@@ -21242,6 +21242,14 @@ export class GameSessionAdapter implements GameSession {
     for (const p of parts) {
       if (p.kind === "protect-third" && (!p.third || p.third === target || p.third === PLAYER || gone.has(p.third) || !this.house.npcs.some((n) => n.id === p.third))) return null;
     }
+    // ORW-1122: the closed-set legality of BOTH parts, before either is recorded or the houseguest is asked (the same check a stand-alone makeDeal runs). A part that would duplicate a live
+    // deal with this houseguest, or could not be kept this week, refuses the whole package with its reason: no part is ever left behind as a stand-alone deal the player never asked for.
+    // A second information promise stays legal here exactly as it is on its own (information is not a de-duplicated kind).
+    for (const p of parts) {
+      const illegal: DealIllegalReason | undefined = dealTermIllegal(p.kind as DealKind, PLAYER, target, this.dealWeek())
+        ?? (duplicateLiveDeal(this.deals.all, p.kind as DealKind, PLAYER, target, this.live.week) ? "already-live" : undefined);
+      if (illegal) return { refused: true, illegal };
+    }
     if (this.npcDealConsentEnabled) {
       for (const p of parts) {
         const refusal = this.dealConsentRefusal(target, p.kind, undefined, -DEAL_CONSENT.packageDrag);
@@ -21254,7 +21262,13 @@ export class GameSessionAdapter implements GameSession {
       const part = { ...rest, kind: p.kind, terms: p.terms ?? req.terms, ...(p.third ? { third: p.third } : {}),
         ...(i === 0 ? {} : { leverage: undefined, tradedSecret: undefined }) } as MakeDealReq;
       const v = this.makeDealPartUnchecked(part);
-      if (v === null) return null; // pre-checked above, so unreachable in practice; never leaves half a package behind unrecorded
+      if (v === null) {
+        // ORW-1122: every legality and consent check ran above, so a part refused here is a fault, not a choice. A first part already recorded must not stand alone: it lapses (neutral,
+        // kept in the saved list: the ledger is append-only) and the package answers a typed refusal, never a bare null.
+        for (const done of views) { const d = this.deals.all.find((x) => x.id === done.id); if (d && d.status === "open") d.status = "lapsed"; }
+        if (views.length > 0) this.persist();
+        return { refused: true };
+      }
       views.push(v);
     }
     const packageId = `pkg:${views[0]!.id}`;
