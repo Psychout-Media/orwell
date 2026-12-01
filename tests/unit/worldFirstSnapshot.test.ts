@@ -40,6 +40,7 @@ function openCeremony(sess: any): void {
 /** No whole-house event in session (the game starts inside the premiere entrances, where the board lists everyone as present). */
 function calm(sess: any): void {
   sess.live.premiereEntrance = undefined; sess.live.champagneCircle = undefined; sess.live.pending = undefined; sess.live.competition = undefined; sess.live.ceremony = undefined; sess.ceremonyBeat = null;
+  sess.ceremonyHeld = null; for (const [id, room] of sess.presenceBase ?? []) if (sess.presence.has(id)) sess.presence.set(id, room); // main's game start gathers the champagne circle: let everyone go back to where the house had them
 }
 
 describe("settleWorld / turnFacts", () => {
