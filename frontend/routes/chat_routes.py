@@ -2017,14 +2017,6 @@ def setup_chat_routes(
                                     last_metrics["requested_model"] = last_metrics.get("requested_model") or _requested_model
                                     last_metrics["model"] = _reported_model or _actual_model or _answered_by or _requested_model
                                     yield f'data: {json.dumps({"type": "metrics", "data": public_metadata(last_metrics)})}\n\n'  # ORW-187: the stream/mirror/resume replay never carries engine_result
-                                elif data.get("type") == "reply_replace":
-                                    # ORW-1235: the presence check tripped and the narrator redid the reply: the redo takes the place of the first draft in ONE step. Trim the draft off the
-                                    # accumulated (persisted) body, put the redo in its place, and hand the client the whole corrected body through its existing `realign_body` re-render.
-                                    _rp_drop = max(0, min(int(data.get("drop") or 0), len(full_response)))
-                                    full_response = full_response[:len(full_response) - _rp_drop] + str(data.get("text") or "")
-                                    _stream_set(session, partial=full_response)
-                                    if full_response.strip():
-                                        yield f'data: {json.dumps({"type": "realign_body", "text": full_response})}\n\n'
                                 elif data.get("type") == "realign_body":
                                     # S2a in-turn realignment (RC2 / #1664): the mid-stream guard missed
                                     # an ungrounded closed-set claim — EXCISE the phantom sentence(s) from

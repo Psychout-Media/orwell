@@ -1,6 +1,8 @@
-"""ORW-1235: when the presence check trips and the reply is redone, the player sees ONE whole clean reply (the redo replaces the first draft, never a kept fragment plus a stitched
-continuation); a redo that is wrong again becomes a short plain line from the engine's facts, never a cut reply; a houseguest merely TALKED ABOUT inside quoted speech is not a placement. Stubbed model, invented names."""
+"""ORW-1235 (hold until checked, owner ruling 2026-12-01): during a game turn nothing of the narrator's prose reaches the player until the whole reply has passed the check. A reply that places
+an absent houseguest is never delivered: it is written again once from fresh state, and a second failure becomes a short plain line from the engine's facts. The delivered text is what is stored.
+One setting turns the hold off (streaming as before). A houseguest who SPEAKS a line is present; one only talked about inside someone else's quoted speech is not. Stubbed model, invented names."""
 import json
+import logging
 
 from test_a2_presence_wall import _house, _state
 from test_orw408_sentence_rewrite import CLEAN_A, TAIL, _drive, _rewrite_on  # noqa: F401
@@ -8,40 +10,73 @@ from test_orw408_sentence_rewrite import CLEAN_A, TAIL, _drive, _rewrite_on  # n
 _BOARD = _state("living-room", present=["Ana Reed"], house=_house(active=["Ana Reed", "Bo Lane"]))
 _PHANTOM = 'Bo Lane says, "I was never gone." '
 _REDO = "Ana Reed tops up the kettle. She hums to herself."
+_PLAIN = "Ana Reed is the only one here with you right now."
 
 
-def _run(monkeypatch, scripts, redo):
+def _hold_off(monkeypatch):
+    from src import settings as st
+    real = st.get_setting
+    monkeypatch.setattr(st, "get_setting", lambda k, d=None: False if k == "game_hold_until_checked" else real(k, d))
+
+
+def _run(monkeypatch, scripts, redo, rounds=None, extra=None):
     from src import orwell_engine as oe
 
     async def board(user=None, timeout=None):
         return dict(_BOARD)
     monkeypatch.setattr(oe, "get_game_state", board)
-    extra = {}
-    emitted, cont, stored, _ = _drive(monkeypatch, rounds_scripts=[{"deltas": scripts}], redo=redo, state=_BOARD, extra=extra)
+    extra = {} if extra is None else extra
+    _, cont, stored, _ = _drive(monkeypatch, rounds_scripts=rounds or [{"deltas": scripts}], redo=redo, state=_BOARD, extra=extra)
     return _shown(extra["chunks"]), cont, stored
 
 
-def _shown(chunks):
-    """What the player's bubble holds at the end: deltas append; a reply_replace event swaps the last `drop` characters for `text`."""
-    shown = ""
-    for c in chunks:
+def _frames(chunks):
+    out = []
+    for i, c in enumerate(chunks):
         if not c.startswith("data: ") or "[DONE]" in c:
             continue
         try:
             d = json.loads(c[6:])
         except Exception:
             continue
-        if d.get("type") == "reply_replace":
-            shown = shown[:len(shown) - int(d.get("drop") or 0)] + (d.get("text") or "")
-        else:
-            shown += d.get("delta", "") or ""
-    return shown
+        if isinstance(d, dict):
+            out.append((i, d))
+    return out
 
 
-def test_the_redo_replaces_the_whole_first_draft(monkeypatch):
+def _prose_frames(chunks):
+    return [d for _, d in _frames(chunks) if ("delta" in d and not d.get("thinking")) or d.get("type") in ("reply_replace", "realign_body")]
+
+
+def _shown(chunks):
+    """What the player's bubble holds: deltas only (no client event may swap or re-render text the player already read)."""
+    frames = _prose_frames(chunks)
+    assert not [f for f in frames if "type" in f], "no reply_replace / realign_body: nothing is shown that later has to be swapped"
+    return "".join(f.get("delta") or "" for f in frames)
+
+
+# (a) nothing of the prose reaches the client before the check completes
+def test_a_clean_reply_is_held_and_delivered_whole_in_one_piece(monkeypatch):
+    extra = {}
+    shown, cont, stored = _run(monkeypatch, [CLEAN_A, "Rain taps the glass. ", TAIL], "", extra=extra)
+    assert len(_prose_frames(extra["chunks"])) == 1, "the reply arrives whole, not sentence by sentence"
+    assert shown.strip() == (CLEAN_A + "Rain taps the glass. " + TAIL).strip() and cont == [] and stored[0] == shown.strip()
+    fr = _frames(extra["chunks"])
+    i_delta = next(i for i, d in fr if "delta" in d)
+    i_metrics = next(i for i, d in fr if d.get("type") == "metrics")
+    assert i_delta < i_metrics, "the whole reply is delivered before the turn's metrics"
+
+
+def test_the_first_draft_never_reaches_the_client(monkeypatch):
+    extra = {}
+    _run(monkeypatch, [CLEAN_A, _PHANTOM, TAIL], _REDO, extra=extra)
+    assert not any(CLEAN_A.strip() in c or "never gone" in c for c in extra["chunks"]), "no sentence of the failed draft is ever sent"
+
+
+# (b) a first reply that places an absent houseguest is never delivered; the redo is delivered whole and stored
+def test_the_redo_is_delivered_whole_and_is_what_is_stored(monkeypatch):
     shown, cont, stored = _run(monkeypatch, [CLEAN_A, _PHANTOM, TAIL], _REDO)
     assert shown.strip() == _REDO
-    assert "kitchen" not in shown and "Bo Lane" not in shown and TAIL.strip() not in shown
     assert len(cont) == 1 and "Only Ana Reed is in the room with the player" in cont[0][-1]["content"]
     assert stored[0] == shown.strip()
 
@@ -51,28 +86,96 @@ def test_a_phantom_staged_in_the_narration_is_still_caught(monkeypatch):
     assert "Bo Lane" not in shown and len(cont) == 1 and shown.strip() == _REDO
 
 
-def test_a_second_failure_shows_a_short_plain_line_from_the_engine_facts(monkeypatch):
+def test_the_turn_bookkeeping_records_the_hold(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    _run(monkeypatch, [CLEAN_A, _PHANTOM, TAIL], _REDO)
+    line = [r.getMessage() for r in caplog.records if "[held-reply]" in r.getMessage()]
+    assert len(line) == 1 and "held=1 redo=1 fallback=0" in line[0] and "first_token_s=" in line[0] and "delivered_s=" in line[0]
+
+
+# (c) a second failure delivers the plain line
+def test_a_second_failure_delivers_a_short_plain_line_from_the_engine_facts(monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
     shown, cont, stored = _run(monkeypatch, [CLEAN_A, _PHANTOM, TAIL], 'Bo Lane says, "Still here." ' + _REDO)
-    assert shown.strip() == "Ana Reed is the only one here with you right now."
-    assert len(cont) == 1 and stored[0] == shown.strip()
+    assert shown.strip() == _PLAIN and len(cont) == 1 and stored[0] == shown.strip()
+    assert any("fallback=1" in r.getMessage() for r in caplog.records if "[held-reply]" in r.getMessage())
 
 
-def test_an_empty_redo_also_shows_the_plain_line(monkeypatch):
+def test_an_empty_redo_also_delivers_the_plain_line(monkeypatch):
     shown, cont, _ = _run(monkeypatch, [CLEAN_A, _PHANTOM, TAIL], "")
-    assert shown.strip() == "Ana Reed is the only one here with you right now."
+    assert shown.strip() == _PLAIN
 
 
-def test_a_mention_inside_quoted_speech_is_not_a_placement(monkeypatch):
+# (d) the reviewer's split-quote speaker is caught; a houseguest only mentioned inside another's quoted speech is not
+def test_an_absent_houseguest_speaking_a_split_quoted_line_is_caught(monkeypatch):
+    split = 'Ana Reed pours the tea. "I was never gone. I was right here," Bo Lane says, "the whole night." '
+    shown, cont, _ = _run(monkeypatch, [split, TAIL], _REDO)
+    assert "Bo Lane" not in shown and "never gone" not in shown and len(cont) == 1 and shown.strip() == _REDO
+
+
+def test_the_detector_reads_the_carried_quote_state():
+    from routes import chat_helpers as c
+    facts = {"evicted": [], "active_offscene": ["Bo Lane"], "adjacent": [], "exempt": []}
+    fc = c._first_name_counts({"Bo Lane", "Ana Reed"})
+    assert c._sentence_stages_absent_npc(' I was right here," Bo Lane says, "the whole night."', facts, fc, quote_before='"') == "Bo Lane"
+    assert c._sentence_stages_absent_npc(' Please," Bo says, "you look tired."', facts, fc, quote_before='"') == "Bo Lane"
+    assert c._sentence_stages_absent_npc(' Bo Lane sits upstairs," Ana Reed says.', facts, fc, quote_before='"') is None
+    assert c._sentence_stages_absent_npc('"Bo Lane sits upstairs," Ana Reed says.', facts, fc) is None
+    assert c._sentence_stages_absent_npc('Ana Reed says, "Bo Lane said he was leaning on the counter."', facts, fc) is None
+    assert c._sentence_stages_absent_npc('Bo Lane sits down.', facts, fc) == "Bo Lane"
+    assert c._sentence_stages_absent_npc('"I was never gone," Bo says.', facts, fc) == "Bo Lane"
+    assert c._sentence_stages_absent_npc('@[Bo Lane] — "I am here."', facts, fc) == "Bo Lane"
+
+
+def test_someone_next_door_talked_about_in_quotes_is_not_a_placement():
+    from routes import chat_helpers as c
+    facts = {"evicted": [], "active_offscene": [], "adjacent": ["Bo Lane"], "exempt": []}
+    fc = c._first_name_counts({"Bo Lane", "Ana Reed"})
+    assert c._sentence_stages_absent_npc('"Bo sits on the stairs most nights," Ana Reed says.', facts, fc) is None
+    assert c._sentence_stages_absent_npc('Ana Reed says, "Bo leans on the counter all day."', facts, fc) is None
+    assert c._sentence_stages_absent_npc('Bo leans on the counter.', facts, fc) == "Bo Lane"
+    assert c._sentence_stages_absent_npc('"Morning," Bo says.', facts, fc) == "Bo Lane"
+
+
+def test_a_mention_inside_quoted_speech_is_delivered_without_a_redo(monkeypatch):
     talk = '"Bo Lane sits upstairs most nights," Ana Reed says. '
     shown, cont, _ = _run(monkeypatch, [CLEAN_A, talk, TAIL], _REDO)
     assert cont == [] and "Bo Lane sits upstairs" in shown and TAIL.strip() in shown
 
 
-def test_the_detector_reads_narration_not_quoted_mentions():
-    from routes import chat_helpers as c
-    facts = {"evicted": [], "active_offscene": ["Bo Lane"], "adjacent": [], "exempt": []}
-    fc = c._first_name_counts({"Bo Lane", "Ana Reed"})
-    assert c._sentence_stages_absent_npc('"Bo Lane sits upstairs," Ana Reed says.', facts, fc) is None
-    assert c._sentence_stages_absent_npc('Ana Reed says, "Bo Lane said he was leaning on the counter."', facts, fc) is None
-    assert c._sentence_stages_absent_npc('Bo Lane sits down.', facts, fc) == "Bo Lane"
-    assert c._sentence_stages_absent_npc('@[Bo Lane] — "I am here."', facts, fc) == "Bo Lane"
+# (e) a redo whose first draft began with a tagged speaker line is delivered intact (fresh speaker-turn state)
+def test_a_tagged_speaker_phantom_as_the_first_chunk_still_delivers_the_redo(monkeypatch):
+    shown, cont, stored = _run(monkeypatch, ['@[Bo Lane] — "I was never gone." ', TAIL], _REDO)
+    assert shown.strip() == _REDO and len(cont) == 1 and stored[0] == _REDO
+
+
+def test_a_tagged_speaker_phantom_after_a_paragraph_break_still_delivers_the_redo(monkeypatch):
+    shown, cont, stored = _run(monkeypatch, [CLEAN_A, '\n\n@[Bo Lane] — "I was never gone." ', TAIL], _REDO)
+    assert shown.strip() == _REDO and len(cont) == 1 and stored[0] == _REDO
+
+
+# review MEDIUM 5: a round with a tool call keeps nothing of the failed draft either
+def test_a_tool_round_with_a_phantom_delivers_nothing_of_the_failed_draft(monkeypatch):
+    calls = [{"name": "advanceGame", "arguments": "{}"}]
+    extra = {}
+    shown, cont, stored = _run(monkeypatch, None, _REDO, rounds=[{"deltas": [CLEAN_A, _PHANTOM, TAIL], "calls": calls}, {"deltas": ["The morning moves on."]}], extra=extra)
+    assert CLEAN_A.strip() not in shown and "Bo Lane" not in shown and "The morning moves on." in shown
+    assert extra["runs"] == ["advanceGame"] and cont == []
+    assert CLEAN_A.strip() not in "".join(stored)
+
+
+# (f) with the setting off, streaming behaves as on main
+def test_with_the_hold_off_prose_streams_and_the_redo_continues_the_shown_text(monkeypatch):
+    _hold_off(monkeypatch)
+    extra = {}
+    shown, cont, stored = _run(monkeypatch, [CLEAN_A, _PHANTOM, TAIL], _REDO, extra=extra)
+    frames = _prose_frames(extra["chunks"])
+    assert frames[0]["delta"].strip() == CLEAN_A.strip() and len(frames) >= 2, "prose streams sentence by sentence"
+    assert shown.strip() == (CLEAN_A + _REDO).strip() and stored[0] == shown.strip(), "main's keep-and-continue redo"
+
+
+def test_with_the_hold_off_a_clean_reply_streams_in_pieces(monkeypatch):
+    _hold_off(monkeypatch)
+    extra = {}
+    shown, _, _ = _run(monkeypatch, [CLEAN_A, "Rain taps the glass. ", TAIL], "", extra=extra)
+    assert len(_prose_frames(extra["chunks"])) >= 2 and shown.strip() == (CLEAN_A + "Rain taps the glass. " + TAIL).strip()
