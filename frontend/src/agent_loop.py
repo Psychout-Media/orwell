@@ -8963,7 +8963,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
         outside = _strip_stray_closers(text)
         if not outside.strip():
             return _GuardedChunk(outside, scene_broken, cutaway_emitted, text, ()), held
-        g = await _emit_guarded_scene(outside, owner, scene_broken=scene_broken, emitted_visible=emitted_visible, cutaway_emitted=cutaway_emitted, oc_report=oc_report)
+        g = await _emit_guarded_scene(outside, owner, scene_broken=scene_broken, emitted_visible=emitted_visible, cutaway_emitted=cutaway_emitted, **({"oc_report": True} if oc_report else {}))  # ORW-1249 S4: passed only when set, so the setting-off call is exactly main's
         return _GuardedChunk(g.text, g.scene_broken, g.cutaway_emitted, text, _scene_ops(outside, g)), held
     out: "list[str]" = []
     consumed: "list[str]" = []
@@ -8994,7 +8994,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
             if not seg.strip():
                 out.append(seg)
                 continue
-            g = await _emit_guarded_scene(seg, owner, scene_broken=scene_broken, emitted_visible=shown, cutaway_emitted=ce, oc_report=oc_report)
+            g = await _emit_guarded_scene(seg, owner, scene_broken=scene_broken, emitted_visible=shown, cutaway_emitted=ce, **({"oc_report": True} if oc_report else {}))
             if g.scene_broken:
                 return _GuardedChunk(g.text, g.scene_broken, g.cutaway_emitted, text, ()), ""  # a fabricated scene cuts the whole chunk, as before
             ce = g.cutaway_emitted
