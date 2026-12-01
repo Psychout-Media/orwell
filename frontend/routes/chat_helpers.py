@@ -1620,22 +1620,6 @@ def _where_is_everyone_directive(player_msg, whereabouts) -> Optional[str]:
         return None
 
 
-def _clock_light_directive(board) -> Optional[str]:
-    """ORW-1138: the part of the day, as one hard line in the per-turn context, so the light, the sky and the mood are written to the engine clock (evening light at night was voiced while the clock said night). Pure; None
-    with no running clock."""
-    try:
-        if not isinstance(board, dict) or not board.get("started", True):
-            return None
-        from routes.briefing import _part_of_day
-        from src.zero_clocks import zero_clocks_on
-        band = _part_of_day(board, bool(zero_clocks_on()))
-        if not band:
-            return None
-        return (f"THE PART OF THE DAY IS {band.upper()} (engine truth): write the light, the sky, the sounds and the mood of this turn to {band}; never call it any other part of the day, and never name another part of the day's light.")
-    except Exception:
-        return None
-
-
 def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None) -> Optional[str]:
     """ADR 0009 (D3 Part A) — surface the engine's `whereabouts` as an ENFORCEABLE location fact, the
     way `_pending_barrier_directive` clamps the comp-round still-in set.
@@ -6889,6 +6873,15 @@ _EVICT_CONTEXT_RE = re.compile(r"\b(?:vot(?:e|es|ed|ing|ers?)|evict\w*|ballots?|
 _EVICT_STRONG_RE = re.compile(r"\b(?:reach(?:es|ed|ing)?|has|have|that'?s|secur(?:es|ed))\s+(?:the\s+|a\s+)?majority\b|\bmajority\s+(?:to\s+evict|vote)\b", re.IGNORECASE)
 
 
+def _turn_is_casting() -> bool:
+    """ORW-1208: True on a framed casting turn (no game yet), so no game-state guard may cut the reply. Never raises."""
+    try:
+        from src.agent_loop import _TURN_IS_CASTING
+        return bool(_TURN_IS_CASTING.get())
+    except Exception:  # failsoft-ok: unknown => the guard applies
+        return False
+
+
 def _committed_vote_claim(rx, text: str) -> bool:
     """ORW-1208: `_committed_claim(rx, ...)` for a vote-result pattern, per sentence, and only where the sentence is about a vote (or is a strong majority form)."""
     for sent in re.split(r"(?<=[.!?\n])", text or ""):
@@ -7202,8 +7195,8 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
     Returns the re-ground directive (and stashes it as the next-turn backstop) when the scene must be
     cut; None otherwise. See the block comment above for the exact jurisdiction + fail-closed rule."""
     try:
-        if not text or not text.strip():
-            return None
+        if not text or not text.strip() or _turn_is_casting():
+            return None  # ORW-1208: a casting reply has no game state to contradict
         _roll_cut_streak(_desync_key(user), _LAST_BEAT_SIG.get(_desync_key(user)))  # ORW-10: a new turn with no cut resets the streak (runs ahead of the cheap gate so prose-only turns count)
         # Cheap synchronous gate — no closed-set OUTCOME claim ⇒ never read the board, never cut prose.
         # A74: N-16 "the competition has started" prose carries no outcome claim, so it also passes when >= 2 distinct start-cue families match (the live read then decides; one cue never does).
@@ -7356,6 +7349,105 @@ _MET_EVERYONE_RE = re.compile(
 )
 
 
+# ORW-1211: before the board has an outcome, the board-absence check asks one question engine state answers: did the text STATE the
+# outcome as done? Not a statement of it: a denial that negates the outcome itself ("nobody has been nominated yet", "she hasn't
+# nominated anyone"), a question about it ("has anyone been evicted?"), or a guess / future about an outcome not yet done ("I bet she
+# nominates Dana", "who gets nominated tomorrow"). A guess word before a past or present-state form tells the player it happened
+# ("Maybe she nominated you", "Perhaps you were evicted"), and a negation or wh-word that belongs to another clause or an idiom ("No
+# wonder she nominated you", "Nobody expected it, you were evicted") does not exempt. A cue governs a match only inside the match's own clause.
+_ABSENT_NEG_CUE_RE = re.compile(r"\b(?:no\s+one|nobody|nothing|none|neither|not|never|no|(?:have|has|had|is|are|was|were|do|does|did|wo)n(?:'|\u2019)t)\b|\bnobody(?:'|\u2019)s\b", re.IGNORECASE)
+# words that may sit between a negation and the outcome it negates (auxiliaries, "here", "yet"); anything else (wonder, expected, surprised, ...) means the negation belongs elsewhere
+_ABSENT_NEG_GAP_OK = frozenset({"has", "have", "had", "is", "are", "was", "were", "be", "been", "being", "s", "re", "even", "yet", "ever", "here", "there", "really",
+                                "actually", "officially", "already", "just", "now", "got", "get", "gets", "getting", "going", "to", "gonna", "on", "in", "the", "house", "anyone", "else"})
+_ABSENT_GUESS_CUE_RE = re.compile(r"\b(?:bet|wonder(?:s|ed|ing)?|maybe|perhaps|probably)\b", re.IGNORECASE)
+_ABSENT_FUTURE_CUE_RE = re.compile(r"\b(?:will|would|shall|might|may|could|going\s+to|gonna|about\s+to)\b|(?:'|\u2019)ll\b|\bwon(?:'|\u2019)t\b", re.IGNORECASE)
+_ABSENT_INDIRECT_Q_RE = re.compile(r"\bwonder(?:s|ed|ing)?\s+(?:if|whether|who|whom|which)\b", re.IGNORECASE)
+_ABSENT_Q_LEAD_RE = re.compile(r"^\W*(?:has|have|had|did|does|do|is|are|was|were|will|would|can|could|should|who|whom|which|what|how|why|when|where|anyone|anybody)\b", re.IGNORECASE)
+_ABSENT_WH_LEAD_RE = re.compile(r"^\W*(?:who|whom|which)\b", re.IGNORECASE)  # "Who gets nominated tomorrow is anyone's guess."
+_ABSENT_AFTER_RE = re.compile(r"^\s*(?:will|would|shall|won(?:'|\u2019)t|(?:'|\u2019)ll)\b", re.IGNORECASE)  # "The veto holder will be decided later."
+_ABSENT_WHEN_LEAD_RE = re.compile(r"^\W*(?:when|once|whenever|until)\b", re.IGNORECASE)
+# an outcome stated as done: past, perfect, or present state ("nominated", "put", "were evicted", "has won", "is on the block"); not an open form ("gets nominated", "to be put up")
+_ABSENT_OPEN_FORM_RE = re.compile(r"\b(?:gets?|getting|goes|go|be|being|ends?\s+up)\s+(?:\w+\s+)?$", re.IGNORECASE)
+_ABSENT_DONE_RE = re.compile(r"\b(?:\w+ed|won|put|been|was|were|had|has|have|is|are|already|just)\b|(?:'|\u2019)(?:re|s)\b", re.IGNORECASE)
+_ABSENT_DONE_FUTURE_RE = re.compile(r"\b(?:\w+ed|won|been|was|were|had)\b", re.IGNORECASE)  # under a future cue "put", "is", "are" are not marks of a done outcome
+_ABSENT_CLAUSE_JOINERS = frozenset({
+    "and", "but", "when", "while", "because", "since", "after", "before", "that", "though", "although", "so", "told", "said", "says", "say", "tell", "tells",
+    "thought", "knew", "know", "knows", "heard", "saw", "see", "sees", "if", "then", "noticed", "notice", "realized", "realize", "remember", "remembered",
+    "expected", "believe", "believed", "guessed", "sure", "surprised", "wonder", "lie", "doubt", "matter", "only"})
+
+
+def _absent_words(text: str) -> list:
+    return [w.lower() for w in re.findall(r"[\w]+", text.replace("'", " ").replace("\u2019", " "))]
+
+
+def _absent_stated_done(match_text: str, before: str, done_re) -> bool:
+    """True when the match states the outcome as done (see `_ABSENT_DONE_RE`), judged on the match and the words right before it in its clause."""
+    if _ABSENT_OPEN_FORM_RE.search(before):
+        return False
+    near = " ".join(before.split()[-2:])
+    return bool(done_re.search(near + " " + match_text))
+
+
+def _absent_not_a_claim(sent: str, m) -> bool:
+    """ORW-1211: True when this one match is not the text stating the outcome as done (see the block comment above)."""
+    clause_start = max([0] + [c.end() for c in _CLAIM_CLAUSE_SPLIT_RE.finditer(sent[:m.start()])])
+    before = sent[clause_start:m.start()]
+    after = sent[m.end():]
+    last_clause = not _CLAIM_CLAUSE_SPLIT_RE.search(after)
+    # an open form ("who gets put on the block tomorrow", "not talk about who goes on the block") inside a cue's clause is not a statement that it happened
+    if _ABSENT_OPEN_FORM_RE.search(before) and (_ABSENT_NEG_CUE_RE.search(before) or _ABSENT_GUESS_CUE_RE.search(before)
+                                                 or _ABSENT_FUTURE_CUE_RE.search(before) or re.search(r"\b(?:who|whom|which)\b", before, re.IGNORECASE)):
+        return True
+    # a question about the outcome
+    if last_clause and sent.rstrip().endswith("?") and _ABSENT_Q_LEAD_RE.search(sent):
+        return True
+    # a negation that negates this outcome itself
+    last = None
+    for c in _ABSENT_NEG_CUE_RE.finditer(before):
+        last = c
+    if last is not None:
+        gap = _absent_words(before[last.end():])
+        if len(gap) <= 3 and all(w in _ABSENT_NEG_GAP_OK for w in gap):
+            return True
+    # an indirect question ("I wonder who is evicted first")
+    ind = None
+    for c in _ABSENT_INDIRECT_Q_RE.finditer(before):
+        ind = c
+    if ind is not None:
+        gap = _absent_words(before[ind.end():])
+        if len(gap) <= 3 and not any(w in _ABSENT_CLAUSE_JOINERS for w in gap):
+            return True
+    # worry about the block ("nervous about being on the block", "who will be nominated"): not a nomination made, unless it is stated as done or an explicit act
+    if _NOM_WORRY_RE.search(sent[:m.end()]) and not _NOM_EXPLICIT_ACT_RE.search(sent) and not _absent_stated_done(m.group(0), before, _ABSENT_DONE_RE):
+        return True
+    # a guess or a future about an outcome that is not stated as done
+    for cue_re, done_re, reach in ((_ABSENT_GUESS_CUE_RE, _ABSENT_DONE_RE, 3), (_ABSENT_FUTURE_CUE_RE, _ABSENT_DONE_FUTURE_RE, 4)):
+        last = None
+        for c in cue_re.finditer(before):
+            last = c
+        if last is not None:
+            gap = _absent_words(before[last.end():])
+            if len(gap) <= reach and not any(w in _ABSENT_CLAUSE_JOINERS for w in gap) and not _absent_stated_done(m.group(0), before, done_re):
+                return True
+    if _ABSENT_AFTER_RE.search(after) and not _absent_stated_done(m.group(0), before, _ABSENT_DONE_FUTURE_RE):
+        return True
+    if _ABSENT_WHEN_LEAD_RE.search(sent) and re.search(r"\b(?:will|going\s+to|gonna)\b|(?:'|\u2019)ll\b", after, re.IGNORECASE) \
+            and not _absent_stated_done(m.group(0), before, _ABSENT_DONE_FUTURE_RE):
+        return True
+    return False
+
+
+def _asserted_claim(rx, text: str) -> bool:
+    """ORW-1211: `_committed_claim(rx, text)`, except that a match which does not state the outcome as done is not a claim."""
+    out = []
+    for sent in re.split(r"(?<=[.!?\n])", text or ""):
+        for m in list(rx.finditer(sent)):
+            if _absent_not_a_claim(sent, m):
+                sent = sent[:m.start()] + " " * (m.end() - m.start()) + sent[m.end():]
+        out.append(sent)
+    return _committed_claim(rx, "".join(out))
+
+
 def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
     """Supplementary board-ABSENCE check for the pre-ceremony (premiere-class) phases the phase-gated
     `_narration_claims_outcome` deliberately does NOT police. In those phases NO ceremony outcome can
@@ -7370,10 +7462,10 @@ def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
     t = text or ""
     # ORW-80: a hypothetical ("if he wins HOH tomorrow, we're safe") is premiere talk, not a fabrication.
     def _claims(*regexes) -> bool:
-        return any(_committed_claim(rx, t) for rx in regexes)
+        return any(_asserted_claim(rx, t) for rx in regexes)
     if _claims(_CLAIM_NEW_HOH_RE, _CLAIM_SELF_HOH_WIN_RE) and not live.get("hoh"):
         return "a HEAD OF HOUSEHOLD win (no Head of Household reigns yet)"
-    if _claims(_CLAIM_NOMINATED_RE) and not (live.get("noms") or []) and not _nomination_claims_all_hypothetical(t):  # ORW-429: worry about the block is not a nomination here either
+    if _claims(_CLAIM_NOMINATED_RE) and not (live.get("noms") or []):  # ORW-1211: the worry / hypothetical exemption now lives per match in `_absent_not_a_claim` (it no longer exempts a nomination stated as done)  # ORW-429: worry about the block is not a nomination here either
         return "a NOMINATION (no houseguest is on the block yet)"
     if _claims(_CLAIM_VETO_WINNER_RE, _CLAIM_SELF_VETO_WIN_RE) and not live.get("vetoHolder"):
         return "a POWER OF VETO win (no one holds the veto yet)"
@@ -8625,7 +8717,7 @@ async def screen_headcount_wall(user, text: str) -> str:
     Fail-open: any hiccup returns `text` unchanged."""
     try:
         _rn = turn_room_names(user)  # ORW-466: "the Galley is empty" is a room claim too (no engine read)
-        if not text or not text.strip() or not _sentence_has_headcount_claim(text, _rn):
+        if not text or not text.strip() or _turn_is_casting() or not _sentence_has_headcount_claim(text, _rn):
             return text
         ent = await _live_headcount_entrance(user)
         counts = None
@@ -8954,6 +9046,11 @@ async def _screen_role_claims_core(user, text: str) -> "tuple[str, tuple]":
         else:
             _ROLE_CARRY.pop(_dkey, None)
         if stripped:
+            try:
+                from src import orwell_sync_ledger as _led_rc
+                _led_rc.note_guard_sample(user, "role-claim", "uncommitted-role", len(stripped), 0)  # ORW-1252: counted in the turn row's sentencesCut
+            except Exception:  # failsoft-ok: telemetry
+                pass
             logger.warning(
                 "[orwell] role-claim guard STRIPPED %d unit(s) for user=%s: %s", len(stripped), user,
                 "; ".join(f"{u['reason']} ← {u['unit'].strip()[:70]!r}" for u in stripped))
@@ -10490,7 +10587,8 @@ async def note_player_message(client_msg_id, user, session_id=None) -> None:
             _tether_ids = _fl_tether.pending_fold_with_ids(user, session_id) if session_id else []
         except Exception as _fs_exc:
             _failsoft_note("chat_helpers:note_player_message:tether", _fs_exc)
-        res = await orwell_engine.note_message(_mid, user=user, **({"with_ids": _tether_ids} if _tether_ids else {}))
+        from src.settings import world_first_enabled as _wf_enabled
+        res = await orwell_engine.note_message(_mid, user=user, **({"with_ids": _tether_ids} if _tether_ids else {}), **({"world_first": True} if _wf_enabled() else {}))  # ORW-1247: the per-turn opt-in rides only under the setting
         # noteMessage persists (bumps beatSeq): track the new token so the next progression call is not stale-409.
         _r = res if isinstance(res, dict) else {}
         logger.info("noteMessage id=%s accepted=%s beatSeq=%s", _mid, _r.get("accepted"), _r.get("beatSeq"))  # ids only, no content
@@ -10771,9 +10869,7 @@ async def apply_game_framing(
             _wie = _where_is_everyone_directive(player_msg, game_state.get("whereabouts"))
             if _wie:
                 gm_prompt = gm_prompt + "\n\n" + _wie
-            _clk = _clock_light_directive(game_state)
-            if _clk:
-                gm_prompt = gm_prompt + "\n\n" + _clk
+            # ORW-1236: no tail directive: the part of the day is stated once, with its light, in the GAME CONTEXT
         except Exception as e:
             logger.warning("[orwell] location grounding skipped for user=%s: %s", _gkey, e)
         # ORW-934: the engine walked the player's search for a houseguest this turn (before the narrator): the narrator voices the legs as one passage. Best-effort / fail-open.
@@ -12138,7 +12234,7 @@ async def build_chat_context(
             elif not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply):
                 await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             apply_escort(user, _escort, client_msg_id)
-            # ORW-1011 C3 (flag ORWELL_COMMIT_FROM_PLAN, default OFF): plan, check and commit the scene record and the planned houseguest moves before the reply.
+            # ORW-1011 C3 (flag ORWELL_COMMIT_FROM_PLAN, default ON): plan, check and commit the scene record and the planned houseguest moves before the reply.
             from src import plan_commit as _pc_c3
             if _pc_c3.enabled():
                 await _pc_c3.commit_before_narrator(message, user, sess=sess, previous_reply=_prev_reply)
