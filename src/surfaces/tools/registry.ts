@@ -225,6 +225,8 @@ const INFRA_LEVERS: ReadonlySet<string> = new Set(["hallOfFame" /* 0208 B3: an F
   "recordProducerProfile",
   // Clock-per-message (2026-11-05): `noteMessage` is FE clock infra (the front-end announces each player message so the clock bills one step per message) - NOT a model lever.
   "noteMessage",
+  // ORW-1247 S1: `settleWorld` / `turnFacts` are FE-driven turn infrastructure (settle the world, read the frozen snapshot), never levers the narrator pulls.
+  "settleWorld", "turnFacts",
   // ORW-419: the intent-first player move is FE infra (the FE resolves the player's own words before the narrator runs), NOT a model lever.
   "resolvePlayerMove",
   // ORW-934: the search is committed by the engine from the player's own words (resolvePlayerMove), before the narrator writes; the narrator is handed the legs in the turn's facts (the PLAYER SEARCH line) and the tool's own schema description,
