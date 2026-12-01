@@ -1620,22 +1620,6 @@ def _where_is_everyone_directive(player_msg, whereabouts) -> Optional[str]:
         return None
 
 
-def _clock_light_directive(board) -> Optional[str]:
-    """ORW-1138: the part of the day, as one hard line in the per-turn context, so the light, the sky and the mood are written to the engine clock (evening light at night was voiced while the clock said night). Pure; None
-    with no running clock."""
-    try:
-        if not isinstance(board, dict) or not board.get("started", True):
-            return None
-        from routes.briefing import _part_of_day
-        from src.zero_clocks import zero_clocks_on
-        band = _part_of_day(board, bool(zero_clocks_on()))
-        if not band:
-            return None
-        return (f"THE PART OF THE DAY IS {band.upper()} (engine truth): write the light, the sky, the sounds and the mood of this turn to {band}; never call it any other part of the day, and never name another part of the day's light.")
-    except Exception:
-        return None
-
-
 def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None) -> Optional[str]:
     """ADR 0009 (D3 Part A) — surface the engine's `whereabouts` as an ENFORCEABLE location fact, the
     way `_pending_barrier_directive` clamps the comp-round still-in set.
@@ -2649,7 +2633,7 @@ def _is_stale_beat_error(exc) -> bool:
     return _STALE_BEAT_MARKER in (str(exc) or "").lower()  # fallback ONLY for an engine/stub that sends no code
 
 
-async def _handle_stale_beat(user, exc) -> None:
+async def _handle_stale_beat(user, exc, caller: str = "unknown") -> None:
     """Reconcile a 409 `stale-beat` refusal (0065 Part A) — the whole point of the spine: the board
     moved under a write computed against a stale token, so we DON'T crash or blindly retry into a
     stomp. We (1) refresh last-seen from the fresh `beatSeq` the engine put in the message, then
@@ -2659,6 +2643,7 @@ async def _handle_stale_beat(user, exc) -> None:
     global _STALE_BEAT_REJECTIONS
     try:
         _STALE_BEAT_REJECTIONS += 1
+        _sent_seq = _LAST_BEAT_SEQ.get(_beat_seq_key(user))  # ORW-1218: the token the refused write carried, read BEFORE the refresh below overwrites it
         # The fresh beatSeq: prefer the STRUCTURED field (audit A-S5 — the thin client now surfaces
         # the 409 body's `beatSeq`); fall back to parsing the message marker "…(now N)…" only when it
         # is absent (older engine / test stub). Decoupling reconcile from prose closes the wording-
@@ -2684,8 +2669,8 @@ async def _handle_stale_beat(user, exc) -> None:
         _sb_key = _desync_key(user)
         if _sb_key is not None:
             _reground_enqueue(_sb_key, _STALE_BEAT_REGROUND)
-        logger.info("[orwell] reconciled a stale-beat 409 for user=%s (count=%d)",
-                    user, _STALE_BEAT_REJECTIONS)
+        logger.info("[orwell] reconciled a stale-beat 409 for user=%s (count=%d) caller=%s sent=%s current=%s",
+                    user, _STALE_BEAT_REJECTIONS, caller, _sent_seq, getattr(exc, "beat_seq", None))
     except Exception as e:
         logger.warning("[orwell] stale-beat reconcile skipped for user=%s: %s", user, _exc_detail(e))
 
@@ -2718,7 +2703,7 @@ async def retry_progression_after_stale(owner, exc, retry_fn, *, action):
     error on the retry propagates unchanged (the caller's fail-closed handler owns it). Bounded — exactly
     one retry, never a loop; both the initial and the persistent-after-retry stale are counted (ledger-
     visible via ``stale_beat_rejections`` → the turn's ``staleRejections``)."""
-    await _handle_stale_beat(owner, exc)          # reconcile the FIRST 409 (refresh last-seen + count → ledger-visible)
+    await _handle_stale_beat(owner, exc, caller="progression_retry")          # reconcile the FIRST 409 (refresh last-seen + count → ledger-visible)
     # Concurrency guard (CodeRabbit on #1694): the retry below is a NETWORK round-trip, during which a
     # DIFFERENT same-owner flow (a two-window peer / the background pre-resolve — real per ship-gate F4)
     # can advance `_LAST_BEAT_SEQ` and/or re-stash `_DESYNC_REGROUND[_dk]`. Capture WHAT OUR reconcile
@@ -2733,7 +2718,7 @@ async def retry_progression_after_stale(owner, exc, retry_fn, *, action):
     except Exception as _e2:
         if not _is_stale_beat_error(_e2):
             raise                                 # a non-stale error → the caller's fail-closed handler owns it
-        await _handle_stale_beat(owner, _e2)      # reconcile + count the SECOND 409 → ledger-visible
+        await _handle_stale_beat(owner, _e2, caller="progression_retry_2")      # reconcile + count the SECOND 409 → ledger-visible
         try:
             from src import log_rings as _lr
             _lr.record_soft_failure(
@@ -2890,7 +2875,7 @@ async def _drain_deferred_folds(user) -> None:
                 result = await entry["fn"](*entry["args"], expected_beat_seq=last_beat_seq(user), **entry["kwargs"])
             except Exception as e:
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="drain_deferred_folds")
                     entry["attempts"] = entry.get("attempts", 0) + 1
                     if entry["attempts"] >= _DEFERRED_FOLD_MAX_DRAINS:
                         # #1731 (C2) / A-S3: repeated stale-409s on the SAME deferred fold across successive
@@ -3428,7 +3413,7 @@ _CLAIM_TALLY_RE = re.compile(
 _CLAIM_EVICT_RESULT_RE = re.compile(
     r"\bthe majority\b|\b(?:reach(?:es|ed|ing)?|has|have|that'?s|secur(?:es|ed))\s+(?:the\s+|a\s+)?majority\b|"
     r"\bmajority\s+(?:to\s+evict|vote)\b|\bcome[sd]?\s+up\s+(?:\w+\s+){0,2}?(?:vote|votes)\s+short\b|"
-    r"\bone\s+(?:vote\s+)?short\b|"
+    r"\bone\s+vote\s+short\b|\b(?:comes?|came|falls?|fell|is|was|'s|’s)\s+(?:up\s+)?one\s+short\b|"  # ORW-1208: "one short, dry bark" / "we came up one short on chairs" are not a vote count
     # #1045: a UNANIMOUS / landslide self-narrated result during the staged reveal is the same
     # fabrication — the engine never tells the player the vote was unanimous (anonymized ballots only).
     r"\bunanimous(?:ly)?\b|\bthe\s+vote\s+is\s+unanimous\b",
@@ -4370,7 +4355,7 @@ async def drain_player_eviction_to_card(user) -> int:
                 adv = await _oe.advance_game(expected_beat_seq=last_beat_seq(user), idempotency_key=_mint_idempotency_key(), user=user)
             except Exception as e:
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="drain_player_eviction")
                 break
             if not isinstance(adv, dict) or adv.get("held"):
                 break
@@ -4574,7 +4559,7 @@ def check_voice_repeats(user, narration: str) -> None:
         _failsoft_note("chat_helpers:check_voice_repeats:1", _fs_exc)
 
 
-async def record_post_turn_desync_check(user, narration: str, this_turn_progressed: bool = True) -> None:
+async def record_post_turn_desync_check(user, narration: str, this_turn_progressed: bool = True, pre_guard_narration: str = "") -> None:
     """Post-turn layer of the desync spine: capture the AFTER signature, diff it against the
     BEFORE signature stored at the start of this turn, and when the narration asserted an outcome
     the engine never committed, stash a re-ground directive for the next turn. Fail-open — never
@@ -4592,6 +4577,11 @@ async def record_post_turn_desync_check(user, narration: str, this_turn_progress
         note_premiere_narration(user, narration)  # ORW-704: which arrivals / toast batch this reply named
         check_voice_repeats(user, narration)  # ORW-1133: a houseguest re-introducing themselves or repeating their own line
         _cnote = _CEREMONY_UNVOICED.pop(_dkey, None)
+        # ORW-1208: "your last turn never voiced it" is judged on what the MODEL wrote: a beat the model voiced and a guard then cut (an idiom, a count) was voiced. The outcome checks below keep reading what the player saw.
+        narration_voiced = (narration + "\n" + pre_guard_narration) if pre_guard_narration else narration
+        if _cnote and narration and _ceremony_beat_unvoiced(narration, _cnote) and not _ceremony_beat_unvoiced(narration_voiced, _cnote):
+            logger.info("[orwell] ceremony beat %r was voiced by the model and cut by a guard: no re-ground accusation for user=%s", _cnote["label"], user)
+            _cnote = None
         if _cnote and narration and _ceremony_count_unvoiced(narration, _cnote) and not _ceremony_beat_unvoiced(narration, _cnote):
             _c = _cnote["counts"]
             _reground_enqueue(_dkey, "RE-GROUND ON THE CEREMONY: the engine committed the eviction result - " + _cnote["label"] + " - and your last turn named who left but never gave the house's count. Open your next turn by "
@@ -5197,6 +5187,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
         quote, close_end = _scan_quote_state(part, quote)
         if drop_quote:
             if close_end is None:
+                _record_guard_cut("presence-wall", part, user)  # ORW-1208
                 continue  # still inside the dropped speaker's quote
             drop_quote = False
             part = part[close_end:]  # the closing mark ends the quote; the rest is judged on its own
@@ -5220,6 +5211,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             if carry.get("floor") and (re.search(r'["\u201c\u201d]', part) or quote is not None):
                 dropped.add(carry["floor"])
                 drop_quote = quote is not None
+                _record_guard_cut("presence-wall", part, user)  # ORW-1208
                 continue  # DROP: their quoted speech
             hit = _sentence_stages_absent_npc(part, facts, first_counts)
             if not hit:
@@ -5229,6 +5221,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             if hit:
                 dropped.add(hit)
                 drop_quote = quote is not None
+                _record_guard_cut("presence-wall", part, user)  # ORW-1208
                 continue  # DROP — a non-present houseguest is never staged as present
         except Exception as _fs_exc:
             _failsoft_note("chat_helpers:screen_presence_wall:1", _fs_exc)
@@ -6873,6 +6866,21 @@ def _veto_holder_contradiction(text: str, live: dict) -> Optional[str]:
     return None
 
 
+# ORW-1208: "the majority", "unanimous", "N to M", "one short" are common English ("the majority of the room", "nine to five", "one short, dry bark"). They are a VOTE result only in a sentence that talks about a vote,
+# or in the unmistakable forms below. The eviction-phase scene breaker (`_narration_claims_outcome`) keeps the raw regexes; only the pre-emission sites (the sentence guard, the hard-drop rail, the premiere
+# board-absence cut) ask through `_committed_vote_claim`.
+_EVICT_CONTEXT_RE = re.compile(r"\b(?:vot(?:e|es|ed|ing|ers?)|evict\w*|ballots?|tall(?:y|ies|ied)|nominee?s?|on\s+the\s+block|the\s+jury)\b", re.IGNORECASE)
+_EVICT_STRONG_RE = re.compile(r"\b(?:reach(?:es|ed|ing)?|has|have|that'?s|secur(?:es|ed))\s+(?:the\s+|a\s+)?majority\b|\bmajority\s+(?:to\s+evict|vote)\b", re.IGNORECASE)
+
+
+def _committed_vote_claim(rx, text: str) -> bool:
+    """ORW-1208: `_committed_claim(rx, ...)` for a vote-result pattern, per sentence, and only where the sentence is about a vote (or is a strong majority form)."""
+    for sent in re.split(r"(?<=[.!?\n])", text or ""):
+        if sent.strip() and _committed_claim(rx, sent) and (_EVICT_CONTEXT_RE.search(sent) or _EVICT_STRONG_RE.search(sent)):
+            return True
+    return False
+
+
 def _sentence_has_closed_set_claim(text: str) -> bool:
     """Does `text` contain ANY of the four closed-set board-outcome claim patterns? Cheap and
     synchronous — the hot-loop gate that keeps the pre-emission guard off creative prose entirely.
@@ -6890,7 +6898,7 @@ def _sentence_has_closed_set_claim(text: str) -> bool:
         or _committed_claim(_CLAIM_SELF_HOH_WIN_RE, text, _CLAIM_RULE_CUE_RE)   # A2: "you won HOH" — a self-crown the board can deny
         or _committed_claim(_CLAIM_SELF_VETO_WIN_RE, text)  # A2: "you won the veto" — same
         or _committed_claim(_CLAIM_TALLY_RE, text)
-        or _committed_claim(_CLAIM_EVICT_RESULT_RE, text)  # LIVE-7 (#540): self-counted majority/short
+        or _committed_claim(_CLAIM_EVICT_RESULT_RE, text)  # LIVE-7 (#540): self-counted majority/short. ORW-1208: this hot gate stays raw (it only says "worth verifying"); the phase-gated verify and the pre-ceremony branch apply the vote-context rule
         or _committed_claim(_CLAIM_NOMINATED_RE, text)
         or _committed_claim(_CLAIM_VETO_WINNER_RE, text)
         or _CLAIM_VETO_USE_RE.search(text)  # T0-3: the veto USE decision (distinct from who WON it)
@@ -6941,8 +6949,8 @@ def _sentence_has_chyron_covered_claim(text: str) -> bool:
         or _committed_claim(_CLAIM_NEW_HOH_RE, text, cue_re=_CLAIM_RULE_CUE_RE)  # ORW-374: a host's RULES speech is not a crowning, on this rail too (found by the stream-level test)
         or _committed_claim(_CLAIM_SELF_HOH_WIN_RE, text, cue_re=_CLAIM_RULE_CUE_RE)
         or _committed_claim(_CLAIM_SELF_VETO_WIN_RE, text)
-        or _committed_claim(_CLAIM_TALLY_RE, text)
-        or _committed_claim(_CLAIM_EVICT_RESULT_RE, text)
+        or _committed_vote_claim(_CLAIM_TALLY_RE, text)  # ORW-1208
+        or _committed_vote_claim(_CLAIM_EVICT_RESULT_RE, text)
         or _committed_claim(_CLAIM_NOMINATED_RE, text)
         or _committed_claim(_CLAIM_VETO_WINNER_RE, text)
         or (_CLAIM_VETO_USE_RE.search(text) and not _veto_use_claim_is_speculative(text))
@@ -7131,6 +7139,23 @@ def engine_true_line(user) -> str:
         return ""
 
 
+def _record_guard_cut(guard_id, text, user=None) -> None:
+    """ORW-1208: one auditable guard-cut record (guard id, sentence hash, chars; never the text). Never raises."""
+    try:
+        from src import guard_cuts
+        guard_cuts.record_cut(guard_id, text, user)
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_record_guard_cut:1", _fs_exc)
+
+
+def _guard_cut_hash(text) -> str:
+    try:
+        from src import guard_cuts
+        return guard_cuts.sentence_hash(text)
+    except Exception:  # failsoft-ok: log helper
+        return "?"
+
+
 def _log_scene_cut(user, phase, directive, text) -> None:
     """Persist the cut scene text (JSONL, best effort) so a cut is diagnosable afterwards. Never raises."""
     try:
@@ -7187,10 +7212,14 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
         # impossibility is phase + absence, not a delta) so it runs ahead of the baseline early-return.
         _absent = _unbacked_outcome_absent(text, live)
         if _absent:
-            _dir = _overclaim_directive(_absent, live)
+            # ORW-1208: the vote-result verdict is a keyword match (the board holds nothing, by construction of the phase), never a check of what the narrator asserted: no "you asserted X" accusation, the engine-true board instead.
+            # A named HOH / nomination / veto / winner claim keeps the accusation: those need a houseguest plus an outcome verb.
+            _dir = _neutral_board_directive(live) if _absent.startswith("an EVICTION") else _overclaim_directive(_absent, live)
             _reground_enqueue(_dkey, _dir)  # BL-004: bounded append
+            _log_scene_cut(user, live.get("phase"), _dir, text)
+            _record_guard_cut("scene-breaker-absence", text, user)  # ORW-1208: guard id, hash and chars; the text itself stays out of the log line
             logger.warning("[orwell] scene circuit-breaker HELD a pre-ceremony board-absence fabrication "
-                           "for user=%s — cutting the whole scene (%s)", user, _absent)
+                           "for user=%s — cutting the whole scene (%s) sha=%s chars=%d", user, _absent, _guard_cut_hash(text), len(text or ""))
             return _dir
         # BL-002 / BL-006 (the msg63 hole): a phantom PLAYER REMOVAL / EXPULSION is verified DIRECTLY
         # against `playerStatus` and has NO legitimate phase, so — like the board-absence cut above — it
@@ -7248,6 +7277,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
             else:
                 _reground_enqueue(_dkey, directive)  # BL-004: bounded append
             _log_scene_cut(user, _cut_phase, directive, _cut_text)
+            _record_guard_cut("scene-breaker", _cut_text, user)  # ORW-1208
             # Observability (A/B 2026-11-04): log WHICH claim tripped the cut and the engine phase — the bare line could not be
             # classified afterwards (the cut scene is never persisted), so the cut rate could not be broken down by class.
             logger.warning("[orwell] scene circuit-breaker HELD a phantom board change for user=%s — "
@@ -7310,6 +7340,105 @@ _MET_EVERYONE_RE = re.compile(
 )
 
 
+# ORW-1211: before the board has an outcome, the board-absence check asks one question engine state answers: did the text STATE the
+# outcome as done? Not a statement of it: a denial that negates the outcome itself ("nobody has been nominated yet", "she hasn't
+# nominated anyone"), a question about it ("has anyone been evicted?"), or a guess / future about an outcome not yet done ("I bet she
+# nominates Dana", "who gets nominated tomorrow"). A guess word before a past or present-state form tells the player it happened
+# ("Maybe she nominated you", "Perhaps you were evicted"), and a negation or wh-word that belongs to another clause or an idiom ("No
+# wonder she nominated you", "Nobody expected it, you were evicted") does not exempt. A cue governs a match only inside the match's own clause.
+_ABSENT_NEG_CUE_RE = re.compile(r"\b(?:no\s+one|nobody|nothing|none|neither|not|never|no|(?:have|has|had|is|are|was|were|do|does|did|wo)n(?:'|\u2019)t)\b|\bnobody(?:'|\u2019)s\b", re.IGNORECASE)
+# words that may sit between a negation and the outcome it negates (auxiliaries, "here", "yet"); anything else (wonder, expected, surprised, ...) means the negation belongs elsewhere
+_ABSENT_NEG_GAP_OK = frozenset({"has", "have", "had", "is", "are", "was", "were", "be", "been", "being", "s", "re", "even", "yet", "ever", "here", "there", "really",
+                                "actually", "officially", "already", "just", "now", "got", "get", "gets", "getting", "going", "to", "gonna", "on", "in", "the", "house", "anyone", "else"})
+_ABSENT_GUESS_CUE_RE = re.compile(r"\b(?:bet|wonder(?:s|ed|ing)?|maybe|perhaps|probably)\b", re.IGNORECASE)
+_ABSENT_FUTURE_CUE_RE = re.compile(r"\b(?:will|would|shall|might|may|could|going\s+to|gonna|about\s+to)\b|(?:'|\u2019)ll\b|\bwon(?:'|\u2019)t\b", re.IGNORECASE)
+_ABSENT_INDIRECT_Q_RE = re.compile(r"\bwonder(?:s|ed|ing)?\s+(?:if|whether|who|whom|which)\b", re.IGNORECASE)
+_ABSENT_Q_LEAD_RE = re.compile(r"^\W*(?:has|have|had|did|does|do|is|are|was|were|will|would|can|could|should|who|whom|which|what|how|why|when|where|anyone|anybody)\b", re.IGNORECASE)
+_ABSENT_WH_LEAD_RE = re.compile(r"^\W*(?:who|whom|which)\b", re.IGNORECASE)  # "Who gets nominated tomorrow is anyone's guess."
+_ABSENT_AFTER_RE = re.compile(r"^\s*(?:will|would|shall|won(?:'|\u2019)t|(?:'|\u2019)ll)\b", re.IGNORECASE)  # "The veto holder will be decided later."
+_ABSENT_WHEN_LEAD_RE = re.compile(r"^\W*(?:when|once|whenever|until)\b", re.IGNORECASE)
+# an outcome stated as done: past, perfect, or present state ("nominated", "put", "were evicted", "has won", "is on the block"); not an open form ("gets nominated", "to be put up")
+_ABSENT_OPEN_FORM_RE = re.compile(r"\b(?:gets?|getting|goes|go|be|being|ends?\s+up)\s+(?:\w+\s+)?$", re.IGNORECASE)
+_ABSENT_DONE_RE = re.compile(r"\b(?:\w+ed|won|put|been|was|were|had|has|have|is|are|already|just)\b|(?:'|\u2019)(?:re|s)\b", re.IGNORECASE)
+_ABSENT_DONE_FUTURE_RE = re.compile(r"\b(?:\w+ed|won|been|was|were|had)\b", re.IGNORECASE)  # under a future cue "put", "is", "are" are not marks of a done outcome
+_ABSENT_CLAUSE_JOINERS = frozenset({
+    "and", "but", "when", "while", "because", "since", "after", "before", "that", "though", "although", "so", "told", "said", "says", "say", "tell", "tells",
+    "thought", "knew", "know", "knows", "heard", "saw", "see", "sees", "if", "then", "noticed", "notice", "realized", "realize", "remember", "remembered",
+    "expected", "believe", "believed", "guessed", "sure", "surprised", "wonder", "lie", "doubt", "matter", "only"})
+
+
+def _absent_words(text: str) -> list:
+    return [w.lower() for w in re.findall(r"[\w]+", text.replace("'", " ").replace("\u2019", " "))]
+
+
+def _absent_stated_done(match_text: str, before: str, done_re) -> bool:
+    """True when the match states the outcome as done (see `_ABSENT_DONE_RE`), judged on the match and the words right before it in its clause."""
+    if _ABSENT_OPEN_FORM_RE.search(before):
+        return False
+    near = " ".join(before.split()[-2:])
+    return bool(done_re.search(near + " " + match_text))
+
+
+def _absent_not_a_claim(sent: str, m) -> bool:
+    """ORW-1211: True when this one match is not the text stating the outcome as done (see the block comment above)."""
+    clause_start = max([0] + [c.end() for c in _CLAIM_CLAUSE_SPLIT_RE.finditer(sent[:m.start()])])
+    before = sent[clause_start:m.start()]
+    after = sent[m.end():]
+    last_clause = not _CLAIM_CLAUSE_SPLIT_RE.search(after)
+    # an open form ("who gets put on the block tomorrow", "not talk about who goes on the block") inside a cue's clause is not a statement that it happened
+    if _ABSENT_OPEN_FORM_RE.search(before) and (_ABSENT_NEG_CUE_RE.search(before) or _ABSENT_GUESS_CUE_RE.search(before)
+                                                 or _ABSENT_FUTURE_CUE_RE.search(before) or re.search(r"\b(?:who|whom|which)\b", before, re.IGNORECASE)):
+        return True
+    # a question about the outcome
+    if last_clause and sent.rstrip().endswith("?") and _ABSENT_Q_LEAD_RE.search(sent):
+        return True
+    # a negation that negates this outcome itself
+    last = None
+    for c in _ABSENT_NEG_CUE_RE.finditer(before):
+        last = c
+    if last is not None:
+        gap = _absent_words(before[last.end():])
+        if len(gap) <= 3 and all(w in _ABSENT_NEG_GAP_OK for w in gap):
+            return True
+    # an indirect question ("I wonder who is evicted first")
+    ind = None
+    for c in _ABSENT_INDIRECT_Q_RE.finditer(before):
+        ind = c
+    if ind is not None:
+        gap = _absent_words(before[ind.end():])
+        if len(gap) <= 3 and not any(w in _ABSENT_CLAUSE_JOINERS for w in gap):
+            return True
+    # worry about the block ("nervous about being on the block", "who will be nominated"): not a nomination made, unless it is stated as done or an explicit act
+    if _NOM_WORRY_RE.search(sent[:m.end()]) and not _NOM_EXPLICIT_ACT_RE.search(sent) and not _absent_stated_done(m.group(0), before, _ABSENT_DONE_RE):
+        return True
+    # a guess or a future about an outcome that is not stated as done
+    for cue_re, done_re, reach in ((_ABSENT_GUESS_CUE_RE, _ABSENT_DONE_RE, 3), (_ABSENT_FUTURE_CUE_RE, _ABSENT_DONE_FUTURE_RE, 4)):
+        last = None
+        for c in cue_re.finditer(before):
+            last = c
+        if last is not None:
+            gap = _absent_words(before[last.end():])
+            if len(gap) <= reach and not any(w in _ABSENT_CLAUSE_JOINERS for w in gap) and not _absent_stated_done(m.group(0), before, done_re):
+                return True
+    if _ABSENT_AFTER_RE.search(after) and not _absent_stated_done(m.group(0), before, _ABSENT_DONE_FUTURE_RE):
+        return True
+    if _ABSENT_WHEN_LEAD_RE.search(sent) and re.search(r"\b(?:will|going\s+to|gonna)\b|(?:'|\u2019)ll\b", after, re.IGNORECASE) \
+            and not _absent_stated_done(m.group(0), before, _ABSENT_DONE_FUTURE_RE):
+        return True
+    return False
+
+
+def _asserted_claim(rx, text: str) -> bool:
+    """ORW-1211: `_committed_claim(rx, text)`, except that a match which does not state the outcome as done is not a claim."""
+    out = []
+    for sent in re.split(r"(?<=[.!?\n])", text or ""):
+        for m in list(rx.finditer(sent)):
+            if _absent_not_a_claim(sent, m):
+                sent = sent[:m.start()] + " " * (m.end() - m.start()) + sent[m.end():]
+        out.append(sent)
+    return _committed_claim(rx, "".join(out))
+
+
 def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
     """Supplementary board-ABSENCE check for the pre-ceremony (premiere-class) phases the phase-gated
     `_narration_claims_outcome` deliberately does NOT police. In those phases NO ceremony outcome can
@@ -7324,14 +7453,14 @@ def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
     t = text or ""
     # ORW-80: a hypothetical ("if he wins HOH tomorrow, we're safe") is premiere talk, not a fabrication.
     def _claims(*regexes) -> bool:
-        return any(_committed_claim(rx, t) for rx in regexes)
+        return any(_asserted_claim(rx, t) for rx in regexes)
     if _claims(_CLAIM_NEW_HOH_RE, _CLAIM_SELF_HOH_WIN_RE) and not live.get("hoh"):
         return "a HEAD OF HOUSEHOLD win (no Head of Household reigns yet)"
-    if _claims(_CLAIM_NOMINATED_RE) and not (live.get("noms") or []) and not _nomination_claims_all_hypothetical(t):  # ORW-429: worry about the block is not a nomination here either
+    if _claims(_CLAIM_NOMINATED_RE) and not (live.get("noms") or []):  # ORW-1211: the worry / hypothetical exemption now lives per match in `_absent_not_a_claim` (it no longer exempts a nomination stated as done)  # ORW-429: worry about the block is not a nomination here either
         return "a NOMINATION (no houseguest is on the block yet)"
     if _claims(_CLAIM_VETO_WINNER_RE, _CLAIM_SELF_VETO_WIN_RE) and not live.get("vetoHolder"):
         return "a POWER OF VETO win (no one holds the veto yet)"
-    if _claims(_CLAIM_EVICTED_RE, _CLAIM_EVICT_RESULT_RE, _CLAIM_TALLY_RE) and not live.get("evicted"):
+    if (_claims(_CLAIM_EVICTED_RE) or _committed_vote_claim(_CLAIM_EVICT_RESULT_RE, t) or _committed_vote_claim(_CLAIM_TALLY_RE, t)) and not live.get("evicted"):
         return "an EVICTION / a vote result (no one has been evicted yet)"
     if _claims(_CLAIM_WINNER_RE) and not live.get("finished"):
         return "the SEASON WINNER being crowned (the season is not finished)"
@@ -8351,7 +8480,10 @@ _EC_VOTES_RE = re.compile(r"\b" + _EC_NUM_RE + r"\s+(?:more\s+)?votes?\b|\b" + _
 _EcClaim = collections.namedtuple("_EcClaim", ["kind", "n", "text", "rooms"], defaults=((),))
 # ORW-386 - two more closed-set claims the engine settles: "N asleep" (the game's asleep list) and "the X is empty" (a room the player can see into, which the engine rosters).
 _EC_ASLEEP_RE = re.compile(r"\b" + _EC_NUM_RE + r"\s+(?:of\s+(?:them|us|you|the\s+(?:other\s+)?(?:houseguests|others|people))\s+)?(?:\w+\s+){0,2}?(?:asleep|sleeping|in\s+(?:their\s+)?beds?|turned\s+in|tucked\s+in)\b", re.IGNORECASE)
-_EC_EMPTY_WORD_RE = re.compile(r"\b(?:empty|deserted|vacant)\b(?!\s*-?\s*(?:handed|of)\b)|\b(?:nobody|no\s+one)(?:'s|’s|\s+is|\s+was)?\s+(?:in|there)\b", re.IGNORECASE)
+_EC_EMPTY_WORD_RE = re.compile(r"\b(?:empty|deserted|vacant)\b(?!\s*-?\s*(?:handed|of)\b)|\b(?:nobody|no\s+one)(?:'s|’s|\s+is|\s+was)?\s+(?:in|there)\b(?!\s+(?:particular|charge|sight|(?:his|her|their|your|my|our)\s+right\s+mind|th(?:is|e)\s+(?:house|game|cast|world|show)))", re.IGNORECASE)
+# ORW-1208: the empty word says "this room is empty" only as a predicate of a room ("the kitchen is empty", "all of them empty", "the kitchen - empty") or right before the room noun ("an empty kitchen"); not in
+# "crosses the living room with an empty glass", "mug empty", "that vacant stare".
+_EC_EMPTY_PRED_TAIL_RE = re.compile(r"(?:\b(?:is|are|was|were|looks?|looked|seems?|seemed|stands?|stood|sits?|sat|lay|lies|remains?|remained|feels?|felt|stays?|stayed|goes|went|gone)|['’]s|\ball\s+of\s+them|\ball|\bboth|[-–—:])\s*(?:(?:\w+ly|totally|completely|just|now|still|all|quite|utterly)\s+)*$", re.IGNORECASE)
 _EC_EMPTY_CUT_RE = re.compile(r"\bbut\b|\bwhile\b|\bwhereas\b|\bthough\b|\bexcept\b|\bonly\b|;", re.IGNORECASE)
 _EC_NEG_TAIL_RE = re.compile(r"(?:\bnot|n['’]t|\bno\s+longer|\bnever)\s+(?:\w+\s+)?$", re.IGNORECASE)  # "isn't empty", "not completely empty": not an empty claim
 _EC_CLAUSE_CUT_RE = re.compile(r",\s*(?:and\s+)?|\band\s+", re.IGNORECASE)
@@ -8391,6 +8523,23 @@ def _empty_room_claims(text: str, room_names=None) -> list:
                 if _EC_COPULA_RE.search(seg[:cm.start()]):
                     seg = seg[cm.end():]
                     break
+            word = m.group(0).lower()
+            is_nobody = word.startswith(("nobody", "no"))
+            if is_nobody and re.search(r"\bin$", word):
+                # ORW-1208: "nobody in the kitchen": the room is named AFTER "in", never before it ("...off the hallway, mid-sentence to nobody in particular" is not about the hallway)
+                tail = re.match(r"\s*(?:the\s+|that\s+|this\s+)?(?:\w+\s+){0,2}?\w+(?:\s+room)?", sentence[m.end():])
+                rooms = _ec_rooms_named(tail.group(0), room_names) if tail else []
+                # "Nobody in this kitchen was going to say it" / "nobody in the house would dare": the group is the SUBJECT of a verb, a figure of speech, not a headcount
+                if rooms and not re.match(r"\s*(?:was|were|is|would|could|will|can|dares?|did|does|has|had|knows?|wants?|cares?|cared|ever|should|needs?|needed|may|might)\b", sentence[m.end() + tail.end():], re.IGNORECASE):
+                    out.append(_EcClaim("empty", 0, sentence.strip()[:100], tuple(rooms)))
+                continue
+            if not is_nobody and not _EC_EMPTY_PRED_TAIL_RE.search(lead):
+                # not a predicate: only "an empty kitchen" (the room noun right after the word) counts
+                nxt = re.match(r"\s*(?:\w+\s+)?\w+(?:\s+room)?", sentence[m.end():])
+                rooms = _ec_rooms_named(nxt.group(0), room_names) if nxt else []
+                if rooms:
+                    out.append(_EcClaim("empty", 0, sentence.strip()[:100], tuple(rooms)))
+                continue
             rooms = _ec_rooms_named(seg, room_names)
             if not rooms:  # "an empty kitchen": the room right after the word
                 rooms = _ec_rooms_named(re.match(r"\s*(?:\w+\s+)?\w+(?:\s+room)?", sentence[m.end():]).group(0), room_names) if re.match(r"\s*(?:\w+\s+)?\w+", sentence[m.end():]) else []
@@ -8577,15 +8726,18 @@ async def screen_headcount_wall(user, text: str) -> str:
                 bad = _headcount_mismatch(part, ent)
                 if bad is not None:
                     _note_headcount_hold(user, bad, ent)
+                    _record_guard_cut("headcount-wall", part, user)  # ORW-1208
                     continue  # DROP — a count the engine contradicts never reaches the player
                 pbad = _engine_count_mismatch(part, counts, [c for c in _engine_count_claims(part, _rn) if c.kind in _PREMIERE_COUNT_KINDS])  # ORW-1094
                 if pbad is not None:
                     _note_engine_count_hold(user, pbad, counts)
+                    _record_guard_cut("engine-count-wall", part, user)  # ORW-1208
                     continue
             else:
                 ebad = _engine_count_mismatch(part, counts)
                 if ebad is not None:
                     _note_engine_count_hold(user, ebad, counts)
+                    _record_guard_cut("engine-count-wall", part, user)  # ORW-1208
                     continue
             kept.append(part)
         return "".join(kept)
@@ -8885,6 +9037,11 @@ async def _screen_role_claims_core(user, text: str) -> "tuple[str, tuple]":
         else:
             _ROLE_CARRY.pop(_dkey, None)
         if stripped:
+            try:
+                from src import orwell_sync_ledger as _led_rc
+                _led_rc.note_guard_sample(user, "role-claim", "uncommitted-role", len(stripped), 0)  # ORW-1252: counted in the turn row's sentencesCut
+            except Exception:  # failsoft-ok: telemetry
+                pass
             logger.warning(
                 "[orwell] role-claim guard STRIPPED %d unit(s) for user=%s: %s", len(stripped), user,
                 "; ".join(f"{u['reason']} ← {u['unit'].strip()[:70]!r}" for u in stripped))
@@ -9160,6 +9317,45 @@ def _audit_framed_briefing(user, messages, briefing=None) -> None:
             record_soft_failure(f"briefing-conflict:{c['fact']}", ValueError(c["detail"]), corrected="none:report-only", user=user)
     except Exception as e:
         logger.debug("[orwell] briefing audit skipped: %s", e)
+
+
+_LAST_BRIEF_PRESENCE: dict = {}  # ORW-1156: desync key -> {"room", "present"} of the last framed turn's briefing (awake people in the player's room): the movement cue's BEFORE side
+
+
+def _note_brief_presence(user, briefing) -> None:
+    """ORW-1156: remember this turn's briefing presence for the next turn's movement cue; a turn with no briefing room forgets it (the next cue falls back to the beat signature)."""
+    try:
+        key = _desync_key(user)
+        if briefing is not None and briefing.location:
+            _LAST_BRIEF_PRESENCE[key] = {"room": briefing.location, "present": list(briefing.awake_present)}
+        else:
+            _LAST_BRIEF_PRESENCE.pop(key, None)
+    except Exception as e:  # failsoft-ok: the cue falls back to the beat signature
+        logger.debug("[orwell] brief presence not noted for user=%s: %s", user, e)
+
+
+def _repair_framed_presence(user, messages, briefing) -> int:
+    """ORW-1156: rebuild the presence lines of the framed system message from the turn's one briefing (`routes.briefing.repair_presence`), logging each repair as an auto-corrected
+    briefing conflict with its reason. Returns the number of repairs; fail-open (the audit still reports). ORWELL_BRIEFING_REPAIR=0 turns it off."""
+    if os.getenv("ORWELL_BRIEFING_REPAIR", "1") == "0" or briefing is None:
+        return 0
+    try:
+        from routes.briefing import repair_presence
+        n = 0
+        for m in messages or []:
+            if not (isinstance(m, dict) and m.get("role") == "system" and isinstance(m.get("content"), str)):
+                continue
+            fixed, repairs = repair_presence(m["content"], briefing)
+            if repairs:
+                m["content"] = fixed
+                for r in repairs:
+                    record_soft_failure(f"briefing-conflict:{r['fact']}", ValueError(r["detail"]), corrected=f"briefing:{r['reason']}", user=user)
+                n += len(repairs)
+            break  # the framed GAME CONTEXT rides the first system message only
+        return n
+    except Exception as e:
+        record_soft_failure("briefing:presence-repair-failed", e, corrected="none:report-only", user=user)
+        return 0
 
 
 def _unify_part_of_day(prompt, briefing):
@@ -9648,7 +9844,7 @@ async def _advance_one_watch_step(user, pending) -> bool:
         adv = await orwell_engine.advance_game(expected_beat_seq=last_beat_seq(user), idempotency_key=_mint_idempotency_key(), user=user)
     except Exception as e:
         if _is_stale_beat_error(e):
-            await _handle_stale_beat(user, e)
+            await _handle_stale_beat(user, e, caller="watch_step")
         from src import log_rings as _lr
         _lr.record_soft_failure("progression:watch-step-advance", e, corrected="step-not-advanced", user=user)
         return False
@@ -9710,7 +9906,7 @@ async def _walk_eviction_ballots(user, pending) -> int:
             adv = await orwell_engine.advance_game(expected_beat_seq=last_beat_seq(user), idempotency_key=_mint_idempotency_key(), user=user)
         except Exception as e:
             if _is_stale_beat_error(e):
-                await _handle_stale_beat(user, e)
+                await _handle_stale_beat(user, e, caller="eviction_ballots")
             from src import log_rings as _lr
             _lr.record_soft_failure("progression:ballot-walk-advance", e, corrected="walk-stopped", user=user)
             break
@@ -9800,7 +9996,7 @@ async def maybe_release_premiere_arrival(user, game_state, *, retry: bool, playe
         except Exception as _e:
             if not _is_stale_beat_error(_e):
                 raise
-            await _handle_stale_beat(user, _e)
+            await _handle_stale_beat(user, _e, caller="premiere_arrival")
             adv = await orwell_engine.advance_game(expected_beat_seq=last_beat_seq(user), idempotency_key=idem, user=user, **_kw)  # SAME key: the engine dedupes
         if not isinstance(adv, dict) or (adv.get("held") and not adv.get("event")):
             return game_state  # nothing committed: the end-of-turn belt remains the net
@@ -10027,7 +10223,7 @@ async def _pre_resolve_npc_ceremony(user, game_state: dict, *, retry: bool, play
         except Exception as _adv_e:
             if not _is_stale_beat_error(_adv_e):
                 raise
-            await _handle_stale_beat(user, _adv_e)  # refresh last-seen to the fresh beatSeq
+            await _handle_stale_beat(user, _adv_e, caller="pre_resolve_advance")  # refresh last-seen to the fresh beatSeq
             try:
                 # RE-FIRE once — fresh CAS token, SAME idempotency key (engine dedupes a double-apply).
                 adv = await orwell_engine.advance_game(
@@ -10038,7 +10234,7 @@ async def _pre_resolve_npc_ceremony(user, game_state: dict, *, retry: bool, play
             except Exception as _adv_e2:
                 if not _is_stale_beat_error(_adv_e2):
                     raise
-                await _handle_stale_beat(user, _adv_e2)
+                await _handle_stale_beat(user, _adv_e2, caller="pre_resolve_advance_retry")
                 _arm_advance_escalation(user, "double-stale-409")  # S1b — the beat is still un-advanced; force next round
                 try:
                     from src import log_rings as _lr_adv
@@ -10663,9 +10859,7 @@ async def apply_game_framing(
             _wie = _where_is_everyone_directive(player_msg, game_state.get("whereabouts"))
             if _wie:
                 gm_prompt = gm_prompt + "\n\n" + _wie
-            _clk = _clock_light_directive(game_state)
-            if _clk:
-                gm_prompt = gm_prompt + "\n\n" + _clk
+            # ORW-1236: no tail directive: the part of the day is stated once, with its light, in the GAME CONTEXT
         except Exception as e:
             logger.warning("[orwell] location grounding skipped for user=%s: %s", _gkey, e)
         # ORW-934: the engine walked the player's search for a houseguest this turn (before the narrator): the narrator voices the legs as one passage. Best-effort / fail-open.
@@ -10767,12 +10961,17 @@ async def apply_game_framing(
         # `_LAST_BEAT_SIG[user]` was just refreshed to THIS turn's signature above, so diff against the
         # previous one captured at the top of the turn. Only fires on an unchanged player room.
         try:
-            _move_line = _render_presence_movement(_prev_presence_sig, _LAST_BEAT_SIG.get(_desync_key(user)), briefing=_b409,
+            # ORW-1156: the BEFORE side is the previous turn's briefing (awake people only) when there is one, so both sides come from the same kind of snapshot. The raw beat signature lists
+            # everyone the engine places in the room, sleepers included during a whole-house event, so a sleeper was "gone to sleep" again on every turn.
+            _prev_brief = _LAST_BRIEF_PRESENCE.get(_desync_key(user))
+            _move_line = _render_presence_movement(_prev_brief if _prev_brief and _b409 is not None and _b409.location else _prev_presence_sig,
+                                                   _LAST_BEAT_SIG.get(_desync_key(user)), briefing=_b409,
                                                    room_names=room_names_of(game_state.get("whereabouts")))
             if _move_line:
                 gm_prompt = gm_prompt + "\n\n" + _move_line
         except Exception as e:
             logger.warning("[orwell] presence-movement framing skipped for user=%s: %s", _gkey, e)
+        _note_brief_presence(user, _b409)
         # P1-2 (#1361): the pre-resolve consumed a diegetic `day-break` beat THIS turn — append the
         # armed narration steer so the model voices the night→morning crossing (the beat's content
         # never changes the (week:phase) signature, so nothing else would surface it). Popped: the
@@ -10848,6 +11047,7 @@ async def apply_game_framing(
             preface[0]["content"] = gm_prompt + "\n\n" + preface[0]["content"]
         else:
             preface.insert(0, {"role": "system", "content": gm_prompt})
+        _repair_framed_presence(user, preface, _b409)  # ORW-1156: the presence lines follow the turn's one snapshot BEFORE the audit (the audit then reports only what was not repaired)
         _audit_framed_briefing(user, preface, briefing=_b409)  # the turn's own briefing, not the per-user cache a second tab could have replaced
     else:
         _was_active = _gkey in _GAME_WAS_ACTIVE  # capture BEFORE discard: the active→inactive edge
@@ -12024,7 +12224,7 @@ async def build_chat_context(
             elif not await act_first_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply):
                 await resolve_player_move_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply)
             apply_escort(user, _escort, client_msg_id)
-            # ORW-1011 C3 (flag ORWELL_COMMIT_FROM_PLAN, default OFF): plan, check and commit the scene record and the planned houseguest moves before the reply.
+            # ORW-1011 C3 (flag ORWELL_COMMIT_FROM_PLAN, default ON): plan, check and commit the scene record and the planned houseguest moves before the reply.
             from src import plan_commit as _pc_c3
             if _pc_c3.enabled():
                 await _pc_c3.commit_before_narrator(message, user, sess=sess, previous_reply=_prev_reply)

@@ -8323,8 +8323,10 @@ export class GameSessionAdapter implements GameSession {
     const away = this.notYetArrived();
     const step = `${s!.premiereEntrance!.arrived}:${this.seenMessageIds.length}`;
     const hold = this.talkHoldNow(); // ORW-1194 (plan 3.10 rule 4: the player's own say is not overruled): a private talk in progress is respected by the tour; the partner stays and no one else is placed in the held room
+    const tethered = this.tetheredIds(); // ORW-1228
     for (const n of this.house.npcs) {
       if (this.seatOf(n.id) !== "active" || away?.has(n.id)) continue;
+      if (tethered.has(n.id) && this.presence.get(n.id) === this.presence.get(this.house.player.id)) continue; // ORW-1228: a houseguest the story walked into the player's room and who is in the talk stays; the tour never re-places them
       if (hold && n.id === hold.npc) { if (this.presence.get(n.id) !== hold.room) this.presence.set(n.id, hold.room); continue; }
       let room = tourRoomFor(this.gameSeed ?? 0, n.id, step);
       if (hold?.private && room === hold.room) room = this.presence.get(n.id) !== hold.room ? (this.presence.get(n.id) as Room) : "living-room";
@@ -8922,6 +8924,11 @@ export class GameSessionAdapter implements GameSession {
     if (!WALKABLE_ROOMS.includes(dest)) return { status: "illegal", whereabouts: this.whereabouts() };
     const held = this.talkHoldNow(); // ORW-727b: a narrated move cannot take the held houseguest out of the room they agreed to, or put anyone into a closed private room
     if (held && (id === held.npc ? dest !== held.room : held.private && dest === held.room)) return { status: "illegal", whereabouts: this.whereabouts() };
+    // ORW-1228: the hard reasons a narrated ARRIVAL into the player's room is refused (the narration walked them in, but the engine cannot): asleep, not yet inside the premiere house, or called to the Diary Room by production.
+    if (dest === this.presence.get(this.house.player.id) && here !== dest) {
+      const awake = this.awakeNow();
+      if ((awake && !awake.has(id)) || this.notYetArrived()?.has(id) || here === "diary-room") return { status: "illegal", whereabouts: this.whereabouts() };
+    }
     // ORW-1159: a narrated entrance into the player's room (or the houseguest being voiced there) starts the talk's tether; a narrated exit is the reply voicing their own leaving, so it ends it.
     if (dest === this.presence.get(this.house.player.id)) this.tetherMark([id]); else this.convoTether.delete(id);
     if (here === dest) return { status: "noop", whereabouts: this.whereabouts() };
@@ -9009,8 +9016,10 @@ export class GameSessionAdapter implements GameSession {
       bedtimeOf: (id) => this.effectiveBedDepth(id), // chronotype bedtime HOUR, conflict-drained (0066 Phase-2)
     });
     // ORW-705 PT-10: before the house's wake-up call, a houseguest who woke early and is still tired (their own hidden rest deficit) dozes back off and stays out of the awake set until the call.
-    if (!this.dozeWindowOpen(live)) return new Set(up);
-    return new Set(up.filter((id) => id === house.player.id || !dozesBackToBed(hour, this.restDeficitOf(id))));
+    // ORW-1233 (Ryne 12-01): a houseguest no longer dozes back off after an early wake - everyone wakes at bed + 8h, so an early sleeper is an early riser
+    // and nobody out-sleeps the player who went to bed after them; tiredness is carried into the day by the rest meter instead. The player's own choice to
+    // go back to bed (turnIn in the pre-dawn window, ORW-705) is unchanged.
+    return new Set(up);
   }
 
   private dozeBackEnabled = flagDefaultOn("ORWELL_DOZE_BACK_TO_BED"); // ORW-705 PT-10
@@ -9676,12 +9685,7 @@ export class GameSessionAdapter implements GameSession {
     const m = this.latestPlayerMeeting();
     if (!m) return undefined;
     if (m.awaitingPlayerAnswer && this.openAccusation() !== m) return undefined; // a lapsed, unanswered accusation is not re-voiced
-    const heard = heardMeeting(m, (id) => this.nameOf(id));
-    const view: HouseMeetingView = {
-      caller: heard.caller, accused: heard.accused,
-      claim: { kind: heard.claim.kind, subject: heard.claim.subject, ...(heard.claim.object !== undefined ? { object: heard.claim.object } : {}) },
-      ...(heard.answer !== undefined ? { answer: heard.answer } : {}), ...(heard.awaitingAnswer ? { awaitingAnswer: true as const } : {}), ...(heard.redirectTo !== undefined ? { redirectTo: heard.redirectTo } : {}),
-    };
+    const view = this.meetingView(m);
     if (m.awaitingPlayerAnswer) return view;
     const msg = this.lastNotedMessageId();
     const shown = live.houseMeetingShown;
@@ -9691,6 +9695,29 @@ export class GameSessionAdapter implements GameSession {
     return view;
   }
 
+
+  /** The names-only view of a meeting the player heard (built field by field: never the truth, intent, ids or any listener's outcome). */
+  private meetingView(m: HouseMeeting): HouseMeetingView {
+    const heard = heardMeeting(m, (id) => this.nameOf(id));
+    return {
+      caller: heard.caller, accused: heard.accused,
+      claim: { kind: heard.claim.kind, subject: heard.claim.subject, ...(heard.claim.object !== undefined ? { object: heard.claim.object } : {}) },
+      ...(heard.answer !== undefined ? { answer: heard.answer } : {}), ...(heard.awaitingAnswer ? { awaitingAnswer: true as const } : {}), ...(heard.redirectTo !== undefined ? { redirectTo: heard.redirectTo } : {}),
+    };
+  }
+
+  /**
+   * ORW-408: this week's meeting the player heard, as a standing fact on `getGameState` (`houseMeetingHeard`) for the front end's pre-display check. A pure read: unlike `houseMeetingForNarrator` it never
+   * marks the meeting shown. Absent when the player is out of the game, heard no meeting this week, or the accusation of the player lapsed unanswered.
+   */
+  private houseMeetingHeardView(): HouseMeetingView | undefined {
+    const live = this.live;
+    if (!live || !this.house || (live.evictionOrder ?? []).includes(this.house.player.id)) return undefined;
+    const m = this.latestPlayerMeeting();
+    if (!m || m.week !== live.week) return undefined;
+    if (m.awaitingPlayerAnswer && this.openAccusation() !== m) return undefined;
+    return this.meetingView(m);
+  }
 
   /** ORW-466 slice 2: this turn's result of the player's own bed claim, for the narrator's BEDS line. Memory-only, replaced by the next `resolvePlayerMove`. */
   private playerBedNote: string | null = null;
@@ -24892,6 +24919,7 @@ export class GameSessionAdapter implements GameSession {
       // Deals the player is party to (0039) — fact + status only; NPC↔NPC deals never appear here.
       deals: this.deals.forParty(PLAYER).map((d) => this.dealView(d)),
       ...(this.alliances.forMember(PLAYER).length ? { alliances: this.playerAllianceViews() } : {}),
+      ...(this.houseMeetingHeardView() ? { houseMeetingHeard: this.houseMeetingHeardView()! } : {}), // ORW-408: the meeting answer as a hard fact for the pre-display check
       // 0059/L40 — only PUBLIC (visible) showmances; sealed ties/showmances never surface here.
       ...(this.visibleShowmances().length ? { showmances: this.visibleShowmances() } : {}),
       // PREMIERE (feature #380 follow-on): the meet-everyone progress — who's met + who's still to

@@ -349,7 +349,18 @@ export function parsePlayerMoveIntent(text: string, current: Room | null, themed
 const FIND_VERB = /^(?:try to find|trying to find|find|finds|finding|look for|looks for|looking for|seek out|seeking out|search for|searching for|track down|tracking down|locate|go find|go look for|go see|go and find)\b\s*/;
 
 const FOLLOW_VERB = /^(?:follow|follows|following|trail|trails|trailing)\b\s*/;
+const JOIN_VERB = /^(?:(?:go|head|come)\s+(?:and\s+)?join|walk(?:ing)? with|walk(?:ing)? along with|meet up with)\s+(?!me\b|us\b|the\b|in\b|them\b|her\b|him\b|my\b|our\b)/; // ORW-1181: "walk with <X>", "go join <X>": a plain walk to the named houseguest (a room or place named after it is the move parser's)
 const FOLLOW_TAIL = /\s+(?:inside|outside|indoors|back|in|out|into|to|and|then|wherever|where|so|with|through)\b.*$/;
+
+const TAIL_FILLER = /\s+(?:lol|lmao|haha+|heh|everyday|every day|today|tonight|always|anyway|though|ok|okay|pls|plz|buddy|he|she|they|i|we|you)\b.*$/; // a filler or the start of a tag ("Dana lol", "Dana he whispered") is not part of the name
+const WAIT_VERB = /^wait\s+(?:for|until|till|here|there|and|a|an|the|at|in|on|with|up|outside|inside|around|it|my|him|her|them)\b/; // "wait for her" is waiting, not a take-back
+/** ORW-1181 review: the room parser's CANCEL_SEG, reused for people. The text after the take-back ("actually no, go find Jake"), or "" when there is none; null when the piece is not a take-back. */
+function personTakeback(piece: string): string | null {
+  const s = clean(piece).replace(/^no\s+(?=(?:forget|never ?mind|nvm|scratch)\b)/, "");
+  const m = CANCEL_SEG.exec(s);
+  if (!m || WAIT_VERB.test(s)) return null;
+  return s.slice(m[0].length).replace(/^[,\s]+/, "");
+}
 
 function personFromClause(raw: string, current: Room | null, themed?: Themed): string | null {
   if (/\?\s*$/.test(raw.trim())) return null;
@@ -361,11 +372,13 @@ function personFromClause(raw: string, current: Room | null, themed?: Themed): s
   s = s.replace(/^(?:try to|trying to)\s+(?=find\b)/, "try to ");
   let rest: string | null = null;
   const f = FIND_VERB.exec(s);
+  const jn = JOIN_VERB.exec(s); // a place after the person ("walk with Dana in the hallway", "to the kitchen") is cut off below: the person is still the target
   const fo = FOLLOW_VERB.exec(s); // ORW-926: "I follow <X> inside to wherever they went": walking after a person is a move to where that person is (when the player can see them)
   const tk = /^(?:take|bring|lead|walk|guide)\s+me\s+(?:over\s+)?to\s+(.+)$/.exec(s);
   if (f) rest = s.slice(f[0].length);
   else if (tk) rest = tk[1]!;
   else if (fo) rest = s.slice(fo[0].length).replace(FOLLOW_TAIL, "");
+  else if (jn) rest = s.slice(jn[0].length).replace(FOLLOW_TAIL, "").replace(/\s+(?:at|for|about)\b.*$/, "");
   else {
     const g = GO_VERB.exec(s);
     if (g) {
@@ -375,7 +388,7 @@ function personFromClause(raw: string, current: Room | null, themed?: Themed): s
   }
   if (rest === null) return null;
   rest = rest.replace(/^(?:me\s+)?(?:to\s+)?/, "");
-  const p = rest.replace(PHRASE_END, "").replace(/\s+(?:in|inside|at)\b.*$/, "").replace(/'s$/, "").trim(); // "go find Dana in the backyard": the person is Dana; "Dana's" is Dana
+  const p = rest.replace(PHRASE_END, "").replace(TAIL_FILLER, "").replace(/\s+(?:in|inside|at)\b.*$/, "").replace(/'s$/, "").trim(); // "go find Dana in the backyard": the person is Dana; "Dana's" is Dana
   const pre = rest.replace(/\s+(?:in|inside|at)\b.*$/, "");
   const andAt = /^(.+?)\s+and\s+([a-z' -]+)$/.exec(pre);
   if (andAt && andAt[2]!.trim().split(" ").length <= 2 && !/\b(?:put|offer|give|propose|pitch|show|let|invite|confront|apologi[sz]e|ask|tell|talk|say|see|find|look|grab|get|have|make|take|bring|go|head|walk|then|chat|check)\b/.test(andAt[2]!)) return null; // two people ("Dana and Jake"): no one to go to
@@ -390,7 +403,17 @@ export function parsePlayerPersonIntent(text: string, current: Room | null, them
   const unquoted = stripNonActs(text);
   const clauses = unquoted.match(/[^.!?;\n]+[.!?;\n]*/g) ?? [];
   let out: string | null = null;
-  for (const c of clauses) { if (c.trim() === "") continue; const r = personFromClause(c, current, themed); if (r !== null) out = r; }
+  for (const c of clauses) {
+    if (c.trim() === "") continue;
+    let text = c;
+    const parts = c.split(SEG_SPLIT); // pieces at even indexes, separators between
+    let k = -1;
+    for (let i = 0; i < parts.length; i += 2) if (personTakeback(parts[i]!) !== null) k = i; // the LAST take-back in the clause wins
+    if (k >= 0) { out = null; text = (personTakeback(parts[k]!) ?? "") + parts.slice(k + 1).join(""); text = text.replace(/^[,;\s]+/, ""); } // what is stated AFTER the last take-back is the move; nothing after it is no move
+    if (text.trim() === "") continue;
+    const r = personFromClause(text, current, themed);
+    if (r !== null) out = r;
+  }
   return out;
 }
 

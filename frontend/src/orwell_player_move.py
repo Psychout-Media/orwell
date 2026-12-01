@@ -480,7 +480,7 @@ async def private_talk_before_narrator(text: Any, user: Optional[str], client_ms
         return False
 
 
-# ── ORW-1014 PR 2: the ACT-FIRST owner of this slot (flag ORWELL_ACT_FIRST, default OFF) ───────────────────────────
+# ── ORW-1014 PR 2: the ACT-FIRST owner of this slot (flag ORWELL_ACT_FIRST, default ON) ───────────────────────────
 _AF_ROOMS_ID = None
 
 

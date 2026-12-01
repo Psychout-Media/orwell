@@ -755,7 +755,7 @@ def season_player_words(sess, game_active: bool) -> Optional[str]:
         return None
     try:
         from src.agent_loop import _player_own_words
-        return _player_own_words(sess.get_context_messages(current_season_only=True))
+        return _player_own_words(sess.get_context_messages(current_season_only=True), cap=None)
     except Exception as e:  # failsoft-ok: no words means no heal, never a wrong clear
         logger.debug("ORW-1214: season player words unavailable: %s", e)
         return None
