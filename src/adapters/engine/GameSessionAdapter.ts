@@ -2103,8 +2103,7 @@ export class GameSessionAdapter implements GameSession {
     const asked = [...new Set(req.present)].filter((m) => m !== req.proposer && voters.includes(m) && !taken.has(m));
     const row = this.agreePact(l, { proposer: req.proposer, asked, target: req.target, fn, voters, source: "player" });
     if (!row) return { accepted: false, reason: "nobody-agreed" };
-    s.blocPacts = l.toJSON();
-    this.backgroundPersist();
+    s.blocPacts = l.toJSON(); // the recorded scene that carried it commits and persists (recordInteraction's onPersist)
     return { accepted: true };
   }
   /** 0212 - for the narrator's moment prompt: the open pacts THE PLAYER is in this week (agreed in a room the player was in): who said yes and the agreed target. Names only; never a keep chance, a verdict or a ballot. */
