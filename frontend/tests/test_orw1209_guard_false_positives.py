@@ -138,15 +138,20 @@ def test_hard_drop_rail_ignores_lookalikes(line):
     assert chat_helpers._sentence_has_chyron_covered_claim(line) is False
 
 
-@pytest.mark.parametrize("line", LOOKALIKES)
-def test_closed_set_gate_ignores_lookalikes(line):
-    assert chat_helpers._sentence_has_closed_set_claim(line) is False
+@pytest.mark.parametrize("line", ["Nine to four.", "That's the majority."])
+def test_cheap_gate_still_asks_for_a_board_read_on_a_bare_tally(line):
+    """The sync gate only triggers a board-verified check, so a bare tally still reaches it (the eviction phase needs that)."""
+    assert chat_helpers._sentence_has_closed_set_claim(line) is True
 
 
 @pytest.mark.parametrize("line", TRUE_CASES)
 def test_hard_drop_rail_and_gate_still_catch_vote_claims(line):
     assert chat_helpers._sentence_has_chyron_covered_claim(line) is True
     assert chat_helpers._sentence_has_closed_set_claim(line) is True
+
+
+def test_going_home_tonight_is_still_an_eviction_claim():
+    assert chat_helpers._sentence_has_chyron_covered_claim("She is going home tonight.") is True
 
 
 @pytest.mark.parametrize("line", LOOKALIKES)

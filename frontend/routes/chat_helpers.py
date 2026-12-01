@@ -6898,11 +6898,13 @@ def _sentence_has_closed_set_claim(text: str) -> bool:
     # ORW-80: the weekly-loop outcome kinds count only OUTSIDE a hypothetical ("if somebody wins the veto
     # tomorrow" is talk, never worth a board read, a drop or a scene cut) — see `_committed_claim`.
     return bool(
-        _committed_vote_claim(text)
+        _committed_claim(_CLAIM_EVICTED_RE, text)
         or _committed_claim(_CLAIM_WINNER_RE, text)
         or _committed_claim(_CLAIM_NEW_HOH_RE, text, _CLAIM_RULE_CUE_RE)
         or _committed_claim(_CLAIM_SELF_HOH_WIN_RE, text, _CLAIM_RULE_CUE_RE)   # A2: "you won HOH" — a self-crown the board can deny
         or _committed_claim(_CLAIM_SELF_VETO_WIN_RE, text)  # A2: "you won the veto" — same
+        or _committed_claim(_CLAIM_TALLY_RE, text)  # ORW-1211: this cheap gate only asks for a board read; the board-verified paths (and the premiere path, which needs vote context) decide
+        or _committed_claim(_CLAIM_EVICT_RESULT_RE, text)  # LIVE-7 (#540): self-counted majority/short
         or _committed_claim(_CLAIM_NOMINATED_RE, text)
         or _committed_claim(_CLAIM_VETO_WINNER_RE, text)
         or _CLAIM_VETO_USE_RE.search(text)  # T0-3: the veto USE decision (distinct from who WON it)
@@ -7323,7 +7325,7 @@ _MET_EVERYONE_RE = re.compile(
 
 # ORW-1211: the vote-result lookalikes ("the majority", "unanimous", "nine to five", "one short", "going home to Tulsa") are ordinary talk unless the SAME sentence talks about a vote or an eviction.
 _EVICT_CONTEXT_RE = re.compile(r"\b(?:vot(?:e|es|ed|ing)|evict(?!ed\s+from\b)\w*|ballots?|tall(?:y|ies)|nominees?|nominated|on the block)\b", re.IGNORECASE)
-_EVICT_WEAK_RE = re.compile(r"\bevicted\s+from\s+(?:my|his|her|their|our|your)\b|\b(?:sent|going)\s+home\b", re.IGNORECASE)
+_EVICT_WEAK_RE = re.compile(r"\bevicted\s+from\s+(?:my|his|her|their|our|your)\b|\bgoing\s+home\s+(?:to|for|with|after|at)\b", re.IGNORECASE)
 
 
 def _committed_vote_claim(t: str) -> bool:
