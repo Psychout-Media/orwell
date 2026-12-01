@@ -2472,6 +2472,24 @@ def _note_belt(owner, belt: str, n: int = 1) -> None:
         pass
 
 
+def _note_counter(owner, name: str, n: int = 1) -> None:
+    """ORW-1252: a measurement for the turn row's ``counters`` map (not a belt: it never appears in ``beltsFired``). Fail-soft."""
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(owner, name, n)
+    except Exception as _fs_exc:
+        _failsoft_note("agent_loop:_note_counter:1", _fs_exc)
+
+
+def _note_cut(owner, guard: str, reason: str, sentences: int) -> None:
+    """ORW-1252: count sentences a guard removed in the turn row's ``sentencesCut`` (guard id and a count, never text). Fail-soft."""
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_guard_sample(owner, guard, reason, sentences, 0)
+    except Exception as _fs_exc:
+        _failsoft_note("agent_loop:_note_cut:1", _fs_exc)
+
+
 def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean: str, round_emitted: str):
     """ORW-717: hold back a refusal-only line that opens a round (nothing shown yet this round). Pre-emission,
     so nothing is retracted; the raw/stored text drops it too (shown == stored). Success-gated telemetry.
@@ -7944,6 +7962,7 @@ async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: boo
         kept, dropped = _pvg.screen(text, player_msg, state, in_quote=in_quote)
         if dropped:
             _note_belt(owner, "player-voice-withheld", len(dropped))
+            _note_cut(owner, "player-voice", "withheld", len(dropped))  # ORW-1252: counted in the turn row's sentencesCut
             logger.info("[player-voice] withheld %d sentence(s): %s", len(dropped), ",".join(sorted({f for f, _ in dropped})))
             return kept, [(sent, "") for _, sent in dropped]
         return text, []
@@ -8315,7 +8334,7 @@ async def _narrator_stream_with_outage_pause(candidates, messages, owner=None, l
     while True:
         saw_output = False
         failure = None
-        async for chunk in stream_llm_with_fallback(candidates, messages, **kwargs):
+        async for chunk in stream_llm_with_fallback(candidates, messages, call_class="narration", **kwargs):  # ORW-1225 (a): the trace record names the call class
             parsed = _parse_stream_error_chunk(chunk)
             if parsed is not None and not saw_output:
                 kind = _outage_kind(*parsed)
@@ -8455,6 +8474,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
                     _line = chat_helpers.engine_true_line(owner) or _SCENE_CUTAWAY_LINE
             except Exception:
                 _line = _SCENE_CUTAWAY_LINE
+            _note_counter(owner, "fallback-line:cutaway" if _line == _SCENE_CUTAWAY_LINE else "fallback-line:engine-true")  # ORW-1252: the plain line stood in for the reply
             return _GuardedScene(_line, True, True)
         return _GuardedScene("", True, cutaway_emitted)  # drop the fabricated prose
     # A-15 (rehearsal 2026-11-03): ROLE-CLAIM screen on name + role co-occurrence, ellipsis/quote-split announcements joined into
@@ -8479,6 +8499,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
         screened, _cr_drops = _cr.screen(owner, screened)
         if _cr_drops:
             logger.warning("[orwell] comp-repeat cut %d sentence(s) for user=%s (%s)", len(_cr_drops), owner, ",".join(sorted({r for r, _ in _cr_drops})))
+            _note_cut(owner, "comp-repeat", "repeated-sentence", len(_cr_drops))  # ORW-1252: counted in the turn row's sentencesCut
             emptied_by_repeat = bool(_pre_repeat.strip()) and not screened.strip()
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_emit_guarded_scene:comp-repeat", _fs_exc)
@@ -11896,6 +11917,7 @@ async def _stream_agent_loop_impl(
                     logger.warning("[orwell] ORW-1156 claim commit skipped: %s", _cc_err)
                 # ONE non-streaming continuation from exactly where the shown text ends; it then flows through the SAME guard chain below (the flush site).
                 _redo = ""
+                _note_counter(owner, "reply-redo")  # ORW-1252: the reply is written a second time
                 async for _pd_beat, _pd_val in _pd_redo_with_keepalive(
                         messages, _round_emitted_text, _pd_rw_pending, endpoint_url, model, headers, _effective_max_tokens, owner):
                     if _pd_beat:
@@ -15225,7 +15247,7 @@ async def _stream_agent_loop_impl(
             _tl.record_turn(
                 owner,
                 session=_canon_session,
-                turn_id=session_id,
+                turn_id=f"{session_id}#{_ledger_turn_token}" if _ledger_turn_token else session_id,  # ORW-1225 (b): per-turn id
                 call_class="narration",
                 input_tokens=real_input_tokens,
                 cached_tokens=real_cached_tokens,
