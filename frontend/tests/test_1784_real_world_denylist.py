@@ -52,12 +52,19 @@ def test_scrub_real_world_deny_function_is_exported():
 
 def test_pipeline_wired_in_process_with_thinking():
     md = _read("static", "js", "markdown.js")
-    assert "scrubRealWorldDeny(reply)" in md
+    # ORW-1361: the browser no longer runs the real-world sentence scrub on a game bubble (the server's list is the one check)
+    pwt = md[md.index("export function processWithThinking"):]
+    gated = pwt[pwt.index("if (gameBuildSuppressesThinking())"):]
+    gated = gated[:gated.index("let html = ''")]
+    assert "scrubRealWorldDeny(" not in gated
 
 
 def test_persistence_pipeline_wired():
     md = _read("static", "js", "markdown.js")
-    assert "scrubRealWorldDeny(cleaned)" in md
+    # ORW-1361: the Copy / read-aloud cache is the text as rendered; the sentence scrub no longer runs on it
+    fn = md[md.index("export function scrubMachineryForPersistence("):]
+    fn = fn[:fn.index("\n}\n")]
+    assert "scrubRealWorldDeny(" not in fn
 
 
 # ── Python round-trip: test _scrub_game_leak directly ───────────────────── #
