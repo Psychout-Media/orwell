@@ -1597,6 +1597,11 @@ export class GameSessionAdapter implements GameSession {
   /** S4: how many opted-in messages this session has taken, the number of each entrance or exit of the player's room (memory-only), and the game minute the player-facing map was last stepped to. */
   private worldFirstMsgNo = 0;
   private playerRoomTouches: number[] = [];
+  /** S4: whether an opted-in message moves the player-facing map on game minutes (the setting's default) or leaves the society tick re-seating it as before (what the S1 and S3 tests pin). Not read from the environment; the front end's one setting is the only switch. */
+  private minuteMap = true;
+  setMinuteMapEnabled(on: boolean): void { this.minuteMap = on; }
+  /** S4: is the minute-based map in force for this turn? */
+  private minuteMapOn(): boolean { return this.minuteMap && this.worldFirstTurn !== null; }
   private lastStepAbsMinute: number | null = null;
   /** S4: may another entrance or exit of the player's room happen now, by the owners' bound (at most `max.moves` in the last `max.inMessages` opted-in messages, the routine step leaving `reserve` of them to movers that cannot wait)? */
   private playerRoomHasRoom(reserve = 0): boolean {
@@ -1611,7 +1616,7 @@ export class GameSessionAdapter implements GameSession {
    */
   presenceStepForMinutes(minutes: number, absMinute?: number): Array<{ id: EntityId; from: Room; to: Room }> {
     const out: Array<{ id: EntityId; from: Room; to: Room }> = [];
-    if (this.worldFirstTurn === null || !this.house || !this.presence || !(minutes > 0) || !(WORLD_FIRST_ROOM_RATE.gain > 0)) return out;
+    if (!this.minuteMapOn() || !this.house || !this.presence || !(minutes > 0) || !(WORLD_FIRST_ROOM_RATE.gain > 0)) return out;
     const nowAbs = this.inGameAbsHour();
     const end = absMinute ?? (nowAbs === undefined ? undefined : Math.round(nowAbs * 60));
     if (end === undefined || this.ceremonyHeld || this.houseEventInSession() || (this.houseTourEnabled && tourFree(this.live))) return out;
@@ -1704,7 +1709,7 @@ export class GameSessionAdapter implements GameSession {
     this.facts = [...this.facts, snap].slice(-2);
     const view: SettleWorldView = { snapshotId: snap.snapshotId, minutes: this.worldFirstMinutes, deferredApplied: moved.length };
     this.settledViews = [...this.settledViews, { messageId: id, view }].slice(-2);
-    if (moved.length > 0 || stepped.length > 0) this.sideSave(); // S4: a save and nothing else (a full commit here is a beat commit to the orchestrator: it earns an off-screen tick, and the society would tick more often with the setting on)
+    if (stepped.length > 0) this.sideSave(); else if (moved.length > 0) this.persist(); // S4: the minute step's moves are saved with a plain save (a full commit here is a beat commit to the orchestrator: it earns an off-screen tick, and the society would tick more often with the setting on); S1's waiting moves keep their commit
     const rs = this.roomEventStats(); console.warn(`[world-first] moves byCategory=${JSON.stringify(rs.byCategory)} refused=${rs.refused}`); // S3: measured for S4/S11 (counts of the latest 64 moves)
     console.warn(`[world-first] settle deferredApplied=${moved.length} waitTurns=${moved.length > 0 ? 1 : 0}`); // measured for slice S2: every deferred move waits exactly one turn by construction
     return view;
@@ -8456,7 +8461,7 @@ export class GameSessionAdapter implements GameSession {
     // advanced byte-identically to the calibrated spine.
     const nextBase = assign(prevBase, false);   // calibration spine — the society's occupancy
     // S4 (world first): the player-facing map moves on game minutes in `presenceStepForMinutes`, not here - the weighted pass is skipped and every seat is kept (the base pass above ran exactly as always).
-    const minuteMode = this.worldFirstTurn !== null && !!prev;
+    const minuteMode = this.minuteMapOn() && !!prev;
     const next = minuteMode ? this.keepSeats(prev!, nextBase, me, playerRoom) : assign(prev, true); // personality-weighted — the player's positions
     this.enforceTalkHold(next);                 // ORW-727b: a houseguest who agreed to a private word stays; a private room stays closed
     this.enforceConversationTether(prev, next); // ORW-1159: a houseguest in a live talk with the player is not walked out of the room by the engine's own movement
@@ -8644,7 +8649,7 @@ export class GameSessionAdapter implements GameSession {
   /** While the tour is open, the houseguests who are inside stand where the tour puts them (a keyed side stream; the calibration base is never touched). Idempotent for one step. */
   /** The tour's placement key. With the setting on: GAME time (one placement per society tick of game minutes). Off: the old key, the count of messages seen (main's behaviour, byte for byte). */
   private tourStepKey(arrived: number): string {
-    if (this.worldFirstTurn === null) return `${arrived}:${this.seenMessageIds.length}`;
+    if (!this.minuteMapOn()) return `${arrived}:${this.seenMessageIds.length}`;
     return `${arrived}:t${Math.floor((this.inGameAbsHour() ?? 0) * 60 / SOCIETY_TICK_MINUTES)}`;
   }
   private applyTourPlacement(): void {
@@ -14205,7 +14210,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-423: in a PLAYED game, after `streakCap` same-purpose approaches in one stretch the next one is marked `capped`: the caller spends the want exactly as before (cooldown, movement, orientation untouched, so the house-life mix is unchanged) but the player is not interrupted.
     if (picked && live.playedGame === true && streakHolds(live.approachStreak, picked.desire, this.absHour())) return { ...picked, capped: true };
     // S4 (world first, the owners' bound): when the player's room has already had its two entrances or exits of the last ten messages, a houseguest's approach is held back the way a same-purpose streak is (they decide from their own sheet whether to come straight back, wait or give up).
-    if (picked && this.worldFirstTurn !== null && live.playedGame === true && !this.playerRoomHasRoom()) return { ...picked, capped: true };
+    if (picked && this.minuteMapOn() && live.playedGame === true && !this.playerRoomHasRoom()) return { ...picked, capped: true };
     return picked;
   }
 

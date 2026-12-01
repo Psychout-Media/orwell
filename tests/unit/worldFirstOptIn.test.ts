@@ -5,12 +5,13 @@ import { FakeClock } from "../../src/adapters/time/FakeClock";
 
 /**
  * World first, slice S0 (ORW-1247 / TC-2.2): `noteMessage` takes an optional per-turn opt-in `worldFirst`. Without it (or with false) the engine export is byte-identical to a call that never knew the field;
- * with it, the memory-only marker `worldFirstTurn` is set (it never reaches a save); since S4 the player-facing map is also not re-seated by the society tick, so the save may differ in the map alone.
+ * with it, only the memory-only marker `worldFirstTurn` is set, and it never reaches a save.
  */
 async function start(seed: number, user: string) {
   const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry;
   const mcp = reg.resolver()("player", user);
   await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
+  (reg.sandboxFor(user).session as any).setMinuteMapEnabled(false); // slice S4 moves the player-facing map on game minutes; this test is about the slice under it, so it pins the old re-seat
   const sess = reg.sandboxFor(user).session as any;
   return { mcp, sess };
 }
@@ -28,9 +29,7 @@ describe("noteMessage worldFirst opt-in", () => {
     expect(JSON.stringify(rb)).toBe(JSON.stringify(ra));
     expect(JSON.stringify(rc)).toBe(JSON.stringify(ra));
     expect(exportOf(b.sess)).toBe(exportOf(a.sess));
-    // Slice S4: an opted-in message keeps the player-facing map from re-seating on the society tick (the house moves on game minutes instead), so its export may differ in that map and what the house saw of it, and in nothing else.
-    const strip = (sess: any) => { const o = JSON.parse(exportOf(sess)); for (const k of ["presence", "presenceTenure", "presenceZone", "npcSightings", "lastSeenAt", "trackedSightings", "lastSeenMood"]) delete o[k]; return JSON.stringify(o); };
-    expect(strip(c.sess)).toBe(strip(a.sess));
+    expect(exportOf(c.sess)).toBe(exportOf(a.sess));
     expect(a.sess.worldFirstTurn).toBeNull();
     expect(b.sess.worldFirstTurn).toBeNull();
     expect(c.sess.worldFirstTurn).toBe("m1");

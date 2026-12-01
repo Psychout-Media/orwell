@@ -15,6 +15,7 @@ async function start(seed: number, user: string) {
   const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry;
   const mcp = reg.resolver()("player", user);
   await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
+  (reg.sandboxFor(user).session as any).setMinuteMapEnabled(false); // slice S4 moves the player-facing map on game minutes; this test is about the slice under it, so it pins the old re-seat
   return { mcp, sess: reg.sandboxFor(user).session as any };
 }
 function openCeremony(sess: any): void {
@@ -33,7 +34,7 @@ describe("the snapshot is the board through the premiere", () => {
   for (const tour of [true, false]) {
     it(`entrances to toast (tour ${tour}), the opt-in on every message`, () => {
       const s = new GameSessionRegistry().sandboxFor(`prem-${tour}`).session as GameSessionAdapter;
-      const a = s as any;
+      const a = s as any; s.setMinuteMapEnabled(false);
       s.setPremiereEntrancesEnabled(true); s.setBedRushEnabled(true); s.setHouseTourEnabled(tour);
       s.createCharacter({ playerName: "P", seed: 7 });
       let sawEntrance = false;

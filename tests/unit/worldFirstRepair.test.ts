@@ -8,6 +8,7 @@ async function start(seed: number, user: string) {
   const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry;
   const mcp = reg.resolver()("player", user);
   await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
+  (reg.sandboxFor(user).session as any).setMinuteMapEnabled(false); // slice S4 moves the player-facing map on game minutes; this test is about the slice under it, so it pins the old re-seat
   const sess = reg.sandboxFor(user).session as any;
   return { mcp, sess };
 }
@@ -260,7 +261,7 @@ describe("review fixes", () => {
 describe("witnessing follows what the player saw (a held-back arrival is not yet a witness)", () => {
   it("an approach waits: the scene that turn lacks the asker; after the next settle applies the arrival, a scene lists them", () => {
     const reg = new GameSessionRegistry();
-    const sb = reg.sandboxFor("wit"); const sess = sb.session as any;
+    const sb = reg.sandboxFor("wit"); const sess = sb.session as any; sess.setMinuteMapEnabled(false);
     sess.createCharacter({ playerName: "The Player", seed: 32 });
     const me = sess.house.player.id as string;
     sess.noteMessage({ messageId: "warm" });
@@ -289,7 +290,7 @@ describe("the base map follows the same rule as without the opt-in while nothing
     let compared = 0;
     for (let seq = 0; seq < 6; seq++) {
       const seed = 60 + seq;
-      const twin = async (wf: boolean) => { const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry; const mcp = reg.resolver()("player", `twin-${seq}`); await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" }); const sess = reg.sandboxFor(`twin-${seq}`).session as any; sess.live.playedGame = true; return { mcp, sess, wf }; };
+      const twin = async (wf: boolean) => { const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry; const mcp = reg.resolver()("player", `twin-${seq}`); await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" }); const sess = reg.sandboxFor(`twin-${seq}`).session as any; sess.setMinuteMapEnabled(false); sess.live.playedGame = true; return { mcp, sess, wf }; };
       const [off, on] = [await twin(false), await twin(true)];
       let r = seq * 7919 + 13;
       const rnd = (n: number) => { r = (r * 1103515245 + 12345) & 0x7fffffff; return r % n; };
@@ -323,7 +324,7 @@ describe("a dropped approach clears everything it set up (through noteMessage th
     const reg = composeRuntime({ clock: new FakeClock(), seed: 32 }).registry as GameSessionRegistry;
     const mcp = reg.resolver()("player", user);
     await mcp.callTool("createCharacter", { playerName: "The Player", seed: 32, archetype: "floater" });
-    const sess = reg.sandboxFor(user).session as any;
+    const sess = reg.sandboxFor(user).session as any; sess.setMinuteMapEnabled(false);
     const me = sess.house.player.id as string;
     await mcp.callTool("noteMessage", { messageId: "warm" });
     calm(sess); sess.live.playedGame = true; sess.desireClockEnabled = true;

@@ -12,6 +12,7 @@ async function start(seed: number, user: string) {
   const mcp = reg.resolver()("player", user);
   await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
   const sess = reg.sandboxFor(user).session as any;
+  sess.setMinuteMapEnabled(false); // S4: these tests are about the slice under it: the old per-tick re-seat stays
   return { mcp, sess };
 }
 const cause = { category: "show-pacing", source: "test" } as const;
