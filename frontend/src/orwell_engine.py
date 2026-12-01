@@ -2021,6 +2021,12 @@ async def get_portrait_prompt(houseguest_id: str, user: str | None = None) -> di
     return await _call("getPortraitPrompt", {"id": houseguest_id}, user=user)
 
 
+async def note_reply_delivered(text: str, user: str | None = None) -> dict:
+    """ORW-1160: the reply just reached the player (called at the one save point, after every check and redo). The engine records each houseguest move the narration made that this reply names as SHOWN
+    (kept in the saved state), so the next brief does not announce it again; a move this reply never names stays unshown and is announced. No game fact changes and beatSeq does not move."""
+    return await _call("noteReplyDelivered", {"text": str(text or "")}, user=user)
+
+
 async def note_message(message_id: str, user: str | None = None, with_ids: list | None = None, world_first: bool = False) -> dict:
     """Announce ONE player message to the engine clock (per-message pacing): the engine steps
     the in-game clock one message-step, idempotent per ``message_id`` (a retry / two-window
@@ -2029,7 +2035,9 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     in the conversation, so the engine keeps them in the player's room through the tick this message steps.
     ORW-1247 (world first): ``world_first=True`` (only ever passed when ``settings.world_first_enabled()``) sends the per-turn opt-in ``worldFirst``; False sends nothing, so the request is exactly main's."""
     ids = [str(i) for i in (with_ids or []) if isinstance(i, str) and i]
-    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"worldFirst": True} if world_first is True else {})}, user=user)
+    # ORW-1157: bed trades between houseguests are a live-game rule the web tier opts in to on every message (ORWELL_BED_TRADES=0 turns them off); headless and seeded drivers never pass it.
+    _bed_trades = os.getenv("ORWELL_BED_TRADES", "1").strip().lower() not in ("0", "false", "off", "no")
+    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"bedTrades": True} if _bed_trades else {}), **({"worldFirst": True} if world_first is True else {})}, user=user)
 
 
 async def settle_world(message_id: str, user: str | None = None, world_first: bool = True, timeout: float | None = None) -> dict:
