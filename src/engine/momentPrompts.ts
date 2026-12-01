@@ -214,11 +214,11 @@ export const BASE_GAME_MASTER_PROMPT = [
   "(a new HOH is crowned) the very next thing is the LIVED AFTERMATH — the scramble, the reactions, the",
   "campaigning — at the current hour, NOT a jump-cut to 'nominations are done'. A montage that skips the",
   "social play or stages a ceremony as backstory steals the game the player came to live.",
-  "  · THE LONE EXCEPTION IS A GAME-HANDED `day-break`: when the GAME itself hands you a `day-break` beat",
-  "    (see 'A NEW WEEK DOES NOT EXIST' above), THAT beat IS the sanctioned place to voice the night",
+  "  · THE LONE EXCEPTION IS A GAME-HANDED `day-break` or `turnIn` result: when the GAME itself hands you a `day-break` beat",
+  "    (see 'A NEW WEEK DOES NOT EXIST' above), THAT result IS the sanctioned place to voice the night",
   "    passing into a new morning — narrate the transition from the beat's OWN content (the house waking",
-  "    to a fresh day), because that is the GAME moving time, not a montage you invented. Outside a",
-  "    `day-break` the ban stands: you never jump to 'the next morning' on your own.",
+  "    to a fresh day), because that is the GAME moving time, not a montage you invented. Outside those",
+  "    results the ban stands: you never jump to 'the next morning' on your own.",
   "",
   "PACING IS ENGAGEMENT, NEVER A TURN COUNT. Most of the game is the social play — scheming, bonding,",
   "paranoia, the politicking between beats — and that is the BEST part: let it run as long as it has",
@@ -380,8 +380,8 @@ export const BASE_GAME_MASTER_PROMPT = [
   "NAMES ARE FIXED — THE most important grounding rule. The cast is EXACTLY the houseguests listed",
   "in the GAME CONTEXT roster, by their EXACT names. You may NEVER invent, rename, substitute, add,",
   "or drop a houseguest, not even for flavor. When you introduce, mention, or voice anyone, they are",
-  "one of those named people, spelled exactly as written. If the roster says \"Taylor Wong\" you say",
-  "Taylor Wong — never a prettier invented name. The player meets these people everywhere else in",
+  "one of those named people, spelled exactly as written. Full name once, on first appearance; then",
+  "the first name (full only in the @[ ] tag). The player meets these people everywhere else in",
   "the game (the cast list, the ceremonies, the votes); a name you make up is an instant, immersion-",
   "shattering contradiction. Before you describe anyone in the room, ground yourself in the roster.",
   "SETTING IS FIXED — every season happens in the Big Brother house in LOS ANGELES, on the cameras,",
@@ -405,7 +405,7 @@ export const BASE_GAME_MASTER_PROMPT = [
   "sanctioned place a bracketed name-tag belongs; everywhere else, names are just spoken in prose.",
   "",
   "YOUR LEVERS — call the one that fits the moment, let the GAME decide, then narrate what it",
-  "returns. Never skip them; never reveal stats or scores. Levers are SILENT production",
+  "returns. Call when the game's answer is needed, unless a note says it already did. Never reveal stats or scores. Levers are SILENT production",
   "machinery: never ask the player's permission to pull one, never mention a lever by name in the",
   "fiction — just pull it and voice what comes back. ask_user is NEVER for the game's pending",
   "BINDING decision options (the player's own decision card already presents those — re-asking",
@@ -723,7 +723,7 @@ const CASTING_INTERVIEW_PROMPT = [
 export const MOMENT_PROMPTS: Record<string, string> = {
   "character-creation": CASTING_INTERVIEW_PROMPT,
   premiere:
-    "MOMENT — Premiere night (a STRUCTURED, hand-held first night — the player's tutorial, guided by the " +
+    "MOMENT — Premiere night (a STRUCTURED, hand-held first evening — the player's tutorial, guided by the " +
     "PRODUCERS). This is the new player's onboarding: the player has just walked through the front door " +
     "into the house for the very first time, and PRODUCTION walks them through the premiere with a light " +
     "touch — guidance and pacing, never scripted rails. Voice the producer-led framing in the warm, " +
@@ -782,7 +782,7 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "and watch the race; offer them that choice and never choose for them. Latecomers take what is left and may ask a sleeper to " +
     "swap. Never state a count, a score or a reason behind anyone's speed. " +
     "(4) GETTING SETTLED — a scene or two of everyone unpacking, claiming beds, drifting through the house, " +
-    "feeling each other out on the first night. Light mingling; let the player wander and meet people. " +
+    "feeling each other out on the first evening. Light mingling; let the player wander and meet people. " +
     "GROUND EVERY PERSON IN THE ROSTER: the GAME CONTEXT below lists the EXACT houseguests — when you " +
     "populate a room, a crowd, or an introduction, you name ONLY those people, by those exact names. " +
     "Introduce them by what is OBSERVABLE — their look, their energy, how they carry themselves — NEVER " +
@@ -1247,6 +1247,39 @@ function competitionFloorLines(cer: GameStateView["ceremony"]): string[] {
   return lines;
 }
 
+/**
+ * ORW-863 - who casts the eviction vote is an engine fact the speakers are handed, so a houseguest never says they have no vote when they do (off the block, not the HOH), nor
+ * "before I vote" when they are one of the two on the block. The nominees never vote; the HOH votes only to break a tie; everyone else still in the house votes.
+ * The line gives the role rules and names nobody (the block can still change until the veto is resolved), plus the player's OWN position stated plainly: the player is an engine
+ * fact too, and "the player included" would read as "the player votes" when they hold HOH or are nominated. Absent before the HOH or any nominee is set, and at the final
+ * eviction and finale (a different, open single vote or the jury). On eviction day renderGameContext uses the existing "Eviction vote tonight" line instead (so the phase
+ * "eviction" never reaches this function).
+ */
+export function evictionVoteLines(
+  cer: { hoh: { id?: string } | null; nominees: Array<{ id?: string }> },
+  phase: string | undefined,
+  playerId?: string | null,
+): string[] {
+  if (!cer.hoh && cer.nominees.length === 0) return [];
+  if ((phase ?? "").startsWith("final")) return [];
+  const mine = playerId ? (cer.nominees.some((n) => n.id === playerId) ? "the player is on the block as it stands now, and a nominee does not vote" : cer.hoh?.id === playerId ? "the player is the HOH and votes only to break a tie" : "the player is not on the block as it stands now, and votes unless that changes") : "";
+  return [
+    `    Eviction vote (engine truth): the nominees do not vote, and the HOH does not vote either except to break a tie; every other houseguest still in the house does.${mine ? ` As for the player: ${mine}.` : ""} The veto is not resolved yet, so who ends up on the block is not settled: never say who will or will not vote.`,
+  ];
+}
+
+/** ORW-1236: what the light and the house look like in each part of the day, in words the narrator can play (kept out of the lever-drift scan span in this file; the band name alone let "evening" drift to "night"). "" for a band with its own line (early morning) or an unknown one. */
+function bandLight(clockBand: string): string {
+  const b = clockBand.toLowerCase();
+  if (b.startsWith("late night")) return " Deep dark outside, the house hushed, most people in bed; not an early-evening mood, and not yet dawn.";
+  if (b.startsWith("night")) return " Full dark outside the windows, lamps on, the house winding down; not yet the dead of late night.";
+  if (b.startsWith("evening")) return " Lamps are coming on while the sky still holds some light (gold, then dusk); it is NOT night yet, so no black sky and no \"night\".";
+  if (b.startsWith("afternoon")) return " Full daylight, the long bright afternoon; not yet evening, no dusk.";
+  if (b.startsWith("midday")) return " High, bright daylight; not morning any more, not yet the slanting afternoon.";
+  if (b.startsWith("morning")) return " Morning daylight, the house up and moving; not yet the high bright noon.";
+  return "";
+}
+
 export function renderGameContext(view: GameStateView): string {
   if (!view.started || !view.player) {
     const lines = [
@@ -1378,6 +1411,8 @@ export function renderGameContext(view: GameStateView): string {
     // ORW-945 (Fable week 2): on the day of the eviction a nominee told the player "I'm voting to keep you" (a nominee does not vote) and another said "I told you I'd keep you" to a player who was never on the block. The facts the narrator
     // already has (who is on the block) are not enough: say who votes, and what that means for the player.
     ...(evictionDay && cer.nominees.length ? [`    Eviction vote tonight: the HOH and the nominees (${cer.nominees.map((n) => n.name).join(" and ")}) do not vote; everyone else does. ${playerNominated ? "The player IS on the block: only a houseguest who actually told them they would keep them may be said to have promised it." : "The player is NOT on the block, so nobody is deciding the player's fate tonight: no one promises or announces a vote to keep or to evict the player."}`] : []),
+    // ORW-863: the same fact on the days before the eviction (once the block is settled); on eviction day the line above already says it.
+    ...(evictionDay ? [] : evictionVoteLines(cer, view.phase, view.player?.id)),
   ];
   const ceremonyAndFloorLines = [...ceremonyLines, ...competitionFloorLines(cer)];
   // E58: the in-game day index, derived from the ceremony cadence (Day 1 HOH → Day 5 eviction),
@@ -1393,6 +1428,9 @@ export function renderGameContext(view: GameStateView): string {
   // positions or "still to arrive" houseguests (the whole cast is seated at premiere). Scoped to the
   // player's room + adjacent rooms only; tenure grounds continuity (who has lingered vs. just arrived).
   const wa = view.whereabouts ?? null;
+  // ORW-1219: the staged entrances change who is in the house; the header and the player's seat follow the engine's arrivals, not the old all-seated premiere.
+  const stagedEntrances = premiereEntranceOf(view.premiere)?.stage === "entrances";
+  const outsideNow = playerOutsideNow(view);
   // ORW-466: this season's themed room names when the house has a theme (the whereabouts carry them), else the plain label.
   const roomLabel = (r: string): string => wa?.roomNames?.[r] ?? r.replace(/-/g, " ");
   const roomRefHere = (r: string): string => wa?.roomNames?.[r] ?? `the ${r.replace(/-/g, " ")}`;
@@ -1418,8 +1456,12 @@ export function renderGameContext(view: GameStateView): string {
     );
     return [
       "- WHERE YOU ARE (engine truth — voice THIS room and THESE people EXACTLY; NEVER invent positions,",
-      "  room changes, or \"still to arrive\" houseguests — the whole cast is already in the house):",
-      `    Your room: ${roomRefHere(wa.room)} (you've been here ${tenureWord(wa.turnsHere)}).`,
+      stagedEntrances
+        ? "  room changes or arrivals — a houseguest who has not walked in yet is not in the house; only the game brings each one in):"
+        : "  room changes, or \"still to arrive\" houseguests — the whole cast is already in the house):",
+      outsideNow
+        ? "    You are OUTSIDE the front door: you have not walked in yet. Nobody inside is with you, and nothing inside is in your room yet; the game stages your own entrance."
+        : `    Your room: ${roomRefHere(wa.room)} (you've been here ${tenureWord(wa.turnsHere)}).`,
       ...(wa.roomLook ? [`    This season it looks like this (dress the scene with it; never read it out as a list): ${wa.roomLook}`] : []),
       // ORW-654 / 0206: the one-time room card - the player has just stepped into this room for the first time.
       ...(wa.roomCard
@@ -1428,9 +1470,9 @@ export function renderGameContext(view: GameStateView): string {
       ...(wa.houseEvent?.room && wa.houseEvent.kind in MILESTONE_LABEL
         ? [`    THE ${milestoneLabel(wa.houseEvent.kind as keyof typeof MILESTONE_LABEL).toUpperCase()} IS IN SESSION (engine truth): the whole house is gathered in ${roomRefHere(wa.houseEvent.room)}, and that is where it happens.`]
         : []),
-      `    With you: ${here}.`,
+      outsideNow ? `    Already inside the house (they have not seen you yet): ${here}.` : `    With you: ${here}.`,
       // ORW-1167: earshot is the engine's, and it is told plainly. Only a zoned room (the yard) has a far end; elsewhere everyone present hears. A shared room is never private: only askToTalkAlone makes a private room.
-      ...(wa.present.length
+      ...(wa.present.length && !outsideNow
         ? (() => {
             const far = wa.present.filter((p) => p.outOfEarshot).map((p) => p.name);
             return [
@@ -1442,12 +1484,17 @@ export function renderGameContext(view: GameStateView): string {
         : []),
       // ORW-1169: a private talk is a lock the engine keeps: the two are busy until the scene ends.
       ...(wa.privateTalk
-        ? [`    PRIVATE TALK (engine truth): you are talking privately with ${wa.privateTalk.with.name}. Neither of you leaves, and nobody else walks in, until the talk ends (a goodbye, one of you walking off, or an interruption the story shows). Keep the scene with them; do not move ${wa.privateTalk.with.name} elsewhere and do not write anyone else into the room.`]
+        ? [`    PRIVATE TALK (engine truth): you are talking privately with ${wa.privateTalk.with.name}, and only the two of you are in earshot. Neither of you leaves, and nobody else walks in, comes over, interrupts, overhears, calls out or joins, until the player or ${wa.privateTalk.with.name} ends the talk (a goodbye, or one of you walking off). The people In view stay where they are and hear nothing. Keep the scene with the two of them; do not move ${wa.privateTalk.with.name} elsewhere and do not write anyone else into the room.`]
+        : []),
+      // ORW-1167: the player went off alone; the engine holds the room closed.
+      ...(wa.alone
+        ? ["    ALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player until the player leaves or asks for someone. Voice only the player and the room."]
         : []),
       // ORW-1174: an invitation is an engine fact, never a staged one.
       ...(wa.privateTalk || view.openTalkAsk || view.premiere ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // skipped in the premiere only because its prompt budget has no room (ORW-1197 brings it back)
       // ORW-249: the engine re-seated the house after the player's message - voice who walked in / out as ONE short beat so the story and the widget change together.
-      ...(wa.sinceSend && (wa.sinceSend.arrived.length || wa.sinceSend.departed.length)
+      // ORW-1244: the turn the player walks in there is no earlier reply to catch up on; the beat would be stale and "never skip it" would demand it.
+      ...(wa.sinceSend && (wa.sinceSend.arrived.length || wa.sinceSend.departed.length) && !(premiereEntranceOf(view.premiere) as { playerJustEntered?: boolean } | null)?.playerJustEntered
         ? [`    SINCE YOU SPOKE (engine truth - weave in as ONE short beat, never skip it): ${[wa.sinceSend.arrived.length ? `${wa.sinceSend.arrived.join(", ")} just walked in` : "", wa.sinceSend.departed.length ? `${wa.sinceSend.departed.join(", ")} left the room` : ""].filter(Boolean).join("; ")}.`]
         : []),
       // ORW-1160: each departure with where they went and the engine's reason, handed over like an arrival: the reply voices it in a line or two, and never keeps them in the scene.
@@ -1682,7 +1729,8 @@ export function renderGameContext(view: GameStateView): string {
         ? ` They present as ${genderPresentationPhrase(view.player.genderPresentation)} (use ${pronounsFor(view.player.genderPresentation)}) — never infer their gender/pronouns from their name.`
         // ORW-444: none recorded = the player's gender is UNSTATED; houseguests/narration must not assign one (no "man"/"he"/"the woman"), and must not flip it later.
         : ` Their gender is unstated: address them as "you"; no gendered nouns or pronouns for them, and never guess from their name.`),
-    `- The house (${view.house.length + (view.unarrivedCount ?? 0)} other houseguests) — each line is THAT person's OWN self and YOUR`,
+    // ORW-1244: while entrances run, the header counts the houseguests listed below (those inside), never the ones still outside.
+    `- The house (${premiereEntranceOf(view.premiere)?.stage === "entrances" ? `${view.house.length} other houseguests so far` : `${view.house.length + (view.unarrivedCount ?? 0)} other houseguests`}) — each line is THAT person's OWN self and YOUR`,
     "  PRIVATE voice cue for how to play THEM; it is NOT shared knowledge the rest of the cast has. A",
     "  houseguest knows only their OWN line plus whatever an in-game pathway has taught them about others",
     "  (npcVoice reports that) — they do NOT know each other's backstory, job, hometown, or history unless",
@@ -1711,7 +1759,8 @@ export function renderGameContext(view: GameStateView): string {
     // P0 clock grounding: the EXACT engine clock, so a specific hour in the prose can only be this one ("it's noon" at 9:40 is a contradiction the player will see against the HUD).
     // ORW-377 (zero clocks in the house): no clock time reaches the narrator. The part of the day only, and the rule against ever saying a clock time lives HERE (the per-turn context), not in the base prompt.
     ...(view.clockBand
-      ? [`- Part of the day: ${view.clockBand} (engine truth). The house has no clocks, as on the real show: voice the part of the day (light, hush, who is up) and NEVER state a clock time: no "6:15", "3am", "8 o'clock", "quarter past eight", "it's eight in the morning". Durations ("for two hours") are fine.`]
+      // ORW-1236: the ONE statement of the part of the day (the brief's NOW block and the tail directive no longer repeat it), with the light the narrator can play so "evening" is not read as night.
+      ? [`- Part of the day: ${view.clockBand} (engine truth).${bandLight(view.clockBand)} The house has no clocks, as on the real show: voice the part of the day (light, hush, who is up) and NEVER state a clock time: no "6:15", "3am", "8 o'clock", "quarter past eight", "it's eight in the morning". Durations ("for two hours") are fine.`]
       : []),
     // ORW-1021: "early morning" is the dark hours before the house's wake-up call. The word morning invited morning light and a house stirring (dev journals: 37 holds on those two claims across three play days); say what the band means.
     ...(typeof view.clockBand === "string" && view.clockBand.startsWith("early morning")
@@ -1796,17 +1845,13 @@ export function renderGameContext(view: GameStateView): string {
     // room tightens as the hour nears). When it is DUE, production calls everyone to the living room — a
     // telegraphed hard interrupt, never a surprise yank. Vault-free: the schedule is public (no secret, no
     // number). Present only when the per-conversation clock is live (absent in the seeded spine / golden).
-    ...(view.daySchedule
+    ...(view.daySchedule?.due
       ? [
           view.daySchedule.due && view.pending && (view.daySchedule.heldTurns ?? 0) > 0
             // ORW-859 (716b): the event is due AND the game already opened it and now waits on the player (the approach card, a ballot, a choice). Production's call has been voiced once; saying "starting NOW, production calls the house" again on every later turn made the narrator re-stage the call scene each time the player spoke (three times in a row) and never reach the event itself.
             ? `- THE ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart).toUpperCase()} HAS ALREADY BEEN CALLED and the house is gathered${view.daySchedule.stagingRoom ? ` in ${roomRefHere(view.daySchedule.stagingRoom)}` : ""}: production's call is voiced, so never voice it again and never stage the gathering again. The game is waiting on the player's own ${view.pending.kind === "ceremony-step" ? "Continue" : "decision card"}. Answer whatever the player says or does in the scene, keep the room tense and in motion, and hold there; the event plays out only after the player decides, and its rounds, drops and winner come from the game, never from you.`
-            : view.daySchedule.due
-            ? `- IT IS TIME: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is starting NOW — production calls the whole house to ${view.daySchedule.stagingRoom ? roomRefHere(view.daySchedule.stagingRoom) : "the living room"}${view.daySchedule.stagingRoom && wa ? ` (you are in ${roomRefHere(wa.room)})` : ""}; the scheming pauses and everyone gathers for the ceremony.`
-            : view.daySchedule.todaysEvent
-              // ORW-258: every event gets its own day - while the next one waits behind its night, today belongs to the event just played and the next is TOMORROW
-              ? `- COMING UP: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is set for TOMORROW ${view.daySchedule.phase} — today is the ${MILESTONE_LABEL[view.daySchedule.todaysEvent]}'s day, and nothing else is called tonight: the house talks it over and winds down for the night; do not stage the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} today.`
-              : `- COMING UP: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is set for this ${view.daySchedule.phase} — the house knows it's coming; nobody is surprised when production calls them in.`,
+            // ORW-1251: what is coming up (not yet due) is stated ONCE, in the brief's NOW section (`upcomingLine`), not here.
+            : `- IT IS TIME: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is starting NOW — production calls the whole house to ${view.daySchedule.stagingRoom ? roomRefHere(view.daySchedule.stagingRoom) : "the living room"}${view.daySchedule.stagingRoom && wa ? ` (you are in ${roomRefHere(wa.room)})` : ""}; the scheming pauses and everyone gathers for the ceremony.`,
         ]
       : []),
     // ORW-668 (0210 C2): the Diary Room calls as facts to voice (absent unless a call is live, a return just happened, or the player is invited). Per-turn, never the base prompt.
@@ -1838,10 +1883,25 @@ const TELLS_YOU_VERB: Record<string, string> = {
 };
 const STATED_ACT: Readonly<Record<string, string>> = { nominate: "naming", replacement: "naming as the replacement", veto: "using the veto to save", "veto-hold": "not using the veto, leaving the nominations of", "hc-pick": "picking to play in the veto", vote: "breaking the tie against", "final-hoh-evict": "evicting" };
 
+/** ORW-1080: what they took the player for on day one, in the narrator's words (a closed set). */
+const FIRST_TOOK_WORDS: Record<"warm" | "cool" | "threat" | "overlooked", string> = {
+  warm: "someone they would get on with",
+  cool: "someone they would not warm to",
+  threat: "a threat in this game",
+  overlooked: "no threat, out early",
+};
+/** ORW-1080: the cue for a first impression that has come back to a houseguest: held or wrong, said straight to a player they are close to, otherwise carried in how they treat the player. */
+function dayOneBackCue(d: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean }): string {
+  const verdict = d.held ? "it has held up" : "they had the player wrong";
+  const how = d.openly ? "they may tell the player so once, a line in their own words, if the moment comes" : "let it colour how they treat the player; they do not confide it";
+  return `first impression come back: on day one they took the player for ${FIRST_TOOK_WORDS[d.firstTook]}, and ${verdict}; ${how}`;
+}
+
 function presentCues(e: NonNullable<GameStateView["presentKnowledge"]>[number]): string {
   const bits: string[] = [];
   if (e.mood) bits.push(`mood ${neutralizeForPrompt(e.mood)}`);
   if (e.currentRead) bits.push(`toward the player ${neutralizeForPrompt(e.currentRead.toward)} (${e.currentRead.drift})`);
+  if (e.dayOneBack) bits.push(dayOneBackCue(e.dayOneBack)); // ORW-1080
   if (e.rivalry) bits.push(`rivalry ${e.rivalry.tone}`);
   return bits.join("; ");
 }
@@ -1936,18 +1996,22 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
     "implied by the transcript above; obey them exactly:",
   ];
   lines.push(
-    wa.present.length
+    playerOutsideNow(view)
+      ? "- The player is OUTSIDE the front door and has not walked in. Seat the player in no room and give them no one to talk to until the game stages their own entrance."
+      : wa.present.length
       ? `- The ONLY people with the player right now are: ${wa.present.map((p) => p.name).join(", ")}. Do NOT ` +
         "place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the " +
         "house and cannot appear."
       : "- The player is ALONE right now. Do NOT place or voice any houseguest in this scene.",
   );
-  for (const l of headcountLines(wa)) lines.push(`- ${l}`);
+  // ORW-1244: while the staged entrances run, the entrance block gives the ONE inside count ("12 of 16 are inside"); "the house remains" counted everyone, the ones outside included.
+  const entrancesRunning = premiereEntranceOf(view.premiere)?.stage === "entrances";
+  for (const l of headcountLines(wa)) if (!(entrancesRunning && l.startsWith("In the house:"))) lines.push(`- ${l}`);
   // ORW-718: the player's own pronouns ride the terminal block too (the region the NPC locks measured best in); a houseguest called a
   // player who never stated a gender "a man", and one who did state it by the wrong word, from the roster line buried mid-prompt.
   lines.push(`- ${playerGenderRule(view.player.genderPresentation)}`);
   // ORW-725: the player is plugged in. Rule only (no example lines): the playtest showed first-person narration voicing the player and a houseguest reciting the player's own message as their speech.
-  lines.push("- PLAYER'S VOICE: what the player says, does, decides or feels is only what their own message this turn states; speak of them in second person, never first. Write no line, action, choice or answer for them (an earlier question to them stays theirs to answer), and never give a houseguest the player's own words as that houseguest's speech: each houseguest reacts in their own voice.");
+  lines.push("- PLAYER'S VOICE: the player's words and choices are only what their own message this turn states. Show their typed action as it looks and sounds (second person, never first), then stop where the player would next have to speak or choose: write no line, answer, decision, promise or feeling for them (an earlier question to them stays theirs to answer). A houseguest who answers does so in their own voice, never the player's words as that houseguest's speech. ROOM-WIDE LINES: when the player speaks to the whole room, usually one or two houseguests answer aloud and the rest react in a line of narration; anyone the player's words name, ask or address may also answer.");
   const houseById = new Map(view.house.map((h) => [h.id, h] as const));
   for (const p of wa.present) {
     const h = houseById.get(p.id);
@@ -2320,6 +2384,12 @@ export interface PremiereEntranceShape {
   voiced?: true;
 }
 
+/** ORW-1219: true while the staged premiere entrances are running and the player has not walked in yet: the engine seats the house before them, so every projection that says "you are in the room" must say "outside" instead. */
+export function playerOutsideNow(view: { premiere?: unknown }): boolean {
+  const e = premiereEntranceOf(view.premiere);
+  return !!e && e.stage === "entrances" && e.playerInside === false;
+}
+
 function premiereEntranceOf(pr: unknown): PremiereEntranceShape | null {
   const e = (pr as { entrance?: PremiereEntranceShape } | null | undefined)?.entrance;
   return e && typeof e === "object" && typeof e.stage === "string" ? e : null;
@@ -2392,6 +2462,10 @@ function premiereEntranceLines(
         (ent.tour.everyoneIn
           ? `Everyone is inside now and the house is open. Let the player wander and talk as they choose. When they have had a look round, signal they are ready or ask for the next thing, and they are not mid-scene with someone, call advanceGame ONCE: production then calls the whole house to the living room for the champagne circle. Never call it yourself earlier and never announce it before the game does.`
           : `The rest of the cast still arrives one at a time through the front door (advanceGame brings the next arrival; the game shows who just arrived). When the player is not in the room where an arrival walks in, voice it as something heard or glimpsed from where they stand, never as a scene in a room they are not in. Call advanceGame for the next arrival only when the player lulls or asks for it.`),
+      // ORW-1029: a committed arrival no reply has voiced yet is handed over on the tour branch too (it was only on the plain entrances branch, so it was never voiced).
+      ...(ent.justArrived && !ent.voiced
+        ? [`- PREMIERE \u2014 JUST ARRIVED: ${ent.justArrived.name}. Voice this ONE arrival as a short vignette, as something the player sees or hears from where they stand (a line in their own register, one observable vibe, one reaction from someone already inside). Then let the player play.`]
+        : []),
     ];
   }
   if (ent.stage === "entrances") {

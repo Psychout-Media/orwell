@@ -5,6 +5,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import { Orchestrator } from "../../src/composition/orchestrator";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { renderGameContext } from "../../src/engine/momentPrompts";
+import { upcomingLine } from "../../src/engine/showBrief";
 import {
   DAY_SCHEDULE, MILESTONE_LABEL, milestoneLabel, nextMilestone, milestoneDue,
 } from "../../src/engine/daySchedule";
@@ -110,22 +111,27 @@ describe("0118 — the telegraphed schedule rides the view + primes the narrator
     expect(ds!.phase).toBe(DAY_SCHEDULE[ds!.next]);
 
     const ctx = renderGameContext(view);
-    expect(ctx).toContain(MILESTONE_LABEL[ds!.next]); // the milestone is named for the narrator
-    expect(ctx).toMatch(/COMING UP|IT IS TIME/); // it is telegraphed
+    const said = (ds!.due ? ctx : upcomingLine(ds)) ?? ""; // ORW-1251: not yet due, the one statement is the brief's line; due, the game context's
+    expect(said).toContain(MILESTONE_LABEL[ds!.next]); // the milestone is named for the narrator
+    expect(said).toMatch(/Coming up|IT IS TIME/i); // it is telegraphed
+    // ORW-1251: the not-yet-due statement lives in the brief (one statement); the game context carries only the due ones
+    expect(ctx).not.toMatch(/COMING UP/);
   });
 
-  it("ORW-443: the COMING UP line names the event and phase and no longer invites pitches or lobbying", () => {
+  it("ORW-443 / ORW-1251: the one upcoming line names the event and phase and no longer invites pitches or lobbying; the game context says nothing of it", () => {
     const { sb } = harness({ clockOn: true, seed: 7, user: "u-sched-443" });
     toLiveClock(sb);
     const view = sb.session.getGameState();
     for (const todaysEvent of [undefined, "hoh-competition" as const]) {
-      const ctx = renderGameContext({ ...view, daySchedule: { ...view.daySchedule!, due: false, ...(todaysEvent ? { todaysEvent } : {}) } });
-      const line = ctx.split("\n").find((l) => l.includes("COMING UP")) ?? "";
+      const ds = { ...view.daySchedule!, due: false, ...(todaysEvent ? { todaysEvent } : {}) };
+      expect(renderGameContext({ ...view, daySchedule: ds })).not.toMatch(/COMING UP/);
+      const line = upcomingLine(ds) ?? "";
       expect(line).toContain(milestoneLabel(view.daySchedule!.next, view.daySchedule!.finalHohPart));
       expect(line).toContain(view.daySchedule!.phase);
       expect(line).not.toMatch(/pitch|last-minute|scheme/i);
       expect(line, "no unresolved placeholder").not.toContain("undefined");
-      if (todaysEvent) { expect(line).toContain("TOMORROW"); expect(line).toContain(`today is the ${MILESTONE_LABEL[todaysEvent]}'s day`); }
+      if (todaysEvent) expect(line).toContain("tomorrow");
+      if (todaysEvent) expect(line).toContain(`Today belongs to the ${MILESTONE_LABEL[todaysEvent]}`);
     }
   });
 

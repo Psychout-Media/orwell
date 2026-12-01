@@ -84,7 +84,7 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
     // block (whereabouts pins the house; the two-step close→HOH framing) — 72,853 chars. Consciously
     // bumped, not widened to sneak past: the new tokens buy the pin + close-edge framing that stops the
     // toast firing off-screen (the reported bug).
-    const BUDGET = 76_600; // +200 for ORW-1167: the earshot line in BASE and the per-turn earshot lines; ~19.1k tok — ≈2.1% over the 74,840-char post-ORW-194 size (re-baselined: the toast now lists each of the 15 houseguests' public job + hometown and asks for a woven-in first impression - Ryne's request, 2026-11-06)
+    const BUDGET = 76_700; // +100 for ORW-1244: the one levers sentence that restores the call rule (replaces "Never skip them"); // +200 for ORW-1167: the earshot line in BASE and the per-turn earshot lines; ~19.1k tok — ≈2.1% over the 74,840-char post-ORW-194 size (re-baselined: the toast now lists each of the 15 houseguests' public job + hometown and asks for a woven-in first impression - Ryne's request, 2026-11-06)
     expect(buildSystemPrompt("premiere", LIVE_VIEW).length).toBeLessThanOrEqual(BUDGET);
   });
 
@@ -115,5 +115,17 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
   it("BASE_GAME_MASTER_PROMPT has not collapsed (guards a botched over-trim)", () => {
     const FLOOR = 40_000; // ~10k tok — a real over-deletion drops below this
     expect(BASE_GAME_MASTER_PROMPT.length).toBeGreaterThanOrEqual(FLOOR);
+  });
+});
+
+// ORW-1227 (Ryne 12-01): a line to the whole room is answered aloud by one or two houseguests, the rest react in narration; anyone the player's words involve may also answer.
+describe("ORW-1227 room-wide replies", () => {
+  it("the narrator rule says one or two answer aloud, the rest react in narration, and the involved may answer", async () => {
+    const { buildSystemPrompt } = await import("../../src/engine/momentPrompts");
+    const src = (await import("node:fs")).readFileSync("src/engine/momentPrompts.ts", "utf8");
+    expect(typeof buildSystemPrompt).toBe("function");
+    expect(src).toMatch(/ROOM-WIDE LINES: when the player speaks to the whole room, usually one or two houseguests answer aloud and the rest react in a line of narration/);
+    expect(src).toMatch(/anyone the player's words name, ask or address may also answer/);
+    expect(src).not.toMatch(/each houseguest reacts in their own voice/);
   });
 });
