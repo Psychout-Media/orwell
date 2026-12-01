@@ -404,6 +404,17 @@ def pending_fold_count(owner: Optional[str], session_id: Optional[str]) -> int:
     return len(_PENDING.get(_key(owner, session_id), ()))
 
 
+def pending_fold_with_ids(owner: Optional[str], session_id: Optional[str]) -> list:
+    """ORW-1159: the houseguest ids named by the scene folds still staged for this (owner, session), in order, deduplicated. A read only (nothing is popped): the next player message announces
+    them to the engine so the houseguests in the conversation stay in the player's room through the tick that message steps."""
+    out: list = []
+    for entry in _PENDING.get(_key(owner, session_id), ()):
+        for i in (entry.get("with_ids") or []):
+            if isinstance(i, str) and i and i != "player" and i not in out:
+                out.append(i)
+    return out
+
+
 # ORW-26: the turn's scene belt (`_auto_record_scene`) concluded there is NO recordable scene among the houseguests actually present (every
 # proposed participant was off-scene per the engine's whereabouts). The E22 fallback must not run the SAME extraction a second time (run 0348:
 # 14 turns paid two identical utility calls that dropped the same ids twice). One flag per (owner, session), set by the belt, consumed (popped)
@@ -471,3 +482,76 @@ def clear_all() -> None:
     _SCENE_NOBODY.clear()
     _STAGED_THIS_TURN.clear()
     _WALKED_OUT.clear()
+
+
+# ── ORW-1206: nothing staged in one season may settle in the next ────────────────────────────────
+# Prod 2026-12-01: a scene fold staged on season 1's last turn ("the player pulled Kai Torres aside",
+# with=['npc:11']) sat in `_PENDING` (persisted across restarts by `belt_state_persist`) through a season
+# reset, and the NEW season's first game turn settled it: the engine took `npc:11` (now someone else) as a
+# valid id and wrote the old houseguest's name into 11 new houseguests' memories. Two belts close it:
+#   * `forget_owner` runs on every season create/reset (`orwell_engine.on_season_reset`) and drops every
+#     per-owner store in this module, for every chat of that owner;
+#   * `entry_in_current_season` is the durable one (it needs no reset to have fired): an entry whose anchored
+#     row sits ABOVE the chat's newest `season_start` row belongs to an earlier season and never settles.
+SEASON_STORES = ("_PENDING", "_STAGED_THIS_TURN", "_BELT_DECLINED", "_SCENE_NOBODY", "_WALKED_OUT")
+
+
+def forget_owner(owner: Optional[str]) -> int:
+    """Drop this owner's staged folds (every chat) and turn flags. Another owner's state is never touched.
+    Returns the number of staged folds dropped. Never raises."""
+    dropped = 0
+    try:
+        for k in [k for k in _PENDING if k[0] == owner]:
+            dropped += len(_PENDING.pop(k, ()) or ())
+        for store in (_STAGED_THIS_TURN, _BELT_DECLINED):
+            for k in [k for k in store if isinstance(k, tuple) and k and k[0] == owner]:
+                store.discard(k)
+        _SCENE_NOBODY.discard(owner)
+        _WALKED_OUT.pop(owner or "", None)
+    except Exception:  # failsoft-ok: a season start must never break on it; the settle-time season check still stands
+        logger.warning("[orwell] fold_ledger: season reset failed for owner=%s", owner, exc_info=True)
+    if dropped:
+        logger.info("[orwell] ORW-1206: season reset dropped %d staged fold(s) from the last season user=%s", dropped, owner)
+    return dropped
+
+
+def entry_in_current_season(session_id: Optional[str], row_anchor: Optional[str]) -> bool:
+    """ORW-1206: is the anchored row inside the chat's CURRENT season (at or below its newest `season_start` row)?
+    True when nothing can be told (no session, no anchor, no season mark, the row is gone: `entry_exists_at_settle`
+    owns that case). One fresh query, the same ordering as `_resolve_positions_for_ids`."""
+    if not session_id or not row_anchor:
+        return True
+    from core.database import ChatMessage as DbChatMessage
+    from core.database import SessionLocal
+    db = SessionLocal()
+    try:
+        rows = (db.query(DbChatMessage.id, DbChatMessage.meta_data)
+                  .filter(DbChatMessage.session_id == session_id)
+                  .order_by(DbChatMessage.seq)
+                  .all())
+    finally:
+        db.close()
+    start, anchor_at = -1, -1
+    for i, (rid, md) in enumerate(rows):
+        if _is_season_start(md):
+            start = i
+        if rid == row_anchor:
+            anchor_at = i
+    return anchor_at < 0 or start < 0 or anchor_at >= start
+
+
+def _is_season_start(md) -> bool:
+    if isinstance(md, str):
+        import json as _json
+        try:
+            md = _json.loads(md)
+        except ValueError:
+            return False
+    return isinstance(md, dict) and bool(md.get("season_start"))
+
+
+try:  # register at import; fail-soft so a missing engine module never breaks the ledger
+    from src import orwell_engine as _oe_fold_reset
+    _oe_fold_reset.on_season_reset(forget_owner)
+except Exception:  # failsoft-ok: the settle-time season check still stands without the listener
+    logger.debug("ORW-1206: fold_ledger season-reset listener not registered", exc_info=True)

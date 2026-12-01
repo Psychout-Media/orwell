@@ -3305,6 +3305,39 @@ def _player_signals_casting_ready(messages) -> bool:
     return bool(_CASTING_READY_RE.search(last) or _LULL_READY_RE.search(last))
 
 
+# ORW-1176 (prod 2026-11-28): the interviewer closed a turn with "One last thing... Give me a second." and made no createCharacter call;
+# the finalize was only ever driven by the player's NEXT message, so the player sat 8 minutes on a screen where nothing was happening
+# until they nudged. A reply that announces the wrap-up (or asks the player for a moment) IS the finalize cue: the front end runs the
+# finalize itself in the same turn. Conservative on purpose: a reply that ends on a question is the interviewer asking, never a wrap-up.
+_CASTING_WRAPUP_RE = re.compile(
+    r"\b(?:give me a (?:sec|second|moment|minute|beat|bit)"
+    r"|(?:one|a) (?:sec|second|moment|minute)(?: while| and| here|\W*$)"
+    r"|bear with me|hold tight|stay (?:right )?there"
+    r"|let me (?:get|put|pull|write|file|lock|set|wrap|finali[sz]e|finish|work)\b[^.?!]{0,40}\b(?:card|file|paperwork|sheet|up|together|ready|in)\b"
+    r"|(?:that'?s|that is) (?:everything|all) (?:i|we) need|i(?:'ve| have) got everything i need|i have what i need"
+    r"|wrapping (?:this|it|things|the interview|the session) up|wrap (?:this|it|things|the interview|the session) up"
+    r"|(?:we(?:'re| are)|you(?:'re| are)) (?:all set|done|finished)|that wraps)",
+    re.IGNORECASE,
+)
+
+
+def _reply_announces_casting_wrapup(text) -> bool:
+    """ORW-1176: True when the interviewer's reply announces the wrap-up ("give me a second", "that's everything I need", ...) and does not
+    end on a question to the player. Pure; the caller still requires the engine's ready + finalizable + identity-on-file gates."""
+    t = (text or "").strip()
+    if not t or t.endswith("?"):
+        return False
+    return bool(_CASTING_WRAPUP_RE.search(t))
+
+
+def _casting_identity_on_file(casting) -> bool:
+    """ORW-1176: the engine reports the player's age and look on file. An engine view that does not carry the key (older engine, test
+    fixture) counts as on file, so the gate only ever HOLDS a finalize the engine itself says is missing the age or look."""
+    if not isinstance(casting, dict) or "identityOnFile" not in casting:
+        return True
+    return bool(casting.get("identityOnFile"))
+
+
 _S1B_WAIT_RE = re.compile(r"\b(wait|hold on|hang on|one (sec|second|moment|minute)|give me a (sec|second|moment|minute)|pause)\b", re.IGNORECASE)
 
 
@@ -3904,6 +3937,15 @@ async def _backfill_with_cas(owner, fn, *args, defer_fold: bool = False, **kwarg
 
 
 # ── #1728 (B2) — settle a deferred scene fold ──────────────────────────────────────────────────
+def _fl_softfail(kind: str, detail: str, owner) -> None:
+    """ORW-1206: a counted, visible soft-fail for a fold the settle refused (never silent, never raises)."""
+    try:
+        from src import log_rings
+        log_rings.record_soft_failure(kind, detail, corrected="fold-dropped", user=owner)
+    except Exception:  # failsoft-ok: recorder-self (the warning below still logs it)
+        logger.warning("[orwell] %s: %s user=%s", kind, detail, owner)
+
+
 async def _settle_pending_fold(owner, session_id) -> bool:
     """Commit every fold `_auto_record_scene` STAGED (`fold_ledger.stage_pending_fold`) on PRIOR
     turns, now that a NEW turn is beginning for this session — proof those prior takes were
@@ -3958,6 +4000,11 @@ async def _settle_pending_fold(owner, session_id) -> bool:
                 f"removed it; the content is gone from the render log so the fold must not land as "
                 f"a phantom user={owner}")
             continue  # nothing to retry — keep draining the rest of the queue
+        if not _fl.entry_in_current_season(session_id, entry.get("row_anchor")):
+            # ORW-1206: the fold was staged in an EARLIER season of this chat (its row sits above the newest season start).
+            # Its ids now name different people, so it is dropped, never settled and never re-queued.
+            _fl_softfail("fold-ledger:earlier-season-fold-dropped", f"kind={entry.get('kind')} with={entry.get('with_ids')}", owner)
+            continue
         try:
             # #1728 (B2, PR #1825 fix #4 — SINGLE CUSTODY): defer_fold=False, DELIBERATELY, unlike
             # every OTHER fold-bearing `_backfill_with_cas` call site in this file. An anchored
@@ -3979,6 +4026,10 @@ async def _settle_pending_fold(owner, session_id) -> bool:
                 **({"promise": entry["promise"]} if entry.get("promise") else {}),
                 **({"statement": entry["statement"]} if entry.get("statement") else {}))
         except Exception as _e:
+            from src.orwell_roster_guard import UnknownHouseguestError
+            if isinstance(_e, UnknownHouseguestError):
+                # ORW-1206: the content names someone not in this season's house. Retrying cannot fix it: drop it (the guard already logged the soft-fail).
+                continue
             logger.warning(f"[orwell] settle deferred fold failed, re-queuing at front for retry: {_e}")
             _fl.requeue_pending_fold_front(owner, session_id, entry)
             break  # never settle a newer entry ahead of this one still stuck retrying
@@ -6054,7 +6105,7 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
 # record it ourselves. Conservative — only fields the player genuinely stated; the extraction is the
 # gatekeeper (records nothing on a question / chit-chat / refusal), and a bare name still fills it.
 # Error-correct the omission; NEVER engine-author the interview (the producer's words stay the model's).
-_CASTING_RECORD_FIELDS = ("playerName", "backstory", "motivation", "privateStrategy", "interviewNotes")
+_CASTING_RECORD_FIELDS = ("playerName", "backstory", "motivation", "privateStrategy", "interviewNotes", "playerAge", "playerAppearance")
 
 
 async def _auto_record_casting(last_user, narration, endpoint_url, model, headers, owner) -> bool:
@@ -6088,7 +6139,9 @@ async def _auto_record_casting(last_user, narration, endpoint_url, model, header
                 '"backstory":"<who they are / their life, if given>",'
                 '"motivation":"<why they want to play, if given>",'
                 '"privateStrategy":"<their game plan / how they intend to play, if given>",'
-                '"interviewNotes":"<one concise note for anything else recordable they said>"'
+                '"interviewNotes":"<one concise note for anything else recordable they said>",'
+                '"playerAge":"<their age as a number, only if they gave it>",'
+                '"playerAppearance":"<their look in their own words, only if they described it>"'
                 "}}\n"
                 "A bare name the player states (just their name, nothing else) still fills playerName "
                 "— but ONLY a name THEY actually typed; never a placeholder, an example, or a name from "
@@ -13634,8 +13687,10 @@ async def _stream_agent_loop_impl(
                 # the comp beasts") would otherwise skip this block entirely (not a short lull) and
                 # the engine-ready season would never start until they said a bare "lock it in".
                 _player_ready_signal = _player_signals_casting_ready(messages)
+                # ORW-1176: the interviewer's own wrap-up announcement ("give me a second") is the finalize cue; no player nudge needed.
+                _reply_wrapup = _reply_announces_casting_wrapup(cleaned_round)
                 if (not _created_this_turn and not _turn_was_cancelled and owner is not None
-                        and (_player_turn_is_lull(messages) or _player_ready_signal)):
+                        and (_player_turn_is_lull(messages) or _player_ready_signal or _reply_wrapup)):
                     try:
                         from src import orwell_engine as _oec
                         _cs = await _oec.get_game_state(owner)
@@ -13658,8 +13713,12 @@ async def _stream_agent_loop_impl(
                     # #549: an explicit readiness signal (the broader _CASTING_READY_RE too, e.g.
                     # "let's start the game") forces THIS turn when the engine is finalizable —
                     # the player asked, the engine is ready, so finalize rather than re-interview.
-                    _explicit_ready = _player_ready_signal or bool(
+                    _explicit_ready = _player_ready_signal or _reply_wrapup or bool(
                         _LULL_READY_RE.search(_extract_last_user_message(messages) or ""))
+                    # ORW-1176: age and look are asked during casting; a finalize waits until the engine says both are on file.
+                    if _ready and _finalizable and not _casting_identity_on_file(_casting):
+                        logger.info(f"[orwell] casting finalize held: the player's age or look is not on file yet user={owner}")
+                        _ready, _finalizable = True, False
                     if _ready and _finalizable:
                         # The interview is genuinely complete (name + backstory + motivation + a
                         # persona/strategy answer): nudge, then FORCE the finalize the engine accepts.

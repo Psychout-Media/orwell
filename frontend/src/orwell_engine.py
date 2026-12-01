@@ -676,6 +676,10 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
     from src import log_rings as _rings
     t0 = _t.monotonic()
     res = None
+    # ORW-1206 Fix B: a write whose text names someone outside this season's house is refused before it reaches the engine
+    # (the engine checks the ids a write carries, not the names in its text). Raises UnknownHouseguestError; logged as a soft-fail.
+    from src import orwell_roster_guard
+    await orwell_roster_guard.check_write(name, args, user)
     if name not in engine_read_cache.PURE_READS:
         engine_read_cache.invalidate(user)  # ORW-166: a possible mutation starts - nothing cached for this user may be served or joined
     if name in _DISCLOSURE_TOOLS:
@@ -731,6 +735,8 @@ async def update_casting(fields: dict | None = None, user: str | None = None) ->
                # normalizes synonyms (pronouns/gender/…) and validates the value; dropping it
                # here silently severed the schema-advertised field from the engine (PR #1346).
                "genderPresentation",
+               # ORW-1176: the player's age and look, asked during casting ("unstated" = declined).
+               "playerAge", "playerAppearance",
                # The cast photo is the FIRST casting step (optional/skippable): the FE records
                # how it was handled — "uploaded" (photo finalized) or "skipped". A plain string
                # scalar, so the generic `elif str(value).strip()` branch below carries it through.
@@ -2010,11 +2016,14 @@ async def get_portrait_prompt(houseguest_id: str, user: str | None = None) -> di
     return await _call("getPortraitPrompt", {"id": houseguest_id}, user=user)
 
 
-async def note_message(message_id: str, user: str | None = None) -> dict:
+async def note_message(message_id: str, user: str | None = None, with_ids: list | None = None) -> dict:
     """Announce ONE player message to the engine clock (per-message pacing): the engine steps
     the in-game clock one message-step, idempotent per ``message_id`` (a retry / two-window
-    re-drive bills nothing). Returns ``{ accepted }``. Closed-set time only, no Vault."""
-    return await _call("noteMessage", {"messageId": str(message_id)}, user=user)
+    re-drive bills nothing). Returns ``{ accepted }``. Closed-set time only, no Vault.
+    ORW-1159: ``with_ids`` names the houseguests of a scene fold still staged from the last reply; they are
+    in the conversation, so the engine keeps them in the player's room through the tick this message steps."""
+    ids = [str(i) for i in (with_ids or []) if isinstance(i, str) and i]
+    return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {})}, user=user)
 
 
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:

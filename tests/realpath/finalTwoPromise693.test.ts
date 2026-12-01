@@ -18,6 +18,7 @@ type S = { movePlayer(room: string): { present: Array<{ id: string }> } | undefi
 describe("ORW-693 REAL PATH: a final-two promise lasts the season", () => {
   it("made in week 2, it is still open and still read three weeks later, both ways", async () => {
     // ORW-1079: a scan, not a fixed seed (the vote leans move who survives): the first season whose week-2 partner is still in the house three weeks on; 2 since ORW-1079, 4 before.
+    // ORW-1159 drift: the conversation tether changes who walks where, so the seasons moved (2 and 4 now lose the partner within three weeks, 1 and 5 vote the player out); probe found 3, 8, 9, 10, 11, 12 reach it and pass every assertion.
     const found = await firstSeedWhere(async (seed, sandbox) => {
       const g = playedGame({ seed, user: sandbox });
       const s = g.s as unknown as S;
@@ -28,6 +29,8 @@ describe("ORW-693 REAL PATH: a final-two promise lasts the season", () => {
         if (!here.length) return false;
         npc = here[0]!; madeWeek = s.live.week; return true;
       }, 3000, "a week-2 room with a houseguest in it");
+      // ORW-1159 drift: a season whose player was voted out before week 2 cannot make a promise (the engine refuses it); that seed does not qualify, it is not a failure.
+      if ((s as unknown as { live: { evictionOrder?: string[] } }).live.evictionOrder?.includes(PLAYER)) throw new NotReached(`seed ${seed}: the player left the house before week 2`);
       const b = buildSandbox(1);
       const server = new McpServer("player", { player: b.player, admin: b.admin, summary: b.summary, commands: g.sb.commands, session: g.sb.session });
       await server.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, npc], content: "they swear we go to the end together", kind: "alliance", promise: { what: "final-two", from: npc } });
@@ -41,7 +44,7 @@ describe("ORW-693 REAL PATH: a final-two promise lasts the season", () => {
       g.playUntil(() => s.live.week >= madeWeek + 3 || !s.livingIds().includes(npc), 6000, "three weeks on");
       if (!s.livingIds().includes(npc)) throw new NotReached(`seed ${seed}: the partner left within three weeks`);
       return { g, s, npc, madeWeek, theirs, mine };
-    }, { from: 1, to: 12, hint: [2, 4], sandbox: (sd) => `f2p-${sd}`, what: "a week-2 final-two partner still in the house three weeks on" });
+    }, { from: 1, to: 12, hint: [3, 8], sandbox: (sd) => `f2p-${sd}`, what: "a week-2 final-two partner still in the house three weeks on" });
     const { g, s, npc, theirs, mine } = found.at;
     void g;
     expect(s.livingIds(), "setup: the houseguest is still in the house").toContain(npc);

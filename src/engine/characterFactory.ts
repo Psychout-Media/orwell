@@ -1006,6 +1006,10 @@ export interface OobeInput {
    * from the Character entirely (never a fabricated default — mirrors every other OOBE field here).
    */
   genderPresentation?: "man" | "woman" | "nonbinary";
+  /** ORW-1176: the player's age, from the casting interview. Absent ⇒ 0 (the engine invents no canon for a name-only intake). */
+  age?: number;
+  /** ORW-1176: the player's look in their own words, from the casting interview. Absent ⇒ "" (never improvised from a name hash). */
+  appearance?: string;
 }
 
 /** Per-disposition emotional volatility seed (the emotional-modifier baseline, decision 0001). Exported so
@@ -1125,8 +1129,8 @@ export function runPlayerOOBE(input: OobeInput): PlayerCharacter {
       background: input.backstory?.trim() || "",
       // No name-hash appearance (#529): the human authored no look, so it stays empty — the portrait
       // is never improvised from a name hash.
-      appearance: "",
-      age: 0,
+      appearance: input.appearance?.trim() || "",
+      age: Number.isInteger(input.age) && (input.age as number) > 0 ? (input.age as number) : 0,
       presentation: "",
       // The player authors their own hidden material (`privateStrategy`); the typed hidden-element pool
       // is for generated NPCs only, so the player's stays empty.
@@ -1157,6 +1161,8 @@ export function startNewGame(
     backstory?: string; privateStrategy?: string; motivation?: string; interviewNotes?: string[];
     /** How the player presents (issue #1326) — OPTIONAL, mirrors a houseguest's public facet. */
     genderPresentation?: "man" | "woman" | "nonbinary";
+    /** ORW-1176: the casting interview's age and look answers, as recorded ("unstated" = the player declined). */
+    playerAge?: string; playerAppearance?: string;
     /** NAME-1 (#547): prior seasons' names this game's new cast should avoid (bounded, fail-soft). */
     priorCastNames?: readonly string[];
     /** ORW-508: recent-seasons avoid sets (hometowns, vocations); absent for seeded headless runs. */
@@ -1165,8 +1171,10 @@ export function startNewGame(
 ): GameHouse {
   const rng = new SeededRandom(opts.seed);
   const npcs = generateHouse(rng, opts.priorCastNames, opts.avoid).npcs;
+  const look = resolvePlayerLook(opts.seed, opts.playerAge, opts.playerAppearance);
   const player = runPlayerOOBE({
     name: opts.playerName,
+    ...look,
     ...(opts.archetype ? { archetype: opts.archetype } : {}),
     ...(opts.strategyStyle ? { strategyStyle: opts.strategyStyle } : {}),
     ...(opts.personaArchetype ? { personaArchetype: opts.personaArchetype } : {}),
@@ -1178,6 +1186,28 @@ export function startNewGame(
     ...(opts.genderPresentation ? { genderPresentation: opts.genderPresentation } : {}),
   });
   return { player, npcs };
+}
+
+/**
+ * ORW-1176: turn the casting interview's age and look answers into the player's age and appearance. Only fields the interview
+ * RECORDED are touched (an intake that never asked leaves age 0 / look blank, as before). A stated age (18 to 99) and a stated
+ * look are used as given. A recorded "unstated" (the player declined) or an unreadable age takes the producer's seeded draw from
+ * the same generator the cast uses, on its own side stream, so the season never opens with age 0 or a blank look.
+ */
+export function resolvePlayerLook(seed: number, rawAge?: string, rawLook?: string): { age?: number; appearance?: string } {
+  const out: { age?: number; appearance?: string } = {};
+  const ageText = (rawAge ?? "").trim();
+  const lookText = (rawLook ?? "").trim();
+  if (!ageText && !lookText) return out;
+  let drawn: { appearance: string; age: number } | null = null;
+  const draw = () => (drawn ??= generateAppearance(new SeededRandom(hashSeed(`${seed}:player-look`))));
+  if (ageText) {
+    const m = /\d{1,3}/.exec(ageText);
+    const n = m ? parseInt(m[0], 10) : NaN;
+    out.age = n >= 18 && n <= 99 ? n : draw().age;
+  }
+  if (lookText) out.appearance = lookText.toLowerCase() === "unstated" ? draw().appearance : lookText;
+  return out;
 }
 
 // --- Helpers for the spec's invariants ----------------------------------------

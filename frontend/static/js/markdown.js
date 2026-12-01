@@ -1634,7 +1634,7 @@ export function mdToHtml(src, opts) {
   // from being a general image-injection vector; a non-matching ![..](..) falls through
   // to the link handler below (becomes a plain link), so play is unaffected when absent.
   // <img> survives the HTML sanitizer (onerror stripped, dangerous schemes neutralized).
-  s = s.replace(/!\[([^\]]*)\]\((\/api\/(?:orwell\/portrait|generated-image)\/[A-Za-z0-9_./-]+)\)/g,
+  s = s.replace(/!\[([^\]]*)\]\((\/api\/(?:orwell\/portrait|generated-image)\/[A-Za-z0-9_./-]+(?:\?v=[A-Za-z0-9]+)?)\)/g,  // ORW-1206: + the per-cast `?v=` version
     (match, alt, url) => {
       const a = escapeHtml(alt || 'Houseguest');
       const u = escapeHtml(url);
