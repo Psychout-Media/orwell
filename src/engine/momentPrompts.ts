@@ -1947,7 +1947,7 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
   // player who never stated a gender "a man", and one who did state it by the wrong word, from the roster line buried mid-prompt.
   lines.push(`- ${playerGenderRule(view.player.genderPresentation)}`);
   // ORW-725: the player is plugged in. Rule only (no example lines): the playtest showed first-person narration voicing the player and a houseguest reciting the player's own message as their speech.
-  lines.push("- PLAYER'S VOICE: what the player says, does, decides or feels is only what their own message this turn states; speak of them in second person, never first. Write no line, action, choice or answer for them (an earlier question to them stays theirs to answer), and never give a houseguest the player's own words as that houseguest's speech: each houseguest reacts in their own voice.");
+  lines.push("- PLAYER'S VOICE: what the player says, does, decides or feels is only what their own message this turn states; speak of them in second person, never first. Write no line, action, choice or answer for them (an earlier question to them stays theirs to answer), and never give a houseguest the player's own words as that houseguest's speech; a houseguest who answers does so in their own voice. ROOM-WIDE LINES: when the player speaks to the whole room, usually one or two houseguests answer aloud and the rest react in a line of narration; anyone the player's words name, ask or address may also answer.");
   const houseById = new Map(view.house.map((h) => [h.id, h] as const));
   for (const p of wa.present) {
     const h = houseById.get(p.id);
