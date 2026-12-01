@@ -3655,6 +3655,8 @@ export interface GameSession {
    * the same room, an unknown id, a message that did not opt in: null). The answer reaches the narrator through the world block's `summon` field.
    */
   summonHouseguest(req: { id: EntityId; messageId: string }): SummonOutcome | null;
+  /** ORW-1189: the front end calls this at the END of a narrated turn: every houseguest out of the staged competition right now has had their exit voiced by the reply that just ended (persisted on the competition, so a restart keeps it). No clock step, no beat. `marked` is the ids now recorded as voiced (empty when no competition is live). */
+  markCompetitionVoiced(): { marked: EntityId[] };
   /** Resolve the current pending decision and continue the loop (validated; 0011). `req` may carry the
    *  optional 0065 `expectedBeatSeq` / `idempotencyKey` (absent ⇒ byte-identical to today). */
   submitDecision(req: SubmitDecisionReq): AdvanceView;
