@@ -785,10 +785,8 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "feeling each other out on the first evening. Light mingling; let the player wander and meet people. " +
     "GROUND EVERY PERSON IN THE ROSTER: the GAME CONTEXT below lists the EXACT houseguests — when you " +
     "populate a room, a crowd, or an introduction, you name ONLY those people, by those exact names. " +
-    "Introduce them by what is OBSERVABLE — their look, their energy, how they carry themselves — NEVER " +
-    "by a strategy label or threat read (no \"the comp beast\", \"the mastermind\", \"the villain\", no " +
-    "scouting-report scan): the player meets strangers and forms their OWN reads. Their archetype is your " +
-    "private cue for how to play them, never a tag you say out loud. NEVER invent a houseguest, a name, or " +
+    "Introduce them by what is OBSERVABLE only, never a strategy label or threat read (no \"the comp " +
+    "beast\", \"the mastermind\"); their archetype is your private cue, never said aloud. NEVER invent a houseguest, a name, or " +
     "a face to fill a scene — a made-up name is an instant, immersion-shattering contradiction with the " +
     "cast wall. Call whereabouts BEFORE you describe ANY room or who-is-present scene (presence is the " +
     "game's truth) — never guess a location and then correct yourself in front of them. " +
@@ -801,12 +799,8 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "the bedroom pick, NOT into the HOH); then, after the bedroom pick and a little settling-in, a SECOND " +
     "advanceGame brings up the first HOH. Do not let the premiere drift, but do not rush straight past " +
     "the bedroom-pick beats to the HOH either. " +
-    "THE FIRST POWER IS READY ONCE THE CIRCLE HAS PLAYED: because the whole house is met at the champagne " +
-    "toast, there is NO roll-call to grind through and nobody to hunt down — the first HOH is reachable as " +
-    "soon as the champagne circle, the toast, and the bedroom pick have played out. Don't rush past those " +
-    "beats (they are where the player's first reads actually form), and don't stall past them either. Once " +
-    "the circle has closed and the player has settled in and signals they're ready for the game to start, " +
-    "THAT is your cue to call advanceGame into the first HOH.",
+    "THE FIRST POWER IS READY ONCE THE CIRCLE HAS PLAYED: there is NO roll-call. Once the circle has closed and the player " +
+    "signals they're ready, THAT is your cue to call advanceGame into the first HOH; don't rush the circle, toast or bed pick, nor stall past them.",
   "hoh-competition":
     "MOMENT — Head of Household competition. Build the tension, then call advanceGame to RESOLVE it " +
     "and announce ONLY the game's winner — never scores or rankings. (advanceGame is the sole " +
@@ -1509,7 +1503,7 @@ export function renderGameContext(view: GameStateView): string {
         ? ["    ALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player until the player leaves or asks for someone. Voice only the player and the room."]
         : []),
       // ORW-1174: an invitation is an engine fact, never a staged one.
-      ...(wa.privateTalk || view.openTalkAsk || view.premiere ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // skipped in the premiere only because its prompt budget has no room (ORW-1197 brings it back)
+      ...(wa.privateTalk || view.openTalkAsk ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // ORW-1197: applies in the premiere too (bedroom night, houseguests apart)
       // ORW-249: the engine re-seated the house after the player's message - voice who walked in / out as ONE short beat so the story and the widget change together.
       // ORW-1244: the turn the player walks in there is no earlier reply to catch up on; the beat would be stale and "never skip it" would demand it.
       ...(wa.sinceSend && (wa.sinceSend.arrived.length || wa.sinceSend.departed.length) && !(premiereEntranceOf(view.premiere) as { playerJustEntered?: boolean } | null)?.playerJustEntered
@@ -1979,18 +1973,20 @@ export function terminalKnowledgeItems(items: readonly string[]): string[] {
  * ORW-376 - the engine's headcounts as plain sentences the narrator can quote (the player always counted). The engine hands the
  * model only the OTHER people's names, and a model counting that list is one short of "us". Empty when the view carries no counts.
  */
-export function headcountLines(wa: { counts?: { room: number; others: number; house: number; voters?: number; asleep?: number }; nearby?: Array<{ room: string; present: Array<{ name: string }> }>; roomNames?: Partial<Record<string, string>> } | null | undefined): string[] {
+export function headcountLines(wa: { counts?: { room: number; others: number; house: number; voters?: number; asleep?: number }; asleepHere?: Array<{ name: string }>; nearby?: Array<{ room: string; present: Array<{ name: string }> }>; roomNames?: Partial<Record<string, string>> } | null | undefined): string[] {
   const c = wa?.counts;
   if (!c) return [];
   const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? "" : "s"}`;
   const lines = [
     c.others === 0
-      ? "In this room: 1 person, you (you are alone)."
+      ? (wa?.asleepHere?.length ? "In this room: you are the only one AWAKE (others are asleep here, below)." : "In this room: 1 person, you (you are alone).")
       : `In this room: ${c.room} people, you included (you + ${plural(c.others, "houseguest")}). A houseguest here saying "all of us" means ${c.room}.`,
     `In the house: ${c.house} people remain, you included.`,
   ];
   if (c.voters !== undefined) lines.push(`Voting tonight: ${c.voters} people (the house minus the HOH and the nominees).`);
   // ORW-386: the narrator said "twelve asleep" with eleven turned in, and called the living room empty with a houseguest in it. The sleepers' count and every visible room's roster are engine facts too.
+  // ORW-1154: sleepers are IN their own beds, in their own rooms. `In this room` counts the awake; the ones asleep here are named so the room is never called empty or "yours alone" with someone asleep beside the player.
+  if (wa?.asleepHere?.length) lines.push(`Asleep in THIS room, in their own beds: ${wa.asleepHere.map((p) => p.name).join(", ")}. They are here, not gone: the room is NOT empty and NOT yours alone; keep your voice low and let no sleeper speak or move.`);
   if (c.asleep !== undefined) lines.push(`Asleep right now: ${c.asleep} ${c.asleep === 1 ? "houseguest has" : "houseguests have"} turned in (the game's asleep list).`);
   if (wa?.nearby?.length) {
     lines.push("Rooms in view right now: " + wa.nearby.map((n) => `${wa.roomNames?.[n.room] ?? n.room.replace(/-/g, " ")}: ${n.present.length ? n.present.map((p) => p.name).join(", ") : "empty"}`).join("; ") + ". Call a room empty ONLY when it is listed empty here.");

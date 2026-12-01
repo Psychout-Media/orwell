@@ -707,7 +707,13 @@ _BROWSER_RETROSPECTIVE_SHAPE = {"retrospective": {
     "territory": {"crowds": [_T]},
     "hiddenStory": [{"type": _T, "content": _T}],
 }}
-_BROWSER_RECAP_SHAPE = {"recap": {"finished": _T, "winner": _NAMED, "weeksPlayed": _T, "highlights": [_T], "placement": _T, "margin": _T}}
+_STAGE_EVENT_SHAPE = {"type": _T, "v": _T, "job": _T, "stage": _T, "state": _T, "label": _T, "n": _T, "of": _T, "message": _T}  # ORW-1204: the stage event (src/stage_events.py), counts and plain words only
+_BROWSER_RECAP_SHAPE = {"recap": {"finished": _T, "winner": _NAMED, "weeksPlayed": _T, "highlights": [_T], "placement": _T, "margin": _T}, "stage": _STAGE_EVENT_SHAPE}
+
+
+def _recap_stage(ok: bool) -> dict:
+    from src import stage_events  # ORW-1204
+    return stage_events.recap_stage(ok)
 _BROWSER_FINALE_SHAPE = {"finale": {"stage": _T, "finalists": [_NAMED], "asking": _NAMED, "reveals": [{"juror": _NAMED, "votedFor": _NAMED}]}}
 #   /roster (the cast wall, pin and monogram: id, name, status, isPlayer, portrait, evictedSeq, lastSeenMood; the portrait counters and generation progress). NOT read by any screen: the per-card
 #     `authored` and `storyMissing` pipeline flags (they feed the FE's own backfill, which reads the raw cards, never this copy). KEPT although no screen reads it yet: `playerAwaitingUpload`, a public
@@ -1321,10 +1327,10 @@ def setup_orwell_routes() -> APIRouter:
                 except Exception as e:  # never let the player-payoff enrichment break the recap route
                     logger.info(f"[orwell] recap placement enrichment skipped: {e}")
             _clear_warn("recap")
-            return _project_for_browser({"recap": recap}, _BROWSER_RECAP_SHAPE)
+            return _project_for_browser({"recap": recap, "stage": _recap_stage(True)}, _BROWSER_RECAP_SHAPE)
         except Exception as e:
             _warn_throttled("recap", f"[orwell] recap failed: {_err_detail(e)}")
-            return {"recap": None}
+            return {"recap": None, "stage": _recap_stage(False)}
 
     @router.get("/retrospective")
     async def orwell_retrospective(request: Request):

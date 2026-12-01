@@ -2091,6 +2091,13 @@ async def join_conversation(message_id: str, user: str | None = None, text: str 
     return await _call("joinConversation", args, user=user)
 
 
+async def summon_houseguest(houseguest_id: str, message_id: str, user: str | None = None):
+    """ORW-1247 S9 (TC-2.10, world first only): the player called a houseguest who is in ANOTHER room, in the message announced with ``note_message(world_first=True)``. The engine decides whether they come
+    (free and near: an arrival at this turn's settle; free and far: on the way, the arrival at the next settle; otherwise not coming, with only what the player could see or hear). Call BEFORE the settle.
+    Returns ``{outcome, cue, lead?}`` or ``None`` when the rule does not apply. The answer reaches the narrator through the world block's ``summon`` field; nothing here is hidden state."""
+    return await _call("summonHouseguest", {"id": str(houseguest_id), "messageId": str(message_id)}, user=user)
+
+
 async def settle_world(message_id: str, user: str | None = None, world_first: bool = True, timeout: float | None = None) -> dict:
     """ORW-1247 (world first, S2): ask the engine to settle the world for ONE player message, once, after every engine write that comes before the narrator. Idempotent per ``message_id`` (a retry returns the
     stored view). Returns ``{ snapshotId, minutes, deferredApplied }``; ``snapshotId`` names the frozen view the prompt and the reply check both read. Public facts only, no Vault."""
@@ -2103,6 +2110,11 @@ async def turn_facts(snapshot_id: str, user: str | None = None, timeout: float |
     longer holds it (a restart: snapshots are memory-only). A pure read."""
     res = await _call("turnFacts", {"snapshotId": str(snapshot_id)}, user=user, timeout=timeout if timeout is not None else _FRAMING_TIMEOUT)
     return res if isinstance(res, dict) and res.get("snapshotId") else None
+
+
+async def mark_competition_voiced(user: str | None = None) -> dict:
+    """ORW-1189: at the END of a narrated turn, tell the engine the reply voiced every exit of the staged competition (persisted on the competition, so a restart keeps the told list). No clock step. Returns ``{ marked }``."""
+    return await _call("markCompetitionVoiced", {}, user=user)
 
 
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:

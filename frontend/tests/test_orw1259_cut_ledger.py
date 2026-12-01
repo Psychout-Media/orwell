@@ -142,6 +142,7 @@ _CALL_SITES = {
     ("src/agent_loop.py", "_knowledge_wall_guard"): "",
     ("src/agent_loop.py", "_emit_guarded_scene"): "",
     ("src/agent_loop.py", "_stream_agent_loop_impl"): "",
+    ("src/agent_loop.py", "_oc_pipeline"): ("src/agent_loop.py", "_scrub_game_leak"),   # ORW-1249: the rewrite goes through the same helpers; the scrubs record inside themselves (record_owner)
     ("routes/chat_helpers.py", "screen_streamed_scene_break"): "",
     ("src/agent_loop.py", "_presence_wall_guard"): ("routes/chat_helpers.py", "screen_presence_wall"),
     ("src/agent_loop.py", "_headcount_wall_guard"): ("routes/chat_helpers.py", "screen_headcount_wall"),

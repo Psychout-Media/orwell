@@ -1,0 +1,132 @@
+"""ORW-1249 (contract step 4, slice S2): the turn-level run of the one check. `check_turn` is called by the agent loop ONCE per game turn, only under `agent_loop.one_check_active`, with the whole
+held reply. It runs the check, asks for at most ONE rewrite, runs the SAME check on the rewrite with the SAME snapshot, and says what the player gets. It touches no text and no stream: the caller
+applies the verdict. Nothing it logs carries text (rule names and numbers only); nothing of the note or the draft is kept after the call."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any, Awaitable, Callable, NamedTuple, Optional
+
+from src import one_check
+
+logger = logging.getLogger(__name__)
+
+REWRITE_TIMEOUT_S = 12.0  # the rewrite call's hard timeout (the slowest prose round in the season logs took 12.6 s)
+MAX_FINDINGS = 12  # at most this many findings enter the rewrite note; the rest are counted
+
+
+class Verdict(NamedTuple):
+    result: str  # pass | rewritten | plain | pause
+    text: Optional[str]  # the whole reply to show (rewritten / plain); None for pass and pause
+    findings: int
+    rules: "tuple[str, ...]"
+    rewrite: int  # 1 when a rewrite call was made
+    check_ms: int
+    rewrite_ms: int
+    capped: int  # findings beyond MAX_FINDINGS (counted, not sent)
+    tail_dropped: int = 0  # 1 when the ask_user question did not pass the check with the replacement and was left out
+
+
+def journal_line(v: Verdict) -> str:
+    return "[one-check] findings=%d rules=%s rewrite=%d result=%s check_ms=%d rewrite_ms=%d" % (v.findings, ",".join(v.rules) or "-", v.rewrite, v.result, v.check_ms, v.rewrite_ms)
+
+
+import json
+import re
+
+# The public outcome of a committed tool call, from a FIXED table: the tool name and (for a move) the room argument, nothing else of the call. Any other tool says nothing here.
+_ROOM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")
+_OUTCOMES = {"turnIn": "You turned in for the night.", "claimBed": "You took a bed."}
+
+
+def tool_outcomes(tool_events) -> "list[str]":
+    """Plain public outcomes of this turn's COMMITTED tool calls (exit code 0 or none), whitelisted fields only (the tool name; a move's room). Never the call's output or other arguments."""
+    out = []
+    for ev in tool_events or ():
+        if not isinstance(ev, dict) or ev.get("exit_code") not in (None, 0):
+            continue
+        name = ev.get("tool")
+        if name in _OUTCOMES:
+            out.append(_OUTCOMES[name])
+        elif name == "moveTo":
+            try:
+                args = json.loads(ev.get("command") or "{}")
+            except Exception:  # failsoft-ok: no room named, no clause
+                args = {}
+            room = args.get("room") if isinstance(args, dict) else None
+            if isinstance(room, str) and _ROOM_RE.match(room.strip()):
+                out.append(f"You went to the {room.strip().replace('-', ' ')}.")
+    return list(dict.fromkeys(out))[:6]
+
+
+def _plain(snap_facts: dict, outcomes=()) -> Optional[str]:
+    facts = {k: snap_facts[k] for k in ("present", "part_of_day") if k in snap_facts}
+    facts["outcomes"] = list(outcomes)
+    return one_check.plain_line(facts, "game")
+
+
+async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="") -> Verdict:
+    """The verdict for the whole held `draft`. `rewrite(messages) -> text` is the caller's model call (no tools, temperature 0, non-streaming; "" when it failed or asked for a tool); it is
+    bounded here by REWRITE_TIMEOUT_S. The caller's `rewrite` also runs the text through the still-deleting per-chunk rules. `commit(relevant)` (ORW-1156, decision L2) is awaited BEFORE the
+    check when the draft claims a bed or a room: the engine runs the player's own request, and the state is read after it (the claim facts are never findings). A Stop (cancellation) is never swallowed. pause = the game state could not be read (decision O3) or no plain line can be composed: the caller gives the
+    honest pause line, never the draft."""
+    from src.one_check_rules import register_all
+    register_all()
+    tools_called = [ev.get("tool") for ev in tool_events or () if isinstance(ev, dict)]
+
+    def new_ctx():
+        c = one_check.CheckContext(owner, "game", reader=reader, tools_called=tools_called)
+        c.alt_state, c.skip_facts = alt_state, tuple(skip_facts or ())
+        return c
+    ctx = new_ctx()
+    t0 = time.monotonic()
+    if commit is not None:
+        snap0 = await ctx.snapshot()
+        if snap0 is not None:
+            from src.one_check_rules.predisplay import COMMIT_FACTS, scan_facts
+            rel = [(c, sent) for _n, _o, sent, c in scan_facts(draft, snap0, owner, ctx.skip_facts) if c.fact in COMMIT_FACTS]
+            if rel and await commit(rel):
+                ctx = new_ctx()  # the engine's own writes changed the board: ONE fresh read, then the same context serves both checks
+    outs = tool_outcomes(tool_events)  # AFTER the claim commit: a bed or room the player just took is in the plain line
+    ctx.tool_outcomes = tuple(outs)
+    res = await one_check.run_check(ctx, draft)
+    check_ms = int((time.monotonic() - t0) * 1000)
+    if res.result == one_check.RESULT_UNREADABLE:
+        return Verdict("pause", None, 0, (), 0, check_ms, 0, 0)
+    if not res.findings:
+        return Verdict("pass", None, 0, (), 0, check_ms, 0, 0)
+    found = res.findings[:MAX_FINDINGS]
+    rules = tuple(dict.fromkeys(f.rule for f in res.findings))
+    snap_facts = one_check.snapshot_facts(await ctx.snapshot(), ctx)
+    t1, good = time.monotonic(), None
+    try:
+        raw = await asyncio.wait_for(rewrite(one_check.rewrite_messages(messages, draft, found, limit=MAX_FINDINGS)), REWRITE_TIMEOUT_S)
+        raw = (raw or "").strip()
+        from src.tool_parsing import tool_call_opener_index
+        if raw and tool_call_opener_index(raw) < 0:  # a rewrite that tries to call a tool is no rewrite
+            again = await one_check.run_check(ctx, raw, attempt=1)  # same context: no second state read
+            if again.result == one_check.RESULT_PASS and not again.findings:
+                good = raw
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # failsoft-ok: a failed rewrite is the plain line, never the draft
+        logger.warning("[one-check] rewrite failed")
+    rewrite_ms = int((time.monotonic() - t1) * 1000)
+    base = (len(res.findings), rules, 1, check_ms, rewrite_ms, len(res.findings) - len(found))
+    async def with_tail(text):
+        """The ask_user question is shown with the reply, so it is checked with it: kept only when the replacement does not already ask something and the whole passes the same check."""
+        t = (tail or "").strip()
+        if not t or t in text or "?" in text:
+            return text, 0
+        cand = (text + "\n\n" + t).strip()
+        again = await one_check.run_check(ctx, cand, attempt=1)
+        return (cand, 0) if again.result == one_check.RESULT_PASS and not again.findings else (text, 1)
+    if good:
+        text, dropped = await with_tail(good)
+        return Verdict("rewritten", text, *base, dropped)
+    line = _plain(snap_facts, outs)
+    if not line:
+        return Verdict("pause", None, *base)
+    text, dropped = await with_tail(line)
+    return Verdict("plain", text, *base, dropped)

@@ -62,6 +62,8 @@ READ_ONLY_TOOLS = frozenset({
     "dailyRecap", "seasonRetrospective", "npcVoice", "getPortraitPrompt",
     # #1800 / #1793: pure reads of the player's OWN Diary-Room record.
     "playerReceipts", "playerDossier",
+    # ORW-1189: FE bookkeeping at the end of a turn (marks the competition exits a reply voiced); moves no HUD field.
+    "markCompetitionVoiced",
     # (sealedFromHouse / knowledgeScopeManifest moved to INFRA_TOOL_NAMES, #1870 — no longer PLAYER_TOOLS.)
     "askProducers", "endOfSessionSummary", "worldSnapshotView", "getOffscreenSceneSkeletons",
     "competitionStagingView",
@@ -174,7 +176,7 @@ def test_the_current_mutator_set_is_pinned():
     expected = {
         "advanceGame", "submitDecision", "updateCasting", "createCharacter",
         "recordInteraction", "runCompetition", "surfaceInformationTo", "diaryRoom", "recordImageBeat",
-        "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "settleWorld", "resolvePlayerMove", "searchForHouseguest", "joinConversation",
+        "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "settleWorld", "summonHouseguest", "resolvePlayerMove", "searchForHouseguest", "joinConversation",
         "makeDeal", "formAlliance", "joinAlliance", "askJuror",
         "exposeSecret", "tradeSecret", "confront", "accuseTie", "callInFavor", "askToTalkAlone",
         "manageSandbox", "raiseSpectatorChoice",
