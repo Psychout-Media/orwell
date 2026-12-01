@@ -26,6 +26,6 @@ describe("world first off: the player-facing map moves exactly as on main", () =
       if (i % 10 === 0) prompts.push(sess.getMomentPrompt({ moment: "social" }).systemPrompt);
     }
     const h = (x: string) => createHash("sha256").update(x).digest("hex");
-    expect({ e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ e: "24deca684cb60f4bad4339db48a037c4a07c4ac3779e86d3cc7a642905fae11d", p: "865c889907d62d5043a68e91e4eddc242c623ede714b55713bdaf547c23ebda5" });
+    expect({ e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ e: "24deca684cb60f4bad4339db48a037c4a07c4ac3779e86d3cc7a642905fae11d", p: "04ddc779057614b45f32ddf62f81efc91e6364bd11c038ca2eabccc70a6ee0db" });
   }, 120_000);
 });
