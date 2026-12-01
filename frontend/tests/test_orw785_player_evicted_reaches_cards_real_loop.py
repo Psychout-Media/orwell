@@ -12,7 +12,7 @@ from _a64_walk import _walk_week_one, _path, _fresh, _session, _start_day, _send
 pytestmark = pytest.mark.browser
 
 # Seasons are walked in this order (a restart on the same stack carries earlier seasons' names, which shifts later seeds); the first whose NPC HOH puts the player on the block AND evicts them is used.
-SEEDS = (6, 5, 18, 10, 1, 2, 3, 4, 7, 8, 9, 11, 12)  # ORW-1175: the champagne circle seats the whole house at the premiere and moves the week-1 path again; probed one per process, seed 6 evicts the player and 5, 18, 10, 1, 2, 3, 4, 7 do not put them on the block (so 6 leads). ORW-1159 drift: the conversation tether moves who walks where, so 18 and 10 no longer put the player on the block; a probe per seed (1-30) found 5 evicts them; ORW-779 moved the played seasons: 18 now evicts the player (13-17 do not); ORW-410 had 10 first; the rest are the fallback
+SEEDS = (1, 6, 5, 18, 10, 2, 3, 4, 7, 8, 9, 11, 12)  # ORW-1154 drift: the sleep change moved the week-1 path, 6 no longer evicts the player; probed, 1 does so it leads. ORW-1175: the champagne circle seats the whole house at the premiere and moves the week-1 path again; probed one per process, seed 6 evicts the player and 5, 18, 10, 1, 2, 3, 4, 7 do not put them on the block (so 6 leads). ORW-1159 drift: the conversation tether moves who walks where, so 18 and 10 no longer put the player on the block; a probe per seed (1-30) found 5 evicts them; ORW-779 moved the played seasons: 18 now evicts the player (13-17 do not); ORW-410 had 10 first; the rest are the fallback
 
 
 def _board(stack):
