@@ -16864,7 +16864,7 @@ export class GameSessionAdapter implements GameSession {
   }
   /**
    * ORW-979 / spec 0209 slice 7.1 (`ORWELL_MORNING_ANCHOR`, default ON; `=0` opts out): the morning anchor. In the hours before the house's wake-up call (the early-morning band a player wakes into after an early
-   * bed), a houseguest who is ALREADY up (their own bed + 8h; the awake set is not touched) and whose own routines make them an early riser (`upBeforeTheCall`) keeps their morning routine first: they are where
+   * bed), a houseguest who is ALREADY up (their own bed + 8h; the awake set is not touched) and whose own routines make them an early riser (`upBeforeTheCall`) keeps their morning routine (no roll, no stress slip) unless the hour takes them to the player: they are where
    * it puts them, doing it, so the player who is up early finds them there and can learn it like any routine. Nobody is woken, nobody is kept up, and the late sleepers stay in bed.
    * Measured before (seeds 1-6, the scripted player, 124 early-wake turns): 0-6 houseguests up (mean 1.5), 5-10 early risers by routine (mean 0.9 of them up), mostly still in a bedroom or the hallway; an early riser
    * who was up was at a morning routine's place on 21 of 108 turns, and a routine was in play in the player's room on 5 of 124 turns. Played games with routines on only; no draw (the anchor is the routine itself, not a roll).

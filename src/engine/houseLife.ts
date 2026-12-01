@@ -240,7 +240,7 @@ export interface HourView {
   routines?: readonly Routine[];
   /**
    * ORW-979 (spec 0209 slice 7.1, the morning anchor): set when this houseguest is up before the house's wake-up call and their own routines make them an early riser (`upBeforeTheCall`). Their strongest
-   * morning routine takes the hour before anything else (no roll: that is what being an early riser means), so the early morning is where routines show. Absent = byte-identical.
+   * morning routine takes the hour with no roll (that is what being an early riser means) unless the hour takes them to the player, so the early morning is where routines show. Absent = byte-identical.
    */
   morningAnchor?: boolean;
   /** Soul emotional state 0..1 (0.5 calm). */
@@ -479,6 +479,17 @@ export function nextStepFor(goal: Goal, v: HourView, variant = 0): Omit<PlannedA
  * Purposeful actions go where the partner is (they walk there on purpose); house life happens in its usual room or where they are.
  */
 export function chooseHourAction(v: HourView, seed: number): PlannedAction {
+  const chosen = chooseHourActionOf(v, seed, false);
+  // ORW-979: the morning anchor. An early riser up before the house's wake-up call keeps their strongest morning routine (no roll, not slipped by stress) unless the hour takes them to the player (an approach,
+  // an offer, a court or a draw toward the player stays exactly as it was: a first cut put the anchor before everything and the houseguests up early stopped bringing the player offers). What it replaces is the
+  // hour's scheming or idling among the others; a routine that needs company and finds none leaves the hour as it was.
+  if (!v.morningAnchor || !v.routines || chosen.routine !== undefined || chosen.with.includes(PLAYER)) return chosen;
+  return chooseHourActionOf(v, seed, true) ?? chosen;
+}
+
+function chooseHourActionOf(v: HourView, seed: number, anchorOnly: true): PlannedAction | undefined;
+function chooseHourActionOf(v: HourView, seed: number, anchorOnly: false): PlannedAction;
+function chooseHourActionOf(v: HourView, seed: number, anchorOnly: boolean): PlannedAction | undefined {
   const hourKey = `d${v.day}h${v.hour}${v.repeat ? `r${v.repeat}` : ""}`; // ORW-581: the first stretch of an hour keys exactly as before; a repeat gets its own dice
   const roll = (salt: string): number => agendaRoll(seed, v.owner, `hour:${hourKey}:${salt}`);
   const pool = others(v);
@@ -506,6 +517,7 @@ export function chooseHourAction(v: HourView, seed: number): PlannedAction {
     // a pastime that needs company and finds none falls through to ordinary life (the same as a ritual with nobody to share it)
     return company.length >= ACTIONS[k].partners.min ? { ...finish({ kind: k, with: company.slice(0, ACTIONS[k].partners.max), place: spot }), routine: routineKey(r) } : undefined;
   };
+  if (anchorOnly) return v.routines ? routineStep(routineNow(v.routines, v.timeOfDay, false, () => 0)) : undefined; // ORW-979: the anchor's own step (see `chooseHourAction`)
 
   if (v.inCompetition) {
     const target = byScore(here.length ? here : pool, (p) => Math.abs((v.affinity.get(p) ?? 0.4) - 0.5))[0];
@@ -525,13 +537,6 @@ export function chooseHourAction(v: HourView, seed: number): PlannedAction {
       if (v.emotional < 0.35) return finish({ kind: "sulk", with: [] });
       return finish({ kind: fond ? "cheer" : (v.threat.get(w) ?? 0.3) >= 0.5 ? "taunt" : "sulk", with: fond || (v.threat.get(w) ?? 0.3) >= 0.5 ? [w] : [], place: v.room }); // a cold shoulder is a sulk or a barb
     }
-  }
-
-  // ORW-979: the morning anchor. An early riser up before the house's wake-up call keeps their morning routine first (no roll, not slipped by stress: the strongest one at this time of day). Company is whoever is
-  // already there, as for any routine; a routine that needs company and finds none falls through to the ordinary hour below.
-  if (v.morningAnchor && v.routines) {
-    const step = routineStep(routineNow(v.routines, v.timeOfDay, false, () => 0));
-    if (step) return step;
   }
 
   // A goal that never acts in an hour (keep-my-secret: a secret is kept by what they DON'T do) does not compete for the hour, so it must not count toward the goal-hour ceiling either

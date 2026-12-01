@@ -301,7 +301,7 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_ROUTINES', key: 'routines', parser: 'defaultOn' },
   // 0209 / ORW-980: routines change as the houseguest changes: the ally an eviction blindsides sets one routine aside and takes up another (the same act elsewhere or at another time, or a new act). Additive: the old row stays, flagged with its week. Played games with routines on only; `=0` = no routine is ever set aside.
   { envKey: 'ORWELL_ROUTINE_CHANGE', key: 'routineChange', parser: 'defaultOn' },
-  // 0209 slice 7.1 / ORW-979: the morning anchor: before the house's wake-up call, a houseguest already up whose own routines make them an early riser keeps their morning routine first (where the player who is up early finds them). Nobody is woken. Played games with routines on only; `=0` = the ordinary hour.
+  // 0209 slice 7.1 / ORW-979: the morning anchor: before the house's wake-up call, a houseguest already up whose own routines make them an early riser keeps their morning routine, no roll, unless the hour takes them to the player (where the player who is up early finds them). Nobody is woken. Played games with routines on only; `=0` = the ordinary hour.
   { envKey: 'ORWELL_MORNING_ANCHOR', key: 'morningAnchor', parser: 'defaultOn' },
   // ORW-743 (0204 part 2): when a fact about the player is closing in, the narrator is told one bit (people are talking about the player) and the player may say it first in their own words (submitDecision say-it-first). ON by default; `=0` = no card.
   { envKey: 'ORWELL_SAY_IT_FIRST', key: 'sayItFirst', parser: 'defaultOn' },
