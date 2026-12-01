@@ -12410,7 +12410,8 @@ async def _stream_agent_loop_impl(
                 # gate (`{disclosed:false}` when unearned) are the real gatekeepers, not these gates.
                 _last_user_for_confide = _extract_last_user_message(messages) or ""
                 _want_offer_answer = (_turn_offer_nudges < 1 and bool(_OFFER_ANSWER_RE.search(_last_user_for_confide)))
-                if "confide" in _tool_names:  # ORW-1200: a landed confide stands the belt down; ORW-835: not when the MODEL's own call was refused / errored (keyed on that, not on a readable id)
+                # ORW-1200: a landed confide stands the belt down; ORW-835: not when the MODEL's own call was refused / errored (keyed on that, not on a readable id)
+                if "confide" in _tool_names:
                     if not _turn_confide_failed:
                         _turn_confide_nudges = max(_turn_confide_nudges, 1)
                     else:  # ORW-835: a confide that already LANDED this turn (a planned press, or any taken one) is never pressed a second time
