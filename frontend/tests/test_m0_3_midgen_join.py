@@ -713,8 +713,7 @@ def test_send_stop_send_keeps_the_second_turns_waiting_state(_stack):
             STUB.script.append(first_entry)
             _type_send(page, "Count the cups on the shelf.")
             page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
-            # Stop as another window presses it (the stop endpoint): on the WebSocket path the sending window's button returns to idle once the turn is handed off
-            # (reported separately), so the sender's own Stop button is not available to click during a held turn.
+            # Stop as another window presses it (the stop endpoint, no run id); the sender's own button is covered by the ORW-1379 tests below.
             # Stop only once the run has reached the narrator (the stub took its entry): a run stopped before that leaves the entry queued for the NEXT turn.
             _deadline = time.time() + 60
             while time.time() < _deadline and any(e is first_entry for e in STUB.script):
@@ -747,3 +746,114 @@ def test_send_stop_send_keeps_the_second_turns_waiting_state(_stack):
     finally:
         first.set()
         second.set()
+
+
+_BUTTON_JS = "() => { const b = document.querySelector('.send-btn'); return !!b && b.dataset.mode === 'streaming' && b.title === 'Stop generation'; }"
+
+
+def _open_game_page(pw, fbase, canon):
+    try:
+        browser = pw.chromium.launch()
+    except Exception as e:
+        pytest.skip(f"chromium unavailable: {e}")
+    page = browser.new_context().new_page()
+    page.goto(fbase + "/", wait_until="load", timeout=30000)
+    page.wait_for_function("(id) => window.sessionModule && window.sessionModule.getCurrentSessionId() === id", arg=canon, timeout=30000)
+    return browser, page
+
+
+def _wait_stub_took(entry):
+    deadline = time.time() + 60
+    while time.time() < deadline and any(e is entry for e in STUB.script):
+        time.sleep(0.1)
+    assert not any(e is entry for e in STUB.script), "the turn never reached the narrator"
+
+
+@pytest.mark.flaky(reruns=0)
+def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
+    """ORW-1379: while its reply is held the SENDING window's button stays Stop; a late end-of-run signal of an older run changes nothing; pressing Stop
+    stops that very run (the request names it), and the next turn is answered as usual."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    gate = threading.Event()
+    try:
+        with sync_playwright() as pw:
+            browser, page = _open_game_page(pw, fbase, canon)
+            stops = []
+            page.on("request", lambda r: stops.append(r.url) if "/api/chat/stop/" in r.url else None)
+            entry = {"deltas": ["ownstop-00."], "delay": 0, "gate": gate}
+            STUB.script.append(entry)
+            _type_send(page, "Watch the garden for a while.")
+            _wait_stub_took(entry)
+            page.wait_for_timeout(2500)   # well past the hand-off to the socket
+            assert page.evaluate(_BUTTON_JS), f"the sending window lost its Stop button while its reply was held: {page.evaluate(_LIVE_JS)}"
+            run_id = page.evaluate("() => window.OrwellWs.lastRunId()")
+            assert run_id
+
+            # a late end-of-run signal that belongs to an older run
+            page.evaluate("() => window.OrwellWs._handleFrame({ t: 'event', ch: 'chat', seq: 0, d: { done: true, runId: 'older-run' } })")
+            page.wait_for_timeout(800)
+            assert page.evaluate(_SPINNERS_JS) == 1, f"an older run's end-of-run signal cleared this turn's spinner: {page.evaluate(_LIVE_JS)}"
+            assert page.evaluate(_BUTTON_JS), "an older run's end-of-run signal took the Stop button away"
+
+            page.click(".send-btn")
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 0", timeout=20000)
+            page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=20000)
+            deadline = time.time() + 20
+            while time.time() < deadline and not stops:
+                page.wait_for_timeout(100)
+            assert stops and stops[0].endswith(f"/api/chat/stop/{canon}?run_id={run_id}"), f"Stop did not name its own run: {stops} (run {run_id})"
+            deadline = time.time() + 20
+            status = {}
+            while time.time() < deadline:
+                status = page.evaluate("async (id) => (await fetch('/api/chat/stream_status/' + id)).json()", canon)
+                if status.get("status") != "streaming":
+                    break
+                page.wait_for_timeout(200)
+            assert status.get("status") != "streaming", f"the run was not stopped: {status}"
+            gate.set()
+            STUB.script.append({"deltas": ["ownstop-next."], "delay": 0})
+            _type_send(page, "Go and make some tea.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('ownstop-next'))",
+                                   timeout=60000)
+            page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=30000)
+            assert "ownstop-00" not in " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"]), "a stopped held reply is never shown"
+            browser.close()
+    finally:
+        gate.set()
+
+
+@pytest.mark.flaky(reruns=0)
+def test_stop_on_a_streaming_reply_keeps_what_was_shown_and_finishing_frees_the_button(_stack):
+    """ORW-1379: an ordinary (streamed, not held) reply. A turn that finishes frees the button by itself; Stop part-way keeps the text already shown."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, False)
+    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    try:
+        with sync_playwright() as pw:
+            browser, page = _open_game_page(pw, fbase, canon)
+            STUB.script.append({"deltas": ["plainrun-done."], "delay": 0})
+            _type_send(page, "Fold the blanket.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('plainrun-done'))",
+                                   timeout=60000)
+            page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=30000)
+
+            STUB.script.append({"deltas": [f"slowrun-{i:02d}. " for i in range(60)], "delay": 0.5})
+            _type_send(page, "Describe the whole kitchen.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('slowrun-02'))",
+                                   timeout=60000)
+            assert page.evaluate(_BUTTON_JS), "no Stop button while the reply streams"
+            page.click(".send-btn")
+            page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=20000)
+            page.wait_for_timeout(3000)
+            text = " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"])
+            assert "slowrun-02" in text, f"Stop wiped the text already shown: {text[-200:]!r}"
+            assert "slowrun-59" not in text, "the reply kept running after Stop"
+            browser.close()
+    finally:
+        _set_hold(_stack, True)

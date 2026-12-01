@@ -2427,10 +2427,10 @@ def setup_chat_routes(
     # no longer stops it (it's detached), so the Stop button must call this.
     # ------------------------------------------------------------------ #
     @router.post("/api/chat/stop/{session_id}")
-    async def chat_stop(request: Request, session_id: str) -> Dict[str, Any]:
+    async def chat_stop(request: Request, session_id: str, run_id: Optional[str] = None) -> Dict[str, Any]:
         _verify_session_owner(request, session_id)
-        stopped = agent_runs.stop(session_id)
-        return {"stopped": stopped}
+        queued = agent_runs.is_queued(session_id, run_id)  # ORW-1379: the Stop button names the run it means
+        return {"stopped": agent_runs.stop(session_id, run_id), "queued": queued}
 
     # ------------------------------------------------------------------ #
     # GET /api/chat/stream_status — check if a stream is active for a session
