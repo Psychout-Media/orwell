@@ -68,6 +68,14 @@ _run_tmp.start_heartbeat(_RUN_TMP)
 if not os.environ.get("PYTEST_XDIST_WORKER"):  # the controller sweeps folders an earlier killed run left behind (same owner, older than 20 minutes, not in use); workers never do
     _run_tmp.sweep_stale(_REAL_TMP, keep=_RUN_TMP)
 
+# ORW-1378: the LLM I/O archive (src/llm_trace.py: `llm-io.jsonl`), the bg-job files and every other `DATA_DIR`-relative log or ring the suite writes go to a
+# per-process dir INSIDE the private run folder (removed at exit with it), never <checkout>/frontend/data (0.4-1.5 GB per run filled the server's /data).
+# Set unconditionally: a DATA_DIR inherited from a dev shell or the xdist controller must not be shared or point at real data. Tests that need their own
+# data dir still monkeypatch `DATA_DIR` themselves. Production is unchanged (the code reads the same env var).
+_TEST_DATA_DIR = os.path.join(_RUN_TMP, "data")
+os.makedirs(_TEST_DATA_DIR, exist_ok=True)
+os.environ["DATA_DIR"] = _TEST_DATA_DIR
+
 if not _current_db_url or _AUTO_TEST_DB_MARKER in _current_db_url:
     os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(
         tempfile.mkdtemp(prefix=_AUTO_TEST_DB_MARKER), "app.db"
