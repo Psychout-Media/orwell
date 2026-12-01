@@ -5,7 +5,7 @@ an idiom that tripped a guard, or a true claim that must still trip. The test fe
 the verdict with the one the fixture pins. A guard or rule change then shows up as a failing fixture with its card number and reason.
 
 A fixture with `"xfail": "<card>"` pins the verdict we WANT where current main still gets it wrong (a harmless sentence a guard deletes).
-The xfail is strict: when a fix lands the fixture flips to XPASS and fails, which is the signal to delete its `xfail` line.
+The xfail is not strict, so a guard fix in another pull request is never blocked by this file: when a fix lands the fixture reports XPASS, which is the signal to delete its `xfail` line.
 Roles and invented names only; no model, no network, no engine.
 """
 import asyncio
@@ -81,7 +81,7 @@ DECIDERS = {"overseer": _overseer, "clock_misstated": _clock_misstated, "zero_cl
 
 def _params():
     for fx in FIXTURES:
-        marks = [pytest.mark.xfail(strict=True, reason=f"{fx['xfail']}: {fx['why']}")] if fx.get("xfail") else []
+        marks = [pytest.mark.xfail(strict=False, reason=f"{fx['xfail']}: {fx['why']}")] if fx.get("xfail") else []
         yield pytest.param(fx, id=f"{fx['id']}-{fx['card']}", marks=marks)
 
 
