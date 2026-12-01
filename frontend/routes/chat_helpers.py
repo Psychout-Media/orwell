@@ -5239,8 +5239,8 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
     _cur = ["", 0, 0]  # [the sentence being judged, its offset in `text`, its number]; REPORT mode needs all three
 
     def _cut(part, who=""):
-        if report is not None:
-            report.append((_cur[1], _cur[0], who, _cur[2]))
+        if report is not None:  # `part` is what the wall judged (a split quote's tail starts after the closing mark), so the sentence and offset are the cut's own
+            report.append((_cur[1] + len(_cur[0]) - len(part), part, who, _cur[2]))
         else:
             _record_guard_cut("presence-wall", part, user)  # ORW-1208
     if carry is None:

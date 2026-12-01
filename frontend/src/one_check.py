@@ -116,14 +116,17 @@ def ledger_id(rule: str) -> str:
 
 
 READ_TIMEOUT_S = 1.0  # one bounded read, and the one retry of up to as long again (decision O3)
-_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq")
+# Every top-level state field the two converted predicates read: the pre-display facts (`conflict_details` and what it calls, claim_commit) read the _STATE_FIELDS; the presence wall's
+# `_presence_facts` also reads `walkedIn` (the walk-out exemption, ORW-1077); claim_commit reads `playerBed`. `beatSeq` is for the source line. A test derives this list from the predicates' source.
+_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed")
 
 
 async def _default_reader(owner: Any):
     """The cached public state when fresh, else ONE fetch of the engine's game state (single-flight through the read cache). None when there is no game."""
     from src import engine_read_cache
     from src.predisplay_check import _STATE_FIELDS
-    st = engine_read_cache.peek("getGameState", owner, fields=_STATE_FIELDS)
+    fields = tuple(dict.fromkeys(tuple(_STATE_FIELDS) + _SNAPSHOT_FIELDS))
+    st = engine_read_cache.peek("getGameState", owner, fields=fields)
     if st is not None:
         return st
     from src import orwell_engine
