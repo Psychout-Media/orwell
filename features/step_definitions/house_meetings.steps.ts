@@ -233,6 +233,7 @@ async function playMix(on: boolean): Promise<{ share: Counts; scenes: number; me
   sb.session.setHouseMeetingsEnabled(on);
   const mcp = rt.registry.resolver()("player", user);
   await mcp.callTool("createCharacter", { playerName: "The Player", seed: 3, archetype: "floater" });
+  Object.assign((sb.session as unknown as { live: object }).live, { champagneCircle: "done" }); // ORW-1175: an open champagne circle seats the whole house in the living room and holds it, so no house-life scene happens; the week-one mix is read after the circle closes (the narrator's advanceGame), on and off alike
   for (let i = 0; i < 360; i++) await mcp.callTool("noteMessage", { messageId: `${user}-${i}` });
   const counts: Counts = {}; let scenes = 0;
   for (const e of sb.engine.events.queryAll()) if (e.houseLife) { scenes++; counts[e.type] = (counts[e.type] ?? 0) + 1; }

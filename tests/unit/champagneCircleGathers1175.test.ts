@@ -51,3 +51,40 @@ describe("the champagne circle gathers the house (ORW-1175)", () => {
     expect(w.counts?.room ?? w.present.length + 1).toBe(npcs.length + 1);
   });
 });
+
+describe("the gather is voiced as walk-ins (ORW-1175)", () => {
+  type Wa = { sinceSend?: { arrived: string[]; departed: string[] }; present: { id: string; name: string }[]; counts?: { room: number; house: number }; houseEvent?: { kind: string; room?: string } };
+  function scatteredCircle() {
+    const { sb, s } = circleSession();
+    for (let i = 0; i < 80 && s.live.champagneCircle !== "gathered"; i++) {
+      // the house wanders off between every step of the entrances, so the last arrival finds them in other rooms
+      const before = new Map(s.presence);
+      sb.session.livingIds().filter((id) => id !== PLAYER).forEach((id, k) => { if (before.get(id) === "living-room") { s.presence.set(id, SCATTER[k % SCATTER.length]!); } });
+      sb.session.advanceGame();
+    }
+    return { sb, s };
+  }
+  it("tells the narrator who the gather walked in (SINCE YOU SPOKE arrived), and the first-toast room count is the whole house", () => {
+    const { sb, s } = scatteredCircle();
+    expect(s.live.champagneCircle).toBe("gathered");
+    const w = sb.session.whereabouts() as unknown as Wa;
+    const arrived = w.sinceSend?.arrived ?? [];
+    expect(arrived.length).toBeGreaterThan(0);
+    expect(w.sinceSend?.departed).toEqual([]);
+    for (const n of arrived) expect(w.present.map((p) => p.name)).toContain(n); // told as arrivals only while they are really in the room
+    expect(w.counts!.room).toBe(w.counts!.house); // the room count at the first toast is the whole house
+    expect(w.houseEvent).toMatchObject({ kind: "champagne-circle", room: "living-room" });
+  });
+  it("is told once: the player's next message clears the walk-ins", () => {
+    const { sb } = scatteredCircle();
+    expect((sb.session.whereabouts() as unknown as Wa).sinceSend?.arrived.length).toBeGreaterThan(0);
+    sb.session.noteMessage({ messageId: "m-1175-next" });
+    expect((sb.session.whereabouts() as unknown as Wa).sinceSend).toBeUndefined();
+  });
+  it("a house already seated in the living room has nobody to voice", () => {
+    const { sb, s } = circleSession();
+    runToCircle(sb, s);
+    sb.session.noteMessage({ messageId: "m-1175-seated" });
+    expect((sb.session.whereabouts() as unknown as Wa).sinceSend).toBeUndefined();
+  });
+});
