@@ -6872,6 +6872,15 @@ _EVICT_CONTEXT_RE = re.compile(r"\b(?:vot(?:e|es|ed|ing|ers?)|evict\w*|ballots?|
 _EVICT_STRONG_RE = re.compile(r"\b(?:reach(?:es|ed|ing)?|has|have|that'?s|secur(?:es|ed))\s+(?:the\s+|a\s+)?majority\b|\bmajority\s+(?:to\s+evict|vote)\b", re.IGNORECASE)
 
 
+def _turn_is_casting() -> bool:
+    """ORW-1208: True on a framed casting turn (no game yet), so no game-state guard may cut the reply. Never raises."""
+    try:
+        from src.agent_loop import _TURN_IS_CASTING
+        return bool(_TURN_IS_CASTING.get())
+    except Exception:  # failsoft-ok: unknown => the guard applies
+        return False
+
+
 def _committed_vote_claim(rx, text: str) -> bool:
     """ORW-1208: `_committed_claim(rx, ...)` for a vote-result pattern, per sentence, and only where the sentence is about a vote (or is a strong majority form)."""
     for sent in re.split(r"(?<=[.!?\n])", text or ""):
@@ -7185,8 +7194,8 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
     Returns the re-ground directive (and stashes it as the next-turn backstop) when the scene must be
     cut; None otherwise. See the block comment above for the exact jurisdiction + fail-closed rule."""
     try:
-        if not text or not text.strip():
-            return None
+        if not text or not text.strip() or _turn_is_casting():
+            return None  # ORW-1208: a casting reply has no game state to contradict
         _roll_cut_streak(_desync_key(user), _LAST_BEAT_SIG.get(_desync_key(user)))  # ORW-10: a new turn with no cut resets the streak (runs ahead of the cheap gate so prose-only turns count)
         # Cheap synchronous gate — no closed-set OUTCOME claim ⇒ never read the board, never cut prose.
         # A74: N-16 "the competition has started" prose carries no outcome claim, so it also passes when >= 2 distinct start-cue families match (the live read then decides; one cue never does).
@@ -8707,7 +8716,7 @@ async def screen_headcount_wall(user, text: str) -> str:
     Fail-open: any hiccup returns `text` unchanged."""
     try:
         _rn = turn_room_names(user)  # ORW-466: "the Galley is empty" is a room claim too (no engine read)
-        if not text or not text.strip() or not _sentence_has_headcount_claim(text, _rn):
+        if not text or not text.strip() or _turn_is_casting() or not _sentence_has_headcount_claim(text, _rn):
             return text
         ent = await _live_headcount_entrance(user)
         counts = None
