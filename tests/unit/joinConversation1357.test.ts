@@ -105,6 +105,15 @@ describe("ORW-1357 joinConversation on the engine", () => {
     expect(p.presenceZone!.get(PLAYER)).toBe("workout");
   });
 
+  it("A: the forms the shared parser does not read (\"I go sit with X\", \"join X\", \"sit with X\") move the player; a question does not", () => {
+    for (const [t, moves] of [["I go sit with %", true], ["join %", true], ["I sit with %.", true], ["should I go sit with %?", false], ["go to %", true], ["I walk over to %", true]] as Array<[string, boolean]>) {
+      const { s, p, names } = yard({ P: "poolside", H1: "poolside", H2: "workout", H3: "workout" });
+      const r = s.joinConversation({ messageId: "z", text: t.replace("%", names[1]!.split(" ")[0]!) });
+      expect(r.moved, t).toBe(moves ? "player" : "none");
+      expect(p.presenceZone!.get(PLAYER)).toBe(moves ? "workout" : "poolside");
+    }
+  });
+
   it("A refused: an approach to a houseguest in a locked private talk with someone else moves nothing", () => {
     const { s, h, p, names } = yard({ P: "poolside", H1: "poolside", H2: "workout" });
     p.live.playedGame = true;

@@ -155,7 +155,7 @@ import type { StatedReasonView } from "../../ports/GameSession";
 import type { AskToTalkAloneReq, AskToTalkAloneResult } from "../../ports/GameSession";
 import { TALK_ALONE, decideTalkAlone, talkAloneRoom } from "../../engine/talkAlone";
 import { tetherHolds, type TetherMark } from "../../engine/conversationTether";
-import { decideZoneJoin } from "../../engine/zoneJoin";
+import { decideZoneJoin, zoneApproachText } from "../../engine/zoneJoin";
 import type { JoinAnswer } from "../../ports/GameSession";
 import { goalPull, explainDecision, voiceableReason, type GoalPull, type RealReason, type StatedReasonRecord } from "../../engine/agendaDecisions";
 import { memoryLine, fillSubject, appraiseGoal, mayShareCause } from "../../engine/innerLife";
@@ -1455,7 +1455,7 @@ export class GameSessionAdapter implements GameSession {
       id: pid as string, zone: this.seatedZone(pid, room) ?? zonesFor(room)[0]!, asleep: awake ? !awake.has(pid) : false,
     }));
     // Rule A: the player's own words say they go over to X: the engine's existing person-intent parser, matched to a houseguest in this room.
-    const phrase = typeof req.text === "string" && req.text.trim() !== "" ? parsePlayerPersonIntent(req.text, room, this.themedAliases()) : null;
+    const phrase = typeof req.text === "string" && req.text.trim() !== "" ? parsePlayerPersonIntent(zoneApproachText(req.text), room, this.themedAliases()) : null;
     const approachId = phrase ? matchHouseguestName(phrase, occupants.map((o) => ({ ...o, name: this.nameOf(o.id as EntityId) })))?.id : undefined;
     const known = new Set(occupants.map((o) => o.id));
     const hold = this.live.playedGame === true ? this.talkHoldNow() : null;

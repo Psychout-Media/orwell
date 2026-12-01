@@ -244,16 +244,31 @@ _CALL_FORMS = (
 )
 
 
-def call_over_ids(text: Any, people: list) -> list:
-    """Ids of the houseguests the player CALLS OVER by a closed first-person action form ("I call / wave / beckon / motion X over", "I ask / invite / tell X to come over / join me / join us / sit with me / with us", the bare
-    imperative "call X over"); X is the object of the form. Nothing inside quotation marks counts; a clause that denies it calls nobody; coming, comes, joins and every third-person or future form call nobody."""
+#: A call-over (or an approach) counts only as an act done or being done now, stated plainly (a statement or an imperative). A clause is rejected when it asks, supposes, intends, defers, denies or reports.
+_HEDGE_RE = re.compile(r"\b(?:if|when|whether|should|would|could|might|may|maybe|perhaps|want to|wanna|going to|gonna|about to|thinking (?:of|about)|let me know|i'?ll|i will|i'?d|shall)\b", re.I)
+_LATER_RE = re.compile(r"\b(?:earlier|yesterday|before|ago|already|later|tomorrow|tonight|someday|soon|next time|last (?:night|week|time)|once)\b", re.I)
+_REPORT_RE = re.compile(r"\b(?:told|said|says|asked|thought|wished|hoped|promised|heard|swore|wondered)\b", re.I)
+
+
+def act_clauses(text: Any) -> list:
+    """The clauses of the message (quoted speech removed) that state an act plainly: not a question, not a condition or intention (if / should / would / could / might / maybe / want to / going to / ...), not a denial,
+    not about an earlier or later time, not reported speech. Used for every first-person act the zone join reads (the call-over forms and the engine's "go over to X" parse)."""
     if not isinstance(text, str) or not text.strip():
         return []
-    hits = []
-    for ci, clause in enumerate(re.split(r"[.!?;\n]+", _unquoted(text))):
-        c = clause.strip()
-        if not c or _DENY_RE.search(c):
+    out = []
+    for c in re.findall(r"[^.!?;\n]+[.!?;\n]*", _unquoted(text)):
+        body = c.strip()
+        if not body or body.endswith("?") or _HEDGE_RE.search(body) or _DENY_RE.search(body) or _LATER_RE.search(body) or _REPORT_RE.search(body):
             continue
+        out.append(body)
+    return out
+
+
+def call_over_ids(text: Any, people: list) -> list:
+    """Ids of the houseguests the player CALLS OVER by a closed first-person action form ("I call / wave / beckon / motion X over", "I ask / invite / tell X to come over / join me / join us / sit with me / with us", the bare
+    imperative "call X over"); X is the object of the form, and the clause must state the act plainly (`act_clauses`). Nothing inside quotation marks counts; coming, comes, joins and every third-person or future form call nobody."""
+    hits = []
+    for ci, c in enumerate(act_clauses(text)):
         for p in people:
             nm = str(p.get("name") or "").strip()
             if not nm:
@@ -263,7 +278,7 @@ def call_over_ids(text: Any, people: list) -> list:
                 rx = form.replace("NAME", r"(?:" + alt + r")")
                 m = re.search(r"(?<![\w'])" + rx, c, re.I)
                 # "i call Wren over" and the bare imperative at the clause start are the closed forms; "call" elsewhere in a sentence ("they call Wren over") is not.
-                if m and (m.start() == 0 or re.match(r"i\b", m.group(0), re.I) or re.match(r"(?:please|and|then|so)\s*,?\s*$", c[:m.start()], re.I)):
+                if m and (m.start() == 0 or re.match(r"i\b", m.group(0), re.I) or re.match(r"(?:(?:please|and|then|so|first)\s*,?\s*|i\s+(?:\w+\s+){0,3}(?:and|then)\s+)$", c[:m.start()], re.I)):
                     hits.append(((ci, m.start()), str(p.get("id"))))
                     break
     hits.sort(key=lambda h: h[0])
@@ -292,7 +307,8 @@ async def join_conversation_before_narrator(text: Any, user: Optional[str], clie
         addressed = addressed_id(text, people) if people else None
         import uuid
         mid = client_msg_id or f"srv-{uuid.uuid4().hex}"
-        res = await engine.join_conversation(str(mid), user=user, text=text if isinstance(text, str) else None, call_over=call_over, addressed=addressed)
+        act_text = " ".join(act_clauses(text))  # the engine reads "go over to X" only from clauses that state the act plainly
+        res = await engine.join_conversation(str(mid), user=user, text=act_text or None, call_over=call_over, addressed=addressed)
         if not isinstance(res, dict):
             return None
         logger.info("[orwell] zone join user=%s moved=%s refused=%s call_over=%d addressed=%s", user, res.get("moved"), res.get("refused"), len(call_over), bool(addressed))  # ids and counts only, no content

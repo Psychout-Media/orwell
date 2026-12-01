@@ -88,3 +88,17 @@ export function decideZoneJoin(input: ZoneJoinInput, playerId: string): ZoneJoin
   const who = partner?.id ?? awakeAll.find((o) => o.zone === dest)?.id;
   return { moved: "player", zone: dest, with: withAt(dest), ...(who ? { who } : {}), how: "drift", seats: [{ id: playerId, zone: dest }] };
 }
+
+/**
+ * Rule A, the forms the shared person-intent parser does not read ("I go sit with X", "join X", "sit with X"): rewritten to "go to X" for the zone join ONLY, clause by clause, so the shared parser (and with it every
+ * played season) is untouched. A clause that is a question stays as it is (the parser rejects it).
+ */
+export function zoneApproachText(text: string): string {
+  return text.replace(/[^.!?;\n]+[.!?;\n]*/g, (c) => {
+    if (/\?\s*$/.test(c.trim())) return c;
+    const t = c.trim().replace(/[.!]+$/, "");
+    const m = /^(?:i\s+)?(?:(?:go|head|walk)\s+(?:over\s+)?(?:and\s+)?)?(?:sit|stand|hang out|chat|talk)(?:\s+down)?\s+(?:with|next to|by|beside)\s+(.+)$/i.exec(t)
+      ?? /^(?:i\s+)?join\s+(.+)$/i.exec(t);
+    return m ? `go to ${m[1]}. ` : c;
+  });
+}

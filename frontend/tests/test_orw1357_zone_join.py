@@ -173,3 +173,34 @@ def test_the_turn_opts_the_announcement_in_only_with_the_setting_on(monkeypatch)
     monkeypatch.setenv("ORWELL_ZONE_FOLLOWS_PLAYER", "0")
     run(chat_helpers.note_player_message("c2", "u"))
     assert seen == [True, False]
+
+
+# Third pass: a call-over (or approach) counts only as an act stated plainly now.
+ASKED_OR_SUPPOSED = ["should I call Wren over?", "if I wave Wren over she'll hear", "Should I wave Juno over?", "what if I call Tobin over", "maybe I call Ines over", "perhaps I beckon Bram over",
+                     "I want to call Wren over", "I'm going to wave Juno over", "I'm about to call Tobin over", "I was thinking of calling Ines over", "let me know if I should call Bram over",
+                     "whether I call Wren over is up to you", "could I wave Juno over", "would I call Tobin over", "I might call Ines over", "I'll call Bram over", "I told Jo I would call Wren over",
+                     "I don't call Wren over", "I won't wave Juno over", "I never asked Tobin to come over", "I called Wren over earlier", "I called Juno over yesterday", "I waved Tobin over before",
+                     "Jo said I should call Wren over", "they call Wren over", "I tell Wren to come over later", "I wave Wren over tomorrow", 'she said \u201cI call Wren over\u201d', "I asked Jo if I could wave Bram over",
+                     "I wonder whether to call Ines over"]
+PLAIN = ["I wave Wren over.", "I call Wren over and wait", "Call Wren over.", "call over Juno", "I beckon Tobin over", "I motion Ines over", "I ask Bram to come over", "I invite Wren to join me",
+         "I tell Juno to join us", "I ask Tobin to sit with me", "Wave Ines over.", "I smile and call Bram over"]
+
+
+def test_a_question_a_condition_an_intention_a_denial_or_a_report_calls_nobody():
+    for t in ASKED_OR_SUPPOSED:
+        assert pm.call_over_ids(t, PEOPLE) == [], f"wrongly called someone over: {t!r}"
+        assert pm.act_clauses(t) == [] or "?" not in t, t
+    for t in PLAIN:
+        assert pm.call_over_ids(t, PEOPLE), f"missed a plain call-over: {t!r}"
+
+
+def test_the_engine_is_only_given_clauses_that_state_an_act_plainly(monkeypatch):
+    monkeypatch.delenv("ORWELL_ZONE_FOLLOWS_PLAYER", raising=False)
+    for t in ["should I go sit with Wren?", "if I go to Wren she'll hear", "I'll go sit with Wren", "I went over to Wren yesterday", "I don't go to Wren", "I told Jo I would go to Wren"]:
+        eng = FakeEngine()
+        run(pm.join_conversation_before_narrator(t, "u", "m", engine=eng))
+        assert eng.joins[0]["text"] is None, f"the engine was handed a non-act: {t!r}"
+    for t in ["I go sit with Wren.", "I walk over to Wren", "Go to Wren.", "join Wren", "I sit with Wren"]:
+        eng = FakeEngine()
+        run(pm.join_conversation_before_narrator(t, "u", "m", engine=eng))
+        assert eng.joins[0]["text"], f"a plain act was dropped: {t!r}"
