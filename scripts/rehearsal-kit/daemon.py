@@ -20,6 +20,12 @@ REQ, RESP = f"{RUN}/req.json", f"{RUN}/resp.json"
 turnlog = open(f"{RUN}/turnlog.txt", "a"); transcript = open(f"{RUN}/transcript.txt", "a")
 turns_log = open(f"{RUN}/turns.jsonl", "a")   # ORW-109: one JSON line per turn (judge_transcript.py reads it)
 def log(s): turnlog.write(s + "\n"); turnlog.flush()
+from playwright.sync_api import Error as PlaywrightError
+CLICK_MS = 5000   # ORW-932: no click may wait out Playwright's 30 s default and then kill the driver
+def click(do):
+    """Run one bounded click or key press; False (never an exception) when the element would not take it."""
+    try: do(); return True
+    except PlaywrightError: return False
 BUB = """() => [...document.querySelectorAll('#chat-history .msg-ai')].map(el => { const c = el.cloneNode(true);
   c.querySelectorAll('.thinking-content,.thinking,[class*=thinking],.msg-footer').forEach(n=>n.remove());
   return {txt:(c.innerText||'').trim(), think:!!el.querySelector('.thinking-content,.thinking,[class*=thinking]'), done:!!el.querySelector('.msg-footer')}; })"""
@@ -44,19 +50,28 @@ with sync_playwright() as p:
         last = req["n"]; t0 = time.time(); before = len(page.evaluate(BUB))
         if req.get("reload"): page.reload(wait_until="load"); page.wait_for_timeout(5000)
         c = req.get("card")
+        notes = []   # ORW-932: what could not be clicked this turn, reported in resp.json, turns.jsonl and turnlog.txt
+        def note(s): notes.append(s); log(f"{last}\tNOTE {s}"); print("turn", last, "note:", s, flush=True)
         if c:
             opts = page.query_selector_all("#orwell-decision-card .odec-opt")
+            picked = True
             for i in c.get("pick", []):
-                if i < len(opts): opts[i].click(); page.wait_for_timeout(150)
+                if i < len(opts):
+                    if click(lambda: opts[i].click(timeout=CLICK_MS)): page.wait_for_timeout(150)
+                    else: picked = False; note(f"card option {i} not clickable")
             if c.get("text"):
                 ta = page.query_selector("#orwell-decision-card textarea")
                 if ta: ta.fill(c["text"])
-            if page.query_selector("#orwell-decision-card .odec-confirm"): page.click("#orwell-decision-card .odec-confirm")
+            if page.query_selector("#orwell-decision-card .odec-confirm"):
+                if not picked: note("card not confirmed: a pick failed")   # never confirm a choice other than the one asked for
+                elif not click(lambda: page.click("#orwell-decision-card .odec-confirm", timeout=CLICK_MS)): note("card not confirmed: Confirm not clickable")
             log(f"{last}\tCARD {c}\t{time.strftime('%H:%M:%S')}")
         if req.get("text"):
             page.fill("#message", req["text"]); page.wait_for_timeout(300)
-            if page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") == "send": page.click(".send-btn")
-            else: page.keyboard.press("Enter")
+            if page.evaluate("document.querySelector('.send-btn')?.getAttribute('data-mode')") != "send": page.keyboard.press("Enter")
+            elif not click(lambda: page.click(".send-btn", timeout=CLICK_MS)):
+                if click(lambda: page.press("#message", "Enter", timeout=CLICK_MS)): note("send button not clickable: pressed Enter")
+                else: note("message not sent: neither the send button nor Enter worked")
             log(f"{last}\t{req['text']}\t{time.strftime('%H:%M:%S')}")
         page.wait_for_timeout(3000)
         stable = 0; prev = None
@@ -87,8 +102,8 @@ with sync_playwright() as p:
         for x in new: transcript.write(f"--- turn {last} ---\n{x['txt']}\n"); 
         transcript.flush()
         chy = page.evaluate("[...document.querySelectorAll('.ow-chyron')].map(e=>e.innerText.replace(/\\n/g,' | '))"); ann = page.evaluate("window.__ann||[]")
-        json.dump({"n": last, "chyron_dom": chy, "ann_events": ann, "bubbles": [x["txt"] for x in new], "thinkSeen": any(x["think"] for x in new), "card": card, "status": st, "secs": round(time.time()-t0,1)}, open(RESP + ".tmp", "w")); os.replace(RESP + ".tmp", RESP)
+        json.dump({"n": last, "chyron_dom": chy, "ann_events": ann, "bubbles": [x["txt"] for x in new], "notes": notes, "thinkSeen": any(x["think"] for x in new), "card": card, "status": st, "secs": round(time.time()-t0,1)}, open(RESP + ".tmp", "w")); os.replace(RESP + ".tmp", RESP)
         # ORW-109: keep EVERY turn (resp.json holds only the latest): the player's message, the card the player answered, the new public bubbles and the three screen reads.
-        turns_log.write(json.dumps({"n": last, "msg": req.get("text"), "card_req": c, "bubbles": [x["txt"] for x in new], "card": card, "state": board, "status": st,
+        turns_log.write(json.dumps({"n": last, "msg": req.get("text"), "card_req": c, "notes": notes, "bubbles": [x["txt"] for x in new], "card": card, "state": board, "status": st,
                                     "whereabouts": where, "hud_tod": hud_tod, "secs": round(time.time() - t0, 1), "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}) + "\n"); turns_log.flush()
         print("turn", last, "done", round(time.time()-t0), flush=True)

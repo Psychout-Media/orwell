@@ -87,7 +87,7 @@ def test_hint_is_consumed_once_and_expires(monkeypatch):
 def test_move_belt_notes_only_those_who_shared_the_room(monkeypatch):
     _stub(monkeypatch, present=["npc:1"])
     raw = json.dumps({"moves": [{"id": "npc:1", "room": "kitchen"}, {"id": "npc:3", "room": "kitchen"}]})
-    n = _run(al._auto_move_npc("They left.", "hello", ROSTER, "http://x", "m", {}, "o", raw=raw))
+    n = _run(al._auto_move_npc("They left for the kitchen.", "hello", ROSTER, "http://x", "m", {}, "o", raw=raw))
     assert n == 2
     assert fl.consume_walked_out("o") == {"npc:1"}  # npc:3 was never in the room, so it is not a witness
 
