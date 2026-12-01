@@ -61,7 +61,7 @@ describe("with no move held back, the opt-in leaves the off-screen society byte-
         const trace: any[] = [];
         for (let i = 1; i <= 60; i++) {
           await mcp.callTool("noteMessage", wf ? open(`m${i}`) : { messageId: `m${i}` });
-          if (wf) { const v = sess.settleWorld(open(`m${i}`)); if (sess.presence.get(sess.house.player.id)) expectSnapshotIsBoard(sess, v.snapshotId); } else sess.whereabouts(); // the board is read in both runs (reading it is not free of side effects)
+          if (wf) { expect(sess.deferredRoomMoves, `a move was held back before message ${i}'s settle: the premise of this test`).toEqual([]); const v = sess.settleWorld(open(`m${i}`)); expect(v.deferredApplied, `message ${i}`).toBe(0); if (sess.presence.get(sess.house.player.id)) expectSnapshotIsBoard(sess, v.snapshotId); } else sess.whereabouts(); // the board is read in both runs (reading it is not free of side effects)
           if (i === 20) { sess.presence.set(sess.house.player.id, "kitchen"); sess.presenceBase?.set(sess.house.player.id, "kitchen"); openCeremony(sess); sess.gatherForCeremony(true); } // the ceremony seats the player too: a scene change, applied at once
           if (i === 30) { sess.ceremonyBeat = null; sess.ceremonyHeld = null; }
           if (i % 3 === 0) await mcp.callTool("advanceGame", {}).catch(() => undefined);

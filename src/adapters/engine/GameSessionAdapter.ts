@@ -1511,7 +1511,11 @@ export class GameSessionAdapter implements GameSession {
     const hold = this.talkHoldNow();
     const drop = (d: { id: EntityId; cause: MoveCause }, why: string): void => {
       console.warn(`[world-first] waiting move dropped: ${why} (${d.cause.source})`);
-      if (d.cause.source === "approach" && this.live?.approachAsked) delete this.live.approachAsked[d.id]; // the asker never came: the question is not left shown without them
+      if (d.cause.source === "approach" && this.live) { // the asker never came: nothing the approach set up for the narrator or the player is left standing without them
+        if (this.live.approachAsked) delete this.live.approachAsked[d.id]; // the question
+        if (this.live.interruption?.npc === d.id) delete this.live.interruption; // "steps into your conversation: voice the entrance"
+        if (this.live.talkAsk?.npc === d.id) delete this.live.talkAsk; // a rare private-word request they made on the way
+      }
     };
     for (const d of queue) {
       let to = d.to;
