@@ -1086,7 +1086,7 @@ def _note_entrance_frame(user, key, stage, ent) -> bool:
                 named = bool(people) and _TOAST_BATCH_NAMED.get(key) == people
             else:
                 named = bool(sig[2]) and sig[2] in _ARRIVALS_NAMED.get(key, set())
-            voiced = n >= 1 and (named or n >= 2)
+            voiced = n >= 1 and (named or n >= 2 or not sig[2])  # ORW-1220: the player's own entrance has no name in its signature; one framed turn voiced it
             _ENTRANCE_FRAMES[key] = (sig, n + 1, voiced)
     except Exception:
         voiced = False
@@ -7211,11 +7211,11 @@ def engine_true_line(user) -> str:
         return ""
 
 
-def _record_guard_cut(guard_id, text, user=None) -> None:
-    """ORW-1208: one auditable guard-cut record (guard id, sentence hash, chars; never the text). Never raises."""
+def _record_guard_cut(guard_id, text, user=None, chars=None) -> None:
+    """ORW-1208: one auditable guard-cut record (guard id, sentence hash, chars; never the text). Never raises. ORW-1259: ends in the one cut ledger (`guard_cuts.record_cut`)."""
     try:
         from src import guard_cuts
-        guard_cuts.record_cut(guard_id, text, user)
+        guard_cuts.record_cut(guard_id, text, user, chars=chars)
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:_record_guard_cut:1", _fs_exc)
 
@@ -7319,6 +7319,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
             _kept = drop_wrong_tally_sentences(text, live)
             if _kept != text and (not _kept.strip() or not _narration_claims_outcome(_kept, before, live)):  # ORW-504: a segment that IS the wrong tally rewrites to "" (quietly dropped, scene not cut)
                 _SCENE_REWRITE[_dkey] = _kept
+                _record_guard_cut("wrong-tally-sentence", text, user, chars=max(0, len(text) - len(_kept)))  # ORW-1259
                 logger.warning("[orwell] scene circuit-breaker: wrong vote tally in a committed eviction - dropped the tally sentence(s) only, scene kept for user=%s", user)
                 return None
         if directive and _is_early_claim_directive(directive, text, live):
@@ -7334,6 +7335,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
                 _st["n"] += _res[1]
                 _st["orig"], _st["kept"] = _orig_tot, _kept_tot
                 _SCENE_REWRITE[_dkey] = _res[0]
+                _record_guard_cut("early-claim-sentence", text, user, chars=max(0, len(text) - len(_res[0])))  # ORW-1259
                 logger.warning("[orwell] scene circuit-breaker: early ceremony claim - dropped the sentence(s) only, scene kept for user=%s (%s)", user, next((m for m in _EARLY_CLAIM_MARKERS if m in directive), "?"))
                 return None
         if directive:
@@ -8580,7 +8582,7 @@ def _ec_rooms_named(segment: str, room_names=None) -> list:
     return out
 
 
-def _empty_room_claims(text: str, room_names=None) -> list:
+def _empty_room_claims(text: str, room_names=None, narrow: bool = False) -> list:
     """ORW-386: rooms a sentence calls EMPTY ('the kitchen is empty', 'the kitchen, the living room, the dining room - all of them empty', 'an empty kitchen'). The rooms named in the clause that leads to the
     empty word (cut at but/while/except/only/;) are the ones claimed empty. Skips ((asides)). Pure and engine-free."""
     out: list = []
@@ -8588,6 +8590,8 @@ def _empty_room_claims(text: str, room_names=None) -> list:
     for sentence in re.split(r"(?<=[.!?\n])", clean):
         for m in _EC_EMPTY_WORD_RE.finditer(sentence):
             lead = sentence[:m.start()]
+            if narrow and _EC_PROCESS_EMPTY_RE.search(lead):
+                continue  # ORW-1377: "the room starts to empty": a process, not a count
             if _EC_NEG_TAIL_RE.search(lead):
                 continue  # "the kitchen is not empty"
             cuts = list(_EC_EMPTY_CUT_RE.finditer(lead))
@@ -8604,7 +8608,11 @@ def _empty_room_claims(text: str, room_names=None) -> list:
                 tail = re.match(r"\s*(?:the\s+|that\s+|this\s+)?(?:\w+\s+){0,2}?\w+(?:\s+room)?", sentence[m.end():])
                 rooms = _ec_rooms_named(tail.group(0), room_names) if tail else []
                 # "Nobody in this kitchen was going to say it" / "nobody in the house would dare": the group is the SUBJECT of a verb, a figure of speech, not a headcount
-                if rooms and not re.match(r"\s*(?:was|were|is|would|could|will|can|dares?|did|does|has|had|knows?|wants?|cares?|cared|ever|should|needs?|needed|may|might)\b", sentence[m.end() + tail.end():], re.IGNORECASE):
+                rest = sentence[m.end() + tail.end():]
+                # ORW-1377: a bare "No one in the dining room stirs" has the group as the subject of a verb; a presence statement ends its clause ("nobody in the kitchen.", "..., nobody in the yard")
+                if narrow and rooms and not re.match(r"\s*(?:$|[.!?,;:\n)\]*_\u2014\u2013-]|(?:and|but|else|at\s+all|anymore|now|right\s+now|tonight)\b)", rest, re.IGNORECASE) and not re.search(r"\b(?:is|was|are|were)$", m.group(0), re.IGNORECASE):
+                    continue
+                if rooms and not re.match(r"\s*(?:was|were|is|would|could|will|can|dares?|did|does|has|had|knows?|wants?|cares?|cared|ever|should|needs?|needed|may|might)\b", rest, re.IGNORECASE):
                     out.append(_EcClaim("empty", 0, sentence.strip()[:100], tuple(rooms)))
                 continue
             if not is_nobody and not _EC_EMPTY_PRED_TAIL_RE.search(lead):
@@ -8622,6 +8630,19 @@ def _empty_room_claims(text: str, room_names=None) -> list:
     return out
 
 
+_EC_PROCESS_EMPTY_RE = re.compile(r"\b(?:start(?:s|ed|ing)?|begin(?:s|ning)?|began|about)\s+to\s+$", re.IGNORECASE)  # ORW-1377: read on the words right BEFORE the empty word only
+_EC_COMPETITION_RE = re.compile(r"\b(?:wall|platform|rounds?|competition|comp|challenge|endurance|hoh|veto|keys?)\b", re.IGNORECASE)
+_EC_HOUSE_SCOPE_RE = re.compile(r"\bin\s+(?:the|this)\s+(?:house|game)\b", re.IGNORECASE)  # a claim that names the house or the game as its scope yields no allowance
+_EC_ALL_PRESENT_RE = re.compile(r"\b(?:all\s+(?:that|there)\s+(?:is|are|remain\w*)(?:\s+left)?|the\s+only\s+(?:ones|people|three|two|four|five|six)|only\s+ones|(?:nobody|no\s+one)\s+else|and\s+no\s+one\s+else)\b", re.IGNORECASE)
+
+
+def _ec_clause(text: str, pos: int) -> str:
+    """ORW-1377: the clause (cut at . ! ? ; , and line breaks) around `pos`: the scope of an exclusion is the claim's own clause, never the whole sentence."""
+    a = max((text.rfind(ch, 0, pos) for ch in ".!?;,\n"), default=-1)
+    b = [k for k in (text.find(ch, pos) for ch in ".!?;,\n") if k >= 0]
+    return text[a + 1:(min(b) if b else len(text))]
+
+
 def _ec_num(word: str) -> Optional[int]:
     w = (word or "").lower()
     if w.isdigit():
@@ -8629,11 +8650,13 @@ def _ec_num(word: str) -> Optional[int]:
     return _HC_NUMBER_WORDS.get(w)
 
 
-def _engine_count_claims(text: str, room_names=None) -> list:
-    """Every ENGINE-checkable count STATEMENT in `text` (kinds room / others / house / votes). Pure and engine-free. `room_names` (ORW-466): the season's themed room names."""
+def _engine_count_claims(text: str, room_names=None, narrow: bool = True) -> list:
+    """Every ENGINE-checkable count STATEMENT in `text` (kinds room / others / house / votes). Pure and engine-free. `room_names` (ORW-466): the season's themed room names.
+    ORW-1377: `narrow` (the default) keeps only an explicit statement of how many are present, by the FORM of the claim (speech handling is exactly main's): no sub-group ("the three of us"),
+    no pair idiom ("the two of you"), no competition standing ("still standing"), no process ("starts to empty"). `narrow=False` is the old reading, used only to COUNT what narrowing let through."""
     if not text:
         return []
-    out = _empty_room_claims(text, room_names)
+    out = _empty_room_claims(text, room_names, narrow)
     if not _HC_NUM_RE.search(text):
         return out
     for m in _EC_ASLEEP_RE.finditer(text):
@@ -8655,9 +8678,11 @@ def _engine_count_claims(text: str, room_names=None) -> list:
         anchored = bool(m.group(1) or m.group(3))
         if n == 2 and not anchored:
             continue  # "the two of us": a pair, not the room
+        if narrow and not anchored and not re.match(r"(?:all|only)\s", m.group(0), re.IGNORECASE) and not _EC_ALL_PRESENT_RE.search(re.split(r"[.!?\n]", text[m.start():], maxsplit=1)[0]):
+            continue  # ORW-1377: "the three of us", "just the five of us": a sub-group unless the sentence says they are ALL (all / only / there are / in here)
         if _EC_SUBGROUP_RE.match(text[m.end():]):
             continue  # "the three of us should ...": a subgroup, not a headcount
-        out.append(_EcClaim("room", n, m.group(0).strip()))
+        out.append(_EcClaim("room", n, m.group(0).strip(), tuple(_ec_rooms_named(m.group(3) or "", room_names)) if narrow else ()))
     for m in _EC_OTHER_RE.finditer(text):
         n = _ec_num(m.group(1))
         if n is not None and n >= 2:  # ORW-1021: "the other one" is a pronoun phrase ("this one or the other one"), never a headcount (5 dev holds, the engine had 0 to 12 others)
@@ -8667,9 +8692,13 @@ def _engine_count_claims(text: str, room_names=None) -> list:
         if n is None or n < 2:
             continue
         who = re.sub(r"\s+", " ", m.group("who").lower())
-        out.append(_EcClaim("house" if who in ("of us", "of you") else "house-loose", n, m.group(0).strip()))  # "of you" says the player is in the count too
+        if narrow and re.search(r"\bstanding\s*$", m.group(0), re.IGNORECASE) and _EC_COMPETITION_RE.search(_ec_clause(text, m.start())) and not _EC_HOUSE_SCOPE_RE.search(_ec_clause(text, m.start())):
+            continue  # ORW-1377: "still standing at the wall": a competition's standings (competition words in the claim's own clause), not a house count
+        out.append(_EcClaim("house" if who in ("of us", "of you") else "house-loose", n, m.group(0).strip(), ("pair",) if narrow and n == 2 and who in ("of us", "of you") and not _EC_HOUSE_SCOPE_RE.search(_ec_clause(text, m.start())) else ()))  # "of you" says the player is in the count too
     for m in _EC_GATHERED_RE.finditer(text):
         n = _ec_num(m.group(1))
+        if narrow and re.search(r"\bstill\s+standing\b", m.group(0), re.IGNORECASE) and _EC_COMPETITION_RE.search(_ec_clause(text, m.start())) and not _EC_HOUSE_SCOPE_RE.search(_ec_clause(text, m.start())):
+            continue  # ORW-1377: a competition's standings
         if n is not None and n >= 3:  # a pair or less is no gathering
             out.append(_EcClaim("room-gathered", n, m.group(0).strip()))
     for m in _EC_VOTES_RE.finditer(text):
@@ -8698,7 +8727,7 @@ def _engine_counts_of(whereabouts) -> Optional[dict]:
         return {"room": c["room"], "others": c["others"], "house": c["house"],
                 "voters": v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None,
                 "asleep": a if isinstance(a, int) and not isinstance(a, bool) and a >= 0 else None,
-                "rooms": rooms, **({"room_names": room_names_of(whereabouts)} if room_names_of(whereabouts) else {})}  # ORW-466: the season's room names, for the re-ground wording
+                "rooms": rooms, "own_room": str(whereabouts.get("room") or ""), **({"room_names": room_names_of(whereabouts)} if room_names_of(whereabouts) else {})}  # ORW-466: the season's room names, for the re-ground wording
     except Exception:
         return None
 
@@ -8707,6 +8736,8 @@ def _engine_count_ok(claim, c: dict) -> bool:
     """Does the engine's count back this stated count? A tally may carry one extra ballot (the HOH breaks a tie)."""
     n = claim.n
     if claim.kind == "room":
+        if claim.rooms and c.get("own_room") and c["own_room"] not in claim.rooms:
+            return True  # ORW-1377: a count anchored to ANOTHER room than the player's is not the number this guard compares
         # ORW-1021: an unanchored "all sixteen of us" at a gathering is the whole house, not a count of this room (a room claim needs the "in here" anchor to bind to the room)
         return n == c["room"] or (n == c["house"] and not _EC_ROOM_ANCHOR_TAIL_RE.search(claim.text))
     if claim.kind == "room-gathered":
@@ -8714,7 +8745,8 @@ def _engine_count_ok(claim, c: dict) -> bool:
     if claim.kind == "others":
         return n in (c["others"], c["others"] - 1)  # the speaker may be one of the others
     if claim.kind == "house":
-        return n == c["house"]
+        # ORW-1377: "the two of you" is the player plus one other: acceptable only when the engine agrees (a room of two); compared like with like otherwise
+        return n == c["house"] or ("pair" in claim.rooms and c["room"] == 2)
     if claim.kind == "house-loose":
         return n in (c["house"], c["house"] - 1)  # "houseguests"/"people" may leave the player out
     if claim.kind == "votes":
@@ -8729,12 +8761,23 @@ def _engine_count_ok(claim, c: dict) -> bool:
     return True
 
 
-def _engine_count_mismatch(text: str, c: Optional[dict], claims=None):
+def _engine_count_mismatch(text: str, c: Optional[dict], claims=None, user=None):
+    """The first stated count the engine contradicts, or None. ORW-1377: when nothing is held, what the OLD (wider) reading would have held and the narrowed one let through is only COUNTED
+    (ledger rule `engine-count-narrowed`; a number, never the text)."""
     if not c:
         return None
     for claim in (_engine_count_claims(text, c.get("room_names")) if claims is None else claims):
         if not _engine_count_ok(claim, c):
             return claim
+    try:
+        kept = {(k.kind, k.n) for k in (_engine_count_claims(text, c.get("room_names")) if claims is None else claims)}
+        would = [k for k in _engine_count_claims(text, c.get("room_names"), narrow=False)
+                 if (claims is None or k.kind in _PREMIERE_COUNT_KINDS) and (k.kind, k.n) not in kept and not _engine_count_ok(k, c)]
+        if would:
+            from src import guard_cuts
+            guard_cuts.record_would_cut("engine-count-narrowed", len(would), user)
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_engine_count_mismatch:1", _fs_exc)
     return None
 
 
@@ -8788,13 +8831,12 @@ async def screen_headcount_wall(user, text: str) -> str:
     Fail-open: any hiccup returns `text` unchanged."""
     try:
         _rn = turn_room_names(user)  # ORW-466: "the Galley is empty" is a room claim too (no engine read)
-        if not text or not text.strip() or _turn_is_casting() or not _sentence_has_headcount_claim(text, _rn):
+        # ORW-1377: the cheap pre-filter reads the OLD (wide) claims so a sentence the narrowed predicate lets through is still COUNTED (`engine-count-narrowed`); the same engine read as before
+        if not text or not text.strip() or _turn_is_casting() or not (_headcount_claims(text) or _engine_count_claims(text, _rn, narrow=False)):
             return text
         ent = await _live_headcount_entrance(user)
         counts = None
         if ent is None:
-            if not _engine_count_claims(text, _rn):
-                return text
             counts = await _live_engine_counts(user)
             if counts is None:
                 return text
@@ -8808,13 +8850,13 @@ async def screen_headcount_wall(user, text: str) -> str:
                     _note_headcount_hold(user, bad, ent)
                     _record_guard_cut("headcount-wall", part, user)  # ORW-1208
                     continue  # DROP — a count the engine contradicts never reaches the player
-                pbad = _engine_count_mismatch(part, counts, [c for c in _engine_count_claims(part, _rn) if c.kind in _PREMIERE_COUNT_KINDS])  # ORW-1094
+                pbad = _engine_count_mismatch(part, counts, [c for c in _engine_count_claims(part, _rn) if c.kind in _PREMIERE_COUNT_KINDS], user=user)  # ORW-1094
                 if pbad is not None:
                     _note_engine_count_hold(user, pbad, counts)
                     _record_guard_cut("engine-count-wall", part, user)  # ORW-1208
                     continue
             else:
-                ebad = _engine_count_mismatch(part, counts)
+                ebad = _engine_count_mismatch(part, counts, user=user)
                 if ebad is not None:
                     _note_engine_count_hold(user, ebad, counts)
                     _record_guard_cut("engine-count-wall", part, user)  # ORW-1208
@@ -8838,7 +8880,7 @@ async def screen_streamed_headcount(user, sentence: str) -> bool:
         ent = await _live_headcount_entrance(user)
         if ent is None and eclaims:
             counts = await _live_engine_counts(user)
-            ebad = _engine_count_mismatch(sentence, counts, eclaims)
+            ebad = _engine_count_mismatch(sentence, counts, eclaims, user=user)
             if ebad is None:
                 return True
             _note_engine_count_hold(user, ebad, counts)
@@ -8848,7 +8890,7 @@ async def screen_streamed_headcount(user, sentence: str) -> bool:
             pclaims = [c for c in eclaims if c.kind in _PREMIERE_COUNT_KINDS]  # ORW-1094: entrances and the toast check these too
             if ent is not None and pclaims:
                 counts = await _live_engine_counts(user)
-                pbad = _engine_count_mismatch(sentence, counts, pclaims)
+                pbad = _engine_count_mismatch(sentence, counts, pclaims, user=user)
                 if pbad is not None:
                     _note_engine_count_hold(user, pbad, counts)
                     return False
@@ -10032,8 +10074,12 @@ def _premiere_arrival_due(user, game_state, player_msg) -> bool:
             if not _entrance_release_resolved(user, game_state):
                 return False
             return True  # ORW-997: a watch-only circle flows - any player message brings the next batch once the one on the board is voiced; the player's own words ride the same reply
-        if ent.get("playerEntrance") or not ent.get("total") or int(ent.get("index") or 0) >= int(ent.get("total") or 0):
-            return False  # the player's own entrance is the narrator's to voice; nobody left to release
+        if not ent.get("total") or int(ent.get("index") or 0) >= int(ent.get("total") or 0):
+            return False  # nobody left to release
+        # ORW-1220: the engine view says `playerInside` / `playerPosition` (1-based); it never carried the `playerEntrance` this guard used to read. When the next slot is the PLAYER'S OWN walk-in, it is committed
+        # on this turn, before the reply, so the narrator is framed on it and stages it (it used to ride the lull cadence and land silently on a later message).
+        if ent.get("playerInside") is False and int(ent.get("index") or 0) == int(ent.get("playerPosition") or 0) - 1:
+            return True
         turns = _al._TURNS_SINCE_PROGRESS.get(_al._belt_key(user), 0) + 1
         due, _ = _al._entrance_pacing(turns, player_msg or "", False, False, stage="entrances")
         return bool(due)
@@ -12277,6 +12323,15 @@ async def build_chat_context(
     # call, keyed by the send's clientMsgId (retry / two-window re-drive is idempotent). Fail-soft.
     _vote_beat_turn = (not incognito) and (consume_vote_beat_cue(message, user) or consume_draw_beat_cue(message, user)
                                            or consume_ceremony_result_beat_cue(message, user) or consume_decision_beat_cue(message, user))  # ORW-919: + veto ceremony, decision  # ORW-771: a vote-beat turn is not a player message
+    try:  # ORW-1336 / ORW-1335: the player's own line rides the moment-prompt request (who it is aimed at, who it asks about); a vote-beat or incognito turn carries none
+        from src import orwell_engine as _oe_pl
+        if not incognito and not _vote_beat_turn:
+            _pl_prev = next((_game_narration(m.content) for m in reversed(_current_season_rows(getattr(sess, "history", None))) if getattr(m, "role", None) == "assistant" and isinstance(m.content, str)), None)
+            _oe_pl.set_player_line(user, message, _pl_prev)
+        else:
+            _oe_pl.set_player_line(user, None)
+    except Exception:  # failsoft-ok: the address read is presentation only; the turn goes on without it
+        logger.debug("[orw-1336] player line not stashed", exc_info=True)
     if not incognito and not _vote_beat_turn:
         await note_player_message(client_msg_id, user, session_id)
         # ORW-419 (intent-first moves): the engine resolves the player's OWN move from their words BEFORE the narrator's moment
@@ -12901,7 +12956,7 @@ def _plain_think_fallback(text: str, game: bool):
 
 def clean_thinking_for_save(
     content: str, metadata: dict | None = None, reasoning: str = "", *, game: bool = False,
-    cut_off: bool = False,
+    cut_off: bool = False, owner=None, session_id=None,
 ) -> tuple[str, dict]:
     """Extract thinking from content into metadata. Use for save paths that bypass save_assistant_response.
 
@@ -12921,6 +12976,8 @@ def clean_thinking_for_save(
         content = _strip_partial_think_tag(content)
     info = (_split_game_reasoning(content, cut_off=cut_off) if game else None) or _plain_think_fallback(content, game)
     if info:
+        if game and cut_off and info.get("thinking"):  # ORW-1259: a stopped partial moves text into the reasoning store: one ledger line, never the text
+            _ledger_save_split("save-stopped-partial-split", info, owner, session_id)
         if info.get("thinking"):
             md["thinking"] = info["thinking"]
         if info.get("time"):
@@ -12935,7 +12992,7 @@ def clean_thinking_for_save(
 
 def save_stopped_partial(sess, session_manager, partial: str, base_metadata: dict | None = None, *,
                          reasoning: str = "", game: bool = False, game_moment: Optional[str] = None, game_week: Optional[int] = None, game_day: Optional[int] = None,
-                         announcements: Optional[list] = None, incognito: bool = False):
+                         announcements: Optional[list] = None, incognito: bool = False, owner=None, session_id=None):
     """Persist the partial reply of a turn the client disconnected from (Stop, a dropped connection):
     the ONE save both `chat_routes` disconnect handlers use, so their thinking handling cannot drift.
 
@@ -12945,7 +13002,7 @@ def save_stopped_partial(sess, session_manager, partial: str, base_metadata: dic
     rest reasoning). A game partial left with nothing to show (no narration, no reasoning, no owed cards) is
     not saved, so a reload never shows a blank bubble. M2-6: `game_moment` stamps the in-world moment; the
     announcement cards the player was shown survive a cut-short turn. Returns the saved ChatMessage, or None."""
-    content, md = clean_thinking_for_save(partial, base_metadata, reasoning=reasoning, game=game, cut_off=True)
+    content, md = clean_thinking_for_save(partial, base_metadata, reasoning=reasoning, game=game, cut_off=True, owner=owner, session_id=session_id)
     if game_moment:
         md["game_moment"] = game_moment
     if isinstance(game_week, int) and not isinstance(game_week, bool) and game_week > 0:
@@ -12961,6 +13018,94 @@ def save_stopped_partial(sess, session_manager, partial: str, base_metadata: dic
     if not incognito:
         session_manager.save_sessions()
     return message
+
+
+def _ledger_save_split(rule: str, info: dict, owner, session_id) -> None:
+    """ORW-1259: text a save moved out of the reply into the reasoning store: one ledger line (characters, never the text), written into this turn's row. Never raises."""
+    try:
+        from src import guard_cuts
+        guard_cuts.record_save_cut(rule, len(info.get("thinking") or ""), owner, session_id)
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_ledger_save_split:1", _fs_exc)
+
+
+def _round_join_exact(rounds) -> str:
+    """What a reload paints from `metadata.round_texts`, character for character: each round's narration (think markup removed, as `withhold_game_reasoning` does), the non-blank ones trimmed and
+    joined by a blank line."""
+    parts = []
+    for t in rounds:
+        n = _game_narration(t) if isinstance(t, str) else ""
+        if isinstance(n, str) and n.strip():
+            parts.append(n.strip())
+    return "\n\n".join(parts)
+
+
+def _round_join_norm(rounds) -> str:
+    """`_round_join_exact` with whitespace collapsed: the comparison that decides whether the two stores disagree at all."""
+    return " ".join(_round_join_exact(rounds).split())
+
+
+def _rebuild_round_texts(content: str, rounds: list):
+    """ORW-1259 (R5-3): round texts rebuilt from the text that was sent, or None when that cannot be done EXACTLY. Same number of rounds (a tool event's round number indexes them). Each round's sentences
+    are matched, in order, to the stored text's; a round with no match becomes empty; the stored text is then cut at the place each kept round's first matched sentence starts, so the pieces are slices
+    of the stored text itself (nothing added, no new paragraph break). The result must join, the way a reload joins, to the stored text exactly; if it does not, None (the caller logs the mismatch only)."""
+    target = (content or "").strip()
+    if not target:
+        return None
+    base = (content or "").find(target)
+    sents, off = [], 0
+    for x in re.split(r"(?<=[.!?\n])", content or ""):
+        if x:
+            sents.append((off, x))
+            off += len(x)
+    nrm = lambda x: " ".join(x.split())
+    i = 0
+    firsts = []   # per round: stored offset of its first matched sentence, or None
+    for t in rounds:
+        n = _game_narration(t) if isinstance(t, str) else ""
+        first = None
+        for part in ([x for x in re.split(r"(?<=[.!?\n])", n) if x] if isinstance(n, str) else []):
+            if not nrm(part):
+                continue
+            j = next((k for k in range(i, len(sents)) if nrm(sents[k][1]) == nrm(part)), -1)
+            if j < 0:
+                continue
+            if first is None:
+                first = sents[j][0]
+            i = j + 1
+        firsts.append(first)
+    kept = [k for k, f in enumerate(firsts) if f is not None]
+    out = ["" for _ in rounds]
+    if not kept:
+        if not rounds:
+            return None
+        out[-1] = target
+    else:
+        starts = [base] + [firsts[k] for k in kept[1:]]
+        ends = starts[1:] + [base + len(target)]
+        for k, a0, a1 in zip(kept, starts, ends):
+            out[k] = (content or "")[a0:a1].strip()
+    return out if _round_join_exact(out) == target else None
+
+
+def _reconcile_round_texts(md: dict, content: str, owner, msg_id=None) -> None:
+    """ORW-1259 (R5-3): at save, `metadata.round_texts` joined the way a reload joins them must equal the stored text. On a mismatch: one ledger line with both lengths, and the round texts are rebuilt
+    from the text that was sent, so a reload shows what the player saw. Only a game turn with tool events carries round texts; anything else is untouched. Never raises."""
+    try:
+        rounds = md.get("round_texts")
+        if not (isinstance(rounds, list) and md.get("tool_events")):
+            return
+        stored = " ".join((content or "").split())
+        joined = _round_join_norm(rounds)
+        if joined == stored:
+            return
+        from src import guard_cuts
+        guard_cuts.record_round_text_mismatch(owner, len(stored), len(joined), None, msg_id)
+        rebuilt = _rebuild_round_texts(content or "", rounds)
+        if rebuilt is not None:  # only an exact rebuild replaces the stored rounds; otherwise the mismatch is logged and counted, and nothing is rewritten
+            md["round_texts"] = rebuilt
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_reconcile_round_texts:1", _fs_exc)
 
 
 def save_assistant_response(
@@ -12985,6 +13130,7 @@ def save_assistant_response(
     brief_seen: dict = None,
     game_week: int = None,
     game_day: int = None,
+    owner=None,
 ):
     """Add assistant response to session history. In incognito mode, keeps in-memory context but skips DB persistence.
 
@@ -13043,7 +13189,13 @@ def save_assistant_response(
     # Extract thinking into metadata (don't pollute message content with <think> tags)
     if game:
         full_response = _strip_partial_think_tag(full_response)  # ORW-230: the token cap can land inside a tag
-    _think_info = (_split_game_reasoning(full_response) if game else None) or _plain_think_fallback(full_response, game)
+    _think_info = (_split_game_reasoning(full_response) if game else None)
+    if _think_info and _think_info.get("thinking"):
+        _ledger_save_split("save-think-block", _think_info, owner, session_id)  # ORW-1259: the think block of a game reply never shows; counted apart from reply text
+    if not _think_info:
+        _think_info = _plain_think_fallback(full_response, game)
+        if game and _think_info and _think_info.get("thinking"):  # ORW-1259 (R5-2): reply text moved to the reasoning store at save is a removal like any other: ledger line, never the text
+            _ledger_save_split("save-reasoning-split", _think_info, owner, session_id)
     if _think_info:
         if _think_info.get("thinking"):
             md["thinking"] = _think_info["thinking"]
@@ -13073,6 +13225,8 @@ def save_assistant_response(
         if not md.get("thinking"):
             return None
         _content = ""
+    if game:
+        _reconcile_round_texts(md, _content, owner, session_id)  # ORW-1259 (R5-3): the stored text and metadata.round_texts must agree
     sess.add_message(ChatMessage("assistant", _content, metadata=md))
 
     if not incognito:
