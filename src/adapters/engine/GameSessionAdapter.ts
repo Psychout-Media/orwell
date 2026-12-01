@@ -32,6 +32,7 @@ import { humanizeIds, humanizeForRetrospective, tidyPathwaySlugs } from "./human
 import { singlePickId } from "./decisionFields";
 import type { GameEvent } from "../../domain/event";
 import { assignRooms, zoneFor, type MovementIntent, type MovementPull } from "../../engine/presence";
+import { ROOM_EVENTS_MAX, classifyPlan, cueFor, isMoveCategory, kindForSource, type MoveCategory, type PublicKind, type RoomEvent } from "../../engine/roomEvents";
 import { moodWord, voiceFingerprint, repairVoiceConflicts } from "../../engine/voice";
 import { tellsOf, narratedTellsOf, refreshTells, tellChannel } from "../../engine/tells";
 import { MOOD_CONTAGION, catchScales, shockOf } from "../../engine/moodContagion";
@@ -1456,6 +1457,37 @@ export class GameSessionAdapter implements GameSession {
   /** The view each settled message got (the last two), so a retried id returns it unchanged. */
   private settledViews: Array<{ messageId: string; view: SettleWorldView }> = [];
 
+  /** S3 (TC-2.5): the latest engine moves with their reason category and public cue (memory-only, bounded; recorded only while a world-first message is open, so a game without the setting keeps no log). */
+  private roomEvents: RoomEvent[] = [];
+  private roomEventsRefused = 0;
+  /** The recorded moves, oldest first. Every `cue` is a render of the fixed cue table; the hidden reason is never in here. */
+  roomEventLog(): readonly RoomEvent[] { return this.roomEvents.map((e) => ({ ...e })); }
+  /** Counters for the `[world-first]` log: moves by category and moves refused for lacking a category. */
+  roomEventStats(): { byCategory: Record<string, number>; refused: number } {
+    const byCategory: Record<string, number> = {};
+    for (const e of this.roomEvents) byCategory[e.category] = (byCategory[e.category] ?? 0) + 1;
+    return { byCategory, refused: this.roomEventsRefused };
+  }
+  /** S3: after the weighted pass and the holds, give each real mover a category (the pass's own reading, or the hold that put them there); one with none is put back where it was and counted. */
+  private recordWeightedMoves(prev: Occupancy, next: Map<EntityId, Room>, reasons: Map<EntityId, MoveCategory>, zones: Map<EntityId, Zone>, me: EntityId): void {
+    const hold = this.talkHoldNow();
+    for (const [id, room] of next) {
+      const was = prev.get(id);
+      if (id === me || was === undefined || was === room) continue;
+      const category: MoveCategory | undefined = reasons.get(id) ?? (hold && id === hold.npc ? "summoned" : hold?.private && was === hold.room ? "scarcity" : undefined);
+      if (!category) { next.set(id, was); zones.delete(id); this.roomEventsRefused++; console.warn("[world-first] move refused: no reason category"); continue; }
+      this.recordRoomMove(id, was, room, category, hold && id === hold.npc ? "summoned" : "plain");
+    }
+  }
+  /** Record one applied move. The destination is named in the cue only when the player could see where the houseguest went (their own room, next door, or in their sightline). */
+  private recordRoomMove(id: EntityId, from: Room | undefined, to: Room, category: MoveCategory, kind: PublicKind): void {
+    if (this.worldFirstTurn === null || from === to) return;
+    const mine = this.house ? this.presence?.get(this.house.player.id) : undefined;
+    const inView = mine !== undefined && (to === mine || (HOUSE_ADJACENCY.get(mine) ?? []).includes(to) || areVisible(mine, to));
+    const msg = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1]! : "";
+    const at = this.inGameAbsHour();
+    this.roomEvents = [...this.roomEvents, { id, from, to, category, kind, cue: cueFor(kind, inView ? to : undefined, (r) => this.roomRefOf(r)), atMinute: at === undefined ? 0 : Math.round(at * 60), msg }].slice(-ROOM_EVENTS_MAX);
+  }
   /**
    * Every ENGINE-initiated houseguest move goes through here (walk-out, tour placement, ceremony gather, the premiere's call to the circle, an approach). With no world-first turn open (or no snapshot frozen) it does exactly what
    * the call sites did before: set the room, reset the tenure, clear the zone (and the calibration base where the site did). While a snapshot is frozen a move whose `from` or `to` is the player's room is deferred instead
@@ -1464,6 +1496,7 @@ export class GameSessionAdapter implements GameSession {
   private engineMoveNpc(id: EntityId, to: Room, cause: MoveCause, opts: { base?: boolean; atOnce?: boolean; bare?: boolean } = {}): boolean {
     const presence = this.presence;
     if (!presence) return false;
+    if (this.worldFirstTurn !== null && !isMoveCategory(cause?.category)) { this.roomEventsRefused++; console.warn("[world-first] move refused: no reason category"); return false; } // S3: a move with no category stays put and is counted
     const wf = this.worldFirstTurn !== null && this.frozen !== null;
     if (wf) {
       this.supersedeQueued(id, cause.source);
@@ -1482,6 +1515,7 @@ export class GameSessionAdapter implements GameSession {
       }
       if (opts.atOnce && this.house && (cause.source === "ceremony-gather" || cause.source === "premiere-circle") && !this.pendingProduction.some((p) => p.id === id)) this.pendingProduction.push({ id, groupId: `production:${cause.source}` });
     }
+    this.recordRoomMove(id, presence.get(id), to, cause.category, kindForSource(cause.source));
     this.applyNpcMove(id, to, opts.base === true, opts.bare === true);
     return true;
   }
@@ -1514,6 +1548,7 @@ export class GameSessionAdapter implements GameSession {
       if (hold?.private && to === hold.room && d.id !== hold.npc) { drop(d, "private-talk-room"); continue; }
       if (this.presence.get(d.id) !== d.from) { drop(d, "moved-since"); continue; }
       if (this.presence.get(d.id) === to) { drop(d, "already-there"); continue; }
+      this.recordRoomMove(d.id, this.presence.get(d.id), to, d.cause.category, kindForSource(d.cause.source));
       this.applyNpcMove(d.id, to, false, d.bare === true);
       moved.push(d.id);
     }
@@ -1562,6 +1597,7 @@ export class GameSessionAdapter implements GameSession {
     const view: SettleWorldView = { snapshotId: snap.snapshotId, minutes: this.worldFirstMinutes, deferredApplied: moved.length };
     this.settledViews = [...this.settledViews, { messageId: id, view }].slice(-2);
     if (moved.length > 0) this.persist();
+    const rs = this.roomEventStats(); console.warn(`[world-first] moves byCategory=${JSON.stringify(rs.byCategory)} refused=${rs.refused}`); // S3: measured for S4/S11 (counts of the latest 64 moves)
     console.warn(`[world-first] settle deferredApplied=${moved.length} waitTurns=${moved.length > 0 ? 1 : 0}`); // measured for slice S2: every deferred move waits exactly one turn by construction
     return view;
   }
@@ -8065,7 +8101,7 @@ export class GameSessionAdapter implements GameSession {
       const existing = pulls.find((p) => p.target === holder);
       if (existing) { if (!existing.avoid) existing.weight *= 1 + ROUTINES.playerHauntGain; continue; }
       if (this.rel.bondStrength(id, holder) < neutralBond) continue;
-      pulls.push({ target: holder, weight: MOVEMENT_INTENT.minCharge * (1 + ROUTINES.playerHauntGain), avoid: false });
+      pulls.push({ target: holder, weight: MOVEMENT_INTENT.minCharge * (1 + ROUTINES.playerHauntGain), avoid: false, routine: true });
     }
   }
 
@@ -8288,6 +8324,7 @@ export class GameSessionAdapter implements GameSession {
     // issue #792: the weighted pass seats sub-zones into THIS map (drift reads the prior seating). The base
     // pass passes no `zonesOut` ⇒ seats nothing ⇒ draws nothing extra on the shared stream (calibration-safe).
     const nextZone = new Map<EntityId, Zone>();
+    const reasons = this.worldFirstTurn !== null ? new Map<EntityId, MoveCategory>() : undefined; // S3: only a world-first turn asks the weighted pass for its reasons (absent => no work, byte-identical)
     const assign = (previous: Occupancy | null, weighted: boolean): Map<EntityId, Room> => {
       const stream = weighted ? this.movementRng() : (rng ?? this.movementRng());
       // 0076: present company holds the player's live scene — but ONLY in the weighted, player-facing view
@@ -8303,7 +8340,8 @@ export class GameSessionAdapter implements GameSession {
       // their real room; the engine drives only the NPCs around the held player.
       const pinRoom = weighted ? playerRoom : basePlayerRoom;
       const pinned = pinRoom ? new Map<EntityId, Room>([[me, pinRoom]]) : null;
-      return assignRooms(this.presenceActive().filter((id) => id !== me), previous, this.presenceDeps(stream, weighted, sceneRoom, zonesOut, prevZones), pinned);
+      const deps = this.presenceDeps(stream, weighted, sceneRoom, zonesOut, prevZones);
+      return assignRooms(this.presenceActive().filter((id) => id !== me), previous, weighted && reasons ? { ...deps, reasonsOut: reasons } : deps, pinned);
     };
 
     // The BASE draws from the SHARED `rng` FIRST — the same single un-weighted `assignRooms` call (same
@@ -8313,6 +8351,7 @@ export class GameSessionAdapter implements GameSession {
     const next = assign(prev, true);            // personality-weighted — the player's positions
     this.enforceTalkHold(next);                 // ORW-727b: a houseguest who agreed to a private word stays; a private room stays closed
     this.enforceConversationTether(prev, next); // ORW-1159: a houseguest in a live talk with the player is not walked out of the room by the engine's own movement
+    if (reasons && prev) this.recordWeightedMoves(prev, next, reasons, nextZone, me); // S3: every move of the player-facing map gets a category and a public cue (a move with none stays put)
     // The player's position is authoritative and identical in both views (never personality-weighted) —
     // force the base to agree with the weighted player room so a player overhear of an off-screen scene
     // reads the player's REAL room, and the two views never disagree about where the player is.
@@ -8441,7 +8480,7 @@ export class GameSessionAdapter implements GameSession {
     if (open.length === 0) return;
     const to = open[hashSeed(`${this.gameSeed ?? ""}:walkout:${dest}:${movers[0]!.id}:${this.live?.dayNumber ?? 1}`) % open.length]!;
     for (const m of movers) {
-      if (this.engineMoveNpc(m.id, to, { category: "scheme", source: "walk-in" })) m.left = true; // a deferred walk-out stays: the reaction is not reported as done
+      if (this.engineMoveNpc(m.id, to, { category: "routine-personality", source: "walk-in" })) m.left = true; // a deferred walk-out stays: the reaction is not reported as done
     }
   }
 
@@ -10171,7 +10210,7 @@ export class GameSessionAdapter implements GameSession {
     for (const id of ids) {
       if (id === PLAYER || !into.has(id)) continue;
       const room = sleepRoomOf(beds, id, this.live?.hoh);
-      if (room && into.get(id) !== room) { into.set(id, room); this.presenceTenure?.set(id, 0); }
+      if (room && into.get(id) !== room) { if (into === this.presence) this.recordRoomMove(id, into.get(id), room, "routine-personality", "bedtime"); /* S3: turning in for the night is the routine */ into.set(id, room); this.presenceTenure?.set(id, 0); }
     }
   }
 
@@ -10612,7 +10651,9 @@ export class GameSessionAdapter implements GameSession {
       if (!called && (now === undefined || now === room)) continue;
       const dest: Room | undefined = called ? "diary-room" : now;
       const near = dest !== undefined && (called || (HOUSE_ADJACENCY.get(room) ?? []).includes(dest));
-      const why = called ? "production called them to the Diary Room" : awakeNow && !awakeNow.has(id) ? "turning in for the night" : undefined;
+      const thisMsg = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1] : undefined;
+      const cue = !called && this.worldFirstTurn !== null ? [...this.roomEvents].reverse().find((e) => e.id === id && e.to === now && e.msg === thisMsg)?.cue : undefined; // only THIS turn's move of this houseguest (a recency check) // S3: the public cue of the recorded move, when the setting is on
+      const why = called ? "production called them to the Diary Room" : awakeNow && !awakeNow.has(id) ? "turning in for the night" : cue;
       out.push({ id, name: this.nameOf(id), ...(near && dest ? { to: dest, toName: this.roomRefOf(dest) } : {}), ...(why ? { why } : {}) });
     }
     return out;
@@ -14100,7 +14141,7 @@ export class GameSessionAdapter implements GameSession {
       (live.approachAsked ??= {})[npc] = { q, week: live.week, n: (prev?.week === live.week ? prev.n : 0) + 1, shownAt: this.absHour() };
       if (!live.talkAsk && !this.talkHoldNow() && this.rel.edge(npc, PLAYER).trust >= DESIRE.goalMinTrust && agendaRoll(this.gameSeed ?? 0, npc, `talk-ask:w${live.week}:h${Math.floor(this.absHour())}`) < TALK_ALONE.askRarity) live.talkAsk = { npc, until: this.absHour() + TALK_ALONE.askHours }; // ORW-727b: rarely, they ask for a private word instead of the question here (a keyed roll; the player says yes through askToTalkAlone)
       const room = this.presence?.get(PLAYER);
-      if (room && room !== "diary-room" && this.presence!.get(npc) !== room) this.engineMoveNpc(npc, room, { category: "summoned", source: "approach" }, { base: true });
+      if (room && room !== "diary-room" && this.presence!.get(npc) !== room) this.engineMoveNpc(npc, room, { category: "routine-personality", source: "approach" }, { base: true });
     }
     if (live.playedGame === true && desire !== undefined && !capped) live.approachStreak = nextStreak(live.approachStreak, desire, this.absHour()); // ORW-423
     if (live.goalApproaches) delete live.goalApproaches[npc]; // ORW-340: the goal that brought them has been acted on
@@ -17201,6 +17242,11 @@ export class GameSessionAdapter implements GameSession {
     for (const p of plans) {
       if (p.place === "diary-room" || !where.has(p.actor)) continue;
       if ((p.goalId || p.nightOwl || p.drawn) && p.with.includes(house.player.id) && !approachAllowed(p)) continue;
+      if (this.worldFirstTurn !== null) { // S3: a planned step that walks them somewhere is a recorded move. Public kind: getting up in the morning; a routine the player has seen on enough days; otherwise plain.
+        const was = presence.get(p.actor), bed = s.beds ? sleepRoomOf(s.beds, p.actor, s.hoh) : undefined;
+        const known = p.routine !== undefined && knowsRoutine((s.routineSightings?.[p.actor]?.[p.routine] ?? []).length);
+        this.recordRoomMove(p.actor, was, p.place, classifyPlan(p), was !== undefined && was === bed && tod === "morning" ? "wake" : known ? "routine" : "plain");
+      }
       if (presence.get(p.actor) !== p.place) { this.presenceTenure?.set(p.actor, 0); this.presenceZone?.delete(p.actor); } // ORW-386: walking to another room is a fresh arrival; the tenure used to keep counting through this move (Marisol: "22 turns" in a kitchen she had just walked into)
       presence.set(p.actor, p.place);
       this.presenceBase?.set(p.actor, p.place);
