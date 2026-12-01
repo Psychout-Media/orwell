@@ -589,6 +589,20 @@ export interface SessionCore {
    */
   seenMessageIds?: string[];
   /**
+   * World first (ORW-1247, S4) - the memory the minute step and the owners' room-rate bound read, so a game with the setting on continues identically after a reload: the game minute the map was last stepped to,
+   * the count of opted-in messages, the opted-in message number of each recent entrance or exit of the player's room, the moves waiting for the next settle, the production items waiting, and the move log.
+   * Written ONLY by a session that has taken an opted-in message; absent otherwise (a setting-off save is byte-identical to before) and absent on an older save (fresh defaults).
+   */
+  worldFirst?: {
+    lastStepAbsMinute: number | null;
+    msgNo: number;
+    touches: number[];
+    deferredRoomMoves?: Array<{ id: EntityId; to: string; cause: { category: string; source: string; [k: string]: unknown }; queuedAt: string; from?: string; bare?: boolean }>;
+    pendingProduction?: Array<{ id: EntityId; groupId: string }>;
+    roomEvents?: Array<{ id: EntityId; from?: string; to: string; category: string; kind: string; cue: string; atMinute: number; msg: string }>;
+    roomEventsRefused?: number;
+  };
+  /**
    * B20 - the B10/B11 co-presence TOLD ledger (who already decided to share/slip/hold which fact to which listener), so a restart does not re-decide (and re-roll) a telling the house already saw.
    * Ids + a closed outcome only (no Vault content). Absent on a pre-feature save OR when nothing was ever decided => an empty ledger (byte-identical load). Not a monotonic accumulator: a superseded
    * fact can `reopen` (delete) its entries by design, so it is exempt from the superset/count guards.

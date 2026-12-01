@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FileSaveStore } from "../../src/adapters/engine/FileSaveStore";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
@@ -79,40 +82,143 @@ describe("the minute step (TC-2.3 crit 1)", () => {
 });
 
 describe("the player's room (TC-2.3 crit 2, and the owners' number)", () => {
-  it("never more than two entrances or exits in ten messages, over three game days, on two seeds", async () => {
+  /** An entrance or exit the owners' bound counts: started by the engine and perceived by the player. Not what the player asked for (summoned) and not production (a gather, the tour, bedtime). */
+  const counted = (e: any): boolean => e.category !== "summoned" && e.category !== "show-pacing" && e.kind !== "production" && e.kind !== "summoned" && e.kind !== "bedtime";
+  it("never more than two entrances or exits in ten messages, over three game days, on three seeds (strict: no allowance)", async () => {
     const { max } = WORLD_FIRST_ROOM_RATE;
-    for (const seed of [21, 22]) {
+    for (const seed of [21, 22, 31]) { // 22 carries the sequence the review found (a walk-out or waiting move on top of an approach and a step move)
       const { mcp, sess } = await start(seed, `s4-cap-${seed}`);
       const me = sess.house.player.id as string;
       const changes: number[] = [];
       let last = new Map<string, string>(sess.presence);
-      const scheduled: boolean[] = []; const why: string[] = [];
-      let total = 0;
+      const why: string[] = [];
       for (let i = 0; i < 864; i++) {
-        const eventBefore = !!sess.houseEventInSession();
         await mcp.callTool("noteMessage", { messageId: `d${i}`, worldFirst: true });
         sess.settleWorld({ messageId: `d${i}`, worldFirst: true });
         const room = sess.presence.get(me);
-        let c = 0;
-        for (const [id, r] of sess.presence as Map<string, string>) { if (id === me) continue; const was = last.get(id); if (was !== r && (was === room || r === room)) c++; }
-        why.push(JSON.stringify([...(sess.presence as Map<string, string>)].filter(([id, r]) => id !== me && last.get(id) !== r && (last.get(id) === room || r === room)).map(([id]) => { const ev = [...sess.roomEventLog()].reverse().find((e: any) => e.id === id); return ev ? `${ev.category}/${ev.kind}/${ev.msg === `d${i}` ? 'now' : 'old'}` : 'none'; }))); changes.push(c); scheduled.push(eventBefore || !!sess.houseEventInSession()); last = new Map(sess.presence);
-        if (i % 24 === 23) { await drive(mcp, sess); changes.push(0); scheduled.push(true); last = new Map(sess.presence); }
+        const log = sess.roomEventLog() as any[];
+        const now: string[] = [];
+        for (const [id, r] of sess.presence as Map<string, string>) {
+          if (id === me) continue;
+          const was = last.get(id);
+          if (was === r || (was !== room && r !== room)) continue;
+          const ev = [...log].reverse().find((e) => e.id === id && e.to === r);
+          if (!ev || counted(ev)) now.push(ev ? `${ev.category}/${ev.kind}` : "none"); // a move with no record counts too
+        }
+        changes.push(now.length); why.push(now.join(","));
+        last = new Map(sess.presence);
+        if (i % 24 === 23) { await drive(mcp, sess); last = new Map(sess.presence); }
       }
+      let worst = 0;
       for (let i = 0; i + 10 <= changes.length; i++) {
-        // a window holding something scheduled (a competition, a ceremony, a night: production moves the house on purpose) is not the routine step: not counted
-        if (scheduled.slice(i, i + 10).some(Boolean)) continue;
-        total++;
-        const w = changes.slice(i, i + 10).reduce((a, b) => a + b, 0);
-        expect(w, `seed ${seed} window ${i}: ${why.slice(i, i + 10).join(' ')}`).toBeLessThanOrEqual(max.moves + 1); // the step and the approaches keep to `max`; a walk-out or a waiting move that comes due can add one more (seen once, seed 22)
+        const w = changes.slice(i, i + 10).reduce((x, y) => x + y, 0);
+        worst = Math.max(worst, w);
+        expect(w, `seed ${seed} window ${i}: ${why.slice(i, i + 10).join(" ")}`).toBeLessThanOrEqual(max.moves);
       }
-      expect(total, `seed ${seed}: enough free windows to mean something`).toBeGreaterThan(60);
+      expect(changes.reduce((x, y) => x + y, 0), `seed ${seed}: the player's room does change`).toBeGreaterThan(10);
+      expect(worst).toBeGreaterThan(0);
     }
-  }, 900_000);
+  }, 1_800_000);
+
+  /** Puts a houseguest into the player's room as one of the engine's own moves, N messages ago, so the bound is full. */
+  const fill = (sess: any, n: number) => { sess.worldFirstMsgNo = Math.max(sess.worldFirstMsgNo, 1); sess.playerRoomTouches = Array.from({ length: n }, () => sess.worldFirstMsgNo); };
+  it("production and what the player asked for are not counted and never held back; an optional entrance is held through the waiting path", async () => {
+    const { mcp, sess } = await start(41, "s4-count");
+    await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
+    const me = sess.house.player.id as string;
+    sess.live.premiereEntrance = undefined; sess.live.champagneCircle = undefined; sess.live.pending = undefined; sess.live.competition = undefined; sess.live.ceremony = undefined; sess.ceremonyBeat = null;
+    const [a, b, c] = sess.house.npcs.map((n: any) => n.id as string);
+    const pr = sess.presence.get(me);
+    const elsewhere = pr === "kitchen" ? "backyard" : "kitchen";
+    for (const x of [a, b, c]) sess.presence.set(x, elsewhere);
+    sess.settleWorld({ messageId: "m1", worldFirst: true });
+    fill(sess, WORLD_FIRST_ROOM_RATE.max.moves); // the bound is full
+    expect(sess.playerRoomHasRoom()).toBe(false);
+    // production: a gather, bedtime, a summons - applied after the freeze as waiting moves are, but never held for the rate
+    expect(sess.holdsForRoomRate(a, pr, { category: "show-pacing", source: "ceremony-gather" })).toBe(false);
+    expect(sess.holdsForRoomRate(a, pr, { category: "routine-personality", source: "tour" })).toBe(false);
+    expect(sess.holdsForRoomRate(a, pr, { category: "summoned", source: "minute-step" })).toBe(false);
+    // an optional entrance (the engine's own, routine) is held: it waits, the houseguest stays where they are
+    expect(sess.engineMoveNpc(b, pr, { category: "routine-personality", source: "walk-in" })).toBe(false);
+    expect(sess.presence.get(b)).toBe(elsewhere);
+    expect(sess.deferredRoomMoves.some((d: any) => d.id === b)).toBe(true);
+    // and so is an optional exit
+    sess.presence.set(c, pr);
+    expect(sess.engineMoveNpc(c, elsewhere, { category: "scheme", source: "walk-in" })).toBe(false);
+    expect(sess.presence.get(c)).toBe(pr);
+    // a settle while the bound is still full keeps the waiting moves waiting (not applied, not lost); once the ten messages have passed they apply
+    await mcp.callTool("noteMessage", { messageId: "m2", worldFirst: true });
+    sess.playerRoomTouches = [sess.worldFirstMsgNo, sess.worldFirstMsgNo];
+    const v = sess.settleWorld({ messageId: "m2", worldFirst: true });
+    expect(v.deferredApplied).toBe(0);
+    expect(sess.presence.get(b)).toBe(elsewhere);
+    expect(sess.deferredRoomMoves.some((d: any) => d.id === b)).toBe(true);
+    for (let k = 3; k <= 14; k++) { await mcp.callTool("noteMessage", { messageId: `m${k}`, worldFirst: true }); sess.settleWorld({ messageId: `m${k}`, worldFirst: true }); }
+    expect(sess.deferredRoomMoves.some((d: any) => d.id === b)).toBe(false); // applied or superseded once there was room again
+  }, 240_000);
 });
 
-describe("the tour and the presence path read game time (TC-2.3 crit 3)", () => {
-  it("no function on the presence or tour path reads the message count", () => {
-    for (const fn of ["presenceTick", "presenceStepForMinutes", "applyTourPlacement", "recordWeightedMoves"]) {
+describe("a waiting move's commit survives the minute step (review M)", () => {
+  it("when the step moves someone in the same settle as a waiting move, the settle still commits (the extra off-screen tick is not dropped)", async () => {
+    let found = 0;
+    for (const seed of [11, 12, 13, 14, 15, 16]) {
+      const { mcp, sess } = await start(seed, `s4-commit-${seed}`);
+      const me = sess.house.player.id as string;
+      let commits = 0, sides = 0;
+      for (let i = 0; i < 160 && found < 3; i++) {
+        await mcp.callTool("noteMessage", { messageId: `c${i}`, worldFirst: true });
+        const pr = sess.presence.get(me);
+        const w = sess.house.npcs.map((n: any) => n.id as string).find((x: string) => sess.presence.get(x) !== pr && sess.presence.get(x) !== undefined);
+        const moveBefore = i > 0 && w !== undefined;
+        sess.settleWorld({ messageId: `c${i}`, worldFirst: true }); // freezes
+        if (moveBefore) sess.engineMoveNpc(w, pr, { category: "routine-personality", source: "walk-in" }); // waits for the next settle
+        await mcp.callTool("noteMessage", { messageId: `c${i}b`, worldFirst: true });
+        const orig = { persist: sess.persist.bind(sess), side: sess.sideSave.bind(sess) };
+        commits = 0; sides = 0; sess.persist = () => { commits++; orig.persist(); }; sess.sideSave = () => { sides++; orig.side(); };
+        const waiting = sess.deferredRoomMoves.length;
+        let stepMoves = 0; const step0 = sess.presenceStepForMinutes.bind(sess); sess.presenceStepForMinutes = (...a: any[]) => { const r = step0(...a); stepMoves += r.length; return r; };
+        const v = sess.settleWorld({ messageId: `c${i}b`, worldFirst: true });
+        delete sess.presenceStepForMinutes; sess.persist = orig.persist; sess.sideSave = orig.side;
+        if (waiting > 0 && v.deferredApplied > 0 && stepMoves > 0) { expect(commits, `seed ${seed} message ${i}: a waiting move was applied, so the settle commits`).toBeGreaterThan(0); found++; }
+      }
+      void sides;
+    }
+    expect(found, "a settle with both a waiting move and a step move was reached").toBeGreaterThan(0);
+  }, 600_000);
+});
+
+describe("the minute step's memory survives a save and reload (review H1)", () => {
+  const mk = async (seed: number, user: string, dir: string) => {
+    const rt = composeRuntime({ saveStore: new FileSaveStore(dir), clock: new FakeClock(), seed });
+    const mcp = rt.registry.resolver()("player", user);
+    return { rt, mcp, sess: () => (rt.registry.sandboxFor(user) as any).session as any };
+  };
+  it("the step's game minute, the opted-in message count and the entrances and exits of the player's room come back from the save; a setting-off save has none of them; an older save gives the fresh defaults", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orwell-s4h1-"));
+    const a = await mk(23, "s4-h1", dir);
+    await a.mcp.callTool("createCharacter", { playerName: "Wren Alder", seed: 23, archetype: "floater" });
+    await a.mcp.callTool("noteMessage", { messageId: "warm" });
+    expect(JSON.stringify(a.sess().snapshot())).not.toContain('"worldFirst"'); // setting off: the save is as on main
+    for (let i = 0; i < 40; i++) { await a.mcp.callTool("noteMessage", { messageId: `h${i}`, worldFirst: true }); a.sess().settleWorld({ messageId: `h${i}`, worldFirst: true }); }
+    const s1 = a.sess();
+    expect(s1.lastStepAbsMinute).not.toBeNull();
+    s1.playerRoomTouches = [s1.worldFirstMsgNo - 1, s1.worldFirstMsgNo]; // the bound is full
+    await a.mcp.callTool("noteMessage", { messageId: "h40", worldFirst: true }); s1.settleWorld({ messageId: "h40", worldFirst: true });
+    const want = { last: s1.lastStepAbsMinute, n: s1.worldFirstMsgNo, touches: [...s1.playerRoomTouches], room: s1.playerRoomHasRoom(), log: JSON.stringify(s1.roomEventLog()) };
+    expect(want.n).toBe(41);
+    const b = await mk(23, "s4-h1", dir); // a restart: a fresh runtime and adapter resume from the durable save
+    const s2 = b.sess();
+    expect({ last: s2.lastStepAbsMinute, n: s2.worldFirstMsgNo, touches: [...s2.playerRoomTouches], room: s2.playerRoomHasRoom(), log: JSON.stringify(s2.roomEventLog()) }).toEqual(want);
+    const old = JSON.parse(JSON.stringify(s2.snapshot())); delete old.worldFirst;
+    s2.restore(old);
+    expect({ last: s2.lastStepAbsMinute, n: s2.worldFirstMsgNo, touches: s2.playerRoomTouches }).toEqual({ last: null, n: 0, touches: [] });
+  }, 240_000);
+});
+
+describe("the presence path reads game time (TC-2.3 crit 3)", () => {
+  // The house tour's placement key is not S4's to change (another open pull request moves it to one fixed spot for the whole tour); the minute step returns nothing while the tour is open.
+  it("no function on the presence path reads the message count", () => {
+    for (const fn of ["presenceTick", "presenceStepForMinutes", "recordWeightedMoves"]) {
       const b = body(fn);
       expect(b, fn).not.toMatch(/seenMessageIds/);
       expect(b, fn).not.toMatch(/playerTurnNo/);

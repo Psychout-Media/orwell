@@ -18,6 +18,12 @@ async function start(seed: number, user: string) {
 describe("world first off: the player-facing map moves exactly as on main", () => {
   it("keeps the fixed export and prompt digests (ticks, settle without opt-in, the minute step refused)", async () => {
     const { mcp, sess } = await start(51, "s4-off");
+    // The fixture must REACH the movement tunables: remembered favours and grudges bend where houseguests go (MOVEMENT_MEMORY), so a changed gain or threshold changes the map, the digests and this test.
+    sess.setNpcMemoryEnabled(true); sess.setNpcMemoryStandaloneEnabled(true);
+    const ids: string[] = sess.livingIds().filter((i: string) => i !== sess.house.player.id);
+    sess.live.npcMemory = {};
+    ids.slice(0, 6).forEach((holder, k) => { sess.live.npcMemory[holder] = { [ids[(k + 1) % ids.length]!]: [{ kind: "veto-saved", week: sess.live.week, severity: 1 }], [ids[(k + 2) % ids.length]!]: [{ kind: "deal-broken", week: sess.live.week, severity: 1 }] }; });
+    expect(Math.abs(sess.memoryTiltFor(ids[1], ids[0]))).toBeGreaterThan(0.02); // a tilt is really exercised
     const prompts: string[] = [];
     for (let i = 1; i <= 40; i++) {
       await mcp.callTool("noteMessage", { messageId: `m${i}` });
@@ -26,6 +32,6 @@ describe("world first off: the player-facing map moves exactly as on main", () =
       if (i % 10 === 0) prompts.push(sess.getMomentPrompt({ moment: "social" }).systemPrompt);
     }
     const h = (x: string) => createHash("sha256").update(x).digest("hex");
-    expect({ e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ e: "24deca684cb60f4bad4339db48a037c4a07c4ac3779e86d3cc7a642905fae11d", p: "04ddc779057614b45f32ddf62f81efc91e6364bd11c038ca2eabccc70a6ee0db" });
+    expect({ e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ e: "ea2aa58b28848da058e9ec04af21c59dd3c4fc9ac8ceaa4e30654e71b486648b", p: "fe2bf48794fa3ad7ce85aaca8d286081e6fd677968c31201eb2b01eed4060c2e" });
   }, 120_000);
 });

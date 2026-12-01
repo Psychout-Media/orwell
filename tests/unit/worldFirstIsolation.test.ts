@@ -68,8 +68,8 @@ describe("with no move held back, the opt-in leaves the off-screen society byte-
           if (i % 3 === 0) await mcp.callTool("advanceGame", {}).catch(() => undefined);
           if (i % 5 === 0) sess.presenceTick();
           const snap = sess.snapshot();
-          const { presence, presenceTenure, presenceZone, npcSightings, lastSeenAt, lastSeenMood, trackedSightings, ...society } = snap as any;
-          void presence; void presenceTenure; void presenceZone; void npcSightings; void lastSeenAt; void lastSeenMood; void trackedSightings;
+          const { presence, presenceTenure, presenceZone, npcSightings, lastSeenAt, lastSeenMood, trackedSightings, worldFirst, ...society } = snap as any; // `worldFirst`: the opted-in save's own memory key (S4), absent without the opt-in
+          void worldFirst; void presence; void presenceTenure; void presenceZone; void npcSightings; void lastSeenAt; void lastSeenMood; void trackedSightings;
           trace.push({ base: JSON.stringify([...(sess.presenceBase ?? [])]), draws, ticks: sess.presenceTickCount, society: JSON.stringify(society) });
         }
         return trace;

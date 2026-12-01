@@ -7,21 +7,23 @@ import { FakeClock } from "../../src/adapters/time/FakeClock";
  * World first, slice S0 (ORW-1247 / TC-2.2): `noteMessage` takes an optional per-turn opt-in `worldFirst`. Without it (or with false) the engine export is byte-identical to a call that never knew the field;
  * with it, only the memory-only marker `worldFirstTurn` is set, and it never reaches a save.
  */
-async function start(seed: number, user: string) {
+async function start(seed: number, user: string, minuteMap = true) {
   const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry;
   const mcp = reg.resolver()("player", user);
   await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
-  (reg.sandboxFor(user).session as any).setMinuteMapEnabled(false); // slice S4 moves the player-facing map on game minutes; this test is about the slice under it, so it pins the old re-seat
   const sess = reg.sandboxFor(user).session as any;
+  sess.setMinuteMapEnabled(minuteMap); // production runs with the minute map on; only the byte-identity claim below needs the old re-seat (with the map on, the first tick after an opted-in message leaves the map where it is, by design)
   return { mcp, sess };
 }
 const exportOf = (sess: any) => JSON.stringify(sess.snapshot());
+/** The save of a session that has opted in carries its world-first memory (S4: the minute step and the room-rate bound), under one key; every other byte is the setting-off save. */
+const withoutWorldFirst = (sess: any) => JSON.stringify({ ...sess.snapshot(), worldFirst: undefined });
 
 describe("noteMessage worldFirst opt-in", () => {
   it("absent, false and true all leave the save byte-identical; only the memory marker differs", async () => {
-    const a = await start(7, "wf");
-    const b = await start(7, "wf");
-    const c = await start(7, "wf");
+    const a = await start(7, "wf", false);
+    const b = await start(7, "wf", false);
+    const c = await start(7, "wf", false);
     expect(exportOf(a.sess)).toBe(exportOf(b.sess));
     const ra = await a.mcp.callTool("noteMessage", { messageId: "m1" });
     const rb = await b.mcp.callTool("noteMessage", { messageId: "m1", worldFirst: false });
@@ -29,7 +31,10 @@ describe("noteMessage worldFirst opt-in", () => {
     expect(JSON.stringify(rb)).toBe(JSON.stringify(ra));
     expect(JSON.stringify(rc)).toBe(JSON.stringify(ra));
     expect(exportOf(b.sess)).toBe(exportOf(a.sess));
-    expect(exportOf(c.sess)).toBe(exportOf(a.sess));
+    expect(exportOf(a.sess)).not.toContain('"worldFirst"'); // a setting-off save is byte-identical to main: the key is absent
+    expect(exportOf(b.sess)).not.toContain('"worldFirst"');
+    expect(withoutWorldFirst(c.sess)).toBe(exportOf(a.sess)); // opted in: the same save plus the one memory key
+    expect(c.sess.snapshot().worldFirst).toBeDefined();
     expect(a.sess.worldFirstTurn).toBeNull();
     expect(b.sess.worldFirstTurn).toBeNull();
     expect(c.sess.worldFirstTurn).toBe("m1");
@@ -45,10 +50,10 @@ describe("noteMessage worldFirst opt-in", () => {
     expect(sess.worldFirstTurn).toBeNull();
   });
 
-  it("the marker is never serialized, and a non-boolean worldFirst is refused", async () => {
+  it("the per-turn marker is never serialized, and a non-boolean worldFirst is refused", async () => {
     const { mcp, sess } = await start(13, "wf-e");
     await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
-    expect(exportOf(sess)).not.toContain("worldFirst");
+    expect(exportOf(sess)).not.toContain("worldFirstTurn");
     await expect(Promise.resolve(mcp.callTool("noteMessage", { messageId: "m2", worldFirst: "yes" }))).rejects.toThrow();
   });
 

@@ -1492,7 +1492,7 @@ export class GameSessionAdapter implements GameSession {
     const inView = mine !== undefined && (to === mine || (HOUSE_ADJACENCY.get(mine) ?? []).includes(to) || areVisible(mine, to));
     const msg = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1]! : "";
     const at = this.inGameAbsHour();
-    if (mine !== undefined && (from === mine || to === mine)) this.playerRoomTouches = [...this.playerRoomTouches, this.worldFirstMsgNo].slice(-WORLD_FIRST_ROOM_RATE.max.moves * 8); // S4: an entrance or exit of the player's room, by opted-in message number
+    if (mine !== undefined && (from === mine || to === mine) && this.countsAgainstRoomRate(category, kind)) this.playerRoomTouches = [...this.playerRoomTouches, this.worldFirstMsgNo].slice(-WORLD_FIRST_ROOM_RATE.max.moves * 8); // S4: an entrance or exit of the player's room that the engine started and the player perceives, by opted-in message number
     this.roomEvents = [...this.roomEvents, { id, from, to, category, kind, cue: cueFor(kind, inView ? to : undefined, (r) => this.roomRefOf(r)), atMinute: at === undefined ? 0 : Math.round(at * 60), msg }].slice(-ROOM_EVENTS_MAX);
   }
   /**
@@ -1505,6 +1505,10 @@ export class GameSessionAdapter implements GameSession {
     if (!presence) return false;
     if (this.worldFirstTurn !== null && !isMoveCategory(cause?.category)) { this.roomEventsRefused++; console.warn("[world-first] move refused: no reason category"); return false; } // S3: a move with no category stays put and is counted
     const wf = this.worldFirstTurn !== null && (this.frozen !== null || this.settling);
+    if (this.minuteMapOn() && !opts.atOnce && this.holdsForRoomRate(id, to, cause)) { // S4 (the owners' bound): an optional entrance or exit of the player's room waits when the room has had its two in ten messages
+      if (this.frozen !== null && !this.settling) { this.supersedeQueued(id, cause.source); this.deferredRoomMoves.push({ id, to, cause, queuedAt: this.frozen.snapshotId, from: presence.get(id) as Room | undefined, ...(opts.bare ? { bare: true } : {}) }); if (opts.base) this.presenceBase?.set(id, to); }
+      return false;
+    }
     if (wf) {
       this.supersedeQueued(id, cause.source);
       const from = presence.get(id);
@@ -1562,6 +1566,10 @@ export class GameSessionAdapter implements GameSession {
       if (hold?.private && to === hold.room && d.id !== hold.npc) { drop(d, "private-talk-room"); continue; }
       if (this.presence.get(d.id) !== d.from) { drop(d, "moved-since"); continue; }
       if (this.presence.get(d.id) === to) { drop(d, "already-there"); continue; }
+      if (this.minuteMapOn() && this.holdsForRoomRate(d.id, to, d.cause)) { // S4: the room has had its two in ten messages; an approach is let go the way a dropped one is (its question and interruption cleared), any other waiting move stays held for the next settle
+        if (d.cause.source === "approach") drop(d, "room-rate"); else this.deferredRoomMoves.push(d);
+        continue;
+      }
       this.recordRoomMove(d.id, this.presence.get(d.id), to, d.cause.category, kindForSource(d.cause.source));
       this.applyNpcMove(d.id, to, false, d.bare === true);
       moved.push(d.id);
@@ -1603,6 +1611,19 @@ export class GameSessionAdapter implements GameSession {
   /** S4: is the minute-based map in force for this turn? */
   private minuteMapOn(): boolean { return this.minuteMap && this.worldFirstTurn !== null; }
   private lastStepAbsMinute: number | null = null;
+  /** S4: does an entrance or exit of the player's room count against the owners' bound? Only what the engine starts and the player perceives: not what the player asked for (a summons, a group they join) and not production (a ceremony or competition gather, the tour, the diary room, bedtime at lights-out). */
+  private countsAgainstRoomRate(category: MoveCategory, kind: PublicKind): boolean {
+    return category !== "summoned" && category !== "show-pacing" && kind !== "production" && kind !== "summoned" && kind !== "bedtime";
+  }
+  /** S4: must this optional move wait? It touches the player's room, counts against the bound, is not a houseguest getting up from bed, and the bound is full. */
+  private holdsForRoomRate(id: EntityId, to: Room, cause: MoveCause): boolean {
+    if (!this.house || !this.presence || cause.category === undefined) return false;
+    const kind = kindForSource(cause.source);
+    if (!this.countsAgainstRoomRate(cause.category, kind)) return false;
+    const mine = this.presence.get(this.house.player.id), from = this.presence.get(id);
+    if (mine === undefined || (from !== mine && to !== mine) || from === to) return false;
+    return !this.playerRoomHasRoom();
+  }
   /** S4: may another entrance or exit of the player's room happen now, by the owners' bound (at most `max.moves` in the last `max.inMessages` opted-in messages, the routine step leaving `reserve` of them to movers that cannot wait)? */
   private playerRoomHasRoom(reserve = 0): boolean {
     const { moves, inMessages } = WORLD_FIRST_ROOM_RATE.max;
@@ -1614,7 +1635,7 @@ export class GameSessionAdapter implements GameSession {
    * dice) - the shared stream and the society's base map are never touched. Does nothing unless a message opted in, while a ceremony, a competition or the house tour holds the house, or with the clock off.
    * Returns the moves made, each with the room it left and the room it went to.
    */
-  presenceStepForMinutes(minutes: number, absMinute?: number): Array<{ id: EntityId; from: Room; to: Room }> {
+  presenceStepForMinutes(minutes: number, absMinute?: number, settled?: ReadonlySet<EntityId>): Array<{ id: EntityId; from: Room; to: Room }> {
     const out: Array<{ id: EntityId; from: Room; to: Room }> = [];
     if (!this.minuteMapOn() || !this.house || !this.presence || !(minutes > 0) || !(WORLD_FIRST_ROOM_RATE.gain > 0)) return out;
     const nowAbs = this.inGameAbsHour();
@@ -1625,18 +1646,18 @@ export class GameSessionAdapter implements GameSession {
     while (left > 0) {
       const step = Math.min(SOCIETY_TICK_MINUTES, left);
       t += step; left -= step;
-      this.presenceMinuteStep(step, t, out);
+      this.presenceMinuteStep(step, t, out, settled);
     }
     return out;
   }
-  private presenceMinuteStep(step: number, absMinute: number, out: Array<{ id: EntityId; from: Room; to: Room }>): void {
+  private presenceMinuteStep(step: number, absMinute: number, out: Array<{ id: EntityId; from: Room; to: Room }>, settled?: ReadonlySet<EntityId>): void {
     const me = this.house!.player.id;
     const prev = this.presence!;
     const playerRoom = prev.get(me);
     if (!playerRoom) return;
     const away = this.notYetArrived();
     const awake = this.awakeNow();
-    const movable = this.presenceActive().filter((id) => id !== me && prev.has(id) && !away?.has(id) && (!awake || awake.has(id)));
+    const movable = this.presenceActive().filter((id) => id !== me && prev.has(id) && !away?.has(id) && (!awake || awake.has(id)) && !settled?.has(id)); // a houseguest the settle just moved (a waiting move applied) is not moved again in the same settle
     if (movable.length === 0) return;
     const scale = (step / SOCIETY_TICK_MINUTES) * WORLD_FIRST_ROOM_RATE.gain;
     const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? this.house!.player.name ?? "season"}:presence-minute:${absMinute}`));
@@ -1683,7 +1704,7 @@ export class GameSessionAdapter implements GameSession {
     const nowMinute = nowAbs === undefined ? null : Math.round(nowAbs * 60);
     const stepMinutes = nowMinute !== null && this.lastStepAbsMinute !== null ? Math.max(0, nowMinute - this.lastStepAbsMinute) : this.worldFirstMinutes; // the game minutes since the last settle (a beat or a hang-out between messages counts too)
     this.lastStepAbsMinute = nowMinute;
-    const stepped = this.presenceStepForMinutes(stepMinutes); // S4: the player-facing map moves for those minutes, before the picture is frozen
+    const stepped = this.presenceStepForMinutes(stepMinutes, undefined, new Set(moved)); // S4: the player-facing map moves for those minutes, before the picture is frozen
     for (const m of stepped) if (!wasHere.has(m.id)) wasHere.set(m.id, m.from);
     if (this.sendOccupancy && (moved.length > 0 || stepped.length > 0)) this.sendOccupancy = new Map([...this.sendOccupancy, ...[...moved, ...stepped.map((m) => m.id)].map((mid) => [mid, this.presence!.get(mid) as Room] as const)]) as Occupancy; // an arrival the player is shown this turn is in the room for this turn's scenes (witnessing follows what the player saw)
     this.settling = true;
@@ -1709,7 +1730,7 @@ export class GameSessionAdapter implements GameSession {
     this.facts = [...this.facts, snap].slice(-2);
     const view: SettleWorldView = { snapshotId: snap.snapshotId, minutes: this.worldFirstMinutes, deferredApplied: moved.length };
     this.settledViews = [...this.settledViews, { messageId: id, view }].slice(-2);
-    if (stepped.length > 0) this.sideSave(); else if (moved.length > 0) this.persist(); // S4: the minute step's moves are saved with a plain save (a full commit here is a beat commit to the orchestrator: it earns an off-screen tick, and the society would tick more often with the setting on); S1's waiting moves keep their commit
+    if (moved.length > 0) this.persist(); else this.sideSave(); // S4 (review H1): every opted-in settle is saved - the step's game minute and the room-rate memory move on every message, and a reload must find them where the game left them; S4: S1's waiting moves keep their commit even when the step moved someone too; the minute step's own moves are saved with a plain save (a full commit is a beat commit to the orchestrator: it earns an off-screen tick, and the society would tick more often with the setting on)
     const rs = this.roomEventStats(); console.warn(`[world-first] moves byCategory=${JSON.stringify(rs.byCategory)} refused=${rs.refused}`); // S3: measured for S4/S11 (counts of the latest 64 moves)
     console.warn(`[world-first] settle deferredApplied=${moved.length} waitTurns=${moved.length > 0 ? 1 : 0}`); // measured for slice S2: every deferred move waits exactly one turn by construction
     return view;
@@ -6659,6 +6680,14 @@ export class GameSessionAdapter implements GameSession {
          : {}),
        // P0g: the noteMessage dedupe ring survives a restart (a retry then bills nothing). Absent until the first announcement ⇒ old saves round-trip byte-identical.
        ...(this.seenMessageIds.length > 0 ? { seenMessageIds: [...this.seenMessageIds] } : {}),
+      // ORW-1247 S4: the world-first memory (minute step, rate bound, waiting moves, move log), written only once a message has opted in, so a setting-off save is byte-identical to main.
+      ...(this.worldFirstMsgNo > 0 ? { worldFirst: {
+        lastStepAbsMinute: this.lastStepAbsMinute, msgNo: this.worldFirstMsgNo, touches: [...this.playerRoomTouches],
+        ...(this.deferredRoomMoves.length > 0 ? { deferredRoomMoves: this.deferredRoomMoves.map((d) => ({ ...d, cause: { ...d.cause } })) as unknown as NonNullable<SessionCore["worldFirst"]>["deferredRoomMoves"] } : {}),
+        ...(this.pendingProduction.length > 0 ? { pendingProduction: this.pendingProduction.map((p) => ({ ...p })) } : {}),
+        ...(this.roomEvents.length > 0 ? { roomEvents: this.roomEvents.map((e) => ({ ...e })) as NonNullable<SessionCore["worldFirst"]>["roomEvents"] } : {}),
+        ...(this.roomEventsRefused > 0 ? { roomEventsRefused: this.roomEventsRefused } : {}),
+      } } : {}),
        // B20: the co-presence told ledger survives a restart (a telling already decided is not re-rolled). Absent when empty => old saves round-trip byte-identical.
        ...(this.copresenceTold.size > 0 ? { toldLedger: this.copresenceTold.snapshot() } : {}),
        ...(this.gameSeed !== null ? { seed: this.gameSeed } : {}),
@@ -7194,6 +7223,13 @@ export class GameSessionAdapter implements GameSession {
     this.ceremonyHeld = null; this.ceremonyBasePlayerRoom = null;
     this.ceremonyBeat = null; // memory-only: a restore into a live adapter must not read the previous game's scene
     this.worldFirstTurn = null; this.frozen = null; this.shownHere = new Set(); this.shownRoom = undefined; this.facts = []; this.deferredRoomMoves = []; this.pendingProduction = []; this.settledViews = []; this.worldFirstMinutes = 0; // ORW-1247 S1: the world-first memory belongs to the game that was running
+    { // S4: the minute step's memory comes back from the save (fresh defaults for a save without it)
+      const wf = core.worldFirst;
+      this.lastStepAbsMinute = wf ? wf.lastStepAbsMinute : null; this.worldFirstMsgNo = wf ? wf.msgNo : 0; this.playerRoomTouches = wf ? [...wf.touches] : [];
+      this.deferredRoomMoves = wf?.deferredRoomMoves ? (wf.deferredRoomMoves.map((d) => ({ ...d, cause: { ...d.cause } })) as unknown as GameSessionAdapter["deferredRoomMoves"]) : [];
+      this.pendingProduction = wf?.pendingProduction ? wf.pendingProduction.map((p) => ({ ...p })) : [];
+      this.roomEvents = wf?.roomEvents ? (wf.roomEvents.map((e) => ({ ...e })) as unknown as RoomEvent[]) : []; this.roomEventsRefused = wf?.roomEventsRefused ?? 0;
+    }
     const meId = this.house?.player.id;
     const seated = meId ? this.presence?.get(meId) : undefined, real = meId ? this.presenceBase?.get(meId) : undefined;
     const held = this.houseEventInSession()?.kind;
@@ -8647,16 +8683,11 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /** While the tour is open, the houseguests who are inside stand where the tour puts them (a keyed side stream; the calibration base is never touched). Idempotent for one step. */
-  /** The tour's placement key. With the setting on: GAME time (one placement per society tick of game minutes). Off: the old key, the count of messages seen (main's behaviour, byte for byte). */
-  private tourStepKey(arrived: number): string {
-    if (!this.minuteMapOn()) return `${arrived}:${this.seenMessageIds.length}`;
-    return `${arrived}:t${Math.floor((this.inGameAbsHour() ?? 0) * 60 / SOCIETY_TICK_MINUTES)}`;
-  }
   private applyTourPlacement(): void {
     const s = this.live;
     if (!this.houseTourEnabled || !tourFree(s) || s!.playedGame !== true || !this.presence || !this.house) return;
     const away = this.notYetArrived();
-    const step = this.tourStepKey(s!.premiereEntrance!.arrived);
+    const step = `${s!.premiereEntrance!.arrived}:${this.seenMessageIds.length}`;
     const hold = this.talkHoldNow(); // ORW-1194 (plan 3.10 rule 4: the player's own say is not overruled): a private talk in progress is respected by the tour; the partner stays and no one else is placed in the held room
     const tethered = this.tetheredIds(); // ORW-1228
     for (const n of this.house.npcs) {
@@ -17380,6 +17411,7 @@ export class GameSessionAdapter implements GameSession {
     for (const p of plans) {
       if (p.place === "diary-room" || !where.has(p.actor)) continue;
       if ((p.goalId || p.nightOwl || p.drawn) && p.with.includes(house.player.id) && !approachAllowed(p)) continue;
+      if (this.minuteMapOn() && p.place !== presence.get(p.actor) && this.holdsForRoomRate(p.actor, p.place, { category: classifyPlan(p), source: "plan-walk" })) continue; // S4: a planned walk into or out of the player's room waits when the room has had its two in ten messages
       if (this.worldFirstTurn !== null) { // S3: a planned step that walks them somewhere is a recorded move. Public kind: getting up in the morning; a routine the player has seen on enough days; otherwise plain.
         const was = presence.get(p.actor), bed = s.beds ? sleepRoomOf(s.beds, p.actor, s.hoh) : undefined;
         const known = p.routine !== undefined && knowsRoutine((s.routineSightings?.[p.actor]?.[p.routine] ?? []).length);

@@ -1,14 +1,18 @@
-import { describe, it, expect } from "vitest";
+import { describe as describe0, it, expect, beforeEach } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
+
+/** S4: every test of this file runs twice, with the minute map off (the old per-tick re-seat) and on (production's setting). `MODE` is read by `start`. */
+let MODE = false;
+const describe = (name: string, f: () => void): void => { for (const mode of [false, true]) describe0(`${name} [minute map ${mode ? "on" : "off"}]`, () => { beforeEach(() => { MODE = mode; }); f(); }); };
 
 /** World first S1 review fixes (REVIEW-N): the reviewer's sequences, and a property test that interleaves the dangerous operations. */
 async function start(seed: number, user: string) {
   const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry;
   const mcp = reg.resolver()("player", user);
   await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
-  (reg.sandboxFor(user).session as any).setMinuteMapEnabled(false); // slice S4 moves the player-facing map on game minutes; this test is about the slice under it, so it pins the old re-seat
+  (reg.sandboxFor(user).session as any).setMinuteMapEnabled(MODE); // S4: the file runs in both modes: the old per-tick re-seat (off) and the minute map (on)
   const sess = reg.sandboxFor(user).session as any;
   return { mcp, sess };
 }
@@ -146,8 +150,9 @@ describe("review fixes", () => {
   it("MEDIUM: restore() clears every piece of the world-first memory", async () => {
     const { mcp, sess, w } = await queued(32, "r6");
     expect(sess.deferredRoomMoves.length).toBe(1);
+    const waiting = JSON.parse(JSON.stringify(sess.deferredRoomMoves));
     sess.restore(sess.snapshot());
-    expect(sess.deferredRoomMoves).toEqual([]);
+    expect(sess.deferredRoomMoves).toEqual(waiting); // S4 (H1): the save of an opted-in game carries the waiting moves, so a reload continues the same game
     expect(sess.frozen).toBeNull();
     expect(sess.facts).toEqual([]);
     expect(sess.pendingProduction).toEqual([]);
@@ -245,7 +250,7 @@ describe("review fixes", () => {
         else if (op === 6) { openCeremony(sess); sess.gatherForCeremony(true); }
         else if (op === 7) { sess.ceremonyBeat = null; sess.ceremonyHeld = null; }
         else if (op === 8) await settle(false);
-        else if (op === 9 && rnd(6) === 0) { sess.restore(sess.snapshot()); expect(sess.deferredRoomMoves).toEqual([]); expect(sess.frozen).toBeNull(); sess.live.playedGame = true; }
+        else if (op === 9 && rnd(6) === 0) { { const waiting = JSON.parse(JSON.stringify(sess.deferredRoomMoves)); sess.restore(sess.snapshot()); expect(sess.deferredRoomMoves).toEqual(waiting); } expect(sess.frozen).toBeNull(); sess.live.playedGame = true; }
         else if (op === 10) { const r = rooms[rnd(rooms.length)]!; if (!sess.houseEventInSession()) { sess.presence.set(me, r); sess.presenceBase?.set(me, r); } } // the player walks
         else if (op === 11) sess.noteApproach(id, "bond", false, undefined); // an approach without a question
         else if (op === 12) sess.noteApproach(id, "bond", false, `q${i}`); // an approach with one
@@ -261,7 +266,7 @@ describe("review fixes", () => {
 describe("witnessing follows what the player saw (a held-back arrival is not yet a witness)", () => {
   it("an approach waits: the scene that turn lacks the asker; after the next settle applies the arrival, a scene lists them", () => {
     const reg = new GameSessionRegistry();
-    const sb = reg.sandboxFor("wit"); const sess = sb.session as any; sess.setMinuteMapEnabled(false);
+    const sb = reg.sandboxFor("wit"); const sess = sb.session as any; sess.setMinuteMapEnabled(MODE);
     sess.createCharacter({ playerName: "The Player", seed: 32 });
     const me = sess.house.player.id as string;
     sess.noteMessage({ messageId: "warm" });
@@ -285,7 +290,7 @@ describe("witnessing follows what the player saw (a held-back arrival is not yet
   });
 });
 
-describe("the base map follows the same rule as without the opt-in while nothing is held back", () => {
+describe0("the base map follows the same rule as without the opt-in while nothing is held back (minute map off: the society claim holds only with the old re-seat, the lead's decision on S4: one house, one map)", () => {
   it("property: twin runs (opted in vs not) over random ticks, ceremonies that seat the player, sleep and moves away from the player's room keep identical base maps; the comparison stops at the first held-back move", async () => {
     let compared = 0;
     for (let seq = 0; seq < 6; seq++) {
@@ -324,7 +329,7 @@ describe("a dropped approach clears everything it set up (through noteMessage th
     const reg = composeRuntime({ clock: new FakeClock(), seed: 32 }).registry as GameSessionRegistry;
     const mcp = reg.resolver()("player", user);
     await mcp.callTool("createCharacter", { playerName: "The Player", seed: 32, archetype: "floater" });
-    const sess = reg.sandboxFor(user).session as any; sess.setMinuteMapEnabled(false);
+    const sess = reg.sandboxFor(user).session as any; sess.setMinuteMapEnabled(MODE);
     const me = sess.house.player.id as string;
     await mcp.callTool("noteMessage", { messageId: "warm" });
     calm(sess); sess.live.playedGame = true; sess.desireClockEnabled = true;
