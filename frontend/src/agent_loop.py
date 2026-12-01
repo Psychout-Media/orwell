@@ -11005,6 +11005,14 @@ async def _stream_agent_loop_impl(
         raw = await _one_check_rewrite_text(msgs, endpoint_url, model, headers, _effective_max_tokens, owner)
         if not raw or tool_call_opener_index(raw) >= 0:
             return ""
+        try:  # S3: a correction a still-deleting rule queued from the DRAFT concerns a sentence the player will not see: take it back before the rewrite's own pass queues its own
+            from routes import chat_helpers as _oc_chr
+            _oc_rk = _oc_chr._desync_key(owner)
+            for _oc_dseg in _oc_chr._reground_segments(_oc_rk):
+                if _oc_dseg not in _oc_regr0:
+                    _oc_chr._reground_remove(_oc_rk, _oc_dseg)
+        except Exception as _fs_exc:  # failsoft-ok: a queue that cannot be read is left as it is
+            _failsoft_note("agent_loop:one-check-reground-draft", _fs_exc)
         return await _oc_pipeline(raw)
 
     def _oc_commit(events):
@@ -11094,7 +11102,9 @@ async def _stream_agent_loop_impl(
                 except Exception as _fs_exc:  # failsoft-ok: a queue that cannot be read is left as it is
                     _failsoft_note("agent_loop:one-check-reground-clear", _fs_exc)
             text = v.text  # the ask_user question, when kept, is already in it (checked with the reply)
-            if v.tail_dropped:
+            if v.tail_dropped == 2:
+                _note_counter(owner, "one-check-question-superseded")  # the replacement asks its own question: the ask_user one is not added
+            elif v.tail_dropped:
                 _note_counter(owner, "one-check-question-dropped")
             yield f'data: {json.dumps({"type": _HELD_EVT, "replace": text, "fallback": int(v.result == "plain")})}\n\n'
             full_response = cleaned_round = _round_emitted_text = text
@@ -15386,7 +15396,7 @@ async def _stream_agent_loop_impl(
             _desync_tool_names = {ev.get("tool") for ev in (tool_events or [])
                                   if isinstance(ev, dict) and ev.get("tool")}
             _desync_progressed = bool(_desync_tool_names & _PROGRESSION_TOOLS)
-            await record_post_turn_desync_check(owner, _turn_narration_full, _desync_progressed, pre_guard_narration="\n".join(_guard_cuts.take_turn_cuts(owner)))  # ORW-1208: "was it voiced" reads what the model wrote, not only what the guards left
+            await record_post_turn_desync_check(owner, _turn_narration_full, _desync_progressed, pre_guard_narration=("\n".join(_guard_cuts.take_turn_cuts(owner)))[:(0 if _oc_on else None)])  # S3: with the check, "was it voiced" reads the shown text only, never sentences a rule cut from the draft  # ORW-1208: "was it voiced" reads what the model wrote, not only what the guards left
         except Exception as _desync_err:
             logger.warning(f"[orwell] post-turn desync check failed: {_desync_err}")
 

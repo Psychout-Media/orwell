@@ -25,7 +25,7 @@ class Verdict(NamedTuple):
     check_ms: int
     rewrite_ms: int
     capped: int  # findings beyond MAX_FINDINGS (counted, not sent)
-    tail_dropped: int = 0  # 1 when the ask_user question did not pass the check with the replacement and was left out
+    tail_dropped: int = 0  # 2 when the replacement asks its own question; 1 when the ask_user question did not pass the check with the replacement and was left out
 
 
 def journal_line(v: Verdict) -> str:
@@ -117,8 +117,10 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
     async def with_tail(text):
         """The ask_user question is shown with the reply, so it is checked with it: kept only when the replacement does not already ask something and the whole passes the same check."""
         t = (tail or "").strip()
-        if not t or t in text or "?" in text:
+        if not t or t in text:
             return text, 0
+        if "?" in text:
+            return text, 2  # the replacement asks its own question: the ask_user one is left out (counted apart from a question that failed the check)
         cand = (text + "\n\n" + t).strip()
         again = await one_check.run_check(ctx, cand, attempt=1)
         return (cand, 0) if again.result == one_check.RESULT_PASS and not again.findings else (text, 1)

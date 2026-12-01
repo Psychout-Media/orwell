@@ -216,3 +216,126 @@ def test_with_the_setting_off_the_new_code_is_never_reached(monkeypatch, seen):
     _on(monkeypatch, False)
     _run(monkeypatch, [{"deltas": [THINK + DEAL + WALK]}], owner="oc3-off3")
     assert hit == []
+
+
+# ---- review fixes: corrections queued from a REWRITTEN draft, the voiced check, N2 ---------------------------------------------------------
+def _queue_from_text(monkeypatch, rules):
+    """A still-deleting rule that queues a correction for the sentence it saw: `rules` maps a word to the correction queued when the text it is given holds that word."""
+    from routes import chat_helpers as ch
+    from src import agent_loop as al
+    real = al._screen_reply_chunk
+
+    def spy(owner, *a, **k):
+        blob = " ".join(x for x in a if isinstance(x, str))
+        for word, line in rules.items():
+            if word in blob:
+                ch._reground_enqueue(ch._desync_key(owner), line)
+        return real(owner, *a, **k)
+    monkeypatch.setattr(al, "_screen_reply_chunk", spy)
+
+
+def test_after_a_rewritten_turn_a_correction_queued_from_the_draft_is_taken_back(monkeypatch, seen):
+    from routes import chat_helpers as ch
+    owner = "oc3-j"
+    key = ch._desync_key(owner)
+    ch._DESYNC_REGROUND.pop(key, None)
+    ch._reground_enqueue(key, "RE-GROUND ON THE CLOCK: queued before the turn.")
+    _queue_from_text(monkeypatch, {"backyard": "RE-GROUND: DRAFT-ONLY claim.", "kettle": "RE-GROUND: REWRITE-OWN claim."})
+    _on(monkeypatch)
+    _rw(monkeypatch, _REDO)
+    shown, _, _ = _run(monkeypatch, [{"deltas": [DRAFT]}], owner=owner)
+    assert shown.strip() == _REDO
+    segs = ch._reground_segments(key)
+    assert "RE-GROUND: DRAFT-ONLY claim." not in segs, segs
+    assert "RE-GROUND: REWRITE-OWN claim." in segs and "RE-GROUND ON THE CLOCK: queued before the turn." in segs, segs
+    ch._DESYNC_REGROUND.pop(key, None)
+
+
+def test_a_correction_both_the_draft_and_the_rewrite_queue_stays_once(monkeypatch, seen):
+    from routes import chat_helpers as ch
+    owner = "oc3-k"
+    key = ch._desync_key(owner)
+    ch._DESYNC_REGROUND.pop(key, None)
+    _queue_from_text(monkeypatch, {"Ana Reed": "RE-GROUND: SAME claim."})
+    _on(monkeypatch)
+    _rw(monkeypatch, _REDO)
+    _run(monkeypatch, [{"deltas": [DRAFT]}], owner=owner)
+    assert ch._reground_segments(key).count("RE-GROUND: SAME claim.") == 1
+    ch._DESYNC_REGROUND.pop(key, None)
+
+
+def test_a_passed_draft_keeps_the_corrections_its_rules_queued(monkeypatch, seen):
+    from routes import chat_helpers as ch
+    owner = "oc3-l"
+    key = ch._desync_key(owner)
+    ch._DESYNC_REGROUND.pop(key, None)
+    _queue_from_text(monkeypatch, {"backyard": "RE-GROUND: shown claim."})
+    _on(monkeypatch)
+    _rw(monkeypatch, "never used")
+    _run(monkeypatch, [{"deltas": [DEAL + WALK]}], owner=owner)
+    assert "RE-GROUND: shown claim." in ch._reground_segments(key)
+    ch._DESYNC_REGROUND.pop(key, None)
+
+
+def _voiced_probe(monkeypatch, owner, rounds, rewrite=None, on=True):
+    import importlib
+    from src import agent_loop as al
+    from src import guard_cuts
+    real = al._screen_reply_chunk
+    got = []
+
+    def spy(o, *a, **k):
+        if any("backyard" in x for x in a if isinstance(x, str)):
+            guard_cuts.record_cut("scrubbed-x", "A sentence a rule cut that only the draft voiced.", o)
+        return real(o, *a, **k)
+    monkeypatch.setattr(al, "_screen_reply_chunk", spy)
+
+    async def desync(user, narration, progressed=True, pre_guard_narration=""):
+        got.append(pre_guard_narration)
+    monkeypatch.setattr(importlib.import_module(DESYNC), "record_post_turn_desync_check", desync)
+    _on(monkeypatch, on)
+    if rewrite is not None:
+        _rw(monkeypatch, rewrite)
+    _run(monkeypatch, rounds, owner=owner)
+    return got
+
+
+def test_the_voiced_check_does_not_credit_a_sentence_cut_from_a_draft_that_passed_or_was_replaced(monkeypatch, seen):
+    assert _voiced_probe(monkeypatch, "oc3-m", [{"deltas": [DEAL + WALK]}], rewrite="never used") == [""]
+    assert _voiced_probe(monkeypatch, "oc3-n", [{"deltas": [DRAFT]}], rewrite=_REDO) == [""]
+
+
+def test_with_the_setting_off_the_voiced_check_still_reads_the_cut_text_as_today(monkeypatch, seen):
+    got = _voiced_probe(monkeypatch, "oc3-o", [{"deltas": [DEAL + WALK]}], on=False)
+    assert got and "only the draft voiced" in got[0]
+
+
+# ---- review fixes: S2's N2 test made unconditional, and the superseded question is counted -----------------------------------------------
+def test_n2_the_rewrite_pass_starts_with_a_player_voice_state_the_draft_never_touched(monkeypatch, seen):
+    from src import agent_loop as al
+    real = al._player_voice_guard
+    calls = []
+
+    async def spy(text, owner, msg, state, in_quote=False):
+        calls.append((state, list(state.recent_words) if state is not None else None))
+        out = await real(text, owner, msg, state, in_quote)
+        if state is not None:
+            state.recent_words.append("carried"); state.dropping_quote = True  # whatever the draft's pass leaves behind
+        return out
+    monkeypatch.setattr(al, "_player_voice_guard", spy)
+    _on(monkeypatch)
+    _rw(monkeypatch, _REDO)
+    _run(monkeypatch, [{"deltas": [DRAFT]}], owner="oc3-p")
+    assert len(calls) >= 2 and all(c[0] is not None for c in calls), "the draft pass and the rewrite pass both ran the guard"
+    last_state, entry_words = calls[-1]
+    assert all(last_state is not c[0] for c in calls[:-1]) and entry_words == [] and not any(c[0] is last_state for c in calls[:-1])
+    assert last_state.after_first_person is False
+
+
+def test_a_question_dropped_because_the_rewrite_asks_one_itself_is_counted(monkeypatch):
+    from test_one_check_wired_review import ASK, _ask_exec, _drive2
+    _on(monkeypatch)
+    _rw(monkeypatch, _REDO + " Which door will you take?")
+    noted = []
+    shown, _c, _r = _drive2(monkeypatch, [{"deltas": ["The kitchen is quiet. ", _PHANTOM], "calls": ASK}], exec_fn=_ask_exec("Which door do you take?"), noted=noted)
+    assert shown.count("?") == 1 and "one-check-question-superseded" in noted
