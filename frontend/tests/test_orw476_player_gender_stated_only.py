@@ -331,3 +331,29 @@ def test_orw1219d_game_mode_prompt_has_no_real_world_clock_block():
         assert marker not in str(msgs), gm
     plain = al._build_system_prompt([{"role": "user", "content": "hi"}], "m", None, None)
     assert marker in str(plain)
+
+
+def test_orw1214_stored_words_keep_a_gender_word_in_the_first_row_of_a_long_season(monkeypatch):
+    import core.database as cdb
+    import src.agent_loop as al
+    from src import orwell_game_session
+    from src.orwell_player_gender import any_genderish_token
+    rows = [("I am a MAN",)] + [("I walk to the kitchen and wait. " * 40,) for _ in range(40)]  # far over 20,000 characters
+
+    class _Q:
+        def filter(self, *a, **k):
+            return self
+
+        def all(self):
+            return rows
+
+    class _Db:
+        def query(self, *a):
+            return _Q()
+
+        def close(self):
+            pass
+    monkeypatch.setattr(orwell_game_session, "get_game_session", lambda owner: "sid")
+    monkeypatch.setattr(cdb, "SessionLocal", lambda: _Db())
+    words = al._stored_player_words("o")
+    assert len(words) > 20000 and any_genderish_token(words)

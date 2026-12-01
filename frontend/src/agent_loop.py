@@ -814,7 +814,7 @@ def _stored_player_words(owner):
             rows = db.query(ChatMessage.content).filter(ChatMessage.session_id == sid, ChatMessage.role == "user").all()
         finally:
             db.close()
-        return "\n".join(c for (c,) in rows if isinstance(c, str) and c.strip() and not _is_production_cue(c))[-20000:]
+        return "\n".join(c for (c,) in rows if isinstance(c, str) and c.strip() and not _is_production_cue(c))  # no tail cap: the gender is usually stated at the START of the season
     except Exception as _e:  # failsoft-ok: the heal then does nothing this turn
         logger.debug("ORW-1214: stored player words unreadable: %s", _e)
         return None
