@@ -8615,7 +8615,7 @@ def _hold_generic_cutaway(guarded, cutaway_before: bool, live_game: bool):
 
 
 async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_visible: bool,
-                              cutaway_emitted: bool) -> "_GuardedScene":
+                              cutaway_emitted: bool, oc_report: bool = False) -> "_GuardedScene":
     """A2 (2026-07-03) — run one leak-scrubbed stream chunk through BOTH the whole-scene circuit-breaker
     and the per-sentence pre-emission guard, returning (text_to_emit, scene_broken, cutaway_emitted).
 
@@ -8642,7 +8642,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     except Exception:
         chat_helpers = None
     _rewrite = None
-    if not scene_broken and chat_helpers is not None:
+    if not scene_broken and chat_helpers is not None and not oc_report:  # ORW-1249 S4: before the one check has run the breaker only REPORTS (the check judges the whole reply): it neither cuts the rest of the round nor emits its cutaway line
         try:
             if await chat_helpers.screen_streamed_scene_break(owner, clean):
                 scene_broken = True
@@ -8828,7 +8828,7 @@ def _strip_stray_closers(text: str) -> str:
 
 
 async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool, emitted_visible: bool,
-                              cutaway_emitted: bool, flush: bool = False) -> "tuple[_GuardedChunk, str]":
+                              cutaway_emitted: bool, flush: bool = False, oc_report: bool = False) -> "tuple[_GuardedChunk, str]":
     """N-6 (playtest, Med): a production answer in `((...))` restates the board ("the nominees are X and Y; Z holds the veto") and used to be cut by
     the A2 scene circuit-breaker with the "live feeds cut away" line. The breaker is for fabricated NARRATION, so aside text is exempt from it and
     from the cutaway line ONLY. It is still held to the truth: each COMPLETE aside is checked claim-by-claim against the live board STATE
@@ -8852,7 +8852,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
         outside = _strip_stray_closers(text)
         if not outside.strip():
             return _GuardedChunk(outside, scene_broken, cutaway_emitted, text, ()), held
-        g = await _emit_guarded_scene(outside, owner, scene_broken=scene_broken, emitted_visible=emitted_visible, cutaway_emitted=cutaway_emitted)
+        g = await _emit_guarded_scene(outside, owner, scene_broken=scene_broken, emitted_visible=emitted_visible, cutaway_emitted=cutaway_emitted, oc_report=oc_report)
         return _GuardedChunk(g.text, g.scene_broken, g.cutaway_emitted, text, _scene_ops(outside, g)), held
     out: "list[str]" = []
     consumed: "list[str]" = []
@@ -8883,7 +8883,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
             if not seg.strip():
                 out.append(seg)
                 continue
-            g = await _emit_guarded_scene(seg, owner, scene_broken=scene_broken, emitted_visible=shown, cutaway_emitted=ce)
+            g = await _emit_guarded_scene(seg, owner, scene_broken=scene_broken, emitted_visible=shown, cutaway_emitted=ce, oc_report=oc_report)
             if g.scene_broken:
                 return _GuardedChunk(g.text, g.scene_broken, g.cutaway_emitted, text, ()), ""  # a fabricated scene cuts the whole chunk, as before
             ce = g.cutaway_emitted
@@ -12200,6 +12200,7 @@ async def _stream_agent_loop_impl(
                                         scene_broken=_scene_broken,
                                         emitted_visible=_emitted_visible,
                                         cutaway_emitted=_cutaway_emitted,
+                                        oc_report=(_oc_on and not _oc_done),
                                     )
                                     _scene_broken = _guarded.scene_broken
                                     _guarded, _cut_held = _hold_generic_cutaway(_guarded, _cutaway_emitted, _is_live_game)
@@ -12554,6 +12555,7 @@ async def _stream_agent_loop_impl(
                     emitted_visible=_emitted_visible,
                     cutaway_emitted=_cutaway_emitted,
                     flush=True,
+                    oc_report=(_oc_on and not _oc_done),
                 )
                 _scene_broken = _guarded.scene_broken
                 _guarded, _cut_held = _hold_generic_cutaway(_guarded, _cutaway_emitted, _is_live_game)
