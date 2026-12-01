@@ -799,8 +799,9 @@ async def _heal_unstated_player_gender(owner, own_words: str, whole_season: bool
     return True
 
 
-def _player_own_words(messages) -> str:
-    """ORW-476: the player's own typed words across the conversation (user turns that are not hidden production cues)."""
+def _player_own_words(messages, cap: Optional[int] = 20000) -> str:
+    """ORW-476: the player's own typed words across the conversation (user turns that are not hidden production cues).
+    ORW-1214: `cap=None` keeps the whole season (the heal: the gender is usually stated at the START, a tail cap would drop it)."""
     parts = []
     for msg in messages or []:
         if not isinstance(msg, dict) or msg.get("role") != "user":
@@ -810,7 +811,8 @@ def _player_own_words(messages) -> str:
             content = " ".join(b.get("text", "") for b in content if isinstance(b, dict))
         if isinstance(content, str) and content.strip() and not _is_production_cue(content):
             parts.append(content)
-    return "\n".join(parts)[-20000:]
+    joined = "\n".join(parts)
+    return joined if cap is None else joined[-cap:]
 
 
 def _recent_context_for_retrieval(messages: List[Dict], max_user: int = 3, max_chars: int = 600) -> str:
