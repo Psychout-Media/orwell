@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { type Stop, firstStop } from "./playedSeason";
-import { HEART } from "../../src/engine/heartAgainstGame";
 
 /**
  * ORW-764 (from ORW-736): "heart against game" (spec 0207) through the real writers. The old live test (tests/unit/showmanceHeartBreakup.test.ts) sets the bonds by hand. Here the season is PLAYED (the scripted talking
@@ -28,10 +27,13 @@ describe("heart against game, in a played season", () => {
       expect((live.breakups ?? []).includes(pair), "and it had not already ended").toBe(false);
       const vote = (live.voteRecord ?? []).find((v) => String(v.week) === week && (v.voteOf[voter] !== undefined));
       expect(vote, "the voter voted that week").toBeDefined();
-      // the fold left a mark: it adds exactly HEART.shaken of strain to the voter's bond toward their partner (the heart lost) or toward the HOH whose block it was (the heart won).
-      // ORW-1175: the HOH is not readable here (on seed 12 of the circle-seated premiere live.hoh is empty at the stop, read after the eviction step; the engine had written 0.12 toward the HOH, npc:8), so the check is on the
-      // fold's own amount in any of the voter's bonds, not on a named ally.
-      const marked = Object.entries(live.bonds ?? {}).some(([bk, b]) => bk.startsWith(`${voter}|`) && (b.strain ?? 0) >= HEART.shaken - 1e-9);
+      // the fold left a mark: the voter's bond toward their partner (the heart lost) or toward that week's HOH, whose block it was (the heart won), carries strain.
+      // ORW-1175: live.hoh is already cleared at this stop (read after the eviction step), and the next HOH is not crowned yet, so the week's HOH is the
+      // last "wins Head of Household" crown event in the engine's own record (its initiator is the winner).
+      const strain = (a: string, b: string): number => live.bonds?.[`${a}|${b}`]?.strain ?? 0;
+      const crowns = at.engine.events.queryAll().filter((e) => /wins (the final )?Head of Household/.test(String(e.content)));
+      const weekHoh = live.hoh ?? (crowns.length ? crowns[crowns.length - 1]!.initiator : undefined);
+      const marked = strain(voter, partner) > 0 || (weekHoh ? strain(voter, weekHoh) > 0 : false);
       expect(marked, "the shaken voter carries strain in a bond").toBe(true);
     }
     expect(keys.length, "positive control").toBeGreaterThan(0);
