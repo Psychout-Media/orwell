@@ -20,6 +20,7 @@ import { HOUSE_ROOMS, type Room } from "../domain/house";
 import { fixturesForBrief, roomPhrase } from "../domain/houseFixtures";
 import type { BriefSeenState, GameStateView, ShowBriefReq, ShowBriefView } from "../ports/GameSession";
 import { neutralizeForPrompt } from "./castingIntake";
+import { MILESTONE_LABEL, milestoneLabel } from "./daySchedule";
 
 /** The quoted tail of the last scene is capped (about 40 words). */
 export const BRIEF_LAST_SHOWN_MAX_CHARS = 320;
@@ -121,6 +122,14 @@ const QUIETING_NUM = 2;
 const QUIETING_DEN = 3;
 const QUIETING_QUIET_MINUTES = 120;
 
+/** ORW-1251: one short line for the narrator's facts: the next scheduled event in house terms ("this afternoon", "tomorrow morning"), and whether production has announced it. Reads only the public schedule fields; `undefined` when nothing is scheduled. */
+export function upcomingLine(ds: GameStateView["daySchedule"]): string | undefined {
+  if (!ds || !(ds.next in MILESTONE_LABEL)) return undefined;
+  const what = milestoneLabel(ds.next, ds.finalHohPart);
+  const when = ds.tomorrow || ds.todaysEvent ? `tomorrow ${ds.phase}` : `this ${ds.phase}`;
+  return `Coming up: the ${what}, ${when}. ${ds.due ? "Production has announced it." : "Production has not announced it yet, though the house knows it is on the schedule."} Let it colour the scene when it fits.`;
+}
+
 /**
  * Build the brief for this turn, or `undefined` when there is nothing to brief (pre-game, the player out of the
  * house, no whereabouts). `req` carries only the FE's optional echoes; the facts come from `view`.
@@ -159,6 +168,9 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   const now: string[] = ["1. NOW"];
   if (typeof view.clockLabel === "string" && view.clockLabel) now.push(`It is ${neutralizeForPrompt(view.clockLabel, 40)}.`);
   else if (typeof view.clockBand === "string" && view.clockBand) now.push(`It is ${neutralizeForPrompt(view.clockBand, 40)} (the house has no clocks: name the part of the day, never a clock time).`);
+  // ORW-1251: what is coming up next in the day, as the house would know it (public schedule only: the event's name, a part of day, and whether production has called it yet; never a clock time or who is involved).
+  const upcoming = upcomingLine(view.daySchedule);
+  if (upcoming) now.push(upcoming);
   // ORW-1219: while the staged premiere entrances run and the player has not walked in, the brief says so instead of seating them in the living room.
   const prEnt = (view.premiere as { entrance?: { stage?: string; playerInside?: boolean } } | null | undefined)?.entrance;
   const outside = prEnt?.stage === "entrances" && prEnt.playerInside === false;
