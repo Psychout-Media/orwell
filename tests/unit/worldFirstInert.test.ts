@@ -3,6 +3,9 @@ import { createHash } from "node:crypto";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
+import { GameSessionRegistry as Reg } from "../../src/composition/registry";
+import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
+import { resolvePending } from "../../features/support/answerPending";
 
 /**
  * World first, slice S1 (ORW-1247): with the setting off (no message opts in) a fixed fixture turn produces an engine export and an assembled prompt byte-identical to main. The digests below were taken on the
@@ -30,5 +33,38 @@ describe("world first off: byte-identical to main", () => {
     const b = await run();
     expect(b).toEqual(a); // deterministic fixture
     expect(a).toEqual({ exportDigest: "b202b620e52367d32e0bfcdc290cde4c668bc2a934a7494ceba6ff908cc5901e", promptDigest: "5dcb0a122fde59226329c55b38d1abae02296e2bfdba2eb18bcc3ad795848eb6" });
+  });
+});
+
+/** The open tour, the premiere's call to the circle, a walk-out on a walk-in and an approach, with no opt-in: the engine export and the prompt are what the base produced. */
+function tourRun(): { exportDigest: string; promptDigest: string } {
+  const s = new Reg().sandboxFor("inert-tour").session as GameSessionAdapter;
+  const a = s as any;
+  s.setPremiereEntrancesEnabled(true); s.setBedRushEnabled(true); s.setHouseTourEnabled(true);
+  s.createCharacter({ playerName: "P", seed: 7 });
+  s.noteMessage({ messageId: "t1" });
+  const step = () => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
+  const pe = () => a.live.premiereEntrance;
+  for (let i = 0; i < 20 && pe().arrived <= pe().playerPos; i++) step(); // the tour opens
+  const prompts: string[] = [];
+  const arrived = a.house.npcs[0].id;
+  a.presence.set(arrived, "kitchen"); a.leaveOnWalkIn("kitchen", [{ id: arrived, reaction: "moves-the-talk" }]); // the walk-out, while the tour is open
+  a.applyTourPlacement();
+  prompts.push(s.getMomentPrompt({ moment: "social" }).systemPrompt);
+  for (let i = 0; i < 20 && pe().arrived < pe().order.length; i++) step();
+  s.movePlayer("backyard");
+  step(); // production calls the circle
+  prompts.push(s.getMomentPrompt({ moment: "social" }).systemPrompt);
+  const first = a.house.npcs[0].id, second = a.house.npcs[1].id;
+  a.noteApproach(second, "talk", false, "a question?");
+  s.noteMessage({ messageId: "t2" });
+  prompts.push(s.getMomentPrompt({ moment: "social" }).systemPrompt);
+  const h = (x: string) => createHash("sha256").update(x).digest("hex");
+  return { exportDigest: h(JSON.stringify(s.snapshot())), promptDigest: h(prompts.join("\n--\n")) };
+}
+describe("world first off: the tour, the circle, a walk-out and an approach", () => {
+  it("give the pinned digests", () => {
+    expect(tourRun()).toEqual(tourRun());
+    expect(tourRun()).toEqual({ exportDigest: "18efe6f861d6bbc88c14ae8607af892e2112f8b6f05886217c0ec753603ffdc8", promptDigest: "ec4d50ceec5dd70c1c77d66bcd3cfccad4a5a013d45411ff310ccf8dbbb4159f" });
   });
 });
