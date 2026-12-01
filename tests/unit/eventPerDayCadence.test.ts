@@ -126,10 +126,17 @@ describe("ORW-258 — the narrator is told the next event is TOMORROW while it w
     const base = new GameSessionAdapter().createCharacter({ playerName: "P", seed: 5 });
     const wait = { ...base, daySchedule: { next: "nominations", phase: "evening", due: false, minutesUntil: 900, todaysEvent: "hoh-competition" } } as never;
     const own = { ...base, daySchedule: { next: "nominations", phase: "evening", due: false, minutesUntil: 90 } } as never;
-    const a = renderGameContext(wait), b = renderGameContext(own);
-    expect(a).toMatch(/set for TOMORROW evening/);
-    expect(a).toMatch(/do not stage the .* today/);
-    expect(b).toMatch(/set for this evening/);
-    expect(b).not.toMatch(/TOMORROW/);
+    // ORW-1251: the one upcoming statement moved from the game context to the brief (`upcomingLine`); the game context says nothing of it any more
+    const { upcomingLine } = await import("../../src/engine/showBrief");
+    expect(renderGameContext(wait)).not.toMatch(/COMING UP/);
+    expect(renderGameContext(own)).not.toMatch(/COMING UP/);
+    const a = upcomingLine((wait as { daySchedule: never }).daySchedule)!;
+    const ownDs = (own as { daySchedule: Record<string, unknown> }).daySchedule;
+    expect(upcomingLine(ownDs as never), "90 minutes out is not yet 'due soon': nothing is said").toBeUndefined();
+    const b = upcomingLine({ ...ownDs, minutesUntil: 30 } as never)!;
+    expect(a).toMatch(/tomorrow evening/);
+    expect(a).toMatch(/Today belongs to the .*nothing else is called tonight/);
+    expect(b).toMatch(/this evening/);
+    expect(b).not.toMatch(/tomorrow/);
   });
 });
