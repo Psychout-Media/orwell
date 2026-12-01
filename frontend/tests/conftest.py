@@ -418,6 +418,19 @@ def _reset_cast_authoring_ledger() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _reset_player_line_stash():
+    """ORW-1336: the player line for getMomentPrompt is process-global state keyed by user. A chat-flow test stashes it for its user, and a later test that pins the
+    exact getMomentPrompt args for the SAME user then sees playerLine/previousReply ride along. Reset it per test."""
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
+        oe._PLAYER_LINE.clear()
+    yield
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
+        oe._PLAYER_LINE.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_scene_cut_streak():
     """ORW-10: the scene circuit-breaker's consecutive-cut streak is process-global state keyed by user. Several guard tests cut a scene as the SAME user across tests with no clean turn between,
     which (correctly, in production) turns the 2nd consecutive cut into the neutral engine-true directive and hides the specific correction the test asserts. Reset it per test."""

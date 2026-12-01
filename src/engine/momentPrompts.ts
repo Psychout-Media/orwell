@@ -1988,6 +1988,30 @@ export function playerGenderRule(g: "man" | "woman" | "nonbinary" | undefined | 
     : `The player's gender is unstated: say "you", no gendered noun or pronoun for them; never guess it from the name.`;
 }
 
+/**
+ * ORW-1336 / ORW-1335: who the player's line this turn is aimed at, and who it asks about (the engine's read of their words against the room).
+ * A line to ONE houseguest is answered by that houseguest, with at most one other voice; a group the player addressed may each answer; a
+ * question ABOUT someone is answered about them, never turned into a question about the player. Nothing read => no lines.
+ */
+export function playerAddressLines(a: GameStateView["playerAddress"], privateTalk = false): string[] {
+  if (!a) return [];
+  const list = (xs: string[]): string => xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+  const out: string[] = [];
+  if (a.kind === "one" && a.to.length === 1) {
+    const who = a.to[0]!;
+    // ORW-1167: in a private talk nobody else is in earshot, so the one-other allowance is left out (the PRIVATE TALK line rules).
+    out.push(privateTalk
+      ? `ADDRESSED TO ONE (engine read of the player's words this turn): the player is speaking to ${who}, in their private talk. ${who} answers; nobody else speaks.`
+      : `ADDRESSED TO ONE (engine read of the player's words this turn): the player is speaking to ${who}. ${who} answers, and their answer comes first. At most ONE other houseguest may speak aloud, and only one the player's words named or one who overhears and would plausibly cut in; everyone else in the room stays quiet (a look or a reaction in narration at most). This is a one-on-one exchange, not a panel.`);
+  } else if (a.kind === "group" && a.to.length >= 2) {
+    out.push(`ADDRESSED TO ${a.to.length === 2 ? "TWO" : "SEVERAL"} (engine read of the player's words this turn): the player is speaking to ${list(a.to)}. Each of them may answer; anyone else in the room stays quiet unless something is overheard and in character, and then at most one.`);
+  }
+  if (a.about.length) {
+    out.push(`THE PLAYER IS ASKING ABOUT ${list(a.about)}: the subject of the question is ${list(a.about)} (${a.about.length === 1 ? "their" : "each one's"} list, bed, deal, vote, plans or doings, whatever the words ask), not the player. Answer about ${list(a.about)}; never answer as if the player had asked about themself.`);
+  }
+  return out;
+}
+
 export function renderHardConstraints(view: GameStateView): string | undefined {
   if (!view.started || !view.player) return undefined;
   const wa = view.whereabouts ?? null;
@@ -2013,6 +2037,7 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
   lines.push(`- ${playerGenderRule(view.player.genderPresentation)}`);
   // ORW-725: the player is plugged in. Rule only (no example lines): the playtest showed first-person narration voicing the player and a houseguest reciting the player's own message as their speech.
   lines.push("- PLAYER'S VOICE: the player's words and choices are only what their own message this turn states. Show their typed action as it looks and sounds (second person, never first), then stop where the player would next have to speak or choose: write no line, answer, decision, promise or feeling for them (an earlier question to them stays theirs to answer). A houseguest who answers does so in their own voice, never the player's words as that houseguest's speech. ROOM-WIDE LINES: when the player speaks to the whole room, usually one or two houseguests answer aloud and the rest react in a line of narration; anyone the player's words name, ask or address may also answer.");
+  for (const l of playerAddressLines(view.playerAddress, wa.privateTalk !== undefined)) lines.push(`- ${l}`); // ORW-1336 / ORW-1335
   const houseById = new Map(view.house.map((h) => [h.id, h] as const));
   for (const p of wa.present) {
     const h = houseById.get(p.id);
