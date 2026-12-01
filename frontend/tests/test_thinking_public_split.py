@@ -50,8 +50,8 @@ def test_markdown_routes_reasoning_to_accordion_and_scrubs_the_reply():
     pwt = md[md.index("export function processWithThinking"):]
     gated = pwt[pwt.index("if (gameBuildSuppressesThinking())"):]
     gated = gated[:gated.index("let html = ''")]
-    # the public reply is scrubbed clean of reasoning before it renders into the bubble
-    assert "scrubReasoningPreamble(" in gated
+    # ORW-1361: reasoning travels as think markup (folded here); plain reply text is rendered as delivered
+    assert "scrubReasoningPreamble(" not in gated
     # the reasoning is rendered in its OWN accordion, gated on the show-accordion helper
     assert "gameBuildShowsThinkingAccordion()" in gated
     assert "createThinkingSection(" in gated

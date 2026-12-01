@@ -55,10 +55,12 @@ def test_scrub_chain_runs_reasoning_then_ids_then_asides():
     md = _read("static", "js", "markdown.js")
     fn = md[md.index("export function scrubMachineryForPersistence("):]
     fn = fn[:fn.index("\n}\n")]
-    assert "scrubReasoningPreamble(" in fn
+    # ORW-1361: the cache is the text as rendered: ids redacted, literal tool markup cut, no line or sentence dropped
     assert "redactRawIds(" in fn
-    assert "scrubMachineryAsides(" in fn
-    assert fn.index("scrubReasoningPreamble(") < fn.index("redactRawIds(") < fn.index("scrubMachineryAsides(")
+    assert "scrubToolMarkupTail(" in fn
+    assert "scrubReasoningPreamble(" not in fn
+    assert "scrubMachineryAsides(" not in fn
+    assert "scrubRealWorldDeny(" not in fn
     # game-build only — a no-op outside it (dataset.raw/TTS legitimately keep the full text there)
     assert "if (!gameBuildSuppressesThinking()) return text;" in fn
 
@@ -122,9 +124,10 @@ def _run_persistence_scrub(cases, game_build=True):
     // #1784 F9: the persistence scrub also runs the real-world denylist — grab it + its constants.
     const realWorld = grab('const _REAL_HOST_SURNAMES = ', 'const _MACHINERY_ASIDE_RE');
     const realWorldFn = grabFn('export function scrubRealWorldDeny');
+    const toolTailFn = grabFn('export function scrubToolMarkupTail');
 
     const all = [reLine, reNpc, reNpcGlobal, scrubPreambleFn, redactFn, words, nounVerbs, asideRe,
-      rebalanceFn, scrubAsidesFn, inGameBuildFn, suppressesFn, realWorld, realWorldFn, persistFn].join('\n');
+      rebalanceFn, scrubAsidesFn, inGameBuildFn, suppressesFn, realWorld, realWorldFn, toolTailFn, persistFn].join('\n');
     const cases = JSON.parse(process.argv[2]);
     const run = new Function('cases', all + '\n' +
       "let ok = true;" +
@@ -142,15 +145,17 @@ def _run_persistence_scrub(cases, game_build=True):
 
 
 @pytest.mark.skipif(_NODE is None, reason="node not available")
-def test_persistence_scrub_strips_a_leak_that_bled_into_plain_content():
+def test_persistence_cache_redacts_ids_only_and_keeps_every_word():
     cases = [
+        # ORW-1361: only the raw id is redacted; the words stay (the server's check is the one check)
         ["Looking at the roster: npc:1 - someone.\nWelcome to the house. Who do you trust?",
-         "Welcome to the house. Who do you trust?"],
+         "Looking at the roster: someone.\nWelcome to the house. Who do you trust?"],
         ["The votes are counted. Let me call advanceGame and see what surfaces. "
          "The houseguests sit in tense silence.",
-         "The votes are counted. The houseguests sit in tense silence."],
+         "The votes are counted. Let me call advanceGame and see what surfaces. "
+         "The houseguests sit in tense silence."],
         ["God Mode isn't a thing you can reach from here. The room stays quiet.",
-         "The room stays quiet."],
+         "God Mode isn't a thing you can reach from here. The room stays quiet."],
     ]
     res = _run_persistence_scrub(cases, game_build=True)
     assert "OK" in res.stdout, f"stdout={res.stdout!r} stderr={res.stderr!r}"

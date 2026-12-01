@@ -324,6 +324,7 @@ function _collapseRestatedReply(text) {
 // per-call work is O(new text)). It mirrors _collapseRestatedReply exactly; the still-growing last paragraph is checked but
 // not folded in. Once it says yes it stays yes: the caller renders the whole reply (the pre-ORW-156 path) for the rest of that stream, which
 // is always correct. A false yes only costs speed. Only the game build collapses restatements, so elsewhere it always says no.
+const _RESTATED_COLLAPSE_ENABLED = false;
 export function createRestatementWatch() {
   // the SAME rules as _collapseRestatedReply above (kept self-contained there; tests/js/orw156_stream_render_harness.mjs proves the two agree)
   const words = (s) => s.toLowerCase().replace(/@\[[^\]]*\]/g, ' ').replace(/[^a-z0-9']+/g, ' ').trim().split(' ').filter(Boolean);
@@ -344,7 +345,8 @@ export function createRestatementWatch() {
   };
   return function wouldCollapse(text) {
     if (hit) return true;
-    if (!text || text.indexOf('@[') < 0 || !gameBuildSuppressesThinking()) return false;
+    // ORW-1361: the game build no longer collapses a restated reply (it renders what the server delivered), so no build needs the whole-reply render for it.
+    if (!text || text.indexOf('@[') < 0 || !_RESTATED_COLLAPSE_ENABLED) return false;
     if (scanned > text.length || text.slice(0, scanned) !== prefix) { seen.clear(); scanned = 0; }   // not an extension: start over
     const sep = /\n{2,}/g;
     sep.lastIndex = scanned;
@@ -359,13 +361,16 @@ export function createRestatementWatch() {
   };
 }
 
-export function redactRawIds(text) {
+// ORW-1361: `opts.lines === false` (the game build) replaces raw engine ids only; no line is dropped (a story line that opens
+// "I'll ..." or "Looking at ..." is narration).
+export function redactRawIds(text, opts) {
   if (!text) return text;
+  const dropLines = !(opts && opts.lines === false);
   const lines = String(text).split('\n');
   const kept = [];
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed && _REASONING_LINE_RE.test(line) && !/["“]/.test(trimmed)) continue;
+    if (dropLines && trimmed && _REASONING_LINE_RE.test(line) && !/["“]/.test(trimmed)) continue;
     kept.push(line);
   }
   // Redact any raw engine id token left in the body (keeps the trailing name).
@@ -600,6 +605,9 @@ function normalizePlainThinking(text) {
   if (!text) return text;
   text = normalizeThinkingMarkup(text);
   if (/<think/i.test(text)) return text;
+  // ORW-1361: in the game build the browser renders what the server delivered. A narrator reply that happens to open with
+  // "They are", "I can", "The question" ... is story, not a model thinking aloud; only explicit think markup folds there.
+  if (_inGameBuild()) return text;
 
   const trimmed = text.trimStart();
   if (!startsWithReasoningPrefix(trimmed)) return text;
@@ -928,10 +936,9 @@ export function scrubMachineryForPersistence(text) {
   if (!text) return text;
   if (!gameBuildSuppressesThinking()) return text;
   let cleaned = String(text);
-  cleaned = (scrubReasoningPreamble(cleaned) || '').trim();
-  cleaned = (redactRawIds(cleaned) || '').trim();
-  cleaned = (scrubMachineryAsides(cleaned) || '').trim();
-  cleaned = (scrubRealWorldDeny(cleaned) || '').trim();
+  // ORW-1361: the cache holds the text AS RENDERED (ids redacted, literal tool markup cut), nothing else removed.
+  cleaned = (redactRawIds(cleaned, { lines: false }) || '').trim();
+  cleaned = (scrubToolMarkupTail(cleaned) || '').trim();
   return cleaned;
 }
 
@@ -1423,8 +1430,9 @@ export function processWithThinking(text, ctx) {
     // HTML below. A bare/malformed raw id is untouched here and still scrubs as today.
     let spk = { text: reply, chips: [] };
     if (reply) {
-      // F-6: drop a second rendition of the same speaker's answer BEFORE the tags become inert chips.
-      reply = _collapseRestatedReply(reply);
+      // ORW-1361: no restated-reply collapse, no plain-text thinking detection, no reasoning-line, machinery or real-world
+      // sentence scrub here: the game build renders exactly what the server delivered (the server's one check ran before
+      // delivery). Kept below: raw-id redaction (ids only), the literal tool-markup strip, the out-of-character asides.
       spk = extractSpeakerTags(reply);
       reply = spk.text;
       const stripped = normalizePlainThinking(reply);
@@ -1435,19 +1443,16 @@ export function processWithThinking(text, ctx) {
       // plain-content reasoning preamble (operator openers / raw npc:<id> ids)
       // that never got tagged as thinking — scrub it before render so engine
       // machinery + the cast roster never reach the player.
-      reply = (scrubReasoningPreamble(reply) || '').trim();
       // NARR-10: the preamble scrub only catches a LEADING run. A mid-body
       // operator aside or a raw npc:<id> echoed from a tool result survives it,
       // so run the whole-body pass too (drop standalone operator lines anywhere,
       // redact raw ids everywhere). Belt-and-suspenders, content channel only.
-      reply = (redactRawIds(reply) || '').trim();
+      reply = (redactRawIds(reply, { lines: false }) || '').trim();
       // #1047: the line passes above only drop a STANDALONE operator line. A
       // tool-process clause MID-PARAGRAPH ("Let me call advanceGame and see what
       // surfaces", "Let me advance the game", "let me walk through it") rides
       // inside otherwise-clean prose and survives them — run the sentence-level
       // machinery-aside scrub so it never reaches the public bubble.
-      reply = (scrubMachineryAsides(reply) || '').trim();
-      reply = (scrubRealWorldDeny(reply) || '').trim();
       reply = (scrubToolMarkupTail(reply) || '').trim();
     }
     // NARR-9: the GM marks an OUT-OF-CHARACTER answer by wrapping its WHOLE reply
