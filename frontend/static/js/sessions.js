@@ -2356,6 +2356,11 @@ async function _checkServerStream(sessionId) {
       if (attached) return;
     }
 
+    // ORW-1388: in the WebSocket-only game build the socket shows the waiting state itself (its chat subscribe says a reply is being written) and settles it
+    // at the run's end, so the spinner below would be a SECOND indicator whenever the socket answers after this probe. Only a socket that gave up leaves it to us.
+    const ws = window.OrwellWs;
+    if (document.body && document.body.hasAttribute('data-game-build') && ws && ws.flagOn && ws.flagOn() && ws.mode && ws.mode() !== 'fallback') return;
+
     // Fallback: server is still streaming, show spinner and poll.
     const box = document.getElementById('chat-history');
     if (!box) return;

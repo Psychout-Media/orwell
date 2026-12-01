@@ -626,7 +626,6 @@ def _type_send(page, text):
     page.keyboard.press("Enter")
 
 
-@pytest.mark.quarantine(card="ORW-1388", added="2026-12-01")  # ORW-1388: two waiting spinners after the reload on main once (e8437d23), green on the next commit
 @pytest.mark.flaky(reruns=0)
 def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
     """ORW-1235 (REVIEW-U): the player sends (one spinner, never two, while the reply is held), reloads during the hold (the window is now an OBSERVER of its
@@ -667,6 +666,13 @@ def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
                                      f"{page.evaluate(_LIVE_JS)} inflight={page.evaluate('window.__inflight || 0')} "
                                      f"ws={page.evaluate('() => window.OrwellWs ? [window.OrwellWs.mode && window.OrwellWs.mode(), window.OrwellWs.isChatSubscribed && window.OrwellWs.isChatSubscribed()] : null')} "
                                      f"bodies={[b[-60:] for b in page.evaluate(_HELD_SAMPLE_JS)['bodies'][-3:]]}")
+
+            # ORW-1388: and it STAYS one. The reload's own "is a reply still being written?" probe must not draw a second indicator beside the socket's.
+            counts = []
+            for _ in range(16):
+                counts.append(page.evaluate(_SPINNERS_JS))
+                page.wait_for_timeout(250)
+            assert set(counts) == {1}, f"the reloaded window's waiting indicators while its reply was held: {counts}"
 
             stopped = _post_json(fbase, f"/api/chat/stop/{canon}", {})
             assert stopped.get("stopped") is True, f"the held run was not stoppable: {stopped}"
@@ -747,3 +753,52 @@ def test_send_stop_send_keeps_the_second_turns_waiting_state(_stack):
     finally:
         first.set()
         second.set()
+
+
+# The live socket answers late (a phone, a busy box): every inbound frame is held back, in order.
+_SLOW_SOCKET = """(() => { const W = window.WebSocket;
+  window.WebSocket = function (u, p) { const s = p ? new W(u, p) : new W(u);
+    Object.defineProperty(s, 'onmessage', { set(fn) { s.addEventListener('message', (e) => setTimeout(() => fn(e), 900)); } });
+    return s; };
+  Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }); window.WebSocket.prototype = W.prototype; })();"""
+
+
+@pytest.mark.flaky(reruns=0)
+def test_a_reload_with_a_slow_socket_shows_one_waiting_indicator(_stack):
+    """ORW-1388: reload while the reply is held, with the socket answering after the page has already asked the server over HTTP whether a reply is being
+    written. The player sees ONE waiting indicator, never a second one beside it."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    assert canon, "the module stack has a canonical game session (bound by the earlier turns)"
+    release = threading.Event()
+    try:
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except Exception as e:
+                pytest.skip(f"chromium unavailable: {e}")
+            page = browser.new_context().new_page()
+            page.goto(fbase + "/", wait_until="load", timeout=30000)
+            page.wait_for_function("(id) => window.sessionModule && window.sessionModule.getCurrentSessionId() === id", arg=canon, timeout=30000)
+            STUB.script.append({"deltas": ["onewait-00."], "delay": 0, "gate": release})
+            _type_send(page, "Listen at the door for a moment.")
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+
+            page.add_init_script(_SLOW_SOCKET)
+            page.reload(wait_until="load", timeout=30000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            counts = []
+            for _ in range(24):
+                counts.append(page.evaluate(_SPINNERS_JS))
+                page.wait_for_timeout(250)
+            assert set(counts) == {1}, f"the reloaded window's waiting indicators while its reply was held: {counts}"
+            release.set()
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('onewait-00'))",
+                                   timeout=60000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 0", timeout=20000)
+            browser.close()
+    finally:
+        release.set()
