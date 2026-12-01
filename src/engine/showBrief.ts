@@ -158,7 +158,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   // ── 1. NOW ──
   const now: string[] = ["1. NOW"];
   if (typeof view.clockLabel === "string" && view.clockLabel) now.push(`It is ${neutralizeForPrompt(view.clockLabel, 40)}.`);
-  else if (typeof view.clockBand === "string" && view.clockBand) now.push(`It is ${neutralizeForPrompt(view.clockBand, 40)} (the house has no clocks: name the part of the day, never a clock time).`);
+  // ORW-1236: with no clock label the part of the day is stated ONCE, in the GAME CONTEXT (`- Part of the day:`); the brief no longer repeats it as a second statement.
   // ORW-1219: while the staged premiere entrances run and the player has not walked in, the brief says so instead of seating them in the living room.
   const prEnt = (view.premiere as { entrance?: { stage?: string; playerInside?: boolean } } | null | undefined)?.entrance;
   const outside = prEnt?.stage === "entrances" && prEnt.playerInside === false;
@@ -238,7 +238,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
       changed.push(`- Clock: ${neutralizeForPrompt(seen.clock, 40)} -> ${neutralizeForPrompt(view.clockLabel, 40)}.`);
     }
     else if (view.clockBand && seen.clock && seen.clock !== view.clockBand) {
-      changed.push(`- Part of the day: now ${neutralizeForPrompt(view.clockBand, 40)}.`); // ORW-377: the new band only, never the stored (possibly raw-clock) old one
+      changed.push("- The part of the day has moved on since your last reply: the GAME CONTEXT names it; voice the change in the light."); // ORW-377: the new band only, never the stored (possibly raw-clock) old one
     }
     if (changed.length === 1) changed.push("Nothing you could see has changed.");
   }
