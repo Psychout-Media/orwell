@@ -5781,11 +5781,42 @@ async def _faith_build_start_snapshot(owner):
         return None
 
 
-def _faith_with_start_snapshot(proj, snap):
-    """ORW-1239: `proj` with its `time` block and board presence replaced by the turn-start `snap` (a NEW dict; inputs unchanged)."""
+_FAITH_MOVE_TOOLS = frozenset({"moveTo", "searchForHouseguest"})
+
+
+def _faith_committed_changes(tool_events) -> list:
+    """ORW-1239 review: the changes the engine committed DURING this turn, read from the turn's own tool events (the loop's record of every applied
+    write, act-first commits included), never from a second read of the board: the player moved, the clock stepped. A held or failed call is left out.
+    Each line is a short fact for the judge: the snapshot it compares with was taken before these ran. Vault-free; the room is the player's own move."""
+    out = []
+    for ev in (tool_events or []):
+        if not isinstance(ev, dict) or not _faith_event_applied(ev):
+            continue
+        tool = ev.get("tool")
+        if tool == "moveTo":
+            room = ""
+            try:
+                a = json.loads(ev.get("command") or "{}")
+                room = str(a.get("room") or "").strip()[:60] if isinstance(a, dict) else ""
+            except ValueError:
+                pass
+            out.append(f"the player moved to the {room}" if room else "the player moved to another room")
+        elif tool == "searchForHouseguest":
+            out.append("the player moved through the house looking for a houseguest")
+        elif tool in _FAITH_TIME_ADVANCING_TOOLS:
+            out.append("the clock moved forward; houseguests may have arrived, left or gone to bed")
+    seen = set()
+    return [c for c in out if not (c in seen or seen.add(c))]
+
+
+def _faith_with_start_snapshot(proj, snap, changes=None):
+    """ORW-1239: `proj` with its `time` block and board presence replaced by the turn-start `snap` (a NEW dict; inputs unchanged).
+    `changes` (the turn's committed changes) ride along as `committedThisTurn`."""
     if not isinstance(proj, dict) or not isinstance(snap, dict):
         return proj
     out = dict(proj)
+    if changes:
+        out["committedThisTurn"] = list(changes)
     out["time"] = snap.get("time") or {}
     if isinstance(out.get("board"), dict):
         board = {k: v for k, v in out["board"].items() if k not in _FAITH_PRESENCE_FIELDS}
@@ -5945,7 +5976,7 @@ def _faith_event_applied(ev: dict) -> bool:
 
 async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_before=None,
                        endpoint_url=None, model=None, headers=None, last_user=None,
-                       projection=None, context="in-game", time_advanced=False, start_snapshot=None) -> None:
+                       projection=None, context="in-game", time_advanced=False, start_snapshot=None, committed_changes=None) -> None:
     """Feature 0081 — the live faithfulness check (P2 shadow detection + P3 active 'adopt').
 
     On a claim-bearing or engaged turn, judge the finalized narration against the player's Vault-free
@@ -6007,7 +6038,7 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
                 # happened yet). _faith_build_projection is fail-soft (returns a dict, never raises).
                 _retro_proj = projection if projection is not None else await _faith_build_projection(owner)
                 if start_snapshot is not None and context != "casting":
-                    _retro_proj = _faith_with_start_snapshot(_retro_proj, start_snapshot)   # ORW-1239: the narrator's own view
+                    _retro_proj = _faith_with_start_snapshot(_retro_proj, start_snapshot, committed_changes)   # ORW-1239: the narrator's own view
                 elif time_advanced:
                     # ORW-434: the board is END-of-turn; a turn that advanced the clock may correctly narrate the earlier
                     # part of day, so the deferred check gets no time block either (same rule as the live check below).
@@ -6034,7 +6065,7 @@ async def _faith_check(narration, *, claim_bearing, engaged_scene, owner, beat_b
         # of day. No cheap start-of-turn board is held, so skip the time dimension for this turn (and say so).
         _use_snap = start_snapshot is not None and context != "casting" and projection is None
         if _use_snap:
-            _proj = _faith_with_start_snapshot(_proj, start_snapshot)   # ORW-1239: judge against what the narrator was given
+            _proj = _faith_with_start_snapshot(_proj, start_snapshot, committed_changes)   # ORW-1239: judge against what the narrator was given
         _time_skipped = (not _use_snap) and bool(time_advanced) and isinstance(_proj, dict) and "time" in _proj
         if _time_skipped:
             _proj = _faith_without_time(_proj)
@@ -14925,7 +14956,8 @@ async def _stream_agent_loop_impl(
                 beat_before=_ledger_beat_seq_before,
                 endpoint_url=_belt_endpoint, model=_belt_model, headers=_belt_headers,
                 last_user=_extract_last_user_message(messages),
-                time_advanced=_faith_turn_advanced_time(tool_events), start_snapshot=_faith_start_snap)
+                time_advanced=_faith_turn_advanced_time(tool_events), start_snapshot=_faith_start_snap,
+                committed_changes=_faith_committed_changes(tool_events))
         except Exception as _faith_err:  # fail-soft: the faithfulness gate must never hurt a turn
             # #1599: the in-game faithfulness gate raising BEFORE its own record is a guard-down —
             # RED + WARN, not a bare debug. (_faith_check's own internal failures already record.)

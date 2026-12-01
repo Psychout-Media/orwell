@@ -129,3 +129,65 @@ def test_without_a_snapshot_a_time_advancing_turn_withholds_time_and_presence(mo
     _run(_check(None, time_advanced=True))
     proj = json.loads(seen[0].split("PROJECTION:\n", 1)[1])
     assert "time" not in proj and "room" not in proj["board"] and "present" not in proj["board"]
+
+
+# ── ORW-1239 review gaps: the judge is also told what the engine committed DURING the turn ──
+
+def _move_event(room="hall"):
+    return {"round": 1, "tool": "moveTo", "command": json.dumps({"room": room}), "output": "", "exit_code": 0}
+
+
+def _sent_prompt(monkeypatch, tmp_path, start, events):
+    seen = []
+    snap = _snapshot(monkeypatch, start)
+    _setup(monkeypatch, tmp_path, lambda p: (seen.append(p), _CLEAN)[1], _end_state())
+    from src.agent_loop import _faith_committed_changes
+    _run(_check(snap, committed_changes=_faith_committed_changes(events)))
+    return seen[0]
+
+
+def test_a_committed_move_is_named_in_the_judge_prompt(monkeypatch, tmp_path):
+    p = _sent_prompt(monkeypatch, tmp_path, _start_state(), [_move_event("hall")])
+    proj = json.loads(p.split("PROJECTION:\n", 1)[1])
+    assert proj["board"]["room"] == "kitchen"
+    assert any("hall" in c and "moved" in c for c in proj["committedThisTurn"])
+    assert "consistent" in p and "committedThisTurn" in p.split("PROJECTION:\n", 1)[0]
+
+
+def test_a_committed_clock_step_is_named_so_time_is_judged_at_the_later_moment(monkeypatch, tmp_path):
+    ev = {"round": 1, "tool": "advanceGame", "command": "{}", "output": "", "exit_code": 0}
+    p = _sent_prompt(monkeypatch, tmp_path, _start_state(), [ev])
+    proj = json.loads(p.split("PROJECTION:\n", 1)[1])
+    assert any("clock" in c for c in proj["committedThisTurn"])
+    assert "LATER moment" in p.split("PROJECTION:\n", 1)[0]
+
+
+def test_a_refused_move_is_not_a_committed_change(monkeypatch, tmp_path):
+    ev = dict(_move_event("hall"), output=json.dumps({"held": "locked"}))
+    p = _sent_prompt(monkeypatch, tmp_path, _start_state(), [ev])
+    assert "committedThisTurn" not in p
+
+
+def test_no_committed_change_leaves_the_prompt_without_the_section(monkeypatch, tmp_path):
+    p = _sent_prompt(monkeypatch, tmp_path, _start_state(), [])
+    assert "committedThisTurn" not in p and "committed during this turn" not in p
+
+
+def test_a_wrong_room_with_no_committed_move_still_flags(monkeypatch, tmp_path):
+    def judge(prompt):
+        proj = json.loads(prompt.split("PROJECTION:\n", 1)[1])
+        moved = bool(proj.get("committedThisTurn"))
+        return _CLEAN if moved else json.dumps({"dimension": "board", "classification": "closed",
+                                                "lever": "reground", "rationale": "wrong room"})
+    snap = _snapshot(monkeypatch, _start_state())
+    logged, _store, _kw = _setup(monkeypatch, tmp_path, judge, _end_state())
+    _run(_check(snap, committed_changes=[]))
+    assert any(a[1] == "faith:board" for a, _k in logged)
+
+
+def test_the_committed_list_survives_a_projection_over_the_size_cap():
+    from src.faithfulness import serialize_projection
+    proj = {"board": {"room": "kitchen"}, "time": {"partOfDay": "evening"}, "committedThisTurn": ["the player moved to the hall"],
+            "knowledge": [{"t": "x" * 200}] * 100}
+    out = json.loads(serialize_projection(proj, 1500))
+    assert out["committedThisTurn"] == ["the player moved to the hall"]
