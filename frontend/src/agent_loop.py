@@ -9802,6 +9802,13 @@ async def _pd_redo_with_keepalive(*args):
             task.cancel()
 
 
+async def _one_check_rewrite_text(msgs, endpoint_url, model, headers, max_tokens, owner) -> str:
+    """ORW-1249: the check's ONE rewrite call: same model, temperature 0, no tools, non-streaming, no retry (the caller bounds it at 12 s). Returns the reply text, "" when it is empty."""
+    from src.llm_core import llm_call_async
+    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=0.0, max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=0, user=_meter_user(owner))
+    return _MOVE_THINK_RE.sub("", raw or "").strip()
+
+
 _QUESTION_CUT_RETRY = (
     "A safety check withheld part of your last draft (a question to the player, or a houseguest's answer to them), so your reply ended without it. Give it once more now, in fresh wording, "
     "as the end of your reply: the answer from someone who is in the player's room, the question as the last line. Do not repeat anything the player has already read, and do not state clock times (name the part of the day instead)."
@@ -10208,6 +10215,8 @@ class _HeldReply:
             return out
         if isinstance(d, dict):
             if d.get("type") == _HELD_EVT:
+                if isinstance(d.get("replace"), str):  # ORW-1249: the one check's whole replacement for the held reply (rewrite, plain line, or "" before the pause line)
+                    self.text = d["replace"]
                 cut = str(d.get("discard") or "")
                 if cut and self.text.endswith(cut):
                     self.text = self.text[:len(self.text) - len(cut)]
@@ -10955,6 +10964,8 @@ async def _stream_agent_loop_impl(
     # keyed by game) sets message forcefulness and carries across turns, so repeated stalls
     # stay maximally forceful instead of resetting to gentle each turn.
     _is_live_game = game_mode in (True, "game")
+    _oc_on = bool(_hold_prose) and one_check_active(game_mode)  # ORW-1249: the one check owns the pre-display hard facts and the presence wall; off => every path below is unchanged
+    _oc_done = False
     # ADR 0010 slice B: resolve the per-call-class token policy ONCE for game turns (live-game
     # narration or the casting interview). It carries the reasoning budget AND the per-class
     # `max_tokens` output cap — BOTH admin-overridable at runtime (the `reasoning_budget` /
@@ -12051,7 +12062,8 @@ async def _stream_agent_loop_impl(
                                     _guarded = _guarded._replace(text=_pv_text)
                                     _guarded_text = await _knowledge_wall_guard(_guarded.text, owner)
                                     _pw_in = _guarded_text
-                                    _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
+                                    if not _oc_on:  # ORW-1249: the check reports the wall's hits over the whole reply; it cuts nothing here
+                                        _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
                                     try:  # ORW-408: count (never alter) narration that contradicts an engine hard fact; the rewrite needs a held-back reply (see src/predisplay_check.py)
                                         from src.predisplay_check import check_and_count as _pd_check
                                         from src.predisplay_check import quote_open_after as _pd_qopen
@@ -12059,7 +12071,7 @@ async def _stream_agent_loop_impl(
                                         await _pd_check(_guarded_text or "", owner, in_quote=_pd_inq)  # review of #2682: count what the player is shown (post-wall), not the pre-wall text
                                     except Exception:  # failsoft-ok: counter only
                                         pass
-                                    if (not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
+                                    if (not _oc_on and not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
                                             _pd_wall_case = False
@@ -12401,7 +12413,8 @@ async def _stream_agent_loop_impl(
                 _guarded = _guarded._replace(text=_pv_text)
                 _guarded_text = await _knowledge_wall_guard(_guarded.text, owner)
                 _pw_in_f = _guarded_text
-                _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
+                if not _oc_on:  # ORW-1249
+                    _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
                 # Greptile P1 (#1746): mirror any DROP back into the raw round buffer (see
                 # `_mirror_wall_drop`'s docstring) so a phantom sentence never survives into the
                 # persisted/reload text or a post-turn belt.
@@ -12417,7 +12430,7 @@ async def _stream_agent_loop_impl(
                     await _pd_check_f(_guarded_text or "", owner, in_quote=_pd_qopen_f(_round_emitted_text))
                 except Exception:  # failsoft-ok: counter only
                     pass
-                if _pd_rw_cont or (not _pd_rw_round and not _visible_halted):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
+                if not _oc_on and (_pd_rw_cont or (not _pd_rw_round and not _visible_halted)):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
                     try:  # ORW-408: the redo (or the trailing unterminated sentence) still states a hard-fact conflict -> drop that WHOLE sentence (never part of one), from the stream AND the stored text
                         from src.predisplay_check import drop_conflicting_sentences as _pd_drop_fn
                         from src.predisplay_check import quote_open_after as _pd_qopen2
@@ -12717,6 +12730,54 @@ async def _stream_agent_loop_impl(
                 # Visible signal in the stream so the user knows we caught it.
                 yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
                 continue
+            if _oc_on and not _narrator_paused:  # ORW-1249: ONE check over the whole held reply, after the final prose round and before any belt reads the narration
+                from routes.chat_helpers import _round_join_exact
+                _oc_draft = _round_join_exact(round_texts)
+                if not _oc_done and _oc_draft.strip():
+                    _oc_done = True
+                    from src import one_check as _oc
+                    from src import one_check_turn as _oct
+                    _oc_task = asyncio.ensure_future(_oct.check_turn(
+                        owner, _oc_draft, messages=messages, rewrite=lambda _m: _one_check_rewrite_text(_m, endpoint_url, model, headers, _effective_max_tokens, owner),
+                        tools_called=[ev.get("tool") for ev in _landed_tool_events(tool_events) if isinstance(ev, dict)], alt_state=_pre_bed_state, skip_facts=_pd_bed_skip(_pre_bed_state)))
+                    try:
+                        while not (await asyncio.wait({_oc_task}, timeout=_PD_BEAT_S))[0]:
+                            yield _PD_KEEPALIVE
+                    finally:
+                        if not _oc_task.done():
+                            _oc_task.cancel()  # a Stop during the check or the rewrite: nothing is saved, nothing shown
+                    try:
+                        _oc_v = _oc_task.result()
+                    except Exception as _oc_err:  # failsoft-ok: a check that could not run has not passed (decision O3): the pause line
+                        logger.warning("[one-check] check raised: %s", type(_oc_err).__name__)
+                        _oc_v = _oct.Verdict("pause", None, 0, (), 0, 0, 0, 0)
+                    logger.info(_oct.journal_line(_oc_v))
+                    for _oc_rule in _oc_v.rules:
+                        _guard_cuts.record_cut(_oc.ledger_id(_oc_rule), "", owner, chars=len(_oc_draft), rewrite=_oc_v.result == "rewritten")
+                    if _oc_v.rewrite:
+                        _note_counter(owner, "reply-redo")
+                    if _oc_v.capped:
+                        _note_counter(owner, "one-check-findings-over-cap", _oc_v.capped)
+                    if _oc_v.result in ("rewritten", "plain"):
+                        if _oc_v.result == "plain":
+                            _guard_cuts.record_cut("check-plain-line", "", owner, chars=len(_oc_draft))
+                        yield f'data: {json.dumps({"type": _HELD_EVT, "replace": _oc_v.text, "fallback": int(_oc_v.result == "plain")})}\n\n'
+                        full_response = cleaned_round = _round_emitted_text = _oc_v.text
+                        round_texts[:] = [""] * (len(round_texts) - 1) + [_oc_v.text]  # rounds joined == the text shown and stored
+                    elif _oc_v.result == "pause":
+                        _note_counter(owner, "one-check-pause")
+                        try:
+                            from src import enrichment_policy as _oc_ep
+                            _oc_ep.record_runtime_failure(owner, "narrator-runtime", "the one check could not judge this reply (game state unreadable or no plain line); the pause line was shown")
+                        except Exception as _fs_exc:  # failsoft-ok: the alarm is a signal only
+                            _failsoft_note("agent_loop:one-check-alarm", _fs_exc)
+                        yield f'data: {json.dumps({"type": _HELD_EVT, "replace": ""})}\n\n'
+                        yield f'data: {json.dumps({"type": "narrator_paused", "reason": "outage", "message": _NARRATOR_AWAY_LINE})}\n\n'
+                        full_response = cleaned_round = _round_emitted_text = ""
+                        round_texts[:] = [""] * len(round_texts)
+                        _narrator_paused, _turn_had_error, _emitted_visible = True, True, False
+                elif _oc_done and cleaned_round.strip():
+                    _note_counter(owner, "prose-after-check")  # decision L1: counted first
             # ── Live-game error-correction: advance a lull, OR record an engaged scene ────
             # The GM is finishing its turn. Two complementary nudges, both in-loop, escalating,
             # capped, persisted per game:

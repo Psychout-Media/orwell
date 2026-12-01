@@ -1,8 +1,6 @@
 """ORW-1249 S1: the frame of the one check (dead code). Invented names only."""
 import asyncio
 import logging
-import pathlib
-import re
 
 import pytest
 
@@ -326,12 +324,3 @@ def test_hold_off_note_logged_once(monkeypatch, caplog):
     with caplog.at_level(logging.INFO):
         agent_loop.one_check_active("game"); agent_loop.one_check_active("game")
     assert sum("[one-check]" in r.getMessage() for r in caplog.records) == 1
-
-
-def test_module_unreachable_from_the_turn_path():
-    """Removed by S2, which wires the check into the loop. Every Python file under src and routes except the module itself."""
-    root = pathlib.Path(__file__).resolve().parents[1]
-    pat = re.compile(r"(import\s+one_check\b|\bone_check\s+import\b|src\.one_check\b|from\s+src\s+import[^\n]*\bone_check\b|from\s+\.+\s*import[^\n]*\bone_check\b|from\s+\.one_check\b|one_check_rules)")
-    files = [f for d in ("src", "routes") for f in sorted((root / d).rglob("*.py")) if f.name != "one_check.py"]
-    assert len(files) > 50
-    assert [str(f.relative_to(root)) for f in files if pat.search(f.read_text())] == []
