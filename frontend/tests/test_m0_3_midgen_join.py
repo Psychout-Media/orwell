@@ -374,6 +374,21 @@ _SETTLED_JS = """
 """
 
 
+def _set_hold(stack, on: bool) -> None:
+    """ORW-1235: the owner's "hold until checked" setting (`game_hold_until_checked`, default ON) for the NEXT turn of this stack. It is read per turn through the FE's ~2s settings cache."""
+    sfile = stack["settings"]
+    cur = {}
+    if os.path.exists(sfile):
+        with open(sfile, encoding="utf-8") as fh:
+            cur = json.load(fh)
+    cur["game_hold_until_checked"] = bool(on)
+    tmp = sfile + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(cur, fh, indent=2)
+    os.replace(tmp, sfile)
+    time.sleep(3.0)  # past the settings cache TTL
+
+
 # ORW-293c: no automatic rerun. Every framed turn lands in the module stack's ONE canonical session, and this test asserts "exactly one" of fixed texts, so a rerun
 # after a failed first attempt sees attempt 1's rows and fails for an unrelated reason (the CI "shown 2 times" artifact), hiding the real first failure.
 @pytest.mark.flaky(reruns=0)
@@ -381,6 +396,9 @@ def test_second_window_joins_mid_generation_and_converges(_stack):
     from playwright.sync_api import sync_playwright
 
     fbase = _stack["fe"]
+    # ORW-1235: progressive text in a game turn only exists with the hold OFF (owner ruling 2026-12-01, hold until checked); this pin keeps the streaming fallback honest.
+    # The held mode (the default) is pinned by `test_a_joiner_during_a_held_reply_waits_then_converges` below.
+    _set_hold(_stack, False)
 
     # A REAL FE chat-session row — the mirror stream 404s a non-row id (#1085's lesson),
     # and /api/chat_stream refuses an unknown session outright. The session carries the
@@ -496,4 +514,95 @@ def test_second_window_joins_mid_generation_and_converges(_stack):
             "F5 parity broken: the two windows settled on DIFFERENT transcripts —\n"
             f"A: {full_a[0][:120]!r}\nB: {full_b[0][:120]!r}")
 
+        browser.close()
+
+
+# ── ORW-1235: the same two-window join with the reply HELD until checked (the default) ──────────────────────────────────────────────────────────────
+HELD_DELTAS = [f"held-{i:02d}. " for i in range(80)]
+
+_HELD_SAMPLE_JS = """
+() => {
+  const box = document.getElementById('chat-history');
+  if (!box) return { ready: false };
+  const ai = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(el => !(el.style && el.style.display === 'none'));
+  return { ready: true, bodies: ai.map(el => (el.textContent || '').trim()), waiting: ai.some(el => !!el.querySelector('.ai-spinner')) };
+}
+"""
+
+_HELD_SETTLED_JS = _SETTLED_JS.replace("beat-79", "held-79")
+
+
+@pytest.mark.flaky(reruns=0)
+def test_a_joiner_during_a_held_reply_waits_then_converges(_stack):
+    """With the hold on, no window sees part of the reply: a window open from the start and one that joins mid-hold both show the waiting state (the
+    "Responding" spinner, never a blank or stuck pane), then both receive the whole checked reply and settle on the identical text, one bubble each."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    sess = _post_form(fbase, "/api/session", {
+        "name": "m03-held", "model": "stub-narrator", "skip_validation": "true", "endpoint_id": _stack["endpoint_id"],
+    }).get("id")
+    assert sess, "could not create the FE chat session"
+    STUB.script.append({"deltas": ["The house settles again."], "delay": 0})
+    _kick_turn_async(fbase, "Take stock of the house again.", sess).join(timeout=120)
+
+    STUB.script.append({"deltas": HELD_DELTAS, "delay": SLOW_DELAY_S})
+    slow = _kick_turn_async(fbase, "Walk the hallway and look at every door.", sess)
+
+    def watch(page, seconds, need_waiting):
+        """Polls the page; returns (saw the waiting state with no reply text yet, every reply text seen). Stops early once the waiting state is seen if `need_waiting`."""
+        waited, seen = False, []
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            s = page.evaluate(_HELD_SAMPLE_JS)
+            texts = [b for b in (s.get("bodies") or []) if "held-00" in b]
+            seen += texts
+            if s.get("waiting") and not texts:
+                waited = True
+                if need_waiting:
+                    break
+            if texts and "held-79" in texts[-1]:
+                break
+            page.wait_for_timeout(250)
+        return waited, seen
+
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch()
+        except Exception as e:
+            pytest.skip(f"chromium unavailable: {e}")
+        page_a = browser.new_context().new_page()
+        page_a.goto(fbase + "/", wait_until="load", timeout=30000)
+        waited_a, seen_a = watch(page_a, 15, need_waiting=True)
+        assert waited_a, f"window A never showed the waiting state while the reply was held (seen: {seen_a[:1]!r})"
+
+        page_b = browser.new_context().new_page()  # joins mid-hold: a second device
+        page_b.goto(fbase + "/", wait_until="load", timeout=30000)
+        waited_b, seen_b = watch(page_b, 15, need_waiting=True)
+        assert waited_b, f"window B (joined mid-hold) never showed the waiting state (seen: {seen_b[:1]!r})"
+
+        _, more_a = watch(page_a, 60, need_waiting=False)
+        _, more_b = watch(page_b, 60, need_waiting=False)
+        for t in seen_a + more_a + seen_b + more_b:
+            assert "held-79" in t, f"a window showed PART of a held reply: {t[:80]!r}"
+        slow.join(timeout=120)
+
+        def settled(page):
+            deadline2 = time.time() + 30
+            stable = 0
+            while time.time() < deadline2:
+                stable = stable + 1 if page.evaluate(_HELD_SETTLED_JS) else 0
+                if stable >= 2:
+                    break
+                page.wait_for_timeout(400)
+            return page.evaluate(_HELD_SAMPLE_JS)
+
+        sa, sb = settled(page_a), settled(page_b)
+        full_a = [b for b in sa["bodies"] if "held-79" in b]
+        full_b = [b for b in sb["bodies"] if "held-79" in b]
+        assert len(full_a) == 1 and len(full_b) == 1, f"each window holds exactly one settled reply bubble: A={sa} B={sb}"
+        for piece in (f"held-{j:02d}" for j in (0, 26, 52, 79)):
+            assert piece in full_a[0], f"settled reply truncated (missing {piece})"
+        assert full_a[0] == full_b[0], f"the two windows settled on different text:\nA: {full_a[0][:120]!r}\nB: {full_b[0][:120]!r}"
         browser.close()
