@@ -159,11 +159,16 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   const now: string[] = ["1. NOW"];
   if (typeof view.clockLabel === "string" && view.clockLabel) now.push(`It is ${neutralizeForPrompt(view.clockLabel, 40)}.`);
   else if (typeof view.clockBand === "string" && view.clockBand) now.push(`It is ${neutralizeForPrompt(view.clockBand, 40)} (the house has no clocks: name the part of the day, never a clock time).`);
-  now.push(`You are in ${room(wa.room)} (${tenure(wa.turnsHere)}${wa.turnsHere > 0 ? " here" : ""}).`);
+  // ORW-1219: while the staged premiere entrances run and the player has not walked in, the brief says so instead of seating them in the living room.
+  const prEnt = (view.premiere as { entrance?: { stage?: string; playerInside?: boolean } } | null | undefined)?.entrance;
+  const outside = prEnt?.stage === "entrances" && prEnt.playerInside === false;
+  now.push(outside ? "You are OUTSIDE the front door: you have not walked in yet." : `You are in ${room(wa.room)} (${tenure(wa.turnsHere)}${wa.turnsHere > 0 ? " here" : ""}).`);
   const ev = wa.houseEvent ? EVENT_LABEL[wa.houseEvent.kind] : undefined;
   if (ev) now.push(`The house is gathered here for ${ev}.`);
   // During a whole-house event everyone is gathered and the engine reports no tenure, so none is printed.
-  now.push(hereIds.length
+  now.push(outside
+    ? (hereIds.length ? `Already inside the house (they have not seen you yet): ${hereIds.map(name).join(", ")}.` : "Nobody is inside yet.")
+    : hereIds.length
     ? `HERE with you: ${hereIds.map((id) => (wa.houseEvent ? name(id) : `${name(id)} (${tenure(tenureOf.get(id) ?? 0)})`)).join(", ")}.`
     : "Nobody else is here.");
   if (inView.length) {
