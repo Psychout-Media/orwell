@@ -1,7 +1,7 @@
 """A-11 play daemon: file mailbox. req.json={"n":int,"text":str|null,"card":{"pick":[idx...],"text":str}|null,"shot":bool}
 resp.json={"n","bubbles":[..new AI bubbles raw..],"card":{title,opts}|null,"status":{...},"secs":float}"""
 import json, os, sys, time, re
-from playwright.sync_api import sync_playwright, Error as PlaywrightError
+from playwright.sync_api import sync_playwright
 
 def _rig_base(run):
     """The front-end base URL for this run's slot: the run's own slot.env RIG_BASE is authoritative (an exported RIG_BASE that disagrees is refused); the environment is used only when there is no slot.env, then the slot-1 default (a run staged before slots existed has no slot.env)."""
@@ -20,6 +20,7 @@ REQ, RESP = f"{RUN}/req.json", f"{RUN}/resp.json"
 turnlog = open(f"{RUN}/turnlog.txt", "a"); transcript = open(f"{RUN}/transcript.txt", "a")
 turns_log = open(f"{RUN}/turns.jsonl", "a")   # ORW-109: one JSON line per turn (judge_transcript.py reads it)
 def log(s): turnlog.write(s + "\n"); turnlog.flush()
+from playwright.sync_api import Error as PlaywrightError
 CLICK_MS = 5000   # ORW-932: no click may wait out Playwright's 30 s default and then kill the driver
 def click(do):
     """Run one bounded click or key press; False (never an exception) when the element would not take it."""
