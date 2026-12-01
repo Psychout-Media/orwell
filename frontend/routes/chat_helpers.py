@@ -12818,6 +12818,15 @@ def player_visible_history(session, history: list) -> list:
     return [row for row in (withhold_game_reasoning(r) for r in history) if row is not None]
 
 
+def _plain_think_fallback(text: str, game: bool):
+    """The chat extractor's plain-text fallback. ORW-1355: a GAME turn splits on markup (`_split_game_reasoning`); the extractor's "Gemma-style" heuristic reads a narrator paragraph that
+    opens with "They are ...", "I can ..." or "The question ..." as reasoning and keeps only the last line as the reply, so a completed reply was stored as its last speaker paragraph.
+    A game turn therefore uses the extractor only for an explicit reasoning label ("Thinking Process:"), the known shape the completed-turn save still splits."""
+    if game and not _GAME_REASONING_LABEL_RE.match(text or ""):
+        return None
+    return _extract_thinking_meta(text)
+
+
 def clean_thinking_for_save(
     content: str, metadata: dict | None = None, reasoning: str = "", *, game: bool = False,
     cut_off: bool = False,
@@ -12838,7 +12847,7 @@ def clean_thinking_for_save(
     md = dict(metadata) if metadata else {}
     if game:
         content = _strip_partial_think_tag(content)
-    info = (_split_game_reasoning(content, cut_off=cut_off) if game else None) or _extract_thinking_meta(content)
+    info = (_split_game_reasoning(content, cut_off=cut_off) if game else None) or _plain_think_fallback(content, game)
     if info:
         if info.get("thinking"):
             md["thinking"] = info["thinking"]
@@ -12962,7 +12971,7 @@ def save_assistant_response(
     # Extract thinking into metadata (don't pollute message content with <think> tags)
     if game:
         full_response = _strip_partial_think_tag(full_response)  # ORW-230: the token cap can land inside a tag
-    _think_info = (_split_game_reasoning(full_response) if game else None) or _extract_thinking_meta(full_response)
+    _think_info = (_split_game_reasoning(full_response) if game else None) or _plain_think_fallback(full_response, game)
     if _think_info:
         if _think_info.get("thinking"):
             md["thinking"] = _think_info["thinking"]
