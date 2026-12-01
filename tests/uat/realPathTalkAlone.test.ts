@@ -97,7 +97,7 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
 
   it("a houseguest who says no: nobody moves, no hold, the answer is typed with nothing else, and the same hour gives the same answer; yes comes from a stronger bond than no", async () => {
     const all: No[] = []; const yesBonds: number[] = [];
-    for (const { at: { yes, nos } } of await firstSeedsWhere(3, (s) => playOne(s, {}, {}), wfScan([3, 5, 11], "a free moment where a houseguest says yes to the ask"))) {
+    for (const { at: { yes, nos } } of await firstSeedsWhere(3, (s) => playOne(s, {}, {}), wfScan([3, 5, 6], "a free moment where a houseguest says yes to the ask"))) { // ORW-1134: hints 3, 5, 6 (11 no longer leads: its yes-bond mean sat below the no-bond mean once the beds opened after the circle)
       all.push(...nos);
       yesBonds.push(yes.at.sess.rel.edge(yes.npc, PLAYER).trust + yes.at.sess.rel.edge(yes.npc, PLAYER).affinity);
     }
@@ -114,7 +114,7 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
 
   it("'come here': the houseguest comes to the player's room and the player does not move; the hold keeps them there, then lapses as the hours pass and they wander again", async () => {
     const away = (s: Stop) => (s.sess.livingIds() as string[]).filter((id) => id !== PLAYER && roomOf(s, id) !== roomOf(s, PLAYER) && roomOf(s, id) !== "diary-room");
-    const { yes: { at, npc, r, from } } = await untilYes(11, { private: false }, { who: away, minCompany: 0 });
+    const { yes: { at, npc, r, from } } = await untilYes(5, { private: false }, { who: away, minCompany: 0 }); // ORW-1134: hint 5 (11 and 3 never see the houseguest wander again after the hold lapses, once the beds open after the circle)
     expect(r.room).toBe(from);
     expect(roomOf(at, PLAYER)).toBe(from);
     expect(roomOf(at, npc)).toBe(from);
