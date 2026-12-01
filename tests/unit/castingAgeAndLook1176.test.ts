@@ -70,7 +70,8 @@ describe("ORW-1176 casting asks the player's age and look", () => {
     const p = MOMENT_PROMPTS["character-creation"]!;
     expect(p).toContain("playerAge");
     expect(p).toContain("playerAppearance");
-    expect(p).toContain("THE OTHER FIFTEEN ARE NOT YOURS TO DESCRIBE");
-    expect(p).toContain("always comes WITH the createCharacter call in the same");
+    expect(p).toContain("Say nothing of the other fifteen");
+    expect(p).toContain("never tease that anything is hidden");
+    expect(p).toContain("WITH the createCharacter call in the same reply");
   });
 });
