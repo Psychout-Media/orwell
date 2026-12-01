@@ -48,12 +48,13 @@ def test_refusal_is_dropped_beyond_the_first_chunk():
 def test_the_round_helpers_screen_a_chunk_after_text_was_emitted_and_log_the_belts():
     led = importlib.import_module("src.orwell_sync_ledger")
     led._PENDING_BELTS.clear()
-    chunk = "I'm sorry, but I can't continue in this direction. Rain taps the glass."
-    resp, clean, hit = al._withhold_leading_refusal("orw1055", 2, "Earlier text. " + chunk, chunk, "Earlier text. ")
-    assert hit and "sorry" not in clean and "sorry" not in resp and "Earlier text." in resp
-    chunk2 = 'She says "This is not the scene we are doing." Rain taps the glass.'
-    resp2, clean2, hit2 = al._strip_fourth_wall("orw1055", 2, "Earlier. " + chunk2, chunk2)
-    assert hit2 and "not the scene" not in clean2 and "not the scene" not in resp2 and "Earlier." in resp2
+    chunk = "I'm sorry, but I can't continue with this request. Rain taps the glass."
+    resp, clean, hit = al._withhold_leading_refusal("orw1055", 2, chunk, chunk, "")  # ORW-1360 (R4-D11): a game turn acts on the opening sentence only
+    assert hit and "sorry" not in clean and "sorry" not in resp
+    # ORW-1360: the round helpers act on game turns, where the rules are narrowed to what is never story text
+    chunk2 = "As an AI, I can't continue this scene. Rain taps the glass."
+    resp2, clean2, hit2 = al._strip_fourth_wall("orw1055", 2, chunk2, chunk2, "")  # ORW-1360 (R4-D11): acts on the opening sentence of a reply only
+    assert hit2 and "As an AI" not in clean2 and "As an AI" not in resp2
     totals = led.get_belt_totals("orw1055")
     assert totals.get("refusal-withheld") == 1 and totals.get("fourth-wall-dropped") == 1
 

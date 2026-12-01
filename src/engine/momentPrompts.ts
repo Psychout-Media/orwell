@@ -1883,10 +1883,25 @@ const TELLS_YOU_VERB: Record<string, string> = {
 };
 const STATED_ACT: Readonly<Record<string, string>> = { nominate: "naming", replacement: "naming as the replacement", veto: "using the veto to save", "veto-hold": "not using the veto, leaving the nominations of", "hc-pick": "picking to play in the veto", vote: "breaking the tie against", "final-hoh-evict": "evicting" };
 
+/** ORW-1080: what they took the player for on day one, in the narrator's words (a closed set). */
+const FIRST_TOOK_WORDS: Record<"warm" | "cool" | "threat" | "overlooked", string> = {
+  warm: "someone they would get on with",
+  cool: "someone they would not warm to",
+  threat: "a threat in this game",
+  overlooked: "no threat, out early",
+};
+/** ORW-1080: the cue for a first impression that has come back to a houseguest: held or wrong, said straight to a player they are close to, otherwise carried in how they treat the player. */
+function dayOneBackCue(d: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean }): string {
+  const verdict = d.held ? "it has held up" : "they had the player wrong";
+  const how = d.openly ? "they may tell the player so once, a line in their own words, if the moment comes" : "let it colour how they treat the player; they do not confide it";
+  return `first impression come back: on day one they took the player for ${FIRST_TOOK_WORDS[d.firstTook]}, and ${verdict}; ${how}`;
+}
+
 function presentCues(e: NonNullable<GameStateView["presentKnowledge"]>[number]): string {
   const bits: string[] = [];
   if (e.mood) bits.push(`mood ${neutralizeForPrompt(e.mood)}`);
   if (e.currentRead) bits.push(`toward the player ${neutralizeForPrompt(e.currentRead.toward)} (${e.currentRead.drift})`);
+  if (e.dayOneBack) bits.push(dayOneBackCue(e.dayOneBack)); // ORW-1080
   if (e.rivalry) bits.push(`rivalry ${e.rivalry.tone}`);
   return bits.join("; ");
 }

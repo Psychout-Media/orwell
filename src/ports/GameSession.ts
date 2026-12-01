@@ -2631,6 +2631,11 @@ export interface NpcVoiceView {
    */
   currentRead?: { toward: string; drift: "warming" | "cooling" | "steady" };
   /**
+   * ORW-1080: their first impression of the player has come back to them: what they took the player for on day one (`firstTook`), whether it `held` or they had the player
+   * wrong, and whether they are close enough now to tell the player straight (`openly`). Closed words only; never the sealed day-one clause, never a number. Absent otherwise.
+   */
+  dayOneBack?: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean };
+  /**
    * Feature 0096 — the Vault-SAFE `rivalry` tone hint: present ONLY for the houseguest currently held
    * as the player's emergent NEMESIS (a sustained, not spiked, threat-toward-player elevation of the
    * existing 0085 campaign + 0086 drive layer), and ONLY inside a live scene with them (no cold-open
@@ -2688,6 +2693,11 @@ export interface PresentKnowledgeView {
    */
   mood?: string;
   currentRead?: { toward: string; drift: "warming" | "cooling" | "steady" };
+  /**
+   * ORW-1080: their first impression of the player has come back to them: what they took the player for on day one (`firstTook`), whether it `held` or they had the player
+   * wrong, and whether they are close enough now to tell the player straight (`openly`). Closed words only; never the sealed day-one clause, never a number. Absent otherwise.
+   */
+  dayOneBack?: { firstTook: "warm" | "cool" | "threat" | "overlooked"; held: boolean; openly: boolean };
   rivalry?: { tone: "simmering" | "open" };
   /** ORW-314: the same stated reasons `npcVoice` carries, pushed so the narrator voices the DECIDER's reason without the under-called tool. */
   statedReasons?: StatedReasonView[];
@@ -3600,7 +3610,7 @@ export interface GameSession {
    * Clock-per-message (2026-11-05): the front-end announces ONE player message ({messageId}, its stable id); the announcement steps the in-game clock one message-step (~5 minutes), idempotent per id
    * (`accepted: false` for a repeat). From the first announcement on, commits bill the clock nothing - the clock is paid per PLAYER MESSAGE, not per engine mutation. FE clock infra, not a model lever.
    */
-  noteMessage(req: { messageId: string; withIds?: readonly string[]; worldFirst?: boolean }): { accepted: boolean; beatSeq: number; reason?: string };
+  noteMessage(req: { messageId: string; withIds?: readonly string[]; bedTrades?: boolean; worldFirst?: boolean }): { accepted: boolean; beatSeq: number; reason?: string };
   /**
    * World first (ORW-1247, S1): settle the world for the message `noteMessage` opened with `worldFirst: true`. Applies last turn's deferred room moves, then freezes the snapshot (`turnFacts`); from here until the next
    * settle any ENGINE-initiated move into or out of the player's room is deferred. Idempotent per messageId (a retry returns the stored view). A message that did not opt in freezes nothing (`snapshotId: ""`, `reason`).
