@@ -2328,6 +2328,9 @@ export interface SearchForHouseguestResult { search: HouseSearchWalk; whereabout
  */
 export interface RoomCardView { room: string; name: string; look?: string; here: string[]; opensOnto: string[] }
 
+/** ORW-1357: the answer to `joinConversation`. */
+export interface JoinAnswer { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; who?: string; refused?: "asleep" | "private-talk" }
+
 export interface WhereaboutsView {
   /** The room the player is in. */
   room: string;
@@ -2350,6 +2353,10 @@ export interface WhereaboutsView {
    * room-wide; the zone only scopes earshot.
    */
   zone?: string;
+  /** ORW-1357: present only when the live web tier opted this message into the zone-aware reading. */
+  zoneAware?: true;
+  /** ORW-1357: what this turn's zone join did, for the narrator's one fixed item (names only: no reason). Present only with `zoneAware`, only on a turn the join moved something or was refused. */
+  zoneJoin?: { moved: "player" | "houseguest" | "none"; zone: string; who?: string; refused?: "asleep" | "private-talk" };
   /** Who else is in the player's room (names only). A51: with the tells flag on, each may carry `tell` - the strongest closed-vocabulary tell kind (a word). */
   present: Array<NamedRef & { tell?: string; /** ORW-1167: in a zoned room (the yard), true for a houseguest in another zone than the player: seen, not heard. Absent for everyone who hears (every un-zoned room). */ outOfEarshot?: true; /** ORW-1357: the far houseguest's zone name (public flavor: "poolside"), present only with `outOfEarshot`. */ zone?: string }>;
   /**
@@ -3577,12 +3584,12 @@ export interface GameSession {
    */
   noteMessage(req: { messageId: string; withIds?: readonly string[] }): { accepted: boolean; beatSeq: number; reason?: string };
   /**
-   * ORW-1357: the player's own zone follows the player, inside the player's room. The web tier calls it once per live player message, AFTER `noteMessage` and BEFORE the prompt is built. With `targetIds` (the houseguests the
-   * player's words named) in the room but in another zone: a lone, free target comes to the player's zone; a target standing in a group makes the player join that zone; an asleep target, or a locked private talk, moves nothing and
-   * `refused` says why. With no target and nobody in the player's zone, the player goes to the zone of their last conversation partners (still in the room), else the fullest zone. Changes a zone only: never a room, no game time,
-   * no random draw; idempotent per `messageId` (a repeat answers the same view and moves nothing). FE infra, not a model lever.
+   * ORW-1357 (determination, version 2): the player's own zone follows what the player DID, inside a zoned room. The live web tier calls it once per player message, AFTER `noteMessage` and BEFORE the prompt is built; the call also
+   * opts that message into the zone-aware reading (the with-you statement, the earshot set, the zone on far houseguests). `text` is the player's words (read only by the engine's existing "go to / walk over to X" parser: rule A),
+   * `callOver` the houseguests the player calls over (rule B), `addressed` the one the message is addressed to at its very start (rule B); a plain mention sets none. Refused (`refused`) when the target is asleep or in a
+   * locked private talk; `who` is who the move or refusal is about. Zone only: never a room, no game time, no random draw; idempotent per `messageId`. FE infra, not a model lever.
    */
-  joinConversation(req: { messageId: string; targetIds?: readonly string[] }): { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; refused?: "asleep" | "private-talk" };
+  joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string }): JoinAnswer;
   /** Resolve the current pending decision and continue the loop (validated; 0011). `req` may carry the
    *  optional 0065 `expectedBeatSeq` / `idempotencyKey` (absent ⇒ byte-identical to today). */
   submitDecision(req: SubmitDecisionReq): AdvanceView;

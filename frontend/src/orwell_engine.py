@@ -2023,12 +2023,19 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {})}, user=user)
 
 
-async def join_conversation(message_id: str, user: str | None = None, target_ids: list | None = None) -> dict:
-    """ORW-1357: make the player's own zone follow the player inside a zoned room, once per live player message, before the briefing is built.
-    ``target_ids`` are the houseguests the player's words named; the engine moves a zone only (never a room), draws no random number and bills no game time.
-    Returns ``{moved, zone, with, refused?}``; idempotent per ``message_id``."""
-    ids = [str(i) for i in (target_ids or []) if isinstance(i, str) and i]
-    return await _call("joinConversation", {"messageId": str(message_id), **({"targetIds": ids} if ids else {})}, user=user)
+async def join_conversation(message_id: str, user: str | None = None, text: str | None = None, call_over: list | None = None, addressed: str | None = None) -> dict:
+    """ORW-1357: make the player's own zone follow what the player DID inside a zoned room, once per live player message, before the briefing is built. ``text`` is read only by the engine's own "walk over to X" parser;
+    ``call_over`` are the houseguests the player calls over, ``addressed`` the one the message is addressed to (a name merely mentioned sets none). Zone only: never a room, no game time, no random draw.
+    Returns ``{moved, zone, with, who?, refused?}``; idempotent per ``message_id``. Calling it also opts this message into the engine's zone-aware reading."""
+    ids = [str(i) for i in (call_over or []) if isinstance(i, str) and i]
+    args: dict = {"messageId": str(message_id)}
+    if isinstance(text, str) and text.strip():
+        args["text"] = text
+    if ids:
+        args["callOver"] = ids
+    if addressed:
+        args["addressed"] = str(addressed)
+    return await _call("joinConversation", args, user=user)
 
 
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:

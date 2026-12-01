@@ -259,7 +259,9 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       return;
     case "joinConversation":
       if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
-      if (args["targetIds"] !== undefined && (!Array.isArray(args["targetIds"]) || !(args["targetIds"] as unknown[]).every((x) => typeof x === "string"))) refuse("targetIds", "an array of houseguest ids when present (those the player's words named)");
+      if (args["text"] !== undefined && typeof args["text"] !== "string") refuse("text", "the player's own message (string) when present");
+      if (args["callOver"] !== undefined && (!Array.isArray(args["callOver"]) || !(args["callOver"] as unknown[]).every((x) => typeof x === "string"))) refuse("callOver", "an array of houseguest ids when present (those the player calls over)");
+      if (args["addressed"] !== undefined && typeof args["addressed"] !== "string") refuse("addressed", "a houseguest id when present (the one the message is addressed to)");
       return;
     case "moveHouseguest":
       // ADR 0009 — record a narrated NPC relocation: a houseguest id + a room name (both strings).
@@ -794,7 +796,7 @@ export class McpServer {
         // Clock-per-message (Coordinator 2026-11-05): the FE announces each PLAYER MESSAGE once (idempotent per messageId); the announcement steps the in-game clock one message-step.
         return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}) });
       case "joinConversation":
-        return this.deps.session.joinConversation({ messageId: String(args["messageId"]), ...(Array.isArray(args["targetIds"]) ? { targetIds: (args["targetIds"] as unknown[]).map(String) } : {}) });
+        return this.deps.session.joinConversation({ messageId: String(args["messageId"]), ...(typeof args["text"] === "string" ? { text: args["text"] } : {}), ...(Array.isArray(args["callOver"]) ? { callOver: (args["callOver"] as unknown[]).map(String) } : {}), ...(typeof args["addressed"] === "string" ? { addressed: args["addressed"] } : {}) });
       case "makeDeal":
         return this.deps.session.makeDeal(args as unknown as MakeDealReq);
       case "formAlliance": // 0107

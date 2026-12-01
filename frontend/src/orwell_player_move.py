@@ -195,11 +195,57 @@ async def escort_before_narrator(text: Any, user: Optional[str], client_msg_id: 
         return None
 
 
-# ── ORW-1357: the player's own zone follows the player (a room with zones: the yard) ──────────────────────────────────────────
+# ── ORW-1357: the player's own zone follows what the player DID (a room with zones: the yard) ───────────────────────────────
+# Version 2 of the determination: a name merely MENTIONED moves nobody. Only three things count, and the engine decides what they do:
+#  approach  - "I walk over to X" (the engine's own person-intent parser reads the text; the web tier only passes it on),
+#  callOver  - the player calls X over (the existing call-over forms, `plan_commit._summoned`, in a clause that does not deny it),
+#  addressed - X is the ADDRESS at the very start of the message (one small closed form, below).
+_GREETING = r"(?:hey|hi|hello|yo|okay|ok|so|well|um|oh|sorry|excuse me)"
+_DENY_RE = re.compile(r"\b(?:don'?t|do not|never|won'?t|will not|not|no one|nobody|can'?t|cannot|shouldn'?t)\b", re.I)
+
+
+def addressed_id(text: Any, people: list) -> Optional[str]:
+    """The id of the houseguest the message is ADDRESSED to: their name (full or first) at the very start, optionally after one short greeting word, followed by a comma, colon, dash, question or exclamation mark, or the name alone.
+    "Wren, come here", "Hey Wren, what do you think?", "Wren?" count; "I think Wren is lying", "tell Wren hi", "Wren is next" (a name that only starts a statement) do not. One closed check, not a parser."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    for p in people:
+        name = str(p.get("name") or "").strip()
+        if not name:
+            continue
+        forms = {name, name.split()[0]}
+        alt = "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
+        if re.match(r"^\s*(?:" + _GREETING + r"[,!]?\s+)?(?:" + alt + r")(?:\s*[,:?!]|\s+[-\u2013\u2014]\s|\s*$)", text, re.I):
+            return str(p.get("id"))
+    return None
+
+
+def call_over_ids(text: Any, people: list) -> list:
+    """Ids of the houseguests the player CALLS OVER (the existing call-over forms, `plan_commit._summoned`), in the order they were named; a clause that denies it ("don't ask Wren to come over") calls nobody."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+    from src import plan_commit as _pc
+    hits = []
+    for ci, clause in enumerate(re.split(r"[.!?;\n]+", text)):
+        if not clause.strip() or _DENY_RE.search(clause):
+            continue
+        for p in people:
+            nm = str(p.get("name") or "")
+            if nm and _pc._summoned(clause, nm):
+                m = re.search(r"(?<![\w'])" + re.escape(nm.split()[0]) + r"(?![\w'])", clause, re.I)
+                hits.append(((ci, m.start() if m else 0), str(p.get("id"))))
+    hits.sort(key=lambda h: h[0])
+    out: list = []
+    for _, hid in hits:
+        if hid not in out:
+            out.append(hid)
+    return out
+
+
 async def join_conversation_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, engine: Any = None) -> Optional[dict]:
-    """ORW-1357: once per live player message, after the move slots and BEFORE the briefing is built, ask the engine to bring the player's own zone to where the conversation is
-    (`joinConversation`). Targets are the present houseguests the player's words already name (the turn's existing name detection, `plan_commit.named_ids`; no new pattern); with none named the
-    engine's own rule 2 decides. A room without zones is skipped here (no engine call). Behind ORWELL_ZONE_FOLLOWS_PLAYER (on by default). Returns the engine's answer, or None. Never raises."""
+    """ORW-1357: once per live player message, after the move slots and BEFORE the briefing is built, ask the engine to bring the player's zone to where the conversation is (`joinConversation`). The engine reads the
+    approach from the text with its own parser; this passes the call-over and the address (above). A room without zones is skipped here (no engine call). Behind ORWELL_ZONE_FOLLOWS_PLAYER (on by default). The engine keeps its
+    answer and renders ONE fixed item for the narrator (the same place the with-you statement is rendered). Returns the engine's answer, or None. Never raises."""
     try:
         from src.settings import zone_follows_player_enabled
         if not zone_follows_player_enabled():
@@ -210,16 +256,14 @@ async def join_conversation_before_narrator(text: Any, user: Optional[str], clie
         if not isinstance(wa, dict) or not wa.get("zone"):
             return None  # not a zoned room: nothing to join
         people = [{"id": str(p.get("id")), "name": str(p.get("name"))} for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("id") and p.get("name")]
-        targets: list = []
-        if isinstance(text, str) and text.strip() and people:
-            from src import plan_commit as _pc
-            targets = [str(i) for i in _pc.named_ids(text, people)]
+        call_over = call_over_ids(text, people) if people else []
+        addressed = addressed_id(text, people) if people else None
         import uuid
         mid = client_msg_id or f"srv-{uuid.uuid4().hex}"
-        res = await engine.join_conversation(str(mid), user=user, target_ids=targets)
+        res = await engine.join_conversation(str(mid), user=user, text=text if isinstance(text, str) else None, call_over=call_over, addressed=addressed)
         if not isinstance(res, dict):
             return None
-        logger.info("[orwell] zone join user=%s moved=%s refused=%s named=%d", user, res.get("moved"), res.get("refused"), len(targets))  # ids and counts only, no content
+        logger.info("[orwell] zone join user=%s moved=%s refused=%s call_over=%d addressed=%s", user, res.get("moved"), res.get("refused"), len(call_over), bool(addressed))  # ids and counts only, no content
         return res
     except Exception as exc:
         try:

@@ -174,6 +174,8 @@ export const ORWELL_MUTATING_TOOLS = Object.freeze([
   'moveTo', 'moveHouseguest', 'markHouseguestMet', 'turnIn', 'hangOut', 'nap', 'resolvePlayerMove', 'searchForHouseguest', // ORW-419: the intent-first player move; ORW-934: the engine-walked search
   // Per-message clock (P0a): announcing a player message steps the in-game clock the HUD reads.
   'noteMessage',
+  // ORW-1357: the player's own zone inside a zoned room is printed in the presence panel's head line; the zone join changes what the panel shows.
+  'joinConversation',
   // Deals & alliances (0039 / 0107).
   'makeDeal', 'formAlliance', 'joinAlliance',
   // The jury house Q&A (0129): a juror's telling lands in the player's knowledge (Journal).
