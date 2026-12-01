@@ -7,7 +7,7 @@
  * without zones `here` is the one list. The wording of that sentence is the same as the narrator prompt's OUT OF EARSHOT line (audit/zones), so the two agree when both are on main.
  */
 import { neutralizeForPrompt } from "./castingIntake";
-import { worldBlockCue, type WorldBlockCueCause, type WorldBlockCueFn } from "./worldBlockCues";
+import { worldBlockCue, pluralCue, type WorldBlockCueCause, type WorldBlockCueFn } from "./worldBlockCues";
 
 /** The block never renders more than this many characters (a 15-person room). */
 export const WORLD_BLOCK_MAX_CHARS = 2500;
@@ -69,7 +69,7 @@ export interface WorldBlockInput {
   /** Every houseguest who is asleep (the snapshot's `asleep`), with `here: true` for those in the player's own room. Anyone in `here` who is also in this list is dropped from it. */
   asleep: Array<{ id: string; name: string; here?: boolean; inView?: boolean }>;
   /** The snapshot's must-voice items, named. `cause` (S1's category) only picks the cue; `from` and `to` only when the player could see it. */
-  moves: Array<{ id: string; name: string; kind: "arrival" | "departure" | "production"; groupId?: string; cause?: WorldBlockCueCause; arrivalCause?: WorldBlockArrivalCause; from?: string; to?: string; wasPartner?: boolean }>;
+  moves: Array<{ id: string; name: string; kind: "arrival" | "departure" | "production"; groupId?: string; cause?: WorldBlockCueCause; /** The recorded public cue phrase for this move (slice S3's fixed table); replaces the injectable function's output. */ cueText?: string; arrivalCause?: WorldBlockArrivalCause; from?: string; to?: string; wasPartner?: boolean }>;
   inView?: WorldBlock["inView"];
   wakes?: Array<{ id?: string; name: string }>;
   beds?: string;
@@ -111,10 +111,10 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
       // Never "walks in" for someone asleep: one fixed line, still a must-voice item.
       arrivedAsleep.add(m.id);
     } else if (m.kind === "arrival") {
-      const c = cueFn("arrival", m.cause);
+      const c = m.cueText ? { one: m.cueText, many: pluralCue(m.cueText) } : cueFn("arrival", m.cause);
       arrivals.push({ name: clean(m.name, 60), cue: c.one, cueMany: c.many, ...(m.from ? { from: clean(m.from, 40) } : {}), ...(m.groupId ? { groupId: m.groupId } : {}), mustVoice: true, cause: m.arrivalCause ?? "routine" });
     } else if (m.kind === "departure") {
-      const c = cueFn("departure", m.cause);
+      const c = m.cueText ? { one: m.cueText, many: pluralCue(m.cueText) } : cueFn("departure", m.cause);
       departures.push({ name: clean(m.name, 60), cue: c.one, cueMany: c.many, ...(m.to ? { to: clean(m.to, 40) } : {}), ...(m.groupId ? { groupId: m.groupId } : {}), ...(m.wasPartner ? { wasPartner: true } : {}), mustVoice: true });
     } else {
       // A whole-house gather that seated the player too: a production item, voiced as part of the scene change.

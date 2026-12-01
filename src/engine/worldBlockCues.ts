@@ -18,3 +18,10 @@ const NEUTRAL: Readonly<Record<WorldBlockCueKind, WorldBlockCue>> = {
 
 /** The neutral default. Takes no hidden input: the reason category is accepted so S3 can key its table on it, and ignored here. */
 export const worldBlockCue: WorldBlockCueFn = (kind) => NEUTRAL[kind];
+
+/** The plural of a cue phrase from the fixed table: its first word is a verb in the singular ("comes over to you" -> "come over to you", "is called to the den" -> "are called to the den"). */
+export function pluralCue(cue: string): string {
+  const [first = "", ...rest] = cue.split(" ");
+  const verb = first === "is" ? "are" : first.endsWith("s") ? first.slice(0, -1) : first;
+  return [verb, ...rest].join(" ");
+}

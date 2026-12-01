@@ -265,3 +265,31 @@ describe("the adapter hands the block over only for an opted-in request with a k
     for (const id of facts.asleep) expect(worldBlock.split("\n").filter((l: string) => /^(With you|Here with you)/.test(l)).join("")).not.toContain(sess.nameOf(id));
   });
 });
+
+describe("the cue comes from slice S3's room event log (review Q)", () => {
+  it("an arrival applied by the next settle is voiced with the cue the log recorded for that move", async () => {
+    const reg = composeRuntime({ clock: new FakeClock(), seed: 23 }).registry as GameSessionRegistry;
+    const mcp = reg.resolver()("player", "s6-cue");
+    await mcp.callTool("createCharacter", { playerName: "The Player", seed: 23, archetype: "floater" });
+    const sess = reg.sandboxFor("s6-cue").session as any;
+    await mcp.callTool("noteMessage", { messageId: "warm" });
+    await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
+    sess.settleWorld({ messageId: "m1", worldFirst: true });
+    const me = sess.house.player.id as string;
+    const mine = sess.presence.get(me);
+    const npc = sess.house.npcs.map((n: any) => n.id as string).find((id: string) => sess.presence.get(id) !== mine && !sess.notYetArrived?.()?.has(id))!;
+    expect(sess.engineMoveNpc(npc, mine, { category: "summoned", source: "approach" })).toBe(false); // deferred: the room is frozen
+    await mcp.callTool("noteMessage", { messageId: "m2", worldFirst: true });
+    const v = sess.settleWorld({ messageId: "m2", worldFirst: true });
+    expect(v.deferredApplied).toBe(1);
+    const ev = sess.roomEventLog().filter((e: any) => e.id === npc).pop();
+    expect(ev).toBeDefined();
+    const p = sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: v.snapshotId });
+    expect(p.worldBlock).toContain(`${sess.nameOf(npc)} ${ev.cue}`);
+    expect(p.worldBlock).not.toContain("walks in");
+  });
+  it("a group voices with the plural of the recorded cue", () => {
+    const t = renderWorldBlock(buildWorldBlock(base({ moves: [0, 1, 2].map((i) => ({ id: `npc:${i}`, name: NAMES[i]!, kind: "arrival" as const, groupId: "arrival:pantry", cueText: "comes over to you" })) })));
+    expect(t).toContain("Wren Alder, Bo Kestrel and Juno Pike come over to you");
+  });
+});
