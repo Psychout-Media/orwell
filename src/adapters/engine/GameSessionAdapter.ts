@@ -1400,7 +1400,7 @@ export class GameSessionAdapter implements GameSession {
     const prevSent = this.sendOccupancy;
     this.foldWitnessRooms = null;
     if (req.withIds?.length && prevSent && nowOcc && this.house && prevSent.get(this.house.player.id) === nowOcc.get(this.house.player.id)) {
-      const kept = new Map<EntityId, string>();
+      const kept = new Map<EntityId, Room>();
       for (const x of req.withIds) { const id = String(x) as EntityId; const was = prevSent.get(id); if (was !== undefined && was === prevSent.get(this.house.player.id)) kept.set(id, was); }
       if (kept.size) this.foldWitnessRooms = kept;
     }
@@ -1454,12 +1454,12 @@ export class GameSessionAdapter implements GameSession {
     if (sent.get(me) !== live.get(me)) { this.sendOccupancy = null; return live; } // the player changed rooms: the old roster is stale
     const kept = this.foldWitnessRooms;
     if (!kept) return sent;
-    const overlaid = new Map(sent) as Occupancy; // ORW-1226: the fold's own houseguests, placed where the reply that staged it had them
+    const overlaid = new Map(sent); // ORW-1226: the fold's own houseguests, placed where the reply that staged it had them
     for (const [id, room] of kept) overlaid.set(id, room);
-    return overlaid;
+    return overlaid as Occupancy;
   }
   /** ORW-1226: the rooms the staged fold's houseguests were in at the previous send (only those who shared the player's room). Replaced every send; memory-only. */
-  private foldWitnessRooms: Map<EntityId, string> | null = null;
+  private foldWitnessRooms: Map<EntityId, Room> | null = null;
   /** True once the front-end has announced a player message (clock billing is per message from then on). */
   messageModeNow(): boolean { return this.messageMode; }
   /**
