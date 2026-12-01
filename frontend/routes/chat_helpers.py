@@ -3419,7 +3419,7 @@ _CLAIM_TALLY_RE = re.compile(
 _CLAIM_EVICT_RESULT_RE = re.compile(
     r"\bthe majority\b|\b(?:reach(?:es|ed|ing)?|has|have|that'?s|secur(?:es|ed))\s+(?:the\s+|a\s+)?majority\b|"
     r"\bmajority\s+(?:to\s+evict|vote)\b|\bcome[sd]?\s+up\s+(?:\w+\s+){0,2}?(?:vote|votes)\s+short\b|"
-    r"\bone\s+(?:vote\s+)?short\b|"
+    r"\bone\s+vote\s+short\b|\b(?:comes?|came|falls?|fell|is|was|'s)\s+(?:up\s+)?one\s+short\b|"  # ORW-1211: a bare "one short, dry bark" is prose
     # #1045: a UNANIMOUS / landslide self-narrated result during the staged reveal is the same
     # fabrication — the engine never tells the player the vote was unanimous (anonymized ballots only).
     r"\bunanimous(?:ly)?\b|\bthe\s+vote\s+is\s+unanimous\b",
@@ -6693,13 +6693,37 @@ def _veto_possession_without_holder(text: str, live: dict) -> Optional[str]:
 # Live replay 4 (turns 59 and 94): asked what time it was, the narrator answered "It's 8:10am on day 3/4" - a canned line copied from its own earlier reply - while the engine clock read about noon (and the beat it named,
 # "the nomination ceremony this afternoon", was long over). A present-tense "it's H:MM am/pm" that disagrees with the engine's clock by more than the tolerance is a fabrication of a closed-set fact the engine states exactly.
 _CLOCK_STATEMENT_RE = re.compile(r"\b(?:it(?:'s|\u2019s|\s+is)|the\s+time\s+is|right\s+now\s+it(?:'s|\u2019s))\s+(?:about\s+|just\s+after\s+|almost\s+|around\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b(?:[^.\n]{0,30}?\bday\s+(\d{1,2})\b)?", re.IGNORECASE)
-from src.zero_clocks import narrator_clock as _zc_narrator_clock, zero_clocks_on as _zc_on, sentence_states_zero_clock_time_raw as _zc_raw  # ORW-377
+from src.zero_clocks import narrator_clock as _zc_narrator_clock, zero_clocks_on as _zc_on, sentence_states_zero_clock_time_raw as _zc_raw, _HW as _ZC_HW, _CLOCK_TIME_RES as _ZC_RES  # ORW-377
 
 
-def sentence_states_zero_clock_time(text: str) -> bool:
-    """ORW-377: with the zero-clocks setting ON, does this sentence state a clock time (the pre-emission guard drops it)? OFF / any hiccup => False (nothing dropped)."""
+# ORW-1209 / ORW-1208: the owners whose last framed turn was PRE-GAME (the casting interview). There is no game yet, so no game-state guard may delete a casting reply.
+_FRAMED_PRE_GAME: dict = {}
+
+
+def is_framed_pre_game(owner) -> bool:
+    return bool(_FRAMED_PRE_GAME.get(owner or "default"))
+
+
+# ORW-1209: "at two in the morning" inside a hypothetical / generic / past sentence is figure of speech, not the narrator stating the CURRENT clock.
+_FIG_CLOCK_RE = re.compile(r"\b(?:at|until|till|by|around|about|since)\s+" + _ZC_HW + r"\s+in\s+the\s+(?:morning|afternoon|evening)\b", re.IGNORECASE)
+_FIG_CUE_RE = re.compile(r"\b(?:when|whenever|if|ask\s+me|would|could|you'd|you\u2019d|i'd|used\s+to|every|ever|last\s+night|yesterday|imagine)\b|\b(?:at|in)\s+(?:a|an|the|your|my|his|her)\s+\w+\s+(?:at|until|till|by|around)\s+" + _ZC_HW + r"\s+in\s+the\b", re.IGNORECASE)
+
+
+def sentence_states_zero_clock_time(text: str, owner=None) -> bool:
+    """ORW-377: with the zero-clocks setting ON, does this sentence state a clock time (the pre-emission guard drops it)? OFF / any hiccup => False (nothing dropped).
+    ORW-1209: never on a casting reply (`owner` framed pre-game), and a figurative / hypothetical "at two in the morning" is not a clock statement. Logs the phrase when it says yes."""
     try:
-        return bool(text) and _zc_on() and _zc_raw(text)
+        if not text or not _zc_on() or is_framed_pre_game(owner):
+            return False
+        probe = _FIG_CLOCK_RE.sub(" ", text) if _FIG_CUE_RE.search(text) else text
+        if not _zc_raw(probe):
+            return False
+        for _r in _ZC_RES:
+            _m = _r.search(probe)
+            if _m:
+                logger.info("[orwell] zero-clocks: sentence dropped for clock phrase %r", _m.group(0))
+                break
+        return True
     except Exception:
         return False
 
@@ -7151,8 +7175,8 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
     Returns the re-ground directive (and stashes it as the next-turn backstop) when the scene must be
     cut; None otherwise. See the block comment above for the exact jurisdiction + fail-closed rule."""
     try:
-        if not text or not text.strip():
-            return None
+        if not text or not text.strip() or is_framed_pre_game(user):
+            return None  # ORW-1208: a casting reply has no game state to contradict
         _roll_cut_streak(_desync_key(user), _LAST_BEAT_SIG.get(_desync_key(user)))  # ORW-10: a new turn with no cut resets the streak (runs ahead of the cheap gate so prose-only turns count)
         # Cheap synchronous gate — no closed-set OUTCOME claim ⇒ never read the board, never cut prose.
         # A74: N-16 "the competition has started" prose carries no outcome claim, so it also passes when >= 2 distinct start-cue families match (the live read then decides; one cue never does).
@@ -7180,7 +7204,8 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
             _dir = _overclaim_directive(_absent, live)
             _reground_enqueue(_dkey, _dir)  # BL-004: bounded append
             logger.warning("[orwell] scene circuit-breaker HELD a pre-ceremony board-absence fabrication "
-                           "for user=%s — cutting the whole scene (%s)", user, _absent)
+                           "for user=%s — cutting the whole scene (%s) text=%r", user, _absent, " ".join(text.split())[:240])
+            _log_scene_cut(user, live.get("phase"), _dir, text)
             return _dir
         # BL-002 / BL-006 (the msg63 hole): a phantom PLAYER REMOVAL / EXPULSION is verified DIRECTLY
         # against `playerStatus` and has NO legitimate phase, so — like the board-absence cut above — it
@@ -7300,6 +7325,20 @@ _MET_EVERYONE_RE = re.compile(
 )
 
 
+# ORW-1211: in a pre-ceremony phase the vote-result lookalikes ("the majority", "unanimous", "nine to five", "going home to Tulsa") are premiere small talk unless the SAME sentence talks about a vote.
+_EVICT_CONTEXT_RE = re.compile(r"\b(?:vot(?:e|es|ed|ing)|evict\w*|ballots?|tall(?:y|ies)|nominees?|nominated|on the block)\b", re.IGNORECASE)
+_EVICT_WEAK_RE = re.compile(r"\bevicted\s+from\b|\b(?:sent|going)\s+home\b", re.IGNORECASE)
+
+
+def _evict_claim_in_context(t: str) -> bool:
+    for s in re.split(r"(?<=[.!?\n])", t or ""):
+        if _committed_claim(_CLAIM_EVICTED_RE, s) and not _EVICT_WEAK_RE.search(s):
+            return True  # an unambiguous eviction phrasing ("is evicted", "voted out") needs no extra context
+        if (_committed_claim(_CLAIM_EVICTED_RE, s) or _committed_claim(_CLAIM_EVICT_RESULT_RE, s) or _committed_claim(_CLAIM_TALLY_RE, s)) and _EVICT_CONTEXT_RE.search(s):
+            return True
+    return False
+
+
 def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
     """Supplementary board-ABSENCE check for the pre-ceremony (premiere-class) phases the phase-gated
     `_narration_claims_outcome` deliberately does NOT police. In those phases NO ceremony outcome can
@@ -7321,7 +7360,7 @@ def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
         return "a NOMINATION (no houseguest is on the block yet)"
     if _claims(_CLAIM_VETO_WINNER_RE, _CLAIM_SELF_VETO_WIN_RE) and not live.get("vetoHolder"):
         return "a POWER OF VETO win (no one holds the veto yet)"
-    if _claims(_CLAIM_EVICTED_RE, _CLAIM_EVICT_RESULT_RE, _CLAIM_TALLY_RE) and not live.get("evicted"):
+    if _evict_claim_in_context(t) and not live.get("evicted"):
         return "an EVICTION / a vote result (no one has been evicted yet)"
     if _claims(_CLAIM_WINNER_RE) and not live.get("finished"):
         return "the SEASON WINNER being crowned (the season is not finished)"
@@ -8341,7 +8380,7 @@ _EC_VOTES_RE = re.compile(r"\b" + _EC_NUM_RE + r"\s+(?:more\s+)?votes?\b|\b" + _
 _EcClaim = collections.namedtuple("_EcClaim", ["kind", "n", "text", "rooms"], defaults=((),))
 # ORW-386 - two more closed-set claims the engine settles: "N asleep" (the game's asleep list) and "the X is empty" (a room the player can see into, which the engine rosters).
 _EC_ASLEEP_RE = re.compile(r"\b" + _EC_NUM_RE + r"\s+(?:of\s+(?:them|us|you|the\s+(?:other\s+)?(?:houseguests|others|people))\s+)?(?:\w+\s+){0,2}?(?:asleep|sleeping|in\s+(?:their\s+)?beds?|turned\s+in|tucked\s+in)\b", re.IGNORECASE)
-_EC_EMPTY_WORD_RE = re.compile(r"\b(?:empty|deserted|vacant)\b(?!\s*-?\s*(?:handed|of)\b)|\b(?:nobody|no\s+one)(?:'s|’s|\s+is|\s+was)?\s+(?:in|there)\b", re.IGNORECASE)
+_EC_EMPTY_WORD_RE = re.compile(r"\b(?:empty|deserted|vacant)\b(?!\s*-?\s*(?:handed|of)\b)|\b(?:nobody|no\s+one)(?:'s|’s|\s+is|\s+was)?\s+(?:in|there)\b(?!\s+(?:th(?:is|e|at)\s+)?\w+(?:\s+room)?\s+(?:was|were|is|are|would|had|has|could|can|will|did|does|wanted|knows?)\b)(?!\s+(?:particular|charge|sight|(?:his|her|their|your|my)\s+right\s+mind|th(?:is|e)\s+(?:house|game|cast|world)))", re.IGNORECASE)  # ORW-1210: idiom forms are not a room roster
 _EC_EMPTY_CUT_RE = re.compile(r"\bbut\b|\bwhile\b|\bwhereas\b|\bthough\b|\bexcept\b|\bonly\b|;", re.IGNORECASE)
 _EC_NEG_TAIL_RE = re.compile(r"(?:\bnot|n['’]t|\bno\s+longer|\bnever)\s+(?:\w+\s+)?$", re.IGNORECASE)  # "isn't empty", "not completely empty": not an empty claim
 _EC_CLAUSE_CUT_RE = re.compile(r",\s*(?:and\s+)?|\band\s+", re.IGNORECASE)
@@ -8549,7 +8588,7 @@ async def screen_headcount_wall(user, text: str) -> str:
     Fail-open: any hiccup returns `text` unchanged."""
     try:
         _rn = turn_room_names(user)  # ORW-466: "the Galley is empty" is a room claim too (no engine read)
-        if not text or not text.strip() or not _sentence_has_headcount_claim(text, _rn):
+        if not text or not text.strip() or is_framed_pre_game(user) or not _sentence_has_headcount_claim(text, _rn):
             return text
         ent = await _live_headcount_entrance(user)
         counts = None
@@ -10496,6 +10535,7 @@ async def apply_game_framing(
         # beat's transcript timestamp so the fiction isn't dated by the wall clock. Keyed the SAME
         # "default"-fallback way as the beat key below. Vault-free (closed-set public status only).
         _LAST_FRAMED_GAME_MOMENT[user or "default"] = _format_game_moment(game_state)
+        _FRAMED_PRE_GAME.pop(user or "default", None)  # ORW-1208: a started season: the game guards apply again
         # ORW-275: the game WEEK (same framing state, zero extra read). Pre-game / casting ⇒ none (rows stay unstamped).
         _gw = game_state.get("week") if isinstance(game_state, dict) and game_state.get("started") else None
         if isinstance(_gw, int) and not isinstance(_gw, bool) and _gw > 0:
@@ -10846,6 +10886,7 @@ async def apply_game_framing(
         if _was_active:
             _LAST_FRAMED_PRODUCER_NAME.pop(user or "default", None)
         if game_build:
+            _FRAMED_PRE_GAME[user or "default"] = True  # ORW-1208: this turn's reply is the casting interview
             # The game IS the product but this sandbox has no season: pre-game, the chat IS
             # the producer's casting interview (0050). Fetch the engine's interview moment
             # prompt — it carries the live casting status (what's on file, the next step), so
