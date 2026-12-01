@@ -799,8 +799,8 @@ export const MOMENT_PROMPTS: Record<string, string> = {
     "the bedroom pick, NOT into the HOH); then, after the bedroom pick and a little settling-in, a SECOND " +
     "advanceGame brings up the first HOH. Do not let the premiere drift, but do not rush straight past " +
     "the bedroom-pick beats to the HOH either. " +
-    "Once the circle has closed and the player has settled in and signals they're ready for the game to " +
-    "start, THAT is your cue to call advanceGame into the first HOH; don't rush the circle, toast or bed pick, and don't stall past them.",
+    "THE FIRST POWER IS READY ONCE THE CIRCLE HAS PLAYED: there is NO roll-call. Once the circle has closed and the player " +
+    "signals they're ready, THAT is your cue to call advanceGame into the first HOH; don't rush the circle, toast or bed pick, nor stall past them.",
   "hoh-competition":
     "MOMENT — Head of Household competition. Build the tension, then call advanceGame to RESOLVE it " +
     "and announce ONLY the game's winner — never scores or rankings. (advanceGame is the sole " +
