@@ -290,7 +290,7 @@ names|L|I go find Hal|-|hal
 names|L|I go find Lou in the backyard|backyard|lou
 names|L|I take Kit to the backyard|backyard
 names|L|take Hal to the lounge|lounge
-names|L|I walk with Lou to the kitchen|kitchen
+names|L|I walk with Lou to the kitchen|kitchen|lou
 names|L|I follow Dana|-|dana
 names|L|I follow Dana inside|-|dana
 names|L|I go find Dana in the Palmetto room|bedroom-b|dana
