@@ -2472,6 +2472,24 @@ def _note_belt(owner, belt: str, n: int = 1) -> None:
         pass
 
 
+def _note_counter(owner, name: str, n: int = 1) -> None:
+    """ORW-1252: a measurement for the turn row's ``counters`` map (not a belt: it never appears in ``beltsFired``). Fail-soft."""
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(owner, name, n)
+    except Exception as _fs_exc:
+        _failsoft_note("agent_loop:_note_counter:1", _fs_exc)
+
+
+def _note_cut(owner, guard: str, reason: str, sentences: int) -> None:
+    """ORW-1252: count sentences a guard removed in the turn row's ``sentencesCut`` (guard id and a count, never text). Fail-soft."""
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_guard_sample(owner, guard, reason, sentences, 0)
+    except Exception as _fs_exc:
+        _failsoft_note("agent_loop:_note_cut:1", _fs_exc)
+
+
 def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean: str, round_emitted: str):
     """ORW-717: hold back a refusal-only line that opens a round (nothing shown yet this round). Pre-emission,
     so nothing is retracted; the raw/stored text drops it too (shown == stored). Success-gated telemetry.
@@ -2941,7 +2959,7 @@ def _ceremony_narration_steer(beat: str, content: str) -> str:
         "scene and before you advance again — ceremonies are the heart of the week and the player must "
         "SEE it happen." + quoted + " Narrate EXACTLY the nominees / veto decision the engine returned — "
         "never invent who is on the block or who used the veto, and never soften or skip the moment. "
-        "Stage the ceremony (the Head of Household's reveal, the player's reaction in the room); the "
+        "Stage the ceremony (the Head of Household's reveal, the room's reaction); stop where the player would next speak or choose, and write nothing for them; the "
         "rest of the house can wait."
     )
 
@@ -4594,6 +4612,28 @@ def _player_invited_unnamed(last_user, roster_names) -> bool:
         return False
 
 
+def _narration_voices(narration, name) -> bool:
+    """ORW-1228: did the story BRING this houseguest in and then VOICE them? True when a speaker-tagged line `@[Name]` (full or first name) comes AFTER narration that sets the scene (an untagged paragraph before it),
+    the shape of an entrance followed by their words. A houseguest whose tagged line OPENS the reply was already there speaking (and a later exit is a different story); merely being named is not voicing.
+    A real arrival the engine must commit (location is bidirectional: the story and the engine both move people, one record). Deterministic, no LLM."""
+    if not name or not narration:
+        return False
+    full = str(name).strip().lower()
+    first = full.split()[0] if full.split() else ""
+    seen_untagged = False
+    for p in re.split(r"\n\s*\n", narration):
+        if not p.strip():
+            continue
+        m = _SPEAKER_TAG_RE.match(p)
+        if not m:
+            seen_untagged = True
+            continue
+        tag = m.group(1).strip().lower()
+        if seen_untagged and (tag == full or (first and tag.split() and tag.split()[0] == first)):
+            return True
+    return False
+
+
 def _npc_move_instructions(room_names=None) -> str:
     """The NPC-move extraction instruction block (ORW-294: shared verbatim by _move_npc_extract and the merged call). `room_names`: ORW-466, the season's themed names."""
     rooms = _room_id_list([r for r in _HOUSE_ROOMS if r != "diary-room"], room_names)  # NPCs never walk the player's DR
@@ -4750,7 +4790,7 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
                     if room == _proom and hid in _declined:
                         logger.info(f"[orwell] auto-move-npc: dropped the arrival of {hid}, whom the engine declined to bring along")
                         continue
-                    if room == _proom and not _player_summoned(last_user, _roster_names.get(hid)) and not _unnamed_invite and hid not in _companion_ids(owner):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
+                    if room == _proom and not _player_summoned(last_user, _roster_names.get(hid)) and not _unnamed_invite and hid not in _companion_ids(owner) and not _narration_voices(narration, _roster_names.get(hid)):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
                         logger.info(f"[orwell] auto-move-npc: dropped unrequested arrival of {hid} into the player's room")
                         # ORW-1168: the prose already showed them arriving; the engine did not move them. Correct the narration next turn, never leave it silently contradicted.
                         try:
@@ -4767,6 +4807,7 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
             return 0
         recorded = 0
         _walked_out: set = set()
+        _proom_arrival = locals().get("_proom")  # ORW-1228: the player's room, for telling a refused arrival from a refused exit
         try:
             from routes import chat_helpers as _ch
         except Exception:
@@ -4776,7 +4817,15 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
                 res = await _oe.move_houseguest(hid, room, user=owner)
                 # The engine is the authority: count only an APPLIED move ("moved"); "noop"/"illegal"
                 # are legitimate (already there / not a legal move) and simply don't count.
-                if isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None:
+                if isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None and room == _proom_arrival:
+                    # ORW-1228: the narration walked them into the player's room and the engine has a hard reason (asleep, in a ceremony, locked in a talk elsewhere, evicted, not arrived): correct the narration next turn.
+                    try:
+                        _ch._reground_enqueue(_ch._desync_key(owner), (
+                            f"RE-GROUND ON WHO CAME - last turn's narration brought {_roster_names.get(hid) or 'a houseguest'} into the player's room, but the engine cannot have them here right now. "
+                            "Re-read `whereabouts` and keep them where the engine has them; do not narrate them here."))
+                    except Exception as _fs_exc:
+                        _failsoft_note("agent_loop:_auto_move_npc:6", _fs_exc)
+                elif isinstance(res, dict) and res.get("status") == "illegal" and _ch is not None:
                     # ORW-1149 (ADR 0009): the engine refused a move the prose made - correct the narration next turn, never leave it silently contradicted.
                     try:
                         _ch._reground_enqueue(_ch._desync_key(owner), (
@@ -7913,11 +7962,30 @@ async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: boo
         kept, dropped = _pvg.screen(text, player_msg, state, in_quote=in_quote)
         if dropped:
             _note_belt(owner, "player-voice-withheld", len(dropped))
+            _note_cut(owner, "player-voice", "withheld", len(dropped))  # ORW-1252: counted in the turn row's sentencesCut
             logger.info("[player-voice] withheld %d sentence(s): %s", len(dropped), ",".join(sorted({f for f, _ in dropped})))
             return kept, [(sent, "") for _, sent in dropped]
         return text, []
     except Exception:  # failsoft-ok: player-voice net (fail-open: emitted as today)
         return text, []
+
+
+def _count_spoken_for(text: str, owner, player_msg, state, in_quote: bool = False) -> None:
+    """ORW-1253: the COUNTER for "the game never speaks for the player". Reads the narrator's chunk BEFORE any cut (so the cut's own removals count too, by kind) and notes one `player-spoken-for` per sentence that appears to speak, act or decide
+    for the player, so the season report can show the rate. It never removes or changes text (turn contract, rule 4), only in a STARTED game on a cached read, and never raises."""
+    if not text or not str(player_msg or "").strip():
+        return
+    try:
+        from src import engine_read_cache, player_voice_guard as _pvg
+        _st = engine_read_cache.peek("getGameState", owner, fields=("started",))
+        if not isinstance(_st, dict) or not _st.get("started"):
+            return
+        found = _pvg.spoken_for(text, player_msg, _pvg.PlayerVoiceState(), in_quote=in_quote)
+        if found:
+            _note_belt(owner, "player-spoken-for", len(found))
+    except Exception:  # failsoft-ok: telemetry must never hurt the turn
+        return
+
 
 
 async def _headcount_wall_guard(text: str, owner) -> str:
@@ -8266,7 +8334,7 @@ async def _narrator_stream_with_outage_pause(candidates, messages, owner=None, l
     while True:
         saw_output = False
         failure = None
-        async for chunk in stream_llm_with_fallback(candidates, messages, **kwargs):
+        async for chunk in stream_llm_with_fallback(candidates, messages, call_class="narration", **kwargs):  # ORW-1225 (a): the trace record names the call class
             parsed = _parse_stream_error_chunk(chunk)
             if parsed is not None and not saw_output:
                 kind = _outage_kind(*parsed)
@@ -8406,6 +8474,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
                     _line = chat_helpers.engine_true_line(owner) or _SCENE_CUTAWAY_LINE
             except Exception:
                 _line = _SCENE_CUTAWAY_LINE
+            _note_counter(owner, "fallback-line:cutaway" if _line == _SCENE_CUTAWAY_LINE else "fallback-line:engine-true")  # ORW-1252: the plain line stood in for the reply
             return _GuardedScene(_line, True, True)
         return _GuardedScene("", True, cutaway_emitted)  # drop the fabricated prose
     # A-15 (rehearsal 2026-11-03): ROLE-CLAIM screen on name + role co-occurrence, ellipsis/quote-split announcements joined into
@@ -8430,6 +8499,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
         screened, _cr_drops = _cr.screen(owner, screened)
         if _cr_drops:
             logger.warning("[orwell] comp-repeat cut %d sentence(s) for user=%s (%s)", len(_cr_drops), owner, ",".join(sorted({r for r, _ in _cr_drops})))
+            _note_cut(owner, "comp-repeat", "repeated-sentence", len(_cr_drops))  # ORW-1252: counted in the turn row's sentencesCut
             emptied_by_repeat = bool(_pre_repeat.strip()) and not screened.strip()
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_emit_guarded_scene:comp-repeat", _fs_exc)
@@ -11612,6 +11682,7 @@ async def _stream_agent_loop_impl(
                                     # presence wall runs right after it and is equally non-overridden: it
                                     # drops a phantom (off-scene/evicted) houseguest staged as present,
                                     # same-turn, before the player ever sees it.
+                                    _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                                     _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                                     round_response = _mirror_confession_replace(round_response, _cf_ops)
                                     _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
@@ -11846,6 +11917,7 @@ async def _stream_agent_loop_impl(
                     logger.warning("[orwell] ORW-1156 claim commit skipped: %s", _cc_err)
                 # ONE non-streaming continuation from exactly where the shown text ends; it then flows through the SAME guard chain below (the flush site).
                 _redo = ""
+                _note_counter(owner, "reply-redo")  # ORW-1252: the reply is written a second time
                 async for _pd_beat, _pd_val in _pd_redo_with_keepalive(
                         messages, _round_emitted_text, _pd_rw_pending, endpoint_url, model, headers, _effective_max_tokens, owner):
                     if _pd_beat:
@@ -11921,6 +11993,7 @@ async def _stream_agent_loop_impl(
                 # A0 knowledge wall: a Vault-Wall leak is never re-admitted by a fallback. A2 (#1726)
                 # presence wall runs right after it, equally non-overridden — drops a phantom
                 # (off-scene/evicted) houseguest staged as present, same-turn, before the player sees it.
+                _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                 _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                 round_response = _mirror_confession_replace(round_response, _cf_ops)
                 _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
@@ -15174,7 +15247,7 @@ async def _stream_agent_loop_impl(
             _tl.record_turn(
                 owner,
                 session=_canon_session,
-                turn_id=session_id,
+                turn_id=f"{session_id}#{_ledger_turn_token}" if _ledger_turn_token else session_id,  # ORW-1225 (b): per-turn id
                 call_class="narration",
                 input_tokens=real_input_tokens,
                 cached_tokens=real_cached_tokens,
