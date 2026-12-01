@@ -167,10 +167,10 @@ def answer_card(page, kind):
     want = CARD_TITLES.get(kind)
     if want:
         assert want in c["title"], f"the {kind} card carries the wrong title: {c['title']!r}"
+    if c["options"]:  # ORW-1195: the goodbye / exit-interview cards carry BOTH a posture/tone to pick (required) and optional words, so the pick is made whenever there are options
+        page.click(f"{CARD} .odec-opt")
     if c["textarea"]:
         page.fill(f"{CARD} textarea", "I played my own game, honestly.")
-    elif c["options"]:
-        page.click(f"{CARD} .odec-opt")
     page.wait_for_function("() => { const b = document.querySelector('#orwell-decision-card .odec-confirm'); return !!b && !b.disabled; }", timeout=10000)
     page.click(f"{CARD} .odec-confirm")
     return c
@@ -251,12 +251,13 @@ def player_final_hoh_walk(strict):
                 typed_next(page, stack)
             c = wait_card(page, "Final 3")
             assert not c["watch"] and c["binding"] == "true" and len(c["options"]) == 2 and c["confirmDisabled"], c
-            assert "1 of 2" in c["title"], c["title"]
+            # ORW-1195 (Ryne's ruling 2026-12-01): the third-place evictee gets goodbyes and an exit interview, so the final-eviction ceremony is 5 steps (decision/choose, result, goodbye, goodbye, exit-interview), not 2.
+            assert "1 of 5" in c["title"], c["title"]
             before = beat_seq(stack)
             page.click(f"{CARD} .odec-opt")
             page.click(f"{CARD} .odec-confirm")
             wait_beat_after(stack, before, "the Final 2 choice")
-            c2 = wait_card(page, "2 of 2")
+            c2 = wait_card(page, "2 of 5")
             assert c2["watch"] and c2["confirm"] == "Continue", c2
             before = beat_seq(stack)
             click_continue(page)
@@ -271,6 +272,6 @@ def player_final_hoh_walk(strict):
                         click_continue(page)
                 else:
                     raise AssertionError("Continue never advanced the result step in three presses")
-            no_watch_card(page, "after the result step")
+            wait_card(page, "3 of 5")  # ORW-1195: the result step is followed by the goodbye steps, not by the end of the ceremony
             _finish(page, stack, [], want_kinds=("finale-statement", "finale-answer"), forbid_kinds=("juror-vote",))
             b.close()

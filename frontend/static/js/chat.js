@@ -57,7 +57,7 @@ import { openAttachment, _setAttachmentsApiBase } from './chatAttachments.js';
 // (_renderLiveStream — the R2 render seam; softReloadHistory — reconcile; _senderLabel — the single-
 // source sender label) via _setWsSpliceDeps, mirroring the PR2/PR3 injection pattern. None of these
 // are on the chatModule public API. Imported here only, so #1399 single-eval holds.
-import { _wsChatActive, _wsResetRound, _wsPinRound, _wsRegisterChat, _onWsResync, _onWsRunBoundary, _setWsSpliceDeps } from './chatWsSplice.js';
+import { _wsChatActive, _wsResetRound, _wsPinRound, _wsRegisterChat, _onWsResync, _onWsRunBoundary, _onWsRunInFlight, _setWsSpliceDeps } from './chatWsSplice.js';
 // #1414 (R3 PR5): the per-message actions cluster — edit / resend / regenerate / variant-nav /
 // fork / delete / rewrite / continue. Behavior-preserving: the 8 action functions are called
 // cross-file by chatRenderer.js via window.chatModule.<fn> (the per-message footer buttons), so
@@ -1218,6 +1218,10 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // silently override their explicit cancel. Read by the finally block alongside
     // `_orwellPremiereRecoveryArmed`.
     let _orwellUserStoppedThisTurn = false;
+    // ORW-1235: the turn was ACCEPTED over the WebSocket and handed to the persistent consumer (_onWsChatFrame), which owns the settle: its `done` releases the
+    // active-stream lock and reconciles. The `finally` below must then leave both alone, or a reconcile rebuilds the chat while the reply is still being written
+    // and wipes the sender's live bubble (with a reply held until checked, a blank pane for the whole wait).
+    let _wsTurnHandedOff = false;
     // Are we currently inside an unclosed <think> block? Toggled per think/answer
     // cycle so a multi-round agent response (one reasoning phase PER round) wraps each
     // round's reasoning in its own <think>…</think> instead of leaking rounds 2+ as text.
@@ -1776,7 +1780,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
           // settle on `done` (it releases _streamSessionId + reconciles). Keep the
           // active-stream lock set until then so a racing reconcile defers past us.
           if (clearResponseTimeout) clearResponseTimeout();
-          _settleWsTurnAck(_turnAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223
+          _wsTurnHandedOff = !_settleWsTurnAck(_turnAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223; ORW-1235
           return;
         } catch (err) {
           // ── ORW-909: the turn's ack never came (and no run ended to settle it). The frame may well have landed, so nothing is re-sent, the composer text is NOT restored (that would
@@ -1803,7 +1807,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
               }, undefined, _holdOpts);   // review of #2805: an update hold during the retry shows "one moment…" too
               // Retry ACCEPTED — normal stream flow continues. Keep the pinned round.
               if (clearResponseTimeout) clearResponseTimeout();
-              _settleWsTurnAck(_retryAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223
+              _wsTurnHandedOff = !_settleWsTurnAck(_retryAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223; ORW-1235
               return;
             } catch (retryErr) {
               // Retry failed again — fall through to existing cleanup + restore composer.
@@ -4590,7 +4594,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // (the two-tabs-streaming-concurrently residual the ADR-0008 live verification found). Guarded to
       // `=== streamSessionId` so a newer stream's session isn't cleared by a late-settling old finally;
       // a backgrounded stream stays covered by _backgroundStreams in hasActiveStream.
-      if (chatState._streamSessionId === streamSessionId) chatState._streamSessionId = null;
+      if (chatState._streamSessionId === streamSessionId && !_wsTurnHandedOff) chatState._streamSessionId = null;   // ORW-1235: a handed-off WS turn keeps it until its `done`
       // ADR 0008: read-your-writes. The turn has persisted, so reconcile the sender's optimistic
       // bubbles to the authoritative {id, seq} log (the adopt pass is cheap + flicker-free; it only
       // rebuilds if a PEER also wrote during this turn). Was: the sender never re-fetched, so its DOM
@@ -4614,7 +4618,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // after the reconcile's softReloadHistory settles, so the peer's user turn is adopted first and
       // its reply attaches on top (matching sessionSync's "rebuild lands before the live bubble"
       // ordering). flushPendingPeerResume is a no-op in the common case (no peer resume deferred).
-      try {
+      if (!_wsTurnHandedOff) try {   // ORW-1235: a handed-off WS turn reconciles at its own `done` (chatWsSplice), never while its reply is being written
         setTimeout(() => {
           try {
             Promise.resolve(flushPendingReconcile(streamSessionId)).then(function () {
@@ -6258,6 +6262,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // resets its live round so the new run mounts a FRESH incremental container (mirror-parity) + shows
     // an immediate "responding…" spinner. DISTINCT from `orwell:gamechanged` (g15 rule untouched).
     window.addEventListener('orwell:ws-run-boundary', _onWsRunBoundary);
+    window.addEventListener('orwell:ws-run-inflight', _onWsRunInFlight);  // ORW-1235: a held reply is being written (join / reload / reconnect)
   }
 
   // Public API

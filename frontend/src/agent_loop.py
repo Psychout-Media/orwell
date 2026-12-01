@@ -5337,12 +5337,14 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
             _far_dropped = [i for i in ids if i in _far_ids]
             if _far_dropped:
                 ids = [i for i in ids if i not in _far_ids]
-                logger.info(f"[orwell] auto-record: dropped out-of-earshot withIds {_far_dropped} (ORW-1167 - engine zone, seen not heard) user={owner}")
+                from src import fold_ledger as _fl_far
+                _fl_far.note_far_drop(len(_far_dropped), not ids)  # ORW-1357: counted, and named for what it is (not a "solo turn")
+                logger.info(f"[orwell] {_fl_far.FAR_DROP_LOG_PREFIX} {len(_far_dropped)} dropped from the scene record{' (nobody left: the turn is logged without a scene)' if not ids else ''} (ORW-1167/ORW-1357 - engine zone, seen not heard) ids={_far_dropped} user={owner}")
                 if not ids:
-                    from src import fold_ledger as _fl_far
                     if session_id is not None:
                         _fl_far.note_belt_declined(owner, session_id)
                     _fl_far.note_scene_nobody(owner)
+                    _fl_far.note_far_nobody(owner)
                     return False
         if present_ids is not None:
             _off_scene = [i for i in ids if i not in present_ids]
@@ -5882,7 +5884,21 @@ async def _faith_build_start_snapshot(owner):
             return None
         t = _faith_time_block(gs)
         t["asOf"] = "turn-start"
-        return {"time": t, "board": {k: gs.get(k) for k in _FAITH_PRESENCE_FIELDS if k in gs}}
+        board = {k: gs.get(k) for k in _FAITH_PRESENCE_FIELDS if k in gs}
+        try:  # ORW-1247 (world first): the room and company the narrator's prompt was built from are the turn's frozen snapshot, not a read taken after the engine moved on
+            from src.settings import world_first_enabled as _wf_on_j
+            from src import world_first_turn as _wft
+            _facts = _wft.facts_for_owner(owner) if _wf_on_j() else None
+            if _facts is not None:
+                if isinstance(_facts.get("room"), str) and _facts["room"] and "room" in board:
+                    board["room"] = _facts["room"]
+                # the engine's `here` is awake-only and the board's `present` lists sleepers too: sleepers stay, marked asleep
+                board["present"] = _wft.present_from_facts(board.get("present"), [a.get("id") for a in (gs.get("asleep") or []) if isinstance(a, dict)], _facts) if "present" in board else None
+                if board["present"] is None:
+                    board.pop("present")
+        except Exception as _fs_exc:
+            _failsoft_note("agent_loop:_faith_build_start_snapshot:world-first", _fs_exc)
+        return {"time": t, "board": board}
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_faith_build_start_snapshot", _fs_exc)
         return None
@@ -10099,6 +10115,123 @@ def turn_call_count(rounds_sent: int) -> int:
     return max(1, sent)
 
 
+_HELD_EVT = "_held"  # ORW-1235: the loop's note to the hold below (a draft to discard, a redo, the plain line used); consumed here, never sent to the client
+
+
+def _hold_until_checked(game_mode) -> bool:
+    """ORW-1235 (owner ruling 2026-12-01, "hold until checked"): a GAME turn's prose is held until the whole reply has passed the check. Setting `game_hold_until_checked`, default ON;
+    OFF streams as before. Casting and chat outside a game are never held."""
+    if game_mode not in (True, "game"):
+        return False
+    try:
+        from src import settings as _hs
+        return bool(_hs.get_setting("game_hold_until_checked", True))
+    except Exception:  # failsoft-ok: the ruling's default stands
+        return True
+
+
+class _HeldReply:
+    """ORW-1235: holds a game turn's prose deltas (and applies the loop's draft discards, the round break and the round-end overclaim correction to the held text) and delivers the
+    checked reply as ONE delta just before the turn's metrics (or [DONE] if a turn has none), never earlier. Every other event passes through in order; while text is held a keepalive goes out every few seconds so the socket
+    and the client's idle timer stay warm (the client's waiting spinner stays up until the first delta). A game turn never delivers an empty reply: if the held text is empty at the end, the
+    plain line from the engine's facts goes out instead (except a narrator outage, which the route handles as aired-nothing). One `[held-reply]` log line per turn."""
+    _FLUSH_BEFORE = ("metrics",)  # the ONE release point: the turn's metrics follow every check and belt that can alter the reply ("truncated" / "rounds_exhausted" come before the overclaim belt)
+
+    def __init__(self, owner):
+        self.owner, self.text, self.redo, self.fallback = owner, "", 0, False
+        self.t0 = self.t_beat = time.monotonic()
+        self.t_delivered = None
+        self.ttft = None
+        self.logged = self.sent = self.paused = False
+        self.tools: list = []
+
+    def _flush(self) -> list:
+        if not self.sent and not self.text.strip() and not self.paused:  # never an empty game reply
+            from src.predisplay_check import plain_line
+            self.text, self.fallback = plain_line(self.owner), True
+        out = [f'data: {json.dumps({"delta": self.text})}\n\n'] if self.text else []
+        self.text = ""
+        if out:
+            self.sent = True
+            if self.t_delivered is None:
+                self.t_delivered = time.monotonic() - self.t0
+        return out
+
+    def _log(self):
+        if not self.logged:
+            self.logged = True
+            logger.info("[held-reply] held=1 redo=%d fallback=%d first_token_s=%s delivered_s=%s user=%s", self.redo, int(self.fallback),
+                        self.ttft if self.ttft is not None else "-", round(self.t_delivered, 2) if self.t_delivered is not None else "-", self.owner)
+
+    async def _realign(self, d: dict) -> None:
+        """The round-end overclaim belt (S2a) under hold: the same excision + engine-truth beat the route applies to a streamed body, applied to the held text. A body is only ever
+        replaced by a non-empty text; an event without text never blanks the reply."""
+        if isinstance(d.get("text"), str) and d["text"].strip():
+            self.text = d["text"]
+            return
+        beat = str(d.get("beat") or "").strip()
+        try:
+            from routes.chat_helpers import strip_ungrounded_closed_set
+            cleaned, excised = await strip_ungrounded_closed_set(self.owner, self.text, self.tools)
+        except Exception:  # failsoft-ok: the held text stands unchanged (the same fail-open as the route's repair)
+            cleaned, excised = self.text, False
+        if excised:
+            fixed = (cleaned.rstrip() + "\n\n" + beat).strip() if beat else cleaned.strip()
+            if fixed:
+                _removed = max(0, len(self.text) - len(cleaned))
+                if _removed:  # ORW-1259: the excision is a cut like any other: one ledger line (rule and characters, never the text)
+                    _guard_cuts.record_cut("realign-excision", "", self.owner, chars=_removed)
+                self.text = fixed
+
+    async def feed(self, evt: str) -> list:
+        d = None
+        if evt.startswith("data: {"):
+            try:
+                d = json.loads(evt[6:])
+            except Exception:
+                d = None
+        if evt.startswith("data: [DONE]"):
+            out = self._flush() + [evt]
+            self._log()
+            return out
+        if isinstance(d, dict):
+            if d.get("type") == _HELD_EVT:
+                cut = str(d.get("discard") or "")
+                if cut and self.text.endswith(cut):
+                    self.text = self.text[:len(self.text) - len(cut)]
+                self.redo += int(d.get("redo") or 0)
+                self.fallback = self.fallback or bool(d.get("fallback"))
+                return []
+            if "type" not in d and isinstance(d.get("delta"), str) and not d.get("thinking"):
+                self.text += d["delta"]
+                now = time.monotonic()
+                if now - self.t_beat >= _PD_BEAT_S:
+                    self.t_beat = now
+                    return [_PD_KEEPALIVE]
+                return []
+            if d.get("type") == "realign_body":
+                await self._realign(d)
+                return []
+            if d.get("type") == "agent_step" and self.text and not self.text.endswith(("\n", " ")):
+                self.text += "\n\n"  # ORW-153's round break, which the route adds only to text it has already received
+            elif d.get("type") == "tool_start" and d.get("tool"):
+                self.tools.append(str(d["tool"]))
+            elif d.get("type") == "narrator_paused":
+                self.paused = True
+            if d.get("type") in self._FLUSH_BEFORE:
+                if d.get("type") == "metrics" and isinstance(d.get("data"), dict):
+                    self.ttft = d["data"].get("time_to_first_token")
+                self.t_beat = time.monotonic()
+                return self._flush() + [evt]
+        self.t_beat = time.monotonic()
+        return [evt]
+
+    def finish(self) -> list:
+        out = self._flush() if self.text.strip() else []  # the never-empty line is applied at the turn's closing events ([DONE] always comes); a stream cut short adds nothing new
+        self._log()
+        return out
+
+
 async def stream_agent_loop(*args, **kwargs) -> AsyncGenerator[str, None]:
     """Public entry point (0112 correlation wrap).
 
@@ -10175,11 +10308,15 @@ async def stream_agent_loop(*args, **kwargs) -> AsyncGenerator[str, None]:
         _rows_before = _led_rows.recorded_count(kwargs.get("owner"))
     except Exception as _e:  # failsoft-ok: accounting only
         logger.debug("ORW-1014: ledger row baseline failed: %s", _e)
+    _held = _HeldReply(kwargs.get("owner")) if _hold_until_checked(kwargs.get("game_mode")) else None  # ORW-1235
     try:
-        async for _evt in _stream_agent_loop_impl(*args, _ledger_turn_tokens=_ledger_tokens, **kwargs):
-            if _ttfw_rec is not None and _ttfw_rec.t_first_word is None:
-                _ttfw.note_stream_event(_ttfw_rec, _evt)
-            yield _evt
+        async for _evt in _stream_agent_loop_impl(*args, _ledger_turn_tokens=_ledger_tokens, _hold_prose=_held is not None, **kwargs):
+            for _out in ((await _held.feed(_evt)) if _held is not None else (_evt,)):
+                if _ttfw_rec is not None and _ttfw_rec.t_first_word is None:
+                    _ttfw.note_stream_event(_ttfw_rec, _out)
+                yield _out
+        for _out in (_held.finish() if _held is not None else ()):
+            yield _out
     except GeneratorExit:
         _unledgered_why = "closed"
         raise
@@ -10268,6 +10405,7 @@ async def _stream_agent_loop_impl(
     tool_policy: Optional[ToolPolicy] = None,
     _is_teacher_run: bool = False,
     _ledger_turn_tokens: Optional[list] = None,  # ORW-435: the public wrapper's list; the turn's sync-ledger window token is appended so the wrapper's `finally` can always close it
+    _hold_prose: bool = False,  # ORW-1235: the public wrapper holds this turn's prose until it is checked (nothing reaches the player early), so a failed draft is replaced whole
 ) -> AsyncGenerator[str, None]:
     """Streaming agent loop generator.
 
@@ -11121,6 +11259,8 @@ async def _stream_agent_loop_impl(
         _pd_op = -1
         _pd_all_tail = ""
         _pd_rw_cont = False  # ORW-408: the round's flush is the redo's text (a still-conflicting sentence is dropped whole)
+        _pd_whole = False  # ORW-1235: the presence wall tripped: the redo REPLACES this round's whole reply (a kept fragment + a stitched continuation is never shown)
+        _pd_whole_detail, _pd_whole_done, _pd_whole_redo = "", False, False
         _pd_rw_round = False  # ORW-408: THIS round withheld a sentence (the turn-scoped `_pd_rewrite_used` must not switch the tail check off for LATER rounds; review of #2751)
         _pd_wall_case = False
         _pd_withheld_chars = 0  # ORW-1259: characters of the first withheld chunk the player did not get and no other rule already counted (the rest of the round is _pd_tail)
@@ -11919,6 +12059,7 @@ async def _stream_agent_loop_impl(
                                                 _pd_wall_case = _pd_split is not None
                                                 if _pd_split is not None:
                                                     _pw_carry.clear()  # the cut lines are never shown, so no quote or drop carries on from them
+                                                    _pd_whole = bool(_hold_prose)  # ORW-1235: held, so nothing of this draft was shown: the redo replaces it whole (hold off: main's continuation)
                                         except Exception:  # failsoft-ok: orw408-split-call
                                             _pd_split = None
                                         if _pd_split is not None:
@@ -11927,7 +12068,7 @@ async def _stream_agent_loop_impl(
                                             _pd_rw_round = True
                                             # ORW-1259: one cut, attributed to the rule that decided: a wall-drop split is measured on the pre-wall text, so what the presence wall already counted is not counted again
                                             _pd_withheld_chars = max(0, len(_pd_split.withheld) - (max(0, len(_pw_in or "") - len(_guarded_text or "")) if _pd_wall_case else 0))
-                                            _guarded_text = _pd_split.keep
+                                            _guarded_text = "" if _pd_whole else _pd_split.keep  # ORW-1235: the whole draft is replaced, so no fragment of it is shown
                                     # Greptile P1 (#1746): mirror any DROP back into the raw round
                                     # buffer so a phantom sentence the player never saw also never
                                     # survives into the persisted/reload text or a post-turn belt.
@@ -12090,6 +12231,15 @@ async def _stream_agent_loop_impl(
                 _pd_ended_at_prefix = True
                 _pd_rw_pending = None
                 _guard_cuts.record_cut("predisplay-withhold", "", owner, chars=_pd_cut_total, rewrite=False)  # ORW-1259: no continuation: nothing replaces it
+                if _pd_whole:  # ORW-1235: held and failed: nothing of this draft is delivered (the tools run; the next round narrates)
+                    if _round_emitted_text:
+                        yield f'data: {json.dumps({"type": _HELD_EVT, "discard": _round_emitted_text})}\n\n'
+                        if full_response.endswith(_round_emitted_text):
+                            full_response = full_response[:len(full_response) - len(_round_emitted_text)]
+                        if round_response.startswith(_round_emitted_text):
+                            round_response = round_response[len(_round_emitted_text):]
+                    _round_emitted_text = ""
+                    _pd_whole_done = True
             else:
                 # ORW-1156: the narration CLAIMED a change the engine never committed. When the player explicitly asked for exactly that change, commit it through the real tool first (turnIn, claimBed,
                 # moveTo; never an alliance or a deal), so the redo voices a real result; otherwise the redo is told the real state (the correction line) and the claim is gone.
@@ -12133,15 +12283,29 @@ async def _stream_agent_loop_impl(
                     logger.warning("[orwell] ORW-1156 claim commit skipped: %s", _cc_err)
                 # ONE non-streaming continuation from exactly where the shown text ends; it then flows through the SAME guard chain below (the flush site).
                 _redo = ""
+                if _pd_whole:
+                    _pd_whole_detail = next((c.detail for c in _pd_rw_pending.conflicts if c.detail), "")
                 _note_counter(owner, "reply-redo")  # ORW-1252: the reply is written a second time
                 async for _pd_beat, _pd_val in _pd_redo_with_keepalive(
-                        messages, _round_emitted_text, _pd_rw_pending, endpoint_url, model, headers, _effective_max_tokens, owner):
+                        messages, "" if _pd_whole else _round_emitted_text, _pd_rw_pending, endpoint_url, model, headers, _effective_max_tokens, owner):
                     if _pd_beat:
                         yield _pd_beat
                     else:
                         _redo = _pd_val or ""
                 _pd_rw_pending = None
-                _guard_cuts.record_cut("predisplay-withhold", "", owner, chars=_pd_cut_total, rewrite=bool(_redo))  # ORW-1259: one line for the whole withheld remainder; a rewrite followed when the redo has text
+                _guard_cuts.record_cut("predisplay-withhold", "", owner, chars=_pd_cut_total, rewrite=(bool(_redo) or _pd_whole))  # ORW-1259: one line for the whole withheld remainder; a rewrite followed when the redo has text
+                if _pd_whole:  # ORW-1235: a whole fresh reply (or the plain line when the redo failed) takes the place of the held draft, which was never shown
+                    from src.predisplay_check import whole_reply_fallback as _pd_fb_fn
+                    _pd_whole_redo = True
+                    yield f'data: {json.dumps({"type": _HELD_EVT, "discard": _round_emitted_text, "redo": 1, "fallback": int(not _redo.strip())})}\n\n'
+                    _redo = _redo.strip() or _pd_fb_fn(_pd_whole_detail)
+                    if _round_emitted_text and full_response.endswith(_round_emitted_text):
+                        full_response = full_response[:len(full_response) - len(_round_emitted_text)]
+                    _round_emitted_text = ""
+                    round_response = ""
+                    # review of #3573: the redo starts from FRESH state, never the abandoned draft's (its speaker-turn seam could eat a good redo whole)
+                    _ts_seam = _speaker_turns.TurnSeam()
+                    _prev_chunk_dropped, _ooc_open, _round_visible_emitted = False, "", False
                 if _redo:
                     round_response += _redo
                     _game_buf = _redo
@@ -12219,6 +12383,7 @@ async def _stream_agent_loop_impl(
                 round_response = _mirror_confession_replace(round_response, _pv_ops)
                 _guarded = _guarded._replace(text=_pv_text)
                 _guarded_text = await _knowledge_wall_guard(_guarded.text, owner)
+                _pw_in_f = _guarded_text
                 _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
                 # Greptile P1 (#1746): mirror any DROP back into the raw round buffer (see
                 # `_mirror_wall_drop`'s docstring) so a phantom sentence never survives into the
@@ -12244,6 +12409,12 @@ async def _stream_agent_loop_impl(
                         _pd_kept, _pd_dropped = _guarded_text, []
                     if _pd_dropped:  # ORW-1259: the whole sentence(s) the flush dropped: one ledger line
                         _guard_cuts.record_cut("predisplay-drop", "".join(_pd_dropped), owner)
+                    if _pd_whole_redo and (_pd_dropped or (_pd_kept or "") != (_pw_in_f or "")):
+                        # ORW-1235: the redo still places someone who is elsewhere: the player gets the short plain line from the engine's facts, never the redo with holes in it
+                        from src.predisplay_check import whole_reply_fallback as _pd_fb_fn2
+                        _pd_kept, _pd_dropped = _pd_fb_fn2(_pd_whole_detail), []
+                        round_response = _pd_kept
+                        yield f'data: {json.dumps({"type": _HELD_EVT, "fallback": 1})}\n\n'
                     for _pd_d in _pd_dropped:
                         _pd_cut = _pd_d if round_response.rfind(_pd_d) >= 0 else _pd_d.strip()
                         _di = round_response.rfind(_pd_cut)
@@ -12257,8 +12428,16 @@ async def _stream_agent_loop_impl(
                     if _guarded_text.strip():
                         _emitted_visible = True
                         _round_visible_emitted = True
+                    _pd_whole_done = True
                     yield f'data: {json.dumps({"delta": _guarded_text})}\n\n'
 
+        if _pd_whole_redo and not _pd_whole_done:  # ORW-1235: nothing of the redo survived to show: the plain line takes the held draft's place
+            from src.predisplay_check import whole_reply_fallback as _pd_fb_fn3
+            _fb3 = _pd_fb_fn3(_pd_whole_detail)
+            round_response, _round_emitted_text, full_response = _fb3, _round_emitted_text + _fb3, full_response + _fb3
+            _pd_whole_done = True
+            yield f'data: {json.dumps({"type": _HELD_EVT, "fallback": 1})}\n\n'
+            yield f'data: {json.dumps({"delta": _fb3})}\n\n'
         if _sb_withheld:
             _guard_cuts.record_cut("scene-breaker-remainder", "", owner, chars=_sb_withheld)  # ORW-1259: one line for everything the scene cut withheld after the chunk that fired it
         _ts_tail = _ts_seam.finish()  # ORW-1028: a quote the round still has open is closed (unless the halt close below or the pre-display close already did)
