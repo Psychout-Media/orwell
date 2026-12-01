@@ -4905,15 +4905,33 @@ def _presence_desync_directive(narration: str, facts: dict) -> Optional[str]:
 #       are mentioned anywhere (not merely unstaged) — a scene that focuses on one of three present
 #       houseguests and leaves the other two silent is normal storytelling, not a population swap.
 
-def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict) -> Optional[str]:
+def _narration_outside_quotes(sentence: str, quote_before=None) -> str:
+    """ORW-1235: `sentence` with each closed quote reduced to an empty quote mark, so only what the NARRATION says is left. `quote_before` is the quote mark already open where the sentence
+    starts (the presence wall's carried state): the text up to its closing mark is speech too, and the pairing starts after it (pairing from the sentence start would blank a speaker tag
+    between two halves of a split line). A sentence that starts inside a quote and does not close it is speech throughout (the middle of a longer quotation). A quote OPENED in the
+    sentence with no close is left as written (the old reading)."""
+    s = sentence or ""
+    head = ""
+    if quote_before is not None:
+        _, close = _scan_quote_state(s, quote_before)
+        if close is None:
+            return '""'
+        head, s = '""', s[close:]
+    return head + _QUOTED_SPEECH_RE.sub('""', s)
+
+
+def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, quote_before=None) -> Optional[str]:
     """The name of an off-scene/evicted houseguest STAGED as acting in `sentence`, or None. Evicted
     is checked first (the stronger, unambiguous claim) then off-scene."""
     _exempt = facts.get("exempt") or ()
+    # ORW-1235: a houseguest TALKED ABOUT inside a closed quote ("Mara sits upstairs most nights," Ana says) is a mention, not a placement. Judge the NARRATION with each closed quote reduced to an
+    # empty quote mark, so a speaker line ("Name: \"...\"", "@[Name] - \"...\"") still reads as staged. An unclosed quote is left as written (the old reading).
+    _narr_only = _narration_outside_quotes(sentence, quote_before)
     for n in facts.get("evicted") or ():
-        if n not in _exempt and _name_staged_unique(sentence, n, first_counts):
+        if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
             return n
     for n in facts.get("active_offscene") or ():
-        if n not in _exempt and _name_staged_unique(sentence, n, first_counts):
+        if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
             return n
     # ORW-249 (the hard roster): someone in an ADJACENT room who is staged speaking or acting IN the player's scene is as absent as someone across the house. The one legitimate form is the
     # glimpse/overhear framed as the OTHER room ("you hear Mara laughing in the backyard", "from next door, Mara's voice..."), which stays.
@@ -4927,7 +4945,7 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict) 
             if n in _exempt:
                 continue
             if not _elsewhere:
-                if _name_staged_unique(sentence, n, first_counts):
+                if _name_staged_unique(_narr_only, n, first_counts):  # ORW-1235: next door too, a quoted mention is not a placement
                     return n
             elif _name_staged_unique(_narr, n, first_counts):
                 return n
@@ -5194,6 +5212,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
     quote = carry.get("quote")  # ORW-481: the quote mark open across the WHOLE reply (kept sentences count too), so a dropped line's close is not read as an open; ORW-917: across chunks
     drop_quote = bool(carry.get("drop_quote"))  # a dropped line that left a quote open drops the rest of that quote too (ORW-917: even into the next chunk)
     for part in parts:
+        _q_before = quote  # ORW-1235: the quote open where this part starts (a split line's second half begins inside it)
         quote, close_end = _scan_quote_state(part, quote)
         if drop_quote:
             if close_end is None:
@@ -5201,6 +5220,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
                 continue  # still inside the dropped speaker's quote
             drop_quote = False
             part = part[close_end:]  # the closing mark ends the quote; the rest is judged on its own
+            _q_before = None
             if not part.strip():
                 continue
         if not facts or not (facts.get("evicted") or facts.get("active_offscene") or facts.get("adjacent") or facts.get("far_zone")):
@@ -5208,7 +5228,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             continue
         try:
             # ORW-999: whose floor is it? quoted words are blanked, so only what the narration itself says decides
-            _narr = _QUOTED_SPEECH_RE.sub(" ", part)
+            _narr = _narration_outside_quotes(part, _q_before)  # ORW-1235: the carried quote state, so a long quotation's middle sentence is speech, not narration
             _narr = re.sub(r'["\u201c\u201d].*', " ", _narr) if _scan_quote_state(_narr, None)[0] is not None else _narr
             if part.startswith("\n"):
                 carry["floor"] = None  # a paragraph break hands the floor back
@@ -5223,10 +5243,10 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
                 drop_quote = quote is not None
                 _record_guard_cut("presence-wall", part, user)  # ORW-1208
                 continue  # DROP: their quoted speech
-            hit = _sentence_stages_absent_npc(part, facts, first_counts)
+            hit = _sentence_stages_absent_npc(part, facts, first_counts, quote_before=_q_before)
             if not hit:
                 hit = _far_zone_speaker(part, facts, first_counts)  # ORW-1167: someone out of earshot does not answer the player's end of the room
-            if hit and alt_facts and not _sentence_stages_absent_npc(part, alt_facts, _alt_counts):
+            if hit and alt_facts and not _sentence_stages_absent_npc(part, alt_facts, _alt_counts, quote_before=_q_before):
                 hit = None  # present on the pre-sleep board: a goodnight in the evening room, not a phantom
             if hit:
                 dropped.add(hit)
