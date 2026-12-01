@@ -33,7 +33,7 @@ const GAME_SESSION_METHODS: Record<keyof GameSession, true> = {
   getMomentPrompt: true, hallOfFame: true, recallSceneMemories: true, getOffscreenSceneSkeletons: true, getPortraitPrompt: true, joinAlliance: true,
   makeDeal: true, markHouseguestMet: true, movePlayer: true, resolvePlayerMove: true, searchForHouseguest: true, npcVoice: true, playerTagline: true,
   preSeedCast: true, preSeedNextSeason: true, premiereIntros: true, producerVaultDump: true,
-  recordCastGenesis: true, recordCastIdentity: true, recordCastProfile: true, recordLookExtras: true, recordCompetitionFiction: true, recordHouseguestMove: true,
+  recordCastGenesis: true, recordCastIdentity: true, recordCastProfile: true, recordLookExtras: true, recordCompetitionFiction: true, recordHouseguestMove: true, noteReplyDelivered: true,
   voiceLookup: true, notorietySummary: true, noteMessage: true,
   playerDossier: true,
   playerReceipts: true,
@@ -56,6 +56,7 @@ const ENGINE_COMMANDS_METHODS: Record<keyof EngineCommands, true> = {
 const TOOL_NAME_OVERRIDE: Partial<Record<string, string>> = {
   movePlayer: "moveTo",                       // the player-facing verb the FE/model calls
   recordHouseguestMove: "moveHouseguest",     // ADR 0009's narrated-NPC-relocation verb
+  noteReplyDelivered: "noteReplyDelivered",  // ORW-1160: FE infra, the delivery point
   producerVaultDump: "producerVault",         // the quarantined DEBUG_VAULT_TOOLS name (mandate #2)
 };
 

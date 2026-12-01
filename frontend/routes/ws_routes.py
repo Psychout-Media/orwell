@@ -72,6 +72,15 @@ from src.orwell_engine import DECISION_KINDS as _DECISION_KINDS  # ONE source (o
 
 # ── monkeypatchable seams (kept module-level so tests can swap them without a booted app) ──────────
 
+def _server_build() -> str:
+    """The deployed build id (short SHA) for the hello ack (ORW-1342); never raises."""
+    try:
+        from src.orwell_version import get_build
+        return str(get_build() or "")
+    except Exception:
+        return ""
+
+
 def _auth_disabled() -> bool:
     """True when the operator turned auth off (``AUTH_ENABLED=false``). Mirrors the parse the rest of
     the FE uses; single-tenant then, so every socket is the one ``default`` bucket."""
@@ -704,6 +713,7 @@ async def ws_session(websocket: WebSocket) -> None:
             await send({"t": "ack", "cid": cid, "d": {
                 "canonicalId": canonical, "adopted": adopted,
                 "beatSeq": sock["beatSeq"], "live": live,
+                "build": _server_build(),   # ORW-1342: lets the page tell a deploy restart from a plain drop
             }})
             return True
 
@@ -821,6 +831,11 @@ async def ws_session(websocket: WebSocket) -> None:
             _adm_stamp = _turn_inflight.admit_pin(_adm_key)
             _run_started = False
             try:
+                # ORW-1218: the admission read above is the freshest engine beat there is, and the FE's own CAS token (`_LAST_BEAT_SEQ`) was never told about it, so the turn's first engine write carried
+                # the number from before casting finished and drew a `stale-beat` 409. Hand the token the fresh read, unless a run is live (its own writes are mid-flight against the token it holds).
+                if not agent_runs.is_active(sock["canonical"]):
+                    from routes.chat_helpers import _refresh_beat_seq
+                    _refresh_beat_seq(user, _st)
                 producer = _turn_stream_factory(d, sock["canonical"], user)
                 # queue-don't-cancel for GAME turns (ADR 0012 / 0064-C) — two windows serialize behind
                 # one canonical run; the result fans out as chat ``event`` frames (not inline on cid).

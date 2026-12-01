@@ -86,6 +86,12 @@ describe("ORW-1336 / ORW-1335: the speaker brief", () => {
     expect(hc).toMatch(/not a panel/);
   });
 
+  it("ORW-1167: in a private talk the one-person line allows no other voice", () => {
+    const l = playerAddressLines({ kind: "one", to: ["Kai Brooks"], about: [] }, true).join("\n");
+    expect(l).toMatch(/in their private talk\. Kai Brooks answers; nobody else speaks\./);
+    expect(l).not.toMatch(/At most ONE other/);
+  });
+
   it("an 'about' question puts the named houseguest in the subject slot", () => {
     const hc = renderHardConstraints(view({ kind: "one", to: ["Dana Reyes"], about: ["Kai Brooks"] }))!;
     expect(hc).toMatch(/THE PLAYER IS ASKING ABOUT Kai Brooks: the subject of the question is Kai Brooks[^\n]*not the player\. Answer about Kai Brooks/);

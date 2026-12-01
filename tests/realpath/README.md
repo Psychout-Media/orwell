@@ -85,6 +85,22 @@ check into the precondition. A claim that must hold on the game found stays an a
 seed. (A "the feature fires at all in a played season" claim may be the precondition: the scan then fails, naming every seed, when no seed in range
 shows it.) The guard counts a scan as pinned when it names each seed's sandbox (`sandbox: (seed) => ...`, fixed) or passes `wfScan(...)`.
 
+## Never re-hint: build the moment, or let CI index the seed (ORW-1198)
+
+Every gameplay merge moves which seeds reach which moment, and open PRs went red by sitting, each re-hinting the same files and then conflicting. Two rules replace re-hinting:
+
+- **Build the moment when the player can.** If the precondition is something the player does (asks for a private word, proposes a deal, walks somewhere), the test plays ONE
+  season and the player keeps acting until the moment is there: a yes that falls short of the precondition (the houseguest then refuses the deal, a roommate is asleep) ends with
+  the player walking out and the same season going on (`realPathTalkAlone`'s `playOne({ accept, allAwake })` and `survey`). A season has dozens of such moments, so a gameplay
+  change no longer removes the only one. The scan then has no hint (`wfScan([], what)`); it only steps past a season where the player leaves the house early.
+- **Otherwise CI indexes the seed.** A moment only the houseguests make (a unanimous count, a re-told claim) keeps its scan. When a scan finds no seed, it logs a miss
+  (`ORWELL_SEED_MISS_LOG`); `ci/seed-scan-rescue.mjs` probes that scan on the PR's own code, one seed per check, several processes at once, over 1..60 (`PROBE_TO`), writes a seed index
+  and re-runs the leg against it. The same runs on every merge to main (`seed-catalog-nightly.yml`, now also on push), which fails if no seed reaches a moment. A scan that no seed
+  in 1..60 reaches fails naming the moment as gone: that is a behaviour change, not a hint to edit. Locally: run with `ORWELL_SEED_MISS_LOG=<file>`, then
+  `node ci/seed-scan-rescue.mjs --misses <file> -- <the same command>`.
+
+Hints already in files stay as a fallback; a PR does not edit them.
+
 Not every seed is a scan: a regression test for the seed that used to break (`realPathAdvanceRefused`), a claim checked on a fixed sample of seeds with
 no precondition (`waitUntilClock`, `orw691BadSleep`, `realPathApproachBrake`'s three games), and the few heavy seasons not yet moved
 (`realPathPlayerEvicted`, `realPathRetroLeftovers`) keep their seeds.

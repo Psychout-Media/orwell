@@ -92,6 +92,7 @@ os.environ.setdefault("ORWELL_STATE_CACHE_TTL_MS", "0")
 # like the floor-start hatch above. The dedicated strict tests (test_enrichment_policy.py) set the
 # `enrichment_policy` setting / env explicitly to exercise `strict`.
 os.environ.setdefault("ORWELL_ENRICHMENT_POLICY", "soft")
+os.environ.setdefault("ORWELL_PREGAME_BUFFER", "0")  # ORW-1212: the interview-time producer/habits jobs are OFF for the suite (no stray background model resolve); ORW-1212 tests switch it on
 os.environ.setdefault("ORWELL_CAST_GATE", "0")  # ORW-431: the end-of-creation gate is ON in product; the older stub-writer fixtures are minimal, ORW-431 tests switch it on
 
 # Replace `core` with a lightweight package stub pointing at the real core/ dir, so
@@ -274,6 +275,8 @@ def _reset_portrait_billing_breaker() -> None:
         orwell_portraits._IMAGE_GATES.clear()
         for _st in list(orwell_prewarm._STATE.values()):
             orwell_prewarm._cancel_retry(_st)
+        from src import orwell_pregame_buffer
+        orwell_pregame_buffer.reset(None)
     except Exception:  # failsoft-ok: test-hygiene
         pass
 
