@@ -9754,9 +9754,10 @@ def _hold_until_checked(game_mode) -> bool:
 
 
 class _HeldReply:
-    """ORW-1235: holds a game turn's prose deltas (and applies the loop's whole-body realignments and draft discards to the held text) and delivers the checked reply as ONE delta just
-    before the turn's closing events. Every other event passes through in order; while text is held a keepalive goes out every few seconds so the socket and the client's idle timer stay
-    warm (the client's waiting spinner stays up until the first delta). One `[held-reply]` log line per turn."""
+    """ORW-1235: holds a game turn's prose deltas (and applies the loop's draft discards, the round break and the round-end overclaim correction to the held text) and delivers the
+    checked reply as ONE delta just before the turn's closing events. Every other event passes through in order; while text is held a keepalive goes out every few seconds so the socket
+    and the client's idle timer stay warm (the client's waiting spinner stays up until the first delta). A game turn never delivers an empty reply: if the held text is empty at the end, the
+    plain line from the engine's facts goes out instead (except a narrator outage, which the route handles as aired-nothing). One `[held-reply]` log line per turn."""
     _FLUSH_BEFORE = ("metrics", "truncated", "rounds_exhausted", "budget_exceeded")
 
     def __init__(self, owner):
@@ -9764,13 +9765,19 @@ class _HeldReply:
         self.t0 = self.t_beat = time.monotonic()
         self.t_delivered = None
         self.ttft = None
-        self.logged = False
+        self.logged = self.sent = self.paused = False
+        self.tools: list = []
 
     def _flush(self) -> list:
+        if not self.sent and not self.text.strip() and not self.paused:  # never an empty game reply
+            from src.predisplay_check import plain_line
+            self.text, self.fallback = plain_line(self.owner), True
         out = [f'data: {json.dumps({"delta": self.text})}\n\n'] if self.text else []
         self.text = ""
-        if out and self.t_delivered is None:
-            self.t_delivered = time.monotonic() - self.t0
+        if out:
+            self.sent = True
+            if self.t_delivered is None:
+                self.t_delivered = time.monotonic() - self.t0
         return out
 
     def _log(self):
@@ -9779,7 +9786,24 @@ class _HeldReply:
             logger.info("[held-reply] held=1 redo=%d fallback=%d first_token_s=%s delivered_s=%s user=%s", self.redo, int(self.fallback),
                         self.ttft if self.ttft is not None else "-", round(self.t_delivered, 2) if self.t_delivered is not None else "-", self.owner)
 
-    def feed(self, evt: str) -> list:
+    async def _realign(self, d: dict) -> None:
+        """The round-end overclaim belt (S2a) under hold: the same excision + engine-truth beat the route applies to a streamed body, applied to the held text. A body is only ever
+        replaced by a non-empty text; an event without text never blanks the reply."""
+        if isinstance(d.get("text"), str) and d["text"].strip():
+            self.text = d["text"]
+            return
+        beat = str(d.get("beat") or "").strip()
+        try:
+            from routes.chat_helpers import strip_ungrounded_closed_set
+            cleaned, excised = await strip_ungrounded_closed_set(self.owner, self.text, self.tools)
+        except Exception:  # failsoft-ok: the held text stands unchanged (the same fail-open as the route's repair)
+            cleaned, excised = self.text, False
+        if excised:
+            fixed = (cleaned.rstrip() + "\n\n" + beat).strip() if beat else cleaned.strip()
+            if fixed:
+                self.text = fixed
+
+    async def feed(self, evt: str) -> list:
         d = None
         if evt.startswith("data: {"):
             try:
@@ -9806,8 +9830,14 @@ class _HeldReply:
                     return [_PD_KEEPALIVE]
                 return []
             if d.get("type") == "realign_body":
-                self.text = str(d.get("text") or "")
+                await self._realign(d)
                 return []
+            if d.get("type") == "agent_step" and self.text and not self.text.endswith(("\n", " ")):
+                self.text += "\n\n"  # ORW-153's round break, which the route adds only to text it has already received
+            elif d.get("type") == "tool_start" and d.get("tool"):
+                self.tools.append(str(d["tool"]))
+            elif d.get("type") == "narrator_paused":
+                self.paused = True
             if d.get("type") in self._FLUSH_BEFORE:
                 if d.get("type") == "metrics" and isinstance(d.get("data"), dict):
                     self.ttft = d["data"].get("time_to_first_token")
@@ -9817,7 +9847,7 @@ class _HeldReply:
         return [evt]
 
     def finish(self) -> list:
-        out = self._flush()
+        out = self._flush() if self.text.strip() else []  # the never-empty line is applied at the turn's closing events ([DONE] always comes); a stream cut short adds nothing new
         self._log()
         return out
 
@@ -9901,7 +9931,7 @@ async def stream_agent_loop(*args, **kwargs) -> AsyncGenerator[str, None]:
     _held = _HeldReply(kwargs.get("owner")) if _hold_until_checked(kwargs.get("game_mode")) else None  # ORW-1235
     try:
         async for _evt in _stream_agent_loop_impl(*args, _ledger_turn_tokens=_ledger_tokens, _hold_prose=_held is not None, **kwargs):
-            for _out in (_held.feed(_evt) if _held is not None else (_evt,)):
+            for _out in ((await _held.feed(_evt)) if _held is not None else (_evt,)):
                 if _ttfw_rec is not None and _ttfw_rec.t_first_word is None:
                     _ttfw.note_stream_event(_ttfw_rec, _out)
                 yield _out

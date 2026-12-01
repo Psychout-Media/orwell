@@ -179,3 +179,90 @@ def test_with_the_hold_off_a_clean_reply_streams_in_pieces(monkeypatch):
     extra = {}
     shown, _, _ = _run(monkeypatch, [CLEAN_A, "Rain taps the glass. ", TAIL], "", extra=extra)
     assert len(_prose_frames(extra["chunks"])) >= 2 and shown.strip() == (CLEAN_A + "Rain taps the glass. " + TAIL).strip()
+
+
+# ── REVIEW-J ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+def _route_text(chunks):
+    """What the chat route accumulates and saves: non-thinking deltas, plus its round break at each `agent_step` (ORW-153), plus a realign_body that carries text."""
+    text = ""
+    for _, d in _frames(chunks):
+        if "delta" in d and "type" not in d and not d.get("thinking"):
+            text += d["delta"] or ""
+        elif d.get("type") == "agent_step" and text and not text.endswith(("\n", " ")):
+            text += "\n\n"
+        elif d.get("type") == "realign_body" and d.get("text"):
+            text = d["text"]
+    return text
+
+
+def _s2a(monkeypatch, beat):
+    """Force the round-end overclaim belt: the draft's 'takes the top spot tonight' sentence is ungrounded; the engine-truth beat replaces it."""
+    import types
+    from routes import chat_helpers as ch
+
+    async def enforce(owner, narration, tools=None):
+        return types.SimpleNamespace(action="replaced" if "takes the top spot tonight" in (narration or "") else "none", text=beat)
+
+    async def strip(user, body, tools=None):
+        import re
+        parts = re.split(r"(?<=[.!?])\s+", body or "")
+        kept = [p for p in parts if "takes the top spot tonight" not in p]
+        return " ".join(kept), len(kept) != len(parts)
+    monkeypatch.setattr(ch, "enforce_grounded_draft", enforce)
+    monkeypatch.setattr(ch, "strip_ungrounded_closed_set", strip)
+
+
+def test_a_made_up_outcome_is_corrected_in_the_held_reply_never_blanked(monkeypatch):
+    _s2a(monkeypatch, "The house is still waiting on the competition.")
+    extra = {}
+    _run(monkeypatch, ["Ana Reed takes the top spot tonight. ", "She grins."], "", extra=extra)
+    text = _route_text(extra["chunks"])
+    assert "takes the top spot tonight" not in text and "She grins." in text and "The house is still waiting on the competition." in text
+
+
+def test_the_held_reply_is_never_empty(monkeypatch):
+    import asyncio
+    from src import agent_loop as al
+    from src import predisplay_check as pc
+    monkeypatch.setattr(pc, "_fresh_state", lambda owner: (dict(_BOARD), False))
+    h = al._HeldReply("u1235")
+
+    async def go():
+        out = []
+        for e in ('data: {"delta": "Ana Reed nods."}\n\n', 'data: {"type": "realign_body", "beat": ""}\n\n', 'data: {"type": "_held", "discard": "Ana Reed nods."}\n\n',
+                  "data: [DONE]\n\n"):
+            out += await h.feed(e)
+        return out
+    out = asyncio.get_event_loop().run_until_complete(go())
+    assert _route_text(out).strip() == _PLAIN
+
+
+def test_a_two_round_turn_reads_the_same_held_and_streamed(monkeypatch):
+    calls = [{"name": "advanceGame", "arguments": "{}"}]
+    rounds = [{"deltas": ["Ana Reed nods. ", "I'll make this official."], "calls": calls}, {"deltas": ["Everything's on file."]}]
+    held, off = {}, {}
+    _run(monkeypatch, None, "", rounds=[dict(r) for r in rounds], extra=held)
+    _hold_off(monkeypatch)
+    _run(monkeypatch, None, "", rounds=[dict(r) for r in rounds], extra=off)
+    assert _route_text(held["chunks"]) == _route_text(off["chunks"])
+    assert "official.\n\nEverything's on file." in _route_text(held["chunks"])
+
+
+def test_a_three_sentence_quote_that_mentions_an_absent_houseguest_is_not_a_placement(monkeypatch):
+    talk = 'Ana Reed leans on the counter. "I saw Bo Lane this morning. Bo Lane sits upstairs most nights. He hates the kitchen," she says. '
+    shown, cont, _ = _run(monkeypatch, [talk, TAIL], _REDO)
+    assert cont == [] and "Bo Lane sits upstairs most nights." in shown
+
+
+def test_a_three_part_line_spoken_by_an_absent_houseguest_is_caught(monkeypatch):
+    spoken = 'Ana Reed pours the tea. "I was never gone. I was right here. Ask anyone," Bo Lane says. '
+    shown, cont, _ = _run(monkeypatch, [spoken, TAIL], _REDO)
+    assert len(cont) == 1 and "Bo Lane" not in shown and shown.strip() == _REDO
+
+
+def test_the_detector_reads_the_middle_of_a_long_quotation_as_speech():
+    from routes import chat_helpers as c
+    facts = {"evicted": [], "active_offscene": ["Bo Lane"], "adjacent": [], "exempt": []}
+    fc = c._first_name_counts({"Bo Lane", "Ana Reed"})
+    assert c._sentence_stages_absent_npc(" Bo Lane sits upstairs most nights.", facts, fc, quote_before='"') is None
+    assert c._sentence_stages_absent_npc(" Bo Lane sits upstairs most nights.", facts, fc) == "Bo Lane"

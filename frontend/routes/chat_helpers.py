@@ -4908,13 +4908,14 @@ def _presence_desync_directive(narration: str, facts: dict) -> Optional[str]:
 def _narration_outside_quotes(sentence: str, quote_before=None) -> str:
     """ORW-1235: `sentence` with each closed quote reduced to an empty quote mark, so only what the NARRATION says is left. `quote_before` is the quote mark already open where the sentence
     starts (the presence wall's carried state): the text up to its closing mark is speech too, and the pairing starts after it (pairing from the sentence start would blank a speaker tag
-    between two halves of a split line). A quote with no close is left as written (the old reading)."""
+    between two halves of a split line). A sentence that starts inside a quote and does not close it is speech throughout (the middle of a longer quotation). A quote OPENED in the
+    sentence with no close is left as written (the old reading)."""
     s = sentence or ""
     head = ""
     if quote_before is not None:
         _, close = _scan_quote_state(s, quote_before)
         if close is None:
-            return s
+            return '""'
         head, s = '""', s[close:]
     return head + _QUOTED_SPEECH_RE.sub('""', s)
 
@@ -5226,7 +5227,7 @@ async def screen_presence_wall(user, text: str, alt_state=None, carry: Optional[
             continue
         try:
             # ORW-999: whose floor is it? quoted words are blanked, so only what the narration itself says decides
-            _narr = _QUOTED_SPEECH_RE.sub(" ", part)
+            _narr = _narration_outside_quotes(part, _q_before)  # ORW-1235: the carried quote state, so a long quotation's middle sentence is speech, not narration
             _narr = re.sub(r'["\u201c\u201d].*', " ", _narr) if _scan_quote_state(_narr, None)[0] is not None else _narr
             if part.startswith("\n"):
                 carry["floor"] = None  # a paragraph break hands the floor back

@@ -1091,6 +1091,17 @@ def whole_reply_fallback(detail: str) -> str:
     return f"{', '.join(names[:-1])} and {names[-1]} are the only ones here with you right now."
 
 
+def plain_line(owner: Any) -> str:
+    """ORW-1235: the plain line from the engine's own list of who is in the player's room (a held game reply that would otherwise be empty). Fail-open to the neutral line."""
+    try:
+        state, _ = _fresh_state(owner)
+        here = ((state or {}).get("whereabouts") or {}).get("present") if isinstance(state, dict) else None
+        names = ", ".join(str(p.get("name")) for p in (here or []) if isinstance(p, dict) and p.get("name"))
+        return whole_reply_fallback(names if here else ("nobody else" if here == [] else ""))
+    except Exception:  # failsoft-ok: the neutral line still keeps the reply from being empty
+        return whole_reply_fallback("")
+
+
 _TAIL_CHARS = 200
 
 
