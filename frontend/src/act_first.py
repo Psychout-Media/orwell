@@ -69,7 +69,8 @@ _CUE = re.compile(
     r"slip|slipping|duck|ducking|retreat|retreating|off to|over to|back to|into|out to|lets|let's|let us|make my way|me to|take me|lead me|bring me|show me|"
     r"get out|come|follow|bed|bunk|sleep|asleep|nap|rest|turn in|night|continue|next|proceed|carry on|keep going|on with|move on|hang|wait|chill|"
     r"search|look for|find|seek|hunt|locate|track down|where is|where's|where are|where did|check|upstairs|downstairs|outside|inside|room|rooms|bedrooms|bunkroom|bunkrooms|kitchen|bathroom|backyard|yard|lounge|hallway|landing|diary|"
-    r"compete|win|throw|safe|deal|accept|decline|agree|yes|no|yeah|nope|ok|okay|sure|pass|refuse)\b", re.I)
+    r"compete|win|throw|safe|deal|accept|decline|agree|yes|no|yeah|nope|ok|okay|sure|pass|refuse|"
+    r"one on one|one-on-one|1 on 1|1:1|alone|private|privately|aside|word with)\b", re.I)
 
 _ALIASES = {
     "kitchen": ("kitchen",), "living-room": ("living room", "livingroom", "living-room", "couch", "sitting room"), "dining-room": ("dining",),
@@ -785,6 +786,48 @@ def escort_intent(text: str, ctx: dict) -> Optional[dict]:
     return {"id": who, "name": roster[who], "room": dest}
 
 
+
+
+# ── ORW-1201: a PRIVATE TALK, read without the model ──────────────────────────────────────────────────────────────────────
+# Prod 2026-11-30: "start my one on one with Kai." -> act-first-no-cue skip, a scene with 0 moves, the narrator called no tool: no private talk began and three others kept talking in the dining room. The
+# engine's `askToTalkAlone` (private:true: the ENGINE picks the private room, asks the houseguest's own consent, holds both) is the one lever; the words only say who. The houseguest may DECLINE.
+_PT_PHRASE = re.compile(
+    r"\bone[\s-]+on[\s-]+one\b|\b1[\s-]*on[\s-]*1\b|\b1:1\b|\b(?:talk|chat|speak|meet)(?:ing)?\s+(?:alone|privately|in private)\b|\b(?:alone|privately|in private)\s+with\b"
+    r"|\bprivate\s+(?:word|talk|chat|conversation|moment)\b|\ba\s+(?:quick\s+|private\s+)?word\s+with\b|\b(?:pull|take|grab|steal)\s+[\w'\-]+(?:\s+[\w'\-]+)?\s+aside\b", re.I)
+_PT_VETO = re.compile(r"\b(?:should i|what if|if\b|i wish|never ?mind|wonder|whether|would it|would that|why|had|have had|was|were|did|yesterday|last (?:night|week|time)|earlier|used to|after|before|when|stay (?:here|put)|without|instead)\b", re.I)
+
+
+def private_talk_cue(text: str) -> bool:
+    """Cheap gate: do the plain words ask for a private talk now ('start my one on one with Kai')? A refusal, a hypothetical ('should I ask for a one on one?'), sarcasm or a past talk is not one."""
+    t = clean_text(text).replace("\u2019", "'")
+    if not t or _PT_VETO.search(t) or _NEG.search(t) or _SARC.search(t):
+        return False
+    return bool(_PT_PHRASE.search(t))
+
+
+def private_talk_intent(text: str, ctx: dict) -> Optional[dict]:
+    """{id, name} when the player's plain words ask ONE houseguest for a private talk: a name in the words, else her / him / them (the houseguest last spoken of), else the one just addressed. Two names, or none: None.
+    ctx: roster {id: name}, recent_ids (most recent first), addressee."""
+    if not private_talk_cue(text):
+        return None
+    t = clean_text(text).replace("\u2019", "'")
+    roster = ctx.get("roster") or {}
+    low = t.lower()
+    said: list = []
+    for nm, hid in _first_names(roster).items():
+        if re.search(r"(?<![\w'])" + re.escape(nm) + r"(?![\w'])", low) and hid not in said:
+            said.append(hid)
+    if len(said) == 1:
+        who = said[0]
+    elif said:
+        return None
+    elif re.search(r"\b(?:her|him|them)\b", low):
+        who = next((i for i in (ctx.get("recent_ids") or []) if i in roster), None)
+    else:
+        who = ctx.get("addressee")
+    if who is None or who not in roster:
+        return None
+    return {"id": who, "name": roster[who]}
 
 
 @gate_log.logged("search-cue")
