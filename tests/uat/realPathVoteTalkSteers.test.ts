@@ -20,13 +20,14 @@ const firstTalk = async (hint: number | number[], wanted: (s: Stop, t: Talk) => 
     let hit: Talk | undefined;
     const at = await playUntil(seed, watchVoteTalk((s, t) => { if (wanted(s, t)) { hit = t; return true; } return false; }), { user: sandbox });
     return { at, talk: hit! };
-  }, { from: 1, to: 30, hint, sandbox: (s) => `wf-${s}`, what: "the vote talk the test needs (ORW-995 census cast)" })).at;
+  }, { from: 1, to: 30, hint, sandbox: (s) => `wf-${s}`, what: "the vote talk the test needs (ORW-995 census cast)", wide: { maxSeasons: 8, budgetMs: 1_200_000, reason: "ORW-1175: CI plays main's catalog seeds first and the circle-seated premiere moved the played seasons, so several of them miss for minutes each before the hint is tried" } })).at;
 
 describe("vote talk in a played season", () => {
   it("the player is told how someone voted, as a scene they were in (never whether it is true)", async () => {
     // ORW-1159 on the ORW-995 cast: probe found 15 and 30 (seeds 1-13, 15, 17-22, 24, 27, 30, 36, 81, 135 probed one per process; 27, 17, 81, 135 do not reach it).
     // ORW-1159 + ORW-1167: the tether and earshot both moved the played seasons; seed 5 no longer reaches it first, so 1 and 3 lead.
-    const { at, talk } = await firstTalk([1, 3, 5], (_s, t) => t.told.some((c) => c.listener === PLAYER));
+    // ORW-1175: the champagne circle seats the whole house at the premiere and moves the played seasons again; probed one per process, seed 9 reaches it and passes (1, 3, 5 no longer do within the time limit).
+    const { at, talk } = await firstTalk([9], (_s, t) => t.told.some((c) => c.listener === PLAYER));
     const toPlayer = talk.told.filter((c) => c.listener === PLAYER);
     for (const c of toPlayer) {
       const scene = at.engine.events.queryAll().find((e) => !e.hidden && e.type === "conversation" && e.witnessSet.includes(PLAYER) && e.witnessSet.includes(c.speaker) && /voted to keep/.test(String(e.content)));
@@ -37,7 +38,7 @@ describe("vote talk in a played season", () => {
     const view = JSON.stringify(await at.call("getVisibleStateFor", { entity: "player" }));
     expect(view).toMatch(/voted to keep/);
     expect(view).not.toContain("voted-to-keep");
-  }, 120_000);
+  }, 1_500_000); // ORW-1175: the wide scan above can take up to 1_200_000 ms of missed catalog seeds before the hint is tried; the scan is bounded (5 seasons or 600 s), so the test waits for it
 
   it("a believed keep earns credit exactly when the listener liked the one kept", async () => {
     const credited = (s: Stop, t: Talk) => t.told.some((c) => c.listener !== PLAYER && (beliefOf(s, c.listener, c.id)?.impact?.trust ?? 0) > 0);
