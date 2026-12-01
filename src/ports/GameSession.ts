@@ -3571,6 +3571,8 @@ export interface GameSession {
    * (`accepted: false` for a repeat). From the first announcement on, commits bill the clock nothing - the clock is paid per PLAYER MESSAGE, not per engine mutation. FE clock infra, not a model lever.
    */
   noteMessage(req: { messageId: string; withIds?: readonly string[] }): { accepted: boolean; beatSeq: number; reason?: string };
+  /** ORW-1189: the front end calls this at the END of a narrated turn: every houseguest out of the staged competition right now has had their exit voiced by the reply that just ended (persisted on the competition, so a restart keeps it). No clock step, no beat. `marked` is the ids now recorded as voiced (empty when no competition is live). */
+  markCompetitionVoiced(): { marked: EntityId[] };
   /** Resolve the current pending decision and continue the loop (validated; 0011). `req` may carry the
    *  optional 0065 `expectedBeatSeq` / `idempotencyKey` (absent ⇒ byte-identical to today). */
   submitDecision(req: SubmitDecisionReq): AdvanceView;

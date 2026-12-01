@@ -8283,6 +8283,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     _pre_repeat, emptied_by_repeat = screened, False
     try:
         from src import orwell_comp_repeat as _cr
+        await _cr.ensure(owner)  # ORW-1189: a restart mid-competition re-seeds the told exits from the engine
         screened, _cr_drops = _cr.screen(owner, screened)
         if _cr_drops:
             logger.warning("[orwell] comp-repeat cut %d sentence(s) for user=%s (%s)", len(_cr_drops), owner, ",".join(sorted({r for r, _ in _cr_drops})))

@@ -486,6 +486,8 @@ export interface CompetitionProgress {
   round: number;
   /** The houseguests eliminated so far, in drop order (engine bookkeeping; never crosses the wall). */
   eliminated: EntityId[];
+  /** ORW-1189: the exits a narrator reply has VOICED, marked by the front end after the reply (`markCompetitionVoiced`); persisted with the competition, so a restart mid-competition keeps what was told. Absent until the first reply ends. */
+  voiced?: EntityId[];
   /**
    * The CALIBRATED winner of this competition (anti-sycophancy, the 0006 single-outcome authority).
    * The outcome is decided ONCE, up front, by the EXACT pre-staging single-shot resolution: the comp

@@ -1381,6 +1381,13 @@ export class GameSessionAdapter implements GameSession {
    */
   private messageMode = false;
   private seenMessageIds: string[] = [];
+  markCompetitionVoiced(): { marked: EntityId[] } {
+    const c = this.live?.competition;
+    if (!c || !c.eliminated?.length) return { marked: [] };
+    c.voiced = [...c.eliminated]; // the reply that just ended voiced every exit the game had recorded when it was framed (and the ones its pre-resolved rounds released)
+    return { marked: [...c.voiced] };
+  }
+
   noteMessage(req: { messageId: string; withIds?: readonly string[] }): { accepted: boolean; beatSeq: number; reason?: string } {
     // A message announced before any game exists (the casting interview) steps no in-game clock and changes nothing: refuse it plainly (accepted false + a reason; the transport counts it on /health) instead of
     // answering accepted:true with a small rising counter that makes pre-game chat look like in-game time.
@@ -7009,7 +7016,7 @@ export class GameSessionAdapter implements GameSession {
     const c = this.live?.competition;
     if (!this.ceremonyFactsEnabled || !c || !this.playedGameNow() || !c.eliminated?.length) return undefined;
     const silent = (this.live?.compSilentOut ?? []).filter((id) => c.eliminated.includes(id));
-    const told = this.compToldOut.filter((id) => c.eliminated.includes(id) && !silent.includes(id));
+    const told = [...new Set([...this.compToldOut, ...(c.voiced ?? [])])].filter((id) => c.eliminated.includes(id) && !silent.includes(id)); // ORW-1189: the persisted, after-the-reply mark joins the (memory-only, one-reply-late) message snapshot
     return { stillIn: c.stillIn.map((id) => ({ id, name: this.nameOf(id) })), out: c.eliminated.map((id) => ({ id, name: this.nameOf(id) })), ...(silent.length ? { justOut: silent.map((id) => ({ id, name: this.nameOf(id) })) } : {}), ...(told.length ? { told: told.map((id) => ({ id, name: this.nameOf(id) })) } : {}) };
   }
 

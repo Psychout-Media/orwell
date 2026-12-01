@@ -2023,6 +2023,11 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {})}, user=user)
 
 
+async def mark_competition_voiced(user: str | None = None) -> dict:
+    """ORW-1189: at the END of a narrated turn, tell the engine the reply voiced every exit of the staged competition (persisted on the competition, so a restart keeps the told list). No clock step. Returns ``{ marked }``."""
+    return await _call("markCompetitionVoiced", {}, user=user)
+
+
 async def record_image_beat(houseguest_id: str, image_ref: str, user: str | None = None) -> dict:
     """Record a shown portrait/image as a player-witnessed beat (0051): recorded-or-it-didn't-
     happen. `imageRef` is the stored filename/URL the player saw. Player knowledge, never the Vault."""

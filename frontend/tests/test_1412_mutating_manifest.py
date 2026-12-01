@@ -61,6 +61,8 @@ READ_ONLY_TOOLS = frozenset({
     "dailyRecap", "seasonRetrospective", "npcVoice", "getPortraitPrompt",
     # #1800 / #1793: pure reads of the player's OWN Diary-Room record.
     "playerReceipts", "playerDossier",
+    # ORW-1189: FE bookkeeping at the end of a turn (marks the competition exits a reply voiced); moves no HUD field.
+    "markCompetitionVoiced",
     # (sealedFromHouse / knowledgeScopeManifest moved to INFRA_TOOL_NAMES, #1870 — no longer PLAYER_TOOLS.)
     "askProducers", "endOfSessionSummary", "worldSnapshotView", "getOffscreenSceneSkeletons",
     "competitionStagingView",
