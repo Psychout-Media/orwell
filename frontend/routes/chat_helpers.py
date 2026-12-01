@@ -7243,6 +7243,175 @@ def _log_scene_cut(user, phase, directive, text) -> None:
         pass
 
 
+# ── ORW-1376: the scene breaker reports a CLAIM, not a WORD ─────────────────────────────────────────────────────────────────────────────────── #
+# `screen_streamed_scene_break` used to cut the rest of a scene on the closed-set WORDS ("voted out", "evicted", "nominated", "votes N to M", a veto use, a title win) wherever they sat: in a figure of speech ("voted out of her mind"), with a
+# non-game object ("evicted from the bathroom", "nominated for the cleanup crew", "votes nine to one on pizza"), in a true denial ("nobody has been voted out yet"), a condition, a memory, a competition's rule or progress, or in speech.
+# `narrow_scene_claims` is the ONE place that decides which sentences still count: a sentence counts only when, in the narrator's own voice and outside any quotation (double, single, curly, speaker-tagged line), it ASSERTS as fact (not negated,
+# not conditional, not a question, not a memory / other season / plan / report) a game outcome about a NAMED houseguest in the game sense of the word. A sentence the old rules matched and this one does not is replaced by a placeholder for the
+# decision and COUNTED (`guard_cuts.record_would_cut`); it is never judged and never deleted. Nothing here adds a pattern that removes text.
+_NARROW_KINDS = (("evicted", _CLAIM_EVICTED_RE), ("nominated", _CLAIM_NOMINATED_RE), ("tally", _CLAIM_TALLY_RE), ("result", _CLAIM_EVICT_RESULT_RE), ("veto_use", _CLAIM_VETO_USE_RE),
+                 ("title", _CLAIM_VETO_WINNER_RE), ("title", _CLAIM_NEW_HOH_RE), ("title", _CLAIM_WINNER_RE), ("title", _VETO_POSSESSION_RE), ("title", _CLAIM_VETO_BELL_RE), ("comp", _CLAIM_COMP_RESULT_RE), ("progress", _CLAIM_COMP_ELIM_STRONG_RE), ("progress", _CLAIM_COMP_ELIM_WEAK_RE))
+_N_SPEAKER_RE = re.compile(r"^[ \t]*[*_\[(]*[A-Z][\w.'’-]*(?: [A-Z][\w.'’-]*){0,2}[*_\])]*(?: *\([^)\n]{0,30}\))?[ \t]*:[ \t]*(?=\S)")
+_N_SQUOTE_RE = re.compile(r"(?<![\w])['‘](?=\w)[^\n]*?(?<=[\w.,!?…])['’](?!\w)")
+_N_NEG_RE = re.compile(r"\b(?:nobody|no\s+one|no\s+(?:houseguest|vote|eviction|nominee)s?|none|nothing|never|not|neither|nor|yet\s+to|without)\b|n['’]t\b", re.IGNORECASE)
+_N_COND_RE = re.compile(r"\b(?:if|unless|whether|suppose|supposing|imagine|assuming|would|could|might|may|should|shall|will|gonna|going\s+to|about\s+to|whenever|when|whoever|whichever|whomever|until|"
+                        r"wants?|wanted|plans?|planned|hopes?|hoped|tr(?:y|ies|ied|ying)|wish(?:es)?|expects?|fears?|feared|dreads?|dreaded|worr(?:y|ies|ied|ying)|afraid|scared|nervous|wonder(?:s|ed|ing)?)\b|['’]ll\b", re.IGNORECASE)
+_N_OTHER_TIME_RE = re.compile(r"\b(?:last\s+(?:season|year|summer|time)|(?:another|previous|other)\s+(?:season|show)|that\s+other\s+show|back\s+home|back\s+then|(?:was|were|been)\s+once|once\s+(?:was|were|had|upon)|used\s+to|years?\s+ago|in\s+the\s+past|"
+                              r"remember\w*|recall\w*|reminisc\w*|throwback|flashback|dream\w*|imagin\w*|pretend\w*|jok(?:e|es|ed|ing|ingly)|kidding|mimic\w*|mock\w*|imitat\w*|rumou?r\w*|gossip\w*)\b", re.IGNORECASE)
+_N_REPORT_RE = re.compile(r"\b(?:say|says|said|tell|tells|told|claim|claims|claimed|insist|insists|insisted|mutter|mutters|muttered|whisper|whispers|whispered|remind|reminds|reminded|mention|mentions|mentioned|"
+                          r"exclaim\w*|yell\w*|shout\w*|boast\w*|brag\w*)\b", re.IGNORECASE)
+_N_HOUSE_OBJ = r"\s+(?:the\s+)?(?:big\s+brother\s+)?(?:house|game|show)\b"
+
+
+def _scene_narration_only(text: str) -> str:
+    """ORW-1376: `text` with every quoted span (double, curly, single) and every speaker-tagged line's speech blanked to spaces (same length, newlines kept). A quote left open at the end blanks to the end."""
+    chars, open_q = list(text), False
+    for i, ch in enumerate(text):
+        if ch == '"':
+            chars[i] = " "
+            open_q = not open_q
+        elif ch == "“":
+            chars[i], open_q = " ", True
+        elif ch == "”":
+            chars[i], open_q = " ", False
+        elif open_q and ch != "\n":
+            chars[i] = " "
+    out = []
+    for ln in "".join(chars).split("\n"):
+        ln = _N_SQUOTE_RE.sub(lambda m: " " * len(m.group(0)), ln)
+        m = _N_SPEAKER_RE.match(ln)
+        out.append(ln[:m.end()] + " " * (len(ln) - m.end()) if m else ln)
+    return "\n".join(out)
+
+
+def _named_in(text: str, names) -> bool:
+    for nm in names:
+        nm = str(nm or "").strip()
+        if not nm:
+            continue
+        if re.search(r"(?<!\w)" + re.escape(nm) + r"(?!\w)", text):
+            return True
+        first = nm.split()[0]
+        if len(first) >= 3 and re.search(r"(?<!\w)" + re.escape(first) + r"(?!\w)", text):
+            return True
+    return False
+
+
+def _match_is_game_sense(kind: str, m, n: str, names, vote_phase: bool = False) -> bool:
+    """ORW-1376: does this one match, in the narration `n`, read as a game outcome in the game sense of the word (right object / complement, a named houseguest, past or perfect for a title)? Unsure => False."""
+    g, rest = m.group(0).lower(), n[m.end():]
+    named = _named_in(n, names)
+    if kind == "progress":
+        return False  # a contestant stepping off / dropping out of a competition is progress, not a result
+    if kind in ("tally", "result"):
+        if not (vote_phase or _EVICT_CONTEXT_RE.search(n)):  # in the eviction / finale beat a stated count is a vote count by construction
+            return False
+        return not re.match(r"\s+(?:on|over|about|regarding|of|at)\b", rest, re.IGNORECASE)
+    if not (named or (kind == "comp" and re.search(r"\byou(?:r|rs|'re|’re)?\b", n, re.IGNORECASE))):
+        return False
+    if kind == "evicted":
+        if g.endswith(("evicted from", "evicted of")):
+            return bool(re.match(_N_HOUSE_OBJ, rest, re.IGNORECASE))  # "evicted from the house", never "from the bathroom"
+        if "evicted" in g or "voted out" in g:
+            if re.match(r"\s+(?:from|of)" + _N_HOUSE_OBJ, rest, re.IGNORECASE):
+                return True
+            if re.match(r"\s+(?:from|of|as|for|on|at|in|into|to|with)\b", rest, re.IGNORECASE):
+                return False
+            if re.match(r"\s+by\b", rest, re.IGNORECASE):
+                return bool(re.match(r"\s+by\s+(?:the\s+(?:house|vote|others|group|jury|room|houseguests)\b|a\s+vote\b|unanim|\d|\w+\s+votes?\b)", rest, re.IGNORECASE))
+            return True
+        if re.search(r"going\s+home|sent\s+home|leaving\s+the\s+house|departing\s+the\s+house", g):
+            return not re.match(r"\s+(?:after|for|to|with|at|on|in|when|before|and\s+(?:come|get|then|call|see)|early|late|soon|now\s+to)\b", rest, re.IGNORECASE)
+        return True
+    if kind == "nominated":
+        if "nominees are" in g:
+            return bool(re.match(r"\s*(?:@|[A-Z])", rest)) and _named_in(rest[:80], names)
+        if "nominat" in g:
+            return not re.match(r"\s+(?:for\s+(?!eviction\b|removal\b|the\s+block\b)|as\s+(?!(?:a\s+)?nominees?\b)|to\s+(?!the\s+block\b))", rest, re.IGNORECASE)
+        return True
+    if kind in ("title", "comp"):
+        if kind == "comp" and not re.search(r"\b(?:head of household|hoh|the crown|the key|power of veto|the veto|the pov|(?:comp|competition|challenge)\s+(?:went|goes|belongs|is)|"
+                                            r"you(?:'|’)?re\s+(?:out|eliminated)|you\s+are\s+(?:out|eliminated)|outlasted)\b", g, re.IGNORECASE):
+            # a rule ("last one standing") or atmosphere ("the yard erupts") states no result; a ceremony cue addressed to the player ("two keys in your pocket") is the aftermath of a self-crown
+            return bool(re.search(r"\bkeys?\b", g) and re.search(r"\byou(?:r|rs)?\b", n, re.IGNORECASE))
+        return True  # the named subject is checked by the caller for a title; a result phrase ("went to", "you're eliminated") already says so
+    return True  # veto_use: a named houseguest uses / used / does not use the veto
+
+
+def _sentence_asserts_outcome(n: str, names, vote_phase: bool = False) -> bool:
+    """ORW-1376: the narrowed predicate on ONE sentence's narration-only text. A question, a memory / other season / joke / dream, or a reported line (says, recalls) rules the whole sentence out; a negation or a condition
+    rules out the clause it sits in (the text between two commas, semicolons or dashes), so "Nobody slept, and Ana Reed was voted out of the house." still reports."""
+    if "?" in n or _N_OTHER_TIME_RE.search(n) or _N_REPORT_RE.search(n) or re.match(r"^\W*[A-Z][\w.'\u2019-]*(?:\s+[A-Z][\w.'\u2019-]*){0,2}\W*$", n.strip() or "x"):
+        return False
+    for k, rx in _NARROW_KINDS:
+        for m in rx.finditer(n):
+            c0 = max([0] + [c.end() for c in _CLAIM_CLAUSE_SPLIT_RE.finditer(n[:m.start()])])
+            nxt = _CLAIM_CLAUSE_SPLIT_RE.search(n, m.end())
+            clause = n[c0:nxt.start() if nxt else len(n)]
+            if _N_NEG_RE.search(clause) or _N_COND_RE.search(clause):
+                continue
+            if k == "title" and not _named_in(n[:m.end()], names):
+                continue  # a title is claimed by a houseguest named as its subject ("The last one standing wins ..." and "Whoever wins ..." name nobody)
+            if _match_is_game_sense(k, m, n, names, vote_phase):
+                return True
+    return False
+
+
+def _sentence_has_other_claim(o: str) -> bool:
+    """ORW-1376: does the sentence hold a closed-set claim of a kind this narrowing does not touch (a self-claim "you won", a veto bell / intent, a player in the veto field, a stale denial, a clock, a competition-start cue)? Then it is left to the old rules."""
+    return bool(any(rx.search(o) for rx in (_CLAIM_SELF_HOH_WIN_RE, _CLAIM_SELF_VETO_WIN_RE, _CLAIM_PLAYER_EXPULSION_RE, _CLAIM_VETO_INTENT_RE, _CLAIM_PLAYER_IN_FIELD_RE, _DENY_HOH_RE, _DENY_NOMS_RE, _DENY_VETO_RE, _PLAYER_CHOICE_RE,
+                                             _CLOCK_STATEMENT_RE)) or _comp_started_cue_hit(o) or _comp_live_now_hit(o))
+
+
+def _narrow_scene(text: str, names, vote_phase: bool = False) -> "tuple[str, list]":
+    """ORW-1376: (`text` with each sentence the old breaker words matched but the narrowed predicate does not report swapped for an inert placeholder, the swapped sentences' bodies in order). Pure."""
+    if not text:
+        return text, []
+    narr = _scene_narration_only(text)
+    out, bodies, pos = [], [], 0
+    pieces = []
+    for seg in re.split(r"(?<=[.!?\n])", text):
+        if pieces and re.match(r"\s*[a-z]", seg) and pieces[-1].rstrip()[-1:] in ("!", "?"):
+            pieces[-1] += seg  # "Cy wins! he jokes, mimicking the host." is one sentence with a speech tag
+        else:
+            pieces.append(seg)
+    for o in pieces:
+        n = narr[pos:pos + len(o)]
+        pos += len(o)
+        if o.strip() and any(rx.search(o) for _k, rx in _NARROW_KINDS) and not _sentence_asserts_outcome(n, names, vote_phase) and not _sentence_has_other_claim(o):
+            lead = o[:len(o) - len(o.lstrip())]
+            tail = o[-1] if o[-1] in ".!?\n" else ""
+            bodies.append(o[len(lead):len(o) - len(tail)])
+            out.append(lead + "\u2060" + str(len(bodies) - 1) + "\u2060" + tail)
+        else:
+            out.append(o)
+    return "".join(out), bodies
+
+
+def narrow_scene_claims(text: str, names, vote_phase: bool = False) -> "tuple[str, int]":
+    """ORW-1376: `_narrow_scene` as (text, how many sentences were set aside)."""
+    out, bodies = _narrow_scene(text, names, vote_phase)
+    return out, len(bodies)
+
+
+def _restore_narrowed(text: str, bodies: list) -> str:
+    """ORW-1376: put every set-aside sentence back verbatim into a text derived from `_narrow_scene`'s output (a rewrite path may have dropped neighbours, never these)."""
+    if not bodies or not text:
+        return text
+    return re.sub("\u2060(\\d+)\u2060", lambda m: bodies[int(m.group(1))] if int(m.group(1)) < len(bodies) else m.group(0), text)
+
+
+def _scene_names(*sigs) -> list:
+    """ORW-1376: the houseguest names a board signature carries (active, nominees, evicted, HOH, veto holder)."""
+    names = []
+    for s in sigs:
+        if isinstance(s, dict):
+            for k in ("activeNames", "nomNames", "evictedNames"):
+                names.extend(x for x in (s.get(k) or []) if x)
+            names.extend(x for x in (s.get("hohName"), s.get("vetoHolderName")) if x)
+    return list(dict.fromkeys(str(x) for x in names))
+
+
 # ORW-358: the scene breaker's "keep the scene, drop only the wrong tally sentence" result, handed to the caller out-of-band (the return value stays
 # Optional[str] directive so every existing caller/stub is untouched). Set only when the breaker returned None BECAUSE it rewrote; consumed once.
 _SCENE_REWRITE: dict = {}
@@ -7269,6 +7438,17 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
         _SCENE_REWRITE.pop(_dkey, None)
         before = _LAST_BEAT_SIG.get(_dkey)
         live = await _capture_beat_signature(user)
+        # ORW-1376: judge CLAIMS, not words. Sentences the old words matched but the narrowed predicate does not report are set aside (placeholder) for every decision below and only COUNTED; rewrites get them back verbatim.
+        _orig_text = text
+        text, _set_aside = _narrow_scene(text, _scene_names(before, live), str((live or before or {}).get("phase") or "").lower().startswith(_EVICTION_PHASES + _FINALE_PHASES))
+        if _set_aside:
+            try:
+                from src import guard_cuts as _gc
+                _gc.record_would_cut("scene-breaker-narrowed", len(_set_aside), user)  # names and numbers only
+            except Exception as _fs_exc:
+                _failsoft_note("chat_helpers:screen_streamed_scene_break:narrowed", _fs_exc)
+            if not (_sentence_has_closed_set_claim(text) or _comp_started_cue_hit(text) or _comp_live_now_hit(text) or bool(_VETO_POSSESSION_RE.search(text or '')) or bool(_CLOCK_STATEMENT_RE.search(text or ''))):
+                return None  # nothing the narrowed predicate reports is left: the scene stands
         if not live:
             # The engine is unreadable WHILE a board change is claimed → fail CLOSED (mandate #3). This
             # is the deliberate divergence from the sentence guard's fail-open: an unverifiable outcome
@@ -7288,10 +7468,10 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
             # A named HOH / nomination / veto / winner claim keeps the accusation: those need a houseguest plus an outcome verb.
             _dir = _neutral_board_directive(live) if _absent.startswith("an EVICTION") else _overclaim_directive(_absent, live)
             _reground_enqueue(_dkey, _dir)  # BL-004: bounded append
-            _log_scene_cut(user, live.get("phase"), _dir, text)
-            _record_guard_cut("scene-breaker-absence", text, user)  # ORW-1208: guard id, hash and chars; the text itself stays out of the log line
+            _log_scene_cut(user, live.get("phase"), _dir, _orig_text)
+            _record_guard_cut("scene-breaker-absence", _orig_text, user)  # ORW-1208: guard id, hash and chars; the text itself stays out of the log line
             logger.warning("[orwell] scene circuit-breaker HELD a pre-ceremony board-absence fabrication "
-                           "for user=%s — cutting the whole scene (%s) sha=%s chars=%d", user, _absent, _guard_cut_hash(text), len(text or ""))
+                           "for user=%s — cutting the whole scene (%s) sha=%s chars=%d", user, _absent, _guard_cut_hash(_orig_text), len(_orig_text or ""))
             return _dir
         # BL-002 / BL-006 (the msg63 hole): a phantom PLAYER REMOVAL / EXPULSION is verified DIRECTLY
         # against `playerStatus` and has NO legitimate phase, so — like the board-absence cut above — it
@@ -7318,8 +7498,9 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
             # phantom result or a second fabrication still cuts the whole scene).
             _kept = drop_wrong_tally_sentences(text, live)
             if _kept != text and (not _kept.strip() or not _narration_claims_outcome(_kept, before, live)):  # ORW-504: a segment that IS the wrong tally rewrites to "" (quietly dropped, scene not cut)
-                _SCENE_REWRITE[_dkey] = _kept
-                _record_guard_cut("wrong-tally-sentence", text, user, chars=max(0, len(text) - len(_kept)))  # ORW-1259
+                _kept_full = _restore_narrowed(_kept, _set_aside)
+                _SCENE_REWRITE[_dkey] = _kept_full
+                _record_guard_cut("wrong-tally-sentence", _orig_text, user, chars=max(0, len(_orig_text) - len(_kept_full)))  # ORW-1259
                 logger.warning("[orwell] scene circuit-breaker: wrong vote tally in a committed eviction - dropped the tally sentence(s) only, scene kept for user=%s", user)
                 return None
         if directive and _is_early_claim_directive(directive, text, live):
@@ -7330,16 +7511,17 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
             if not _st or _st["before"] is not before:
                 _st = _EARLY_DROPS[_dkey] = {"before": before, "n": 0, "orig": 0, "kept": 0}
             # ORW-429: the stub rule is judged on the claim chunks' RUNNING totals this turn (the stream is screened chunk by chunk), not one chunk.
-            _orig_tot, _kept_tot = _st.get("orig", 0) + len(text.strip()), _st.get("kept", 0) + (len(_res[0].strip()) if _res else 0)
+            _res_full = _restore_narrowed(_res[0], _set_aside) if _res else None
+            _orig_tot, _kept_tot = _st.get("orig", 0) + len(_orig_text.strip()), _st.get("kept", 0) + (len(_res_full.strip()) if _res else 0)
             if _res is not None and _st["n"] + _res[1] <= _EARLY_DROP_BUDGET and not _early_drop_leaves_a_stub("x" * _orig_tot, "x" * _kept_tot) and not _narration_claims_outcome(_res[0], before, live):
                 _st["n"] += _res[1]
                 _st["orig"], _st["kept"] = _orig_tot, _kept_tot
-                _SCENE_REWRITE[_dkey] = _res[0]
-                _record_guard_cut("early-claim-sentence", text, user, chars=max(0, len(text) - len(_res[0])))  # ORW-1259
+                _SCENE_REWRITE[_dkey] = _res_full
+                _record_guard_cut("early-claim-sentence", _orig_text, user, chars=max(0, len(_orig_text) - len(_res_full)))  # ORW-1259
                 logger.warning("[orwell] scene circuit-breaker: early ceremony claim - dropped the sentence(s) only, scene kept for user=%s (%s)", user, next((m for m in _EARLY_CLAIM_MARKERS if m in directive), "?"))
                 return None
         if directive:
-            _cut_text, _cut_phase = text, live.get("phase")
+            _cut_text, _cut_phase = _orig_text, live.get("phase")
             _streak = _count_cut(_dkey, before, live)
             if _streak >= _CUT_STREAK_NEUTRAL_AT:
                 # ORW-10 item 2: consecutive cut TURNS must never strand the player in fragments - from the second one on, stop accusing (the accusation re-ground is what taught the narrator to answer in
@@ -7356,7 +7538,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
             # classified afterwards (the cut scene is never persisted), so the cut rate could not be broken down by class.
             logger.warning("[orwell] scene circuit-breaker HELD a phantom board change for user=%s — "
                            "cutting the whole scene, re-grounding next turn (phase=%s; %s) text=%r", user, live.get("phase"),
-                           " ".join(str(directive).split())[:160], " ".join(str(text).split())[:240])
+                           " ".join(str(directive).split())[:160], " ".join(str(_orig_text).split())[:240])
             return directive
         return None
     except Exception as e:

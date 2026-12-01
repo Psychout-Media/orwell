@@ -157,13 +157,13 @@ def test_a_voiced_ceremony_queues_nothing(monkeypatch):
 
 
 # ── a phantom veto holder (live replay 4: "He turns the veto over" with no veto played) ──
-VETO_PHANTOM = "They laugh, a little giddy.\n\nMV: What am I gonna do? I have no idea.\n\nHe turns the veto over. \"I'm not using it to make a point,\" he says."
+VETO_PHANTOM = "They laugh, a little giddy.\n\nMV: What am I gonna do? I have no idea.\n\nKai Ford turns the veto over. \"I'm not using it to make a point,\" he says."
 VETO_HYP = "Nobody has played for the veto yet, and every conversation in the house circles it; the draw is this afternoon."
 
 
 def test_a_houseguest_holding_the_veto_when_none_was_played_is_cut(monkeypatch):
     sig = _sig(phase="veto-competition", not_due=True)
-    sig.update({"vetoHolder": None, "vetoUsed": False})
+    sig.update({"vetoHolder": None, "vetoUsed": False, "activeNames": ["Kai Ford"]})  # ORW-1376: the breaker acts on a named houseguest holding the veto
     ch._LAST_BEAT_SIG[_USER] = dict(sig)
     _board(monkeypatch, sig)
     d = _run(ch.screen_streamed_scene_break(_USER, VETO_PHANTOM))
