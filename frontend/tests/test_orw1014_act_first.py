@@ -56,12 +56,11 @@ def names(r):
     return {t["function"]["name"] for t in r["seen"]["k"]["tools"]}
 
 
-def test_flag_default_off_and_runtime_flippable(monkeypatch):
-    assert af.enabled() is False
+def test_flag_default_on_and_runtime_flippable(monkeypatch):
+    assert af.enabled() is True  # ORW-1242: the repo default is what production runs
     import src.settings as st
-    monkeypatch.setattr(st, "get_setting", lambda k, d=None: True if k == "act_first_enabled" else d)
-    assert af.enabled() is True  # the admin setting flips it with no restart
-    monkeypatch.setattr(st, "get_setting", lambda k, d=None: d)
+    monkeypatch.setattr(st, "get_setting", lambda k, d=None: False if k == "act_first_enabled" else d)
+    assert af.enabled() is False  # the admin setting turns it off with no restart
     monkeypatch.setenv("ORWELL_ACT_FIRST", "1")
     assert af.enabled() is True
 
