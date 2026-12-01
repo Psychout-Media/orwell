@@ -44,7 +44,8 @@ describe("ORW-740b - the event room is ONE engine read", () => {
   it("the staging function: ceremonies in the living room, competitions in the backyard (a played game), nothing otherwise", () => {
     for (const k of ["nominations", "veto-draw", "veto-ceremony", "eviction"]) expect(eventStagingRoom(k, true)).toBe("living-room");
     for (const k of ["hoh-competition", "veto-competition"]) { expect(eventStagingRoom(k, true)).toBe("backyard"); expect(eventStagingRoom(k, false)).toBeNull(); }
-    expect(eventStagingRoom("champagne-circle", true)).toBeNull();
+    expect(eventStagingRoom("champagne-circle", true)).toBe("living-room"); // ORW-1175 (Ryne 11-28): the circle is a whole-house event staged in the living room in a played game (it used to stage nowhere)
+    expect(eventStagingRoom("champagne-circle", false)).toBeNull(); // a headless sim keeps no gather
     expect(eventStagingRoom(undefined, true)).toBeNull();
   });
 

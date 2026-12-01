@@ -274,6 +274,33 @@ PY
   if (( n > 0 && des * 2 > n )); then warn "$msg"; else info "$msg"; fi
 }
 
+# ORW-1252: the turn contract's accuracy numbers, one line per user and season, numbers only, no thresholds. The numbers come from frontend/src/orwell_accuracy_report.py
+# (the same module `accuracy_report` in orwell_sync_ledger.py and the admin health report use): nothing is re-derived here, this only prints what it returns.
+# That module imports nothing from the app, so it is run BY FILE PATH with an isolated interpreter (`-I`: no site, no current directory, no environment): the doctor must
+# never import the app package or open the application database (root-owned database side files can lock the service out of its own database). When run as root the
+# call drops to the ledger file's owner (the service user) if `runuser` exists. A hung interpreter is cut at 20 s and the line says so; the verdict never changes.
+accuracy_report_check() {
+  local f="${ORWELL_SYNC_LEDGER:-${APP_DIR}/frontend/data/orwell_sync_ledger.json}" py="${ORWELL_PYTHON:-${APP_DIR}/venv/bin/python}" out mod owner
+  local tf="${ORWELL_TTFW_FILE:-$(dirname "$f")/ttfw.jsonl}"
+  mod="${APP_DIR}/frontend/src/orwell_accuracy_report.py"
+  [[ -r "$f" ]] || return 0
+  [[ -x "$py" ]] || py="$(command -v python3 || true)"
+  [[ -n "$py" ]] || return 0
+  local -a drop=()
+  if [[ $EUID -eq 0 ]] && command -v runuser >/dev/null 2>&1; then
+    owner="$(stat -c %U "$f" 2>/dev/null || true)"
+    [[ -n "$owner" && "$owner" != "root" ]] && drop=(runuser -u "$owner" --)
+  fi
+  out="$(timeout "${ORWELL_ACCURACY_TIMEOUT_S:-20}" ${drop[@]+"${drop[@]}"} "$py" -I "$mod" "$f" "$tf" 2>/dev/null)"
+  case $? in
+    0) ;;
+    124) info "accuracy: report unavailable"; return 0 ;;
+    *) out="" ;;
+  esac
+  [[ -n "$out" ]] || { info "accuracy: report unavailable (python or ledger unreadable)"; return 0; }
+  while IFS= read -r line; do info "$line"; done <<<"$out"
+}
+
 # DEPLOY-10: nothing anywhere warned about disk pressure on the (12 GB default) LXC disk — it
 # accumulates saves, generated portraits, the fastembed model cache, and (per DEPLOY-9/13/14)
 # backups/logs. A plain `df`-based threshold check, same pass/warn idiom as everything else here.
@@ -582,6 +609,7 @@ diagnose() {
   slow_steps_check
   failed_units_check
   turn_health_check
+  accuracy_report_check
   engine_serves_tools  && pass "engine serves player tools"    || fail "engine serves player tools"
   # An engine that ANSWERS while its unit is inactive/missing is running OUTSIDE systemd (a stray
   # manual process). Restarting the unit would fight it for the port — name the situation instead.
