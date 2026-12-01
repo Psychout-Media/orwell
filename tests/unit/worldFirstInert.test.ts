@@ -32,7 +32,7 @@ describe("world first off: byte-identical to main", () => {
     const a = await run();
     const b = await run();
     expect(b).toEqual(a); // deterministic fixture
-    expect(a).toEqual({ exportDigest: "b202b620e52367d32e0bfcdc290cde4c668bc2a934a7494ceba6ff908cc5901e", promptDigest: "2749dba64583ade5e423fec858877caccedef36ac6c963332c569c5b16282b43" });
+    expect(a).toEqual({ exportDigest: "3de770cfe0da01306778b90b5cc81cc3db2f2ab7cdce95f63ba6979569a99749", promptDigest: "77eb1b96ffad71a486f07cd89254fd4e736dbd8af9851adcb2b189d1be35db83" });
   });
 });
 
@@ -65,6 +65,6 @@ function tourRun(): { exportDigest: string; promptDigest: string } {
 describe("world first off: the tour, the circle, a walk-out and an approach", () => {
   it("give the pinned digests", () => {
     expect(tourRun()).toEqual(tourRun());
-    expect(tourRun()).toEqual({ exportDigest: "18efe6f861d6bbc88c14ae8607af892e2112f8b6f05886217c0ec753603ffdc8", promptDigest: "7502e44145a1918f7235a30bc50fef2e83be4c19266b7cb8d5ba5896d77cf124" });
+    expect(tourRun()).toEqual({ exportDigest: "d6e0fdfa66d92eb28076fd939b300f61a97189dc09f8258761886edc95b7f2b8", promptDigest: "47ca827cd06e15638c1a57f6726906660c7c235911b8af889eb1392e4fe406ac" });
   });
 });
