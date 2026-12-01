@@ -140,6 +140,9 @@
   // socket drops). A `hasRun:false` ack for a run-started edge while this is true is NOT a stale replay — it is
   // this window's own run racing its own re-attach — so it must retry the subscribe, never tear the live holder down.
   var _ownTurnLive = false;
+  // ORW-1379: the run of this window's own turn (the turn ack names it), and a newer run's start held back while we still tail our own.
+  var _ownRunId = null;
+  var _deferredRunId = null;
   // #1087 queued-run attach: the id of a run that QUEUED behind the run we're currently tailing.
   // ws_routes publishes a queued turn's `run-started` edge IMMEDIATELY (right after
   // `agent_runs.start(queue=True)`), stamped with the queued run's id (the registry's current run) —
@@ -232,8 +235,12 @@
           // `_lastRunId` is deliberately KEPT: it is what lets a stale replayed `run-started` for
           // this now-finished run be ignored (#1087).
           var _chatDone = !!(frame.d && frame.d.done);
-          if (_chatDone) { _chatTailActive = false; _liveRunKnown = false; _ownTurnLive = false; _settleTurnsWithoutAck(); }
+          // ORW-1379: a late end-of-run signal for a run we no longer tail (a newer one was announced) settles nothing.
+          if (_chatDone && frame.d.runId != null && _lastRunId != null && frame.d.runId !== _lastRunId) return;
+          var _next = null;
+          if (_chatDone) { _chatTailActive = false; _liveRunKnown = false; _ownTurnLive = false; _ownRunId = null; _next = _deferredRunId; _deferredRunId = null; _settleTurnsWithoutAck(); }
           _emit("chat", frame);
+          if (_next != null) _onRunStarted(_next);
         } else if (_handlers[frame.ch]) {
           _emit(frame.ch, frame);
         }
@@ -352,8 +359,10 @@
         // #1087 reconcile-by-id: the ack names the run this subscribe attached to (the run whose
         // buffer replays/tails). Record it so a later ring-replayed `run-started` for the SAME run
         // is recognized as stale and ignored.
-        if (frame.d && frame.d.runId != null) _lastRunId = frame.d.runId;
+        // ORW-1379: a turn ack names its run too, but it is not a subscribe: only a subscribe ack says which run this channel tails.
+        if (q.t !== "turn" && frame.d && frame.d.runId != null) { _lastRunId = frame.d.runId; _emitWindow("orwell:ws-run-attached", { runId: frame.d.runId }); }
       }
+      if (q.t === "turn" && frame.d && frame.d.runId != null) _ownRunId = frame.d.runId;
       try { q.resolve(frame); } catch (_) {}
       return;
     }
@@ -548,6 +557,9 @@
     // carries the SAME id — ignore it (the duplicate-bubble churn guard). Checked FIRST so it holds
     // whether or not we're currently tailing.
     if (runId != null && runId === _lastRunId) return;
+    // ORW-1379: our own turn's run is still being tailed (a held reply: its end-of-run signal is the only thing that ends our Stop button and spinner).
+    // Runs are served one after another, so attach the newer one when ours has ended.
+    if (runId != null && _chatTailActive && _ownRunId != null && _lastRunId === _ownRunId) { _deferredRunId = runId; return; }
     if (_chatTailActive) {
       // An ID-LESS edge while tailing can't be told apart from a stale replay — keep the conservative
       // #1087 behaviour (don't tear a live tail down on an ambiguous edge; the active run's `done` frees it).
@@ -1081,6 +1093,7 @@
     if (_mode === "ws") _beatAtDrop = (typeof _beatSeq === "number" ? _beatSeq : -1);
     _chatSubscribed = false;
     if (_liveRunKnown) _runInFlightAtDrop = true; // ORW-217: remember it BEFORE the reset below (a run was known live at the drop)
+    _ownRunId = null; _deferredRunId = null;   // ORW-1379: the reconnect subscribe attaches the newest run
     _liveRunKnown = false;
     _chatTailActive = false;
     _edgesSubscribed = false;
