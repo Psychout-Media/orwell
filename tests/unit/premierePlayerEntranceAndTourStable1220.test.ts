@@ -74,3 +74,29 @@ describe("ORW-1221: the tour does not re-roll the house on a player message", ()
     expect(inside().some((id) => occ().get(id) !== "living-room"), "after the last arrival the tour spreads the house").toBe(true);
   });
 });
+
+describe("ORW-1226: a scene with four houseguests keeps all four witnesses one message later", () => {
+  it("record at message N, noteMessage N+1, record again with the same four: witnessSet holds all four (several seeds)", () => {
+    for (const seed of [3, 5, 7, 9, 11, 13, 17, 19, 23, 29, 31, 37]) {
+    const sb = new GameSessionRegistry().sandboxFor(`t1226-${n++}`);
+    const s = sb.session as GameSessionAdapter;
+    s.setPremiereEntrancesEnabled(true);
+    s.setBedRushEnabled(true);
+    s.setHouseTourEnabled(true);
+    s.createCharacter({ playerName: "P", seed });
+    (s as unknown as { live: { playedGame?: boolean } }).live.playedGame = true; // a person is playing: the tour places the house
+    s.noteMessage({ messageId: "m0" });
+    const pe = liveOf(s).premiereEntrance;
+    if (pe.playerPos < 4 || pe.playerPos >= pe.order.length - 2) continue; // needs four houseguests to be with the player, and arrivals still to come
+    for (let i = 0; i < 30 && pe.arrived <= pe.playerPos; i++) s.advanceGame();
+    s.noteMessage({ messageId: "mN" });
+    const four = s.whereabouts()!.present.map((p) => p.id).filter((id) => id !== "player").slice(0, 4);
+    expect(four.length, "four houseguests are with the player").toBe(4);
+    sb.commands.recordInteraction({ initiator: "player", witnessSet: ["player", ...four], kind: "strategy", content: "scene at N" });
+    s.noteMessage({ messageId: "mN1" });
+    sb.commands.recordInteraction({ initiator: "player", witnessSet: ["player", ...four], kind: "strategy", content: "scene settled at N+1" });
+    const ev = sb.engine.events.queryAll().find((e) => e.content === "scene settled at N+1")!;
+    expect(four.filter((id) => !ev.witnessSet.includes(id as never)), `seed ${seed}: witnesses lost`).toEqual([]);
+    }
+  });
+});

@@ -335,6 +335,7 @@ def validate(obj: dict, text: str, view: dict) -> dict:
     scene = obj.get("scene") if isinstance(obj.get("scene"), dict) else None
     act = obj.get("act") if obj.get("act") in ("talk", "ooc", "other") else "other"
     ids: list = []
+    whole_room_ids: list = []
     kind = None
     content = None
     felt = None
@@ -364,7 +365,7 @@ def validate(obj: dict, text: str, view: dict) -> dict:
                 else:
                     ids = []
                     codes.append("unnamed-ambiguous")
-            elif why == "broadcast" and 2 <= len(awake) <= MAX_PARTICIPANTS:
+            elif why == "broadcast" and (2 <= len(awake) <= MAX_PARTICIPANTS or (len(awake) > MAX_PARTICIPANTS and _WHOLE_ROOM_RE.search(text or ""))):
                 mine = [i for i in ids if i in awake]
                 if not _WHOLE_ROOM_RE.search(text or "") and 2 <= len(mine) < len(awake):
                     ids = mine  # "guys" to a subset: the model's own subset stands
@@ -372,6 +373,9 @@ def validate(obj: dict, text: str, view: dict) -> dict:
                 else:
                     ids = list(awake)  # the whole group is addressed: a group scene with the people present
                     codes.append("group-broadcast")
+                    # ORW-1226: a whole-room word ("everyone") addresses the whole room, however many are in it (a premiere room holds ten or more); a bare "guys" keeps the old cap
+                    if len(ids) > MAX_PARTICIPANTS:
+                        whole_room_ids = list(ids)
             else:
                 codes.append("unnamed-ambiguous")  # nobody named, no partner known: left to the belt
                 ids = []
@@ -402,6 +406,8 @@ def validate(obj: dict, text: str, view: dict) -> dict:
             break
     if not ids and not moves_in:
         return {"scene": None, "moves": [], "codes": codes}
+    wide_tail = [i for i in whole_room_ids if i not in ids[:sp.MAX_PARTICIPANTS]][:]  # beyond the checker's own cap: checked head only, the tail (awake, present) is re-added below
+    ids = ids[:sp.MAX_PARTICIPANTS] if whole_room_ids else ids
     parts = list(dict.fromkeys(ids + [m["who"] for m in moves_in]))
     effects = []
     if ids:
@@ -419,7 +425,7 @@ def validate(obj: dict, text: str, view: dict) -> dict:
     out_scene, out_moves = None, []
     for e in verdict.plan_trimmed.get("effects") or []:
         if e.get("type") == "record" and e.get("withIds"):
-            out_scene = {"withIds": e["withIds"], "kind": e.get("kind") or "strategy",
+            out_scene = {"withIds": list(e["withIds"]) + (wide_tail if len(e["withIds"]) == len(ids) else []), "kind": e.get("kind") or "strategy",
                          "content": (e.get("content") or "").strip() or "The player spoke with a houseguest.", "feltMinutes": felt}
         elif e.get("type") == "move":
             out_moves.append((e["who"], e["room"]))
