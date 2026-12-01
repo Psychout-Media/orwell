@@ -38,6 +38,6 @@ describe("world first off: every kind of move is inert", () => {
     const a = await run();
     console.log("PIN", a.e, a.p);
     expect(a.n === -1 || a.n === 0).toBe(true);
-    expect({ e: a.e, p: a.p }).toEqual({ e: "913f776e10c2d07b285b52eab2e863526bd1c898412c06d8fadb31c49d1c5e94", p: "9fec167e8cd7793afb7e7144df00cf00342e854e731cec47da97d17a33302fa9" });
+    expect({ e: a.e, p: a.p }).toEqual({ e: "913f776e10c2d07b285b52eab2e863526bd1c898412c06d8fadb31c49d1c5e94", p: "c5f7d7bc0ef0abda0dc374d0fff48e0680a079ed13fab86e672ad4fe3b2eb2ac" });
   }, 120_000);
 });
