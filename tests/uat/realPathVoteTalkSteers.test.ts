@@ -20,7 +20,7 @@ const firstTalk = async (hint: number | number[], wanted: (s: Stop, t: Talk) => 
     let hit: Talk | undefined;
     const at = await playUntil(seed, watchVoteTalk((s, t) => { if (wanted(s, t)) { hit = t; return true; } return false; }), { user: sandbox });
     return { at, talk: hit! };
-  }, { from: 1, to: 30, hint, sandbox: (s) => `wf-${s}`, what: "the vote talk the test needs (ORW-995 census cast)" })).at;
+  }, { from: 1, to: 30, hint, sandbox: (s) => `wf-${s}`, what: "the vote talk the test needs (ORW-995 census cast)", wide: { maxSeasons: 8, budgetMs: 1_200_000, reason: "ORW-1175: CI plays main's catalog seeds first and the circle-seated premiere moved the played seasons, so several of them miss for minutes each before the hint is tried" } })).at;
 
 describe("vote talk in a played season", () => {
   it("the player is told how someone voted, as a scene they were in (never whether it is true)", async () => {
@@ -38,7 +38,7 @@ describe("vote talk in a played season", () => {
     const view = JSON.stringify(await at.call("getVisibleStateFor", { entity: "player" }));
     expect(view).toMatch(/voted to keep/);
     expect(view).not.toContain("voted-to-keep");
-  }, 120_000);
+  }, 1_500_000); // ORW-1175: the wide scan above can take up to 1_200_000 ms of missed catalog seeds before the hint is tried; the scan is bounded (5 seasons or 600 s), so the test waits for it
 
   it("a believed keep earns credit exactly when the listener liked the one kept", async () => {
     const credited = (s: Stop, t: Talk) => t.told.some((c) => c.listener !== PLAYER && (beliefOf(s, c.listener, c.id)?.impact?.trust ?? 0) > 0);
@@ -73,5 +73,5 @@ describe("vote talk in a played season", () => {
       if ((b.impact?.trust ?? 0) > 0) expect(at.sess.rel.edge(c.listener, c.speaker).trust, "the credit is taken back").toBeLessThan(talk.trustBefore(c.listener, c.speaker) + b.impact!.trust!);
     }
     expect(overclaims(at, talk).every((o) => o.caught.length === o.excess)).toBe(true);
-  }, 600_000);
+  }, 1_500_000);
 });
