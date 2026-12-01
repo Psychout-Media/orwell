@@ -777,16 +777,18 @@ def _extract_last_user_message(messages: List[Dict]) -> str:
 _GENDER_HEAL_DONE: set = set()
 
 
-async def _heal_unstated_player_gender(owner, own_words: str) -> bool:
+async def _heal_unstated_player_gender(owner, own_words: str, whole_season: bool = True) -> bool:
     """ORW-476: once per owner per process, when the saved player card holds a gender and NONE of the player's own typed words
     state it, clear it (the engine's updateCasting `unset`). A conversation with no player words at all (history not loaded) heals
-    nothing: silence is not evidence. Returns True when it cleared one."""
+    nothing: silence is not evidence. Returns True when it cleared one.
+    ORW-1214: `own_words` must cover the whole season, casting included. With `whole_season=False` (only the narrator's window,
+    which a started game cuts at the season start) a started season is never healed: a stated gender is outside that window."""
     if _belt_key(owner) in _GENDER_HEAL_DONE or not (own_words or "").strip():  # owner None = single-tenant, keyed like the other belts
         return False
     from src import orwell_engine as _oe
     from src.orwell_player_gender import any_genderish_token
     st = await _oe.get_game_state(user=owner)
-    if not isinstance(st, dict) or not st.get("started"):
+    if not isinstance(st, dict) or not st.get("started") or not whole_season:
         return False
     _GENDER_HEAL_DONE.add(_belt_key(owner))
     g = ((st.get("player") or {}).get("genderPresentation"))
@@ -9692,6 +9694,7 @@ async def stream_agent_loop(*args, **kwargs) -> AsyncGenerator[str, None]:
     user — then delegates to the loop implementation and RESETS the context in a ``finally`` at turn
     end (even on early consumer close / exception) so keys never bleed across turns. Byte-identical and
     a cheap no-op when observability is disabled (the default). See ``llm_trace.set_observability_context``."""
+    _season_words = kwargs.pop("season_player_words", None)  # ORW-1214: the season's player words, casting included (chat_routes); never forwarded to the loop
     try:  # ORW-481 (review 4582382317): a fold staged by a turn that dropped/errored before its [DONE] must not stand the next turn's E22 floor down
         if kwargs.get("session_id") is not None:
             from src import fold_ledger as _fl_turn
@@ -9725,7 +9728,11 @@ async def stream_agent_loop(*args, **kwargs) -> AsyncGenerator[str, None]:
     _pow = None
     try:  # ORW-476: heal a saved season whose player gender no words of theirs support (a guess from the name, saved before the check)
         _msgs_h = kwargs.get("messages") if "messages" in kwargs else (args[2] if len(args) > 2 else None)
-        await _heal_unstated_player_gender(kwargs.get("owner"), _player_own_words(_msgs_h))
+        # ORW-1214: a game turn's window is cut at the season start (the casting rows are excluded from the narrator), so on the
+        # first game turn it holds one message and a gender the player stated in casting looked unsupported. The heal reads the
+        # whole season's player words (casting included) when the caller passes them; a caller without them heals nothing in game.
+        await _heal_unstated_player_gender(kwargs.get("owner"), _season_words if _season_words is not None else _player_own_words(_msgs_h),
+                                           whole_season=_season_words is not None)
     except Exception as _e:  # failsoft-ok: healing is best-effort; the next turn tries again
         logger.debug("ORW-476: gender heal failed: %s", _e)
     try:  # ORW-476: every word the player typed this conversation (no production cues), for the player-gender check
