@@ -7836,7 +7836,7 @@ async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: boo
 
 
 def _count_spoken_for(text: str, owner, player_msg, state, in_quote: bool = False) -> None:
-    """ORW-1253: the COUNTER for "the game never speaks for the player". Reads the chunk about to be shown (after the cut, if the cut is on) and notes one `player-spoken-for` per sentence that appears to speak, act or decide
+    """ORW-1253: the COUNTER for "the game never speaks for the player". Reads the narrator's chunk BEFORE any cut (so the cut's own removals count too, by kind) and notes one `player-spoken-for` per sentence that appears to speak, act or decide
     for the player, so the season report can show the rate. It never removes or changes text (turn contract, rule 4), only in a STARTED game on a cached read, and never raises."""
     if not text or not str(player_msg or "").strip():
         return
@@ -11528,13 +11528,13 @@ async def _stream_agent_loop_impl(
                                     # presence wall runs right after it and is equally non-overridden: it
                                     # drops a phantom (off-scene/evicted) houseguest staged as present,
                                     # same-turn, before the player ever sees it.
+                                    _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                                     _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                                     round_response = _mirror_confession_replace(round_response, _cf_ops)
                                     _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
                                     _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
                                     round_response = _mirror_confession_replace(round_response, _pv_ops)
                                     _guarded = _guarded._replace(text=_pv_text)
-                                    _count_spoken_for(_pv_text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253
                                     _guarded_text = await _knowledge_wall_guard(_guarded.text, owner)
                                     _pw_in = _guarded_text
                                     _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
@@ -11838,13 +11838,13 @@ async def _stream_agent_loop_impl(
                 # A0 knowledge wall: a Vault-Wall leak is never re-admitted by a fallback. A2 (#1726)
                 # presence wall runs right after it, equally non-overridden — drops a phantom
                 # (off-scene/evicted) houseguest staged as present, same-turn, before the player sees it.
+                _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                 _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                 round_response = _mirror_confession_replace(round_response, _cf_ops)
                 _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
                 _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
                 round_response = _mirror_confession_replace(round_response, _pv_ops)
                 _guarded = _guarded._replace(text=_pv_text)
-                _count_spoken_for(_pv_text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253
                 _guarded_text = await _knowledge_wall_guard(_guarded.text, owner)
                 _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
                 # Greptile P1 (#1746): mirror any DROP back into the raw round buffer (see

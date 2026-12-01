@@ -179,10 +179,14 @@ FACT_INNER = "inner"
 # ORW-1253: the COUNTER's two extra shapes (never used to cut): a voluntary gesture or an inner commitment/feeling written for the player. Plain sensing ("you hear", "you see", "you feel the heat") is harmless and not listed.
 _GESTURE_VERBS = {"nod": {"nod", "nods", "nodded"}, "smile": {"smile", "smiles", "smiled"}, "laugh": {"laugh", "laughs", "laughed"}, "shrug": {"shrug", "shrugs", "shrugged"},
                   "sigh": {"sigh", "sighs", "sighed"}, "wink": {"wink", "winked"}, "grin": {"grin", "grinned"}, "frown": {"frown", "frowned"}, "hug": {"hug", "hugged"},
-                  "kiss": {"kiss", "kissed"}, "hesitate": {"hesitate", "hesitated"}, "lie": {"lie", "lied"}, "confess": {"confess", "confessed"}, "refuse": {"refuse", "refused"},
-                  "blush": {"blush", "blushed"}, "cry": {"cry", "cried"}, "flinch": {"flinch", "flinched"}, "wave": {"wave", "waved"}}
+                  "kiss": {"kiss", "kissed"}, "hesitate": {"hesitate", "hesitated"}, "lie": {"lied"}, "confess": {"confess", "confessed"}, "refuse": {"refuse", "refused"},
+                  "wave": {"wave", "waved"}}
 _GESTURE_RE = re.compile(r"\byou\s+(?:also\s+|then\s+|just\s+)?(" + "|".join(sorted({f for forms in _GESTURE_VERBS.values() for f in forms})) + r")\b", re.IGNORECASE)
-_INNER_RE = re.compile(r"\byou\s+(?:(?:realize|realise|realized|realised|want|wanted|wish|wished|hope|hoped|resent|resented|decide|decided)\b|feel\s+(?:guilty|proud|ashamed|torn|relieved|betrayed|anxious|nervous|angry|flattered|insulted|trapped|certain|sure)\b)", re.IGNORECASE)
+_INNER_RE = re.compile(r"\byou\s+(?:(?:want|wanted)\b(?!\s+(?:a|an|the|some|any|another|more)\b)|(?:wish|wished|hope|hoped|resent|resented|decide|decided)\b|feel\s+(?:guilty|proud|ashamed|torn|relieved|betrayed|anxious|nervous|angry|flattered|insulted|trapped)\b)", re.IGNORECASE)
+
+
+# a houseguest or the narrator reporting what someone else says or thinks ("Mia says you vote with the group") is not the narrator deciding for the player
+_REPORTED_RE = re.compile(r"\b(?:says?|said|tells?|told|thinks?|thought|claims?|claimed|insists?|insisted|whispers?|whispered|hears?|heard|believes?|believed|swears?|swore)\b[^.!?]*\byou\b", re.IGNORECASE)
 
 
 def spoken_for(text: Any, player_msg: Any, state: Optional[PlayerVoiceState] = None, *, in_quote: bool = False) -> List[Tuple[str, str]]:
@@ -193,7 +197,7 @@ def spoken_for(text: Any, player_msg: Any, state: Optional[PlayerVoiceState] = N
             return []
         pm_words = _norm_words(player_msg)
         _, dropped = screen(text, player_msg, state, in_quote=in_quote, force=True)
-        out: List[Tuple[str, str]] = list(dropped)
+        out: List[Tuple[str, str]] = [(k, x) for k, x in dropped if not (k == FACT_DECISION and _REPORTED_RE.search(x))]  # the cut's own removals, by kind (minus a houseguest REPORTING the player's choice)
         flagged = {sent for _, sent in dropped}
         q_open = in_quote
         for part in _parts(text):

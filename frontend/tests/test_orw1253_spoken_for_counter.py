@@ -80,3 +80,47 @@ def test_the_ceremony_steer_does_not_ask_for_the_players_reaction():
     from src import agent_loop as al
     steer = al._ceremony_narration_steer("nomination", "")
     assert "player's reaction" not in steer
+
+
+# --- review fixes (REVIEW-C section 3) ---
+@pytest.mark.parametrize("text", [
+    "You lie awake listening to the fan.",
+    "You cry out as the thunder cracks outside.",
+    'Houseguest A says, "You vote with the group, right?" and waits.',
+    'Houseguest A mutters, "you vote with the group whatever happens."',
+    "Houseguest A says you vote with the group.",
+    "You realize the room has gone quiet.",
+    "You feel sure the house is watching.",
+    "You want a drink, and the fridge is right there.",
+    "You blush when the light catches your face.",
+    "You flinch as the door slams.",
+    "The fan hums over the counter and you lie still beneath it.",
+    "You pass the pantry and the hallway light flickers.",
+    "You are standing near the window when the lights dim.",
+    "Houseguest B laughs, and the sound carries through the wall.",
+])
+def test_ordinary_second_person_narration_is_not_counted(text):
+    assert kinds(text) == []
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("You laugh and wave at Houseguest B.", "gesture"),
+    ("You lied to Houseguest A about the plan.", "gesture"),
+    ("You hope this alliance holds, and you resent Houseguest B for it.", "inner"),
+    ("You decide to trust Houseguest A.", "decision"),
+    ("You kiss Houseguest A on the cheek.", "gesture"),
+])
+def test_ordinary_narration_that_speaks_for_the_player_is_counted(text, kind):
+    assert kind in kinds(text)
+
+
+def test_the_cut_removals_are_counted_by_kind_on_the_text_before_the_cut(monkeypatch):
+    _drive = importlib.import_module("test_orw408_sentence_rewrite")._drive
+    from src import agent_loop as al
+    live = {"started": True, "asleep": [], "daySchedule": {}}
+    seen = []
+    monkeypatch.setattr(al, "_note_belt", lambda owner, belt, n=1: seen.append((belt, n)))
+    monkeypatch.setenv("ORWELL_PLAYER_VOICE_GUARD", "1")
+    emitted, _, _, _ = _drive(monkeypatch, rounds_scripts=[{"deltas": ["The kettle ticks. ", "You agree to the deal and shake on it. ", "Houseguest A waits. "]}], state=live, flag="0", owner="sf-cut")
+    assert "You agree to the deal" not in emitted  # the existing cut ran
+    assert sum(n for b, n in seen if b == "player-spoken-for") == 1  # and it was still counted
