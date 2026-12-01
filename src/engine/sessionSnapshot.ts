@@ -594,20 +594,22 @@ export interface SessionCore {
    * Written ONLY while an opted-in message's memory exists (the last message opted in); absent otherwise, so a setting-off save, and one whose last message was not opted in, is byte-identical to before (a setting-off save is byte-identical to before) and absent on an older save (fresh defaults).
    */
   worldFirst?: {
-    lastStepAbsMinute: number | null;
-    msgNo: number;
-    touches: number[];
+    /** The step's counters (saved once the session has ever opted in). */
+    lastStepAbsMinute?: number | null;
+    msgNo?: number;
+    touches?: number[];
     deferredRoomMoves?: Array<{ id: EntityId; to: string; cause: { category: string; source: string; [k: string]: unknown }; queuedAt: string; from?: string; bare?: boolean }>;
     pendingProduction?: Array<{ id: EntityId; groupId: string }>;
     roomEvents?: Array<{ id: EntityId; from?: string; to: string; category: string; kind: string; cue: string; atMinute: number; msg: string }>;
     roomEventsRefused?: number;
     /** The per-turn memory of S0 and S1 (plain data, bounded: the last two facts and settled views, the shown set at most the size of the house): the opted-in message the game stands on, the frozen picture and what the player was shown. */
-    turn: string;
+    /** The marker: present only while an opted-in turn is in progress (a key without it means none). */
+    turn?: string;
     frozen?: unknown;
-    shownHere: EntityId[];
+    shownHere?: EntityId[];
     shownRoom?: string;
-    facts: unknown[];
-    settledViews: unknown[];
+    facts?: unknown[];
+    settledViews?: unknown[];
   };
   /**
    * B20 - the B10/B11 co-presence TOLD ledger (who already decided to share/slip/hold which fact to which listener), so a restart does not re-decide (and re-roll) a telling the house already saw.

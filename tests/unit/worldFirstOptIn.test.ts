@@ -56,8 +56,9 @@ describe("noteMessage worldFirst opt-in", () => {
     await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
     expect(exportOf(sess)).not.toContain("worldFirstTurn"); // the field's name never appears; the marker is the key's `turn`
     expect(sess.snapshot().worldFirst.turn).toBe("m1");
-    await mcp.callTool("noteMessage", { messageId: "m2" }); // a message that does not opt in ends it: no key again
-    expect(exportOf(sess)).not.toContain('"worldFirst"');
+    await mcp.callTool("noteMessage", { messageId: "m2" }); // a message that does not opt in ends the per-turn memory; the step's counters stay (the session has opted in once)
+    expect(sess.snapshot().worldFirst.turn).toBeUndefined();
+    expect(sess.snapshot().worldFirst.msgNo).toBe(1);
     await expect(Promise.resolve(mcp.callTool("noteMessage", { messageId: "m3", worldFirst: "yes" }))).rejects.toThrow();
   });
 
