@@ -2941,7 +2941,7 @@ def _ceremony_narration_steer(beat: str, content: str) -> str:
         "scene and before you advance again — ceremonies are the heart of the week and the player must "
         "SEE it happen." + quoted + " Narrate EXACTLY the nominees / veto decision the engine returned — "
         "never invent who is on the block or who used the veto, and never soften or skip the moment. "
-        "Stage the ceremony (the Head of Household's reveal, the player's reaction in the room); the "
+        "Stage the ceremony (the Head of Household's reveal, the room's reaction); stop where the player would next speak or choose, and write nothing for them; the "
         "rest of the house can wait."
     )
 
@@ -7920,6 +7920,24 @@ async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: boo
         return text, []
 
 
+def _count_spoken_for(text: str, owner, player_msg, state, in_quote: bool = False) -> None:
+    """ORW-1253: the COUNTER for "the game never speaks for the player". Reads the narrator's chunk BEFORE any cut (so the cut's own removals count too, by kind) and notes one `player-spoken-for` per sentence that appears to speak, act or decide
+    for the player, so the season report can show the rate. It never removes or changes text (turn contract, rule 4), only in a STARTED game on a cached read, and never raises."""
+    if not text or not str(player_msg or "").strip():
+        return
+    try:
+        from src import engine_read_cache, player_voice_guard as _pvg
+        _st = engine_read_cache.peek("getGameState", owner, fields=("started",))
+        if not isinstance(_st, dict) or not _st.get("started"):
+            return
+        found = _pvg.spoken_for(text, player_msg, _pvg.PlayerVoiceState(), in_quote=in_quote)
+        if found:
+            _note_belt(owner, "player-spoken-for", len(found))
+    except Exception:  # failsoft-ok: telemetry must never hurt the turn
+        return
+
+
+
 async def _headcount_wall_guard(text: str, owner) -> str:
     """ORW-205 — the PRE-EMISSION headcount wall: drops any sentence that STATES how many houseguests are
     inside (or still to come) during the premiere entrances when the engine's live count contradicts it
@@ -11612,6 +11630,7 @@ async def _stream_agent_loop_impl(
                                     # presence wall runs right after it and is equally non-overridden: it
                                     # drops a phantom (off-scene/evicted) houseguest staged as present,
                                     # same-turn, before the player ever sees it.
+                                    _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                                     _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                                     round_response = _mirror_confession_replace(round_response, _cf_ops)
                                     _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
@@ -11921,6 +11940,7 @@ async def _stream_agent_loop_impl(
                 # A0 knowledge wall: a Vault-Wall leak is never re-admitted by a fallback. A2 (#1726)
                 # presence wall runs right after it, equally non-overridden — drops a phantom
                 # (off-scene/evicted) houseguest staged as present, same-turn, before the player sees it.
+                _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                 _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                 round_response = _mirror_confession_replace(round_response, _cf_ops)
                 _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
