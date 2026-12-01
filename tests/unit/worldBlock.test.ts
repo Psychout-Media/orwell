@@ -246,18 +246,20 @@ describe("the adapter hands the block over only for an opted-in request with a k
     const plain = sess.getMomentPrompt({ moment: "social" });
     expect(plain.worldBlock).toBeUndefined();
     expect(JSON.stringify(sess.getMomentPrompt({ moment: "social", worldFirst: false, snapshotId: v.snapshotId }))).toBe(JSON.stringify(plain));
-    expect(JSON.stringify(sess.getMomentPrompt({ moment: "social", worldFirst: true }))).toBe(JSON.stringify(plain));
-    expect(JSON.stringify(sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: "0:nope" }))).toBe(JSON.stringify(plain));
+    // S2 (on main) changes the opted-in prompt (it stops inviting `feltMinutes`), so the baseline for "no snapshot" is the opted-in prompt of the same run, not the plain one: S6 adds nothing to it.
+    const opted = sess.getMomentPrompt({ moment: "social", worldFirst: true });
+    expect(opted.worldBlock).toBeUndefined();
+    expect(JSON.stringify(sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: "0:nope" }))).toBe(JSON.stringify(opted));
   });
   it("with the snapshot, the block adds exactly worldBlock and worldBlockItems and leaves the prompt and the engine state alone", async () => {
     const { sess, v } = await turn("s6-on");
-    const plain = sess.getMomentPrompt({ moment: "social" });
     const before = JSON.stringify(sess.snapshot());
+    const optedNoSnapshot = sess.getMomentPrompt({ moment: "social", worldFirst: true }); // S2's opted-in prompt of this run: the block adds to it and changes nothing else
     const on = sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: v.snapshotId });
     const { worldBlock, worldBlockItems, ...rest } = on;
     expect(worldBlock).toContain(WORLD_BLOCK_HEADING);
     expect(worldBlockItems).toBeDefined();
-    expect(JSON.stringify(rest)).toBe(JSON.stringify(plain));
+    expect(JSON.stringify(rest)).toBe(JSON.stringify(optedNoSnapshot));
     expect(JSON.stringify(sess.snapshot())).toBe(before);
     // the block reads the frozen snapshot: the people it lists as here are the snapshot's
     const facts = sess.turnFacts({ snapshotId: v.snapshotId });
