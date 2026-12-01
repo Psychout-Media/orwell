@@ -8,7 +8,7 @@ import threading
 import pytest
 from websockets.sync.server import serve
 
-from _ws_turn_driver import WsTurnError, ws_turn
+from _ws_turn_driver import WsTurnError, _scoped_id, ws_turn
 
 
 class FakeGame:
@@ -91,7 +91,7 @@ def test_a_drop_before_the_turn_is_acked_resends_it_under_the_same_client_messag
     game = FakeGame(drop_before_turn_ack=1)
     out = ws_turn(server(game), "sess", "hi", timeout=20, client_msg_id="c3")
     assert out["done"] and out["reconnects"] == 1
-    assert game.cmids == ["c3", "c3"]
+    assert game.cmids == [_scoped_id("c3")] * 2, "the resend carries the SAME id (scoped to this test, ORW-1223)"
 
 
 def test_a_typed_refusal_is_never_resumed(server):
