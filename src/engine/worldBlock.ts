@@ -40,7 +40,10 @@ export interface WorldBlock {
   arrivals: WorldBlockArrival[];
   departures: WorldBlockDeparture[];
   inView: Array<{ roomName: string; people: WorldBlockPerson[]; moved?: Array<{ name: string; cue: string }> }>;
-  asleep: Array<{ name: string; where?: string }>;
+  /** Asleep in the player's own room (always rendered). `arrivedAsleep`: the player did not see them arrive awake. */
+  asleepHere: Array<{ name: string; arrivedAsleep?: true }>;
+  /** Asleep elsewhere: named only when in view, otherwise a count. */
+  asleepElsewhere: { names: string[]; count: number };
   wakes: Array<{ name: string }>;
   beds?: string;
   production: Array<{ kind: WorldBlockProductionKind; text: string; mustVoice: boolean }>;
@@ -63,8 +66,8 @@ export interface WorldBlockInput {
   playerZone?: string;
   /** Awake houseguests in the player's room (the snapshot's `here`), with their zone where the room has zones. */
   here: Array<{ id: string; name: string; zone?: string; doingNow?: string }>;
-  /** Every houseguest who is asleep (the snapshot's `asleep`). Anyone here who is also in this list is dropped from `here`. */
-  asleep: Array<{ id: string; name: string; where?: string }>;
+  /** Every houseguest who is asleep (the snapshot's `asleep`), with `here: true` for those in the player's own room. Anyone in `here` who is also in this list is dropped from it. */
+  asleep: Array<{ id: string; name: string; here?: boolean; inView?: boolean }>;
   /** The snapshot's must-voice items, named. `cause` (S1's category) only picks the cue; `from` and `to` only when the player could see it. */
   moves: Array<{ id: string; name: string; kind: "arrival" | "departure" | "production"; groupId?: string; cause?: WorldBlockCueCause; arrivalCause?: WorldBlockArrivalCause; from?: string; to?: string; wasPartner?: boolean }>;
   inView?: WorldBlock["inView"];
@@ -101,8 +104,13 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
   const arrivals: WorldBlockArrival[] = [];
   const departures: WorldBlockDeparture[] = [];
   const production: WorldBlock["production"] = (input.production ?? []).map((p) => ({ kind: p.kind, text: clean(p.text, 240), mustVoice: p.mustVoice === true }));
+  const asleepHereIds = new Set(input.asleep.filter((a) => a.here).map((a) => a.id));
+  const arrivedAsleep = new Set<string>();
   for (const m of input.moves) {
-    if (m.kind === "arrival") {
+    if (m.kind === "arrival" && asleepHereIds.has(m.id)) {
+      // Never "walks in" for someone asleep: one fixed line, still a must-voice item.
+      arrivedAsleep.add(m.id);
+    } else if (m.kind === "arrival") {
       const c = cueFn("arrival", m.cause);
       arrivals.push({ name: clean(m.name, 60), cue: c.one, cueMany: c.many, ...(m.from ? { from: clean(m.from, 40) } : {}), ...(m.groupId ? { groupId: m.groupId } : {}), mustVoice: true, cause: m.arrivalCause ?? "routine" });
     } else if (m.kind === "departure") {
@@ -122,7 +130,8 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
     arrivals,
     departures,
     inView: (input.inView ?? []).map((v) => ({ roomName: clean(v.roomName, 60), people: v.people.map(person), ...(v.moved?.length ? { moved: v.moved.map((m) => ({ name: clean(m.name, 60), cue: clean(m.cue, 40) })) } : {}) })),
-    asleep: input.asleep.map((a) => ({ name: clean(a.name, 60), ...(a.where ? { where: clean(a.where, 40) } : {}) })),
+    asleepHere: input.asleep.filter((a) => a.here).map((a) => ({ name: clean(a.name, 60), ...(arrivedAsleep.has(a.id) ? { arrivedAsleep: true as const } : {}) })),
+    asleepElsewhere: { names: input.asleep.filter((a) => !a.here && a.inView).map((a) => clean(a.name, 60)), count: input.asleep.filter((a) => !a.here).length },
     wakes: (input.wakes ?? []).filter((w) => w.id === undefined || !asleepIds.has(w.id)).map((w) => ({ name: clean(w.name, 60) })),
     ...(input.beds ? { beds: clean(input.beds, 4000) } : {}),
     production,
@@ -134,7 +143,7 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
 }
 
 /** "A, B and C", at most `max` names, then "and N more". */
-function nameList(names: string[], max = WORLD_BLOCK_NAMES_PER_LINE): string {
+function nameList(names: string[], max: number = WORLD_BLOCK_NAMES_PER_LINE): string {
   const shown = names.slice(0, max);
   const rest = names.length - shown.length;
   if (rest > 0) return `${shown.join(", ")} and ${rest} more`;
@@ -158,42 +167,71 @@ function moveClauses<T extends { name: string; cue: string; cueMany: string; gro
   return out;
 }
 
-/** The text, under the one heading. Sections are listed in priority order; if the whole is over the cap the lowest-priority sections are dropped whole (never cut mid-sentence). */
+/**
+ * The text, under the one heading. Never dropped: place, everyone in the player's room (awake and asleep, every one named), every arrival and departure, wakes, the summon answer, the private-talk line, must-voice production
+ * and the rule. When over the cap, in this order: the in-view rooms collapse to counts, then the coming-up line, the beds and the asleep-elsewhere line go. If it is still over it stays over (logged): a truncated fact is worse than a long block.
+ */
 export function renderWorldBlock(b: WorldBlock): string {
-  type Section = { priority: number; text: string };
-  const s: Section[] = [];
-  if (b.partOfDay) s.push({ priority: 5, text: `Time: ${b.partOfDay.band}.${b.partOfDay.light ? ` ${b.partOfDay.light}` : ""}` });
-  s.push({ priority: 9, text: b.place.playerInside ? `Place: you are in ${b.place.roomName}${b.playerZone ? ` (you are at ${zoneWord(b.playerZone)})` : ""}.` : `Place: you are outside the door of ${b.place.roomName}.` });
-  if (isSplit(b.here)) {
-    s.push({ priority: 9, text: `With you: ${b.here.withYou.length ? nameList(b.here.withYou.map(personText)) : "no one at your end"}.` });
-    if (b.here.acrossRoom.length) {
-      const far = b.here.acrossRoom.map((g) => `${nameList(g.people.map((p) => p.name), WORLD_BLOCK_NAMES_PER_LINE)} (${zoneWord(g.zone)})`).join("; ");
-      s.push({ priority: 9, text: `OUT OF EARSHOT (engine truth, across this big room): ${far}. ${WORLD_BLOCK_ZONE_SENTENCE}` });
+  const render = (opts: { viewCounts: boolean; upcoming: boolean; beds: boolean; elsewhere: boolean }): string => {
+    const L: string[] = [WORLD_BLOCK_HEADING];
+    if (b.partOfDay) L.push(`Time: ${b.partOfDay.band}.${b.partOfDay.light ? ` ${b.partOfDay.light}` : ""}`);
+    L.push(b.place.playerInside ? `Place: you are in ${b.place.roomName}${b.playerZone ? ` (you are at ${zoneWord(b.playerZone)})` : ""}.` : `Place: you are outside the door of ${b.place.roomName}.`);
+    const sleepers = b.asleepHere.filter((a) => !a.arrivedAsleep).map((a) => a.name);
+    const arrivedAsleep = b.asleepHere.filter((a) => a.arrivedAsleep).map((a) => a.name);
+    const sleptLine = sleepers.length ? `Asleep here: ${nameList(sleepers, Infinity)}.` : "";
+    const nobodyAwake = !isSplit(b.here) ? b.here.length === 0 : b.here.withYou.length === 0 && b.here.acrossRoom.length === 0;
+      const roomEmpty = nobodyAwake && b.asleepHere.length === 0;
+    let sleptInline = false;
+    if (isSplit(b.here)) {
+      const w = b.here.withYou;
+      if (w.length) L.push(`With you: ${nameList(w.map(personText), Infinity)}.`);
+      else if (nobodyAwake && b.asleepHere.length) { L.push(`With you: nobody awake.${sleptLine ? ` ${sleptLine}` : ""}`); sleptInline = true; }
+      else L.push("With you: no one at your end.");
+      if (b.here.acrossRoom.length) {
+        const far = b.here.acrossRoom.map((g) => `${nameList(g.people.map((p) => p.name), Infinity)} (${zoneWord(g.zone)})`).join("; ");
+        L.push(`OUT OF EARSHOT (engine truth, across this big room): ${far}. ${WORLD_BLOCK_ZONE_SENTENCE}`);
+      }
+    } else if (b.here.length) {
+      L.push(`Here with you: ${nameList(b.here.map(personText), Infinity)}.`);
+    } else if (roomEmpty) {
+      L.push("Here with you: no one: you have this room to yourself.");
+    } else {
+      L.push(`Here with you: nobody awake.${sleptLine ? ` ${sleptLine}` : ""}`);
+      sleptInline = true;
     }
-  } else {
-    s.push({ priority: 9, text: `Here with you: ${b.here.length ? nameList(b.here.map(personText)) : "no one: you have this room to yourself"}.` });
-  }
-  if (b.arrivals.length) s.push({ priority: 10, text: `Arrived this turn (must voice): ${moveClauses(b.arrivals, (a) => (a.from ? ` from ${a.from}` : "")).join("; ")}.` });
-  if (b.departures.length) s.push({ priority: 10, text: `Left this turn (must voice): ${moveClauses(b.departures, (d) => (d.to ? `, heading to ${d.to}` : "")).join("; ")}.` });
-  if (b.production.length) s.push({ priority: 10, text: `Production this turn: ${b.production.map((p) => `${p.text}${p.mustVoice ? " (must voice)" : ""}`).join("; ")}.` });
-  if (b.summon) s.push({ priority: 8, text: `Your call: ${b.summon.name} ${b.summon.outcome === "comes" ? "comes" : b.summon.outcome === "on-the-way" ? "is on the way" : "is not coming"}${b.summon.cue ? `, ${b.summon.cue}` : ""}${b.summon.lead ? ` (${b.summon.lead})` : ""}.` });
-  if (b.privateTalk) s.push({ priority: 8, text: `Private talk with ${b.privateTalk.with} is open: no one else comes in or overhears.` });
-  if (b.wakes.length) s.push({ priority: 7, text: `Woke this turn: ${nameList(b.wakes.map((w) => w.name))}.` });
-  if (b.asleep.length) s.push({ priority: 4, text: `Asleep (turned in): ${nameList(b.asleep.map((a) => (a.where ? `${a.name} (${a.where})` : a.name)))}.` });
-  const view = b.inView.filter((v) => v.people.length || v.moved?.length).map((v) => {
-    const names = v.people.length > WORLD_BLOCK_NAMES_PER_LINE ? `${v.people.length} people` : nameList(v.people.map(personText));
-    const mv = v.moved?.length ? `; just moved: ${v.moved.map((m) => `${m.name} ${m.cue}`).join(", ")}` : "";
-    return `${v.roomName}: ${names}${mv}`;
-  });
-  if (view.length) s.push({ priority: 3, text: `In view (noticeable, not required): ${view.join("; ")}.` });
-  if (b.beds) s.push({ priority: 2, text: `Beds: ${b.beds}` });
-  if (b.upcoming) s.push({ priority: 1, text: `Coming up: ${b.upcoming}` });
-  const line = (list: Section[]): string => [WORLD_BLOCK_HEADING, ...list.map((x) => x.text), `Rule: ${b.rule}`].join("\n");
-  let keep = s.slice();
-  while (line(keep).length > WORLD_BLOCK_MAX_CHARS && keep.some((x) => x.priority < 9)) {
-    const lowest = Math.min(...keep.map((x) => x.priority));
-    const at = keep.map((x) => x.priority).lastIndexOf(lowest);
-    keep = keep.filter((_, i) => i !== at);
-  }
-  return line(keep);
+    if (sleptLine && !sleptInline) L.push(sleptLine);
+    if (arrivedAsleep.length) L.push(`Asleep here with you (arrived asleep): ${nameList(arrivedAsleep, Infinity)}.`);
+    if (b.arrivals.length) L.push(`Arrived this turn (must voice): ${moveClauses(b.arrivals, (a) => (a.from ? ` from ${a.from}` : "")).join("; ")}.`);
+    if (b.departures.length) L.push(`Left this turn (must voice): ${moveClauses(b.departures, (d) => (d.to ? `, heading to ${d.to}` : "")).join("; ")}.`);
+    if (b.production.length) L.push(`Production this turn: ${b.production.map((p) => `${p.text}${p.mustVoice ? " (must voice)" : ""}`).join("; ")}.`);
+    if (b.summon) L.push(`Your call: ${b.summon.name} ${b.summon.outcome === "comes" ? "comes" : b.summon.outcome === "on-the-way" ? "is on the way" : "is not coming"}${b.summon.cue ? `, ${b.summon.cue}` : ""}${b.summon.lead ? ` (${b.summon.lead})` : ""}.`);
+    if (b.privateTalk) L.push(`Private talk with ${b.privateTalk.with} is open: no one else comes in or overhears.`);
+    if (b.wakes.length) L.push(`Woke this turn: ${nameList(b.wakes.map((w) => w.name), Infinity)}.`);
+    if (opts.elsewhere && (b.asleepElsewhere.count > 0)) {
+      const named = b.asleepElsewhere.names;
+      const rest = b.asleepElsewhere.count - named.length;
+      L.push(`Asleep elsewhere (turned in): ${named.length ? `${nameList(named)}${rest > 0 ? ` and ${rest} others` : ""}` : `${b.asleepElsewhere.count} in the house`}.`);
+    }
+    const view = b.inView.filter((v) => v.people.length || v.moved?.length).map((v) => {
+      const names = opts.viewCounts || v.people.length > WORLD_BLOCK_NAMES_PER_LINE ? `${v.people.length} ${v.people.length === 1 ? "person" : "people"}` : nameList(v.people.map(personText));
+      const mv = v.moved?.length ? `; just moved: ${v.moved.map((m) => `${m.name} ${m.cue}`).join(", ")}` : "";
+      return `${v.roomName}: ${names}${mv}`;
+    });
+    if (view.length) L.push(`In view (noticeable, not required): ${view.join("; ")}.`);
+    if (opts.beds && b.beds) L.push(`Beds: ${b.beds}`);
+    if (opts.upcoming && b.upcoming) L.push(`Coming up: ${b.upcoming}`);
+    L.push(`Rule: ${b.rule}`);
+    return L.join("\n");
+  };
+  const steps = [
+    { viewCounts: false, upcoming: true, beds: true, elsewhere: true },
+    { viewCounts: true, upcoming: true, beds: true, elsewhere: true },
+    { viewCounts: true, upcoming: false, beds: true, elsewhere: true },
+    { viewCounts: true, upcoming: false, beds: false, elsewhere: true },
+    { viewCounts: true, upcoming: false, beds: false, elsewhere: false },
+  ];
+  let text = "";
+  for (const st of steps) { text = render(st); if (text.length <= WORLD_BLOCK_MAX_CHARS) return text; }
+  console.warn(`[world-block] over the cap after every collapse: ${text.length} characters (cap ${WORLD_BLOCK_MAX_CHARS})`);
+  return text;
 }

@@ -23862,6 +23862,7 @@ export class GameSessionAdapter implements GameSession {
     const room = facts.room as Room;
     const zoned = isZonedRoom(room);
     const named = (id: string): string => this.nameOf(id as EntityId);
+    const inViewIds = new Set<string>((wa?.nearby ?? []).flatMap((n) => n.present.map((p) => p.id as string)));
     const block = buildWorldBlock({
       snapshotId: facts.snapshotId,
       band: facts.partOfDay || undefined,
@@ -23870,7 +23871,7 @@ export class GameSessionAdapter implements GameSession {
       zoned,
       ...(zoned ? { playerZone: this.seatedZone(this.house.player.id, room) } : {}),
       here: facts.here.map((id) => ({ id, name: named(id), ...(zoned ? { zone: this.seatedZone(id as EntityId, room) } : {}) })),
-      asleep: facts.asleep.map((id) => ({ id, name: named(id) })),
+      asleep: facts.asleep.map((id) => ({ id, name: named(id), here: this.presence?.get(id as EntityId) === room, inView: inViewIds.has(id) })),
       moves: facts.mustVoice.map((m) => ({ id: m.id, name: named(m.id), kind: m.kind, ...(m.groupId ? { groupId: m.groupId } : {}) })),
       inView: (wa?.nearby ?? []).filter((n) => n.present.length > 0).map((n) => ({ roomName: roomRef(n.room as Room, this.live?.houseTheme), people: n.present.filter((p) => !facts.asleep.includes(p.id)).map((p) => ({ name: p.name })) })),
       ...(view.beds ? { beds: view.beds } : {}),
@@ -23878,7 +23879,7 @@ export class GameSessionAdapter implements GameSession {
     });
     return {
       worldBlock: renderWorldBlock(block),
-      worldBlockItems: { mustVoice: [...block.arrivals.map((a) => ({ name: a.name, kind: "arrival" as const, ...(a.groupId ? { groupId: a.groupId } : {}) })), ...block.departures.map((d) => ({ name: d.name, kind: "departure" as const, ...(d.groupId ? { groupId: d.groupId } : {}) })), ...facts.mustVoice.filter((m) => m.kind === "production").map((m) => ({ name: named(m.id), kind: "production" as const, ...(m.groupId ? { groupId: m.groupId } : {}) }))], wakes: block.wakes.map((w) => w.name) },
+      worldBlockItems: { mustVoice: [...block.asleepHere.filter((a) => a.arrivedAsleep).map((a) => ({ name: a.name, kind: "arrival" as const, asleep: true as const })), ...block.arrivals.map((a) => ({ name: a.name, kind: "arrival" as const, ...(a.groupId ? { groupId: a.groupId } : {}) })), ...block.departures.map((d) => ({ name: d.name, kind: "departure" as const, ...(d.groupId ? { groupId: d.groupId } : {}) })), ...facts.mustVoice.filter((m) => m.kind === "production").map((m) => ({ name: named(m.id), kind: "production" as const, ...(m.groupId ? { groupId: m.groupId } : {}) }))], wakes: block.wakes.map((w) => w.name) },
     };
   }
 

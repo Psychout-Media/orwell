@@ -1495,7 +1495,7 @@ export interface MomentPromptView {
   /** ORW-1247 (S6): the world block text (one heading, rendered from the frozen snapshot); present only for a world-first request with a known snapshot id. */
   worldBlock?: string;
   /** ORW-1247 (S6): the block's must-voice items and wakes, by name, for the pre-display check (slice S10). Present exactly when `worldBlock` is. */
-  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string }>; wakes: string[] };
+  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string; asleep?: true }>; wakes: string[] };
 }
 
 /**

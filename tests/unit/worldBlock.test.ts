@@ -88,6 +88,32 @@ describe("must-voice items (TC-2.9 crit 1)", () => {
   });
 });
 
+describe("sleepers in the room (review Q, HIGH)", () => {
+  it("a player in a bedroom with sleepers is never told the room is theirs alone", () => {
+    const t = renderWorldBlock(buildWorldBlock(base({ room: "bedroom-a", roomName: "bedroom A", asleep: [person(0, { here: true }), person(1, { here: true }), person(2)] })));
+    expect(t).toContain("Here with you: nobody awake. Asleep here: Wren Alder and Bo Kestrel.");
+    expect(t).not.toContain("to yourself");
+    expect(t).toContain("Asleep elsewhere (turned in): 1 in the house.");
+  });
+  it("the to-yourself line appears only when nobody at all is in the room", () => {
+    expect(renderWorldBlock(buildWorldBlock(base({ asleep: [person(2)] })))).toContain("you have this room to yourself");
+  });
+  it("an arrival who is asleep is never walks in: one fixed line, still must-voice", () => {
+    const b = buildWorldBlock(base({ asleep: [person(0, { here: true })], moves: [{ id: "npc:0", name: "Wren Alder", kind: "arrival" }] }));
+    expect(b.arrivals).toEqual([]);
+    expect(b.asleepHere).toEqual([{ name: "Wren Alder", arrivedAsleep: true }]);
+    const t = renderWorldBlock(b);
+    expect(t).toContain("Asleep here with you (arrived asleep): Wren Alder.");
+    expect(t).not.toMatch(/Wren Alder walks in/);
+    expect(t).not.toContain("Arrived this turn");
+  });
+  it("sleepers elsewhere are named only when in view", () => {
+    const t = renderWorldBlock(buildWorldBlock(base({ here: [person(3)], asleep: [person(0, { inView: true }), person(1), person(2)] })));
+    expect(t).toContain("Asleep elsewhere (turned in): Wren Alder and 2 others.");
+    expect(t).not.toContain("Bo Kestrel");
+  });
+});
+
 describe("sleepers, wakes, production, summon, private talk", () => {
   it("property (500 snapshots): nobody asleep is also in `here` or `withYou`", () => {
     const r = rng(99);
@@ -124,6 +150,29 @@ describe("sleepers, wakes, production, summon, private talk", () => {
 });
 
 describe("size (TC-2.8 crit 4)", () => {
+  it("a 16-person room plus two arrivals, a wake and a summon: everyone in the room is named and nothing required is dropped", () => {
+    const people = Array.from({ length: 16 }, (_, i) => person(i, { doingNow: "chatting about the long week behind them" }));
+    const t = renderWorldBlock(buildWorldBlock(base({
+      here: people, asleep: [person(40, { here: true }), person(41)],
+      moves: [{ id: "npc:50", name: "Wren Alder", kind: "arrival" }, { id: "npc:51", name: "Bo Kestrel", kind: "arrival" }],
+      wakes: [{ name: "Tal Moss" }], summon: { name: "Ida Vance", outcome: "comes", cue: "nods" }, privateTalk: { with: "Juno Pike" },
+      inView: Array.from({ length: 4 }, (_, i) => ({ roomName: `room ${i}`, people: people.slice(0, 9) })),
+      beds: "PER-BED TABLE ".repeat(150), upcoming: "the toast in an hour",
+    })));
+    for (const p of people) expect(t).toContain(p.name);
+    expect(t).not.toContain("more");
+    for (const must of ["Wren Alder", "Bo Kestrel", "Woke this turn: Tal Moss", "Your call: Ida Vance comes", "Private talk with Juno Pike", "Asleep here: Guest Number40", `Rule: ${WORLD_BLOCK_RULE}`]) expect(t).toContain(must);
+    expect(t).toContain("people"); // the in-view rooms collapsed to counts first
+  });
+
+  it("over the cap even after every collapse: nothing required is cut", () => {
+    const people = Array.from({ length: 16 }, (_, i) => person(i, { doingNow: "x".repeat(60) }));
+    const t = renderWorldBlock(buildWorldBlock(base({ here: people, wakes: [{ name: "Tal Moss" }], production: Array.from({ length: 4 }, (_, i) => ({ kind: "toast" as const, text: `${"toast words ".repeat(20)}${i}`, mustVoice: true })), moves: [{ id: "npc:50", name: "Wren Alder", kind: "arrival" }] })));
+    expect(t.length).toBeGreaterThan(WORLD_BLOCK_MAX_CHARS);
+    for (const p of people) expect(t).toContain(p.name);
+    expect(t).toContain("Woke this turn: Tal Moss");
+  });
+
   it("a 15-person room with everything set renders at most 2,500 characters, keeping the must-voice lines", () => {
     const people = Array.from({ length: 14 }, (_, i) => person(i, { zone: i % 3 ? "patio" : "poolside", doingNow: "chatting about the long week behind them" }));
     const t = renderWorldBlock(buildWorldBlock(base({
@@ -147,7 +196,7 @@ describe("hidden state cannot be expressed", () => {
     const keys = new Set<string>();
     const walk = (v: unknown): void => { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { keys.add(k); walk(x); } };
     walk(b);
-    const allowed = new Set(["snapshotId", "partOfDay", "band", "light", "place", "room", "roomName", "playerInside", "here", "withYou", "acrossRoom", "zone", "people", "name", "doingNow", "playerZone", "arrivals", "cue", "cueMany", "from", "groupId", "mustVoice", "cause", "departures", "to", "wasPartner", "inView", "moved", "asleep", "where", "wakes", "beds", "production", "kind", "text", "summon", "outcome", "lead", "privateTalk", "with", "locked", "upcoming", "rule"]);
+    const allowed = new Set(["snapshotId", "partOfDay", "band", "light", "place", "room", "roomName", "playerInside", "here", "withYou", "acrossRoom", "zone", "people", "name", "doingNow", "playerZone", "arrivals", "cue", "cueMany", "from", "groupId", "mustVoice", "cause", "departures", "to", "wasPartner", "inView", "moved", "asleepHere", "arrivedAsleep", "asleepElsewhere", "names", "count", "wakes", "beds", "production", "kind", "text", "summon", "outcome", "lead", "privateTalk", "with", "locked", "upcoming", "rule"]);
     for (const k of keys) expect(allowed.has(k), `unexpected key ${k}`).toBe(true);
     expect([...keys].filter((k) => /agenda|secret|deal|score|edge|vote|alliance|reason|goal|campaign/i.test(k))).toEqual([]);
   });
@@ -164,13 +213,19 @@ describe("hidden state cannot be expressed", () => {
     hidden.push(...leaves(sess.house.npcs.map((n: any) => n.soul)).filter((x) => x.length >= 12));
     hidden.push(...leaves(sess.deals).filter((x) => x.length >= 12), ...leaves(sess.campaigns).filter((x) => x.length >= 12));
     expect(hidden.length).toBeGreaterThan(20);
+    const hiddenBefore = hidden.length;
     await mcp.callTool("noteMessage", { messageId: "warm" });
+    // drive the season on so deals, campaigns, memories and agendas build up in the engine's own state
+    for (let i = 0; i < 40; i++) { await mcp.callTool("noteMessage", { messageId: `d${i}`, worldFirst: true }); sess.settleWorld({ messageId: `d${i}`, worldFirst: true }); }
+    const grown = [...leaves(sess.house.npcs.map((n: any) => n.soul)), ...leaves(sess.deals), ...leaves(sess.campaigns), ...leaves(sess.live.bonds), ...leaves(sess.live.beliefs)].filter((x) => x.length >= 12);
+    hidden.push(...grown);
     await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
     const v = sess.settleWorld({ messageId: "m1", worldFirst: true });
     const p = sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: v.snapshotId });
     expect(typeof p.worldBlock).toBe("string");
     expect(p.worldBlock.startsWith(WORLD_BLOCK_HEADING)).toBe(true);
     expect(p.worldBlock.length).toBeLessThanOrEqual(WORLD_BLOCK_MAX_CHARS);
+    expect(hidden.length).toBeGreaterThan(hiddenBefore); // the engine state grew while the season ran
     for (const h of hidden) expect(p.worldBlock, `leaked: ${h.slice(0, 40)}`).not.toContain(h);
     expect(p.worldBlock).not.toMatch(/secret|agenda|\bdeal\b|score|\bedge\b|alliance|campaign/i);
   });
