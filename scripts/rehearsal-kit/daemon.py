@@ -1,6 +1,7 @@
 """A-11 play daemon: file mailbox. req.json={"n":int,"text":str|null,"card":{"pick":[idx...],"text":str}|null,"shot":bool}
-resp.json={"n","bubbles":[..new AI bubbles raw..],"card":{title,opts}|null,"status":{...},"secs":float}"""
-import json, os, sys, time, re
+resp.json={"n","bubbles":[..new AI bubbles raw..],"card":{title,opts}|null,"status":{...},"secs":float}
+usage: daemon.py RUN_DIR [LAST_N] [--account-file PATH]  (the flag: a server with login on; PATH is JSON {"username","password"[,"server"]}, read in code, never printed)"""
+import argparse, json, os, sys, time, re
 from playwright.sync_api import sync_playwright
 
 def _rig_base(run):
@@ -15,7 +16,32 @@ def _rig_base(run):
     env = os.environ.get("RIG_BASE")
     if rec and env and env != rec: sys.exit(f"FATAL: RIG_BASE={env} disagrees with this run's slot.env ({rec}); refusing to drive the wrong rig")
     return rec or env or "http://127.0.0.1:17000"  # slot-1 default (a run staged before slots existed has no slot.env)
+def _load_account(path, base):
+    """ORW-908: (username, password) from the account file. No message here carries the path or anything read from the file."""
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as f: d = json.load(f)
+        user, password, server = d["username"], d["password"], d.get("server") or ""
+        if not all(isinstance(v, str) for v in (user, password, server)): raise TypeError
+    except Exception as e:
+        sys.exit(f'FATAL: cannot use the account file ({type(e).__name__}): it must be a JSON object with "username" and "password" strings')
+    if server and server.rstrip("/") != base.rstrip("/"):
+        sys.exit("FATAL: the account file's server is not this run's front end (slot.env, else RIG_BASE); refusing to send the login there")
+    return user, password
+
+def _login(request, base, user, password):
+    """ORW-908: sign the browser context in (its cookie carries to the page and the status reads). Only a status code or an error type is ever reported."""
+    try:
+        r = request.post(base + "/api/auth/login", data={"username": user, "password": password, "remember": False}, max_redirects=0, timeout=60000)
+        status = r.status; body = r.json() if status == 200 else {}
+    except Exception as e:
+        sys.exit(f"FATAL: login failed ({type(e).__name__})")
+    if body.get("requires_totp"): sys.exit("FATAL: login failed: the account asks for a 2FA code, which the daemon cannot give")
+    if not body.get("ok"): sys.exit(f"FATAL: login failed (HTTP {status})")
+
+_ap = argparse.ArgumentParser(add_help=False, allow_abbrev=False); _ap.add_argument("--account-file")
+_flags, sys.argv[1:] = _ap.parse_known_args(sys.argv[1:])   # what is left (run dir, optional last turn) is read as before
 RUN = sys.argv[1]; BASE = _rig_base(RUN)
+ACCOUNT = _load_account(_flags.account_file, BASE) if _flags.account_file else None
 REQ, RESP = f"{RUN}/req.json", f"{RUN}/resp.json"
 turnlog = open(f"{RUN}/turnlog.txt", "a"); transcript = open(f"{RUN}/transcript.txt", "a")
 turns_log = open(f"{RUN}/turns.jsonl", "a")   # ORW-109: one JSON line per turn (judge_transcript.py reads it)
@@ -28,6 +54,7 @@ CARD = """() => { const d=document.querySelector('#orwell-decision-card'); if(!d
 with sync_playwright() as p:
     b = p.chromium.launch(); ctx = b.new_context(viewport={"width":1440,"height":900})
     ctx.add_init_script("""(()=>{window.__ann=[];const d=window.dispatchEvent.bind(window);window.dispatchEvent=function(e){try{if(e&&e.type==='orwell:announcements'){window.__ann.push({t:Date.now(),n:(e.detail&&e.detail.announcements||[]).map(a=>a.id+':'+a.kind+':'+(a.headline||'').slice(0,50))});}}catch(_){ }return d(e)};})()""")
+    if ACCOUNT: _login(ctx.request, BASE, *ACCOUNT)
     page = ctx.new_page()
     page.goto(BASE + "/", wait_until="load", timeout=60000); page.wait_for_timeout(6000)
     last = int(sys.argv[2]) if len(sys.argv) > 2 else 0
