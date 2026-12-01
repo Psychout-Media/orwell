@@ -665,6 +665,8 @@ export interface GameStateView {
   longNight?: string;
   /** 0152: this turn's engine answer to "who told you that?" (one Vault-free line: who is named, that they will not say, or that they saw it). Absent otherwise. */
   sourceNote?: string;
+  /** ORW-1336 / ORW-1335 (moment prompt only, this turn): who the player's own line is aimed at and who it asks about, read from their words against the room (names only). Absent when the caller sent no line or nothing was read. */
+  playerAddress?: { kind: "one" | "group" | "room" | "unknown"; to: string[]; about: string[] };
   /** 0156 (theme 2, slice 7b): the house meeting the player was in the house and awake to hear, as the speakers' words (moment prompt only, one turn). Names only; never whether anything said is true, why it was called, ids, or how any houseguest took it. Absent otherwise. */
   houseMeeting?: HouseMeetingView;
   /**
@@ -1331,6 +1333,10 @@ export interface MomentPromptReq {
   worldFirst?: boolean;
   /** ORW-1247 (world first): the `snapshotId` `settleWorld` returned for this turn, sent with `worldFirst`. Carried for the world block; ignored while the engine builds none. */
   snapshotId?: string;
+  /** ORW-1336 / ORW-1335: the player's own message this turn (never the narration), so the brief can say who it is aimed at and who it asks about. Presentation only; absent => byte-identical. */
+  playerLine?: string;
+  /** ORW-1336: the story's previous reply, to find the one houseguest who spoke last (the "you" of a two-person exchange). Read only with `playerLine`. */
+  previousReply?: string;
 }
 
 /**
