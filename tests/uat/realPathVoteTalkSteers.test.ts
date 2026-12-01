@@ -62,7 +62,8 @@ describe("vote talk in a played season", () => {
     // 36 since ORW-779 moved the played seasons (of seeds 1-36 in the sandboxes wf-<seed>, only 36 got there); the earlier hints stay as the fallback.
     // ORW-1091: 17 first (the both-sides fold meter moved the played seasons; a wide probe over 1-60 found 17 first); the earlier hints stay as the fallback.
     // ORW-1159 + ORW-1167 (tether and earshot): on the merged tree only 81 of 1, 4, 7, 81, 135 reaches it (81 also reached it with the tether alone), so it leads.
-    const { at, talk } = await firstTalk([15, 30, 27, 17, 81, 135, 4, 13, 36, 3, 20, 1, 7, 24], caughtCredit);
+    // ORW-1154 drift: on this branch's merged tree a per-seed probe (one seed per process) found 5 reaches it; 15, 30, 81, 135, 27, 17, 22, 20, 13, 4, 1, 7, 3 do not, so 5 leads (main's seeds stay as the fallback).
+    const { at, talk } = await firstTalk([5, 15, 30, 27, 17, 81, 135, 4, 13, 36, 3, 20, 1, 7, 24], caughtCredit);
     // the count rules out every keep claim about the evictee from a voter: each one believed is now caught, with a lied-to-me in its listener
     for (const c of talk.told.filter((x) => x.listener !== PLAYER && x.object === talk.tally.evictee && talk.tally.voters.includes(x.subject))) {
       const b = beliefOf(at, c.listener, c.id);
