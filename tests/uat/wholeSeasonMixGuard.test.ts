@@ -42,7 +42,7 @@ const REPLICAS = Math.max(1, Number.parseInt(process.env.WSMIX_REPLICAS ?? "1", 
 /** The sandbox name of replica `r` of a seed: replica 0 is the guard's own game (the child's default name), the others the ORW-944 noise replicas. */
 const sandboxOf = (seed: number, r: number): string | undefined => (r === 0 ? undefined : `wf-${seed}-noise${r}`);
 
-interface SeasonOut { seed: number; stopped: string; week: number; messages: number; playerOutWeek: number | null; seconds: number; msPerMessage?: number[]; scenes: Array<[string, number, number]> }
+interface SeasonOut { seed: number; stopped: string; week: number; messages: number; playerOutWeek: number | null; /** ORW-991: player-pitched deals by announced stance and outcome */ dealStances?: Record<string, number>; seconds: number; msPerMessage?: number[]; scenes: Array<[string, number, number]> }
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** One season in a child process (the seeds play at the same time: a season is single-threaded work of up to ~5 minutes). A child that does not finish is killed and fails the test with its seed. */
 function playInChild(seed: number, sandbox?: string): Promise<SeasonOut> {
@@ -84,6 +84,11 @@ describe("whole-season house-life mix guard", () => {
     const results = evaluate(pooled);
     // ORW-991 (Ryne 2026-11-26): the agreed bands are a REPORT (tracked weekly), never a failure; only a broken mix (tests/support/brokenBounds.ts) fails the build.
     for (const r of results) console.log(`MIXWS report ${r.pass ? "in-band" : "out-of-band"} ${r.id} value ${r.value} miss ${r.miss}`);
+    // ORW-991 (leftover of ORW-749): a deal the player pitched that the houseguest accepted while the narrator was told they "will decline" (target 0). A report, like the bands.
+    const stances: Record<string, number> = {};
+    for (const r of per) for (const [k, n] of Object.entries(r.dealStances ?? {})) stances[k] = (stances[k] ?? 0) + n;
+    const against = stances["will-decline>accepted"] ?? 0, pitched = Object.values(stances).reduce((a, b) => a + b, 0);
+    console.log(`MIXWS report ${against === 0 ? "in-band" : "out-of-band"} deal-accepted-against-will-decline value ${against} of ${pitched} pitched (${Object.entries(stances).sort().map(([k, n]) => `${k} ${n}`).join(", ")})`);
     if (narrowed) { expect(pooled.early.n).toBeGreaterThan(0); return; }
     for (const p of PHASES) expect(pooled[p].n, `${p} phase has scenes to read (pooled over ${seeds.length} seasons)`).toBeGreaterThan(MIN_SCENES);
     expect(socialBroken(pooled, MIN_SCENES), "the house-life mix is broken").toEqual([]);
