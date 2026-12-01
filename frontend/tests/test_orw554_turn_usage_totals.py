@@ -79,7 +79,7 @@ def test_record_turn_uses_the_helpers():
     assert "cache_miss_tokens=turn_cache_miss_tokens(_round_usages)" in src
     # the sent-counter increment sits BEFORE the provider stream opens (a round with no usage event
     # still counts), and the per-round usage capture replaced the old miss-only accumulator.
-    assert src.index("_rounds_sent += 1") < src.index("async for chunk in _pd_bounded_stream(")
+    assert src.index("_rounds_sent += 1") < src.index("async for chunk in _with_stream_end(_pd_bounded_stream(")  # ORW-1370: the stream end signal wraps the bounded stream
     assert "_usage_rounds" not in inspect.getsource(al)
     assert "real_cache_miss_tokens" not in inspect.getsource(al)
 

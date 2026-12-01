@@ -14,7 +14,7 @@ import {
 } from "../../engine/consequence";
 import { rollOverhears } from "../../engine/presence";
 import { PRESENCE } from "../../engine/presenceConstants";
-import { isPrivateRoom, zonesSameEarshot, type Occupancy, type Zone } from "../../domain/house";
+import { isPrivateRoom, zonesSameEarshot, type Occupancy, type Room, type Zone } from "../../domain/house";
 import { StaleBeatError, EngineRefusal } from "../../domain/errors";
 import { IMAGE_BUDGET } from "../../engine/imageConstants";
 import { computeExchangeAccounting, type ExchangeAccounting } from "../../engine/producerRead";
@@ -71,6 +71,7 @@ export class EngineCommandsAdapter implements EngineCommands {
    */
   private awakeProvider?: () => ReadonlySet<EntityId> | null;
   private sceneMemorySink?: (holders: readonly EntityId[], kind: string, subject?: EntityId) => void;
+  private pactSink?: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown;
   private promiseSink?: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean };
   private statementSink?: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean };
   private heardAboutMeSink?: (h: { teller: EntityId; listeners: EntityId[]; nature: "targeting" | "betrayal" }) => void;
@@ -83,6 +84,7 @@ export class EngineCommandsAdapter implements EngineCommands {
    * build (back-compatible). Pure read-side; never a new rng draw, so calibration is untouched.
    */
   private zoneProvider?: (id: EntityId) => Zone | undefined;
+  private lockedRoomProvider?: () => Room | undefined;
   /** ORW-1167: true while a whole-house event gathers everyone as one room (whereabouts lists them all as present); a named listener is then never dropped for a far zone. */
   private gatheredProvider?: () => boolean;
   /**
@@ -213,6 +215,11 @@ export class EngineCommandsAdapter implements EngineCommands {
   }
 
   /** ORW-586 - wire the typed-promise writer so a recorded scene's `promise` becomes a termed open-ledger entry (and its assurance row). Unwired => inert. */
+  /** 0212 / ORW-1340 - wire the bloc vote pact writer so a recorded scene's `pact` is put to the room (the engine decides who agrees). Unwired => inert. */
+  setPactSink(fn: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown): void {
+    this.pactSink = fn;
+  }
+
   setPromiseSink(fn: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean }): void {
     this.promiseSink = fn;
   }
@@ -235,6 +242,10 @@ export class EngineCommandsAdapter implements EngineCommands {
   /** Wire the live zone reader (0077) so co-presence witnessing is earshot-scoped within a big room. */
   setZoneProvider(fn: (id: EntityId) => Zone | undefined): void {
     this.zoneProvider = fn;
+  }
+  /** World first S5 (TC-2.7): wire the reader of the room of a granted private talk (undefined unless the turn opted in), so nothing is overheard from it. */
+  setLockedRoomProvider(fn: () => Room | undefined): void {
+    this.lockedRoomProvider = fn;
   }
   /** ORW-1167: wire the whole-house-event reader (see `gatheredProvider`). */
   setGatheredProvider(fn: () => boolean): void {
@@ -456,6 +467,7 @@ export class EngineCommandsAdapter implements EngineCommands {
         // set above); far zone = nothing. Zone reads are the live zone provider; unwired ⇒ no zoned
         // listeners ⇒ byte-identical to the pre-ruling adjacent-room-only overhear path.
         sceneZone, zoneOf: this.zoneProvider,
+        ...(this.lockedRoomProvider?.() !== undefined ? { lockedRoom: this.lockedRoomProvider() } : {}), // S5 (TC-2.7): a private talk the game granted is heard by nobody
       });
     }
     // Consequence (0023): the initiator's action moves how the OTHERS feel about them — a real,
@@ -635,6 +647,11 @@ export class EngineCommandsAdapter implements EngineCommands {
         const heardBy = awakeNamed.filter((id) => id !== PLAYER && id !== from && id !== to); // B22: the other named, awake witnesses heard it
         this.assuranceSink({ from, to, kind: req.assurance.kind, sincerity, source: from === PLAYER ? "player" : "npc", ...(heardBy.length > 0 ? { heardBy } : {}) });
       }
+    }
+    // 0212 / ORW-1340: a vote pact put to the room rides the recorded scene. The proposer must be in the scene; the engine decides the rest (who agrees, who keeps it). Refused or malformed => ignored.
+    if (this.pactSink && req.pact && typeof req.pact.target === "string") {
+      const proposer = req.pact.from ?? req.initiator;
+      if (awakeNamed.includes(proposer)) { try { this.pactSink({ proposer, present: awakeNamed, target: req.pact.target }); } catch { /* ignored by design */ } }
     }
     // B24: an NPC's tell about the player rides the recorded scene (one per recorded scene; an idempotent replay returned earlier). The listeners are the scene's NAMED, awake NPCs (not the presence-expanded
     // bystanders); the teller is `from` (default the initiator). Inert unwired / flag off.
