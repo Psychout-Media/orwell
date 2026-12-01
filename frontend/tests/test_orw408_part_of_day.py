@@ -36,3 +36,27 @@ def test_the_rewrite_is_told_the_real_part_of_day():
     assert hit == []
     (c,) = pc.conflict_details("The night wears on.", {"timeOfDay": "evening"}, zero_clocks=True)
     assert "evening" in pc._correction_line(c)
+
+
+# ORW-1236: night described in the narration while the engine's part of the day was still evening ("Night has settled properly outside the glass", "the light well gone black").
+@pytest.mark.parametrize("text", [
+    "Night has settled properly outside the glass now, the light well gone black.",
+    "Evening's gone blue outside the windows, the mossy light well gone dark, and the lamps are doing all the work.",
+    "Night has fallen over the house and the lamps come on.",
+    "The light well has gone fully dark beyond the glass.",
+])
+def test_night_described_at_an_engine_evening_is_caught(text):
+    assert pc.FACT_PART_OF_DAY in _facts(text, "evening"), text
+
+
+@pytest.mark.parametrize("text,tod", [
+    ("Night has settled properly outside the glass now, the light well gone black.", "night"),
+    ("Night has fallen over the house.", "late-night"),
+    ("The light well has gone fully dark beyond the glass.", "night"),
+    ('A houseguest says, "Night has fallen, huh?"', "evening"),
+    ("Last night the light well went dark and nobody noticed.", "evening"),
+    ("Her hair is dark and the room is dim as the evening settles.", "evening"),
+    ("A dark sedan idles outside the gate.", "evening"),
+])
+def test_night_words_pass_when_true_or_not_describing_the_present(text, tod):
+    assert pc.FACT_PART_OF_DAY not in _facts(text, tod), text

@@ -34,7 +34,7 @@ def test_default_is_on():
 @pytest.mark.parametrize("clocky", [
     "It's 8:15 in the morning.", "Quarter past eight.", "At 3am the house is dark.", "It's 6:15 and nobody is up.", "Half past three, and the kitchen hums.",
     "She checks the time: eight o'clock.", "Three in the morning, and the hallway is silent.", "It's 11 pm.", "Twenty past six by the light.", "It's eight-thirty.",
-    "Twelve noon on the dot.", "At midnight sharp the lights go.", "A quarter to eight, someone says.", "It is 9:40 a.m.",
+    "Twelve noon on the dot.", "He says he is closing deals at eleven at night.", "At midnight sharp the lights go.", "A quarter to eight, someone says.", "It is 9:40 a.m.",
 ])
 def test_clock_time_sentences_are_dropped_but_the_scene_survives(setting, clocky):
     text = f"The kettle clicks off. {clocky} The player stays on the couch."
@@ -45,7 +45,7 @@ def test_clock_time_sentences_are_dropped_but_the_scene_survives(setting, clocky
 
 @pytest.mark.parametrize("fine", [
     "Three of us are in the kitchen.", "It has been seven days.", "It's Day 4.", "They talk for two hours.", "Noon light falls across the floor.", "The midnight snack is gone.",
-    "No one in the morning would dare.", "Round 3 of 5.", "Seven of them nod along.", "A few hours into the night, the house goes quiet.", "Ten of them gather at the table.",
+    "No one in the morning would dare.", "Round 3 of 5.", "Seven of them nod along.", "A few hours into the night, the house goes quiet.", "Ten of them gather at the table.", "Nothing moves at night.", "She sleeps nine hours at night.",
 ])
 def test_non_clock_numbers_and_band_words_survive(setting, fine):
     text = f"{fine} The door opens."

@@ -116,6 +116,7 @@ _CLOCK_TIME_RES = (
     _TO_FORM_RE,
     re.compile(r"(?<![\w:.])\d{1,2}\.[0-5]\d\s?(?:a\.?m\.?|p\.?m\.?)(?![\w])", re.IGNORECASE),  # review of #2657: "9.15am" / "4.30pm"
     re.compile(r"(?<!\bno )(?<!\bany )(?<!\bevery )(?<!\bsome )(?<!\beach )(?<!\bthe )(?<!\bfor )\b" + _HW + r"\s+in\s+the\s+(?:morning|afternoon|evening)\b", re.IGNORECASE),
+    re.compile(r"(?<!\bthe )\b" + _HW + r"\s+at\s+night\b", re.IGNORECASE),  # ORW-1236: "eleven at night" (the sibling of "N in the morning/afternoon/evening")
     re.compile(r"\b(?:it(?:'s|’s|\s+is)|at|by|around|about)\s+" + _HW + r"[- ](?:fifteen|thirty|forty[- ]five|oh[- ]\w+)\b", re.IGNORECASE),
     re.compile(r"\btwelve\s+(?:noon|midnight)\b|\b(?:noon|midnight)\s+(?:sharp|exactly)\b|\bexactly\s+(?:at\s+)?(?:noon|midnight)\b|\b(?:noon|midnight)\s+on\s+the\s+dot\b", re.IGNORECASE),
 )

@@ -631,7 +631,7 @@ def predisplay_rewrite_enabled() -> bool:
 
 # ORW-408 (part of day): the narrator is handed the part of the day every turn and still wrote "the night wears on" at 6pm and "this afternoon" at night. Only the NARRATION places the time (quoted talk
 # is a character's guess), and a sentence about the past or the future ("was", "earlier", "tomorrow") is not placing the present.
-_NIGHT_NOW_RE = re.compile(r"\b(?:the\s+night\s+wears\s+on|(?:the\s+)?(?:middle|dead)\s+of\s+the\s+night|(?:the\s+)?small\s+hours|(?:it\s+is|it's|this)\s+late\s+(?:at\s+)?night|late\s+into\s+the\s+night|past\s+midnight)\b", re.IGNORECASE)
+_NIGHT_NOW_RE = re.compile(r"\b(?:the\s+night\s+wears\s+on|(?:the\s+)?(?:middle|dead)\s+of\s+the\s+night|(?:the\s+)?small\s+hours|(?:it\s+is|it's|this)\s+late\s+(?:at\s+)?night|late\s+into\s+the\s+night|past\s+midnight|night\s+has\s+(?:settled|fallen|come|closed\s+in)|(?:windows?|glass|light\s+well|sky|outside)\b[^.!?\n]{0,40}\b(?:gone|turned|has\s+gone|had\s+gone)\s+(?:fully\s+|completely\s+|properly\s+)?(?:black|dark)\b|\bgone\s+(?:fully\s+|completely\s+|properly\s+)?(?:black|dark)\b[^.!?\n]{0,40}\b(?:windows?|glass|light\s+well|sky|outside)|light\s+well\s+(?:has\s+)?gone\s+(?:fully\s+|completely\s+|properly\s+)?(?:black|dark))\b", re.IGNORECASE)
 _DAY_NOW_RE = re.compile(r"\b(?:this\s+(?:morning|afternoon)|the\s+(?:morning|afternoon|midday)\s+(?:sun|light))\b", re.IGNORECASE)
 _NOT_NOW_RE = re.compile(r"\b(?:tomorrow|yesterday|last\s+night|earlier|was|were|had|will|won't|until|by\s+the\s+time)\b", re.IGNORECASE)
 
