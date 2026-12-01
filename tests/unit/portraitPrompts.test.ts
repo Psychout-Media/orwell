@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { dealPortraitPlans } from "../../src/engine/shotCards";
-import { buildPortraitPrompt, buildCastPortraitPrompts, castSheetOf, trimWrittenHair, signatureMarkClause, stripWornWords, legacyAppearance } from "../../src/engine/portraitPrompts";
+import { buildPortraitPrompt, buildCastPortraitPrompts, castSheetOf, trimWrittenHair, signatureMarkClause, stripWornWords, legacyAppearance, NATURAL_STRENGTH, TRAIT_MANNER } from "../../src/engine/portraitPrompts";
 import { IMAGE_BUDGET, STYLE_ANCHOR_VARIANTS } from "../../src/engine/imageConstants";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { EngineCommandsAdapter } from "../../src/adapters/engine/EngineCommandsAdapter";
@@ -297,7 +297,9 @@ describe("ORW-380 / ORW-480 — portrait photo brief v4", () => {
     const shot = fullPlan.shot;
     const face = /Face: [^.]*, with a tattoo half-sleeve on the left forearm, dimples\./.exec(full)![0];
     expect(full).toBe([
-      OPEN, WHO, LIFE, face, "Hair: short dark curls, shaped.",
+      // ORW-1338: the job cue ("podcaster" is in no sector of the table: the generic cue), the manner of the dealt trait, and the natural-strength line after the face card
+      OPEN, WHO, LIFE, "Their job shows only subtly, in grooming and how they wear their clothes, never dressed up as the job.",
+      `Manner: ${TRAIT_MANNER[shot.trait]}.`, face, `${NATURAL_STRENGTH}.`, "Hair: short dark curls, shaped.",
       "Wearing a faded grey hoodie, dark jeans, in their own everyday clothes and never a uniform, scrubs, apron, badge or work gear.",
       `Setting: ${shot.place}.`, `Light: ${shot.light}.`, `The moment: ${shot.moment}.`,
       `Framing, the same for the whole series: ${shot.framing}, ${shot.angle}, on ${shot.lens}.`, TAIL_FULL,
@@ -400,7 +402,7 @@ describe("ORW-380 / ORW-480 — portrait photo brief v4", () => {
     const hairy = buildPortraitPrompt(ID, "X", { ...base, physicalCharacteristics: { ...facet, ageLook: "tired and weathered" } }, anchor).prompt;
     for (const p of [full, none, legacy, hairy]) {
       expect(p).not.toMatch(BANNED);
-      expect(p.split(/\s+/).length).toBeLessThanOrEqual(360);
+      expect(p.split(/\s+/).length).toBeLessThanOrEqual(400);   // ORW-1338: +about 40 words (the job cue, the manner, the natural-strength line); was 360
     }
     for (const a of STYLE_ANCHOR_VARIANTS) expect(a).not.toMatch(BANNED);
   });

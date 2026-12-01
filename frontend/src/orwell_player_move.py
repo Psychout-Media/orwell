@@ -195,6 +195,133 @@ async def escort_before_narrator(text: Any, user: Optional[str], client_msg_id: 
         return None
 
 
+# ── ORW-1357: the player's own zone follows what the player DID (a room with zones: the yard) ───────────────────────────────
+# Version 2 of the determination: a name merely MENTIONED moves nobody. Only three things count, and the engine decides what they do:
+#  approach  - "I walk over to X" (the engine's own person-intent parser reads the text; the web tier only passes it on),
+#  callOver  - the player calls X over (the existing call-over forms, `plan_commit._summoned`, in a clause that does not deny it),
+#  addressed - X is the ADDRESS at the very start of the message (one small closed form, below).
+_GREETING = r"(?:hey|hi|hello|yo|okay|ok|so|well|um|oh|sorry|excuse me)"
+_DENY_RE = re.compile(r"\b(?:don'?t|do not|never|won'?t|will not|not|no one|nobody|can'?t|cannot|shouldn'?t)\b", re.I)
+#: Rule B exception: the rest of the message tells the addressed person NOT to come or to stay, so the address moves nobody.
+_STAY_RE = re.compile(r"\b(?:stay (?:where you are|there|put|right there)|stay\b|don'?t come|do not come|wait (?:there|here|a (?:sec|second|minute|moment))|never ?mind|not you|talk to you later|i'?ll talk to you later|hold on|hang on|one moment)\b", re.I)
+_QUOTED_RE = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d|\u2018[^\u2019]*\u2019(?=\W|$)')
+
+
+def _unquoted(text: str) -> str:
+    """The message with everything inside quotation marks removed (reported or quoted speech counts for nothing here)."""
+    return _QUOTED_RE.sub(" ", text)
+
+
+def _name_alt(name: str) -> str:
+    forms = {name, name.split()[0]}
+    return "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
+
+
+def addressed_id(text: Any, people: list) -> Optional[str]:
+    """The id of the houseguest the message is ADDRESSED to: their name (full or first) at the very start, optionally after one short greeting word, followed by a comma, colon, dash, question or exclamation mark, or the name alone.
+    "Wren, come here", "Hey Wren, what do you think?", "Wren?" count; "I think Wren is lying", "tell Wren hi", "Wren is next" (a name that only starts a statement) do not. When the rest of the message tells them NOT to come or to
+    stay ("Wren, stay where you are", "Wren, don't come over"), nobody is addressed. Nothing inside quotation marks counts. One closed check, not a parser."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    t = _unquoted(text)
+    if not t.strip():
+        return None
+    for p in people:
+        name = str(p.get("name") or "").strip()
+        if not name:
+            continue
+        m = re.match(r"^\s*(?:" + _GREETING + r"[,!]?\s+)?(?:" + _name_alt(name) + r")(?:\s*[,:?!]|\s+[-\u2013\u2014]\s|\s*$)", t, re.I)
+        if m:
+            return None if _STAY_RE.search(t[m.end():]) else str(p.get("id"))
+    return None
+
+
+# A call-over is ONLY one of these first-person ACTION forms naming X as the OBJECT (or the bare imperative "call X over" to nobody, a narrated action); the address rule above covers "Wren, come here".
+_CALL_FORMS = (
+    r"(?:i\s+)?(?:call|wave|beckon|motion|signal)\s+NAME\s+over\b",
+    r"(?:i\s+)?(?:call|wave|beckon|motion|signal)\s+over\s+NAME\b",
+    r"i\s+(?:ask|invite|tell)\s+NAME\s+to\s+(?:come\s+over|join\s+(?:me|us)|sit\s+with\s+(?:me|us))\b",
+)
+
+
+#: A call-over (or an approach) counts only as an act done or being done now, stated plainly (a statement or an imperative). A clause is rejected when it asks, supposes, intends, defers, denies or reports.
+_HEDGE_RE = re.compile(r"\b(?:if|when|whether|should|would|could|might|may|maybe|perhaps|want to|wanna|going to|gonna|about to|thinking (?:of|about)|let me know|i'?ll|i will|i'?d|shall)\b", re.I)
+_LATER_RE = re.compile(r"\b(?:earlier|yesterday|before|ago|already|later|tomorrow|tonight|someday|soon|next time|last (?:night|week|time)|once)\b", re.I)
+_REPORT_RE = re.compile(r"\b(?:told|said|says|asked|thought|wished|hoped|promised|heard|swore|wondered)\b", re.I)
+
+
+def act_clauses(text: Any) -> list:
+    """The clauses of the message (quoted speech removed) that state an act plainly: not a question, not a condition or intention (if / should / would / could / might / maybe / want to / going to / ...), not a denial,
+    not about an earlier or later time, not reported speech. Used for every first-person act the zone join reads (the call-over forms and the engine's "go over to X" parse)."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+    out = []
+    for c in re.findall(r"[^.!?;\n]+[.!?;\n]*", _unquoted(text)):
+        body = c.strip()
+        if not body or body.endswith("?") or _HEDGE_RE.search(body) or _DENY_RE.search(body) or _LATER_RE.search(body) or _REPORT_RE.search(body):
+            continue
+        out.append(body)
+    return out
+
+
+def call_over_ids(text: Any, people: list) -> list:
+    """Ids of the houseguests the player CALLS OVER by a closed first-person action form ("I call / wave / beckon / motion X over", "I ask / invite / tell X to come over / join me / join us / sit with me / with us", the bare
+    imperative "call X over"); X is the object of the form, and the clause must state the act plainly (`act_clauses`). Nothing inside quotation marks counts; coming, comes, joins and every third-person or future form call nobody."""
+    hits = []
+    for ci, c in enumerate(act_clauses(text)):
+        for p in people:
+            nm = str(p.get("name") or "").strip()
+            if not nm:
+                continue
+            alt = _name_alt(nm)
+            for form in _CALL_FORMS:
+                rx = form.replace("NAME", r"(?:" + alt + r")")
+                m = re.search(r"(?<![\w'])" + rx, c, re.I)
+                # "i call Wren over" and the bare imperative at the clause start are the closed forms; "call" elsewhere in a sentence ("they call Wren over") is not.
+                if m and (m.start() == 0 or re.match(r"i\b", m.group(0), re.I) or re.match(r"(?:(?:please|and|then|so|first)\s*,?\s*|i\s+(?:\w+\s+){0,3}(?:and|then)\s+)$", c[:m.start()], re.I)):
+                    hits.append(((ci, m.start()), str(p.get("id"))))
+                    break
+    hits.sort(key=lambda h: h[0])
+    out: list = []
+    for _, hid in hits:
+        if hid not in out:
+            out.append(hid)
+    return out
+
+
+async def join_conversation_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, engine: Any = None) -> Optional[dict]:
+    """ORW-1357: once per live player message, after the move slots and BEFORE the briefing is built, ask the engine to bring the player's zone to where the conversation is (`joinConversation`). The engine reads the
+    approach from the text with its own parser; this passes the call-over and the address (above). A room without zones is skipped here (no engine call). Behind ORWELL_ZONE_FOLLOWS_PLAYER (on by default). The engine keeps its
+    answer and renders ONE fixed item for the narrator (the same place the with-you statement is rendered). Returns the engine's answer, or None. Never raises."""
+    try:
+        from src.settings import zone_follows_player_enabled
+        if not zone_follows_player_enabled():
+            return None
+        if engine is None:
+            from src import orwell_engine as engine  # type: ignore[no-redef]
+        wa = await engine.whereabouts(user=user)
+        if not isinstance(wa, dict) or not wa.get("zone"):
+            return None  # not a zoned room: nothing to join
+        people = [{"id": str(p.get("id")), "name": str(p.get("name"))} for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("id") and p.get("name")]
+        call_over = call_over_ids(text, people) if people else []
+        addressed = addressed_id(text, people) if people else None
+        import uuid
+        mid = client_msg_id or f"srv-{uuid.uuid4().hex}"
+        act_text = " ".join(act_clauses(text))  # the engine reads "go over to X" only from clauses that state the act plainly
+        res = await engine.join_conversation(str(mid), user=user, text=act_text or None, call_over=call_over, addressed=addressed)
+        if not isinstance(res, dict):
+            return None
+        logger.info("[orwell] zone join user=%s moved=%s refused=%s call_over=%d addressed=%s", user, res.get("moved"), res.get("refused"), len(call_over), bool(addressed))  # ids and counts only, no content
+        return res
+    except Exception as exc:
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("zone-join:failed", exc, corrected="the zone stays where it was; the prompt states it as it is", user=user)
+        except Exception:  # failsoft-ok: the recorder itself is down
+            logger.warning("[orwell] zone join failed (fail-soft): %s", exc)
+        return None
+
+
 def apply_escort(user: Optional[str], payload: Optional[dict], client_msg_id: Optional[str] = None) -> None:
     """Hand the escort's notes to the narrator (the stash the agent loop reads), AFTER act-first / the parser ran (each writes its own stash), and mark the player's move decided so the
     after-reply move belt never writes a second move over it. Never raises."""

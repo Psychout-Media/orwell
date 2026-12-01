@@ -210,6 +210,10 @@ async def _drain(session_id: str, agen: AsyncGenerator[str, None],
             await agen.aclose()
         except Exception:
             pass
+        # ORW-1235 (REVIEW-U): a stopped run ENDS for every window, like a finished or failed one: an observer (a second window, or the player's own window
+        # after a reload) only settles on the end-of-run signal; without it its waiting spinner and its live lock stayed until the next reload. With a game
+        # reply held until checked there is no text before Stop, so this is the observer's only way to learn the turn is over.
+        _publish(run, "data: [DONE]\n\n")
     except Exception as e:
         logger.error("[agent-run] %s failed: %s", session_id, e, exc_info=True)
         run.status = "error"
