@@ -2480,12 +2480,17 @@ def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean:
         from src import refusal_guard as _rg
         if not clean or not _rg.enabled():  # ORW-1055: every chunk of the round is screened, not only the first one (a refusal can sit mid-reply)
             return round_response, clean, False
-        kept, n = _rg.strip_refusals(clean)
+        _inq = _pd_qopen_pv(round_emitted)  # ORW-1360 (R4-D5): a quote opened by an earlier chunk of this round is still open
+        _rg_would = _rg.legacy_only_count(clean, _inq)  # ORW-1360 (R4-D6): what the ordinary-chat rule would have dropped, a count only
+        if _rg_would:
+            _guard_cuts.record_would_cut("refusal", _rg_would)
+            logger.info(f"[orwell] game text kept: rule=refusal would_have_matched={_rg_would}")
+        kept, n = _rg.strip_refusals(clean, game=True, in_quote=_inq)
         if not n:
             return round_response, clean, False
         round_response = _mirror_wall_drop(round_response, clean, kept)
         _rg.note_withheld()
-        for _sentence in _rg.refusal_sentences(clean):  # ORW-1360: every removed sentence is counted by rule name (hash and chars, never the text)
+        for _sentence in _rg.refusal_sentences(clean, True, _inq):  # ORW-1360: every removed sentence is counted by rule name (hash and chars, never the text)
             _guard_cuts.record_cut("refusal", _sentence, owner)
         logger.info(f"[orwell] refusal-only round withheld round={round_num} chars={n}")
         _note_belt(owner, "refusal-withheld")
@@ -2494,21 +2499,26 @@ def _withhold_leading_refusal(owner, round_num: int, round_response: str, clean:
         return round_response, clean, False
 
 
-def _strip_fourth_wall(owner, round_num: int, round_response: str, clean: str):
+def _strip_fourth_wall(owner, round_num: int, round_response: str, clean: str, round_emitted: str = ""):
     """ORW-1055: drop sentences that name the game as a scene, script or take (a houseguest's goodbye, the narrator's own voice), in any chunk of the round, quoted speech included. Pre-emission, so nothing is
     retracted; the raw/stored text drops it too (shown == stored). Success-gated telemetry. Returns (round_response, clean, stripped)."""
     try:
         from src import fourth_wall_guard as _fw
         if not clean or not _fw.enabled():
             return round_response, clean, False
-        kept, n = _fw.strip_fourth_wall(clean)
+        _inq = _pd_qopen_pv(round_emitted)  # ORW-1360 (R4-D5): a quote opened by an earlier chunk of this round is still open
+        _fw_would = _fw.legacy_only_count(clean, _inq)  # ORW-1360 (R4-D4): what the ordinary-chat rule would have dropped, a count only
+        if _fw_would:
+            _guard_cuts.record_would_cut("fourth-wall", _fw_would)
+            logger.info(f"[orwell] game text kept: rule=fourth-wall would_have_matched={_fw_would}")
+        kept, n = _fw.strip_fourth_wall(clean, game=True, in_quote=_inq)
         if not n:
             return round_response, clean, False
         idx = round_response.rfind(clean)  # the guard may close a quote it cut into, so the raw text takes the same EDIT (never the whole-sentence walk)
         if idx >= 0:
             round_response = round_response[:idx] + kept + round_response[idx + len(clean):]
         _fw.note_withheld()
-        for _sentence in _fw.fourth_wall_sentences(clean):  # ORW-1208: every removed sentence is recorded (guard id, hash, chars; never the text)
+        for _sentence in _fw.fourth_wall_sentences(clean, True, _inq):  # ORW-1208: every removed sentence is recorded (guard id, hash, chars; never the text)
             _guard_cuts.record_cut("fourth-wall", _sentence, owner)
         logger.info(f"[orwell] fourth-wall sentence dropped round={round_num} chars={n}")
         _note_belt(owner, "fourth-wall-dropped")
@@ -7224,6 +7234,7 @@ _GAME_TOOL_WORDS = (
     "advanceGame", "recordInteraction", "submitDecision", "runCompetition", "getGameState",
     "gameStatus", "updateCasting", "createCharacter", "surfaceInformationTo", "npcVoice",
     "whereabouts", "socialRead", "makeDeal", "getVisibleStateFor",
+    "resolveCompetition", "markHouseguestMet", "moveTo", "producerVault",  # ORW-1360 (R4-D2): identifiers in this spelling are never story text (the browser list had them)
 )
 
 # ── Real-world denylist (#1784 F9) — structural defense ────────────────────
@@ -7241,17 +7252,13 @@ _SEASON_CONTINUITY_RE = re.compile(
     r"\bBB\s?\d+\b",            # "BB25" or "BB 25"
     re.IGNORECASE,
 )
-# ORW-1360: a machinery NOUN ("the engine/system") is an operator aside only as the SUBJECT of one of these verbs. The JS `_MACHINERY_NOUN_VERBS` (static/js/markdown.js) is the wider browser list.
-_MACHINERY_NOUN_VERBS = (
-    r"decided|decides|deciding|says?|said|thinks?|thought|knows?|knew|"
-    r"handles?|handled|tracks?|tracked|manages?|managed|controls?|controlled|determines?|determined|"
-    r"calculates?|calculated|tallies|tallied|will|would|does|did|can|could|"  # no bare is/was/were/has/had (narrower than the JS copy): "the system was rigged", "the engine was loud" are narration
-    r"ate|froze|crashed|glitche[ds]?|broke|breaks|hung|stalled|lagged|failed|fails|choked|reset|acts?|acted"
-)
-_GAME_LEAK_SENTENCE_RE = re.compile(
+# ORW-1360 (R4-D3): "the engine / the system" is ordinary English in a game house. Ordinary chat keeps the sentence rule (`_ENGINE_SYSTEM_ALT`); a game turn does not run it and only counts what it would have matched.
+_ENGINE_SYSTEM_ALT = r"|\bthe (?:engine|system)\b"
+_ENGINE_SYSTEM_RE = re.compile(_ENGINE_SYSTEM_ALT[1:], re.IGNORECASE)
+_GAME_LEAK_SOURCE = (
     r"(?:" + "|".join(_GAME_TOOL_WORDS) + r")"
-    # machinery NOUNS that never appear in in-character narration
-    r"|\bthe (?:engine|system)\b\s+(?:" + _MACHINERY_NOUN_VERBS + r")\b"  # ORW-1360: needs an operator verb, parity with the JS copy (FEDEEP-3): "the engine cover", "the system keeps humming" are scene prose
+    # machinery NOUNS that never appear in in-character narration (ordinary chat only: see _ENGINE_SYSTEM_ALT)
+    r"@@ENGINE_SYSTEM@@"
     # A5 (2026-07-03): the backstage-machinery nouns — defense in depth so even if the momentPrompts
     # instruction regresses, "God Mode" / "the Vault" / an "admin panel/surface/console" never reach the
     # player. NOT bare "admin" (a houseguest can be an "admin assistant"): only the machinery phrasings.
@@ -7289,9 +7296,10 @@ _GAME_LEAK_SENTENCE_RE = re.compile(
       r"(?:interaction|event|scene|beat|consequence|decision|vote|state|move)s?\b))\b"
     r"|\b(?:advance|move|push) the game\b"
     r"|\brecord (?:this|the|that) (?:interaction|scene)\b"
-    r"|\bthe (?:player|user)\b(?:,?\s+\w+,)?\s+(?:has|is|was|will|'ll|wants|said|finished|just|now|needs|should)\b",
-    re.IGNORECASE,
+    r"|\bthe (?:player|user)\b(?:,?\s+\w+,)?\s+(?:has|is|was|will|'ll|wants|said|finished|just|now|needs|should)\b"
 )
+_GAME_LEAK_SENTENCE_RE = re.compile(_GAME_LEAK_SOURCE.replace("@@ENGINE_SYSTEM@@", _ENGINE_SYSTEM_ALT), re.IGNORECASE)
+_GAME_LEAK_SENTENCE_RE_GAME = re.compile(_GAME_LEAK_SOURCE.replace("@@ENGINE_SYSTEM@@", ""), re.IGNORECASE)
 
 # Sentence-START operator openers: in real GM narration the host/NPCs address the player as "you"
 # and never begin a sentence narrating their OWN process ("Actually wait, let me record…",
@@ -7340,6 +7348,8 @@ def _split_complete_sentences(buf: str, release_number_dot: bool = False):
     # ORW-455: also a bare "9." (the "15am" of "9.15am" is in the next chunk) - unless `release_number_dot`: the stream is being cut at a tool-call opener, so nothing more can follow and "He was 9." is a finished sentence
     mid_time = bool(re.search(r"\d\s?[ap]\.$", buf, re.IGNORECASE) or (not release_number_dot and re.search(r"(?<![\d.])\d{1,2}\.$", buf)))
     for m in re.finditer(r"[.!?](?=\s|$)|\n", buf):
+        if _TITLE_ABBREV_END_RE.search(buf[:m.end()]):  # ORW-1360 (R4-D8): never end a chunk on "Mr." / "Mrs." / "Ms." / "Dr.": the saved-text pass keeps it joined to what follows
+            continue
         # ORW-437: a buffer that ENDS at "3 a." / "9 p." is mid-time (the "m." is in the next chunk): that dot is not a boundary yet, or the two halves were judged as separate sentences
         # (the clock check never saw "3 a.m." and the stored-text mirror cut between them). The round's flush resolves it if nothing follows.
         if mid_time and m.end() == len(buf):
@@ -7460,7 +7470,7 @@ def _join_title_abbreviations(parts: list) -> list:
     return out
 
 
-def _scrub_game_leak(text: str, record_owner=_NO_RECORD) -> str:
+def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> str:
     """Drop whole sentences that are operator asides / tool-process narration; keep the rest
     verbatim (delimiters preserved). Used both on the live stream and on the saved message.
 
@@ -7477,9 +7487,12 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD) -> str:
     # ORW-540: stray call-tail closers / DSML tags first (they sit after the envelope's closing bracket), then the result-envelope wrapper.
     text = _cut_markup_keeping_one_space(_STRAY_CALL_CLOSER_RE, text)
     text = _strip_result_envelope(text)
-    parts = _join_title_abbreviations(re.split(r"(?<=[.!?\n;])", text))  # ORW-1360: "Mrs. Lopez ..." is one sentence, so a drop never leaves "Mrs." behind
+    parts = re.split(r"(?<=[.!?\n;])", text)
+    if game:
+        parts = _join_title_abbreviations(parts)  # ORW-1360: "Mrs. Lopez ..." is one sentence, so a drop never leaves "Mrs." behind
+    _leak_re = _GAME_LEAK_SENTENCE_RE_GAME if game else _GAME_LEAK_SENTENCE_RE  # ORW-1360 (R4-D3): `game` = a game turn
     def _keep_sentence(p: str) -> bool:
-        if _GAME_LEAK_SENTENCE_RE.search(p):
+        if _leak_re.search(p):
             return False
         if _GAME_LEAK_START_RE.match(p):
             return False
@@ -7499,11 +7512,17 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD) -> str:
     if record_owner is _NO_RECORD:
         return "".join(p for p in parts if _keep_sentence(p))
     kept_parts = []
+    _would_es = 0
     for p in parts:  # ORW-1208: the live-stream call records each sentence it removes (guard id, hash, chars; never the text); the saved-message call does not, so a cut is counted once
         if _keep_sentence(p):
             kept_parts.append(p)
+            if game and _ENGINE_SYSTEM_RE.search(p):
+                _would_es += 1
         elif p.strip():
             _guard_cuts.record_cut("leak-scrub", p, record_owner)
+    if _would_es:  # ORW-1360 (R4-D3): a count only, never the text
+        _guard_cuts.record_would_cut("leak-scrub-engine-system", _would_es)
+        logger.info(f"[orwell] game text kept: rule=leak-scrub-engine-system would_have_matched={_would_es}")
     return "".join(kept_parts)
 
 
@@ -11592,7 +11611,7 @@ async def _stream_agent_loop_impl(
                                 _visible_emitted_len = len(round_response)
                             _complete, _game_buf = _split_complete_sentences(_game_buf, release_number_dot=_opener_halt)
                             if _complete:
-                                _clean = _scrub_game_leak(_complete, record_owner=owner)
+                                _clean = _scrub_game_leak(_complete, record_owner=owner, game=True)
                                 # T0-5: the inline-planning/debugger-monologue scrub, gated on this
                                 # round's reasoning channel having come back empty (see the function's
                                 # docstring — a model WITH a genuine reasoning channel is untouched).
@@ -11632,7 +11651,7 @@ async def _stream_agent_loop_impl(
                                 if _clean and not _scene_broken:
                                     round_response, _clean, _rf_hit = _withhold_leading_refusal(owner, round_num, round_response, _clean, _round_emitted_text)
                                     _turn_refusal_withheld = _turn_refusal_withheld or _rf_hit
-                                    round_response, _clean, _ = _strip_fourth_wall(owner, round_num, round_response, _clean)  # ORW-1055
+                                    round_response, _clean, _ = _strip_fourth_wall(owner, round_num, round_response, _clean, _round_emitted_text)  # ORW-1055
                                     round_response, _clean, _ = _strip_leading_recital(owner, round_num, round_response, _clean, _round_emitted_text)
                                 if _clean:
                                     # A2: run the whole-scene circuit-breaker + 0065 Part C per-sentence
@@ -11916,7 +11935,7 @@ async def _stream_agent_loop_impl(
         # nothing the round produced is left unshown or leaks through.
         if _scrub_active and _game_buf:
             _pre_scrub_tail = _game_buf
-            _clean = _scrub_game_leak(_game_buf, record_owner=owner)
+            _clean = _scrub_game_leak(_game_buf, record_owner=owner, game=True)
             # T0-5: same inline-planning/debugger-monologue scrub as the mid-loop emit above.
             _clean = _scrub_inline_planning_leak(
                 _clean, reasoning_empty=not round_reasoning.strip(),
@@ -11942,7 +11961,7 @@ async def _stream_agent_loop_impl(
             if _clean and not _scene_broken and not _round_replay:
                 round_response, _clean, _rf_hit = _withhold_leading_refusal(owner, round_num, round_response, _clean, _round_emitted_text)
                 _turn_refusal_withheld = _turn_refusal_withheld or _rf_hit
-                round_response, _clean, _ = _strip_fourth_wall(owner, round_num, round_response, _clean)  # ORW-1055
+                round_response, _clean, _ = _strip_fourth_wall(owner, round_num, round_response, _clean, _round_emitted_text)  # ORW-1055
                 round_response, _clean, _ = _strip_leading_recital(owner, round_num, round_response, _clean, _round_emitted_text)
             if _round_replay:
                 pass  # a dropped replay round: nothing to guard or emit (and no cutaway line — it is not a board fabrication)
@@ -15163,7 +15182,7 @@ async def _stream_agent_loop_impl(
     # to the in-character retry recovery rather than a blank turn. (Non-game workspace turns keep the
     # raw re-emit — there is no game leak surface there.)
     if _from_reasoning and game_mode and full_response.strip():
-        _fr = _scrub_game_leak(full_response)
+        _fr = _scrub_game_leak(full_response, game=True)
         if _fr.strip():
             _fr_guarded = await _emit_guarded_scene(
                 _fr, owner, scene_broken=False, emitted_visible=False, cutaway_emitted=False)

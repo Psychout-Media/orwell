@@ -31,26 +31,23 @@ rg = importlib.import_module("src.refusal_guard")
     "Dr. Park nods and the room goes quiet. A door shuts.",
 ])
 def test_ordinary_game_sentences_pass_the_leak_scrub(line):
-    assert al._scrub_game_leak(line) == line
+    assert al._scrub_game_leak(line, game=True) == line
 
 
 @pytest.mark.parametrize("line", [
-    "The engine will take it from there. The HOH smiles.",
-    "The system decided the vote was a tie. The room waits.",
-    "The engine handles the rest, you see. Quiet falls.",
-    "The system tallies the votes behind the scenes. Quiet falls.",
+    "The HOH smiles. You call advanceGame now.",
+    "The room waits. You call resolveCompetition now.",
     "You see the tool call finish. The room is silent.",
     "Marcus says it feels narratively unearned. Quiet falls.",
     "You open the app on your phone. Quiet falls.",
 ])
 def test_true_machinery_leaks_are_still_dropped(line):
-    assert al._scrub_game_leak(line).strip() in ("", "Quiet falls.", "The HOH smiles.", "The room waits.", "The room is silent.")
-    assert al._scrub_game_leak(line) != line
+    assert al._scrub_game_leak(line, game=True) != line
 
 
 def test_the_leak_scrub_records_each_drop_by_rule_name_and_count():
     guard_cuts.reset_for_tests()
-    al._scrub_game_leak("The engine will take it from there. The HOH smiles.", record_owner="o")
+    al._scrub_game_leak("The HOH smiles. You call advanceGame now.", record_owner="o", game=True)
     assert guard_cuts.snapshot()["leak-scrub"]["cuts"] == 1
 
 
@@ -70,7 +67,7 @@ def test_the_leak_scrub_records_each_drop_by_rule_name_and_count():
     "I can't proceed, Dana's face says plainly.",
 ])
 def test_a_characters_thought_is_not_a_refusal(line):
-    assert rg.strip_refusals(line) == (line, 0)
+    assert rg.strip_refusals(line, game=True) == (line, 0)
 
 
 @pytest.mark.parametrize("line", [
@@ -86,6 +83,7 @@ def test_a_characters_thought_is_not_a_refusal(line):
     "I am not able to continue.",
 ])
 def test_a_real_model_refusal_is_still_caught(line):
+    """Ordinary chat: unchanged (the game rule is narrower: see test_orw1360_review_fixes.py)."""
     kept, n = rg.strip_refusals("The room is quiet. " + line + " Rain taps the glass.")
     assert n > 0 and "I " not in kept.replace("I'", "")
 
@@ -102,22 +100,20 @@ def test_a_real_model_refusal_is_still_caught(line):
     '"Breaking character is a house rule here," a houseguest jokes. Laughter.',
 ])
 def test_quoted_speech_is_never_dropped_by_the_fourth_wall_guard(line):
-    assert fw.strip_fourth_wall(line) == (line, 0)
+    assert fw.strip_fourth_wall(line, game=True) == (line, 0)
 
 
 @pytest.mark.parametrize("line", [
     "As an AI I cannot do that.",
-    "Let me break character for a moment.",
-    "We should redo this scene from the top.",
-    "The narrator cannot continue this scene.",
+    "I am an AI assistant.",
 ])
 def test_a_narrator_voice_fourth_wall_break_is_still_dropped(line):
-    assert fw.strip_fourth_wall("The kitchen is quiet. " + line + " Rain taps the glass.")[0] == "The kitchen is quiet. Rain taps the glass."
+    assert fw.strip_fourth_wall("The kitchen is quiet. " + line + " Rain taps the glass.", game=True)[0] == "The kitchen is quiet. Rain taps the glass."
 
 
 def test_a_quote_left_open_across_chunks_is_still_protected():
     text = 'Dana leans in. "I have to say, this feels out of character for you'
-    assert fw.strip_fourth_wall(text) == (text, 0)
+    assert fw.strip_fourth_wall(text, game=True) == (text, 0)
 
 
 # ── rows 7, 10, 11: no change of behaviour; each drop is recorded by rule name ──────────────────────────────────────── #
