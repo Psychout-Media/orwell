@@ -8,7 +8,7 @@ _REDO = "Ana Reed tops up the kettle."
 
 
 def _run(monkeypatch, redo, **kw):
-    """Returns (what the player's bubble ends up holding, continuation calls, stored round texts, rounds). ORW-1235: a redo replaces the whole first draft (a `reply_replace` event)."""
+    """Returns (what the player's bubble ends up holding, continuation calls, stored round texts, rounds). ORW-1235: the reply is held until checked, so a redo replaces the whole first draft and the player only ever receives the final text."""
     from test_orw1235_whole_reply import _shown
     from src import orwell_engine as oe
 
