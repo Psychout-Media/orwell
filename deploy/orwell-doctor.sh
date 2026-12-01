@@ -231,7 +231,7 @@ failed_units_check() {
 }
 
 # ORW-1207: one line from the front end's sync ledger (rows keyed by user): of the last 20 game turns, how many desynced, how many
-# carried a guard-held belt, how many an unvoiced-beat belt, and the narrator's tool calls. Warn when more than half desynced.
+# were re-grounded, had an unvoiced beat, had a forced advance, or had no narrator tool call. Warn when more than half desynced.
 # Read with python3 (no sqlite3 on the box); a missing or unreadable ledger is one info line.
 turn_health_check() {
   local f="${ORWELL_SYNC_LEDGER:-${APP_DIR}/frontend/data/orwell_sync_ledger.json}" line
@@ -250,16 +250,17 @@ def tools(r):
     return len(t) if isinstance(t, list) else 0
 n = len(rows)
 des = sum(1 for r in rows if r.get("desyncDetected") is True)
-held = sum(1 for r in rows if any("held" in k for k in belts(r)))
+rg = sum(1 for r in rows if any("reground" in k for k in belts(r)))
 unv = sum(1 for r in rows if any("unvoiced" in k for k in belts(r)))
-tc = sum(tools(r) for r in rows)
-print("%d %d %d %d %d" % (n, des, held, unv, tc))
+fa = sum(1 for r in rows if any(k.startswith("forced-") for k in belts(r)))
+nt = sum(1 for r in rows if tools(r) == 0)
+print("%d %d %d %d %d %d" % (n, des, rg, unv, fa, nt))
 PY
 )" || line=""
   [[ -n "$line" ]] || { info "turn health: sync ledger unreadable (${f##*/})"; return 0; }
-  local n des held unv tc
-  read -r n des held unv tc <<<"$line"
-  local msg="turn health (last 20 game turns): desync ${des}, guard-held ${held}, unvoiced beats ${unv}, narrator tool calls ${tc} (of ${n} turns)"
+  local n des rg unv fa nt
+  read -r n des rg unv fa nt <<<"$line"
+  local msg="turn health (last 20 game turns): desync ${des}, re-grounded ${rg}, unvoiced beats ${unv}, forced advances ${fa}, turns with no narrator tool call ${nt} (of ${n} turns)"
   if (( n > 0 && des * 2 > n )); then warn "$msg"; else info "$msg"; fi
 }
 

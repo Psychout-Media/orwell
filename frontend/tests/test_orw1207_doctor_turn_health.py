@@ -39,9 +39,9 @@ def _ledger(tmp_path, rows):
 
 
 def test_six_of_eight_desynced_warns(tmp_path):
-    out = _run("turn_health_check", tmp_path, _ledger(tmp_path, _turns(6, 8, {"ceremony-unvoiced-reground": 1}, ["a"])))
+    out = _run("turn_health_check", tmp_path, _ledger(tmp_path, _turns(6, 8, {"ceremony-unvoiced-reground": 1, "forced-advance:stall": 1})))
     assert out.startswith("warn: turn health (last 20 game turns): desync 6,"), out
-    assert "unvoiced beats 8" in out and "narrator tool calls 8" in out
+    assert "re-grounded 8" in out and "unvoiced beats 8" in out and "forced advances 8" in out and "no narrator tool call 8" in out
 
 
 def test_few_desynced_is_info(tmp_path):
