@@ -32,7 +32,7 @@ import { currentBeatCause } from "../../ports/BeatCause";
 import { applyClosedFacetGuard, monitorLegacyInkGuard } from "../../engine/facetDiff";
 import { humanizeIds, humanizeForRetrospective, tidyPathwaySlugs } from "./humanize";
 import { singlePickId } from "./decisionFields";
-import type { GameEvent } from "../../domain/event";
+import { sceneKindOf, type GameEvent } from "../../domain/event";
 import { assignRooms, zoneFor, type MovementIntent, type MovementPull } from "../../engine/presence";
 import { ROOM_EVENTS_MAX, classifyPlan, DIARY_RETURN_CUE, cueFor, isMoveCategory, kindForSource, type MoveCategory, type PublicKind, type RoomEvent } from "../../engine/roomEvents";
 import { moodWord, voiceFingerprint, repairVoiceConflicts } from "../../engine/voice";
@@ -3060,7 +3060,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.roleScenesCache?.n === events.length) return this.roleScenesCache.scenes;
     const SCENES = new Set(["conflict", "betrayal", "bonding", "showmance", "gossip", "strategy", "alliance", "conversation"]);
     const scenes: RoleScene[] = [];
-    for (const e of events.slice(-2 * ROLES.recentEvents)) if (SCENES.has(e.type) && e.witnessSet.length >= 2) scenes.push({ type: e.type, initiator: e.initiator, people: e.witnessSet, seenBy: e.houseLife?.seenBy ?? [] });
+    for (const e of events.slice(-2 * ROLES.recentEvents)) if (SCENES.has(e.type) && e.witnessSet.length >= 2) scenes.push({ type: sceneKindOf(e), /* ORW-833 */ initiator: e.initiator, people: e.witnessSet, seenBy: e.houseLife?.seenBy ?? [] });
     this.roleScenesCache = { n: events.length, scenes };
     return scenes;
   }
@@ -19049,7 +19049,7 @@ export class GameSessionAdapter implements GameSession {
     if (!c || c.n !== events.length) {
       const pairs = new Set<string>();
       for (const e of events) {
-        if (e.type !== "showmance" || e.witnessSet.length < 2) continue;
+        if (sceneKindOf(e) !== "showmance" || e.witnessSet.length < 2) continue; // ORW-833: a player's showmance scene too
         if (!e.witnessSet.includes(holder) && !(e.houseLife?.seenBy ?? []).includes(holder)) continue;
         const people = e.witnessSet.filter((x) => x !== holder);
         if (people.length === 2) pairs.add([...people].sort().join("|"));
@@ -19316,14 +19316,15 @@ export class GameSessionAdapter implements GameSession {
     const soothed = new Set<string>();
     for (let i = from; i < events.length; i++) {
       const e = events[i]!;
-      if ((e.type !== "bonding" && e.type !== "alliance" && e.type !== "showmance") || e.witnessSet.length < 2) continue;
+      const kind = sceneKindOf(e); // ORW-833
+      if ((kind !== "bonding" && kind !== "alliance" && kind !== "showmance") || e.witnessSet.length < 2) continue;
       for (const a of e.witnessSet) for (const b of e.witnessSet) if (a !== b) soothed.add(jealousyKey(a, b));
     }
     live.jealousyCursor = events.length;
     const scenes: SeenScene[] = [];
     for (let i = Math.max(0, events.length - BOND_JEALOUSY.window); i < events.length; i++) {
       const e = events[i]!;
-      if (SCENE_FOLDS.has(e.type) && e.witnessSet.length >= 2 && (e.houseLife || e.witnessSet.length <= 4)) scenes.push({ witnessSet: e.witnessSet, ...(e.houseLife?.seenBy ? { seenBy: e.houseLife.seenBy } : {}) });
+      if (SCENE_FOLDS.has(sceneKindOf(e)) && e.witnessSet.length >= 2 && (e.houseLife || e.witnessSet.length <= 4)) scenes.push({ witnessSet: e.witnessSet, ...(e.houseLife?.seenBy ? { seenBy: e.houseLife.seenBy } : {}) });
     }
     const overlay = live.jealousy;
     if (overlay) for (const [k, j] of Object.entries(overlay)) if (soothed.has(jealousyKey(k.split("|")[0]!, j.close))) j.value = 0; // handled: a bonding scene with the close friend came first
@@ -23106,14 +23107,15 @@ export class GameSessionAdapter implements GameSession {
       const pairs = new Map<string, number>();
       const net = new Map<string, number>();
       for (const e of events) {
-        const valence = Object.hasOwn(OWN_VIEW.sceneValence, e.type) ? OWN_VIEW.sceneValence[e.type]! : 0;
+        const kind = sceneKindOf(e); // ORW-833: a player scene counts by its kind, as an NPC pair's does
+        const valence = Object.hasOwn(OWN_VIEW.sceneValence, kind) ? OWN_VIEW.sceneValence[kind]! : 0;
         if (valence === 0) continue;
         const inScene = e.witnessSet.includes(holder);
         if (!inScene && !(e.houseLife?.seenBy ?? []).includes(holder)) continue; // ORW-539 v2: a scene they were in OR saw from the same room
         const people = e.witnessSet.filter((x) => x !== holder);
         if (people.length !== 2) continue;
         const k = [...people].sort().join("|");
-        if (e.type === "bonding" || e.type === "showmance") pairs.set(k, (pairs.get(k) ?? 0) + 1);
+        if (kind === "bonding" || kind === "showmance") pairs.set(k, (pairs.get(k) ?? 0) + 1);
         net.set(k, (net.get(k) ?? 0) + valence); // ORW-596: every warm or cold scene between them the holder saw
       }
       cache = { n: events.length, pairs, net };
