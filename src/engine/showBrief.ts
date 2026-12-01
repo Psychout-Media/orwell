@@ -125,7 +125,7 @@ const QUIETING_QUIET_MINUTES = 120;
  * Build the brief for this turn, or `undefined` when there is nothing to brief (pre-game, the player out of the
  * house, no whereabouts). `req` carries only the FE's optional echoes; the facts come from `view`.
  */
-export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, canonSection?: (room: Room) => string | undefined, threadLines?: readonly string[], openLedgerSection?: (hereIds: readonly EntityId[]) => string | undefined, usedSection?: (hereIds: readonly EntityId[]) => string | undefined, doingNow?: (hereIds: readonly EntityId[], room: Room) => string | undefined): ShowBriefView | undefined {
+export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, canonSection?: (room: Room) => string | undefined, threadLines?: readonly string[], openLedgerSection?: (hereIds: readonly EntityId[]) => string | undefined, usedSection?: (hereIds: readonly EntityId[]) => string | undefined, doingNow?: (hereIds: readonly EntityId[], room: Room) => string | undefined, voicedMoves?: ReadonlyMap<EntityId, { dir: "in" | "out" }>): ShowBriefView | undefined {
   if (!view.started || !view.player) return undefined;
   const wa = view.whereabouts;
   if (!wa || !isRoom(wa.room)) return undefined;
@@ -233,8 +233,17 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
     }
     // ORW-1160 / ORW-1251: every exit and entrance in the player's room is engine truth to voice in THIS reply, once, before anything else.
     const sameRoom = seen.room === wa.room; // when the PLAYER moved, nobody else "left": the move itself is the change
-    const goneNow = !sameRoom ? [] : left.map((id) => { const at = visible.get(id); return `${name(id)} left${at ? ` (heading to ${room(at)})` : ""}`; });
-    const cameNow = !sameRoom ? [] : arrived.map((id) => `${name(id)} walked in`);
+    // Only what the player has NOT been shown yet: a move the narration itself made and the engine adopted (`voicedMoves`), and the premiere arrival already voiced, were seen on the page.
+    const premEnt = (view.premiere as { entrance?: { voiced?: boolean; justArrived?: { id?: string } } } | null | undefined)?.entrance;
+    const premVoicedId = premEnt?.voiced ? premEnt.justArrived?.id : undefined;
+    const unshownArrived = arrived.filter((id) => voicedMoves?.get(id)?.dir !== "in" && id !== premVoicedId);
+    const unshownLeft = left.filter((id) => voicedMoves?.get(id)?.dir !== "out");
+    const whole = (n: number) => n >= 3 && n >= active.length; // the whole house moves: one line, not a list
+    const goneNow = !sameRoom || !unshownLeft.length ? [] : whole(unshownLeft.length) ? ["everyone left"] : [capped(unshownLeft.map((id) => {
+      const at = visible.get(id);
+      return `${name(id)} ${asleepSet.has(id) ? "went to bed" : at === "diary-room" ? "was called to the diary room" : at ? `left (heading to ${room(at)})` : "left the room"}`;
+    }))];
+    const cameNow = !sameRoom || !unshownArrived.length ? [] : whole(unshownArrived.length) ? ["everyone walked in"] : [capped(unshownArrived.map((id) => `${name(id)} walked in`))];
     if (goneNow.length || cameNow.length) changed.push(`- Show in this reply, once, in a clause, before anything else happens: ${[...goneNow, ...cameNow].join("; ")}. These are facts of the room to voice, in your own words.`);
     const movedInView = byPlace([...visible.keys()].filter((id) => !hereSet.has(id) && before.has(id) && !seen.here.includes(id) && before.get(id) !== visible.get(id)), (id) => visible.get(id)!);
     if (movedInView.length) changed.push(`- Moved within view: ${capped(movedInView.map((id) => `${name(id)} from ${room(before.get(id)!)} to ${room(visible.get(id)!)}`))}.`);

@@ -8057,6 +8057,8 @@ export class GameSessionAdapter implements GameSession {
    * (`approachAsked`) holds too. Memory-only, bounded (see `conversationTether.ts`): a restart forgets it and the talk is simply no longer held.
    */
   private convoTether = new Map<EntityId, TetherMark>();
+  /** ORW-1160: houseguest moves into or out of the player's room that the NARRATION made and the engine adopted since the last brief; the brief does not tell the narrator to show these again. Memory-only (a restart drops it). */
+  private narratedMoves = new Map<EntityId, { dir: "in" | "out" }>();
   private tetherMark(ids: readonly EntityId[], turn = this.playerTurnNo): void {
     for (const id of ids) {
       if (id === PLAYER) continue;
@@ -8926,6 +8928,7 @@ export class GameSessionAdapter implements GameSession {
     if (dest === this.presence.get(this.house.player.id)) this.tetherMark([id]); else this.convoTether.delete(id);
     if (here === dest) return { status: "noop", whereabouts: this.whereabouts() };
     // OPEN set only — `presenceBase` is deliberately NOT touched (calibration neutrality, see above).
+    { const pr = this.presence.get(this.house.player.id); if (dest === pr) this.narratedMoves.set(id, { dir: "in" }); else if (here === pr) this.narratedMoves.set(id, { dir: "out" }); else this.narratedMoves.delete(id); }
     this.presence.set(id, dest);
     (this.presenceTenure ??= new Map()).set(id, 0); // a fresh arrival
     // 0077: a NARRATED relocation the player can see into a closed room is tracked, same as a drift.
@@ -23632,7 +23635,8 @@ export class GameSessionAdapter implements GameSession {
       // reads or prints game content; the output is otherwise byte-identical.
       const played = this.live?.playedGame === true;
       try {
-        showBrief = buildShowBrief(narrView, req.brief, this.roomCanonEnabled && played ? (room) => roomCanonSection(room, activeCanon(this.canonLedger)) : undefined, played ? this.openThreadLines() : undefined, this.openLedgerEnabled && played ? (here) => openLedgerSection(this.openLedger, here, (id) => this.nameOf(id as never), this.beatSeq, { day: this.ledgerDay() ?? 1, ...(this.live?.timeOfDay ? { part: this.live.timeOfDay } : {}) }) : undefined, this.narrationUsageEnabled && played ? (here) => narrationUsageSection(this.narrationUse, here as readonly string[], (id) => this.nameOf(id as never), narrationAnchor(this.gameSeed ?? 0, this.narrationUse.turns)) : undefined, played ? (here, rm) => doingNowSection(this.live?.routines, here, rm, this.live?.timeOfDay, (id) => this.nameOf(id as never)) : undefined);
+        showBrief = buildShowBrief(narrView, req.brief, this.roomCanonEnabled && played ? (room) => roomCanonSection(room, activeCanon(this.canonLedger)) : undefined, played ? this.openThreadLines() : undefined, this.openLedgerEnabled && played ? (here) => openLedgerSection(this.openLedger, here, (id) => this.nameOf(id as never), this.beatSeq, { day: this.ledgerDay() ?? 1, ...(this.live?.timeOfDay ? { part: this.live.timeOfDay } : {}) }) : undefined, this.narrationUsageEnabled && played ? (here) => narrationUsageSection(this.narrationUse, here as readonly string[], (id) => this.nameOf(id as never), narrationAnchor(this.gameSeed ?? 0, this.narrationUse.turns)) : undefined, played ? (here, rm) => doingNowSection(this.live?.routines, here, rm, this.live?.timeOfDay, (id) => this.nameOf(id as never)) : undefined, played ? this.narratedMoves : undefined);
+        this.narratedMoves.clear(); // ORW-1160: each narrated move is handed to the brief once (the next brief's seen state then holds it)
         if (!showBrief && played && view.started && view.player && view.whereabouts) this.noteBriefFailure("empty");
       } catch {
         showBrief = undefined;
