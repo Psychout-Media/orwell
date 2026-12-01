@@ -140,3 +140,35 @@ def test_the_chat_splice_mounts_the_waiting_spinner_for_an_observer_on_the_in_fl
     body = body[:body.index("\n}\n")]
     assert "chatState._streamSessionId" in body and "_wsEnsureRound()" in body and "_mountThinkingSpinner(round.holder)" in body and "!round.reply" in body
     assert "window.addEventListener('orwell:ws-run-inflight', _onWsRunInFlight)" in chat
+
+
+def test_a_stopped_or_failed_run_ends_with_the_end_of_run_signal_for_observers(run):
+    """REVIEW-U: Stop during a held reply left an observing window's spinner and live lock up (no end-of-run signal). A stopped run, like a failed one, now ends
+    with the same `[DONE]` every observer settles on. (A run that ends on the fallback line finishes normally and already ends with it.)"""
+    async def main():
+        canon = H.seed_live_game(None, "live-canon")
+        gate = asyncio.Event()
+        H.push_run(canon, [H.sse_delta("x"), H.sse_done()], gate=gate, release_after=0)
+        await asyncio.sleep(0)
+        assert agent_runs.stop(canon) is True
+        for _ in range(400):
+            if agent_runs.get_status(canon) != "running":
+                break
+            await asyncio.sleep(0.005)
+        r = agent_runs._RUNS[canon]
+        assert r.status == "stopped" and r.buffer and r.buffer[-1].startswith("data: [DONE]"), r.buffer
+
+        async def boom():
+            raise RuntimeError("narrator failed")
+            yield  # pragma: no cover
+        agent_runs.start("live-canon-2", boom())
+        for _ in range(400):
+            if agent_runs.get_status("live-canon-2") not in (None, "running"):
+                break
+            await asyncio.sleep(0.005)
+        r2 = agent_runs._RUNS["live-canon-2"]
+        assert r2.status == "error" and r2.buffer[-1].startswith("data: [DONE]")
+        gate.set()
+        await H.aclose_runs()
+
+    run(main())

@@ -611,3 +611,73 @@ def test_a_joiner_during_a_held_reply_waits_then_converges(_stack):
             browser.close()
     finally:
         release.set()  # never leave the stub's stream open
+
+
+_SPINNERS_JS = "() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length"
+_LIVE_JS = """() => { const cm = window.chatModule, sm = window.sessionModule; const cur = sm && sm.getCurrentSessionId && sm.getCurrentSessionId();
+  const btn = document.querySelector('.send-btn');
+  return { live: !!(cm && cm.hasActiveStream && cm.hasActiveStream(cur)), mode: btn && btn.getAttribute('data-mode'),
+           spinners: document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length }; }"""
+
+
+def _type_send(page, text):
+    page.wait_for_function("() => { const m = document.querySelector('#message'); return !!m && !m.disabled; }", timeout=60000)
+    page.click("#message")
+    page.fill("#message", text)
+    page.keyboard.press("Enter")
+
+
+@pytest.mark.flaky(reruns=0)
+def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
+    """ORW-1235 (REVIEW-U): the player sends (one spinner, never two, while the reply is held), reloads during the hold (the window is now an OBSERVER of its
+    own run) and presses Stop: the waiting spinner goes, the window is not left 'live', and it can send again. A stopped run must end for observers too."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    assert canon, "the module stack has a canonical game session (bound by the earlier turns)"
+    release = threading.Event()
+    try:
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except Exception as e:
+                pytest.skip(f"chromium unavailable: {e}")
+            ctx = browser.new_context()
+            ctx.add_init_script(_INFLIGHT_PROBE)
+            page = ctx.new_page()
+            page.goto(fbase + "/", wait_until="load", timeout=30000)
+            page.wait_for_function("(id) => window.sessionModule && window.sessionModule.getCurrentSessionId() === id", arg=canon, timeout=30000)
+
+            STUB.script.append({"deltas": ["stopme-00. stopme-01."], "delay": 0, "gate": release})
+            _type_send(page, "Look out of the window for a while.")
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            most = 0
+            for _ in range(8):  # the sender's own wait: one spinner, never a second one from the in-flight signal
+                most = max(most, page.evaluate(_SPINNERS_JS))
+                page.wait_for_timeout(250)
+            assert most == 1, f"the sending window showed {most} spinners while its reply was held"
+
+            page.reload(wait_until="load", timeout=30000)  # now an observer of its own run
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 1", timeout=30000)
+
+            stopped = _post_json(fbase, f"/api/chat/stop/{canon}", {})
+            assert stopped.get("stopped") is True, f"the held run was not stoppable: {stopped}"
+            try:
+                page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 0", timeout=20000)
+            except Exception:
+                raise AssertionError(f"the observing window kept its waiting spinner after Stop: {page.evaluate(_LIVE_JS)}")
+            page.wait_for_function(
+                "() => { const cm = window.chatModule, sm = window.sessionModule; const cur = sm && sm.getCurrentSessionId && sm.getCurrentSessionId(); return !(cm && cm.hasActiveStream && cm.hasActiveStream(cur)); }",
+                timeout=20000)
+            assert "stopme" not in " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"]), "a stopped held reply is never shown"
+
+            release.set()
+            STUB.script.append({"deltas": ["after-stop reply."], "delay": 0})
+            _type_send(page, "Never mind, sit down instead.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('after-stop reply'))",
+                                   timeout=60000)
+            browser.close()
+    finally:
+        release.set()
