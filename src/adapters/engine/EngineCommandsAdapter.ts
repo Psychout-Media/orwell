@@ -817,7 +817,10 @@ export class EngineCommandsAdapter implements EngineCommands {
     // of an already-portrayed houseguest is metered against the per-turn + per-week caps so a looping
     // model / button-masher / public-exposure abuser has an engine-side spend ceiling. Refused past the
     // cap with a typed `EngineRefusal` (HTTP 400) so the FE generation loop can stop re-shooting.
-    if (!IMAGE_BUDGET.moveInPortraitExempt || this.hasPriorImageFor(req.houseguestId)) {
+    // ORW-1386: before the first competition, a houseguest's FIRST re-shoot (the face redone once their authored look landed) is exempt too: casting has no player turns,
+    // so the per-turn cap would count the whole cast's re-shoots as one turn and lose their "shown" records. At most one per houseguest; the image is already made and paid for.
+    const priorShown = this.priorImagesFor(req.houseguestId);
+    if (!IMAGE_BUDGET.moveInPortraitExempt || (priorShown > 0 && !(priorShown === 1 && this.beforeFirstCompetition()))) {
       const turnKey = this.currentBeatKey();
       if (turnKey !== this.imageTurnKey) { this.imageTurnKey = turnKey; this.imageTurnCount = 0; }
       const weekKey = String((this.boardProvider?.() as { week?: number } | undefined)?.week ?? "");
@@ -845,13 +848,18 @@ export class EngineCommandsAdapter implements EngineCommands {
   }
 
   /**
-   * IMG-NEW-1 exemption: has this houseguest ALREADY had an image shown? The first image per
-   * houseguest is the move-in/season-start portrait (exempt from the budget); a second or later one is
-   * a metered RE-generation. Reads the persisted `image-shown` log (the same `content` `recordImageBeat`
-   * writes), so the exemption stays correct across a restart even though the in-memory tallies reset.
+   * IMG-NEW-1 exemption: how many images of this houseguest have been shown. The first per houseguest is the move-in/season-start portrait (exempt from the budget); a later one is
+   * a metered RE-generation (but see ORW-1386 above). Reads the persisted `image-shown` log (the same `content` `recordImageBeat` writes), so the exemption stays correct across a
+   * restart even though the in-memory tallies reset.
    */
-  private hasPriorImageFor(houseguestId: EntityId): boolean {
+  private priorImagesFor(houseguestId: EntityId): number {
     const marker = `image shown to the player: ${houseguestId} (`;
-    return this.events.query({ type: "image-shown" }).some((e) => e.content.startsWith(marker));
+    return this.events.query({ type: "image-shown" }).filter((e) => e.content.startsWith(marker)).length;
+  }
+
+  /** ORW-1386: week 1 with no head of household yet. Unknown board (no provider) counts as not before. */
+  private beforeFirstCompetition(): boolean {
+    const board = this.boardProvider?.() as { week?: number; hoh?: unknown } | undefined;
+    return board?.week === 1 && !board.hoh;
   }
 }
