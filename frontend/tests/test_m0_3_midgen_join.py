@@ -788,8 +788,12 @@ def test_a_reload_with_a_slow_socket_shows_one_waiting_indicator(_stack):
             page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
 
             page.add_init_script(_SLOW_SOCKET)
+            page.add_init_script(_INFLIGHT_PROBE)
             page.reload(wait_until="load", timeout=30000)
             page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            # the waiting state is the socket's own: never an indicator drawn before the socket said a reply is being written (the other face of the same race:
+            # test_a_joiner_during_a_held_reply_waits_then_converges saw a waiting state with no in-flight signal behind it)
+            assert page.evaluate("() => window.__inflight || 0") >= 1, "a waiting indicator was drawn before the socket's in-flight signal"
             counts = []
             for _ in range(24):
                 counts.append(page.evaluate(_SPINNERS_JS))
