@@ -79,7 +79,7 @@ def test_apply_with_prefetched_raw_makes_no_llm_call_and_keeps_write_order(monke
 
     async def go():
         ok = await al._auto_move_player("n", "u", "http://x", "m", {}, "bob", raw='{"room":"kitchen"}')
-        n = await al._auto_move_npc("n", "u", _HOUSE, "http://x", "m", {}, "bob",
+        n = await al._auto_move_npc("They head out to the backyard.", "u", _HOUSE, "http://x", "m", {}, "bob",  # ORW-1072: the destination is named
                                     raw='{"moves":[{"id":"npc:1","room":"backyard"}]}')
         return ok, n
 
