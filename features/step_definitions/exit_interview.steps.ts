@@ -73,6 +73,8 @@ Then("every staged eviction has a recorded exit interview", function (this: BbWo
   // ORW-1195 (Ryne 2026-12-01): the Final HOH's eviction (third place) has no ballots but gets the same exit interview, so it joins the voted evictees.
   const order = ((this.xiSession!.snapshot() as { live?: { evictionOrder?: string[] } }).live?.evictionOrder ?? []) as string[];
   evicted.add(order[order.length - 1]!);
+  // ORW-1116: a battle-back returnee who never leaves again has no exit left to interview (the first one was voided with the eviction), though that week's ballots stay on the record.
+  for (const id of ((this.xiSession!.snapshot() as { live?: { active?: string[] } }).live?.active ?? [])) evicted.delete(id);
   assert.deepEqual([...new Set(interviews.map((x) => x.evictee.id))].sort(), [...evicted].sort());
 });
 Then("each is a first-person account with a legal posture", function (this: BbWorld) {

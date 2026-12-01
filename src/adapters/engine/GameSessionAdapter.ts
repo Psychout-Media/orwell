@@ -2866,12 +2866,12 @@ export class GameSessionAdapter implements GameSession {
    * 0154 trigger 1: the eviction count has just become PUBLIC (the staged reveal's last ballot). Reads the public count only (who left, how many votes read "evict", who was eligible) - never a ballot.
    * Every "I voted to keep <the evictee>" told this week that the count rules out is a caught lie.
    */
-  evictionCountPublic(tally: PublicTally): void {
+  evictionCountPublic(tally: PublicTally, voteWeek: number | undefined = this.live?.week): void {
     if (!this.liesCaughtWriting || !this.live?.claims) return;
     const live = this.live;
     const believed = (holder: EntityId, claimId: string): boolean => (live.beliefs?.[holder] ?? []).some((b) => plantedBy(b, claimId) && !b.refuted) // ORW-591: a repeat that joined an earlier belief is found too;
     for (const c of live.claims!.items) {
-      if (c.week !== live.week || c.listener === PLAYER || !voteCountRulesOut(tally, c)) continue;
+      if ((c.voteWeek ?? c.week) !== voteWeek || c.listener === PLAYER || !voteCountRulesOut(tally, c)) continue; // ORW-1387: this count judges only claims about this vote
       if (!believed(c.listener, c.id)) continue;   // already caught
       this.catchLie({ holder: c.listener, liar: c.speaker, claimId: c.id, confidence: CAUGHT_LIE.impossible });
     }
@@ -2879,7 +2879,7 @@ export class GameSessionAdapter implements GameSession {
     // ones they trust least (a deduction, it can be wrong). Only claims they still believe; once caught, never again.
     const byListener = new Map<EntityId, SpokenClaim[]>();
     for (const c of live.claims!.items) {
-      if (c.week !== live.week || c.listener === PLAYER || c.kind !== "voted-to-keep" || c.object !== tally.evictee || !believed(c.listener, c.id)) continue;
+      if ((c.voteWeek ?? c.week) !== voteWeek || c.listener === PLAYER || c.kind !== "voted-to-keep" || c.object !== tally.evictee || !believed(c.listener, c.id)) continue;
       (byListener.get(c.listener) ?? byListener.set(c.listener, []).get(c.listener)!).push(c);
     }
     for (const [holder, heard] of [...byListener].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -2999,7 +2999,7 @@ export class GameSessionAdapter implements GameSession {
       });
       if (!said) continue;
       // The evictee has just left the house, so the claim is told against the house as it stood at the vote.
-      const told = this.tellClaimIn(said.claim, [...listeners, ...nominees.filter((n) => !listeners.includes(n))]);
+      const told = this.tellClaimIn(said.claim, [...listeners, ...nominees.filter((n) => !listeners.includes(n))], rec.week);
       if (!told) continue;
       out.push(told);
       if (told.listener === PLAYER) {
@@ -3018,17 +3018,17 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     // The count was public before anyone spoke: a vote claim it rules out (a unanimous count, "I voted to keep" the evictee) is caught the moment it is told (0154 trigger 1; the PUBLIC tally only, never a ballot).
-    if (out.length > 0) this.evictionCountPublic({ evictee: rec.evictee, evictVotes: Object.values(rec.voteOf).filter((t) => t === rec.evictee).length, voters: Object.keys(rec.voteOf) });
+    if (out.length > 0) this.evictionCountPublic({ evictee: rec.evictee, evictVotes: Object.values(rec.voteOf).filter((t) => t === rec.evictee).length, voters: Object.keys(rec.voteOf) }, rec.week);
     if (log.items.length === 0) delete live.claims;
     return out;
   }
   /** `tellClaim` against an explicit house (vote talk names the evictee, who has already left `livingIds()`). */
-  private tellClaimIn(input: ClaimInput, living: readonly EntityId[]): SpokenClaim | undefined {
+  private tellClaimIn(input: ClaimInput, living: readonly EntityId[], voteWeek?: number): SpokenClaim | undefined {
     const live = this.live!;
     const log = (live.claims ??= { seq: 0, items: [] });
     const beliefs = this.npcBeliefsEnabled ? (live.beliefs ??= {}) : undefined;
     return tellClaim(log, beliefs, input, {
-      week: live.week, ...(live.dayNumber !== undefined ? { day: live.dayNumber } : {}), living,
+      week: live.week, ...(live.dayNumber !== undefined ? { day: live.dayNumber } : {}), ...(voteWeek !== undefined ? { voteWeek } : {}), living,
       trustOf: (listener, speaker) => this.rel.edge(listener, speaker).trust,
       credited: (listener, speaker) => this.reliabilityReader?.(listener).has(speaker) ?? false,
       ...(BELIEF_RULES.strength === "full" ? { credulity: (listener: EntityId) => this.credulityOf(listener) } : {}), // 0160

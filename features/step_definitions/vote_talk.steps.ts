@@ -97,13 +97,11 @@ Then("a lie the public count rules out is caught, and one it does not is believe
   assert.ok(pick, "no vote claim about an evictee to check the catch on");
   const { x, c, rec } = pick!;
   const voters = Object.keys(rec.voteOf);
-  const adapter = x.s as unknown as { evictionCountPublic(t: { evictee: string; evictVotes: number; voters: string[] }): void };
-  const L = live(x.s) as unknown as { week: number }, nowWeek = L.week;
-  L.week = c.week; // the catch reads this week's claims: put the clock back to the week the claim was told in (a test seam)
-  adapter.evictionCountPublic({ evictee: rec.evictee, evictVotes: voters.length - 1, voters });
+  const adapter = x.s as unknown as { evictionCountPublic(t: { evictee: string; evictVotes: number; voters: string[] }, voteWeek: number): void };
+  const about = c.voteWeek ?? c.week; // ORW-1387: the count judges the claims about its own vote
+  adapter.evictionCountPublic({ evictee: rec.evictee, evictVotes: voters.length - 1, voters }, about);
   assert.ok(!planted(x, c)!.refuted, "a split public count caught a claim it cannot settle");
-  adapter.evictionCountPublic({ evictee: rec.evictee, evictVotes: voters.length, voters });
-  L.week = nowWeek;
+  adapter.evictionCountPublic({ evictee: rec.evictee, evictVotes: voters.length, voters }, about);
   assert.ok(planted(x, c)!.refuted, "the unanimous public count did not refute the keep-claim");
   assert.ok(beliefs(x, c.listener).some((b) => b.kind === "lied-to-me" && b.subject === c.speaker && !b.refuted), "the listener does not believe the speaker lied to them");
 });
