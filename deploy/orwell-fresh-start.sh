@@ -183,13 +183,23 @@ do_update() {
   phase_end update
 }
 
+# ORW-1207: true when the doctor's output says "degraded" and every reason line is an auxiliary one-shot unit (not a core service, not turn health): the game itself is fine.
+doctor_degraded_only_aux() {
+  local doc="$1" n_all n_aux
+  grep -qE '^VERDICT: degraded' <<<"$doc" || return 1
+  n_all="$(grep -cE '^  reason: ' <<<"$doc")"; n_aux="$(grep -cE '^  reason: auxiliary unit failed: ' <<<"$doc")"
+  [[ "$n_all" -ge 1 && "$n_all" -eq "$n_aux" ]]
+}
+
 # ── postcheck ───────────────────────────────────────────────────────────────────────────────────────────────
 do_postcheck() {
   need_app
   phase_start "post-checks"
   local since; since="$(state_get UPDATE_AT)"; since="${since:-$(date -u -d '-30 minutes' +%FT%TZ)}"
-  local verdict; verdict="$(bash "$DEPLOY/orwell-doctor.sh" --status 2>&1 | grep -E '^VERDICT' | tail -1)"
-  [[ "$verdict" == *healthy* ]] && pass "doctor: ${verdict}" || fail "doctor: ${verdict:-no verdict line}"
+  local doc verdict; doc="$(bash "$DEPLOY/orwell-doctor.sh" --status 2>&1)"; verdict="$(grep -E '^VERDICT' <<<"$doc" | tail -1)"
+  if [[ "$verdict" == *healthy* ]]; then pass "doctor: ${verdict}"
+  elif doctor_degraded_only_aux "$doc"; then pass "doctor: ${verdict}"; warn "doctor: only auxiliary units failed (the game services are fine): $(grep -E '^  reason: ' <<<"$doc" | sed 's/^  reason: //' | paste -sd';' -)"
+  else fail "doctor: ${verdict:-no verdict line}"; fi
   if bash "$DEPLOY/orwell-ready.sh" >/tmp/orwell-fresh-ready.txt 2>&1; then pass "ready: READY"; else fail "ready: $(grep -E 'NOT READY' /tmp/orwell-fresh-ready.txt | head -2 | tr '\n' ' ')"; fi
   # the one-time migration line appears only on the boot that migrates; otherwise the routing is already direct (host only, never the key)
   if [[ "$(journalctl -u "$FRONTEND_SVC" --since "$since" --no-pager 2>/dev/null | grep -c '\[text-routing\] migrated saved text selections')" -ge 1 ]]; then

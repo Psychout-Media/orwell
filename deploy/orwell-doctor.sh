@@ -226,10 +226,17 @@ slow_steps_check() {
 # ORW-1207: "healthy" said nothing about a failed orwell-* unit or about how the game's turns went. Any orwell-* unit in the systemd
 # failed state is a warning that names it (a stale one is cleared with `systemctl reset-failed <unit>`).
 failed_units_check() {
-  local failed
+  local failed core="" aux="" u
   failed="$(systemctl list-units 'orwell-*' --state=failed --no-legend --plain 2>/dev/null | awk 'NF {print $1}' | paste -sd' ' -)"
-  [[ -z "$failed" ]] || DEGRADED_REASONS+=("systemd unit(s) in failed state: ${failed}")
-  [[ -z "$failed" ]] || warn "systemd unit(s) in failed state: ${failed} (check: systemctl status <unit>; journalctl -u <unit>; clear a stale one: systemctl reset-failed <unit>)"
+  # ORW-1207: the core services (front end, engine) failing is "still broken"; a failed auxiliary one-shot unit (an update runner, a backup) alone is "degraded", one named reason per unit
+  for u in $failed; do
+    case "${u%.service}" in
+      "${ENGINE_SVC:-orwell-engine}"|"${FRONTEND_SVC:-orwell-frontend}") core+="${core:+ }${u}" ;;
+      *) aux+="${aux:+ }${u}"; DEGRADED_REASONS+=("auxiliary unit failed: ${u}") ;;
+    esac
+  done
+  [[ -z "$core" ]] || fail "core service in failed state: ${core} (check: systemctl status <unit>; journalctl -u <unit>)"
+  [[ -z "$aux" ]] || warn "auxiliary systemd unit(s) in failed state: ${aux} (check: systemctl status <unit>; journalctl -u <unit>; clear a stale one: systemctl reset-failed <unit>)"
 }
 
 # ORW-1207: one line from the front end's sync ledger (rows keyed by user): of the last 20 game turns, how many desynced, how many
@@ -685,6 +692,15 @@ final_verdict() {
   return $((fails + nreasons))
 }
 
+# ORW-1207: after a repair action the verdict comes from the state AFTER it: the reasons collected before the restart are dropped and the checks that produce them run again
+# (`fails` already holds the post-bounce picture: a failed wait inside bounce counted itself).
+recheck_after_repair() {
+  echo "==> re-checking after the repair"
+  DEGRADED_REASONS=()
+  failed_units_check
+  turn_health_check
+}
+
 # ---- main ------------------------------------------------------------------------------
 case "$MODE" in
   --status)
@@ -694,6 +710,7 @@ case "$MODE" in
     diagnose
     fails=$SEASON_HOLD_FAILS  # the pre-bounce picture is informational; the verdict is post-bounce health, plus a stuck season hold (a restart re-holds)
     bounce || true
+    recheck_after_repair
     ;;
   --fix|*)
     diagnose
@@ -701,6 +718,7 @@ case "$MODE" in
       echo "==> $((fails - SEASON_HOLD_FAILS)) problem(s) found — bouncing"
       fails=$SEASON_HOLD_FAILS   # a stuck season hold is not cured by a restart (it re-holds); it stays in the verdict
       bounce || true
+      recheck_after_repair
     else
       echo "==> everything healthy — nothing to fix (use --bounce to force a restart)"
     fi
