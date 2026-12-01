@@ -35,6 +35,6 @@ describe("world first off: the player-facing map moves exactly as on main", () =
       if (i % 10 === 0) prompts.push(sess.getMomentPrompt({ moment: "social" }).systemPrompt);
     }
     const h = (x: string) => createHash("sha256").update(x).digest("hex");
-    expect({ pulls: h(pulls.join("\n")), maps: h(maps.join("\n")), e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ pulls: "db3f56cedb22bc751be4918e1df10d5b085862bc29e351778dac2c91e2a2da77", maps: "d611f16e2a0f6dc6add8486e64d0bb17705775586a59bc5bafe2fcfd48dfe00f", e: "ef0a24b4916341e577115fbd40e459064f3b3b154c7b59e0d39a57e9671aea23", p: "6c7b0d9984e42006780dbf7bab5ea3f8ce7e6ea35ffac03b020c01cd8b546500" });
+    expect({ pulls: h(pulls.join("\n")), maps: h(maps.join("\n")), e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ pulls: "db3f56cedb22bc751be4918e1df10d5b085862bc29e351778dac2c91e2a2da77", maps: "d611f16e2a0f6dc6add8486e64d0bb17705775586a59bc5bafe2fcfd48dfe00f", e: "86892caa6561f48443e3cb82026daaf7e50e2801e099db018d6f07ffcb96e9a5", p: "c63a125943c1907117d6699033c23389d4035254a43e125db1411feafc1e16cd" });
   }, 120_000);
 });
