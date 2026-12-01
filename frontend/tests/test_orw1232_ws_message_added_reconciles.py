@@ -39,7 +39,7 @@ global.window = {
     onFrame: (ch, fn) => { (handlers[ch] = handlers[ch] || []).push(fn); },
   },
   chatModule: { softReloadHistory: (id) => { reloads.push(id); return Promise.resolve(); } },
-  sessionModule: { currentSession: () => "sess-A", getCurrentSession: () => "sess-A", selectSession: () => Promise.resolve() },
+  sessionModule: { getCurrentSessionId: () => "sess-A", selectSession: () => Promise.resolve() },
   document: { body: { dataset: { gameBuild: "1" } } },
 };
 global.document = { readyState: "complete", addEventListener: () => {}, body: window.document.body };
