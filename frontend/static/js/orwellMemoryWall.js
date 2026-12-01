@@ -270,6 +270,7 @@
 
   // Test/headless drive seam (mirrors _orwellDealsDrive): render without a live engine.
   window._orwellMemoryEnsure = () => { ensurePanel(); return true; };
+  window._orwellMemoryOpen = () => { togglePanel(true); return true; }; // ORW-1204: headless seam, the interactive open (its loading line is what the browser test reads)
   window._orwellMemoryDrive = (items) => render(items || []);
 
   async function refresh(opts) {
@@ -278,18 +279,21 @@
     // (opts.loading), never on the 20-30s background poll — else the panel flickers
     // its "refreshing" chrome every tick. Matches dossier/cast/retrospective.
     const showLoad = !!(opts && opts.loading && _win && _win.setLoading);
-    if (showLoad) { try { _win.setLoading(true); } catch (_) {} }
+    if (showLoad) { try { _win.setLoading(true, { label: "Loading what you know..." }); } catch (_) {} }
     let data;
     try {
       data = await getJSON("/api/orwell/knowledge");
     } catch (_) {
       if (window.OrwellReport) window.OrwellReport.fail("memory", "knowledge-poll", _); // G11: fail open, never silent
       _failures += 1;
+      // ORW-1204: a failed read says so, with Retry (the last-good window stays up under it).
+      try { if (_win && _win.setFailed && (showLoad || _failures >= 2)) _win.setFailed("The memory wall didn't load.", () => refresh({ loading: true })); } catch (_) {}
       return; // keep the last-good window up through a transient hiccup
     } finally {
       if (showLoad) { try { _win.setLoading(false); } catch (_) {} }
     }
     _failures = 0;
+    try { if (_win && _win.clearLoadError) _win.clearLoadError(); } catch (_) {} // ORW-1204
     render((data && data.items) || []);
   }
 

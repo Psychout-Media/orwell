@@ -25,6 +25,9 @@ LABELS = {
         "writing": "Writing the scene",
     },
     "cast": {
+        "skeleton": "Casting the houseguests",
+        "house": "Building the house",
+        "identity": "Giving everyone a past",
         "authoring": "Building your cast",
         "retrying": "A cast step hit a snag, trying again",
         "faces": "Taking screen-test photos",
@@ -67,6 +70,8 @@ def cast_stage(progress: Optional[dict]) -> Optional[dict]:
         return stage_event("cast", "faces", n=total, of=total, state="done") if total else stage_event("cast", "faces", state="done")
     if phase in (None, "none") or total <= 0:
         return None
+    if phase == "authoring" and progress.get("step") in ("skeleton", "house", "identity"):
+        return stage_event("cast", progress["step"])  # ORW-1204: the steps before the per-houseguest profiles; plain words, no count
     if phase == "authoring":
         return stage_event("cast", "authoring", n=min(int(progress.get("authored") or 0), total), of=total)
     if phase == "retrying":
@@ -74,3 +79,10 @@ def cast_stage(progress: Optional[dict]) -> Optional[dict]:
     if phase == "faces":
         return stage_event("cast", "faces", n=min(int(progress.get("faces") or 0), total), of=total)
     return None
+
+
+def recap_stage(ok: bool, message: Optional[str] = None) -> dict:
+    """The recap route's stage event: done when the recap was built, an error with plain words when it could not be."""
+    if ok:
+        return stage_event("recap", "writing", state="done")
+    return stage_event("recap", "writing", state="error", message=message or "The recap could not be written. Try again.")

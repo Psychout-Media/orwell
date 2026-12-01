@@ -14,6 +14,7 @@
   "use strict";
 
   // ORW-950: set when the page is going away, so the aborted fetch isn't reported as a failure.
+  let _studioSeq = 0; // ORW-1204: a unique status-line id per mounted studio
   let pageLeaving = false;
   window.addEventListener("pagehide", () => { pageLeaving = true; });
   window.addEventListener("beforeunload", () => { pageLeaving = true; });
@@ -277,6 +278,27 @@
       document.body.appendChild(_live);
     }
     const msg = (m) => { _msg = m || ""; try { _live.textContent = m || ""; } catch (_) {} };
+    // ORW-1204: every studio wait (upload, generate 3, finalize) runs on the shared status component: visible at once, "taking longer"
+    // + Retry when slow, a plain error + Retry when it fails. The host survives render()'s innerHTML rebuilds (render re-attaches it).
+    const hsHost = document.createElement("div");
+    hsHost.className = "hs-progress-host";
+    const _P = window.OrwellProgress || null;
+    const _uid = "hs" + (++_studioSeq);
+    const waits = {};
+    let _opAbort = null;
+    function waitFor(kind, label, slowMs, retry) {
+      if (!_P) return null;
+      let c = waits[kind];
+      if (!c) c = waits[kind] = _P.create({ id: _uid + "-" + kind, host: hsHost, label, slowMs, onRetry: function () { try { _opAbort && _opAbort.abort(); } catch (_) {} retry(); } });
+      return c;
+    }
+    function opStart(kind, label, slowMs, retry) {
+      try { _opAbort && _opAbort.abort(); } catch (_) {}
+      _opAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const c = waitFor(kind, label, slowMs, retry);
+      if (c) { Object.keys(waits).forEach((k) => { if (k !== kind) waits[k].done(); }); c.start(label); }
+      return { signal: _opAbort ? _opAbort.signal : undefined, ok() { if (c) c.done(); }, fail(text) { if (c) c.fail(text, { onRetry: function () { try { _opAbort && _opAbort.abort(); } catch (_) {} retry(); } }); } };
+    }
     const setBusy = (b) => { st.busy = b; render(); };
     const summary = (t) => { try { opts.onSummary && opts.onSummary(t); } catch (_) {} };
     // L3: the host card must stay open while options/results are showing — generated
@@ -297,16 +319,19 @@
     async function upload(mode) {
       if (!st.file) return false;
       setBusy(true);
+      const op = opStart("upload", "Uploading your photo...", 25000, () => { if (mode === "exact") useExact(); else studioGenerate(); });
       try {
         const fd = new FormData(); fd.append("file", st.file); fd.append("mode", mode);
-        const r = await fetch("/api/orwell/portrait/intake", { method: "POST", credentials: "same-origin", body: fd });
+        const r = await fetch("/api/orwell/portrait/intake", { method: "POST", credentials: "same-origin", body: fd, signal: op.signal });
         const d = r.ok ? await r.json() : null;
         st.busy = false;
-        if (!d || !d.ok) { msg(d && d.error ? d.error : "That image couldn't be used — try another."); render(); return false; }
+        if (!d || !d.ok) { msg(d && d.error ? d.error : "That image couldn't be used — try another."); op.ok(); render(); return false; }
+        op.ok();
         return true;
       } catch (e) {
+        if (e && e.name === "AbortError") return false; // a Retry replaced this attempt
         if (window.OrwellReport) window.OrwellReport.fail("headshot", "upload", e);
-        st.busy = false; msg("Upload failed — the photo service is offline."); render(); return false;
+        st.busy = false; msg("Upload failed — the photo service is offline."); op.fail("The photo didn't upload."); render(); return false;
       }
     }
 
@@ -318,17 +343,19 @@
     async function studioGenerate() {
       if (st.file) { const ok = await upload("reference"); if (!ok) return; st.file = null; }
       setBusy(true); msg("Generating 3 studio options…");
+      const op = opStart("generate", "Generating 3 studio options...", 60000, studioGenerate);
       try {
-        const r = await fetch("/api/orwell/portrait/studio/generate", { method: "POST", credentials: "same-origin" });
+        const r = await fetch("/api/orwell/portrait/studio/generate", { method: "POST", credentials: "same-origin", signal: op.signal });
         const d = r.ok ? await r.json() : null;
         st.busy = false;
-        if (d && d.generated > 0) { st.candidates = d.candidates; st.selected = null; msg("Pick your favorite — or generate 3 more."); ensureOpen(); }
-        else { msg((d && d.reason) || "Couldn't generate options — the photo service may be offline (check Settings)."); }
+        if (d && d.generated > 0) { st.candidates = d.candidates; st.selected = null; msg("Pick your favorite — or generate 3 more."); ensureOpen(); op.ok(); }
+        else { msg((d && d.reason) || "Couldn't generate options — the photo service may be offline (check Settings)."); op.fail("The studio couldn't make options right now."); }
       } catch (e) {
         // ORW-950: a reload aborts the fetch; that is the page leaving, not a photo-service failure.
         if (pageLeaving) return;
+        if (e && e.name === "AbortError") return; // a Retry replaced this attempt
         if (window.OrwellReport) window.OrwellReport.fail("headshot", "studio", e);
-        st.busy = false; msg("The photo service is offline right now.");
+        st.busy = false; msg("The photo service is offline right now."); op.fail("The photo service didn't answer.");
       }
       render();
     }
@@ -336,18 +363,23 @@
     async function finalizeSelected() {
       if (st.selected === null || st.selected === undefined) return;
       setBusy(true);
+      const op = opStart("finalize", "Setting your portrait...", 25000, finalizeSelected);
       try {
         const r = await fetch("/api/orwell/portrait/studio/finalize", {
-          method: "POST", credentials: "same-origin",
+          method: "POST", credentials: "same-origin", signal: op.signal,
           headers: { "Content-Type": "application/json" }, body: JSON.stringify({ index: st.selected }) });
         const d = r.ok ? await r.json() : null;
         st.busy = false;
         if (d && d.ok) {
+          op.ok();
           avatarChanged(); st.candidates = []; st.selected = null;
           if (handoff()) return; // L4: picker dismissed, game taking over — don't repaint
           await refreshStatus();
-        } else { msg("Couldn't set that option — try again."); render(); }
-      } catch (e) { st.busy = false; msg("The photo service is offline right now."); render(); }
+        } else { msg("Couldn't set that option — try again."); op.fail("That option couldn't be set."); render(); }
+      } catch (e) {
+        if (e && e.name === "AbortError") return; // a Retry replaced this attempt
+        st.busy = false; msg("The photo service is offline right now."); op.fail("The photo service didn't answer."); render();
+      }
     }
 
     async function removeAll() {
@@ -434,6 +466,11 @@
     }
 
     function render() {
+      renderInner();
+      try { body.insertBefore(hsHost, body.firstChild); } catch (_) {} // the status line survives every rebuild
+    }
+
+    function renderInner() {
       summary(status.finalized ? "set ✓" : (st.candidates.length ? "pick an option" : "make your portrait"));
       if (st.busy) { body.innerHTML = `<div class="hs-msg">${esc(_msg || "Working…")}</div>`; return; }
       const lib = libraryHtml();

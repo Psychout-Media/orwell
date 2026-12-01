@@ -79,7 +79,8 @@
     opts = opts || {};
     var id = opts.id || "progress";
     if (_ctrls[id]) return _ctrls[id];
-    var slowMs = opts.slowMs > 0 ? opts.slowMs : DEFAULT_SLOW_MS;
+    // __OP_SLOW_MS is a test hook only (a browser test shortens every slow limit so "slow" is reachable in a second); never set by the app.
+    var slowMs = (window.__OP_SLOW_MS > 0) ? window.__OP_SLOW_MS : (opts.slowMs > 0 ? opts.slowMs : DEFAULT_SLOW_MS);
     var el = null, state = "idle", label = "", sub = "", slowTimer = null, retryFn = opts.onRetry || null, retryLabel = opts.retryLabel || "Retry";
     var lastText = "", heldState = null;
 

@@ -457,7 +457,7 @@
             try { if (window.orwellGameChanged) window.orwellGameChanged('user-identified'); } catch(_){}
           }
         })
-        .catch(function(){});
+        .catch(function(){ try { window.__orwellBootFailed = "Couldn't reach the server."; if (window.OrwellBoot) window.OrwellBoot.fail(window.__orwellBootFailed); } catch(_){} }); // ORW-1204: the boot wait says so
     } catch(_){}
 
     var el=document.getElementById('loader-wave');
@@ -473,7 +473,7 @@
         i++;
       },150);
     }
-    setTimeout(function(){var l=document.getElementById('app-loader');if(l){l.style.opacity='0';setTimeout(function(){l.remove()},300)}},5000);
+    setTimeout(function(){var l=document.getElementById('app-loader');if(l&&window.OrwellBoot&&window.OrwellBoot.failed()){return}if(l){l.style.opacity='0';setTimeout(function(){l.remove()},300)}},5000);
   })();
   </script>
   <!-- Memory Management Modal -->
@@ -2781,6 +2781,7 @@
 <script src="/static/js/orwellChatGate.js"></script>  <!-- P1 OOBE: the "secure your cast photo first" HARD GATE — locks chat send pre-game until an image is secured (fails open) -->
 <script type="module" src="/static/js/orwellOnboarding.js"></script>  <!-- BB onboarding: one guided flow — model gate → welcome modal → image step → producers reach out first -->
 <script src="/static/js/orwellProgress.js"></script>  <!-- ORW-1204: THE shared status component (working / stage / slow / queued / reconnecting / error + Retry) every wait uses -->
+<script src="/static/js/orwellBootStatus.js"></script>  <!-- ORW-1204: the boot wait (#app-loader) on the shared status component: "Loading the house", slow note, and a plain error + Reload if the page cannot finish loading -->
 <script src="/static/js/orwellProgressWire.js"></script>  <!-- ORW-1204: observes the live turn (send, ack, stage frames, drops) and drives the status line; changes nothing sent or rendered -->
 <script src="/static/js/orwellFinalizing.js"></script>  <!-- P1 OOBE: inline "Production is finalizing your casting…" indicator across the createCharacter → house-entry cutover (fails open) -->
 <script src="/static/js/orwellSlots.js"></script>  <!-- BB anchor slots: floaters position by slot, never coordinate (E91/S11) -->

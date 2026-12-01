@@ -49,7 +49,7 @@ def _prompt_id(entry) -> Optional[str]:
 class _Warm:
     __slots__ = ("seed", "prompts", "author_done", "author_started", "portraits_started",
                  "npc_authored", "attempts", "retry_task", "kick", "interview_over", "ok",
-                 "identity_applied", "deps")
+                 "identity_applied", "deps", "step")
 
     def __init__(self) -> None:
         self.seed = None
@@ -69,6 +69,7 @@ class _Warm:
         self.ok = False
         self.identity_applied = False
         self.deps: dict = {}
+        self.step: Optional[str] = None  # ORW-1204: which authoring step is running (a plain id, never content); read by cast_step()
 
     def npc_event(self, hid: str) -> asyncio.Event:
         ev = self.npc_authored.get(hid)
@@ -395,6 +396,7 @@ async def _run_stages(user: Optional[str], st: "_Warm", seed, cast: list, *, ret
     identity = st.deps.get("identity")
     genesis = st.deps.get("genesis")
     st.author_done.clear()
+    st.step = "skeleton"
 
     # 0116 - model-authored cast GENESIS runs FIRST (skeleton BEFORE identity + depth): player-blind, a PRE-GAME
     # operation (recordCastGenesis is refused once the season runs), so it rides this pre-warm during the casting
@@ -415,6 +417,7 @@ async def _run_stages(user: Optional[str], st: "_Warm", seed, cast: list, *, ret
 
     # ORW-509 - the season's HOUSE is authored at this same setup moment (one bounded call from the season brief);
     # a refusal leaves the plain room labels. Fail-soft, never blocks onboarding.
+    st.step = "house"
     try:
         from src import orwell_house_authoring
         await orwell_house_authoring.run_house(seed, user)
@@ -424,6 +427,7 @@ async def _run_stages(user: Optional[str], st: "_Warm", seed, cast: list, *, ret
     # #544 - the AI-driven IDENTITY seed runs BEFORE deep authoring, so authoring reads the engine-validated
     # heritage. Best-effort + fail-soft; once applied it is not repeated by a retry.
     if not st.identity_applied:
+        st.step = "identity"
         try:
             if identity is None:
                 from src import orwell_cast_identity as identity
@@ -440,6 +444,7 @@ async def _run_stages(user: Optional[str], st: "_Warm", seed, cast: list, *, ret
         except Exception as e:  # identity seeding must never block onboarding
             logger.info("[prewarm] cast-identity seed skipped: %s", e)
 
+    st.step = "profiles"
     # Pre-create a per-NPC gate for every houseguest that has a portrait prompt (#7), so portrait warm can wait on
     # the SAME Event objects the authoring callback sets - even if authoring is slow to start.
     for entry in st.prompts:
@@ -685,6 +690,12 @@ def warm_state(user: Optional[str] = None) -> dict:
         "promptCount": len(st.prompts),
         "nextSeasonArmed": armed,
     }
+
+
+def cast_step(user: Optional[str] = None) -> Optional[str]:
+    """ORW-1204: the authoring step now running (skeleton, house, identity, profiles) or None; a plain id for the status line, no content."""
+    st = _STATE.get(_key(user))
+    return st.step if st is not None and st.author_started and not st.author_done.is_set() else None
 
 
 def cast_progress(user: Optional[str] = None, *, portraits=None) -> dict:
