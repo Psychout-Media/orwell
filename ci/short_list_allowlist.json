@@ -2429,7 +2429,7 @@
    "path": "src/engine/momentPrompts.ts",
    "kind": "menu",
    "name": "text",
-   "max": 12,
+   "max": 11,
    "owner": "ORW-510",
    "reason": "live narrator / moment prompt text"
   },
