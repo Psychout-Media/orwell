@@ -3,6 +3,7 @@ import { playUntil, wfScan } from "./playedSeason";
 import { firstSeedWhere } from "../support/firstSeedWhere";
 import * as route from "../../src/engine/disclosureRoute";
 import { PLAYER } from "../../src/domain/ids";
+import { playerOutReason } from "../../src/engine/inHouse";
 
 /**
  * ORW-801 (leftover of ORW-798) REAL PATH: the scripted talking player plays a season into week 4 (when bonds let houseguests open up), then walks to each houseguest and presses them (moveTo + confide, the real
@@ -18,11 +19,16 @@ describe("a pressed confidence is routed at the cost of the secret it would tell
       const found = await firstSeedWhere(async (seed) => {
         const at = await playUntil(seed, (x) => (x.sess.live?.week ?? 0) >= 4 && !x.sess.getGameState().pending, { user: `wf-${seed}`, maxMessages: 2000 });
         const sess = at.sess;
-        if (!sess.livingIds().includes(PLAYER)) return undefined;
+        // ORW-1086: livingIds always lists the player; the player is in the house until evicted (or the season ends). The walk round the house moves the clock, so a week-4 eviction can also take
+        // the player out part way: the presses made before it are checked, and no more are made.
+        const inHouse = (): boolean => playerOutReason(sess.live) === undefined;
+        if (!inHouse()) return undefined;
         const seen: number[] = [];
         for (const id of (sess.livingIds() as string[]).filter((i) => i !== PLAYER)) {
+          if (!inHouse()) break;
           const room = sess.presence.get(id);
           if (room) await at.call("moveTo", { room });
+          if (!inHouse()) break;
           spy.mockClear();
           await at.call("confide", { npcId: id });
           const press = spy.mock.calls.map((c) => c[0]).filter((c) => c.pressure === 1);

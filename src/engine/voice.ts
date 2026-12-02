@@ -123,6 +123,13 @@ function pickDial(rng: RandomnessSource, dial: Dial, lean?: string): string {
 /** ORW-432: no stress tell may sit on more than this many cards of one cast (five tells, so 15 cards fill exactly). */
 export const MAX_PER_STRESS_TELL = 3;
 
+/**
+ * ORW-480: no humor or energy dial may sit on more than this many cards of one cast. Five values each, so a cast of 15 averages 3; the
+ * archetype lean alone put "warm" energy on up to 10 of 15 and one humor on 6 (measured on 20 seeded casts). Past the cap the dial is
+ * re-picked off the fix stream from the values still open, the same way the stress tell is spread.
+ */
+export const MAX_PER_SPREAD_DIAL: Readonly<Partial<Record<Dial, number>>> = { humor: 4, energy: 4 };
+
 /** Cast-wide context for a voice deal (ORW-432). Every field optional: a lone call behaves as before. */
 export interface VoiceDealContext {
   /** A SEPARATE side stream used only to re-pick a dial the table forbids; the main voice stream never moves. */
@@ -131,6 +138,8 @@ export interface VoiceDealContext {
   tellCounts: Map<string, number>;
   /** This houseguest's demeanor, so the voice never contradicts how they come across. */
   demeanor?: string;
+  /** ORW-480: "dial=value" counts already dealt this cast (mutated) for the dials in MAX_PER_SPREAD_DIAL. Absent: no spread (as before). */
+  dialCounts?: Map<string, number>;
 }
 
 type Dials = Record<Dial, string>;
@@ -169,6 +178,17 @@ function reconcileDials(d: Dials, ctx: VoiceDealContext): void {
     const broken = brokenDial(d, ctx.demeanor);
     if (broken === undefined) break;
     if (!repick(broken.dial) && !(broken.other !== undefined && repick(broken.other))) break;
+  }
+  const counts = ctx.dialCounts;
+  if (counts) {
+    for (const [dial, cap] of Object.entries(MAX_PER_SPREAD_DIAL) as Array<[Dial, number]>) {
+      const open = (v: string): boolean => (counts.get(`${dial}=${v}`) ?? 0) < cap;
+      if (!open(d[dial])) {
+        const options = VOICE_DIALS[dial].filter((v) => open(v) && brokenDial({ ...d, [dial]: v }, ctx.demeanor) === undefined);
+        if (options.length) d[dial] = pick(ctx.fixRng, options);
+      }
+      counts.set(`${dial}=${d[dial]}`, (counts.get(`${dial}=${d[dial]}`) ?? 0) + 1);
+    }
   }
   ctx.tellCounts.set(d.stressTell, (ctx.tellCounts.get(d.stressTell) ?? 0) + 1);
 }
