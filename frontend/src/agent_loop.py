@@ -14195,18 +14195,22 @@ async def _stream_agent_loop_impl(
                                 break
                             # else: silent commit genuinely failed — fall through to the re-prompt below.
 
-                        # ── 0080 ACTIVE OVERSEER — the reasoning tier as the PRIMARY actor at the stall
-                        # junction (Model D: primary + floor). STRICTLY ADDITIVE-IN-FRONT: when the
-                        # overseer is in `active` mode AND a real utility model resolves AND the sparse
-                        # 0079 symptom-gate trips, the overseer's LLM-judged VERDICT decides which
-                        # correction fires — and each lever ROUTES THROUGH THE EXISTING action code below
-                        # (§5). It NEVER authors an outcome (trigger-only, §7): every lever only triggers
-                        # the same deterministic engine action the heuristic floor would. On mode!='active',
-                        # no model, a gate miss, a None verdict, a non-applied dispatch, OR ANY error, we
-                        # FALL THROUGH to the existing heuristic guardrails (the L39b force + the text
-                        # nudges below) BYTE-IDENTICALLY — the seeded lanes never wire a model, so they are
-                        # unchanged and need no re-baseline (§6). The whole block is fail-soft: the overseer
-                        # must never hurt a turn. The 0079 post-turn shadow hook still records separately.
+                        # ── 0080 ACTIVE OVERSEER at the stall junction (Model D: primary + floor). When the
+                        # overseer is in `active` mode and the sparse 0079 symptom-gate trips, the RULE TABLE's
+                        # verdict (ORW-1238: never a model's; a model only adds log text when the explain
+                        # setting is on) decides the NON-PACING corrections: propose-record, reinject-delta,
+                        # escalate. Each lever routes through the existing action code below (§5) and never
+                        # authors an outcome (trigger-only, §7). This runs with or without a model, seeded
+                        # lanes included (ORW-1353: decided intended; the whole non-browser FE suite reaches
+                        # it three times, all propose-record / reinject-delta).
+                        # ORW-1353: a PACING verdict (`nudge`) is NOT dispatched here: it falls through to
+                        # the floor below, which owns the stall ladder (the graduated nudge for this level,
+                        # the preview/decision/loop-break nudges, the L39b force and the eviction drain). The
+                        # rule table never picks `force-advance`, so dispatching its `nudge` in front of the
+                        # floor re-prompted every stall and the L39b force could never fire. On mode!='active',
+                        # a gate miss, a None/hold/nudge verdict, a non-applied dispatch or ANY error we fall
+                        # through to the floor unchanged. Fail-soft: the overseer must never hurt a turn. The
+                        # 0079 post-turn hook still records separately.
                         try:
                             from src.overseer import overseer_mode as _ov_mode
                             if _ov_mode() == "active":
@@ -14220,7 +14224,7 @@ async def _stream_agent_loop_impl(
                                         _ov_llm_a = await _ov_resolve(owner)
                                 except Exception:
                                     _ov_llm_a = None
-                                if True:  # ORW-1238: the rule table decides; no model needed
+                                if True:  # ORW-1238: the rule table decides; no model needed (ORW-1353: decided intended)
                                     # Build the SAME Vault-free Signals the post-turn hook implies for this
                                     # stall: parked at an advance phase, the play was quiet, no progression
                                     # tool fired (we are in the _want_advance block precisely because of
@@ -14263,8 +14267,9 @@ async def _stream_agent_loop_impl(
                                         # (explain setting, default off) only adds log text.
                                         _ov_verdict_a = await _ov_decide(_ov_sig_a, _ov_llm_a)
                                         # `hold` (and a None verdict) take NO action ⇒ fall through to the
-                                        # heuristic floor unchanged. Only an ACTIONABLE lever dispatches.
-                                        if _ov_verdict_a is not None and _ov_verdict_a.lever != "hold":
+                                        # heuristic floor unchanged. ORW-1353: so does `nudge` - pacing is
+                                        # the floor's (it holds the L39b force the rule table never picks).
+                                        if _ov_verdict_a is not None and _ov_verdict_a.lever not in ("hold", "nudge"):
                                             from src.overseer import dispatch_lever as _ov_dispatch
                                             # The control-flow each lever takes once it APPLIES — set by the
                                             # action callable so the post-dispatch code mirrors exactly what
