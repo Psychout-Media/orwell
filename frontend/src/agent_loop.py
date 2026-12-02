@@ -8272,9 +8272,11 @@ async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: boo
         return text, []
 
 
-def _count_spoken_for(text: str, owner, player_msg, state, in_quote: bool = False) -> None:
-    """ORW-1253: the COUNTER for "the game never speaks for the player". Reads the narrator's chunk BEFORE any cut (so the cut's own removals count too, by kind) and notes one `player-spoken-for` per sentence that appears to speak, act or decide
-    for the player, so the season report can show the rate. It never removes or changes text (turn contract, rule 4), only in a STARTED game on a cached read, and never raises."""
+def _count_spoken_for(text: str, owner, player_msg, state=None, in_quote: bool = False) -> None:
+    """ORW-1253: the COUNTER for "the game never speaks for the player". ORW-1350: called ONCE per turn on the reply as delivered (the rounds a reload shows, after every cut and rewrite),
+    so a reply the one check or a re-ground redid is counted once, from what the player saw; the cut's own removals are in the cut ledger, not here. Notes one `player-spoken-for` per
+    sentence that appears to speak, act or decide for the player, so the season report can show the rate. It never removes or changes text (turn contract, rule 4), only in a STARTED
+    game on a cached read, and never raises."""
     if not text or not str(player_msg or "").strip():
         return
     try:
@@ -12364,7 +12366,6 @@ async def _stream_agent_loop_impl(
                                     # presence wall runs right after it and is equally non-overridden: it
                                     # drops a phantom (off-scene/evicted) houseguest staged as present,
                                     # same-turn, before the player ever sees it.
-                                    _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                                     _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                                     round_response = _mirror_confession_replace(round_response, _cf_ops)
                                     _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
@@ -12716,7 +12717,6 @@ async def _stream_agent_loop_impl(
                 # A0 knowledge wall: a Vault-Wall leak is never re-admitted by a fallback. A2 (#1726)
                 # presence wall runs right after it, equally non-overridden — drops a phantom
                 # (off-scene/evicted) houseguest staged as present, same-turn, before the player sees it.
-                _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                 _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                 round_response = _mirror_confession_replace(round_response, _cf_ops)
                 _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
@@ -15643,6 +15643,11 @@ async def _stream_agent_loop_impl(
                 yield f'data: {json.dumps({"type": "realign_body", "beat": _s2a.text})}\n\n'
         except Exception as _s2a_err:
             logger.warning(f"[orwell] S2a in-turn realignment belt skipped: {_s2a_err}")
+        try:
+            from routes.chat_helpers import _round_join_exact as _rje_sf
+            _count_spoken_for(_rje_sf(round_texts), owner, _pv_msg)  # ORW-1350: once per turn, on the reply as delivered (the rounds a reload shows, after every cut, rewrite and realignment)
+        except Exception as _sf_err:  # failsoft-ok: telemetry must never hurt the turn
+            logger.debug(f"[orwell] spoken-for count skipped: {_sf_err}")
 
         # ── S1c (RC7) + S1b (RC2) — the STALL-UNCONVERTED telemetry + the desync escalation arm. ──────
         # The belt-fire telemetry is success-gated (a belt fire means an APPLIED correction), so an
