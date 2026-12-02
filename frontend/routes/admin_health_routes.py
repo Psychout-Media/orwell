@@ -339,8 +339,8 @@ def _versions() -> dict:
     except Exception as e:
         out["frontend"] = f"error: {type(e).__name__}"
     try:
-        from core.constants import APP_VERSION
-        out["frontendApp"] = APP_VERSION
+        from src.orwell_version import get_version
+        out["frontendApp"] = get_version()   # the one release version, same string as /api/version
     except Exception:
         pass
     return out

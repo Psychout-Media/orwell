@@ -90,13 +90,18 @@ from src.secret_redaction import install_log_redaction as _install_log_redaction
 _install_log_redaction()
 
 # ========= APP =========
+def _release_version() -> str:
+    from src.orwell_version import get_version
+    return get_version()
+
+
 # Lifespan is defined below (after all helpers it references are in scope)
 # and passed to FastAPI so we can use the modern context-manager lifecycle
 # instead of the deprecated @app.on_event("startup"/"shutdown") decorators.
 app = FastAPI(
     title="AI Chat Application",
     description="Comprehensive AI chat with memory, research, and multi-modal capabilities",
-    version="1.0.0",
+    version=_release_version(),   # the one release version (src/orwell_version.py), same as /api/version
 )
 
 # ========= CORS =========

@@ -264,3 +264,55 @@ def test_override_env_wins(monkeypatch):
     assert ver._compute_version() == "2.5.9"
     monkeypatch.setenv("ORWELL_FE_VERSION", "7.07")
     assert ver._compute_version() == "7.07"
+
+
+# ── one version source for every display (Kevin 2026-12-02) ──────────────────
+
+FRONTEND = Path(__file__).resolve().parent.parent
+
+
+def _src(rel):
+    return (FRONTEND / rel).read_text(encoding="utf-8")
+
+
+def test_every_python_version_comes_from_the_release_version():
+    import re
+    # No hard-coded semver left in the constants modules or the FastAPI app.
+    for rel in ("core/constants.py", "src/constants.py"):
+        text = _src(rel)
+        assert not re.search(r'APP_VERSION\s*=\s*["\']', text), f"{rel} hard-codes a version"
+        assert "orwell_version" in text, f"{rel} must take APP_VERSION from src.orwell_version"
+    app = _src("app.py")
+    assert not re.search(r'FastAPI\([^)]*version\s*=\s*["\']', app, re.S), "FastAPI(version=...) is hard-coded"
+    assert "version=_release_version()" in app
+    health = _src("routes/admin_health_routes.py")
+    assert "from core.constants import APP_VERSION" not in health
+    assert 'out["frontendApp"] = get_version()' in health and "get_display_version()" in health
+
+
+def test_app_version_constants_are_the_release_version():
+    import core.constants as cc
+    import src.constants as sc
+    assert cc.APP_VERSION == sc.APP_VERSION
+    assert ver.parse_version(cc.APP_VERSION) is not None or cc.APP_VERSION == ver.FALLBACK_VERSION
+
+
+def test_every_browser_version_display_reads_api_version():
+    import re
+    # login screen, settings footer and the index shell all fetch /api/version; the session label
+    # reads the value the shell stored. Nothing else may render a version of its own.
+    assert "/api/version" in _src("static/login.html")
+    assert "/api/version" in _src("static/js/settings.js")
+    index = _src("static/index.html")
+    assert re.search(r"fetch\('/api/version'\)[^;]*window\._appVersion\s*=\s*d\.version", index, re.S)
+    assert "window._appVersion" in _src("static/app.js")
+    # A literal "v1.2.3"-style version string in a display file means a second source.
+    for rel in ("static/login.html", "static/js/settings.js", "static/app.js"):
+        text = _src(rel)
+        for m in re.finditer(r"""['"`]v\d+\.\d+(\.\d+)?['"`]""", text):
+            raise AssertionError(f"{rel}: hard-coded version string {m.group(0)}")
+    # Any file that touches _appVersion must be one of the known displays.
+    users = {p.relative_to(FRONTEND).as_posix() for p in (FRONTEND / "static").rglob("*")
+             if p.suffix in (".js", ".html") and "vendor" not in p.parts and "node_modules" not in p.parts
+             and "window._appVersion" in p.read_text(encoding="utf-8", errors="ignore")}
+    assert users <= {"static/app.js", "static/index.html", "static/js/settings.js"}, users
