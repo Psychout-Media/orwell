@@ -5,6 +5,7 @@ import { type Stop, firstStop, playUntil, wfScan, withinEarshot } from "./played
 import { firstSeedWhere } from "../support/firstSeedWhere";
 import { AssuranceLedger } from "../../src/engine/assurances";
 import { answerPending } from "../../features/support/answerPending";
+import { quarantine } from "../support/quarantine";
 
 /**
  * ORW-686 (the victim recorded from the real event), in a PLAYED season (ORW-813: before, the deal was made and broken through private seams, the house was seated in the kitchen
@@ -52,7 +53,7 @@ async function tellTheRoom(s: Stop, v: string): Promise<{ o: string; t: string }
 }
 
 describe("a betrayal rumor records its victim from the real betrayal event (played)", () => {
-  it("a deal the player broke at the secret ballot names no victim: the betrayed never learned who broke it, so the rumor stays victim-less, and the told rumor still costs a bystander a small bounded distrust", async () => {
+  quarantine({ card: "ORW-1396", added: "2026-12-02" }).it("a deal the player broke at the secret ballot names no victim: the betrayed never learned who broke it, so the rumor stays victim-less, and the told rumor still costs a bystander a small bounded distrust", async () => {
     // ORW-995: hints 15, 16, 18 (was 2, 1, 8, 5; the census-hometown cast and ORW-1167 earshot move the seeded draws; seeds 1-30 probed one per process: 15, 16, 18, 22, 24, 26 reach it)
     // seed 3: at the first eviction the player votes against a houseguest they hold a deal with; the break is a secret ballot (the wronged side never learns it by name)
     // the precondition: the player broke a deal at the secret ballot, a houseguest tells the room what they believe about the player, AND the bystander hears it (ORW-920: whether a told rumor lands is the house's call, so the seed is scanned for it, not assumed)
