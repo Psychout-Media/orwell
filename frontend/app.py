@@ -1122,14 +1122,12 @@ async def serve_login(request: Request):
 
 @app.get("/api/version")
 async def get_version():
-    # Version is derived from the deployed checkout's git history — the highest
-    # merged PR number, rendered v{PR/100} (e.g. PR #360 -> v3.60). Computed once
-    # and cached; falls back to a committed string when git is unavailable. See
-    # src/orwell_version.py.
+    # Calendar release version (YYYY.MM.DD.N), stamped at deploy time into
+    # frontend/BUILD_INFO.json by deploy/orwell-update.sh. See src/orwell_version.py
+    # and docs/decisions/0026-calendar-release-versioning.md.
     from src.orwell_version import get_version as _fe_version
     from src.orwell_version import get_build as _fe_build
-    # "build" = the deployed commit's short SHA (changes on EVERY deploy, unlike the
-    # PR-derived "version"); the page shell compares its stamped copy against this (ORW-203).
+    # "build" = the deployed commit's short SHA (changes on EVERY deploy); the page shell compares its stamped copy against this (ORW-203).
     return {"version": _fe_version(), "build": _fe_build()}
 
 @app.get("/api/health")

@@ -1,98 +1,254 @@
-"""Front-end build version derivation (CHANGE 1).
+"""Front-end release version: calendar scheme ``YYYY.MM.DD.N`` (decision record 0026).
 
-The version shown on the login screen and in Settings is derived from the
-deployed checkout's git history: the HIGHEST merged-PR number across the commit
-subjects, rendered ``v{PR/100}`` (PR #355 -> v3.55, #360 -> v3.60, #412 -> v4.12).
-A branch can't know its own future PR number, so we read the closest knowable
-approximation — the highest PR already in the log — at startup and cache it.
-
-These tests pin the pure parsing/formatting against fixed sample git-log lines
-(no real git, no I/O) plus the fallback when no PR ref is present.
+Replaces the PR-number scheme, which went backwards because PRs merge out of
+order. These tests pin: the formatter, the day boundary in America/Phoenix, the
+shallow / no-history / stamp paths, and the strictly-increasing property over the
+real first-parent history of main (a committed 1,000-commit capture, plus the
+live checkout's own history when it is deep enough).
 """
 
+import datetime as dt
 import importlib
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
 
 ver = importlib.import_module("src.orwell_version")
 
-
-# ── parsing: highest_pr_number over sample log subjects ──────────────────────
-
-def test_picks_highest_pr_across_both_marker_shapes():
-    # GitHub writes "(#N)" on squash merges and "Merge pull request #N" on merge
-    # commits — a single "#N" scan must catch both, and pick the max.
-    lines = [
-        "feat(fe): expose the descriptor end-to-end (#357)",
-        "Merge pull request #360 from kevinhirsch/claude/mvp002-postgres",
-        "docs: reconcile drifted status (#359)",
-        "fix(engine): shape-guard the descriptor (#355)",
-    ]
-    assert ver.highest_pr_number(lines) == 360
+FIXTURE = Path(__file__).parent / "fixtures" / "main_first_parent_1000.txt"
+REPO_ROOT = Path(ver.__file__).resolve().parent.parent.parent
+HOUR = 3600
 
 
-def test_squash_paren_form_alone():
-    lines = ["chore: bump deps (#42)", "feat: a thing (#314)", "fix: b (#305)"]
-    assert ver.highest_pr_number(lines) == 314
+def _utc(y, mo, d, h=0, mi=0):
+    return int(dt.datetime(y, mo, d, h, mi, tzinfo=dt.timezone.utc).timestamp())
 
 
-def test_no_pr_reference_returns_none():
-    lines = ["initial commit", "wip", "fixup without a number"]
-    assert ver.highest_pr_number(lines) is None
+def _fixture_chain():
+    out = []
+    for line in FIXTURE.read_text().splitlines():
+        sha, ts = line.split()
+        out.append((sha, int(ts)))
+    return out
 
 
-def test_empty_log_returns_none():
-    assert ver.highest_pr_number([]) is None
+# ── formatter ────────────────────────────────────────────────────────────────
+
+def test_format_pads_month_day_and_keeps_counter_unpadded():
+    assert ver.format_version(dt.date(2026, 12, 2), 5) == "2026.12.02.5"
+    assert ver.format_version(dt.date(2026, 1, 9), 12) == "2026.01.09.12"
 
 
-def test_ignores_giant_issue_like_numbers():
-    # A 7+ digit "#12345678" (an accidental issue paste) must not poison the max;
-    # only bounded PR-sized refs count.
-    lines = ["ref #12345678 in body", "feat: real pr (#318)"]
-    assert ver.highest_pr_number(lines) == 318
+def test_format_none_or_negative_falls_back():
+    assert ver.format_version(None, 3) == ver.FALLBACK_VERSION
+    assert ver.format_version(dt.date(2026, 1, 1), -1) == ver.FALLBACK_VERSION
 
 
-def test_tolerates_blank_and_none_lines():
-    lines = ["", None, "feat: x (#7)"]
-    assert ver.highest_pr_number(lines) == 7
+def test_parse_version_round_trip_and_rejects_old_shape():
+    assert ver.parse_version("2026.12.02.5") == (2026, 12, 2, 5)
+    assert ver.parse_version("36.93") is None  # the old PR-number shape
+    assert ver.parse_version("") is None and ver.parse_version(None) is None
 
 
-# ── formatting: PR number -> "X.XX" ──────────────────────────────────────────
+# ── the day is the America/Phoenix day (UTC-7, no DST) ───────────────────────
 
-def test_format_examples_from_spec():
-    assert ver.format_version(355) == "3.55"
-    assert ver.format_version(360) == "3.60"
-    assert ver.format_version(412) == "4.12"
-
-
-def test_format_pads_two_decimals():
-    assert ver.format_version(300) == "3.00"
-    assert ver.format_version(1) == "0.01"
-    assert ver.format_version(40) == "0.40"
+def test_phoenix_day_boundary():
+    # 06:59 UTC is still the previous Phoenix day; 07:00 UTC starts the new one.
+    assert ver.phoenix_day(_utc(2026, 12, 2, 6, 59)) == dt.date(2026, 12, 1)
+    assert ver.phoenix_day(_utc(2026, 12, 2, 7, 0)) == dt.date(2026, 12, 2)
+    # No DST: the same offset in July.
+    assert ver.phoenix_day(_utc(2026, 7, 2, 6, 59)) == dt.date(2026, 7, 1)
 
 
-def test_format_none_or_nonpositive_falls_back():
-    assert ver.format_version(None) == ver.FALLBACK_VERSION
-    assert ver.format_version(0) == ver.FALLBACK_VERSION
-    assert ver.format_version(-5) == ver.FALLBACK_VERSION
+# ── counter and monotonicity (pure) ──────────────────────────────────────────
+
+def test_counter_counts_first_parent_commits_of_the_day():
+    chain = [("a", _utc(2026, 12, 1, 20)), ("b", _utc(2026, 12, 2, 8)),
+             ("c", _utc(2026, 12, 2, 9)), ("d", _utc(2026, 12, 2, 10))]
+    assert ver.versions_along(chain) == ["2026.12.01.1", "2026.12.02.1", "2026.12.02.2", "2026.12.02.3"]
+    assert ver.version_for_chain(chain) == "2026.12.02.3"
 
 
-# ── end-to-end shape: derived against THIS repo's real history ───────────────
+def test_a_commit_with_a_slow_clock_cannot_go_backwards():
+    chain = [("a", _utc(2026, 12, 3, 12)), ("b", _utc(2026, 12, 2, 12)), ("c", _utc(2026, 12, 3, 13))]
+    vs = ver.versions_along(chain)
+    assert vs == ["2026.12.03.1", "2026.12.03.2", "2026.12.03.3"]
+    assert [ver.parse_version(v) for v in vs] == sorted(ver.parse_version(v) for v in vs)
 
-def test_get_version_is_a_dotted_pair_and_display_has_v():
+
+def test_empty_chain_is_the_fallback():
+    assert ver.version_for_chain([]) == ver.FALLBACK_VERSION
+
+
+def test_chain_completeness_rules():
+    one_day = [("a", _utc(2026, 12, 2, 8)), ("b", _utc(2026, 12, 2, 9))]
+    assert not ver.chain_is_complete(one_day, root_reached=False)   # shallow: N unknown
+    assert ver.chain_is_complete(one_day, root_reached=True)        # real root
+    two_days = [("z", _utc(2026, 12, 1, 8))] + one_day
+    assert ver.chain_is_complete(two_days, root_reached=False)      # an earlier day is visible
+    assert not ver.chain_is_complete([], root_reached=True)
+
+
+# ── the property over real history ───────────────────────────────────────────
+
+def _assert_strictly_increasing(chain):
+    parsed = [ver.parse_version(v) for v in ver.versions_along(chain)]
+    assert None not in parsed
+    for prev, cur in zip(parsed, parsed[1:]):
+        assert cur > prev, f"version went backwards or repeated: {prev} -> {cur}"
+
+
+def test_real_main_history_fixture_is_strictly_increasing():
+    chain = _fixture_chain()
+    assert len(chain) >= 1000
+    _assert_strictly_increasing(chain)
+
+
+def test_window_computation_matches_full_computation_on_real_history():
+    # What deploy computes from a fetched window must equal what the full history says,
+    # for the last commit of every window that shows an earlier day first.
+    chain = _fixture_chain()
+    for end in (len(chain), len(chain) - 7, len(chain) - 120, len(chain) - 400):
+        full = ver.version_for_chain(chain[:end])
+        # Window: back to the commit just before the last day starts.
+        days = ver.effective_days(chain[:end])
+        start = max(i for i, d in enumerate(days) if d < days[-1])
+        assert ver.version_for_chain(chain[start:end]) == full
+
+
+@pytest.mark.skipif(
+    not (REPO_ROOT / ".git").exists()
+    or int(subprocess.run(["git", "-C", str(REPO_ROOT), "rev-list", "--first-parent", "--count", "HEAD"],
+                          capture_output=True, text=True).stdout.strip() or 0) < 1000,
+    reason="needs a checkout with at least 1,000 first-parent commits (CI unit jobs are shallow; the fixture test covers them)",
+)
+def test_live_checkout_history_is_strictly_increasing():
+    chain, root = ver.first_parent_chain(REPO_ROOT, "HEAD")
+    assert len(chain) >= 1000 and root
+    _assert_strictly_increasing(chain[-1000:])
+
+
+# ── git-backed paths on throwaway repos ──────────────────────────────────────
+
+def _git(cwd, *args, env=None):
+    e = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+             GIT_COMMITTER_EMAIL="t@t")
+    e.update(env or {})
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True, env=e)
+
+
+def _make_repo(path, stamps):
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    for i, ts in enumerate(stamps):
+        d = f"{ts} +0000"
+        _git(path, "commit", "-q", "--allow-empty", "-m", f"c{i} (#{100 - i})",
+             env={"GIT_AUTHOR_DATE": d, "GIT_COMMITTER_DATE": d})
+    return path
+
+
+STAMPS = [_utc(2026, 12, 1, 20), _utc(2026, 12, 2, 8), _utc(2026, 12, 2, 9), _utc(2026, 12, 2, 10)]
+
+
+def test_full_history_release_info(tmp_path):
+    repo = _make_repo(tmp_path / "r", STAMPS)
+    info = ver.release_info(repo)
+    assert info["version"] == "2026.12.02.3" and info["complete"] is True
+    assert info["build"] == info["commit"][:7]
+    assert ver.release_info(repo, "HEAD~1")["version"] == "2026.12.02.2"
+
+
+def test_shallow_checkout_is_incomplete_and_reports_n_zero(tmp_path):
+    src = _make_repo(tmp_path / "src", STAMPS)
+    shallow = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{src}", str(shallow)], check=True)
+    info = ver.release_info(shallow)
+    assert info["complete"] is False
+    assert info["version"] == "2026.12.02.0"
+    # One day of window is not enough to be sure; two commits of the same day still incomplete,
+    # but once an earlier day is in the window the count is exact.
+    subprocess.run(["git", "-C", str(shallow), "fetch", "-q", "--depth", "4"], check=True)
+    deep = ver.release_info(shallow)
+    assert deep["complete"] is True and deep["version"] == "2026.12.02.3"
+
+
+def test_no_git_is_the_fallback(tmp_path, monkeypatch):
+    monkeypatch.delenv("ORWELL_FE_VERSION", raising=False)
+    assert ver.release_info(tmp_path) is None
+    assert ver._compute_version(tmp_path) == ver.FALLBACK_VERSION
+    monkeypatch.setenv("PATH", "")  # git not on PATH either
+    assert ver._compute_version(tmp_path) == ver.FALLBACK_VERSION
+
+
+# ── the stamp ────────────────────────────────────────────────────────────────
+
+def test_stamp_is_used_when_it_matches_head_and_ignored_otherwise(tmp_path, monkeypatch):
+    monkeypatch.delenv("ORWELL_FE_VERSION", raising=False)
+    repo = _make_repo(tmp_path / "r", STAMPS)
+    info = ver.release_info(repo)
+    (repo / "frontend").mkdir()
+    ver.write_stamp(repo / ver.STAMP_RELPATH, {**info, "version": "2026.12.02.77"})
+    assert ver._compute_version(repo) == "2026.12.02.77"
+    # A new commit moves HEAD: the stamp no longer describes this checkout.
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "next")
+    assert ver.read_stamp(repo) is None
+    assert ver._compute_version(repo) != "2026.12.02.77"
+
+
+def test_malformed_stamp_is_ignored(tmp_path):
+    repo = _make_repo(tmp_path / "r", STAMPS)
+    (repo / "frontend").mkdir()
+    (repo / ver.STAMP_RELPATH).write_text(json.dumps({"version": "36.93", "commit": "x"}))
+    assert ver.read_stamp(repo) is None
+    (repo / ver.STAMP_RELPATH).write_text("not json")
+    assert ver.read_stamp(repo) is None
+
+
+def test_cli_compute_write_and_cmp(tmp_path):
+    repo = _make_repo(tmp_path / "r", STAMPS)
+    (repo / "frontend").mkdir()
+    script = str(Path(ver.__file__))
+    out = subprocess.run(["python3", script, "write", str(repo), "HEAD", str(repo / ver.STAMP_RELPATH)],
+                         capture_output=True, text=True)
+    assert out.returncode == 0 and json.loads(out.stdout)["version"] == "2026.12.02.3"
+    stamp = json.loads((repo / ver.STAMP_RELPATH).read_text())
+    assert stamp["version"] == "2026.12.02.3" and stamp["built_at"].endswith("Z")
+    live = subprocess.run(["python3", script, "live", str(repo)], capture_output=True, text=True)
+    assert live.stdout.split()[0] == "2026.12.02.3"
+    cmp = lambda a, b: subprocess.run(["python3", script, "cmp", a, b], capture_output=True, text=True)
+    assert cmp("2026.12.02.3", "2026.12.02.10").stdout.strip() == "-1"   # numeric, not lexical
+    assert cmp("2026.12.03.1", "2026.12.02.9").stdout.strip() == "1"
+    assert cmp("2026.12.02.3", "2026.12.02.3").stdout.strip() == "0"
+    assert cmp("36.93", "2026.12.02.3").returncode == 3
+
+
+def test_cli_shallow_exits_2_and_writes_nothing(tmp_path):
+    src = _make_repo(tmp_path / "src", STAMPS)
+    shallow = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{src}", str(shallow)], check=True)
+    (shallow / "frontend").mkdir()
+    out = subprocess.run(["python3", str(Path(ver.__file__)), "write", str(shallow), "HEAD",
+                          str(shallow / ver.STAMP_RELPATH)], capture_output=True, text=True)
+    assert out.returncode == 2
+    assert not (shallow / ver.STAMP_RELPATH).exists()
+
+
+# ── cached accessors ─────────────────────────────────────────────────────────
+
+def test_get_version_is_calendar_shaped_and_display_has_v(monkeypatch):
+    monkeypatch.delenv("ORWELL_FE_VERSION", raising=False)
+    monkeypatch.setattr(ver, "_cached_version", None)
     v = ver.get_version()
-    # X.XX shape (two-decimal). The repo has merged PRs, so the git path resolves.
-    parts = v.split(".")
-    assert len(parts) == 2 and parts[0].isdigit() and len(parts[1]) == 2
+    assert ver.parse_version(v) is not None or v == ver.FALLBACK_VERSION
     assert ver.get_display_version() == "v" + v
-
-
-def test_get_version_is_cached():
-    # Second call returns the same cached object — computed once.
-    assert ver.get_version() is ver.get_version()
+    assert ver.get_version() is ver.get_version()  # cached
 
 
 def test_override_env_wins(monkeypatch):
-    # An explicit ORWELL_FE_VERSION overrides git derivation (strips a leading v).
-    monkeypatch.setenv("ORWELL_FE_VERSION", "v9.99")
-    assert ver._compute_version() == "9.99"
+    monkeypatch.setenv("ORWELL_FE_VERSION", "v2030.01.01.9")
+    assert ver._compute_version() == "2030.01.01.9"
     monkeypatch.setenv("ORWELL_FE_VERSION", "7.07")
     assert ver._compute_version() == "7.07"
