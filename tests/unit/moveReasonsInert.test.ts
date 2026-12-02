@@ -1,13 +1,15 @@
 import { describe, it, expect } from "vitest";
-import { createHash } from "node:crypto";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 
 /**
  * World first S3, setting off: a fixed fixture that drives every kind of engine move (a ceremony gather, a tour placement, the premiere's call to the circle, an approach, a walk-out, a private-talk hold, an hour plan,
- * bedtime and the ordinary tick) with NO message opting in gives the engine export and assembled prompt digests taken on the base branch (S1 as repaired) before S3 existed.
+ * bedtime and the ordinary tick) with NO message opting in records nothing and is the same run whether the opt-in is absent or explicitly false. ORW-480 (the #3632 way): no pinned digest of the
+ * export or prompt text (other branches change both, e.g. the dealt cast); the same fixture is compared across modes in one test run, and an opted-in run is the control that shows the opt-in does something.
  */
-async function run() {
+type Mode = "absent" | "false" | "optin";
+const optArgs = (m: Mode): { worldFirst?: boolean } => (m === "absent" ? {} : { worldFirst: m === "optin" });
+async function run(mode: Mode = "absent") {
   const seed = 43;
   const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as any;
   const mcp = reg.resolver()("player", "s3-inert");
@@ -17,7 +19,7 @@ async function run() {
   const me = sess.house.player.id as string;
   const prompts: string[] = [];
   for (let i = 1; i <= 36; i++) {
-    await mcp.callTool("noteMessage", { messageId: `m${i}` });
+    await mcp.callTool("noteMessage", { messageId: `m${i}`, ...optArgs(mode) });
     const ids = sess.livingIds().filter((x: string) => x !== me) as string[];
     if (i === 4) { sess.live.pending = undefined; sess.live.competition = undefined; sess.live.ceremony = undefined; sess.live.champagneCircle = undefined; sess.ceremonyBeat = "nominations"; sess.ceremonyHeld = null; sess.gatherForCeremony(true); }
     if (i === 8) sess.engineMoveNpc(ids[0], "kitchen", { category: "show-pacing", source: "tour" });
@@ -30,16 +32,16 @@ async function run() {
     if (i === 30) sess.seatInOwnBeds(ids);
     if (i % 12 === 0) prompts.push(sess.getMomentPrompt({ moment: "social" }).systemPrompt);
   }
-  const h = (x: string) => createHash("sha256").update(x).digest("hex");
-  return { e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")), n: sess.roomEventLog ? sess.roomEventLog().length : -1 };
+  return { e: JSON.stringify(sess.snapshot()), p: prompts.join("\n--\n"), n: sess.roomEventLog ? sess.roomEventLog().length : -1 };
 }
 describe("world first off: every kind of move is inert", () => {
-  // ORW-1154: export digest re-pinned (sleepers now sit in their own beds on every tick of a played game; removing that one line restores the old digest; prompt digest unchanged).
-  // ORW-1197: prompt digest re-pinned (premiere prompt text edited; the engine export digest "e" is unchanged).
-  it("keeps the pinned digests and records nothing", async () => {
-    const a = await run();
-    console.log("PIN", a.e, a.p);
+  it("records nothing, and the run is the same with the opt-in absent or false (an opted-in run is the control)", async () => {
+    const a = await run("absent");
+    const b = await run("false");
     expect(a.n === -1 || a.n === 0).toBe(true);
-    expect({ e: a.e, p: a.p }).toEqual({ e: "071fb96c7ccf3e01a77624fd8ff13fe3acff69b5de34223144f8e46276da4a6d", p: "485b8325801aa37024494faef4cc550da02bca7232435c3e47c5a9dfc7c3a596" });
+    expect(b.e === a.e, "the engine export is the same with the opt-in absent or false").toBe(true);
+    expect(b.p === a.p, "every assembled prompt is the same with the opt-in absent or false").toBe(true);
+    const c = await run("optin");
+    expect(c.n > 0 || c.e !== a.e, "the control: opting in records or changes something, so the comparison cannot pass by the opt-in doing nothing").toBe(true);
   }, 120_000);
 });

@@ -423,6 +423,18 @@ class SeasonGate:
         self.codes: dict = {}
         self.believe: dict = {}  # ORW-563: the cast-level believability judge's tallies (calls, chars, flagged, repicked)
         self.registry: dict = {}
+        self.stances: dict = {}  # ORW-480: houseguest id -> the moment and look dealt to that card before it was written (deal_stances)
+
+    def stance_misses(self, hid: str, card: dict) -> list:
+        """The dealt kinds this authored card does not carry (the post-authoring check of the deal; [] when none was dealt)."""
+        st = self.stances.get(hid)
+        if not st:
+            return []
+        try:
+            from src import orwell_cast_realism as _R
+            return _R.stance_misses(st, card)
+        except Exception:  # failsoft-ok: the realism table never blocks a card
+            return []
 
     def count(self, codes) -> None:
         for c in codes:
@@ -451,6 +463,8 @@ class SeasonGate:
         for kind, vals in self.realism_offenders(hid, card).items():
             for v in vals:
                 self.count([f"realism-{kind}:{v}"])  # what the casting director found on this card, whether or not a rewrite cleared it
+        for kind in self.stance_misses(hid, card):
+            self.count([f"realism-stance-miss:{kind}"])  # ORW-480: the writer did not write to the dealt moment or look (counted on the season line)
         self.registry[hid] = rec
 
     def realism_offenders(self, hid: str, card: dict) -> dict:
@@ -538,6 +552,12 @@ class SeasonGate:
             pass
         if full:
             out["colours"] = sorted(set(full))  # the colour families already at their cap, in plain words
+        if self.stances.get(hid):
+            try:
+                from src import orwell_cast_realism as _R3
+                out["stance"] = _R3.render_stance(self.stances[hid])  # ORW-480: a rewrite is steered back to this card's dealt moment
+            except Exception:  # failsoft-ok: the table never blocks a card
+                pass
         return {k: v for k, v in out.items() if v}
 
     def marks_dealt(self) -> str:
@@ -580,6 +600,7 @@ def repetition_message(repeats: dict, taken: dict) -> str:
                      f" (endings taken: {used}); end it a different way")
     if "realism-oncamera" in repeats:
         parts.append("the onCamera line repeats what other cards in this cast already show (" + _realism_ask(repeats["realism-oncamera"])
+                     + (f"; this card's dealt moment is: {taken['stance']}" if taken.get("stance") else "")
                      + "); keep exactly one house spot, a still moment, the person's own pronoun and nothing that is not in their look")
     if "realism-wardrobe" in repeats:
         parts.append("the wardrobe repeats what other cards already wear (" + _realism_ask(repeats["realism-wardrobe"])
