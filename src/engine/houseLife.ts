@@ -482,9 +482,18 @@ export function chooseHourAction(v: HourView, seed: number): PlannedAction {
   const chosen = chooseHourActionOf(v, seed, false);
   // ORW-979: the morning anchor. An early riser up before the house's wake-up call keeps their strongest morning routine (no roll, not slipped by stress) unless the hour takes them to the player (an approach,
   // an offer, a court or a draw toward the player stays exactly as it was: a first cut put the anchor before everything and the houseguests up early stopped bringing the player offers). What it replaces is the
-  // hour's scheming or idling among the others; a routine that needs company and finds none leaves the hour as it was.
-  if (!v.morningAnchor || !v.routines || chosen.routine !== undefined || chosen.with.includes(PLAYER)) return chosen;
-  return chooseHourActionOf(v, seed, true) ?? chosen;
+  // hour's scheming or idling among the others, and a weaker morning routine the hour drew when the strongest missed its roll; a routine that needs company and finds none leaves the hour as it was.
+  if (!v.morningAnchor || !v.routines || chosen.with.includes(PLAYER)) return chosen;
+  const anchored = chooseHourActionOf(v, seed, true);
+  return anchored && anchored.routine !== chosen.routine ? anchored : chosen;
+}
+
+/**
+ * ORW-979: the anchored hour alone (the strongest morning routine, no roll), or undefined when the houseguest has no anchor or the routine needs company it does not find. For the caller whose
+ * chosen hour took an early riser to the player and whose walk then refuses that approach (trust, an avoidant tie, the desire clock): that hour takes them nowhere, so the anchor holds.
+ */
+export function anchoredHourAction(v: HourView, seed: number): PlannedAction | undefined {
+  return v.morningAnchor && v.routines ? chooseHourActionOf(v, seed, true) : undefined;
 }
 
 function chooseHourActionOf(v: HourView, seed: number, anchorOnly: true): PlannedAction | undefined;

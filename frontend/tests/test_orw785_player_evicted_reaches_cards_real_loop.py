@@ -8,6 +8,7 @@ import pytest
 
 from test_m0_3_midgen_join import _stack  # noqa: F401  (the shared real-stack fixture)
 from _a64_walk import _walk_week_one, _path, _fresh, _session, _start_day, _send, _engine, _turn_the_house
+from _ws_turn_driver import season_scope
 
 pytestmark = pytest.mark.browser
 
@@ -24,6 +25,7 @@ def _board(stack):
 def test_a_voted_out_player_reaches_the_exit_interview_then_spectator_choice(_stack):  # noqa: F811
     sid = None
     for seed in SEEDS:
+        season_scope(f"orw785-{seed}")  # each season's lines are its own (the server never runs a repeated id, ORW-1223)
         _fresh(_stack, seed)
         sid = _session(_stack, f"orw785-{seed}")
         _start_day(_stack, sid)
