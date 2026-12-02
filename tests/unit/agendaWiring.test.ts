@@ -45,16 +45,16 @@ describe("ORW-312: NPC agendas on the live season", () => {
     for (const a of Object.values(ag)) expect(a.goals.some((g) => g.horizon === "season")).toBe(true);
   });
 
-  it("(a) ORW-314 / ORW-1106: with every agenda path to a decision zeroed a played season decides exactly as the pre-wiring one; with the pull on it is a different season, REPORTED not gated (balance is a report)", () => {
+  it("(a) ORW-314 / ORW-1106: with every agenda path to a decision zeroed a played season decides exactly as the pre-wiring one", () => {
+    // ORW-1394 (test speed): the third, agendas-ON season of each seed is gone. It was a printed report (balance is a report, never gated); its 15 agendas are pinned by the seeding test above, and a
+    // full default season finishing is pinned by the other played-season tests. 4 seasons fewer, about a third of this test's time.
     for (const seed of [1, 2, 3, 5]) {
       // ORW-574: the own view (ORWELL_OWN_VIEW) makes decisions read the decider's beliefs, and an agenda's find-out goals move beliefs overnight, so with it on
-      // "no pull" is no longer "no effect". This test isolates the agenda's PULL, so all three seasons play without the own view.
+      // "no pull" is no longer "no effect". This test isolates the agenda's PULL, so both seasons play without the own view.
       // ORW-1106: a stated reason exists only where the decider has an agenda (ORW-314), and the said-aloud memory (ORW-578 b) records it as a witnessed event, which moves every later
       // event id and so the whole season. That is an agenda effect by design, not a leak (agendas have no off switch: "off" here is the test's stub), so "no effect" zeroes it too.
       const off = withoutAgendas(() => playSeason(seed, { ownViewOff: true }));
       const zero = withPullZeroed(() => playSeason(seed, { ownViewOff: true, configure: (x) => x.setSaidAloudMemoryEnabled(false) }));
-      const on = playSeason(seed, { ownViewOff: true });
-      expect(on.finished, `seed ${seed}: the season with agendas on finished`).toBe(true);
       expect(off.finished, `seed ${seed}: the season with no agendas finished`).toBe(true);
       expect(zero.finished, `seed ${seed}: the season with the pull zeroed finished`).toBe(true);
       // the mutation: agendas present, but pulling nothing, is the season as it was before the decisions read goals (and the hidden reason record is the only difference)
@@ -63,9 +63,7 @@ describe("ORW-312: NPC agendas on the live season", () => {
       // one) reaches the crowd an evictee walks out to (0200), the exit interview's stance, the daily recap and the day ledger, and the decision log carries the agenda
       // terms. Those differ between the two seasons without changing a single decision; the outcome above is the claim.
       expect(liveOf(off.s).agendas).toBeUndefined();
-      expect(Object.keys(liveOf(on.s).agendas ?? {})).toHaveLength(15);
-      // eslint-disable-next-line no-console
-      console.log(`ORW-314 report seed ${seed}: pre-wiring winner=${liveOf(off.s).winner} evictions=${liveOf(off.s).evictionOrder.join(",")} | goals-on winner=${liveOf(on.s).winner} evictions=${liveOf(on.s).evictionOrder.join(",")} same=${outcome(liveOf(on.s)) === outcome(liveOf(off.s))}`);
+      expect(Object.keys(liveOf(zero.s).agendas ?? {}), `seed ${seed}: the zeroed season really holds agendas (the comparison is not vacuous)`).toHaveLength(15);
     }
   }, 900_000);
 
