@@ -694,6 +694,8 @@ export interface LiveSeasonState {
   vetoField?: EntityId[];
   /** ORW-565: the absolute in-game hour ((day-1)*24 + clock hour) the veto DRAW finished (the field was published). Played games only; the competition waits a minimum gap after it. Re-armed each week. */
   vetoDrawnAtAbs?: number;
+  /** ORW-840: the in-game day the open competition began (its round-1 card, or the roll when the player is not in the field); cleared at the crown. Played games only; absent ⇒ none. */
+  compStartDay?: number;
   vetoHolder?: EntityId;
   vetoUsed: boolean;
   saved?: EntityId;
@@ -923,6 +925,10 @@ export interface LiveSeasonState {
   spectatorOffered?: boolean;
   /** ORW-650 (0133 couch): the event-record length when the watching player's season-following began (stamped once by the adapter; flag-gated, absent otherwise). */
   couchFromEvent?: number;
+  /** ORW-745 (0129): the event-record length when the player took a juror's seat (stamped once; flag-gated, absent otherwise). The catch-up counts public ceremony lines from here. */
+  juryFromEvent?: number;
+  /** ORW-745: the juror-player's jury-house pacing record. Absent until first used, so a save without it is byte-identical. `seen` is append-only (juror id -> the beat that first showed their arrival). */
+  juryPacing?: { talkDay?: number; talksUsed?: number; seen?: Record<string, number>; digest?: { from: number; to: number; seq: number; day: number }; /** ORW-1390: the day's juror who came over, and the beat that showed it. */ approach?: { day: number; seq: number; who: EntityId } };
   weekDigests?: WeekDigest[];
   finaleInterview?: { stance: ExitStance; message?: string };
   /**
@@ -1646,7 +1652,13 @@ export function finalHohPartDef(part: 1 | 2 | 3, rng: RandomnessSource): Competi
   return pool[rng.int(pool.length)]!;
 }
 
+/** ORW-840: remember the day this competition began, so the schedule can tell it has since crossed the 8am wake. */
+function stampCompStartDay(s: LiveSeasonState): void {
+  if (s.playedGame === true) s.compStartDay ??= s.dayNumber ?? 1;
+}
+
 function resolveHohBeat(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSource): BeatEvent | null {
+  stampCompStartDay(s);
   const threePart = !!ctx.finalHohThreePart && s.active.length === 3;
   const part: 1 | 2 | 3 = threePart ? (s.finalHohPart ?? 1) : 1;
   if (!s.competition) {
@@ -1722,6 +1734,7 @@ export function ensureCompThemeFrozen(s: LiveSeasonState): void {
  * still precedes it). Presentation-only over the single calibrated outcome; crowns the Power of Veto.
  */
 function resolveVetoComp(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSource): BeatEvent | null {
+  stampCompStartDay(s);
   if (!s.competition) {
     const field = s.vetoField!;
     if (field.includes(ctx.player) && s.compIntent === undefined) {
@@ -1994,6 +2007,7 @@ function crownCompetition(s: LiveSeasonState): BeatEvent {
   const winner = c.winner ?? c.stillIn[0]!;
   if (c.effort) s.lastCompEffort = { comp: c.comp, week: s.week, effort: c.effort }; // ORW-269
   s.competition = undefined;
+  s.compStartDay = undefined;
   s.compIntent = undefined;
   s.competitionFiction = undefined; // #1400: the authored fiction is per-comp — clear it as the comp crowns
   creditResume(s, winner); // a broadcast win — the jury's gameRespect read counts it (2026-06-11)
@@ -2862,16 +2876,20 @@ export function spreadClockHours(s: LiveSeasonState, slot: "comp" | "event", key
 
 /**
  * ORW-232 slice 3 (Ryne 2026-11-10: "Comps should take several hours. They should never be one message and should always be a full play by play"): a staged competition's
- * hours are SPREAD over its rounds instead of landing as one jump at the crown. A non-final round charges its share (the comp's felt hours / its expected rounds); the crown
+ * hours are SPREAD over its rounds instead of landing as one jump at the crown. A non-final round charges its share (the hours still unpaid / the reveals still to come,
+ * itself and the crown included - ORW-838: rounds played before the clock started are never charged, and their share must not pile onto the crown); the crown
  * charges only what is left, so the whole competition still costs `feltHours` in total (a save with no rounds charged still pays all of it at the crown, as before). Tracked
  * on `s.compClock` (key `comp:w<week>:<beat>`), its own slot beside the eviction budget. Clock path only: no rng, no fold; the outcome and the drop order are untouched.
  */
 export function competitionRoundHours(s: LiveSeasonState, beat: Beat, feltHours: number): number | null {
   const c = s.competition;
   if (!c || feltHours <= 0) return null;
-  const rounds = Math.max(2, Math.ceil((c.field.length - 1) / stagedBatchSize(c.field.length)));
   const key = `comp:w${s.week}:${beat}`;
-  return spreadClockHours(s, "comp", key, feltHours, rounds, false);
+  const spent = s.compClock?.key === key ? s.compClock.spent : 0;
+  const toCome = Math.max(1, Math.ceil((c.stillIn.length - 1) / stagedBatchSize(c.field.length))); // the later reveals, the crown among them
+  const hours = Math.max(0, feltHours - spent) / (toCome + 1);
+  s.compClock = { key, spent: spent + hours };
+  return hours;
 }
 
 /** The crown's share: whatever the rounds left of the competition's felt hours (all of it when no round was charged). */

@@ -114,4 +114,4 @@ def test_the_ws_relay_carries_the_keepalive_as_a_chat_event(run, monkeypatch):
         H.reset_runs()
         ws_routes.set_turn_stream_factory(None)
     assert [p for p in payloads if p.get("type") == "keepalive"] == [{"type": "keepalive"}, {"type": "keepalive"}]
-    assert payloads[-1] == {"done": True}
+    assert payloads[-1]["done"] is True and payloads[-1]["runId"]   # ORW-1379: the done frame names its run

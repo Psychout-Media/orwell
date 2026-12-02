@@ -74,6 +74,8 @@ A quarantined test is left out of PR, merge-queue and main runs, so it can no lo
 
 To run quarantined tests yourself, set `ORWELL_RUN_QUARANTINED=1`. With pytest, `-m quarantine` selects only those tests.
 
+The same shape serves a test that is healthy but slow: the `nightly` marker (front end) deselects it from PR, merge-queue and main runs and `ci-nightly` runs it with `ORWELL_RUN_NIGHTLY=1` (`-m nightly`). Use it for a real-stack season walk of minutes (ORW-797), never to hide a flaky test (that is quarantine).
+
 ### 5. Fix it within 7 days
 
 A quarantine is meant to be short. A guard test fails the build when a quarantine has no Plane card, has no date, or is more than 7 days old:

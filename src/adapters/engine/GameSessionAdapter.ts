@@ -32,7 +32,7 @@ import { currentBeatCause } from "../../ports/BeatCause";
 import { applyClosedFacetGuard, monitorLegacyInkGuard } from "../../engine/facetDiff";
 import { humanizeIds, humanizeForRetrospective, tidyPathwaySlugs } from "./humanize";
 import { singlePickId } from "./decisionFields";
-import { sceneKindOf, type GameEvent } from "../../domain/event";
+import { sceneKindOf, sceneOnlookers, scenePeople, type GameEvent } from "../../domain/event";
 import { assignRooms, zoneFor, type MovementIntent, type MovementPull } from "../../engine/presence";
 import { ROOM_EVENTS_MAX, classifyPlan, DIARY_RETURN_CUE, cueFor, isMoveCategory, kindForSource, type MoveCategory, type PublicKind, type RoomEvent } from "../../engine/roomEvents";
 import { moodWord, voiceFingerprint, repairVoiceConflicts } from "../../engine/voice";
@@ -64,10 +64,10 @@ import {
   type Campaign, type CampaignActor, type Influence, type Drive, type NemesisTrack, type NemesisCandidate,
 } from "../../engine/campaigns";
 import { whisperConspicuousPairings, whisperLongDiaryStay, type DiaryStaySighting, whisperHabitSighting, type HabitSighting } from "../../engine/houseSuspicion";
-import { issueNightBatch, validateAllianceName, normName, type TraitTable } from "../../engine/allianceNaming";
+import { issueNightBatch, publicTraits, validateAllianceName, normName, type TraitTable } from "../../engine/allianceNaming";
 import { pairKey, isClosePair, inDebriefWindow, habitRoom, nicknameOf, allianceNameFromHouse, noteIdentity, noteWords, validateGroupIdentity, GROUP_IDENTITY, type PairCloseness } from "../../engine/groupIdentity";
 import { runJuryHouseStretch, bearingWord, mannerGrudge } from "../../engine/juryHouse";
-import { JURY_HOUSE, JURY_LIFE } from "../../engine/juryHouseConstants";
+import { JURY_HOUSE, JURY_LIFE, JURY_HOUSE_PACING } from "../../engine/juryHouseConstants";
 import { juryFadeRate, juryEaseFactor, juryPersonalityMult, type JuryPersonality } from "../../engine/juryFade";
 import { planJuryNotes } from "../../engine/juryNotes";
 import type { KnowledgeService } from "../../ports/KnowledgeService";
@@ -107,7 +107,7 @@ import { ACCUSE, hitReaction, sourChance } from "../../engine/accuseConstants";
 import { DEAL_NOMS } from "../../engine/dealNomConstants";
 import { proposeNpcDeals, planAwareDealPush, type PairBondRead } from "../../engine/npcDeals";
 import { decideDodge, dodgeStakes, type DodgeFact } from "../../engine/dodging";
-import { confideToDisclosure, dripToDisclosure, routeConfide, routeDisclosureFull, type DisclosureEvent } from "../../engine/disclosureRoute";
+import { confideToDisclosure, confideRisk, dripToDisclosure, routeConfide, routeDisclosureFull, type DisclosureEvent } from "../../engine/disclosureRoute";
 import { beatShare, endgamePush, endgameFakeLean, isEndgame } from "../../engine/endgameTrust";
 import { heirOf, partnerReaction, debtorRelief } from "../../engine/evictedTake";
 import { AssuranceLedger, type Assurance, assuranceKeepWeight, decideKeep, assurancePull, pullVerdict, assuranceTermScale, ASSURANCE, npcAssuranceSincerity, isRumoredBreak, declaredStance, pullKeeps, type DeclaredStance } from "../../engine/assurances";
@@ -3060,7 +3060,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.roleScenesCache?.n === events.length) return this.roleScenesCache.scenes;
     const SCENES = new Set(["conflict", "betrayal", "bonding", "showmance", "gossip", "strategy", "alliance", "conversation"]);
     const scenes: RoleScene[] = [];
-    for (const e of events.slice(-2 * ROLES.recentEvents)) if (SCENES.has(e.type) && e.witnessSet.length >= 2) scenes.push({ type: sceneKindOf(e), /* ORW-833 */ initiator: e.initiator, people: e.witnessSet, seenBy: e.houseLife?.seenBy ?? [] });
+    for (const e of events.slice(-2 * ROLES.recentEvents)) if (SCENES.has(e.type) && e.witnessSet.length >= 2) scenes.push({ type: sceneKindOf(e), /* ORW-833 */ initiator: e.initiator, people: scenePeople(e), seenBy: sceneOnlookers(e) });
     this.roleScenesCache = { n: events.length, scenes };
     return scenes;
   }
@@ -11592,6 +11592,9 @@ export class GameSessionAdapter implements GameSession {
     ) {
       return [];
     }
+    // ORW-1120: nobody approaches a player who is not in the house (an evicted spectator, a juror) or a finished season: every reply tool already refuses there, so an
+    // approach could never be answered. Return before anything is written (the approach cooldown does not advance for a player who is not there).
+    if (this.live && (playerOutReason(this.live) !== undefined || this.live.finished)) return [];
     const player = this.house.player.id;
     // B52/audit D5: an evicted houseguest can't pull you aside — only LIVING NPCs approach.
     const evicted = new Set(this.live?.evictionOrder ?? []);
@@ -14003,9 +14006,11 @@ export class GameSessionAdapter implements GameSession {
     if (doneKey in done) return { landed: done[doneKey]! };
     const landed = !this.gossipConsequenceEnabled || !isMateriallyDistorted(belief);
     done[doneKey] = landed;
+    // ORW-1101 / ORW-1121: a confrontation, landed or misfired, leaves a trace: a scene the confronted houseguest was in and remembers. The wording names no fact. It is written
+    // BEFORE either branch folds, so a misfire's drop has a witnessed cause in the record (the houseguest's memory, the retrospective) - the cause (the belief was wrong) is still never said.
+    this.onPlayerEvent?.(`${this.nameOf(PLAYER)} confronts ${this.nameOf(npcId)} with something they have heard about them`, [PLAYER, npcId], "conversation");
     if (landed) {
       // ORW-1101: a real confrontation leaves a trace: a scene the confronted houseguest was in and remembers (a recorded interaction, so it folds like any scene). The wording names no fact: the player is the one who knows it.
-      this.onPlayerEvent?.(`${this.nameOf(PLAYER)} confronts ${this.nameOf(npcId)} with something they have heard about them`, [PLAYER, npcId], "conversation");
       this.persist();
     }
     if (!landed) {
@@ -16553,6 +16558,9 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-566 part c2: the coarse PUBLIC traits one living houseguest carries (the same facets any housemate can read across the room). Engine-side only; the writer never sees whose they are. */
   private traitTable(): TraitTable {
     const table = new Map<EntityId, string[]>();
+    const usualRoom = new Map<EntityId, string>();
+    for (const [id, room] of this.presenceBase ?? []) usualRoom.set(id, this.roomName(room));
+    const pub = publicTraits({ weekDigests: this.live?.weekDigests, usualRoom, events: this.record?.events() ?? [] });
     const chars = new Map<EntityId, { archetype?: string; strategyStyle?: string; demeanor?: string; age?: number; hometown?: string; vocation?: string }>();
     for (const n of this.house?.npcs ?? []) chars.set(n.id, n.character as never);
     const pc = (this.house?.player as { character?: unknown } | undefined)?.character;
@@ -16568,6 +16576,7 @@ export class GameSessionAdapter implements GameSession {
       const state = c.hometown?.split(",").pop()?.trim();
       if (state) t.push(`from the state or region: ${state}`);
       if (c.vocation) t.push(`work: ${c.vocation}`);
+      t.push(...(pub.get(id) ?? [])); // ORW-788: what they lived through in public (the same k-anonymity floor decides what reaches a prompt)
       table.set(id, t);
     }
     return table;
@@ -19065,8 +19074,8 @@ export class GameSessionAdapter implements GameSession {
       const pairs = new Set<string>();
       for (const e of events) {
         if (sceneKindOf(e) !== "showmance" || e.witnessSet.length < 2) continue; // ORW-833: a player's showmance scene too
-        if (!e.witnessSet.includes(holder) && !(e.houseLife?.seenBy ?? []).includes(holder)) continue;
-        const people = e.witnessSet.filter((x) => x !== holder);
+        if (!scenePeople(e).includes(holder) && !sceneOnlookers(e).includes(holder)) continue;
+        const people = scenePeople(e).filter((x) => x !== holder);
         if (people.length === 2) pairs.add([...people].sort().join("|"));
       }
       c = { n: events.length, pairs };
@@ -19333,13 +19342,13 @@ export class GameSessionAdapter implements GameSession {
       const e = events[i]!;
       const kind = sceneKindOf(e); // ORW-833
       if ((kind !== "bonding" && kind !== "alliance" && kind !== "showmance") || e.witnessSet.length < 2) continue;
-      for (const a of e.witnessSet) for (const b of e.witnessSet) if (a !== b) soothed.add(jealousyKey(a, b));
+      for (const a of scenePeople(e)) for (const b of scenePeople(e)) if (a !== b) soothed.add(jealousyKey(a, b)); // ORW-833: the people in it, not its bystanders
     }
     live.jealousyCursor = events.length;
     const scenes: SeenScene[] = [];
     for (let i = Math.max(0, events.length - BOND_JEALOUSY.window); i < events.length; i++) {
       const e = events[i]!;
-      if (SCENE_FOLDS.has(sceneKindOf(e)) && e.witnessSet.length >= 2 && (e.houseLife || e.witnessSet.length <= 4)) scenes.push({ witnessSet: e.witnessSet, ...(e.houseLife?.seenBy ? { seenBy: e.houseLife.seenBy } : {}) });
+      if (SCENE_FOLDS.has(sceneKindOf(e)) && e.witnessSet.length >= 2 && (e.houseLife || e.sceneParties || e.witnessSet.length <= 4)) scenes.push(e.sceneParties ? { witnessSet: scenePeople(e), seenBy: sceneOnlookers(e) } : { witnessSet: e.witnessSet, ...(e.houseLife?.seenBy ? { seenBy: e.houseLife.seenBy } : {}) }); // ORW-833
     }
     const overlay = live.jealousy;
     if (overlay) for (const [k, j] of Object.entries(overlay)) if (soothed.has(jealousyKey(k.split("|")[0]!, j.close))) j.value = 0; // handled: a bonding scene with the close friend came first
@@ -19721,6 +19730,15 @@ export class GameSessionAdapter implements GameSession {
     const jh = this.juryHouseView();
     const juror = jh?.jurors.find((j) => j.id === jurorId);
     if (!jh || !juror || !this.npcKnowledge) return null;
+    if (this.juryHousePacingEnabled && this.live) {
+      // ORW-745: brisk like the show: a few talks a day. Counted per in-game day, persisted with the live state; the refusal draws nothing and moves nothing.
+      const p = this.live.juryPacing ??= {};
+      const day = this.juryPacingDay();
+      if (p.talkDay !== day) { p.talkDay = day; p.talksUsed = 0; }
+      if ((p.talksUsed ?? 0) >= JURY_HOUSE_PACING.talksPerDay) return { told: false, bearing: juror.bearing, refused: "wrapped-up-for-the-day", reason: JURY_HOUSE_PACING.wrappedUpReason };
+      p.talksUsed = (p.talksUsed ?? 0) + 1;
+      this.persist();
+    }
     const chance = { warm: 1, even: 0.75, cool: 0.4, sour: 0 }[juror.bearing];
     const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:ask-juror:${jurorId}:${this.week}:${this.phase}`));
     const playerHolds = this.playerKnowledgeReader?.() ?? [];
@@ -19795,6 +19813,73 @@ export class GameSessionAdapter implements GameSession {
       jurors.push({ id, name: this.nameOf(id), evictedWeek: week, bearing });
     });
     return { jurors };
+  }
+
+  /** ORW-745 (0129 leftovers): the juror-player's jury house paced like the show (`ORWELL_JURY_HOUSE_PACING`, default ON; `=0` = unlimited askJuror, no news, byte-identical). */
+  private juryHousePacingEnabled = flagDefaultOn("ORWELL_JURY_HOUSE_PACING");
+  setJuryHousePacingEnabled(on: boolean): void { this.juryHousePacingEnabled = on; }
+  private juryPacingDay(): number { return this.live?.dayNumber ?? this.live?.week ?? 0; }
+  /** The PUBLIC season lines (the broadcast record: ceremony and competition beats, never a hidden scene; the same predicate `couchMoments` uses), from event index `from` to `to`. */
+  private publicSeasonLines(from: number, to?: number): string[] {
+    return (this.record?.events() ?? []).slice(from, to)
+      .filter((e) => !e.hidden && e.id.startsWith("season:") && e.type === "house-event" && e.content.trim().length > 0)
+      .map((e) => e.content.trim().slice(0, 240));
+  }
+  /**
+   * ORW-745 (0129): the narration-only jury-house lines for THIS prompt. `news` = each juror who arrived AFTER the player, once (who, the week, and the public ceremony lines that name them);
+   * `catchUp` = the PUBLIC ceremony results since the player took the seat, handed once when the first one exists and again per new day. "Once" is by beat: the first prompt that shows a line
+   * marks it with the current beatSeq, and a second read in the same beat shows it again (a repeated prompt is the same prompt); the next beat does not. Public record only: no ballot, no
+   * hidden scene, no number; draws no rng. Called ONLY from `getMomentPrompt` (the HUD / getGameState never consume it). Absent unless the player holds a juror's seat.
+   */
+  private juryNarrationNews(): GameStateView["juryNews"] | undefined {
+    const live = this.live;
+    if (!this.juryHousePacingEnabled || !live || this.playerStatus() !== "jury" || live.juryFromEvent === undefined) return undefined;
+    const seq = this.beatSeq;
+    const pacing = live.juryPacing ??= {};
+    const order = live.evictionOrder;
+    const at = order.indexOf(PLAYER);
+    const jurorIds = new Set(this.jurorsNow());
+    const seen = pacing.seen ??= {};
+    const news: string[] = [];
+    for (const id of order.slice(at + 1)) {
+      if (!jurorIds.has(id) || id === PLAYER) continue;
+      if (seen[id] === undefined) seen[id] = seq;
+      if (seen[id] !== seq) continue;
+      const name = this.nameOf(id);
+      const week = live.voteRecord?.find((r) => r.evictee === id)?.week;
+      const said = this.publicSeasonLines(live.juryFromEvent).filter((l) => l.includes(name)).slice(-JURY_HOUSE_PACING.arrivalLines);
+      news.push(`${name} has just joined the jury house${week !== undefined ? `, voted out in week ${week}` : ""}.${said.length ? ` The broadcast showed: ${said.join(" ")}` : ""}`);
+    }
+    if (Object.keys(seen).length === 0) delete pacing.seen;
+    let catchUp: string[] | undefined;
+    const day = this.juryPacingDay();
+    const d = pacing.digest;
+    if (d && d.seq === seq) catchUp = this.publicSeasonLines(d.from, d.to).slice(-JURY_HOUSE_PACING.digestLines);
+    else if (!d || d.day !== day) {
+      const from = d ? d.to : live.juryFromEvent;
+      const to = this.record?.events().length ?? 0;
+      const lines = this.publicSeasonLines(from, to);
+      if (lines.length > 0) { pacing.digest = { from, to, seq, day }; catchUp = lines.slice(-JURY_HOUSE_PACING.digestLines); }
+    }
+    const approach = this.juryApproachNow(pacing, day, seq);
+    if (!live.juryPacing?.seen && !live.juryPacing?.digest && !live.juryPacing?.approach && live.juryPacing?.talkDay === undefined) delete live.juryPacing;
+    return news.length || catchUp?.length || approach ? { ...(news.length ? { news } : {}), ...(catchUp?.length ? { catchUp } : {}), ...(approach ? { approach } : {}) } : undefined;
+  }
+
+  /**
+   * ORW-1390 (0129): once a day a fellow juror comes over to the juror-player on their own - only while the day has a talk left, and only one who is warm or even toward them. Shown to the
+   * narrator once (by beat, like the news); what the juror then shares is still `askJuror`'s decision and counts against the same few talks. Its own keyed pick; no shared rng; a name only.
+   */
+  private juryApproachNow(pacing: NonNullable<LiveSeasonState["juryPacing"]>, day: number, seq: number): NamedRef | undefined {
+    let a = pacing.approach;
+    if (!a || a.day !== day) {
+      if (pacing.talkDay === day && (pacing.talksUsed ?? 0) >= JURY_HOUSE_PACING.talksPerDay) return undefined;
+      const friendly = (this.juryHouseView()?.jurors ?? []).filter((j) => j.bearing === "warm" || j.bearing === "even");
+      if (!friendly.length) return undefined;
+      const roll = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:jury-approach:${day}`)).next();
+      a = pacing.approach = { day, seq, who: friendly[Math.floor(roll * friendly.length)]!.id };
+    }
+    return a.seq === seq ? { id: a.who, name: this.nameOf(a.who) } : undefined;
   }
 
   /** ORW-650: watching from the couch (`ORWELL_COUCH_WATCH`, default ON; `=0` = the 0133 skeleton digests only). */
@@ -21192,6 +21277,14 @@ export class GameSessionAdapter implements GameSession {
     for (const p of parts) {
       if (p.kind === "protect-third" && (!p.third || p.third === target || p.third === PLAYER || gone.has(p.third) || !this.house.npcs.some((n) => n.id === p.third))) return null;
     }
+    // ORW-1122: the closed-set legality of BOTH parts, before either is recorded or the houseguest is asked (the same check a stand-alone makeDeal runs). A part that would duplicate a live
+    // deal with this houseguest, or could not be kept this week, refuses the whole package with its reason: no part is ever left behind as a stand-alone deal the player never asked for.
+    // A second information promise stays legal here exactly as it is on its own (information is not a de-duplicated kind).
+    for (const p of parts) {
+      const illegal: DealIllegalReason | undefined = dealTermIllegal(p.kind as DealKind, PLAYER, target, this.dealWeek())
+        ?? (duplicateLiveDeal(this.deals.all, p.kind as DealKind, PLAYER, target, this.live.week) ? "already-live" : undefined);
+      if (illegal) return { refused: true, illegal };
+    }
     if (this.npcDealConsentEnabled) {
       for (const p of parts) {
         const refusal = this.dealConsentRefusal(target, p.kind, undefined, -DEAL_CONSENT.packageDrag);
@@ -21204,7 +21297,13 @@ export class GameSessionAdapter implements GameSession {
       const part = { ...rest, kind: p.kind, terms: p.terms ?? req.terms, ...(p.third ? { third: p.third } : {}),
         ...(i === 0 ? {} : { leverage: undefined, tradedSecret: undefined }) } as MakeDealReq;
       const v = this.makeDealPartUnchecked(part);
-      if (v === null) return null; // pre-checked above, so unreachable in practice; never leaves half a package behind unrecorded
+      if (v === null) {
+        // ORW-1122: every legality and consent check ran above, so a part refused here is a fault, not a choice. A first part already recorded must not stand alone: it lapses (neutral,
+        // kept in the saved list: the ledger is append-only) and the package answers a typed refusal, never a bare null.
+        for (const done of views) { const d = this.deals.all.find((x) => x.id === done.id); if (d && d.status === "open") d.status = "lapsed"; }
+        if (views.length > 0) this.persist();
+        return { refused: true };
+      }
       views.push(v);
     }
     const packageId = `pkg:${views[0]!.id}`;
@@ -21878,7 +21977,7 @@ export class GameSessionAdapter implements GameSession {
       if (route === undefined) {
         const full = routeDisclosureFull({
           signals, style: npc.character.strategyStyle, volatility: this.soulObj(npcId)?.volatility, audience: this.audienceAround(npcId),
-          pressure: 1, risk: 0.3, roll: new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:confideRoute:${routeKey}`)).next(),
+          pressure: 1, risk: confideRisk(secret.kind), roll: new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:confideRoute:${routeKey}`)).next(), // ORW-801: the cost of telling follows the held secret's severity
         });
         route = full.decision;
         this.confideRoutes.set(routeKey, route);
@@ -22397,6 +22496,8 @@ export class GameSessionAdapter implements GameSession {
   /** Fold a resolved beat into the public projection: record the event, reconcile deals, sync, persist. */
   private commit(ev: BeatEvent | null): void {
     // ORW-650: the watching player's feed starts after everything recorded up to (and including) this beat. Stamped once.
+    // ORW-745: the juror-player's catch-up starts after everything recorded up to (and including) the beat that seated them. Stamped once.
+    if (this.juryHousePacingEnabled && this.live && this.live.juryFromEvent === undefined && this.playerStatus() === "jury") this.live.juryFromEvent = (this.record?.events().length ?? 0) + (ev && this.onEvent ? 1 : 0);
     if (this.couchWatchEnabled && this.live?.spectator && this.live.couchFromEvent === undefined) this.live.couchFromEvent = (this.record?.events().length ?? 0) + (ev && this.onEvent ? 1 : 0);
     if (ev?.lastDrops) this.onEvent?.({ ...ev.lastDrops, content: this.humanize(ev.lastDrops.content) }); // ORW-830: a staged comp's last batch of drops, told just before the crown (inert, no step)
     if (ev) this.onEvent?.({ beat: ev.beat, content: this.humanize(ev.content), participants: ev.participants });
@@ -22437,6 +22538,8 @@ export class GameSessionAdapter implements GameSession {
     }
     // ORW-1097: the Final-3 eviction is atomic (no eviction-result beat), so the third-place evictee's deals, favors and assurances lapsed nowhere and stayed open into the finale. Same lapse step, same seam.
     if (ev && ev.beat === "final-eviction") this.evictedTakeWithThem();
+    // ORW-1123: the crown ends every promise still open (a final-two between the two finalists is kept; the untested and the rest lapse), once, at the finale's result.
+    if (ev && ev.beat === "finale-result" && this.live?.finalTwo) this.deals.settleAtSeasonEnd(this.live.finalTwo);
     // T0-3 (issue #1778) — derive this beat's Vault-free broadcast chyron(s), IF ANY, from the SAME
     // `ev` + the now-committed `this.live` (every read/mutation above this line is either read-only
     // over the ceremony fields `buildBeatAnnouncements` also reads, or scoped to a different beat, so
@@ -23125,9 +23228,9 @@ export class GameSessionAdapter implements GameSession {
         const kind = sceneKindOf(e); // ORW-833: a player scene counts by its kind, as an NPC pair's does
         const valence = Object.hasOwn(OWN_VIEW.sceneValence, kind) ? OWN_VIEW.sceneValence[kind]! : 0;
         if (valence === 0) continue;
-        const inScene = e.witnessSet.includes(holder);
-        if (!inScene && !(e.houseLife?.seenBy ?? []).includes(holder)) continue; // ORW-539 v2: a scene they were in OR saw from the same room
-        const people = e.witnessSet.filter((x) => x !== holder);
+        const inScene = scenePeople(e).includes(holder); // ORW-833: a player scene's bystanders are its onlookers, as an NPC scene's are
+        if (!inScene && !sceneOnlookers(e).includes(holder)) continue; // ORW-539 v2: a scene they were in OR saw from the same room
+        const people = scenePeople(e).filter((x) => x !== holder);
         if (people.length !== 2) continue;
         const k = [...people].sort().join("|");
         if (kind === "bonding" || kind === "showmance") pairs.set(k, (pairs.get(k) ?? 0) + 1);
@@ -24742,7 +24845,9 @@ export class GameSessionAdapter implements GameSession {
     const votePromises = this.votePromisesForNarrator(); // ORW-750: the vote promises on the record, for each nominee (the week of a nomination only)
     const closed = this.dealsClosedForNarrator(); // ORW-930: last week's deals ran out at the roll and nothing said so
     const view8 = closed.length ? { ...view7, dealsClosed: closed } : view7;
-    const view8v = votePromises ? { ...view8, votePromises } : view8;
+    const juryNow = this.juryNarrationNews(); // ORW-745: arrival news + the since-you-left catch-up, once each (narration only; never the HUD view)
+    const view8j = juryNow ? { ...view8, juryNews: juryNow } : view8;
+    const view8v = votePromises ? { ...view8j, votePromises } : view8j;
     const pactsNow = this.blocPactsForNarrator(); // 0212: the pacts the player agreed in the room this week (names and the target only)
     const view = pactsNow.length ? { ...view8v, blocPacts: pactsNow } : view8v;
     // ORW-377 (zero clocks in the house): the narrator is handed the part of the day, never the clock time. A presentation-only swap on the NARRATION view (the HUD / getGameState view and every rule keep the engine clock).

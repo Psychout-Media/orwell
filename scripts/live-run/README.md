@@ -189,6 +189,9 @@ run dir: the player's message, the new public bubbles, the card, the three scree
 
     python3 scripts/live-run/judge_transcript.py --run-dir <the daemon's run dir> [--out DIR] [--build SHA] [--model NAME]
 
+A server with login on (ORW-908): start the daemon with `--account-file <path>`, a JSON file `{"username": ..., "password": ...}` kept outside the checkout. The daemon signs in before it opens
+the page and never prints the file's contents. If the file also names a `server`, it must equal the run's front end (the run's `slot.env`, else `RIG_BASE`), or the daemon refuses to start.
+
 - Rebuilds each turn exactly as the full-week driver does (`live_truth.screen_view` + `turn_record`) and runs the same judge (`live_full_eval.judge_run`), so the report has the same
   checks, groups and verdicts, anonymised the same way. A card answer is not a player turn (it only moves the "before" screen on); a torn last line is skipped and counted.
 - Adds **T14** (the HUD reads "Early morning" before the wake-up, and only then), from the logged HUD label, and **T19** (a clear move by the player has moved them by the time the reply shows; a named room must match), from the presence strip's room. The live driver logs neither, so there both stay "not covered".

@@ -217,7 +217,19 @@ def test_old_shell_after_deploy_self_corrects_once_in_a_real_browser():
                 page.wait_for_timeout(100)
             else:
                 raise AssertionError("the stale check never started its purge")
-            page.evaluate("() => { const b = document.getElementById('message'); b.value = 'half a sentence'; window.__releasePurge(); }")
+            # The player types into a page that has finished starting up: the app's own start-up (a fresh composer, the first session
+            # selection) empties the box once, and under CI load that can land after an early keystroke (two merge-queue drops of #3642).
+            # So type, and keep typing until the text has stayed put through two checks, THEN let the purge finish.
+            for _ in range(60):
+                page.evaluate("() => { const b = document.getElementById('message'); if (b && !b.value) b.value = 'half a sentence'; }")
+                page.wait_for_timeout(250)
+                if page.evaluate("() => (document.getElementById('message') || {}).value === 'half a sentence'"):
+                    page.wait_for_timeout(250)
+                    if page.evaluate("() => (document.getElementById('message') || {}).value === 'half a sentence'"):
+                        break
+            else:
+                raise AssertionError("the composer never kept the player's text")
+            page.evaluate("() => window.__releasePurge()")
             page.wait_for_timeout(1500)
             assert len(nav) == 1, f"a reload interrupted the player's typing: {nav}"
             assert page.evaluate(meta) == "buildAAA"
