@@ -304,7 +304,7 @@ import { COMP_EFFORT, natureFoldImpact, scaleImpactByValence } from "../../engin
 import type { CompEffort } from "../../engine/liveSeason";
 import { ToldLedger } from "../../engine/heldFacts";
 import { producerReadPrompt, type ExchangeAccounting } from "../../engine/producerRead";
-import { buildShowBrief } from "../../engine/showBrief";
+import { buildShowBrief, upcomingLine } from "../../engine/showBrief";
 import { buildWorldBlock, renderWorldBlock } from "../../engine/worldBlock";
 import { doingNowSection } from "../../engine/routineNow";
 import { roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
@@ -24980,10 +24980,13 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     const worldBlock = req.worldFirst === true && typeof req.snapshotId === "string" && req.snapshotId !== "" ? this.worldBlockFor(req.snapshotId, narrView) : undefined;
+    // ORW-1349: the upcoming-event line lives in the brief; when this turn has no brief (not asked for, empty, or failed) the game context states it instead, so the narrator never hears nothing of a scheduled event.
+    const upcomingFb = !showBrief && view.started && view.player ? upcomingLine(narrView.daySchedule) : undefined;
+    const promptView = upcomingFb ? { ...narrView, upcomingFallback: upcomingFb } : narrView;
     return {
       moment,
       systemPrompt: buildSystemPrompt(
-        moment, narrView, this.storyFacts(moment), this.worldContext(moment), this.producerVoice(moment),
+        moment, promptView, this.storyFacts(moment), this.worldContext(moment), this.producerVoice(moment),
         this.freshSurfacedFacts(),
         // the diary levers are advertised only while their engine flags are live (a flag-off tool is dead)
         { playerDossier: this.playerDossierEnabled, boothReceipts: this.boothReceiptsEnabled, npcTells: this.npcTellsEnabled, npcMemorySpeech: this.npcMemorySpeechEnabled && this.npcMemoryEnabled, goalMood: this.goalMoodEnabled || this.moodCausesEnabled, confrontMisfire: this.gossipConsequenceEnabled, disclosureEngine: this.disclosureEngineOn() && !this.juryHouseView(), disclosureSpin: this.disclosureSpinOn() && !this.juryHouseView(), dodging: this.dodgingOn() && !this.juryHouseView(), askSource: this.coverSlipsOn() && !this.juryHouseView(), ...(req.worldFirst === true ? { worldFirst: true } : {}) },
