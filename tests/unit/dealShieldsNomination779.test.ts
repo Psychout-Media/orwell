@@ -42,7 +42,7 @@ function trusting(s: Any, hoh: EntityId): void {
 
 describe("ORW-779: a promise the HOH means to keep keeps its subject off the block (played game)", () => {
   it("a protect-third promise keeps the named ally off the block", () => {
-    let checked = 0; const diverged: number[] = [];
+    let checked = 0; const walkedBack: number[] = [];
     for (const seed of SEEDS) {
       const base = moment(seed);
       trusting(base.s, base.hoh);
@@ -56,12 +56,17 @@ describe("ORW-779: a promise the HOH means to keep keeps its subject off the blo
       if (!made || (made as DealRefusal).refused) continue; // this house's HOH would not promise it: nothing to test here
       expect(again.s.dealShields(ally, again.hoh)).toBe(true);
       expect(again.s.dealNomPushFor(ally, again.hoh), "and it weighs on the score too").toBeLessThan(0);
-      // ORW-1104 / ORW-1115: counted per seed, not asserted on every seed: on seed 3 with the 50-mechanic pool the promised ally is still nominated (carded); the claim must hold on at least two seeds, and the diverging seeds are named.
-      if (nominees(again).includes(ally)) { diverged.push(seed); continue; }
+      // ORW-1115: the shield holds whenever the HOH still holds the promise at the nominations. Seed 3 of the 50-mechanic pool is not a shield failure: before the nominations the HOH's weekly weighing of
+      // their open deals (`weighDealBreaks`, a seeded side roll that the injected "keep" plan above does not touch) quietly walked the promise back (a deliberate break, `sealedBallot`), so no promise was left to
+      // shield the ally and the nomination read was right. Such a seed is counted apart; a promise that was still open and was not kept is a failure.
+      const nn = nominees(again);
+      const deal = (again.s.deals.serialize() as Any[]).find((d: Any) => d.kind === "protect-third");
+      if (deal?.status === "broken" && deal.sealedBallot === true && deal.brokenBy === again.hoh) { walkedBack.push(seed); continue; }
+      expect(nn, `seed ${seed}: the promise was still held at the nominations, so the ally stays off the block`).not.toContain(ally);
       checked++;
       if (checked === 3) break;
     }
-    expect(checked, `the promise was made and the ally kept off the block (diverged on seeds [${diverged}])`).toBeGreaterThanOrEqual(2);
+    expect(checked, `the promise was made and the ally kept off the block (the HOH quietly walked the promise back first on seeds [${walkedBack}])`).toBeGreaterThanOrEqual(2);
   }, 600_000);
 
   it("the player's accepted safety deal keeps the player off the block; a HOH who plans to break it shields nobody", () => {
