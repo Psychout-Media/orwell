@@ -188,8 +188,8 @@ export function recordOpenEntry(
   const dup = ledger.entries.find((e) => (e.status === "open" || recent(e)) && e.speaker === p.speaker && dupKey(e.speaker, partiesOf(e), e.text) === quoteHash);
   // ORW-448: re-stating a still-OPEN entry touches it (moves its lapse deadline); a lapsed or resolved one is never revived, and a re-statement of a lapsed one is NOT a duplicate (the filter above).
   if (dup) return { ledger: dup.status === "open" && ctx.day !== undefined ? touchEntry(ledger, dup, ctx.day) : ledger, outcome: "duplicate", id: dup.id };
-  const openCount = ledger.entries.reduce((n, e) => n + (e.status === "open" ? 1 : 0), 0);
-  if (openCount >= OPEN_LEDGER_MAX_ENTRIES || ledger.entries.length >= OPEN_LEDGER_TOTAL_CEILING) return { ledger, outcome: "full" };
+  if (ledger.entries.length >= OPEN_LEDGER_TOTAL_CEILING) return { ledger, outcome: "full" };
+  ledger = makeRoomForOpenEntry(ledger, ctx.turn);
   const id = `open:${ledger.nextId}`;
   const entry: OpenLedgerEntry = {
     id, text: p.text, speaker: p.speaker, addressedTo: p.addressedTo, kind: p.kind,
@@ -249,8 +249,8 @@ export function recordDealEntry(
   }
   const text = normalizeCanonText(d.text).slice(0, OPEN_LEDGER_TEXT_MAX).trim();
   if (!text) return { ledger, outcome: "duplicate" };
-  const openCount = ledger.entries.reduce((n, e) => n + (e.status === "open" ? 1 : 0), 0);
-  if (openCount >= OPEN_LEDGER_MAX_ENTRIES || ledger.entries.length >= OPEN_LEDGER_TOTAL_CEILING) return { ledger, outcome: "full" };
+  if (ledger.entries.length >= OPEN_LEDGER_TOTAL_CEILING) return { ledger, outcome: "full" };
+  ledger = makeRoomForOpenEntry(ledger, ctx.turn);
   const witnesses = [...new Set([OPEN_LEDGER_PLAYER, d.partner, ...ctx.witnesses])].sort();
   const id = `open:${ledger.nextId}`;
   const entry: OpenLedgerEntry = {
@@ -264,6 +264,19 @@ export function recordDealEntry(
 
 /** ORW-456: the open line already tied to this deal (the engine's, or a spoken one matched to it), for the "never doubled" check on a spoken deal. */
 export const openLedgerDealLine = (ledger: OpenLedger, dealId: string): OpenLedgerEntry | undefined => ledger.entries.find((e) => e.dealId === dealId);
+
+/**
+ * ORW-448: at OPEN_LEDGER_MAX_ENTRIES open entries the engine no longer refuses a new one. It lapses the entry left untouched the longest ("not mentioned again", the same
+ * engine-only status and note the week-old lapse uses), so the game keeps remembering what was just said and the stalest promise makes way. Nothing is deleted: the lapsed
+ * entry keeps its text and its reason. Entries tied to an engine deal or an engine-judged term go last. Only the ceiling on ALL entries still refuses.
+ */
+function makeRoomForOpenEntry(ledger: OpenLedger, turn: number): OpenLedger {
+  const open = ledger.entries.filter((e) => e.status === "open");
+  if (open.length < OPEN_LEDGER_MAX_ENTRIES) return ledger;
+  const rank = (e: OpenLedgerEntry): [number, number, number] => [e.dealId !== undefined || e.term !== undefined ? 1 : 0, lastTouchedDay(ledger, e) ?? -1, e.beatSeq];
+  const oldest = [...open].sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })[0]!;
+  return closeOpenEntry(ledger, oldest.id, "lapsed", OPEN_LEDGER_NOTE_LAPSED, turn);
+}
 
 /** The last day an entry was touched: a re-statement or first sighting (`touched`), else its creation day, else unknown. */
 export const lastTouchedDay = (ledger: OpenLedger, e: OpenLedgerEntry): number | undefined => ledger.touched?.[e.id] ?? e.day;
