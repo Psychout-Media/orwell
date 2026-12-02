@@ -14,7 +14,6 @@ import os
 import subprocess
 from pathlib import Path
 
-import pytest
 
 ver = importlib.import_module("src.orwell_version")
 
@@ -119,15 +118,11 @@ def test_window_computation_matches_full_computation_on_real_history():
         assert ver.version_for_chain(chain[start:end]) == full
 
 
-@pytest.mark.skipif(
-    not (REPO_ROOT / ".git").exists()
-    or int(subprocess.run(["git", "-C", str(REPO_ROOT), "rev-list", "--first-parent", "--count", "HEAD"],
-                          capture_output=True, text=True).stdout.strip() or 0) < 1000,
-    reason="needs a checkout with at least 1,000 first-parent commits (CI unit jobs are shallow; the fixture test covers them)",
-)
 def test_live_checkout_history_is_strictly_increasing():
-    chain, root = ver.first_parent_chain(REPO_ROOT, "HEAD")
-    assert len(chain) >= 1000 and root
+    # Last 1,000 first-parent commits of THIS checkout (fewer where CI's checkout is shallow;
+    # the committed capture above always covers the full 1,000).
+    chain, _root = ver.first_parent_chain(REPO_ROOT, "HEAD")
+    assert chain
     _assert_strictly_increasing(chain[-1000:])
 
 
