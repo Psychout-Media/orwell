@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { playUntil } from "./playedSeason";
+import { playUntil, wfScan } from "./playedSeason";
+import { firstSeedWhere } from "../support/firstSeedWhere";
 import * as route from "../../src/engine/disclosureRoute";
 import { PLAYER } from "../../src/domain/ids";
 
@@ -11,22 +12,30 @@ describe("a pressed confidence is routed at the cost of the secret it would tell
   it("each routed press's risk is the pressed houseguest's own secret's, and the house's secrets give more than one value", async () => {
     const spy = vi.spyOn(route, "routeDisclosureFull");
     try {
-      const at = await playUntil(2, (s) => (s.sess.live?.week ?? 0) >= 4 && !s.sess.getGameState().pending, { user: "wf-801", maxMessages: 2000 });
-      const sess = at.sess;
-      const seen: number[] = [];
-      for (const id of (sess.livingIds() as string[]).filter((i) => i !== PLAYER)) {
-        const room = sess.presence.get(id);
-        if (room) await at.call("moveTo", { room });
-        spy.mockClear();
-        await at.call("confide", { npcId: id });
-        const press = spy.mock.calls.map((c) => c[0]).filter((c) => c.pressure === 1);
-        if (!press.length) continue; // no secret, not in the room, or not disclosed at the first gate: nothing routed
-        const held = sess.house.npcs.find((n: { id: string }) => n.id === id).character.hiddenElements?.find((e: { kind: string }) => e.kind !== "trigger");
-        const kind = sess.headlineSecretOf(sess.house.npcs.find((n: { id: string }) => n.id === id))?.kind ?? held?.kind;
-        for (const c of press) { expect(c.risk, `${id}`).toBeCloseTo(route.confideRisk(kind), 12); seen.push(c.risk); }
-      }
-      expect(seen.length, "some presses were routed").toBeGreaterThan(0);
-      expect(new Set(seen.map((x) => x.toFixed(4))).size, "the house's secrets do not all cost the same").toBeGreaterThan(1);
+      // ORW-1130: one toast a turn moved the played seasons and the old fixed season now evicts the player before week 4, so the season is picked: the first one where the player is still in the house then and the presses
+      // route secrets of more than one cost. Every routed press of every season tried is checked (a wrong risk is kept and fails below, whichever season is picked).
+      const wrong: string[] = [];
+      const found = await firstSeedWhere(async (seed) => {
+        const at = await playUntil(seed, (x) => (x.sess.live?.week ?? 0) >= 4 && !x.sess.getGameState().pending, { user: `wf-${seed}`, maxMessages: 2000 });
+        const sess = at.sess;
+        if (!sess.livingIds().includes(PLAYER)) return undefined;
+        const seen: number[] = [];
+        for (const id of (sess.livingIds() as string[]).filter((i) => i !== PLAYER)) {
+          const room = sess.presence.get(id);
+          if (room) await at.call("moveTo", { room });
+          spy.mockClear();
+          await at.call("confide", { npcId: id });
+          const press = spy.mock.calls.map((c) => c[0]).filter((c) => c.pressure === 1);
+          if (!press.length) continue; // no secret, not in the room, or not disclosed at the first gate: nothing routed
+          const npc = sess.house.npcs.find((n: { id: string }) => n.id === id);
+          const held = npc.character.hiddenElements?.find((e: { kind: string }) => e.kind !== "trigger");
+          const kind = sess.headlineSecretOf(npc)?.kind ?? held?.kind;
+          for (const c of press) { if (Math.abs(c.risk - route.confideRisk(kind)) > 1e-12) wrong.push(`seed ${seed} ${id}: ${c.risk} for ${kind}`); seen.push(c.risk); }
+        }
+        return new Set(seen.map((x) => x.toFixed(4))).size > 1 ? seen : undefined;
+      }, wfScan([2], "a played season with the player still in the house in week 4 whose presses route secrets of more than one cost"));
+      expect(wrong, "each routed press's risk is its own secret's").toEqual([]);
+      expect(found.at.length, "some presses were routed").toBeGreaterThan(1);
     } finally { spy.mockRestore(); }
   }, 600_000);
 });
