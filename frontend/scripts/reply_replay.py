@@ -28,12 +28,38 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_WORD = re.compile(r"[0-9a-z]+(?:'[0-9a-z]+)*")
+
+
+def words(text: str) -> str:
+    """The text as a lowercased run of words: what a reader sees once markdown is rendered. Emphasis markers, the spaces
+    the tag strip leaves before punctuation and other punctuation drop out; every word stays."""
+    return " " + " ".join(_WORD.findall((text or "").lower().replace("\u2019", "'"))) + " "
+
+
+def lost_rendered(rl, model_texts, rendered: str) -> "tuple[int, int]":
+    """(chars of the model's sentences whose words are missing from the rendered text, chars of those kept only once markup is
+    ignored). The stored text is markdown and the rendered text is not, so `*a word*` -> `a word` is no loss."""
+    have_exact, have_words = rl.norm(rendered), words(rendered)
+    lost = markup = 0
+    for s in rl.sentences("\n".join(model_texts)):
+        if s in have_exact:
+            continue
+        w = words(s)
+        if w.strip() and w in have_words:
+            markup += len(s)
+        else:
+            lost += len(s)
+    return lost, markup
+
+
 SPLITS = ("words", "whole", "c7", "c40")
 NOT_REPLAYED = ("scene-breaker", "outcome-guard", "presence-wall", "headcount-wall", "comp-repeat", "role-claim", "zero-clock", "chyron-rail", "knowledge-wall",
                 "confession-guard", "player-voice", "one-check")
@@ -181,7 +207,7 @@ def replay(llm_io: str, db: str | None = None, since: str | None = None, until: 
 def _replay(rl, rp, llm_io, db, since, until, limit) -> dict:
     out = {"replies": 0, "narratorCalls": 0, "chunkDependentCalls": 0, "renderRan": False, "storedVsReloadMismatch": 0,
            "stages": {"stream": {**_stage(), "ledgerCharsByRule": {}, "charsUnexplained": 0, "repliesUnexplained": 0},
-                      "save": _stage(), "reload": _stage(), "render": _stage()},
+                      "save": _stage(), "reload": _stage(), "render": {**_stage(), "markupOnlyChars": 0}},
            "endToEnd": _stage(), "notReplayed": list(NOT_REPLAYED), "join": {}}
     if db:
         items, stored_then = [], []
@@ -190,7 +216,7 @@ def _replay(rl, rp, llm_io, db, since, until, limit) -> dict:
                 items.append(r["model"])
                 stored_then.append(r["stored"])
         out["buildThen"] = {"repliesLosingText": 0, "charsLost": 0, "boardRulesOrOneCheckNotReplayable": 0, "repliesNotReplayable": 0,
-                            "lostOnMainReplayNotThen": 0, "label": "lost on the build then, kept by this replay: board rules or the one check, not replayable (never 'fixed')"}
+                            "lostOnMainReplayNotThen": 0, "repliesLostOnMainReplayNotThen": 0, "label": "lost on the build then, kept by this replay: board rules or the one check, not replayable (never 'fixed')"}
     else:
         calls = rl.load_model_calls(llm_io, rl._ms(since), rl._ms(until), out["join"])
         items = [[t] for own in sorted(calls) for _ts, t in calls[own]]
@@ -230,23 +256,31 @@ def _replay(rl, rp, llm_io, db, since, until, limit) -> dict:
     for k, (model, content) in enumerate(finals):
         final = content
         if rendered is not None and rendered[k] is not None:
-            _add(out["stages"]["render"], rl.lost_chars([content], rendered[k]))
+            lost, markup = lost_rendered(rl, [content], rendered[k])
+            _add(out["stages"]["render"], lost)
+            out["stages"]["render"]["markupOnlyChars"] += markup
             final = rendered[k]
-        main_lost = rl.lost_chars(model, final)
+        main_lost = lost_rendered(rl, model, final)[0]
         _add(out["endToEnd"], main_lost)
         if stored_then is not None:
             bt = out["buildThen"]
             then_lost = rl.sentences("\n".join(model))
-            have_then, have_main = rl.norm(stored_then[k]), rl.norm(final)
-            lt = sum(len(s) for s in then_lost if s not in have_then)
+            # the stored text then is markdown, the final text on main is rendered: compare words, so markup alone is never a loss
+            have_then, have_main = words(stored_then[k]), words(final)
+            kept_then = [words(s) in have_then for s in then_lost]
+            kept_main = [words(s) in have_main for s in then_lost]
+            lt = sum(len(s) for s, t in zip(then_lost, kept_then) if not t)
             if lt:
                 bt["repliesLosingText"] += 1
                 bt["charsLost"] += lt
-            nr = sum(len(s) for s in then_lost if s not in have_then and s in have_main)
+            nr = sum(len(s) for s, t, m in zip(then_lost, kept_then, kept_main) if not t and m)
             if nr:
                 bt["repliesNotReplayable"] += 1
                 bt["boardRulesOrOneCheckNotReplayable"] += nr
-            bt["lostOnMainReplayNotThen"] += sum(len(s) for s in then_lost if s in have_then and s not in have_main)
+            ln = sum(len(s) for s, t, m in zip(then_lost, kept_then, kept_main) if t and not m)
+            if ln:
+                bt["repliesLostOnMainReplayNotThen"] += 1
+                bt["lostOnMainReplayNotThen"] += ln
     return out
 
 
