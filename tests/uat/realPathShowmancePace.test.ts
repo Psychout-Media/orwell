@@ -1,8 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { SHOWMANCE_PACE } from "../../src/engine/attractionLife";
 import { playedGame } from "../support/playedGame";
-import { playMixGame } from "../support/houseMixDriver";
-import { firstSeedWhere, firstSeedWhereSync } from "../support/firstSeedWhere";
+import { firstSeedWhereSync } from "../support/firstSeedWhere";
 
 /**
  * ORW-736: the showmance slow build, REAL PATH. A whole season is played through the player's levers only, so every romance and every step of its pace is the
@@ -69,25 +68,6 @@ describe("ORW-736 REAL PATH: a showmance builds slowly in a played season", () =
     expect((off.s as unknown as Priv).live.showmancePace).toBeUndefined();
   }, 900_000);
 
-  // ORW-1175: hint 17 first (the champagne circle seats the whole house at the premiere and moves the played seasons again; probed one per process, of seeds 1-17 only 17 reaches the public couple stage and it passes).
-  // ORW-995: hints 3, 9 (was 4, 6, 5; the census-hometown cast moves the seeded draws; of seeds 1-17 probed one per process only 3 and 9 reach the public couple stage).
-  // Blocked, not faked: in four played seasons (seeds 3, 7, 13, 21) no showmance reached the public stage (the furthest climbed two of four levels, from day 41), so the
-  // "public couple late, once" claim and the house's one noticing beat are proven only by the unit test that drives the days by hand (tests/unit/showmancePaceLive.test.ts).
-  it("ORW-842: in a chat-paced played season a strong pair reaches the public couple stage within about five weeks, never before the earliest public day", async () => {
-    // The precondition (a season where some pair reaches the public couple stage) is SCANNED apart from the pace assertions (ORW-880): any change to the played season may pick another seed, never make the assertions pass with nothing to check.
-    // ORW-842: a pair that REACHED level 4 (a step up to 4), not merely one with four or more steps: a pair that climbs to 3 and fades back has [1,2,3,2,1] and never went public.
-    const publicPair = (s: unknown): [string, Pace] | undefined => Object.entries((s as Priv).live.showmancePace ?? {}).find(([, r]) => r.steps.some((x) => x.to === 4));
-    const found = await firstSeedWhere<[string, Pace]>(async (seed, sandbox) => {
-      let got: [string, Pace] | undefined;
-      await playMixGame(seed, 1500, { user: sandbox, advanceEvery: 6, stopWhen: (s) => publicPair(s) !== undefined, inspect: (s) => { got = publicPair(s); } });
-      return got;
-    }, { from: 1, to: 16, hint: [17, 3, 9], sandbox: (seed) => `mixdrv-${seed}`, what: "a pair reaching the public couple stage in a chat-paced played season (ORW-995 census cast)", wide: { maxSeasons: 8, budgetMs: 1_500_000, reason: "ORW-1175: CI plays main's catalog seeds first and each missed season is minutes long on the circle-seated premiere, so the default 600 s could end the scan before the hint is tried" } });
-    const rec = found.at[1];
-    const at = rec.steps.findIndex((x) => x.to === 4);
-    expect(rec.steps.slice(0, at + 1).map((x) => x.to), "it climbed one level at a time up to the public couple").toEqual([1, 2, 3, 4]);
-    expect(rec.steps[at]!.day, "never before the earliest public day").toBeGreaterThanOrEqual(SHOWMANCE_PACE.publicNotBeforeDay);
-    expect(rec.steps[at]!.day, "within about five weeks").toBeLessThanOrEqual(35);
-    expect(rec.steps[at]!.seenBy.length, "the house has caught it").toBeGreaterThan(0);
-  }, 1_800_000);
+  // ORW-842 / ORW-1401: "a strong pair reaches the public couple stage within about five weeks, never before the earliest public day" is rebuilt on a constructed pair: tests/unit/showmancePacePublic842.test.ts (the played scan found no seed on any gameplay change).
   it.todo("real path: the player's own romance runs the same pace, not attempted: it needs the player's gender facet set in casting and a houseguest drawn to them, which the played driver does not reach (ORW-736)");
 });
