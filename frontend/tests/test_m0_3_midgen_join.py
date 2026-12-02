@@ -547,6 +547,7 @@ _HELD_SETTLED_JS = _SETTLED_JS.replace("beat-79", "held-79")
 _HELD_REPLY_JS = "() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).filter(e => (e.textContent || '').includes('held-79')).map(e => ({ db: (e.dataset && e.dataset.dbId) || '', body: ((e.querySelector('.body') || {}).textContent || '').trim() }))"
 
 
+@pytest.mark.quarantine(card="ORW-1392", added="2026-12-01")  # ORW-1392: races on the socket in-flight signal under CI load (main 19:35Z; #3659)
 @pytest.mark.flaky(reruns=0)
 def test_a_joiner_during_a_held_reply_waits_then_converges(_stack):
     """With the hold on, no window sees part of the reply: two windows that open while the reply is held, and one of them reloaded mid-hold, all receive
@@ -762,6 +763,7 @@ _SLOW_SOCKET = """(() => { const W = window.WebSocket;
   Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }); window.WebSocket.prototype = W.prototype; })();"""
 
 
+@pytest.mark.quarantine(card="ORW-1392", added="2026-12-01")  # ORW-1392: races on the socket in-flight signal under CI load (main 19:35Z; #3659)
 @pytest.mark.flaky(reruns=0)
 def test_a_reload_with_a_slow_socket_shows_one_waiting_indicator(_stack):
     """ORW-1388: reload while the reply is held, with the socket answering after the page has already asked the server over HTTP whether a reply is being
