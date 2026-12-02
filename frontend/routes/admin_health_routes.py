@@ -339,8 +339,8 @@ def _versions() -> dict:
     except Exception as e:
         out["frontend"] = f"error: {type(e).__name__}"
     try:
-        from core.constants import APP_VERSION
-        out["frontendApp"] = APP_VERSION
+        from src.orwell_version import get_version
+        out["frontendApp"] = get_version()   # the one release version, same string as /api/version
     except Exception:
         pass
     return out
@@ -2041,7 +2041,7 @@ async def _health_snapshot(user: str | None) -> dict:
         # ORW-678: boolean settings that differ from the shipped default on this install.
         "settingsOffDefault": _settings_parity_section(),
         # Build + version (PR) for one-glance triage on the status page. version is the
-        # PR-derived "vX.XX"; build is the deployed checkout's short commit SHA.
+        # release "v1.DAY.N"; build is the deployed checkout's short commit SHA.
         "versions": _versions(),
     }
 
@@ -2085,7 +2085,7 @@ def setup_admin_health_routes() -> APIRouter:
                 "faithfulness": faithfulness,
                 "healthRollup": {},
                 "alarms": [],
-                "versions": _versions(),  # build/PR is git-derived — still resolvable when the DB/engine is down
+                "versions": _versions(),  # the release stamp or git — still resolvable when the DB/engine is down
                 "error": "health snapshot degraded — recovery actions remain available",
             }
 
@@ -2771,7 +2771,7 @@ function render(d) {
   const eng = d.engine || {}, emb = eng.embeddings || null, img = d.images || {},
         ca = d.castAuthoring || null,
         st = (d.frontend || {}).store || {}, tc = eng.toolCalls || {}, ver = d.versions || {};
-  // The deployed build/PR version (vX.XX, X.XX = PR#/100) + short commit SHA — confirms WHICH
+  // The deployed release version (v1.DAY.N) + short commit SHA — confirms WHICH
   // build is live and that an Update actually landed. (The payload already carries it; show it.)
   const build = (ver.frontend ? esc(ver.frontend) : "unknown") +
     (ver.build ? " · " + esc(ver.build) : "") +
