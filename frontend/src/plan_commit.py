@@ -176,6 +176,50 @@ def named_ids(text: str, people: list) -> list:
     return [p["id"] for p in people if name_hit(text, p.get("name"))]
 
 
+# ── ORW-1356: a name in the SUBJECT slot is not the one the line is spoken to ─────────────────────
+# A port of the slot read in src/engine/addressee.ts (ORW-1336): "what list is X on?" asked of Y talks ABOUT X; the scene is with Y.
+_ABOUT_BEFORE = re.compile(r"(?:\babout|\bregarding|\bis|\bwas|\bare|\bdoes|\bdid|\bhas|\bhad|\bwill|\bwould|\bcould|\bshould|\bcan|\bwhere's|\bwhere\s+is|\bwho's|\bwhat's|\bwith|\bfor|\bagainst|\bon|\bof|\bthink\s+of|\btrust|\bnominate|\bnominating|\bevict|\bevicting|\bvote\s+out|\btarget|\btargeting|\bbackdoor|\bsave|\bsaving|\bkeep|\bkeeping|\bput\s+up|\blike|\bliked)\s+$")
+_ABOUT_AFTER = re.compile(r"^(?:'s\b|'s$|s'|\s+(?:is|was|isn't|wasn't|has|had|hasn't|does|did|doesn't|didn't|said|says|thinks|thought|wants|wanted|will|would|won't|should|could|can|can't|might|on|in|at|gonna|going|told|tells|knows|knew|likes|liked|voted|votes|really|ever|still|actually|been)\b)")
+_VOC_BEFORE = re.compile(r'(?:^|[.!?;:,]\s*|\b(?:hey|hi|hello|yo|oi|so|ok|okay|well|listen|look|and|but)\s+|\b(?:to|ask|asks|asking|asked|tell|tells|telling|told|at|toward|towards|turn\s+to|look\s+at|nudge|nudges|whisper\s+to|call|calls)\s+)$')
+_VOC_AFTER = re.compile(r"^(?:\s*[,!?.;:]|\s*$|\s+(?:what|why|how|who|where|when|do|did|can|could|would|will|are|were|have|you|your|tell|come|let|listen|look|please|quick|real|be|give|help|wanna|want|got|i|i'm|we|we're|honestly|seriously)\b)")
+_STRONG_VOC_BEFORE = re.compile(r'\b(?:hey|hi|hello|yo|oi|ask|asks|asking|tell|tells|telling|turn\s+to|turns\s+to|talk\s+to|talks\s+to|whisper\s+to|whispers\s+to|look\s+at|looks\s+at|nudge|nudges|pull|pulls)\s+$')
+
+
+def _fold(x: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", x) if not unicodedata.combining(c)).replace("\u2018", "'").replace("\u2019", "'").lower()
+
+
+def subject_only_ids(text: str, people: list) -> set:
+    """Ids of the houseguests the line names ONLY in a subject slot (asked about, never spoken to). A name read both ways, or in no clear slot, is kept as addressed."""
+    t = re.sub(r"\s+", " ", _fold(text or "")).strip()[:600]
+    out: set = set()
+    for p in people:
+        name = str(p.get("name") or "")
+        forms = {f for f in (_fold(name).strip(), _fold(name.split()[0] if name.split() else "").strip()) if len(f) >= 2}
+        slots: list = []
+        for f in forms:
+            for m in re.finditer(r"(?<![a-z0-9])" + re.escape(f) + r"(?![a-z0-9])", t):
+                before, after = t[:m.start()], t[m.start() + len(f):]
+                if re.search(r",\s*$", before) and re.match(r"^\s*[!?.]*\s*$", after):
+                    slots.append("voc")
+                elif re.match(r"^\s*$", before):
+                    slots.append("about" if _ABOUT_AFTER.match(after) else "voc")
+                elif re.match(r"^\s*,", after) and not _ABOUT_BEFORE.search(before):
+                    slots.append("voc")
+                elif _STRONG_VOC_BEFORE.search(before):
+                    slots.append("voc")
+                elif _ABOUT_AFTER.match(after) or _ABOUT_BEFORE.search(before):
+                    slots.append("about")
+                elif _VOC_BEFORE.search(before) or _VOC_AFTER.match(after):
+                    slots.append("voc")
+                else:
+                    slots.append("plain")
+        if slots and "about" in slots and "voc" not in slots and "plain" not in slots:
+            out.add(p["id"])
+    return out
+
+
 _ARRIVE_RE = re.compile(r"\b(come|comes|coming|bring|brings|join|joins|fetch|summon|beckon|call(?:s|ed)?\s+(?:over|in)|come\s+over|over\s+here)\b", re.I)
 
 
@@ -349,10 +393,17 @@ def validate(obj: dict, text: str, view: dict) -> dict:
         raw_ids = [_canon(i, known) for i in (scene.get("withIds") or [])]
         raw_ids = [i for i in raw_ids if i]
         ids = [i for i in dict.fromkeys(raw_ids) if i in known][:MAX_PARTICIPANTS]
+        subj = subject_only_ids(text, list(by_id.values())) & set(named)  # ORW-1356: asked ABOUT, never spoken to
+        addressed = [i for i in named if i not in subj]
+        if subj and addressed:
+            named = addressed
+            codes.append("subject-not-addressed")
         if named:
             kept = [i for i in ids if i in named]  # the player named people: the scene is with the ones named (trim only)
             if len(kept) != len(ids):
                 codes.append("not-named")
+            if subj and not kept:
+                kept = [i for i in addressed if i in known and i in {p["id"] for p in people}][:MAX_PARTICIPANTS]  # the model put only the subject in: the scene is with the one spoken to
             ids = kept
         elif len(awake) != 1:
             pid, why = resolve_partner(view, text)
