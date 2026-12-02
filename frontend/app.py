@@ -1122,9 +1122,9 @@ async def serve_login(request: Request):
 
 @app.get("/api/version")
 async def get_version():
-    # Calendar release version (YYYY.MM.DD.N), stamped at deploy time into
+    # Day-numbered release version (MAJOR.DAY.N), stamped at deploy time into
     # frontend/BUILD_INFO.json by deploy/orwell-update.sh. See src/orwell_version.py
-    # and docs/decisions/0026-calendar-release-versioning.md.
+    # and docs/decisions/0026-day-numbered-release-versioning.md.
     from src.orwell_version import get_version as _fe_version
     from src.orwell_version import get_build as _fe_build
     # "build" = the deployed commit's short SHA (changes on EVERY deploy); the page shell compares its stamped copy against this (ORW-203).

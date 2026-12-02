@@ -1,4 +1,4 @@
-"""Front-end release version: calendar scheme ``YYYY.MM.DD.N`` (decision record 0026).
+"""Front-end release version: day-numbered scheme ``MAJOR.DAY.N`` (decision record 0026).
 
 Replaces the PR-number scheme, which went backwards because PRs merge out of
 order. These tests pin: the formatter, the day boundary in America/Phoenix, the
@@ -36,19 +36,36 @@ def _fixture_chain():
 
 # ── formatter ────────────────────────────────────────────────────────────────
 
-def test_format_pads_month_day_and_keeps_counter_unpadded():
-    assert ver.format_version(dt.date(2026, 12, 2), 5) == "2026.12.02.5"
-    assert ver.format_version(dt.date(2026, 1, 9), 12) == "2026.01.09.12"
+def test_format_is_major_day_n_and_reads_like_an_ordinary_version():
+    assert ver.format_version(dt.date(2026, 12, 2), 5) == "1.179.5"
+    assert ver.format_version(dt.date(2026, 6, 7), 1) == "1.1.1"   # the first day is day 1
+    assert ver.format_version(dt.date(2026, 12, 3), 12) == "1.180.12"
+
+
+def test_day_number_epoch_and_today():
+    assert ver.EPOCH_DAY == dt.date(2026, 6, 7)
+    assert ver.day_number(dt.date(2026, 6, 7)) == 1
+    assert ver.day_number(dt.date(2026, 12, 2)) == 179
+
+
+def test_major_bump_keeps_the_version_rising(monkeypatch):
+    before = ver.parse_version(ver.format_version(dt.date(2026, 12, 2), 9))
+    monkeypatch.setattr(ver, "MAJOR_VERSION", 2)
+    after = ver.parse_version(ver.format_version(dt.date(2026, 12, 3), 1))
+    assert after > before
 
 
 def test_format_none_or_negative_falls_back():
     assert ver.format_version(None, 3) == ver.FALLBACK_VERSION
-    assert ver.format_version(dt.date(2026, 1, 1), -1) == ver.FALLBACK_VERSION
+    assert ver.format_version(dt.date(2026, 6, 8), -1) == ver.FALLBACK_VERSION
+    assert ver.format_version(dt.date(2026, 6, 6), 1) == ver.FALLBACK_VERSION  # before the epoch
+    assert ver.FALLBACK_VERSION == "0.0.0"
 
 
 def test_parse_version_round_trip_and_rejects_old_shape():
-    assert ver.parse_version("2026.12.02.5") == (2026, 12, 2, 5)
+    assert ver.parse_version("1.179.5") == (1, 179, 5)
     assert ver.parse_version("36.93") is None  # the old PR-number shape
+    assert ver.parse_version("2026.12.02.5") is None  # the interim calendar shape
     assert ver.parse_version("") is None and ver.parse_version(None) is None
 
 
@@ -67,14 +84,14 @@ def test_phoenix_day_boundary():
 def test_counter_counts_first_parent_commits_of_the_day():
     chain = [("a", _utc(2026, 12, 1, 20)), ("b", _utc(2026, 12, 2, 8)),
              ("c", _utc(2026, 12, 2, 9)), ("d", _utc(2026, 12, 2, 10))]
-    assert ver.versions_along(chain) == ["2026.12.01.1", "2026.12.02.1", "2026.12.02.2", "2026.12.02.3"]
-    assert ver.version_for_chain(chain) == "2026.12.02.3"
+    assert ver.versions_along(chain) == ["1.178.1", "1.179.1", "1.179.2", "1.179.3"]
+    assert ver.version_for_chain(chain) == "1.179.3"
 
 
 def test_a_commit_with_a_slow_clock_cannot_go_backwards():
     chain = [("a", _utc(2026, 12, 3, 12)), ("b", _utc(2026, 12, 2, 12)), ("c", _utc(2026, 12, 3, 13))]
     vs = ver.versions_along(chain)
-    assert vs == ["2026.12.03.1", "2026.12.03.2", "2026.12.03.3"]
+    assert vs == ["1.180.1", "1.180.2", "1.180.3"]
     assert [ver.parse_version(v) for v in vs] == sorted(ver.parse_version(v) for v in vs)
 
 
@@ -151,9 +168,9 @@ STAMPS = [_utc(2026, 12, 1, 20), _utc(2026, 12, 2, 8), _utc(2026, 12, 2, 9), _ut
 def test_full_history_release_info(tmp_path):
     repo = _make_repo(tmp_path / "r", STAMPS)
     info = ver.release_info(repo)
-    assert info["version"] == "2026.12.02.3" and info["complete"] is True
+    assert info["version"] == "1.179.3" and info["complete"] is True
     assert info["build"] == info["commit"][:7]
-    assert ver.release_info(repo, "HEAD~1")["version"] == "2026.12.02.2"
+    assert ver.release_info(repo, "HEAD~1")["version"] == "1.179.2"
 
 
 def test_shallow_checkout_is_incomplete_and_reports_n_zero(tmp_path):
@@ -162,12 +179,12 @@ def test_shallow_checkout_is_incomplete_and_reports_n_zero(tmp_path):
     subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{src}", str(shallow)], check=True)
     info = ver.release_info(shallow)
     assert info["complete"] is False
-    assert info["version"] == "2026.12.02.0"
+    assert info["version"] == "1.179.0"
     # One day of window is not enough to be sure; two commits of the same day still incomplete,
     # but once an earlier day is in the window the count is exact.
     subprocess.run(["git", "-C", str(shallow), "fetch", "-q", "--depth", "4"], check=True)
     deep = ver.release_info(shallow)
-    assert deep["complete"] is True and deep["version"] == "2026.12.02.3"
+    assert deep["complete"] is True and deep["version"] == "1.179.3"
 
 
 def test_no_git_is_the_fallback(tmp_path, monkeypatch):
@@ -185,12 +202,12 @@ def test_stamp_is_used_when_it_matches_head_and_ignored_otherwise(tmp_path, monk
     repo = _make_repo(tmp_path / "r", STAMPS)
     info = ver.release_info(repo)
     (repo / "frontend").mkdir()
-    ver.write_stamp(repo / ver.STAMP_RELPATH, {**info, "version": "2026.12.02.77"})
-    assert ver._compute_version(repo) == "2026.12.02.77"
+    ver.write_stamp(repo / ver.STAMP_RELPATH, {**info, "version": "1.179.77"})
+    assert ver._compute_version(repo) == "1.179.77"
     # A new commit moves HEAD: the stamp no longer describes this checkout.
     _git(repo, "commit", "-q", "--allow-empty", "-m", "next")
     assert ver.read_stamp(repo) is None
-    assert ver._compute_version(repo) != "2026.12.02.77"
+    assert ver._compute_version(repo) != "1.179.77"
 
 
 def test_malformed_stamp_is_ignored(tmp_path):
@@ -208,16 +225,16 @@ def test_cli_compute_write_and_cmp(tmp_path):
     script = str(Path(ver.__file__))
     out = subprocess.run(["python3", script, "write", str(repo), "HEAD", str(repo / ver.STAMP_RELPATH)],
                          capture_output=True, text=True)
-    assert out.returncode == 0 and json.loads(out.stdout)["version"] == "2026.12.02.3"
+    assert out.returncode == 0 and json.loads(out.stdout)["version"] == "1.179.3"
     stamp = json.loads((repo / ver.STAMP_RELPATH).read_text())
-    assert stamp["version"] == "2026.12.02.3" and stamp["built_at"].endswith("Z")
+    assert stamp["version"] == "1.179.3" and stamp["built_at"].endswith("Z")
     live = subprocess.run(["python3", script, "live", str(repo)], capture_output=True, text=True)
-    assert live.stdout.split()[0] == "2026.12.02.3"
+    assert live.stdout.split()[0] == "1.179.3"
     cmp = lambda a, b: subprocess.run(["python3", script, "cmp", a, b], capture_output=True, text=True)
-    assert cmp("2026.12.02.3", "2026.12.02.10").stdout.strip() == "-1"   # numeric, not lexical
-    assert cmp("2026.12.03.1", "2026.12.02.9").stdout.strip() == "1"
-    assert cmp("2026.12.02.3", "2026.12.02.3").stdout.strip() == "0"
-    assert cmp("36.93", "2026.12.02.3").returncode == 3
+    assert cmp("1.179.3", "1.179.10").stdout.strip() == "-1"   # numeric, not lexical
+    assert cmp("1.180.1", "1.179.9").stdout.strip() == "1"
+    assert cmp("1.179.3", "1.179.3").stdout.strip() == "0"
+    assert cmp("36.93", "1.179.3").returncode == 3
 
 
 def test_cli_shallow_exits_2_and_writes_nothing(tmp_path):
@@ -243,7 +260,7 @@ def test_get_version_is_calendar_shaped_and_display_has_v(monkeypatch):
 
 
 def test_override_env_wins(monkeypatch):
-    monkeypatch.setenv("ORWELL_FE_VERSION", "v2030.01.01.9")
-    assert ver._compute_version() == "2030.01.01.9"
+    monkeypatch.setenv("ORWELL_FE_VERSION", "v2.5.9")
+    assert ver._compute_version() == "2.5.9"
     monkeypatch.setenv("ORWELL_FE_VERSION", "7.07")
     assert ver._compute_version() == "7.07"

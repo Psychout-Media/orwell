@@ -527,7 +527,7 @@ fetch_target() {
   fi
 }
 
-# ── Release version (decision record 0026): calendar version YYYY.MM.DD.N, computed HERE from enough real
+# ── Release version (decision record 0026): day-numbered version MAJOR.DAY.N, computed HERE from enough real
 # history and stamped into frontend/BUILD_INFO.json, which the app reports on /api/version. The checkout is
 # shallow (--depth 1), so N (the commit's position among main's first-parent commits that day) needs the day's
 # history fetched first: widen --shallow-since until an earlier day is visible, last resort --unshallow.

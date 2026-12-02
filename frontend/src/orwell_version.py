@@ -1,17 +1,19 @@
-"""Front-end build version: a calendar release number, stamped at deploy time.
+"""Front-end build version: a day-numbered release, stamped at deploy time.
 
-Scheme (decision record docs/decisions/0026-calendar-release-versioning.md):
+Scheme (decision record docs/decisions/0026-day-numbered-release-versioning.md):
 
-    version = "YYYY.MM.DD.N"
+    version = "MAJOR.DAY.N"        e.g. 1.179.10
 
-* ``YYYY.MM.DD`` is the COMMIT date of the deployed main commit, read in
-  America/Phoenix (a fixed UTC-7 offset, no DST, so the same day Kevin sees).
+* ``MAJOR`` is the constant ``MAJOR_VERSION``, bumped by hand for a milestone.
+* ``DAY`` is the number of days since Orwell's first day, counted from 1: the
+  first commit on main (2026-06-07, America/Phoenix) is day 1. It uses the commit's
+  committer date in America/Phoenix (a fixed UTC-7, no DST).
 * ``N`` is the 1-based position of that commit among the first-parent commits of
-  main that fall on that same day.
+  main on that same day.
 
 Main is linear through the merge queue, so walking its first-parent history
-oldest to newest the pair (day, N) only ever goes up: a later deploy never shows a
-lower version. The day uses a running maximum along the chain, so even a commit
+oldest to newest the pair (DAY, N) only ever goes up, and a hand bump of MAJOR
+cannot lower it. The day uses a running maximum along the chain, so even a commit
 whose clock ran behind its parent cannot make the number go backwards. The old
 scheme mirrored the PR number, and PRs merge out of order, which is why it did
 go backwards.
@@ -20,8 +22,8 @@ The number is computed at DEPLOY time (``deploy/orwell-update.sh`` fetches
 enough real history first) and stamped into ``frontend/BUILD_INFO.json``; the
 running app reads that stamp. A stamp whose commit is not the checkout's HEAD is
 ignored (a revert or a hand checkout). With no usable stamp the app computes from
-git when the history is complete, reports ``YYYY.MM.DD.0`` (the date of HEAD, N
-unknown) on a shallow checkout, and ``FALLBACK_VERSION`` when there is no git.
+git when the history is complete, reports ``MAJOR.DAY.0`` (N unknown) on a shallow
+checkout, and ``FALLBACK_VERSION`` when there is no git.
 
 ``build`` stays the short commit SHA: the page shell's stale-reload check
 (ORW-203) compares it, so it must change on every deploy.
@@ -41,7 +43,13 @@ import sys
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-FALLBACK_VERSION = "0000.00.00.0"
+FALLBACK_VERSION = "0.0.0"
+
+# Bump by hand for a milestone; DAY never goes down, so the version still only rises.
+MAJOR_VERSION = 1
+
+# Orwell's first day (the first commit on main, America/Phoenix) is day 1.
+EPOCH_DAY = _dt.date(2026, 6, 7)
 
 # America/Phoenix is UTC-7 all year (Arizona observes no DST).
 PHOENIX_OFFSET_SECONDS = -7 * 3600
@@ -50,7 +58,7 @@ PHOENIX_OFFSET_SECONDS = -7 * 3600
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 STAMP_RELPATH = Path("frontend") / "BUILD_INFO.json"
 
-_VERSION_RE = re.compile(r"^(\d{4})\.(\d{2})\.(\d{2})\.(\d+)$")
+_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 
 Commit = Tuple[str, int]  # (sha, committer epoch seconds)
 
@@ -62,15 +70,20 @@ def phoenix_day(epoch: int) -> _dt.date:
     return (_dt.datetime(1970, 1, 1) + _dt.timedelta(seconds=epoch + PHOENIX_OFFSET_SECONDS)).date()
 
 
+def day_number(day: _dt.date) -> int:
+    """Days since Orwell's first day, with the first day as day 1."""
+    return (day - EPOCH_DAY).days + 1
+
+
 def format_version(day: Optional[_dt.date], n: int) -> str:
-    """Render ``YYYY.MM.DD.N``. No date (or n < 0) => the fallback."""
-    if day is None or n < 0:
+    """Render ``MAJOR.DAY.N``. No date, a date before the epoch, or n < 0 => the fallback."""
+    if day is None or n < 0 or day_number(day) < 1:
         return FALLBACK_VERSION
-    return f"{day.year:04d}.{day.month:02d}.{day.day:02d}.{n}"
+    return f"{MAJOR_VERSION}.{day_number(day)}.{n}"
 
 
-def parse_version(v: Optional[str]) -> Optional[Tuple[int, int, int, int]]:
-    """``"2026.12.02.5"`` -> ``(2026, 12, 2, 5)``; anything else -> ``None``."""
+def parse_version(v: Optional[str]) -> Optional[Tuple[int, int, int]]:
+    """``"1.179.5"`` -> ``(1, 179, 5)``; anything else (e.g. the old ``"35.85"``) -> ``None``."""
     m = _VERSION_RE.match((v or "").strip())
     return tuple(int(g) for g in m.groups()) if m else None  # type: ignore[return-value]
 
@@ -235,7 +248,7 @@ def _compute_version(root: Path = _REPO_ROOT) -> str:
 
 
 def get_version() -> str:
-    """The bare ``YYYY.MM.DD.N`` release version (cached)."""
+    """The bare ``MAJOR.DAY.N`` release version (cached)."""
     global _cached_version
     if _cached_version is None:
         _cached_version = _compute_version()
@@ -272,7 +285,7 @@ def _main(argv: List[str]) -> int:
     """compute <repo> <rev>  -> JSON release record on stdout; exit 2 if the history is too shallow.
     live <repo>              -> the live stamp's version on stdout (empty when none).
     write <repo> <rev> <out> -> compute and write the stamp file (exit 2 if too shallow).
-    cmp <a> <b>              -> prints -1/0/1; exit 3 when either is not a calendar version."""
+    cmp <a> <b>              -> prints -1/0/1; exit 3 when either is not a MAJOR.DAY.N version."""
     if len(argv) >= 3 and argv[0] in ("compute", "write"):
         info = release_info(Path(argv[1]), argv[2])
         if info is None:
