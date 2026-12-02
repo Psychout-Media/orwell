@@ -30,7 +30,8 @@ describe("ORW-832 REAL PATH: the sweep's work follows the size of the season, no
         }
         return false;
       } });
-      return got.length === 4 ? got : undefined;
+      // ORW-1130: one toast a turn can keep this driver's premiere running through the whole first block, where nothing is hidden yet and so nothing is swept: such a season does not show what is measured
+      return got.length === 4 && got[0]!.calls > 0 ? got : undefined;
     }, { from: 1, to: 12, hint: [3], sandbox: (s) => `wf-${s}`, what: "a played season long enough for four blocks of 200 messages" }).finally(() => spy.mockRestore());
     const rows = found.at;
     expect(rows.length, "four blocks of messages were played").toBe(4);

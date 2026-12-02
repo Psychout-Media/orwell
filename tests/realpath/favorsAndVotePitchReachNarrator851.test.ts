@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { playUntil, firstStop, wfScan } from "./playedSeason";
 import { GameSessionRegistry } from "../../src/composition/registry";
+import { PLAYER } from "../../src/domain/ids";
 
 /**
  * ORW-851 (leftover of ORW-794): a favor the player is owed, and a vote pitch a houseguest has floated, were told to the narrator only through gameStatus (it had to call the tool and read the field), so one the model did
@@ -9,8 +10,13 @@ import { GameSessionRegistry } from "../../src/composition/registry";
  */
 describe("owed favors and an open vote pitch are in the narrator's moment prompt (played)", () => {
   it("while a favor is owed the prompt names who owes it and the lever", async () => {
-    const at = await playUntil(1, (s) => (s.sess.gameStatus().owedFavors?.length ?? 0) > 0, { user: "wf-1", maxMessages: 1500 });
+    // ORW-1198 (built, not hinted): the played season is driven only as far as a few messages in (houseguests present, a played game); then the engine's own bank call
+    // makes the situation the test needs: a favor owed to the player by a houseguest (the same call a kept deal makes). Nothing here waits for a seed to produce a kept deal.
+    const at = await playUntil(1, (s) => s.msg >= 3 && (s.sess.livingIds() as string[]).length > 2, { user: "wf-1", maxMessages: 200 });
+    const npc = (at.sess.livingIds() as string[]).find((id) => id !== PLAYER)!;
+    at.sess.bankOwedFavor(npc, PLAYER);
     const owed = at.sess.gameStatus().owedFavors!;
+    expect(owed?.length, "the favor is owed").toBeGreaterThan(0);
     const line = (at.sess.getMomentPrompt({}).systemPrompt as string).split("\n").find((l: string) => l.startsWith("- FAVORS OWED TO THE PLAYER")) ?? "";
     expect(line, "the prompt carries the owed-favors line").not.toBe("");
     for (const f of owed) { expect(line).toContain(f.from.name); expect(line).toContain(`(${f.n})`); }

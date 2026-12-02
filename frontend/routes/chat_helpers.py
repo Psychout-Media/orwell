@@ -1051,7 +1051,7 @@ def defer_postreply_arrival_commit(user) -> bool:
         return True
     except Exception:
         return False
-_TOAST_FLOW_BATCHES = 4  # ORW-997: an explicit next / continue plays up to this many toast batches (two speakers each) in one turn
+_TOAST_FLOW_BATCHES = 3  # ORW-997 / ORW-1131: an explicit next / continue plays up to this many toast batches (ONE speaker each since ORW-1131, Ryne's "keep going" default of 2-3) in one turn; never past the player's slot
 _TOAST_BATCH_NAMED: dict = {}   # runway key -> tuple of the toast batch a reply already voiced
 # ORW-997: the latest staged release (an arrival or a toast batch) and how many framed turns have handed it to the narrator. A release handed once and named in the reply (or handed twice) is VOICED: the next
 # framing of the same release says so (the engine marks the entrance `voiced`), so a no-advance turn never plays it again. A new release (a new signature) starts again at zero.
@@ -1083,7 +1083,8 @@ def _note_entrance_frame(user, key, stage, ent) -> bool:
         else:
             if stage == "toast":
                 people = tuple(x for x in sig[1] if x not in ("host", "player"))
-                named = bool(people) and _TOAST_BATCH_NAMED.get(key) == people
+                # ORW-1129: the player's own slot is released alone; a reply has invited it, so the player's next message IS their toast (or their pass) and the circle moves on.
+                named = (bool(people) and _TOAST_BATCH_NAMED.get(key) == people) or (not people and "player" in sig[1])
             else:
                 named = bool(sig[2]) and sig[2] in _ARRIVALS_NAMED.get(key, set())
             voiced = n >= 1 and (named or n >= 2 or not sig[2])  # ORW-1220: the player's own entrance has no name in its signature; one framed turn voiced it
@@ -10309,13 +10310,22 @@ async def maybe_release_premiere_arrival(user, game_state, *, retry: bool, playe
             return game_state
         _refresh_beat_seq(user, fresh)
         _st = _SCHEDULE_STEER.get(key) or ""
-        _i = _st.find("ENTRANCES OWED (engine truth)")
+        _i = min([x for x in (_st.find("ENTRANCES OWED (engine truth)"), _st.find("THE TOAST BATCH HAS ALREADY BEEN VOICED")) if x >= 0] or [-1])  # ORW-1130: the old board's "already voiced" line is about the batch this release replaces
         if _i >= 0:  # the first framing call appended the owed-arrivals paragraph off the OLD board; the re-stamp below writes it again off the new one
             _SCHEDULE_STEER[key] = _st[:_i].rstrip()
             if not _SCHEDULE_STEER[key]:
                 _SCHEDULE_STEER.pop(key, None)
         note_premiere_turn(user, fresh)  # re-stamp justArrived / owed arrivals / the voicing check on the board the narrator now sees (clears the release mark, so:)
         mark_premiere_release(user)  # this turn's one release is spent: the narrator's own advanceGame is answered `held`
+        _ev = adv.get("event") if isinstance(adv, dict) else None
+        if _toast and isinstance(_ev, dict) and isinstance(_ev.get("detail"), dict) and _ev["detail"].get("closed"):
+            # ORW-1132 (Ryne, 2026-11-28: "Why are people leaving the room in the middle of this champagne circle ... I think it's ended"): the circle closed with no voice, and the house just drifted off.
+            # The close is a moment: the host ends the circle and opens the bedrooms, and only then does the house break up.
+            _SCHEDULE_STEER[key] = (_SCHEDULE_STEER.get(key, "") + "\n\n" if _SCHEDULE_STEER.get(key) else "") + (
+                "THE CHAMPAGNE CIRCLE HAS JUST CLOSED (engine truth): the last toast has been given. First answer what the player just said, briefly, still in the circle. Then the production host's voice "
+                "comes over the room: thanks the house for the circle and tells everyone the bedrooms are open \u2014 go claim a bed and settle in. Until that line everyone is still in the circle in the living room; "
+                "only after it does the house break up. Voice the host's call once.")
+            return fresh
         if _toast and not _cue:
             # ORW-997 (the player's own request must not lose to the ceremony): the committed toast step is voiced in a short passage, then what the player asked happens in this same reply.
             _SCHEDULE_STEER[key] = (_SCHEDULE_STEER.get(key, "") + "\n\n" if _SCHEDULE_STEER.get(key) else "") + (
