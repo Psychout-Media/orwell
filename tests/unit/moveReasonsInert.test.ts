@@ -36,10 +36,11 @@ async function run() {
 describe("world first off: every kind of move is inert", () => {
   // ORW-1154: export digest re-pinned (sleepers now sit in their own beds on every tick of a played game; removing that one line restores the old digest; prompt digest unchanged).
   // ORW-1197: prompt digest re-pinned (premiere prompt text edited; the engine export digest "e" is unchanged).
+  // ORW-1349: prompt digest re-pinned (the game context now states what is coming up when no brief does; "e" unchanged).
   it("keeps the pinned digests and records nothing", async () => {
     const a = await run();
     console.log("PIN", a.e, a.p);
     expect(a.n === -1 || a.n === 0).toBe(true);
-    expect({ e: a.e, p: a.p }).toEqual({ e: "071fb96c7ccf3e01a77624fd8ff13fe3acff69b5de34223144f8e46276da4a6d", p: "485b8325801aa37024494faef4cc550da02bca7232435c3e47c5a9dfc7c3a596" });
+    expect({ e: a.e, p: a.p }).toEqual({ e: "071fb96c7ccf3e01a77624fd8ff13fe3acff69b5de34223144f8e46276da4a6d", p: "b9d812f81bdb79cb18cd3cd417b7a42d37482c4c80dd214641a4064cc2d10f59" });
   }, 120_000);
 });
