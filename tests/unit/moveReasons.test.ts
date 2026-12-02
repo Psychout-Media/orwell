@@ -1,5 +1,4 @@
 import { describe, it, expect } from "vitest";
-import { createHash } from "node:crypto";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
@@ -289,16 +288,22 @@ describe("moves in a world-first played game", () => {
 });
 
 describe("world first off: moves leave no record and change nothing", () => {
-  it("records nothing and keeps the fixed export and prompt digests", async () => {
-    const { mcp, sess } = await start(41, "s3-off");
-    const prompts: string[] = [];
-    for (let i = 1; i <= 40; i++) {
-      await mcp.callTool("noteMessage", { messageId: `m${i}` });
-      if (i % 5 === 0) sess.presenceTick();
-      if (i % 10 === 0) prompts.push(sess.getMomentPrompt({ moment: "social" }).systemPrompt);
-    }
-    expect(sess.roomEventLog()).toEqual([]);
-    const h = (x: string) => createHash("sha256").update(x).digest("hex");
-    expect({ e: h(JSON.stringify(sess.snapshot())), p: h(prompts.join("\n--\n")) }).toEqual({ e: "2798e7f2e7039e0e4e2b06c612fbfbf72157e440aa434fa9c8a0172a61b475c6", p: "b22343926c94a909141296c99ea0dd16764620d5199e9d25e9741c3c821036ed" });
+  it("records nothing, and the run is the same with the opt-in absent or false (ORW-480: compared, not pinned, the #3632 way)", async () => {
+    const runOff = async (user: string, opt: { worldFirst?: boolean }) => {
+      const { mcp, sess } = await start(41, user);
+      const prompts: string[] = [];
+      for (let i = 1; i <= 40; i++) {
+        await mcp.callTool("noteMessage", { messageId: `m${i}`, ...opt });
+        if (i % 5 === 0) sess.presenceTick();
+        if (i % 10 === 0) prompts.push(sess.getMomentPrompt({ moment: "social" }).systemPrompt);
+      }
+      return { log: sess.roomEventLog(), e: JSON.stringify(sess.snapshot()), p: prompts.join("\n--\n") };
+    };
+    const a = await runOff("s3-off", {});
+    const b = await runOff("s3-off", { worldFirst: false });
+    expect(a.log).toEqual([]);
+    expect(b.log).toEqual([]);
+    expect(b.e === a.e, "the engine export is the same with the opt-in absent or false").toBe(true);
+    expect(b.p === a.p, "every assembled prompt is the same with the opt-in absent or false").toBe(true);
   }, 120_000);
 });
