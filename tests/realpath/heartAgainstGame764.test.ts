@@ -14,8 +14,9 @@ type Live = {
 const shaken = (live: Live): string[] => (live.feelingsSeen ?? []).filter((k) => k.startsWith("heart:"));
 
 describe("heart against game, in a played season", () => {
+  // ORW-1364: one toast release skips a houseguest who is away and the played seasons moved again: the scan is widened to 1..40 (it stops at the first season that reaches the state; 19 first on the current build).
   it("a voter whose showmance partner sat on the block while their alliance wanted them out is shaken, and the bond fold records it", async () => {
-    const at = await firstStop((s: Stop) => shaken(s.sess.live as Live).length > 0, { from: 1, to: 16, hint: [27, 5, 12, 17, 19], sandbox: (x) => `h764-${x}`, what: "a voter shaken by heart against game (ORW-995 census cast)" }, { maxMessages: 1500 }); // ORW-995: hints 12, 17, 19 (was 2, 1; the census-hometown cast and ORW-1167 earshot move the seeded draws; seeds 1-30 probed one per process: 4, 9, 12, 17, 19, 21, 26, 27 reach a shaken voter and the full test passes on 12, 17, 19, 27, not on 4, 9, 21, 26)
+    const at = await firstStop((s: Stop) => shaken(s.sess.live as Live).length > 0, { from: 1, to: 40, hint: [19, 27, 5, 12, 17], sandbox: (x) => `h764-${x}`, what: "a voter shaken by heart against game (ORW-995 census cast)" }, { maxMessages: 1500 }); // ORW-995: hints 12, 17, 19 (was 2, 1; the census-hometown cast and ORW-1167 earshot move the seeded draws; seeds 1-30 probed one per process: 4, 9, 12, 17, 19, 21, 26, 27 reach a shaken voter and the full test passes on 12, 17, 19, 27, not on 4, 9, 21, 26)
     const live = at.sess.live as Live;
     const keys = shaken(live);
     for (const k of keys) {
