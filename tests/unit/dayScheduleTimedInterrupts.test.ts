@@ -135,6 +135,27 @@ describe("0118 — the telegraphed schedule rides the view + primes the narrator
     }
   });
 
+  it("ORW-1349: with no brief this turn the game context states what is coming up; with a brief the brief states it once", () => {
+    const { sb } = harness({ clockOn: true, seed: 7, user: "u-sched-1349" });
+    toLiveClock(sb);
+    const view = sb.session.getGameState();
+    const ds = { ...view.daySchedule!, due: false };
+    const line = upcomingLine(ds)!;
+    expect(line).toMatch(/^Coming up:/);
+    // the game context renders the fallback only when it is handed one (the adapter sets it when no brief is built)
+    expect(renderGameContext({ ...view, daySchedule: ds })).not.toContain("Coming up:");
+    expect(renderGameContext({ ...view, daySchedule: ds, upcomingFallback: line })).toContain(line);
+    // end to end: no brief requested => the prompt carries the line; a brief requested => only the brief does
+    const bare = sb.session.getMomentPrompt({ moment: "social" });
+    if (!sb.session.getGameState().daySchedule?.due) {
+      expect(bare.showBrief).toBeUndefined();
+      expect(bare.systemPrompt).toContain("Coming up:");
+      const briefed = sb.session.getMomentPrompt({ moment: "social", brief: {} });
+      expect(briefed.showBrief?.text).toContain("Coming up:");
+      expect(briefed.systemPrompt).not.toContain("Coming up:");
+    }
+  });
+
   it("as the clock reaches the scheduled phase, `due` flips true and the narrator calls the gather", () => {
     const { sb } = harness({ clockOn: true, seed: 13, user: "u-due" });
     toLiveClock(sb);

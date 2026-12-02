@@ -5,6 +5,7 @@ import {
 import { agendaRoll } from "../../src/engine/agenda";
 import { grudgeKey } from "../../src/engine/grudges";
 import { playedGame } from "../support/playedGame";
+import { firstSeedWhereSync } from "../support/firstSeedWhere";
 import { PLAYER, type EntityId } from "../../src/domain/ids";
 import type { PresentKnowledgeView } from "../../src/ports/GameSession";
 
@@ -213,17 +214,21 @@ describe("the retrospective shows each first impression beside how it ended", ()
 
 describe("in a played season", () => {
   it("first impressions come back on their own after day 10, once each, and reach what the houseguest says", () => {
-    const g = playedGame({ seed: 1 });
-    const x = g.s as unknown as Inside;
-    let voiced = false;
-    g.playUntil(() => {
-      for (const [id, r] of Object.entries(x.live?.firstReturns ?? {})) {
-        expect(r.day).toBeGreaterThan(FIRST_RETURN.fromDay);
-        const v = x.npcVoice(id as EntityId)?.dayOneBack;
-        if (v) { voiced = true; expect(v.firstTook).toBe(r.took); expect(v.held).toBe(r.held); }
-      }
-      return voiced;
-    }, 6000, "a first impression coming back and being voiced");
+    // ORW-880 / ORW-1198: the seed is scanned (seed 1 first, the one this was found on), never re-pinned: a gameplay change moves which season gets there (ORW-979/980 moved seed 1's).
+    const { at: x } = firstSeedWhereSync((seed, sandbox) => {
+      const g = playedGame({ seed, user: sandbox });
+      const x = g.s as unknown as Inside;
+      let voiced = false;
+      g.playUntil(() => {
+        for (const [id, r] of Object.entries(x.live?.firstReturns ?? {})) {
+          expect(r.day).toBeGreaterThan(FIRST_RETURN.fromDay);
+          const v = x.npcVoice(id as EntityId)?.dayOneBack;
+          if (v) { voiced = true; expect(v.firstTook).toBe(r.took); expect(v.held).toBe(r.held); }
+        }
+        return voiced;
+      }, 6000, "a first impression coming back and being voiced");
+      return x;
+    }, { from: 1, to: 12, hint: 1, sandbox: (seed) => `wf-${seed}`, what: "a first impression coming back and being voiced" });
     const all = Object.keys(x.live.firstReturns ?? {});
     expect(all).not.toContain(PLAYER);
     for (const id of all) expect(x.live.firstImpressions![id], "only a recorded first impression comes back").toBeDefined();

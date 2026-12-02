@@ -961,6 +961,7 @@ export function generateHouse(
   // so every dial that already coexisted, every signature and lexicon) is byte-identical to before.
   const voiceFixRng = new SeededRandom(hashSeed(`voice-fix:${npcs.map((n) => n.name).join("|")}`));
   const stressTellCounts = new Map<string, number>();
+  const voiceDialCounts = new Map<string, number>(); // ORW-480: humor and energy spread across the cast (MAX_PER_SPREAD_DIAL)
   // 0085: deal the static INFLUENCE aptitudes (persuasiveness/susceptibility) cast-wide off a names-keyed
   // side rng — archetype-correlated, byte-stable, off the main stream (no calibration impact). Engine-only.
   const influenceRng = new SeededRandom(hashSeed(`influence:${npcs.map((n) => n.name).join("|")}`));
@@ -974,7 +975,7 @@ export function generateHouse(
     n.character.demeanor = demeanors[i]!;
     n.character.appearance = withBuild(n.character.appearance, builds[i]!);
     n.character.presentation = presentations[i]!;
-    n.character.voice = generateVoice(voiceRng, n.character.archetype, { fixRng: voiceFixRng, tellCounts: stressTellCounts, demeanor: n.character.demeanor });
+    n.character.voice = generateVoice(voiceRng, n.character.archetype, { fixRng: voiceFixRng, tellCounts: stressTellCounts, demeanor: n.character.demeanor, dialCounts: voiceDialCounts });
     n.character.influence = generateInfluence(influenceRng, n.character.archetype);
   });
   return { npcs, acceptance };
