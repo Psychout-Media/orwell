@@ -10924,12 +10924,14 @@ export class GameSessionAdapter implements GameSession {
     const t = planGoalSwap(beds, movers, living, r, this.bedShare(r), (who) => this.bedGoalsOf(who, living));
     if (!t) return;
     const before = { a: bedPartner(beds, t.a, living), b: bedPartner(beds, t.b, living) };
+    const playerMateBefore = bedPartner(beds, PLAYER, living); // ORW-1364: a trade that changes who shares the player's double is said out loud
     const was = { a: beds.owner[t.a]!, b: beds.owner[t.b]! };
     if (!tradeBeds(beds, t, day, living)) return;
     this.logBedChange(t.a, was.a, beds.owner[t.a]!, "trade", `npc-trade:${t.b}`);
     this.logBedChange(t.b, was.b, beds.owner[t.b]!, "trade", `npc-trade:${t.a}`);
     const roomA = roomOfBed(beds.owner[t.a]!); const roomB = roomOfBed(beds.owner[t.b]!);
-    this.onPlayerEvent?.(`${this.nameOf(t.a)} and ${this.nameOf(t.b)} traded beds: ${this.nameOf(t.a)} now sleeps in ${this.roomName(roomA)}, ${this.nameOf(t.b)} in ${this.roomName(roomB)}`, [...new Set([PLAYER, ...living])], "bed-claim");
+    const playerMateNow = bedPartner(beds, PLAYER, living);
+    this.onPlayerEvent?.(`${this.nameOf(t.a)} and ${this.nameOf(t.b)} traded beds: ${this.nameOf(t.a)} now sleeps in ${this.roomName(roomA)}, ${this.nameOf(t.b)} in ${this.roomName(roomB)}${playerMateNow !== undefined && playerMateNow !== playerMateBefore ? `; ${this.nameOf(playerMateNow)} is now the other half of the player's double` : ""}`, [...new Set([PLAYER, ...living])], "bed-claim");
     for (const [who, prev] of [[t.a, before.a], [t.b, before.b]] as const) {
       const now = bedPartner(beds, who, living);
       this.foldBedMove(who, prev !== undefined && prev !== now ? [prev] : [], now !== undefined && now !== prev ? [now] : [], day);
@@ -12001,7 +12003,23 @@ export class GameSessionAdapter implements GameSession {
     }
     // ORW-997: a watch-only circle may flow several batches in one advance (1 to 4); the default is the one batch it always released.
     const batches = Math.min(4, Math.max(1, Math.floor(typeof toastBatches === "number" && Number.isFinite(toastBatches) ? toastBatches : 1)));
-    const batch = nextToastRelease(all, pe.spoke, me, TOAST_BATCH * batches); // ORW-1130/1129/1131: never a done speaker again, never past the player's slot (released alone), one toast a turn by default
+    // ORW-1364: a houseguest who is asleep or called away is not in the room, so no toast is released to them: their slot passes (recorded as done, never introduced here) and the next speaker in the room is released.
+    const absent = new Set<EntityId>([...(this.diaryAwayIds() ?? [])]);
+    const awakeSet = this.awakeNow();
+    let batch = nextToastRelease(all, pe.spoke, me, TOAST_BATCH * batches); // ORW-1130/1129/1131: never a done speaker again, never past the player's slot (released alone), one toast a turn by default
+    for (let guard = 0; guard < all.length; guard++) {
+      const gone = batch.filter((x) => x !== "host" && x !== me && (absent.has(x) || (awakeSet !== null && !awakeSet.has(x))));
+      if (gone.length === 0) break;
+      for (const g of gone) pe.spoke.push(g);
+      batch = nextToastRelease(all, pe.spoke, me, TOAST_BATCH * batches);
+      if (batch.length === 0) { // nobody left in the room to release: the circle closes now
+        if (clockStep) tickPremiereClock(s, PREMIERE_STEP_HOURS);
+        pe.stage = "done";
+        s.champagneCircle = "done";
+        this.persist();
+        return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "The champagne toast ends", detail: { speakers: [], index: pe.spoke.length, of: all.length, closed: true } } };
+      }
+    }
     pe.lastRelease = batch.length;
     // ORW-1131: one clock step per PAIR of speakers started (the old two-speaker batch), so single releases advance the evening exactly as the old batches did.
     if (clockStep) for (let k = Math.ceil(spokeBefore / 2); k < Math.ceil((pe.spoke.length + batch.length) / 2); k++) tickPremiereClock(s, PREMIERE_STEP_HOURS);

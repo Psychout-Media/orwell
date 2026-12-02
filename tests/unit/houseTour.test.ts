@@ -207,3 +207,21 @@ describe("ORW-1140: the circle is not called while an arrival has never been sho
     expect(pe(s).stage).toBe("toast");
   });
 });
+
+const spokeOf = (s: GameSessionAdapter): string[] => (pe(s) as unknown as { spoke: string[] }).spoke;
+describe("ORW-1364: no toast is released to a houseguest who is not in the room", () => {
+  it("a houseguest called away has no toast; the next speaker in the room is released and the away one is never introduced here", () => {
+    const s = start(7);
+    toEveryoneIn(s);
+    step(s); // the circle is called
+    expect(pe(s).stage).toBe("toast");
+    const me = (s as unknown as { house: { player: { id: string } } }).house.player.id;
+    step(s); // the host opens with the first speaker
+    const nextId = pe(s).order.find((id) => id !== me && !spokeOf(s).includes(id))!;
+    (s as unknown as { diaryAwayIds: () => Set<string> }).diaryAwayIds = () => new Set([nextId]);
+    const v = step(s);
+    const released = JSON.stringify((v.event as { detail?: { speakers?: unknown } }).detail?.speakers ?? []);
+    expect(released).not.toContain(nextId);
+    expect(spokeOf(s), "their slot passed").toContain(nextId);
+  });
+});
