@@ -5263,7 +5263,7 @@ async def _scene_check_gate(owner, ids, kind, content, consequence, present_ids,
 
 
 async def _auto_record_scene(narration, last_user, house, endpoint_url, model, headers, owner,
-                              session_id=None, raw=None) -> bool:
+                              session_id=None, raw=None, skip_ids=None) -> bool:
     """GUARANTEE the consequence loop fires (0055). When the model narrated a player↔houseguest
     scene but never recorded it, a constrained extraction call proposes {withIds, kind, content}
     and we call recordInteraction ourselves — so the hidden trust/affinity/threat weights actually
@@ -5391,6 +5391,12 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
                     _failsoft_note("agent_loop:_auto_record_scene:3", _fs_exc)
                     pass
             return False
+        if skip_ids:
+            # ORW-1042 4(b): the deal back-fill already folded these houseguests this turn (makeDeal records a witnessed event); fold only the others in the scene.
+            ids = [i for i in ids if i not in skip_ids]
+            if not ids:
+                logger.info(f"[orwell] auto-record: every houseguest in the scene was already folded by this turn's deal back-fill (ORW-1042) user={owner}")
+                return False
         # #1730 (B3) — the witness set must be derived from ENGINE whereabouts at scene time, not
         # trusted from the model's withIds guess (which follows the narrated — possibly
         # hallucinated — blocking). The model still PROPOSES participants; the engine INTERSECTS
@@ -13714,6 +13720,7 @@ async def _stream_agent_loop_impl(
                         """The ordered belt chain (unchanged by ORW-910 but for the prefetch above): see `_bank_belt_chain`."""
                         nonlocal _turn_deal_nudges, _turn_record_nudges, _turn_confide_nudges, _turn_offer_nudges
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges, _turn_promise_backfills, _turn_talk_nudges
+                        _deal_folded_ids: set = set()  # ORW-1042 4(b): the houseguests an applied deal back-fill already folded, when that alone closed the scene record
                         if _want_deal and _touched_deal:
                             _turn_deal_nudges += 1  # once per turn
                             _applied_deals: list = []
@@ -13722,7 +13729,9 @@ async def _stream_agent_loop_impl(
                                                        _house, _belt_endpoint, _belt_model, _belt_headers, owner,
                                                        skip_ids=_turn_model_deal_partners, applied_out=_applied_deals,
                                                        renewed_out=_renewed_deals):
-                                _turn_record_nudges = max(_turn_record_nudges, 1)  # deal banked the fold
+                                if _turn_record_nudges == 0:
+                                    _deal_folded_ids = {d for d in _applied_deals if d}
+                                _turn_record_nudges = max(_turn_record_nudges, 1)  # deal banked the fold (for its partners: the scene belt below still folds anyone else)
                                 # gap #3 telemetry - only a genuinely APPLIED deal counts (no deal / a failed
                                 # extraction / an engine refusal is a no-op, not a correction): one fire per applied deal
                                 for _ in (_applied_deals or [None]):  # a True return always counts at least once
@@ -13808,7 +13817,7 @@ async def _stream_agent_loop_impl(
                             _turn_promise_backfills += 1  # once per turn
                             if await _auto_record_promise(_extract_last_user_message(messages), _house, _belt_endpoint, _belt_model, _belt_headers, owner, session_id=session_id):
                                 _note_belt(owner, "auto-record-promise")
-                        if (_want_record and _touched and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN
+                        if (_want_record and _touched and (_turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN or _deal_folded_ids)
                                 and not _progress_only_board_advanced(
                                     owner, _extract_last_user_message(messages), _ledger_beat_seq_before)):
                             _turn_record_nudges += 1  # once per turn
@@ -13818,7 +13827,7 @@ async def _stream_agent_loop_impl(
                             _merged_scene.clear()
                             if await _auto_record_scene(cleaned_round, _extract_last_user_message(messages),
                                                         _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                        session_id=session_id, raw=_scene_raw):
+                                                        session_id=session_id, raw=_scene_raw, skip_ids=_deal_folded_ids or None):
                                 # gap #3 telemetry — only a recordInteraction the belt actually FIRED
                                 # counts (a withIds:[] extraction / failed call is a no-op)
                                 _note_belt(owner, "auto-record-scene")
