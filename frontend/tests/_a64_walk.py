@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from test_p0h_day1_clock_e2e import _engine, _schedule, _send, _session, _start_day
 from test_a40_due_ceremony_real_loop import _fresh
 from _a64_decisions import answer_for
+from _ws_turn_driver import season_scope
 
 # Pinned season seeds, picked by walking THIS real loop with THIS driver in this file's order. A seed fixes a season's rolls, but a restart on the same stack also carries what ran before it:
 # (until ORW-921 the engine kept earlier seasons' houseguest names, house themes and world picks out of a seeded restart's cast, which shifted the seeded draws; the door now tells the engine to carry none for an explicit seed) the FE's per-user loop state (e.g. the silent-advance streak) outlives a
@@ -221,6 +222,7 @@ def _walk_seeded_week(stack, seeds, want, label, stop_at_eviction_ceremony=False
     (sid, obs). A seed is dropped only for a legitimate other path, and its partial walk must still honour the clock. A voter whose eviction ran without their card is a BUG, so it fails
     here as one - never as "re-pick the seeds"."""
     for seed in seeds:
+        season_scope(f"{label}-{seed}")  # each season's lines are its own (the server never runs a repeated id, ORW-1223)
         _fresh(stack, seed)
         sid = _session(stack, f"{label}-{seed}")
         _start_day(stack, sid)
