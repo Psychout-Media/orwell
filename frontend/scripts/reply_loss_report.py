@@ -128,23 +128,20 @@ def load_ledger(path: str | None) -> dict:
     return out
 
 
-def report(db: str, llm_io: str, ledger: str | None = None, since: str | None = None, until: str | None = None) -> dict:
+def iter_replies(db: str, llm_io: str, since: str | None = None, until: str | None = None, diag: dict | None = None):
+    """Yield, per assistant reply in the window: {"session", "start", "ts", "stored", "rounds", "owner", "model"} (model: the narrator texts that answered it, [] when none).
+    In memory only; `diag` gets the join's counts (`join` block of `report`)."""
     s_ms, u_ms = _ms(since), _ms(until)
-    diag: dict = {}
-    calls = load_model_calls(llm_io, s_ms, u_ms, diag)
-    turns = load_ledger(ledger)
+    d = diag if diag is not None else {}
+    calls = load_model_calls(llm_io, s_ms, u_ms, d)
     con = sqlite3.connect(f"file:{_guard_path(db)}?mode=ro", uri=True)
     try:
         owners = {sid: own for sid, own in con.execute("SELECT id, owner FROM sessions")}
         rows = con.execute("SELECT session_id, role, content, metadata, timestamp FROM chat_messages ORDER BY session_id, COALESCE(seq, 0), timestamp").fetchall()
     finally:
         con.close()
-    out = {"replies": 0, "withModelText": 0, "repliesLosingText": 0, "charsLost": 0, "charsCoveredByLedger": 0, "charsUnexplained": 0,
-           "repliesUnexplained": 0, "ledgerCharsByRule": {}, "storedVsReloadMismatch": 0, "repliesWithRounds": 0,
-           # the join's own health, counts only: so a run that matches nothing says WHY (no narrator calls? none for these owners?)
-           "join": {"traceRecordsInWindow": 0, "narratorCallsWithText": 0, "narratorCallsBy": {}, "narratorCallsWithoutUser": 0,
-                    "replyOwners": 0, "replyOwnersWithNarratorCalls": 0, "repliesWithNoOwner": 0}}
-    out["join"].update(diag)
+    for k in ("replyOwners", "replyOwnersWithNarratorCalls", "repliesWithNoOwner"):
+        d.setdefault(k, 0)
     reply_owners: set = set()
     last_user_ts: dict = {}
     for sid, role, content, meta, ts in rows:
@@ -154,36 +151,52 @@ def report(db: str, llm_io: str, ledger: str | None = None, since: str | None = 
             continue
         if role != "assistant" or t is None or (s_ms and t < s_ms) or (u_ms and t > u_ms):
             continue
-        out["replies"] += 1
-        stored = narration(content or "")
         try:
             md = json.loads(meta) if meta else {}
         except ValueError:
             md = {}
         rounds = md.get("round_texts") if isinstance(md, dict) else None
-        if isinstance(rounds, list):
-            out["repliesWithRounds"] += 1
-            if norm(round_join(rounds)) != norm(stored):
-                out["storedVsReloadMismatch"] += 1
         start = last_user_ts.get(sid) or (t - 600_000)
         own = owners.get(sid)
         if own is None:
-            out["join"]["repliesWithNoOwner"] += 1
+            d["repliesWithNoOwner"] += 1
         elif own not in reply_owners:
             reply_owners.add(own)
-            out["join"]["replyOwners"] += 1
+            d["replyOwners"] += 1
             if str(own) in calls:
-                out["join"]["replyOwnersWithNarratorCalls"] += 1
+                d["replyOwnersWithNarratorCalls"] += 1
         mine = calls.get(str(own), [])
         keys = [c[0] for c in mine]
         model = [c[1] for c in mine[bisect_right(keys, start):bisect_right(keys, t + SLACK_MS)]]
-        if not model:
+        yield {"session": sid, "start": start, "ts": t, "stored": narration(content or ""), "rounds": rounds if isinstance(rounds, list) else None, "owner": own, "model": model}
+
+
+def lost_chars(model_texts, have_text: str) -> int:
+    """Characters of the model's sentences (3+ characters, whitespace-normalised) that do not appear in `have_text`."""
+    have = norm(have_text)
+    return sum(len(s) for s in sentences("\n".join(model_texts)) if s not in have)
+
+
+def report(db: str, llm_io: str, ledger: str | None = None, since: str | None = None, until: str | None = None) -> dict:
+    turns = load_ledger(ledger)
+    out = {"replies": 0, "withModelText": 0, "repliesLosingText": 0, "charsLost": 0, "charsCoveredByLedger": 0, "charsUnexplained": 0,
+           "repliesUnexplained": 0, "ledgerCharsByRule": {}, "storedVsReloadMismatch": 0, "repliesWithRounds": 0,
+           # the join's own health, counts only: so a run that matches nothing says WHY (no narrator calls? none for these owners?)
+           "join": {"traceRecordsInWindow": 0, "narratorCallsWithText": 0, "narratorCallsBy": {}, "narratorCallsWithoutUser": 0,
+                    "replyOwners": 0, "replyOwnersWithNarratorCalls": 0, "repliesWithNoOwner": 0}}
+    for r in iter_replies(db, llm_io, since, until, out["join"]):
+        out["replies"] += 1
+        stored, rounds, start, t = r["stored"], r["rounds"], r["start"], r["ts"]
+        if rounds is not None:
+            out["repliesWithRounds"] += 1
+            if norm(round_join(rounds)) != norm(stored):
+                out["storedVsReloadMismatch"] += 1
+        if not r["model"]:
             continue
         out["withModelText"] += 1
-        have = norm(stored)
-        lost = sum(len(s) for s in sentences("\n".join(model)) if s not in have)
-        led_rows = turns.get(str(sid), [])
-        lk = [r[0] for r in led_rows]
+        lost = lost_chars(r["model"], stored)
+        led_rows = turns.get(str(r["session"]), [])
+        lk = [x[0] for x in led_rows]
         ledger_chars = 0
         for _, chars in led_rows[bisect_left(lk, start):bisect_right(lk, t + SLACK_MS)]:
             for rule, n in chars.items():
