@@ -2,7 +2,10 @@
 """Application-wide constants and configuration values."""
 import os
 
-APP_VERSION = "0.9.1"
+# The one release version (MAJOR.DAY.N, stamped at deploy; src/orwell_version.py): never hard-code another.
+from src.orwell_version import get_version as _get_release_version
+
+APP_VERSION = _get_release_version()
 
 # Base paths
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/"

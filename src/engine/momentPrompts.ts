@@ -1871,6 +1871,8 @@ export function renderGameContext(view: GameStateView): string {
             : `- IT IS TIME: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is starting NOW — production calls the whole house to ${view.daySchedule.stagingRoom ? roomRefHere(view.daySchedule.stagingRoom) : "the living room"}${view.daySchedule.stagingRoom && wa ? ` (you are in ${roomRefHere(wa.room)})` : ""}; the scheming pauses and everyone gathers for the ceremony.`,
         ]
       : []),
+    // ORW-1349: with no brief this turn the upcoming-event statement is made here (the brief states it otherwise, once).
+    ...(view.upcomingFallback ? [`- ${neutralizeForPrompt(view.upcomingFallback, 400)}`] : []),
     // ORW-668 (0210 C2): the Diary Room calls as facts to voice (absent unless a call is live, a return just happened, or the player is invited). Per-turn, never the base prompt.
     ...renderDiaryCallLines(view.diaryCall),
     // ORW-669 (0210 C3): the producer's pushback as facts to voice (absent unless the player is in the Diary Room and their own record contradicts their word). Per-turn, never the base prompt.
