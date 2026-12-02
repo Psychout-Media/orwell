@@ -21,8 +21,9 @@ export function liveHouseEvent(s: LiveSeasonState | undefined | null, opts: { in
   if (s.ceremony) return { kind: s.ceremony.hold as LiveHouseEventKind }; // ORW-281 4a: the staged ceremony holds the house event for its WHOLE length (the gathering never dissolves between steps)
   const p = s.pending;
   if (!p) {
-    // TODO(ORW-281 slice 1): the veto DRAW is still bundled into the veto comp's beat (no pending, no vetoField yet). Once the draw is its own beat/milestone, key on that
-    // instead of beat "veto-competition" + vetoField unset. Opt-in (`includeDraw`) so the observational whereabouts read is unchanged.
+    // ORW-1344: nothing left to split. A played game stages the veto draw as its own ceremony (`stagesCeremonies`, liveSeason.ts: chips -> [choice] -> field), reported above through `s.ceremony`
+    // / the houseguests-choice pending. What reaches this line is the instant BEFORE that ceremony starts (the advance that begins it), which the orchestrator asks about through `includeDraw`
+    // when a milestone is due; and an unplayed sim, whose one-beat draw stays bundled on purpose (splitting it would move every seeded roll). Opt-in so the observational whereabouts read is unchanged.
     return opts.includeDraw && s.beat === "veto-competition" && !s.vetoField && !s.finished ? { kind: "veto-draw", field: [] } : null; // ORW-281 slice 1: the unstaged draw reports as the draw ceremony (its own kind)
   }
   if (p.kind === "comp-intent" || p.kind === "comp-round") {
