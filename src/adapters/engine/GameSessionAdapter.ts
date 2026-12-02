@@ -32,7 +32,7 @@ import { currentBeatCause } from "../../ports/BeatCause";
 import { applyClosedFacetGuard, monitorLegacyInkGuard } from "../../engine/facetDiff";
 import { humanizeIds, humanizeForRetrospective, tidyPathwaySlugs } from "./humanize";
 import { singlePickId } from "./decisionFields";
-import { sceneKindOf, type GameEvent } from "../../domain/event";
+import { sceneKindOf, sceneOnlookers, scenePeople, type GameEvent } from "../../domain/event";
 import { assignRooms, zoneFor, type MovementIntent, type MovementPull } from "../../engine/presence";
 import { ROOM_EVENTS_MAX, classifyPlan, DIARY_RETURN_CUE, cueFor, isMoveCategory, kindForSource, type MoveCategory, type PublicKind, type RoomEvent } from "../../engine/roomEvents";
 import { moodWord, voiceFingerprint, repairVoiceConflicts } from "../../engine/voice";
@@ -3060,7 +3060,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.roleScenesCache?.n === events.length) return this.roleScenesCache.scenes;
     const SCENES = new Set(["conflict", "betrayal", "bonding", "showmance", "gossip", "strategy", "alliance", "conversation"]);
     const scenes: RoleScene[] = [];
-    for (const e of events.slice(-2 * ROLES.recentEvents)) if (SCENES.has(e.type) && e.witnessSet.length >= 2) scenes.push({ type: sceneKindOf(e), /* ORW-833 */ initiator: e.initiator, people: e.witnessSet, seenBy: e.houseLife?.seenBy ?? [] });
+    for (const e of events.slice(-2 * ROLES.recentEvents)) if (SCENES.has(e.type) && e.witnessSet.length >= 2) scenes.push({ type: sceneKindOf(e), /* ORW-833 */ initiator: e.initiator, people: scenePeople(e), seenBy: sceneOnlookers(e) });
     this.roleScenesCache = { n: events.length, scenes };
     return scenes;
   }
@@ -11587,6 +11587,9 @@ export class GameSessionAdapter implements GameSession {
     ) {
       return [];
     }
+    // ORW-1120: nobody approaches a player who is not in the house (an evicted spectator, a juror) or a finished season: every reply tool already refuses there, so an
+    // approach could never be answered. Return before anything is written (the approach cooldown does not advance for a player who is not there).
+    if (this.live && (playerOutReason(this.live) !== undefined || this.live.finished)) return [];
     const player = this.house.player.id;
     // B52/audit D5: an evicted houseguest can't pull you aside — only LIVING NPCs approach.
     const evicted = new Set(this.live?.evictionOrder ?? []);
@@ -19056,8 +19059,8 @@ export class GameSessionAdapter implements GameSession {
       const pairs = new Set<string>();
       for (const e of events) {
         if (sceneKindOf(e) !== "showmance" || e.witnessSet.length < 2) continue; // ORW-833: a player's showmance scene too
-        if (!e.witnessSet.includes(holder) && !(e.houseLife?.seenBy ?? []).includes(holder)) continue;
-        const people = e.witnessSet.filter((x) => x !== holder);
+        if (!scenePeople(e).includes(holder) && !sceneOnlookers(e).includes(holder)) continue;
+        const people = scenePeople(e).filter((x) => x !== holder);
         if (people.length === 2) pairs.add([...people].sort().join("|"));
       }
       c = { n: events.length, pairs };
@@ -19324,13 +19327,13 @@ export class GameSessionAdapter implements GameSession {
       const e = events[i]!;
       const kind = sceneKindOf(e); // ORW-833
       if ((kind !== "bonding" && kind !== "alliance" && kind !== "showmance") || e.witnessSet.length < 2) continue;
-      for (const a of e.witnessSet) for (const b of e.witnessSet) if (a !== b) soothed.add(jealousyKey(a, b));
+      for (const a of scenePeople(e)) for (const b of scenePeople(e)) if (a !== b) soothed.add(jealousyKey(a, b)); // ORW-833: the people in it, not its bystanders
     }
     live.jealousyCursor = events.length;
     const scenes: SeenScene[] = [];
     for (let i = Math.max(0, events.length - BOND_JEALOUSY.window); i < events.length; i++) {
       const e = events[i]!;
-      if (SCENE_FOLDS.has(sceneKindOf(e)) && e.witnessSet.length >= 2 && (e.houseLife || e.witnessSet.length <= 4)) scenes.push({ witnessSet: e.witnessSet, ...(e.houseLife?.seenBy ? { seenBy: e.houseLife.seenBy } : {}) });
+      if (SCENE_FOLDS.has(sceneKindOf(e)) && e.witnessSet.length >= 2 && (e.houseLife || e.sceneParties || e.witnessSet.length <= 4)) scenes.push(e.sceneParties ? { witnessSet: scenePeople(e), seenBy: sceneOnlookers(e) } : { witnessSet: e.witnessSet, ...(e.houseLife?.seenBy ? { seenBy: e.houseLife.seenBy } : {}) }); // ORW-833
     }
     const overlay = live.jealousy;
     if (overlay) for (const [k, j] of Object.entries(overlay)) if (soothed.has(jealousyKey(k.split("|")[0]!, j.close))) j.value = 0; // handled: a bonding scene with the close friend came first
@@ -19843,8 +19846,25 @@ export class GameSessionAdapter implements GameSession {
       const lines = this.publicSeasonLines(from, to);
       if (lines.length > 0) { pacing.digest = { from, to, seq, day }; catchUp = lines.slice(-JURY_HOUSE_PACING.digestLines); }
     }
-    if (!live.juryPacing?.seen && !live.juryPacing?.digest && live.juryPacing?.talkDay === undefined) delete live.juryPacing;
-    return news.length || catchUp?.length ? { ...(news.length ? { news } : {}), ...(catchUp?.length ? { catchUp } : {}) } : undefined;
+    const approach = this.juryApproachNow(pacing, day, seq);
+    if (!live.juryPacing?.seen && !live.juryPacing?.digest && !live.juryPacing?.approach && live.juryPacing?.talkDay === undefined) delete live.juryPacing;
+    return news.length || catchUp?.length || approach ? { ...(news.length ? { news } : {}), ...(catchUp?.length ? { catchUp } : {}), ...(approach ? { approach } : {}) } : undefined;
+  }
+
+  /**
+   * ORW-1390 (0129): once a day a fellow juror comes over to the juror-player on their own - only while the day has a talk left, and only one who is warm or even toward them. Shown to the
+   * narrator once (by beat, like the news); what the juror then shares is still `askJuror`'s decision and counts against the same few talks. Its own keyed pick; no shared rng; a name only.
+   */
+  private juryApproachNow(pacing: NonNullable<LiveSeasonState["juryPacing"]>, day: number, seq: number): NamedRef | undefined {
+    let a = pacing.approach;
+    if (!a || a.day !== day) {
+      if (pacing.talkDay === day && (pacing.talksUsed ?? 0) >= JURY_HOUSE_PACING.talksPerDay) return undefined;
+      const friendly = (this.juryHouseView()?.jurors ?? []).filter((j) => j.bearing === "warm" || j.bearing === "even");
+      if (!friendly.length) return undefined;
+      const roll = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:jury-approach:${day}`)).next();
+      a = pacing.approach = { day, seq, who: friendly[Math.floor(roll * friendly.length)]!.id };
+    }
+    return a.seq === seq ? { id: a.who, name: this.nameOf(a.who) } : undefined;
   }
 
   /** ORW-650: watching from the couch (`ORWELL_COUCH_WATCH`, default ON; `=0` = the 0133 skeleton digests only). */
@@ -21242,6 +21262,14 @@ export class GameSessionAdapter implements GameSession {
     for (const p of parts) {
       if (p.kind === "protect-third" && (!p.third || p.third === target || p.third === PLAYER || gone.has(p.third) || !this.house.npcs.some((n) => n.id === p.third))) return null;
     }
+    // ORW-1122: the closed-set legality of BOTH parts, before either is recorded or the houseguest is asked (the same check a stand-alone makeDeal runs). A part that would duplicate a live
+    // deal with this houseguest, or could not be kept this week, refuses the whole package with its reason: no part is ever left behind as a stand-alone deal the player never asked for.
+    // A second information promise stays legal here exactly as it is on its own (information is not a de-duplicated kind).
+    for (const p of parts) {
+      const illegal: DealIllegalReason | undefined = dealTermIllegal(p.kind as DealKind, PLAYER, target, this.dealWeek())
+        ?? (duplicateLiveDeal(this.deals.all, p.kind as DealKind, PLAYER, target, this.live.week) ? "already-live" : undefined);
+      if (illegal) return { refused: true, illegal };
+    }
     if (this.npcDealConsentEnabled) {
       for (const p of parts) {
         const refusal = this.dealConsentRefusal(target, p.kind, undefined, -DEAL_CONSENT.packageDrag);
@@ -21254,7 +21282,13 @@ export class GameSessionAdapter implements GameSession {
       const part = { ...rest, kind: p.kind, terms: p.terms ?? req.terms, ...(p.third ? { third: p.third } : {}),
         ...(i === 0 ? {} : { leverage: undefined, tradedSecret: undefined }) } as MakeDealReq;
       const v = this.makeDealPartUnchecked(part);
-      if (v === null) return null; // pre-checked above, so unreachable in practice; never leaves half a package behind unrecorded
+      if (v === null) {
+        // ORW-1122: every legality and consent check ran above, so a part refused here is a fault, not a choice. A first part already recorded must not stand alone: it lapses (neutral,
+        // kept in the saved list: the ledger is append-only) and the package answers a typed refusal, never a bare null.
+        for (const done of views) { const d = this.deals.all.find((x) => x.id === done.id); if (d && d.status === "open") d.status = "lapsed"; }
+        if (views.length > 0) this.persist();
+        return { refused: true };
+      }
       views.push(v);
     }
     const packageId = `pkg:${views[0]!.id}`;
@@ -23179,9 +23213,9 @@ export class GameSessionAdapter implements GameSession {
         const kind = sceneKindOf(e); // ORW-833: a player scene counts by its kind, as an NPC pair's does
         const valence = Object.hasOwn(OWN_VIEW.sceneValence, kind) ? OWN_VIEW.sceneValence[kind]! : 0;
         if (valence === 0) continue;
-        const inScene = e.witnessSet.includes(holder);
-        if (!inScene && !(e.houseLife?.seenBy ?? []).includes(holder)) continue; // ORW-539 v2: a scene they were in OR saw from the same room
-        const people = e.witnessSet.filter((x) => x !== holder);
+        const inScene = scenePeople(e).includes(holder); // ORW-833: a player scene's bystanders are its onlookers, as an NPC scene's are
+        if (!inScene && !sceneOnlookers(e).includes(holder)) continue; // ORW-539 v2: a scene they were in OR saw from the same room
+        const people = scenePeople(e).filter((x) => x !== holder);
         if (people.length !== 2) continue;
         const k = [...people].sort().join("|");
         if (kind === "bonding" || kind === "showmance") pairs.set(k, (pairs.get(k) ?? 0) + 1);

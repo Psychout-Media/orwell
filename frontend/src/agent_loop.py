@@ -8138,6 +8138,7 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
             # ORW-1154: "You go to sleep." while the engine clock reads night and no `turnIn` committed - DROP the phantom sleep before emission and re-ground next turn.
             if chat_helpers._sentence_has_unbacked_sleep_claim(part):
                 if not await chat_helpers.screen_streamed_unbacked_sleep(owner, part):
+                    _guard_cuts.record_cut("unbacked-sleep", part, owner)  # ORW-1208: the one screen that dropped silently
                     continue
             # ORW-422: "the house is up" / a morning greeting while the engine clock is before the 8am house wake (early bed => wakes alone, house asleep).
             if chat_helpers._sentence_has_house_awake_claim(part):

@@ -4980,6 +4980,17 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
     # ORW-1235: a houseguest TALKED ABOUT inside a closed quote ("Mara sits upstairs most nights," Ana says) is a mention, not a placement. Judge the NARRATION with each closed quote reduced to an
     # empty quote mark, so a speaker line ("Name: \"...\"", "@[Name] - \"...\"") still reads as staged. An unclosed quote is left as written (the old reading).
     _narr_only = _narration_outside_quotes(sentence, quote_before)
+    # ORW-1139: a line opening with a speaker tag IS that houseguest speaking here, whatever action sits between the tag and the words ("@[Name] — *sits on the dresser* \"Night.\"").
+    _tagged = _LINE_TAG_RE.match(_narr_only or "")
+    if _tagged:
+        _who = _tagged.group(1).strip().lower()
+        _away = list(facts.get("evicted") or ()) + list(facts.get("active_offscene") or ())
+        if not _sentence_frames_elsewhere(sentence, facts):
+            _away += list(facts.get("adjacent") or ())
+        for n in _away:
+            first = str(n).split()[0].lower()
+            if n not in _exempt and (_who == str(n).lower() or (_who == first and first_counts.get(first, 0) <= 1)):
+                return n
     for n in facts.get("evicted") or ():
         if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
             return n
@@ -5014,6 +5025,10 @@ def _far_zone_speaker(sentence: str, facts: dict, first_counts: dict) -> Optiona
         if _name_staged_unique(sentence, n, first_counts):
             return n
     return None
+
+
+# ORW-1139: the speaker tag at a line's head (the SPEAKER TAGS convention), bold allowed around it.
+_LINE_TAG_RE = re.compile(r"^\s*(?:\*\*)?@\[([^\]]+)\]")
 
 
 # ORW-501: a double-quoted span of speech (straight or curly), blanked to find what the NARRATION alone says.
