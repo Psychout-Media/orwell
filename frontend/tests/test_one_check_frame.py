@@ -324,3 +324,29 @@ def test_hold_off_note_logged_once(monkeypatch, caplog):
     with caplog.at_level(logging.INFO):
         agent_loop.one_check_active("game"); agent_loop.one_check_active("game")
     assert sum("[one-check]" in r.getMessage() for r in caplog.records) == 1
+
+
+# ORW-1383 (review Z of the frame): small hardening, each pinned.
+def test_a_boolean_in_a_list_is_never_printed():
+    assert oc._join(["Wren Alder", True, "Bo Kestrel"]) == "Wren Alder and Bo Kestrel"
+    assert oc._join([True]) == ""
+
+
+def test_a_numbered_marker_inside_narrator_text_cannot_read_as_a_second_numbering():
+    one = oc._one_line('He said "(2) go" and left (3) times')
+    assert "(2)" not in one and "(3)" not in one and "[2]" in one and '"' not in one
+
+
+def test_the_rewrite_note_numbers_only_its_own_sentences():
+    oc.register_rule("w1", "presence", lambda t, s, c: [Hit(1, (0, 12), "Bo walks (2) in.", "present", "Bo Kestrel", ("whereabouts",))], mode="finding")
+    r = _check(CheckContext("u", "game", _reader([])), text="Bo walks (2) in.")
+    assert r.findings
+    msgs = oc.rewrite_messages([{"role": "user", "content": "hi"}], "Bo walks (2) in.", r.findings)
+    note = msgs[-1]["content"]
+    assert "(1)" in note and "(2)" not in note
+
+
+def test_one_rule_cannot_flood_the_check_with_hits():
+    oc.register_rule("many", "presence", lambda t, s, c: [_hit("present") for _ in range(500)], mode="finding")
+    r = _check(CheckContext("u", "game", _reader([])))
+    assert len(r.findings) == oc.MAX_HITS_PER_RULE
