@@ -101,7 +101,7 @@ jobs:
           # exit 5 = no test carried the marker after all (e.g. it is only mentioned in a comment): nothing to run is not a failure.
           [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]
       - if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.which.outputs.frontend != '' }}
-        name: front-end season walks (the nightly marker: minutes each, never on a PR)
+        name: "front-end season walks (the nightly marker, minutes each, never on a PR)"
         run: |
           cd frontend
           rc=0; ORWELL_RUN_NIGHTLY=1 python3 -m pytest tests/ -m nightly -n 0 -q -rfEs --timeout=1500 || rc=$?
