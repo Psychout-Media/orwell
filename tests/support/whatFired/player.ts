@@ -15,8 +15,10 @@ import { createHash } from "node:crypto";
  */
 export type Call = (name: string, args: Record<string, unknown>) => Promise<any>;
 
-/** One row of a season's trace: the message index, the event count, a hash of the newest event, and (at sample points) a digest of the whole saved state. */
-export interface TraceRow { i: number; ev: number; last: string; st?: string }
+/** One row of a season's trace: the message index, the event count, a hash of the newest event, (at sample points) a digest of the whole saved state, and (ORW-1196) `nv`, a running
+ * hash of every player-channel tool result so far: what the narrator is handed (a game-state view, a decision's result). A flag that only changes what the narrator is told (a sealed
+ * beat's facts, a view field) changes no event and no saved state, so without it the ablation could not see such a flag at all. Older traces have no `nv` and are not compared on it. */
+export interface TraceRow { i: number; ev: number; last: string; st?: string; nv?: string }
 
 export interface PlayOpts {
   seed: number;
@@ -45,6 +47,8 @@ export interface PlayOpts {
   after?: (ctx: { sess: any; engine: any; call: Call }) => void | Promise<void>;
   /** ORW-741: called after every message with the live session (engine-side, in-process) and the player-channel caller; returning true ends the season early. The real-path tests use it to stop at the first moment the feature under test has fired: nothing is hand-set, the season is played. */
   watch?: (ctx: { sess: any; engine: any; call: Call; msg: number }) => boolean | Promise<boolean>;
+  /** ORW-1196: keep the narrator-view hash (TraceRow.nv; default on). A run that never compares on it (a restart check) can switch it off: hashing every tool result costs time. */
+  narratorView?: boolean;
   /** compare against this trace as the run goes and STOP at the first difference (the ablation's early exit). */
   against?: readonly TraceRow[];
 }
@@ -170,8 +174,10 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
   // the production clock (a fixed-epoch logical play-clock) in BOTH the in-memory and the durable run, so the only difference a comparison can see is the save and the restart
   const mk = (): Runtime => composeRuntime(opts.saveDir ? { saveStore: new FileSaveStore(opts.saveDir), seed } : { seed });
   let rt = mk();
+  let narratorView = "-"; // ORW-1196: the running hash of the player-channel results (see TraceRow.nv)
+  const trackView = opts.narratorView !== false;
   const bind = (): { call: Call; admin: Call } => ({
-    call: (n, a) => rt.registry.resolver()("player", user).callTool(n, a) as Promise<any>,
+    call: async (n, a) => { const r = await (rt.registry.resolver()("player", user).callTool(n, a) as Promise<any>); if (trackView) narratorView = hash(`${narratorView}|${n}|${stable(r)}`); return r; },
     admin: (n, a) => rt.registry.resolver()("admin", user).callTool(n, a) as Promise<any>,
   });
   let { call, admin } = bind();
@@ -413,12 +419,12 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     const out = !!sess().live?.evictionOrder?.includes(sess().house?.player?.id);
     if (out && rec.playerOutWeek === undefined) rec.playerOutWeek = week;
     while (stampedUpTo < evs.length) stamp[stampedUpTo++] = { msg, week, out };
-    const row: TraceRow = { i: msg, ev: evs.length, last: eventHash(evs[evs.length - 1]) };
+    const row: TraceRow = { i: msg, ev: evs.length, last: eventHash(evs[evs.length - 1]), ...(trackView ? { nv: narratorView } : {}) };
     if (msg % sampleEvery === 0) row.st = sampleState();
     rec.trace.push(row);
     if (opts.against) { // the ablation's early exit: the first row that differs from the baseline is where the toggled flag first changed the game
       const b = opts.against[msg];
-      if (!b || b.ev !== row.ev || b.last !== row.last || (b.st !== undefined && row.st !== undefined && b.st !== row.st)) { rec.stopped = "diverged"; rec.divergedAt = msg; msg++; break; }
+      if (!b || b.ev !== row.ev || b.last !== row.last || (b.st !== undefined && row.st !== undefined && b.st !== row.st) || (b.nv !== undefined && b.nv !== row.nv)) { rec.stopped = "diverged"; rec.divergedAt = msg; msg++; break; }
     }
     if (opts.watch && (await opts.watch({ sess: sess(), engine: rt.registry.sandboxFor(user).engine, call, msg }))) { rec.stopped = "watched"; msg++; break; }
     const stalled = stallWatch.note(msg, { week, phase: gs?.phase, day: gs?.dayNumber, pending: gs?.pending?.kind ?? null }, advanceOutcome);
