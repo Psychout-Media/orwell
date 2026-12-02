@@ -285,7 +285,7 @@ export function _onWsResync(ev) {
 // holds `chatState._streamSessionId`; the observer never does. Mirrors the SSE observer's `!_isOwnRun`
 // filter (sessionSync.js), which is why the SSE leg never had this divergence.
 export function _onWsRunBoundary() {
-  _wsSkipReveal();   // ORW-1385: a new run shows the rest of the previous reply at once (the settle that waited for it runs first)
+  try { if (_wsRound && _wsRound._reveal) _wsRound._reveal.skip(); } catch (_) { /* best-effort */ }   // inline (not _wsSkipReveal): ORW-259's harness runs this function body alone   // ORW-1385: a new run shows the rest of the previous reply at once (the settle that waited for it runs first)
   try { if (chatState._streamSessionId) return; } catch (_) { /* observer path only */ }
   // ORW-259 (doubled header): the `_streamSessionId` guard above can be CLEARED while this window is
   // still the sender - the PRIOR run's late `done` releases it AFTER the new turn pinned its holder

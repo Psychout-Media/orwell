@@ -143,7 +143,7 @@ def test_the_splice_reveals_only_a_reply_somebody_waited_for_in_the_game_build_a
     stop = s[s.index("export function _wsStopRound"):]
     assert "_wsSkipReveal()" in stop[:200]
     assert "_wsSkipReveal()" in s[s.index("export function _wsPinRound"):][:200]
-    assert "_wsSkipReveal()" in s[s.index("export function _onWsRunBoundary"):][:200]
+    assert "_wsRound._reveal.skip()" in s[s.index("export function _onWsRunBoundary"):][:300]
     for ev in ("'keydown'", "'pointerdown'", "'visibilitychange'"):
         assert ev in s
     # the settle waits for the reveal; the reasoning channel is never paced
