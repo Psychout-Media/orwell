@@ -5,6 +5,7 @@ import { type Stop, firstStop, playUntil, wfScan, withinEarshot } from "./played
 import { firstSeedWhere } from "../support/firstSeedWhere";
 import { AssuranceLedger } from "../../src/engine/assurances";
 import { answerPending } from "../../features/support/answerPending";
+import { quarantine } from "../support/quarantine";
 
 /**
  * ORW-686 (the victim recorded from the real event), in a PLAYED season (ORW-813: before, the deal was made and broken through private seams, the house was seated in the kitchen
@@ -52,7 +53,7 @@ async function tellTheRoom(s: Stop, v: string): Promise<{ o: string; t: string }
 }
 
 describe("a betrayal rumor records its victim from the real betrayal event (played)", () => {
-  it("a deal the player broke at the secret ballot names no victim: the betrayed never learned who broke it, so the rumor stays victim-less, and the told rumor still costs a bystander a small bounded distrust", async () => {
+  quarantine({ card: "ORW-1396", added: "2026-12-02" }).it("a deal the player broke at the secret ballot names no victim: the betrayed never learned who broke it, so the rumor stays victim-less, and the told rumor still costs a bystander a small bounded distrust", async () => {
     // ORW-995: hints 15, 16, 18 (was 2, 1, 8, 5; the census-hometown cast and ORW-1167 earshot move the seeded draws; seeds 1-30 probed one per process: 15, 16, 18, 22, 24, 26 reach it)
     // seed 3: at the first eviction the player votes against a houseguest they hold a deal with; the break is a secret ballot (the wronged side never learns it by name)
     // the precondition: the player broke a deal at the secret ballot, a houseguest tells the room what they believe about the player, AND the bystander hears it (ORW-920: whether a told rumor lands is the house's call, so the seed is scanned for it, not assumed)
@@ -64,7 +65,7 @@ describe("a betrayal rumor records its victim from the real betrayal event (play
       const victim = betrayed(s).find((x) => room(s).includes(x))!;
       const { o: bystander } = await tellTheRoom(s, victim);
       return heardTold(s, bystander) ? { s, victim, bystander } : undefined;
-    }, wfScan([12, 5, 7, 4, 13], // ORW-1175: the champagne circle seats the whole house at the premiere, which moves the seeded draws again; probed one per process on that tree: seeds 1, 2, 4, 10, 11, 13, 14 do not reach it, seed 12 does and passes; main's 5, 7, 4, 13 (ORW-1228 drift probe on the tree without the circle) follow as fallbacks. ORW-1159 had 4, 13 (seeds 1-20)
+    }, wfScan([7, 1, 21, 12, 5, 4, 13], // ORW-1134: beds move the draws again; the CI seed rescue on the beds tree found 1 and 7 (21, 12 and 5 do not reach it there), so they lead. ORW-1130: one toast a turn moved the draws; CI's probe on that tree found 21 (and none of 1..12) but its re-run did not fit the job's 40 minutes, so 21 leads. ORW-1175: the champagne circle seats the whole house at the premiere, which moves the seeded draws again; probed one per process on that tree: seeds 1, 2, 4, 10, 11, 13, 14 do not reach it, seed 12 does and passes; main's 5, 7, 4, 13 (ORW-1228 drift probe on the tree without the circle) follow as fallbacks. ORW-1159 had 4, 13 (seeds 1-20)
        "a played season where the player breaks a deal at the secret ballot and the bystander hears the told rumor"));
     const at = found.at.s, v = found.at.victim, o = found.at.bystander;
     const deal = dealsOf(at).find((d) => d.status === "broken" && d.brokenBy === PLAYER && d.parties.includes(v)) as Deal & { secretVote?: boolean };

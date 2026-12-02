@@ -63,11 +63,11 @@ describe("a staged competition's hours, through the real loop", () => {
     expect(Math.max(...steps), "no single message carries the whole competition").toBeLessThan(3 - 1e-6);
     expect(total).toBeCloseTo(3, 1);
   });
-  // ORW-827: with the premiere entrances and the bedtime gate on, as shipped, this season's first HOH competition plays two elimination rounds and the crown then carries 1.8h in one
-  // message (three of the five shares the engine budgets for a field of 16). The share is the comp's hours over an ESTIMATE of its rounds (competitionRoundHours), and the crown takes
-  // whatever the rounds did not charge, so a competition with fewer rounds than the estimate lands most of its hours at the crown. With the flags pinned off the same seed plays
-  // three rounds and the crown carries 1.2h, which is why the old bound (1.25h) held.
-  it.todo("real path: no round and not the crown moves the clock by more than about an hour (ORW-232) - finding: the crown carries 1.8h when the competition plays fewer rounds than estimated (ORW-827)");
+  // ORW-838 (found by ORW-827): this season's first HOH competition plays its first rounds before the clock starts; their share must be spread over what is left, not land on the crown.
+  it("real path: no round and not the crown moves the clock by more than about an hour (ORW-232, ORW-838)", () => {
+    const steps = competitionHourDeltas(true).slice(0, -1);
+    expect(Math.max(...steps)).toBeLessThanOrEqual(1.25);
+  });
   it("a headless driver keeps the single jump at the crown (the seeded calibration cadence is unchanged)", () => {
     const d = competitionHourDeltas(false);
     const steps = d.slice(0, -1);

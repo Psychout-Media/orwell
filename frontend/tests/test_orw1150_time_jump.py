@@ -48,6 +48,13 @@ def test_sleepers_the_engine_does_not_have_here_are_not_narrated_in_beds_here():
     assert FACT_SLEEPER_ROOM not in _facts("Valerie Role is in her bed in bedroom C. ", here)
 
 
+def test_a_sleeper_the_engine_has_asleep_in_this_room_may_be_narrated_in_bed_here():
+    st = dict(NIGHT, asleep=[{"name": "Valerie Role"}, {"name": "Jace Role"}])
+    st = dict(st, whereabouts=dict(st["whereabouts"], asleepHere=[{"id": "npc:10", "name": "Valerie Role"}]))
+    assert FACT_SLEEPER_ROOM not in _facts("Valerie Role is in her bed across from you. ", st)
+    assert FACT_SLEEPER_ROOM in _facts("Jace Role is in his bed across from you. ", st)  # the other sleeper is still not here
+
+
 def test_every_new_fact_has_a_correction():
     for f in (FACT_TIME_JUMP, FACT_BED_WORD, FACT_SLEEPER_ROOM):
         assert correction_for(f)

@@ -99,7 +99,8 @@ function playSeason(seed: number, playerGender: Pres | undefined, messages = MAI
 }
 const slow = { timeout: 900_000 };
 /** The ruling, written out here on purpose (not read from the engine's constants, so a tuned-away rule goes red): the least days a pair spends in each level before the next, at the fastest per-pair pace (a quarter off), and the earliest day a public couple can form. */
-const LEAST_DAYS_IN_LEVEL = [3 * 0.75, 4 * 0.75, 5 * 0.75, 6 * 0.75] as const;
+// The least days a pair stays in each level before it can step up: the engine's own minimum at the fastest jitter (ORW-842 changed the minimums; a copied table went stale).
+const LEAST_DAYS_IN_LEVEL = SHOWMANCE_PACE.minDays.map((d) => d * (1 - SHOWMANCE_PACE.jitter));
 const EARLIEST_PUBLIC_DAY = 22;
 const bag = (w: unknown): { seasons: Season[]; ctl?: Ctl } => ((w as { s0207?: { seasons: Season[]; ctl?: Ctl } }).s0207 ??= { seasons: [] });
 

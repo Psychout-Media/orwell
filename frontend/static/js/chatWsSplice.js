@@ -114,7 +114,38 @@ let _wsRound = null;   // { holder, contentDiv, state, reply, reasoning, session
 // run at `done` (frames arrive in run order, `done` last).
 let _wsRichRun = false;
 const _wsLiveRender = (t) => markdownModule.processWithThinking(markdownModule.squashOutsideCode(t));
-export function _wsResetRound() { _wsRound = null; _wsRichRun = false; }
+export function _wsResetRound() { const r = _wsRound; _wsRound = null; _wsRichRun = false; if (r && r.onRelease) { const f = r.onRelease; r.onRelease = null; setTimeout(f, 0); } }
+
+// ── ORW-1379: the sender's turn after the hand-off ───────────────────────────
+// The sender's pinned round lives until its run's end-of-run signal; chat.js keeps the Stop button for exactly that long (`onRelease` runs when the round is released by any teardown path).
+export function _wsSenderRound() { return (_wsRound && _wsRound.clientMsgId) ? _wsRound : null; }
+export function _wsHoldRound(round, onRelease) {
+  if (!round || round !== _wsRound || !round.ownRunId) return false;   // already settled, or a server that names no run
+  round.onRelease = onRelease;
+  return true;
+}
+// The turn ack names the run this turn started. A synthesized ack (the run already ended) names none.
+export function _wsBindRun(round, ack) {
+  const d = (ack && ack.d) || {};
+  if (!round || d.runId == null) return;
+  round.runId = round.ownRunId = d.runId;
+  if (round.priorRunId === d.runId) round.priorRunId = null;   // a duplicate ack for the run we were already tailing
+  if (round.stopRequested) _wsStopRound(round);                 // Stop was pressed before the server had named the run
+}
+// Stop THIS turn's run, never a later or earlier one. A turn stopped while still queued behind another never runs: `onNeverRan` gives the line back.
+export function _wsStopRound(round) {
+  if (!round) return;
+  if (!round.ownRunId) { round.stopRequested = true; return; }
+  const sid = (window.OrwellWs && window.OrwellWs.canonicalId && window.OrwellWs.canonicalId()) || round.sessionId;
+  fetch('/api/chat/stop/' + encodeURIComponent(sid) + '?run_id=' + encodeURIComponent(round.ownRunId), { method: 'POST', credentials: 'same-origin' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => { if (j && j.queued && round.onNeverRan) round.onNeverRan(); })
+    .catch((e) => console.warn('stop failed:', e));
+}
+export function _onWsRunAttached(ev) {
+  const id = ev && ev.detail && ev.detail.runId;
+  if (_wsRound && id != null && id !== _wsRound.priorRunId) _wsRound.runId = id;
+}
 
 // Pin the sender's already-created streaming holder as the live WS render target. chat.js's
 // handleChatSubmit calls this (an ES imported binding is read-only, so it can't reassign _wsRound
@@ -383,6 +414,8 @@ export function _onWsChatFrame(frame) {
     return;
   }
   if (d.done) {
+    // ORW-1379: a late end-of-run signal for an older run must not clear this round's spinner or settle it.
+    if (d.runId != null && _wsRound && ((_wsRound.runId != null && d.runId !== _wsRound.runId) || d.runId === _wsRound.priorRunId)) return;
     // Terminal sentinel (maps `[DONE]`, §3.2). Release the live holder and run the
     // settle reconcile from history — the SAME idempotent, seq-aware softReloadHistory
     // the SSE path settles through; it adopts the streamed bubble by {id, seq}.

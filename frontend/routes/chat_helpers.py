@@ -8,7 +8,7 @@ import os
 import zlib
 import re
 from dataclasses import dataclass, field
-from typing import Any, List, Optional
+from typing import Any, List, NamedTuple, Optional
 
 from core.models import ChatMessage
 from core.database import SessionLocal
@@ -1051,7 +1051,7 @@ def defer_postreply_arrival_commit(user) -> bool:
         return True
     except Exception:
         return False
-_TOAST_FLOW_BATCHES = 4  # ORW-997: an explicit next / continue plays up to this many toast batches (two speakers each) in one turn
+_TOAST_FLOW_BATCHES = 3  # ORW-997 / ORW-1131: an explicit next / continue plays up to this many toast batches (ONE speaker each since ORW-1131, Ryne's "keep going" default of 2-3) in one turn; never past the player's slot
 _TOAST_BATCH_NAMED: dict = {}   # runway key -> tuple of the toast batch a reply already voiced
 # ORW-997: the latest staged release (an arrival or a toast batch) and how many framed turns have handed it to the narrator. A release handed once and named in the reply (or handed twice) is VOICED: the next
 # framing of the same release says so (the engine marks the entrance `voiced`), so a no-advance turn never plays it again. A new release (a new signature) starts again at zero.
@@ -1083,7 +1083,8 @@ def _note_entrance_frame(user, key, stage, ent) -> bool:
         else:
             if stage == "toast":
                 people = tuple(x for x in sig[1] if x not in ("host", "player"))
-                named = bool(people) and _TOAST_BATCH_NAMED.get(key) == people
+                # ORW-1129: the player's own slot is released alone; a reply has invited it, so the player's next message IS their toast (or their pass) and the circle moves on.
+                named = (bool(people) and _TOAST_BATCH_NAMED.get(key) == people) or (not people and "player" in sig[1])
             else:
                 named = bool(sig[2]) and sig[2] in _ARRIVALS_NAMED.get(key, set())
             voiced = n >= 1 and (named or n >= 2 or not sig[2])  # ORW-1220: the player's own entrance has no name in its signature; one framed turn voiced it
@@ -4980,6 +4981,17 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
     # ORW-1235: a houseguest TALKED ABOUT inside a closed quote ("Mara sits upstairs most nights," Ana says) is a mention, not a placement. Judge the NARRATION with each closed quote reduced to an
     # empty quote mark, so a speaker line ("Name: \"...\"", "@[Name] - \"...\"") still reads as staged. An unclosed quote is left as written (the old reading).
     _narr_only = _narration_outside_quotes(sentence, quote_before)
+    # ORW-1139: a line opening with a speaker tag IS that houseguest speaking here, whatever action sits between the tag and the words ("@[Name] — *sits on the dresser* \"Night.\"").
+    _tagged = _LINE_TAG_RE.match(_narr_only or "")
+    if _tagged:
+        _who = _tagged.group(1).strip().lower()
+        _away = list(facts.get("evicted") or ()) + list(facts.get("active_offscene") or ())
+        if not _sentence_frames_elsewhere(sentence, facts):
+            _away += list(facts.get("adjacent") or ())
+        for n in _away:
+            first = str(n).split()[0].lower()
+            if n not in _exempt and (_who == str(n).lower() or (_who == first and first_counts.get(first, 0) <= 1)):
+                return n
     for n in facts.get("evicted") or ():
         if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
             return n
@@ -5014,6 +5026,10 @@ def _far_zone_speaker(sentence: str, facts: dict, first_counts: dict) -> Optiona
         if _name_staged_unique(sentence, n, first_counts):
             return n
     return None
+
+
+# ORW-1139: the speaker tag at a line's head (the SPEAKER TAGS convention), bold allowed around it.
+_LINE_TAG_RE = re.compile(r"^\s*(?:\*\*)?@\[([^\]]+)\]")
 
 
 # ORW-501: a double-quoted span of speech (straight or curly), blanked to find what the NARRATION alone says.
@@ -7289,6 +7305,79 @@ def take_scene_rewrite(user) -> Optional[str]:
     return _SCENE_REWRITE.pop(_desync_key(user), None)
 
 
+def _scene_break_gate(text: str) -> bool:
+    """The breaker's cheap synchronous gate: does `text` carry any closed-set outcome claim at all (A74: the N-16 "competition started" cue counts only with >= 2 cue families)?"""
+    return bool(_sentence_has_closed_set_claim(text) or _comp_started_cue_hit(text) or _comp_live_now_hit(text) or bool(_VETO_POSSESSION_RE.search(text or '')) or bool(_CLOCK_STATEMENT_RE.search(text or '')))
+
+
+SCENE_UNANSWERED = "unanswered"  # ORW-1249 S4: the board is absent or unreadable, so the engine answered nothing
+
+
+class SceneClaim(NamedTuple):
+    """One sentence the scene breaker's verifiers would reject, and the board fact it contradicts. `fact_key` is a one-check whitelist key ("" = none). `answered` is False when only a pattern matched
+    (no named houseguest in an absence verdict); `in_speech` is True when the claim is inside quoted speech only (a character's claim, not the narrator's)."""
+    sentence: str
+    span: "tuple[int, int]"
+    kind: str  # absent | removal | tally | early | phantom
+    fact_key: str
+    answered: bool
+    in_speech: bool
+
+
+def _scene_fact_key(label) -> str:
+    u = str(label or "").upper()
+    for needle, key in (("HEAD OF HOUSEHOLD", "hoh"), ("HOH", "hoh"), ("NOMINAT", "nominees"), ("VETO", "veto_decision"), ("COMPETITION", "competition_result"), ("EVICT", "evicted"), ("VOTE", "evicted")):
+        if needle in u:
+            return key
+    return ""
+
+
+def _scene_unit_verdict(unit: str, before, live):
+    """The breaker's verifiers, in its order, over ONE sentence: (kind, label) or None. Pure; no ledger, re-ground, streak or engine read."""
+    absent = _unbacked_outcome_absent(unit, live)
+    if absent:
+        return "absent", absent
+    removed = _unbacked_player_removal(unit, live)
+    if removed:
+        return "removal", removed
+    if not before:
+        return None  # no baseline: phantom cannot be told from real (as the breaker)
+    d = _narration_claims_outcome(unit, before, live)
+    if not d:
+        return None
+    m = re.search(r"narrated (.+?), but the engine", d)  # the verifier's label for the claim, not the whole re-ground text
+    label = m.group(1) if m else d
+    if "EVICTION VOTE TALLY / RESULT" in d:
+        return "tally", label
+    return ("early" if _is_early_claim_directive(d, unit, live) else "phantom"), label
+
+
+def scene_break_verdict(text: str, before, live):
+    """ORW-1249 S4: what `screen_streamed_scene_break` would reject in `text`, as data. Returns SCENE_UNANSWERED when the board (`live`, a beat signature) is absent or unreadable; else a list of
+    `SceneClaim`, one per rejected sentence (empty when the gate or the verifiers find nothing). An absence verdict (regex-only, pre-ceremony) is `answered` only when the sentence names a
+    houseguest of the board; a claim only inside quoted speech has `in_speech`. Pure: no read, no cut, no ledger line, no re-ground."""
+    if not isinstance(live, dict) or not live or not live.get("phase"):
+        return SCENE_UNANSWERED
+    if not text or not text.strip() or not _scene_break_gate(text):
+        return []
+    from src.predisplay_check import _outside_quotes, quote_open_after
+    names = [n for n in ([live.get("hohName"), live.get("playerName")] + list(live.get("nomNames") or []) + list(live.get("activeNames") or []) + list(live.get("evictedNames") or [])) if n]
+    out = []
+    for m in _SENTENCE_UNIT_RE.finditer(text):
+        unit = m.group(0)
+        if not unit.strip():
+            continue
+        v = _scene_unit_verdict(unit, before, live)
+        if not v:
+            continue
+        narr = _outside_quotes(unit, quote_open_after(text[:m.start()]))
+        lead = len(unit) - len(unit.lstrip())
+        kind, label = v
+        named = kind != "absent" or any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", unit) for n in names)
+        out.append(SceneClaim(unit.strip(), (m.start() + lead, m.start() + len(unit.rstrip())), kind, _scene_fact_key(label), named, not (narr.strip() and _scene_unit_verdict(narr, before, live))))
+    return out
+
+
 async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
     """A2 — decide whether the WHOLE scene in `text` must be cut (a phantom/unverifiable board change).
     Returns the re-ground directive (and stashes it as the next-turn backstop) when the scene must be
@@ -7299,7 +7388,7 @@ async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
         _roll_cut_streak(_desync_key(user), _LAST_BEAT_SIG.get(_desync_key(user)))  # ORW-10: a new turn with no cut resets the streak (runs ahead of the cheap gate so prose-only turns count)
         # Cheap synchronous gate — no closed-set OUTCOME claim ⇒ never read the board, never cut prose.
         # A74: N-16 "the competition has started" prose carries no outcome claim, so it also passes when >= 2 distinct start-cue families match (the live read then decides; one cue never does).
-        if not (_sentence_has_closed_set_claim(text) or _comp_started_cue_hit(text) or _comp_live_now_hit(text) or bool(_VETO_POSSESSION_RE.search(text or '')) or bool(_CLOCK_STATEMENT_RE.search(text or ''))):
+        if not _scene_break_gate(text):
             return None
         _dkey = _desync_key(user)  # #1045: stable single-tenant key too.
         _SCENE_REWRITE.pop(_dkey, None)
@@ -10221,13 +10310,22 @@ async def maybe_release_premiere_arrival(user, game_state, *, retry: bool, playe
             return game_state
         _refresh_beat_seq(user, fresh)
         _st = _SCHEDULE_STEER.get(key) or ""
-        _i = _st.find("ENTRANCES OWED (engine truth)")
+        _i = min([x for x in (_st.find("ENTRANCES OWED (engine truth)"), _st.find("THE TOAST BATCH HAS ALREADY BEEN VOICED")) if x >= 0] or [-1])  # ORW-1130: the old board's "already voiced" line is about the batch this release replaces
         if _i >= 0:  # the first framing call appended the owed-arrivals paragraph off the OLD board; the re-stamp below writes it again off the new one
             _SCHEDULE_STEER[key] = _st[:_i].rstrip()
             if not _SCHEDULE_STEER[key]:
                 _SCHEDULE_STEER.pop(key, None)
         note_premiere_turn(user, fresh)  # re-stamp justArrived / owed arrivals / the voicing check on the board the narrator now sees (clears the release mark, so:)
         mark_premiere_release(user)  # this turn's one release is spent: the narrator's own advanceGame is answered `held`
+        _ev = adv.get("event") if isinstance(adv, dict) else None
+        if _toast and isinstance(_ev, dict) and isinstance(_ev.get("detail"), dict) and _ev["detail"].get("closed"):
+            # ORW-1132 (Ryne, 2026-11-28: "Why are people leaving the room in the middle of this champagne circle ... I think it's ended"): the circle closed with no voice, and the house just drifted off.
+            # The close is a moment: the host ends the circle and opens the bedrooms, and only then does the house break up.
+            _SCHEDULE_STEER[key] = (_SCHEDULE_STEER.get(key, "") + "\n\n" if _SCHEDULE_STEER.get(key) else "") + (
+                "THE CHAMPAGNE CIRCLE HAS JUST CLOSED (engine truth): the last toast has been given. First answer what the player just said, briefly, still in the circle. Then the production host's voice "
+                "comes over the room: thanks the house for the circle and tells everyone the bedrooms are open \u2014 go claim a bed and settle in. Until that line everyone is still in the circle in the living room; "
+                "only after it does the house break up. Voice the host's call once.")
+            return fresh
         if _toast and not _cue:
             # ORW-997 (the player's own request must not lose to the ceremony): the committed toast step is voiced in a short passage, then what the player asked happens in this same reply.
             _SCHEDULE_STEER[key] = (_SCHEDULE_STEER.get(key, "") + "\n\n" if _SCHEDULE_STEER.get(key) else "") + (

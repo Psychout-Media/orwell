@@ -121,7 +121,7 @@ function blPlayOne(seedBonds: boolean, user: string, members: EntityId[], seed: 
     }
   }
   const s = sb.session;
-  const nomsByWeek = new Map<number, { hoh: EntityId; noms: EntityId[] }>();
+  const nomsByWeek = new Map<number, { hoh: EntityId; noms: EntityId[]; hohBloc: readonly EntityId[] }>();
   for (let i = 0; i < 1500; i++) {
     const v = s.advanceGame();
     if (v.pending) {
@@ -129,7 +129,9 @@ function blPlayOne(seedBonds: boolean, user: string, members: EntityId[], seed: 
     }
     const st = s.gameStatus();
     if (st.hoh && st.nominees.length === 2 && !nomsByWeek.has(st.week)) {
-      nomsByWeek.set(st.week, { hoh: st.hoh.id, noms: st.nominees.map((n) => n.id) });
+      // The HOH's bloc AS IT STANDS at the nominations: blocs are read from the live edges, so a bond the season has broken is no bloc any more (ADR 0002).
+      const hohBloc = blocFor(detectBlocs({ rel: sb.engine.relationships, active: s.snapshot().live!.active }), st.hoh.id)?.members ?? [];
+      nomsByWeek.set(st.week, { hoh: st.hoh.id, noms: st.nominees.map((n) => n.id), hohBloc });
     }
     if (v.status.week > BL_LIFT_WEEKS || v.finished) break;
   }
@@ -137,13 +139,13 @@ function blPlayOne(seedBonds: boolean, user: string, members: EntityId[], seed: 
   let mateNoms = 0;
   let trioHohWeeks = 0;
   const mateNomViolations: string[] = [];
-  for (const [week, { hoh, noms }] of nomsByWeek) {
+  for (const [week, { hoh, noms, hohBloc }] of nomsByWeek) {
     if (!members.includes(hoh)) continue;
     trioHohWeeks++;
     for (const nom of noms) {
       if (members.includes(nom)) {
         mateNoms++;
-        mateNomViolations.push(`bloc HOH nominated a bloc-mate in week ${week}`);
+        if (hohBloc.includes(nom)) mateNomViolations.push(`bloc HOH nominated a bloc-mate in week ${week}`);
       }
     }
   }

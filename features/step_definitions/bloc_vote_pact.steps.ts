@@ -35,7 +35,7 @@ const liveOf = (g: LiveGame): LiveX => g.session.snapshot().live as unknown as L
 const pactsOf = (g: LiveGame): BlocPact[] => liveOf(g).blocPacts?.items ?? [];
 const P = (g: LiveGame): Pacts => g.session as unknown as Pacts;
 const TRIO: EntityId[] = ["npc:1", "npc:2", "npc:3"];
-const SEEDS = 12;
+const SEEDS = 20;
 const WEEKS = 7;
 
 /** One parked vote: the snapshot just before the count, the final nominees, and who has a ballot. */

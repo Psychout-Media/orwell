@@ -47,6 +47,7 @@
 #   ORWELL_TRIGGERS             Trigger secrets erupting (0091).
 #   ORWELL_SECRET_PACING        Dormant-secret paced drip (0092).
 #   ORWELL_JURY_HOUSE           Jury grudges accumulating (0100).
+#   ORWELL_JURY_HOUSE_PACING    The juror-player's jury house paced like the show: few talks a day, arrival news, ceremony catch-up (ORW-745).
 #   ORWELL_TRAITORS_FURY        Jury bearing thresholds (#1790).
 #   ORWELL_PRODUCER_PUSHBACK    0210 / ORW-669 (Theme C slice 3): in the player's own Diary Room the producer may raise a said-vs-did contradiction from the player's own recorded public record (a promise, then an act against the same houseguest); facts to the narrator, no outcome change, nothing reaches any houseguest (a played game only). ON; `=0` is the kill switch.
 #   ORWELL_PRODUCER_READ        Post-scene exchange accounting (#1792).
@@ -248,6 +249,7 @@ ORWELL_HOUSE_NORMS=1
 ORWELL_HOUSE_TOUR=1
 ORWELL_JUROR_PROFILES=1
 ORWELL_JURY_HOUSE=1
+ORWELL_JURY_HOUSE_PACING=1
 ORWELL_JURY_MEMORY=1
 ORWELL_LEVERAGE_PLAYS=1
 ORWELL_LIES_CAUGHT=1
