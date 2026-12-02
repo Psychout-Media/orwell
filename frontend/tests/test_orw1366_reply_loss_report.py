@@ -95,3 +95,35 @@ def test_settings_and_key_files_are_refused(tmp_path):
         p.write_text("{}")
         with pytest.raises(SystemExit):
             rl._guard_path(str(p))
+
+
+def _as_pre_1225(path):
+    """Rewrite the box's trace the way records looked before ORW-1225 (2026-12-02): no callClass; the narrator's call is a streamed call that
+    offers tools; cast authoring also streams, with no tools; a utility call is kind "call"."""
+    out = []
+    for r in (json.loads(l) for l in pathlib.Path(path).read_text().splitlines()):
+        narr = r.pop("callClass") == "narration"
+        r["kind"] = "stream" if narr else "call"
+        r["request"] = {"tools": [{"type": "function"}]} if narr else {"tools": []}
+        out.append(r)
+    out.append({"ts": T0 + 4_500, "kind": "stream", "ok": True, "user": "u1", "request": {"tools": []}, "response": {"text": "A cast profile line nobody shows."}})
+    pathlib.Path(path).write_text("\n".join(json.dumps(r) for r in out) + "\n")
+
+
+def test_records_from_before_the_call_class_still_join(box):
+    _as_pre_1225(box["llm_io"])
+    r = rl.report(box["db"], box["llm_io"], box["ledger"])
+    assert r["withModelText"] == 3, "pre-ORW-1225 narrator records (no callClass) must still match their replies"
+    assert r["repliesLosingText"] == 2 and r["charsUnexplained"] == len("Someone slams the door twice.")
+    assert r["join"]["narratorCallsBy"] == {"unclassedStream": 3}
+    assert r["join"]["replyOwners"] == 1 and r["join"]["replyOwnersWithNarratorCalls"] == 1
+
+
+def test_the_join_counts_say_why_nothing_matched(box):
+    recs = [json.loads(l) for l in pathlib.Path(box["llm_io"]).read_text().splitlines()]
+    for rec in recs:
+        rec["user"] = "someone-else"
+    pathlib.Path(box["llm_io"]).write_text("\n".join(json.dumps(x) for x in recs) + "\n")
+    r = rl.report(box["db"], box["llm_io"], box["ledger"])
+    assert r["withModelText"] == 0
+    assert r["join"]["narratorCallsWithText"] == 3 and r["join"]["replyOwners"] == 1 and r["join"]["replyOwnersWithNarratorCalls"] == 0
