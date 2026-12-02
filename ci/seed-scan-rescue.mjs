@@ -44,6 +44,9 @@ for (const line of readFileSync(missFile, "utf8").split("\n").filter(Boolean)) {
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // vitest's -t matches the full name joined by spaces; expect.getState().currentTestName joins it with " > ".
 const namePattern = (test) => `^${test.split(" > ").map(escape).join(" ")}$`;
+// A scan in a beforeAll hook logs no test name (it runs outside any test): `-t ^$` matched no test, vitest ran nothing and the probe "found" no seed in seconds, so the leg
+// reported the moment as gone (realPathFavors, ORW-480). Run the whole file instead: its hook plays the probe and stops the suite (the probe ends the test either way).
+const nameArgs = (test) => (test ? ["-t", namePattern(test)] : []);
 
 function probe(m, seeds) {
   const rec = mkdtempSync(join(work, "rec-"));
@@ -51,7 +54,7 @@ function probe(m, seeds) {
   delete env.ORWELL_SEED_MISS_LOG;
   delete env.GITHUB_ACTIONS; // the probe's own (expected) test failure is not a flake to list
   return new Promise((resolve) => {
-    const child = spawn("npx", ["vitest", "run", m.file, "-t", namePattern(m.test), "--testTimeout=3600000", "--maxWorkers=1", "--reporter=dot"], { env, stdio: ["ignore", "ignore", "ignore"] });
+    const child = spawn("npx", ["vitest", "run", m.file, ...nameArgs(m.test), "--testTimeout=3600000", "--maxWorkers=1", "--reporter=dot"], { env, stdio: ["ignore", "ignore", "ignore"] });
     child.on("close", () => {
       const found = [];
       for (const f of readdirSync(rec)) for (const l of readFileSync(join(rec, f), "utf8").split("\n").filter(Boolean)) {

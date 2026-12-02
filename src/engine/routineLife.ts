@@ -23,7 +23,7 @@ export const routineKey = (r: Pick<Routine, "slot" | "place" | "action">): strin
  */
 export function routineNow(rs: readonly Routine[], now: TimeOfDay, stressed: boolean, roll: (key: string) => number): Routine | undefined {
   const authored = (r: Routine): number => (r.source === "authored" ? 1 : 0);
-  return rs.filter((r) => r.slot === now).sort((a, b) => authored(b) - authored(a) || b.strength - a.strength || routineKey(a).localeCompare(routineKey(b))).find((r) => followsRoutine(r, now, stressed, roll(routineKey(r))));
+  return rs.filter((r) => r.slot === now && r.retiredWeek === undefined).sort((a, b) => authored(b) - authored(a) || b.strength - a.strength || routineKey(a).localeCompare(routineKey(b))).find((r) => followsRoutine(r, now, stressed, roll(routineKey(r))));
 }
 
 /** Days an onlooker has seen each houseguest keep each routine (hidden, engine-only): the PLAYER's in `live.routineSightings`, each NPC's in `live.npcRoutineSightings[onlooker]`. Monotonic: days are only ever added. */
@@ -54,4 +54,34 @@ export function mergeAuthoredRoutines(store: Record<EntityId, Routine[]>, id: En
   if (have.some((r) => r.source === "authored")) return have;
   for (const r of authored) if (r.source === "authored" && !have.some((x) => routineKey(x) === routineKey(r))) have.push(r);
   return have;
+}
+
+/** ORW-980: routines change as the houseguest changes. A change is ADDITIVE (non-degradation): the old row stays, flagged `retiredWeek`, and the new one is a new row (`sinceWeek`). */
+export const ROUTINE_CHANGE = {
+  /** A houseguest changes at most this many times in a season (a stable person, not a weathervane). */
+  perSeason: 2,
+} as const;
+
+/** The routines that still pull (a set-aside one is history). */
+export const activeRoutines = (rs: readonly Routine[]): Routine[] => rs.filter((r) => r.retiredWeek === undefined);
+
+/**
+ * ORW-980: one change for a houseguest the season has just shaken (`week`): one active routine is set aside and one is taken up in its place, from `replace(gone, takenActs)`
+ * (the same act kept somewhere or sometime else, or a new act; the caller composes it with its own keyed rolls). Which one goes: a routine kept with a regular first (the person
+ * they kept it with is the likeliest loss), then the keyed roll `roll(key)`. Returns the two rows, or undefined when nothing changed: already changed this week, the season's
+ * changes used, fewer than two active routines (nothing to spare), or nothing to take up. Never removes a row and never rewrites one beyond the retired flag.
+ */
+export function changeRoutines(rs: Routine[], week: number, roll: (key: string) => number, replace: (gone: Routine, takenActs: ReadonlySet<string>) => Routine | undefined): { gone: Routine; taken: Routine } | undefined {
+  const weeks = new Set(rs.filter((r) => r.retiredWeek !== undefined).map((r) => r.retiredWeek));
+  if (weeks.has(week) || weeks.size >= ROUTINE_CHANGE.perSeason) return undefined;
+  const live = activeRoutines(rs);
+  if (live.length < 2) return undefined;
+  const regular = (r: Routine): number => (r.company === "a-regular" ? 1 : 0);
+  const gone = [...live].sort((a, b) => regular(b) - regular(a) || roll(`routine-retire:w${week}:${routineKey(b)}`) - roll(`routine-retire:w${week}:${routineKey(a)}`) || routineKey(a).localeCompare(routineKey(b)))[0]!;
+  const fresh = replace(gone, new Set(rs.map((r) => r.action)));
+  if (!fresh || rs.some((r) => r.retiredWeek === undefined && routineKey(r) === routineKey(fresh))) return undefined;
+  gone.retiredWeek = week;
+  const taken: Routine = { ...fresh, sinceWeek: week };
+  rs.push(taken);
+  return { gone, taken };
 }

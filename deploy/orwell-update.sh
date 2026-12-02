@@ -527,6 +527,77 @@ fetch_target() {
   fi
 }
 
+# ── Release version (decision record 0026): day-numbered version MAJOR.DAY.N, computed HERE from enough real
+# history and stamped into frontend/BUILD_INFO.json, which the app reports on /api/version. The checkout is
+# shallow (--depth 1), so N (the commit's position among main's first-parent commits that day) needs the day's
+# history fetched first: widen --shallow-since until an earlier day is visible, last resort --unshallow.
+# Fail open like the other guards: no python3 / no git history => no stamp, the app falls back (never blocks an update).
+ORWV_TMP=""
+release_tool() {   # the version module OF THE TARGET commit (the checkout still holds the old one until the reset)
+  [[ -n "$ORWV_TMP" && -s "$ORWV_TMP" ]] && return 0
+  command -v python3 >/dev/null 2>&1 || return 1
+  ORWV_TMP="$(mktemp /tmp/orwell-version.XXXXXX.py)" || return 1
+  if ! git -C "$APP_DIR" show "$1:frontend/src/orwell_version.py" > "$ORWV_TMP" 2>/dev/null; then
+    rm -f "$ORWV_TMP"; ORWV_TMP=""; return 1
+  fi
+}
+release_cleanup() { [[ -z "$ORWV_TMP" ]] || rm -f "$ORWV_TMP"; ORWV_TMP=""; }
+# release_compute <rev>: prints the JSON record, deepening history as needed. rc 0 exact, 1 unavailable.
+release_compute() {
+  local rev="$1" days json rc
+  release_tool "$rev" || return 1
+  for days in 2 7 31 366 unshallow; do
+    json="$(python3 "$ORWV_TMP" compute "$APP_DIR" "$rev" 2>/dev/null)" && rc=0 || rc=$?
+    [[ $rc -eq 0 ]] && { printf '%s' "$json"; return 0; }
+    [[ "$(git -C "$APP_DIR" rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]] || break
+    if [[ "$days" == "unshallow" ]]; then
+      git -C "$APP_DIR" fetch --unshallow origin >/dev/null 2>&1 || break
+    else
+      git -C "$APP_DIR" fetch --shallow-since="$(date -u -d "-${days} days" +%Y-%m-%dT%H:%M:%SZ)" origin "${BRANCH}" >/dev/null 2>&1 || true
+    fi
+  done
+  return 1
+}
+# Plan the release before anything is touched: print version + the PRs merged since the build that is live now,
+# and refuse a version LOWER than the live one unless this is an explicit rollback / pin / ORWELL_ALLOW_DOWNGRADE=1.
+release_plan() {
+  local rev="$1" json new live live_v cmp
+  REL_JSON=""
+  json="$(release_compute "$rev")" || { echo "NOTE: release version not computed (no python3 or no usable history) — the app derives it itself."; return 0; }
+  REL_JSON="$json"
+  new="$(printf '%s' "$json" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')"
+  live="$(python3 "$ORWV_TMP" live "$APP_DIR" 2>/dev/null)"; live_v="${live%% *}"
+  echo "==> release ${new} (commit ${rev})${live_v:+ — live is ${live_v}}"
+  if [[ -n "$live_v" ]]; then
+    cmp="$(python3 "$ORWV_TMP" cmp "$new" "$live_v" 2>/dev/null || true)"
+    if [[ "$cmp" == "-1" ]]; then
+      if [[ $ROLLBACK -eq 1 || -n "${REF:-}" || "${ORWELL_ALLOW_DOWNGRADE:-}" == "1" ]]; then
+        echo "NOTE: ${new} is LOWER than the live ${live_v} — allowed (explicit rollback / pinned REF / ORWELL_ALLOW_DOWNGRADE=1)."
+      else
+        echo "ERROR: refusing to deploy ${new}: it is LOWER than the live ${live_v}. Use --rollback, REF=<sha>, or ORWELL_ALLOW_DOWNGRADE=1 if this is intended." >&2
+        return 1
+      fi
+    fi
+  fi
+  echo "==> merged since ${live_v:-the previous build}:"
+  if git -C "$APP_DIR" cat-file -e "${PREV_SHA}^{commit}" 2>/dev/null && git -C "$APP_DIR" merge-base --is-ancestor "$PREV_SHA" "$rev" 2>/dev/null; then
+    git -C "$APP_DIR" log --first-parent --format='    %s' "${PREV_SHA}..${rev}" | head -60
+  else
+    echo "    (the previous build is not an ancestor in the fetched history — no notes)"
+  fi
+}
+# Write the stamp for the checkout now at HEAD (best effort; no stamp => the app falls back by itself).
+release_stamp() {
+  local out="${APP_DIR}/frontend/BUILD_INFO.json"
+  release_compute HEAD >/dev/null || { rm -f "$out"; return 0; }   # deepens the history until N is exact
+  if python3 "$ORWV_TMP" write "$APP_DIR" HEAD "$out" >/dev/null 2>&1; then
+    chmod 644 "$out" 2>/dev/null || true
+    echo "==> stamped $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$out") into frontend/BUILD_INFO.json"
+  else
+    rm -f "$out"   # history too shallow to be exact: never leave a stamp that belongs to another commit
+  fi
+}
+
 # Every build is stamped (dist/.orwell-build-sha) with the SHA it was built from: written after a good
 # build, and removed BEFORE one starts so a partial dist is never stamped.
 stamp_dist() { git -C "$APP_DIR" rev-parse HEAD > "${APP_DIR}/dist/${DIST_STAMP}"; }
@@ -833,6 +904,7 @@ play_follow_rollback() {
 restore_build() {
   local sha="$1" dist_src="${2:-}" rebuild=0
   git -C "$APP_DIR" reset --hard "$sha" || return 1
+  release_stamp || true; release_cleanup   # the stamp must describe the commit now checked out
   if [[ "$DIST_DIRTY" -eq 1 && ! -d "$dist_src" ]]; then rebuild=1; fi
   if [[ "$rebuild" -eq 1 ]]; then
     # No copy of that build: rebuild it (needs the dev chain, then prune like the update does).
@@ -1090,6 +1162,8 @@ UPDATE_ARMED=1
 PHASE="fetching the target"
 ops_progress_step 1 "fetching latest code"
 fetch_target
+PHASE="planning the release version"
+release_plan "$TARGET" || { UPDATE_ARMED=0; release_cleanup; exit 1; }   # nothing but the fetch has changed yet
 git -C "$APP_DIR" reset --hard "$TARGET"
 ENGINE_INPUTS_FP="$(engine_inputs_fp)"; ENGINE_DEPS_FP="$(engine_deps_fp)"; FRONTEND_DEPS_FP="$(frontend_deps_fp)"
 
@@ -1766,6 +1840,9 @@ fi
 PHASE="recording the rollback pair"
 commit_rollback_pair
 UPDATE_ARMED=0
+PHASE="stamping the release version (non-fatal)"
+release_stamp || true
+release_cleanup
 
 # ORW-229: the update has committed — record what it installed (so the next update can skip what did not
 # change), and put a freshly built /play live. Neither can fail the update.

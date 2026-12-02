@@ -35,7 +35,7 @@ export interface SeedScan {
 
 /**
  * ORW-967 (Coordinator 2026-11-26: three unbounded scans hung CI shards when a gameplay change moved their hints): the default bound on a scan. At most `maxSeasons` seeds are
- * played (`n + extraSeasons` when n seeds are needed), and no new season starts once `budgetMs` has passed. `ORWELL_SEED_SCAN_UNCAPPED=1` lifts both, for finding new hints
+ * played (`n + extraSeasons` when n seeds are needed), and (a `wide` scan only, ORW-1397) no new season starts once `budgetMs` has passed. `ORWELL_SEED_SCAN_UNCAPPED=1` lifts both, for finding new hints
  * locally only (never set in CI).
  */
 export const SCAN_BOUND = { maxSeasons: 5, extraSeasons: 4, budgetMs: 600_000 } as const;
@@ -45,10 +45,11 @@ const uncapped = (): boolean => process.env.ORWELL_SEED_SCAN_UNCAPPED === "1";
 /** The bound a scan runs under: the default, or its `wide` override (which must say why). */
 export function scanBound(scan: Pick<SeedScan, "wide" | "what">, n = 1): { maxSeasons: number; budgetMs: number } {
   if (uncapped()) return { maxSeasons: Number.POSITIVE_INFINITY, budgetMs: Number.POSITIVE_INFINITY };
-  const base = { maxSeasons: n === 1 ? SCAN_BOUND.maxSeasons : n + SCAN_BOUND.extraSeasons, budgetMs: SCAN_BOUND.budgetMs };
+  // ORW-1397: the DEFAULT scan is bounded by a season COUNT only. A wall-clock budget made the same seeds pass or fail with machine speed (a coverage run is slower, so its scan ran out of time before the seed that qualifies; the played seasons themselves are identical with and without coverage). Five or n+4 seasons of at most 1,500 messages is already a bound. Only a `wide` scan, which asks for many more seasons, keeps a time budget to protect the job cap.
+  const base = { maxSeasons: n === 1 ? SCAN_BOUND.maxSeasons : n + SCAN_BOUND.extraSeasons, budgetMs: Number.POSITIVE_INFINITY };
   if (!scan.wide) return base;
   if (!scan.wide.reason?.trim()) throw new Error(`firstSeedWhere: a wider scan for ${scan.what ?? "the precondition"} must give its reason`);
-  return { maxSeasons: Math.max(base.maxSeasons, scan.wide.maxSeasons), budgetMs: Math.max(base.budgetMs, scan.wide.budgetMs ?? base.budgetMs) };
+  return { maxSeasons: Math.max(base.maxSeasons, scan.wide.maxSeasons), budgetMs: scan.wide.budgetMs ?? SCAN_BOUND.budgetMs };
 }
 
 /** Why a scan stopped before trying every seed in range, or undefined to go on. */

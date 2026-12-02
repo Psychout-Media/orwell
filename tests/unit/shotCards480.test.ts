@@ -338,14 +338,14 @@ describe("ORW-480 no other dealt value moves", () => {
         dealShotCards(sheetsOf(seed));
         const pub = Object.fromEntries(Object.entries(l.public).map(([k, v]) => [k, { biography: blankText ? 0 : v.biography, physicalCharacteristics: 0 }]));
         // The same blanking as creationLooks381 (ORW-508's and ORW-480's changed fields), so the two pins stay equal.
-        const cast = blankText ? npcs.map((n) => ({ ...n, character: { ...n.character, background: 0, presentation: 0, vocation: 0, hometown: 0 } })) : npcs;
+        const cast = blankText ? npcs.map((n) => ({ ...n, character: { ...n.character, background: 0, presentation: 0, vocation: 0, hometown: 0, voice: 0 } })) : npcs; // ORW-480 (dealt cast caps) also blanks the voice: humor and energy are spread across the cast
         const hid = blankText ? Object.fromEntries(Object.entries(l.hidden).map(([k, v]) => [k, { ...v, secrets: 0, trueGoals: 0, weakness: 0 }])) : l.hidden;
         const thr = blankText ? l.threads.map((t) => ({ ...t, premise: 0 })) : l.threads;
         all += JSON.stringify([cast, pub, hid, thr]);
       }
       return createHash("sha256").update(all).digest("hex");
     };
-    expect(run(true)).toBe("986d0ffe76a90b933b5ad2520d0214ff3a800463f4a78fd67258fdf628f76bbd")   // equal to the creationLooks381 blanked pin on main
-    expect(run(false)).toBe("315c28f2c5c2b682d22d74334dbd7d4c483afeab8e4da0d35d0a345717554d3a")   // equal to the creationLooks381 full pin (re-pinned by ORW-995; the blanked pin above is unchanged)
+    expect(run(true)).toBe("9ed57a9f03639f750f7a10ec1bb08da4298ed99f1e68a8710a1a8990802bdbb6")   // equal to the creationLooks381 blanked pin (re-taken by ORW-480 dealt cast caps with the voice blanked, identical on main)
+    expect(run(false)).toBe("98ac41051181473fcb4f5d12835c8331282635faf1894fc31500b3ae8935d598")   // equal to the creationLooks381 full pin (re-pinned by ORW-480 dealt cast caps, earlier by ORW-995; the blanked pin above is unchanged)
   });
 });
