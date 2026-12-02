@@ -100,6 +100,12 @@ jobs:
           rc=0; python3 -m pytest tests/ -m quarantine -q -rfEs || rc=$?
           # exit 5 = no test carried the marker after all (e.g. it is only mentioned in a comment): nothing to run is not a failure.
           [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]
+      - if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.which.outputs.frontend != '' }}
+        name: "front-end season walks (the nightly marker, minutes each, never on a PR)"
+        run: |
+          cd frontend
+          rc=0; ORWELL_RUN_NIGHTLY=1 python3 -m pytest tests/ -m nightly -n 0 -q -rfEs --timeout=1500 || rc=$?
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]
 
   # ORW-433 (Ryne: "deep testing on how the turn over going to bed/waking up goes. As well as crossovers from week to week"): the engine-level bed / wake / week-crossover
   # probe (the BDD Auditor's N/W checklist lines), 12 seeds over 3 legs, no model. Nightly only - never on a PR (Ryne: PRs stay fast). A leg fails with the checklist line(s)

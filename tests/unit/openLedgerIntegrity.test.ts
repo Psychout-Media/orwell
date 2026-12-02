@@ -157,25 +157,40 @@ describe("open ledger shape and brief wording (review of #2692, #2721)", () => {
     expect(openLedgerProposal({ text: "x", speaker: "player", addressedTo: ["npc:1"], kind: "k" }, known)).toMatchObject({ speaker: "player" });
     expect(openLedgerProposal({ text: "x", speaker: "player", addressedTo: [], kind: "k", about: "the next competition" }, known)).toMatchObject({ about: "the next competition" });
   });
-  it("the 200 bound counts OPEN entries only: resolved ones never block, 200 open refuses, resolving one frees a slot, nothing is removed", async () => {
-    const { recordOpenEntry, emptyOpenLedger, resolveOpenEntry, openLedgerSuperset, OPEN_LEDGER_MAX_ENTRIES } = await import("../../src/engine/openLedger");
+  it("ORW-448: the 200 bound counts OPEN entries only; the 201st open entry lapses the stalest one instead of being refused, and nothing is removed", async () => {
+    const { recordOpenEntry, emptyOpenLedger, resolveOpenEntry, openLedgerSuperset, OPEN_LEDGER_MAX_ENTRIES, OPEN_LEDGER_NOTE_LAPSED } = await import("../../src/engine/openLedger");
     expect(OPEN_LEDGER_MAX_ENTRIES).toBe(200);
     const ctx = { turn: 1, beatSeq: 1, room: "kitchen", witnesses: ["npc:1"] };
-    const add = (l: OpenLedger, t: string) => recordOpenEntry(l, { text: t, speaker: "npc:1", addressedTo: ["player"], kind: "k" }, ctx);
+    const add = (l: OpenLedger, t: string, extra: { day?: number; dealId?: string } = {}) => recordOpenEntry(l, { text: t, speaker: "npc:1", addressedTo: ["player"], kind: "k" }, { ...ctx, ...extra });
     let l = emptyOpenLedger();
     for (let i = 0; i < 150; i++) l = add(l, `r${i}`).ledger;
     for (let i = 0; i < 150; i++) l = resolveOpenEntry(l, { entryId: `open:${i + 1}`, status: "kept", note: "n" }, 2).ledger;
     for (let i = 0; i < 200; i++) { const r = add(l, `t${i}`); expect(r.outcome, `open ${i}`).toBe("recorded"); l = r.ledger; }
     expect(l.entries).toHaveLength(350);
-    const full = add(l, "one more");
-    expect(full.outcome).toBe("full");
-    expect(full.ledger).toBe(l);
-    const freed = resolveOpenEntry(l, { entryId: "open:151", status: "withdrawn", note: "n" }, 3).ledger;
-    expect(openLedgerSuperset(l, freed)).toBe(true);
-    const after = add(freed, "one more");
-    expect(after.outcome).toBe("recorded");
-    expect(after.ledger.entries).toHaveLength(351);
-    expect(openLedgerSuperset(l, after.ledger)).toBe(true);
+    const more = add(l, "one more");
+    expect(more.outcome).toBe("recorded");
+    expect(more.ledger.entries).toHaveLength(351);
+    expect(more.ledger.entries.filter((e) => e.status === "open")).toHaveLength(200);
+    const lapsed = more.ledger.entries.find((e) => e.id === "open:151")!;
+    expect(lapsed.status).toBe("lapsed");
+    expect(lapsed.note).toBe(OPEN_LEDGER_NOTE_LAPSED);
+    expect(lapsed.text).toBe("t0");
+    expect(openLedgerSuperset(l, more.ledger)).toBe(true);
+  });
+  it("ORW-448: the entry untouched longest lapses first, and an entry tied to an engine deal goes last", async () => {
+    const { recordOpenEntry, emptyOpenLedger, OPEN_LEDGER_MAX_ENTRIES } = await import("../../src/engine/openLedger");
+    const base = { turn: 1, beatSeq: 1, room: "kitchen", witnesses: ["npc:1"] };
+    const add = (l: OpenLedger, t: string, extra: { day?: number; dealId?: string }) => recordOpenEntry(l, { text: t, speaker: "npc:1", addressedTo: ["player"], kind: "k" }, { ...base, ...extra }).ledger;
+    let l = emptyOpenLedger();
+    l = add(l, "linked to a deal", { day: 1, dealId: "deal:1" });
+    l = add(l, "stalest plain", { day: 2 });
+    for (let i = 2; i < OPEN_LEDGER_MAX_ENTRIES; i++) l = add(l, `p${i}`, { day: 5 });
+    l = add(l, "newest", { day: 6 });
+    const status = (text: string) => l.entries.find((e) => e.text === text)!.status;
+    expect(status("linked to a deal")).toBe("open");
+    expect(status("stalest plain")).toBe("lapsed");
+    expect(status("newest")).toBe("open");
+    expect(l.entries.filter((e) => e.status === "open")).toHaveLength(OPEN_LEDGER_MAX_ENTRIES);
   });
   it("the hard ceiling on all entries refuses with reason full and keeps every entry", async () => {
     const { recordOpenEntry, OPEN_LEDGER_TOTAL_CEILING } = await import("../../src/engine/openLedger");

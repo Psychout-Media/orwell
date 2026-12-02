@@ -35,12 +35,12 @@ describe("a seeded stream's position (ORW-730)", () => {
 describe("a restart continues the season it saved (ORW-730)", () => {
   for (const seed of SEEDS) {
     it(`seed ${seed}: restarts at several points leave the played season identical to the uninterrupted one`, async () => {
-      const whole = await playSeason({ seed, maxMessages: MESSAGES, sampleEvery: 1 });
+      const whole = await playSeason({ seed, maxMessages: MESSAGES, sampleEvery: 1, narratorView: false });
       for (const point of [8, 23, 41]) {
         const dir = mkdtempSync(join(tmpdir(), "restart-pos-"));
         try {
-          const restarted = await playSeason({ seed, maxMessages: MESSAGES, sampleEvery: 1, restartAt: point, saveDir: dir });
-          const diff = firstDifference(whole.trace, restarted.trace);
+          const restarted = await playSeason({ seed, maxMessages: MESSAGES, sampleEvery: 1, restartAt: point, saveDir: dir, narratorView: false });
+          const diff = firstDifference(whole.trace, restarted.trace, { narratorView: false }); // ORW-1196: a restart is judged on events and saved state, as the nightly does
           expect(restartVerdict(point, diff, restarted.trace), `restart at ${point}: ${JSON.stringify(diff)}`).toBe("identical");
         } finally { rmSync(dir, { recursive: true, force: true }); }
       }

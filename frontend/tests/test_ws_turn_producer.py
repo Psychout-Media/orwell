@@ -104,7 +104,7 @@ def test_turn_streams_the_same_sse_the_http_pipeline_produces(run):
         assert events[0]["d"] == {"delta": "He glances at the door", "thinking": False}
         assert events[1]["d"] == {"delta": "(scheming)", "thinking": True}
         assert events[2]["d"]["type"] == "message_saved"
-        assert events[-1]["d"] == {"done": True}
+        assert events[-1]["d"]["done"] is True and events[-1]["d"]["runId"]
         await H.stop(ws, t)
         await H.aclose_runs()
 
@@ -129,7 +129,7 @@ def test_turn_forwards_a_pre_stream_sse_error_response(run):
         # the SSE error line is surfaced as an event payload (client renders the reason), then done
         assert any(e["d"].get("event") == "error" and "No model selected" in e["d"].get("error", "")
                    for e in events)
-        assert events[-1]["d"] == {"done": True}
+        assert events[-1]["d"]["done"] is True and events[-1]["d"]["runId"]
         await H.stop(ws, t)
         await H.aclose_runs()
 
@@ -153,7 +153,7 @@ def test_turn_surfaces_a_prep_exception_as_clean_error(run):
         events = await _turn_then_mirror(ws, canon, {"message": "hi", "expectedBeatSeq": 5})
         assert any("Daily message cap reached." in (e["d"].get("error") or "") and e["d"].get("status") == 429
                    for e in events)
-        assert events[-1]["d"] == {"done": True}     # terminal, never a bare drop
+        assert events[-1]["d"]["done"] is True and events[-1]["d"]["runId"]     # terminal, never a bare drop
         await H.stop(ws, t)
         await H.aclose_runs()
 

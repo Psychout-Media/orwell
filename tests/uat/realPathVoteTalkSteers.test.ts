@@ -41,12 +41,21 @@ describe("vote talk in a played season", () => {
   }, 1_500_000); // ORW-1175: the wide scan above can take up to 1_200_000 ms of missed catalog seeds before the hint is tried; the scan is bounded (5 seasons or 600 s), so the test waits for it
 
   it("a believed keep earns credit exactly when the listener liked the one kept", async () => {
-    const credited = (s: Stop, t: Talk) => t.told.some((c) => c.listener !== PLAYER && (beliefOf(s, c.listener, c.id)?.impact?.trust ?? 0) > 0);
+    // ORW-833: a keep told again (same speaker, listener and kept nominee) lands on the belief an earlier telling planted, and that belief may already carry the earlier
+    // telling's credit (the engine never credits one belief twice). Such a belief is skipped: its credit was earned at the earlier liking, not this one.
+    const creditedBefore = new WeakSet<object>();
+    const markCredited = (s: Stop) => { for (const list of Object.values((s.sess.live?.beliefs ?? {}) as Record<string, Array<{ impact?: { trust?: number } }>>)) for (const b of list) if ((b.impact?.trust ?? 0) > 0) creditedBefore.add(b); };
+    const credited = (s: Stop, t: Talk) => {
+      const hit = t.told.some((c) => { const b = beliefOf(s, c.listener, c.id); return c.listener !== PLAYER && !!b && !creditedBefore.has(b) && (b.impact?.trust ?? 0) > 0; });
+      if (!hit) markCredited(s);
+      return hit;
+    };
     const { at, talk } = await firstTalk([1, 3], credited);
     let withCredit = 0;
     for (const c of talk.told.filter((x) => x.listener !== PLAYER)) {
       const b = beliefOf(at, c.listener, c.id);
       if (!b || b.refuted) continue; // not believed (or already caught): nothing to credit
+      if (creditedBefore.has(b)) continue; // credited by an earlier telling of the same keep
       const likes = at.sess.rel.edge(c.listener, c.object!).affinity;
       const earned = (b.impact?.trust ?? 0) > 0;
       expect(earned, "credit iff the listener liked the one kept").toBe(keepCredit(likes) > 0);

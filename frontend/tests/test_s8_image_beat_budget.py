@@ -41,6 +41,11 @@ def recorder(monkeypatch):
         skips.append({"class": str(anomaly_class), "corrected": corrected})
 
     monkeypatch.setattr(orwell_engine, "record_image_beat", fake_record_image_beat)
+
+    async def mid_season(user=None):
+        return {"week": 3, "hoh": {"id": "npc:1"}}
+
+    monkeypatch.setattr(orwell_engine, "get_game_state", mid_season)  # past the first competition: the metered path
     monkeypatch.setattr(log_rings, "record_soft_failure", fake_soft_failure)
     # No inter-beat sleeps in the test.
     monkeypatch.setattr(orwell_portraits, "IMAGE_BEAT_SPACING_S", 0)
@@ -119,3 +124,23 @@ def test_default_budget_is_the_engine_per_turn_cap():
     never invents its own cap; it only stops firing INTO the engine's."""
     assert orwell_portraits.IMAGE_BEAT_PER_TURN_CAP == 3
     assert orwell_portraits._image_beat_budget_remaining("u") == 3
+
+
+def test_before_the_first_competition_a_first_reshoot_is_not_budgeted(recorder, monkeypatch):
+    """ORW-1386: the engine does not meter it, so the pre-check must not skip it; a second re-shoot is budgeted again."""
+    fired, skips = recorder
+
+    async def week_one(user=None):
+        return {"week": 1, "hoh": None}
+
+    monkeypatch.setattr(orwell_engine, "get_game_state", week_one)
+    monkeypatch.setattr(orwell_portraits, "_image_beat_budget_remaining", lambda user: 0)
+    monkeypatch.setattr(orwell_portraits, "_FIRST_RESHOOT_SENT", set())
+
+    shown = _burst(5)
+    metered = {orwell_portraits._safe_id(h) for h, _ in shown}
+    _run(orwell_portraits._record_image_beats(shown, "u", metered_ids=metered))
+    assert len(fired) == 5 and skips == []
+
+    _run(orwell_portraits._record_image_beats(shown, "u", metered_ids=metered))
+    assert len(fired) == 5 and len(skips) == 5

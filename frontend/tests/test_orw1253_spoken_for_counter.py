@@ -105,7 +105,7 @@ def test_ordinary_second_person_narration_is_not_counted(text):
 
 @pytest.mark.parametrize("text,kind", [
     ("You laugh and wave at Houseguest B.", "gesture"),
-    ("You lied to Houseguest A about the plan.", "gesture"),
+    ("You lie to Houseguest A about the plan.", "player-speech"),  # ORW-1350: present tense; the past "You lied ..." is a recollection
     ("You hope this alliance holds, and you resent Houseguest B for it.", "inner"),
     ("You decide to trust Houseguest A.", "decision"),
     ("You kiss Houseguest A on the cheek.", "gesture"),
@@ -114,7 +114,8 @@ def test_ordinary_narration_that_speaks_for_the_player_is_counted(text, kind):
     assert kind in kinds(text)
 
 
-def test_the_cut_removals_are_counted_by_kind_on_the_text_before_the_cut(monkeypatch):
+def test_a_cut_sentence_is_not_counted_here_it_is_in_the_cut_ledger(monkeypatch):
+    """ORW-1350: the counter reads the reply as delivered, so a sentence the cut removed is not counted by it (the cut ledger counts the cut)."""
     _drive = importlib.import_module("test_orw408_sentence_rewrite")._drive
     from src import agent_loop as al
     live = {"started": True, "asleep": [], "daySchedule": {}}
@@ -123,4 +124,4 @@ def test_the_cut_removals_are_counted_by_kind_on_the_text_before_the_cut(monkeyp
     monkeypatch.setenv("ORWELL_PLAYER_VOICE_GUARD", "1")
     emitted, _, _, _ = _drive(monkeypatch, rounds_scripts=[{"deltas": ["The kettle ticks. ", "You agree to the deal and shake on it. ", "Houseguest A waits. "]}], state=live, flag="0", owner="sf-cut")
     assert "You agree to the deal" not in emitted  # the existing cut ran
-    assert sum(n for b, n in seen if b == "player-spoken-for") == 1  # and it was still counted
+    assert not [b for b, _ in seen if b == "player-spoken-for"]

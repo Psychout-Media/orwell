@@ -653,6 +653,8 @@ export interface GameStateView {
   returningHouseguests?: Array<{ name: string; seasonsAgo: number; placement: number; juror: boolean }>;
   /** 0148: the one-shot "while you slept" read the narrator gets on the first prompt after a nap (Vault-free: where the player is, who is in the room, who came and went, the time of day). Absent otherwise. */
   whileYouSlept?: string;
+  /** ORW-745 (0129): the narration-only jury-house lines, handed ONCE: `news` = a juror who just arrived (PUBLIC eviction facts only), `catchUp` = the PUBLIC ceremony results since the player left. Never on the HUD view. */
+  juryNews?: { news?: string[]; catchUp?: string[]; /** ORW-1390: a fellow juror coming over today. */ approach?: NamedRef };
   /** 0148: a nap is open to the player right now (played game, clock running, morning or afternoon, no event or decision in the way). Only then does the narrator get the NAP line, so the fixed prompt pays nothing for it. Absent otherwise. */
   napOpen?: true;
   /** ORW-466 slice 2: the move-in bed pick, per turn (moment prompt only): which bedrooms have free beds and who sleeps in each, the player's own bed, and this turn's claim result. Public facts. Absent outside the claim window. */
@@ -1216,6 +1218,9 @@ export interface AskJurorResult {
   bearing: JurorBearing;
   /** The text to voice — present only when `told`; one fact the juror legitimately holds. */
   content?: string;
+  /** ORW-745: set when the day's few jury-house talks are used up (nothing was asked; the engine drew nothing). Voice `reason` plainly. */
+  refused?: "wrapped-up-for-the-day";
+  reason?: string;
 }
 
 export interface CreateCharacterReq {
@@ -2226,7 +2231,7 @@ export interface PremiereIntrosView {
     arrivedNames: string[];
     justArrived?: NamedRef;
     playerJustEntered?: boolean;
-    speakers?: Array<{ id?: string; name: string; host?: true; isPlayer?: true; /** ORW-653 / 0205: how this introduced houseguest comes across to the player on meeting (a plain word; never a number). */ manner?: "drawn-to" | "even" | "guarded" }>;
+    speakers?: Array<{ id?: string; name: string; host?: true; isPlayer?: true; /** ORW-1130: this houseguest already spoke with the player before the circle, so their toast is not a first introduction. */ metPlayer?: true; /** ORW-653 / 0205: how this introduced houseguest comes across to the player on meeting (a plain word; never a number). */ manner?: "drawn-to" | "even" | "guarded" }>;
     /** ORW-653 / 0205: this circle is the meet-the-cast moment (official introductions, first impressions). */
     meetTheCast?: true;
     /**
@@ -2236,8 +2241,12 @@ export interface PremiereIntrosView {
     playerToast?: "later" | "now" | "done";
     /** ORW-368: toast speakers (the player's slot included) still to be released AFTER the latest batch, from the engine's done list. The toast is over only when this reaches 0 and the stage reads done. Toast stage only. */
     toastRemaining?: number;
+    /** ORW-1129: the latest release follows straight on from the player's own toast slot, so the player's last message was their toast (or their pass); the room answers it first. Toast stage only. */
+    playerJustToasted?: true;
     /** ORW-997: set only on a narration view when the caller (`getMomentPrompt` with `entranceVoiced`) reports that an earlier reply already voiced what this view shows (the latest arrival, or the latest toast batch). */
     voiced?: true;
+    /** ORW-1140: the houseguests who have walked in and that no reply has shown the player yet, while production is holding the call to the circle for them. Names only. */
+    owedNames?: string[];
   };
 }
 

@@ -8,8 +8,8 @@ import type { SpokenClaim } from "./spokenClaims";
  */
 const VOTE_KINDS: readonly string[] = ["voted-to-keep", "voted-against"];
 
-export function sameMoment(a: Pick<SpokenClaim, "kind" | "week" | "day">, b: Pick<SpokenClaim, "kind" | "week" | "day">): boolean {
+export function sameMoment(a: Pick<SpokenClaim, "kind" | "week" | "day" | "voteWeek">, b: Pick<SpokenClaim, "kind" | "week" | "day" | "voteWeek">): boolean {
+  if (VOTE_KINDS.includes(a.kind) && VOTE_KINDS.includes(b.kind)) return (a.voteWeek ?? a.week) === (b.voteWeek ?? b.week); // ORW-1387: the vote it is about, not the week it was said
   if (a.week !== b.week) return false;
-  if (VOTE_KINDS.includes(a.kind) && VOTE_KINDS.includes(b.kind)) return true;
   return a.day === undefined || b.day === undefined || a.day === b.day;
 }
