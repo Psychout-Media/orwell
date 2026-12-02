@@ -2,7 +2,7 @@
 """ORW-1366 (with ORW-1208): the nightly reply-loss report. READ-ONLY; AGGREGATES ONLY.
 
 For each assistant reply in a time window it compares three things the box already keeps:
-  * the MODEL's text: the narration-class model calls of the reply's owner between the player's message and the stored reply (data/llm-io.jsonl), think blocks removed;
+  * the MODEL's text: the narrator's model calls (callClass "narration", or before ORW-1225 an unclassed streamed call with tools) of the reply's owner between the player's message and the stored reply (data/llm-io.jsonl), think blocks removed;
   * the STORED text: the reply row in app.db (chat_messages.content);
   * the RELOADED text: what a reload paints from the row's metadata.round_texts (the rounds joined by a blank line, think blocks removed), compared whitespace-insensitively;
 and the turn's cut ledger (data/orwell_sync_ledger.json, ORW-1259: rule -> [cuts, characters]).
@@ -68,22 +68,41 @@ def _ms(ts) -> int | None:
     return int(d.replace(tzinfo=_dt.timezone.utc).timestamp() * 1000)
 
 
-def load_model_calls(path: str, since: int | None, until: int | None) -> dict:
-    """owner -> sorted [(ts, narration text)] of the narration-class calls that answered with text."""
+def is_narration_call(r: dict) -> str | None:
+    """How a trace record is a narrator call, or None. Since ORW-1225 (merged 2026-12-02) the narrator's records carry callClass "narration";
+    older records carry no class at all, and there the narrator's call is the one STREAMED call that offers the model tools (cast authoring
+    also streams, but with no tools; every non-streamed call is kind "call")."""
+    cc = r.get("callClass")
+    if cc == "narration":
+        return "classed"
+    if cc is None and r.get("kind") == "stream" and ((r.get("request") or {}).get("tools")):
+        return "unclassedStream"
+    return None
+
+
+def load_model_calls(path: str, since: int | None, until: int | None, diag: dict | None = None) -> dict:
+    """owner -> sorted [(ts, narration text)] of the narrator calls that answered with text. `diag` gets counts only."""
     out: dict = {}
+    d = diag if diag is not None else {}
     with open(_guard_path(path), encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
                 r = json.loads(line)
             except ValueError:
                 continue
-            if r.get("callClass") != "narration" or not r.get("ok"):
-                continue
             ts = _ms(r.get("ts"))
             if ts is None or (since and ts < since - 3_600_000) or (until and ts > until + 3_600_000):
                 continue
+            d["traceRecordsInWindow"] = d.get("traceRecordsInWindow", 0) + 1
+            how = is_narration_call(r)
+            if not how or not r.get("ok"):
+                continue
             txt = narration(((r.get("response") or {}).get("text")) or "")
             if txt.strip():
+                d["narratorCallsWithText"] = d.get("narratorCallsWithText", 0) + 1
+                d["narratorCallsBy"] = {**d.get("narratorCallsBy", {}), how: d.get("narratorCallsBy", {}).get(how, 0) + 1}
+                if r.get("user") is None:
+                    d["narratorCallsWithoutUser"] = d.get("narratorCallsWithoutUser", 0) + 1
                 out.setdefault(str(r.get("user")), []).append((ts, txt))
     for v in out.values():
         v.sort(key=lambda x: x[0])
@@ -111,7 +130,8 @@ def load_ledger(path: str | None) -> dict:
 
 def report(db: str, llm_io: str, ledger: str | None = None, since: str | None = None, until: str | None = None) -> dict:
     s_ms, u_ms = _ms(since), _ms(until)
-    calls = load_model_calls(llm_io, s_ms, u_ms)
+    diag: dict = {}
+    calls = load_model_calls(llm_io, s_ms, u_ms, diag)
     turns = load_ledger(ledger)
     con = sqlite3.connect(f"file:{_guard_path(db)}?mode=ro", uri=True)
     try:
@@ -120,7 +140,12 @@ def report(db: str, llm_io: str, ledger: str | None = None, since: str | None = 
     finally:
         con.close()
     out = {"replies": 0, "withModelText": 0, "repliesLosingText": 0, "charsLost": 0, "charsCoveredByLedger": 0, "charsUnexplained": 0,
-           "repliesUnexplained": 0, "ledgerCharsByRule": {}, "storedVsReloadMismatch": 0, "repliesWithRounds": 0}
+           "repliesUnexplained": 0, "ledgerCharsByRule": {}, "storedVsReloadMismatch": 0, "repliesWithRounds": 0,
+           # the join's own health, counts only: so a run that matches nothing says WHY (no narrator calls? none for these owners?)
+           "join": {"traceRecordsInWindow": 0, "narratorCallsWithText": 0, "narratorCallsBy": {}, "narratorCallsWithoutUser": 0,
+                    "replyOwners": 0, "replyOwnersWithNarratorCalls": 0, "repliesWithNoOwner": 0}}
+    out["join"].update(diag)
+    reply_owners: set = set()
     last_user_ts: dict = {}
     for sid, role, content, meta, ts in rows:
         t = _ms(ts)
@@ -141,7 +166,15 @@ def report(db: str, llm_io: str, ledger: str | None = None, since: str | None = 
             if norm(round_join(rounds)) != norm(stored):
                 out["storedVsReloadMismatch"] += 1
         start = last_user_ts.get(sid) or (t - 600_000)
-        mine = calls.get(str(owners.get(sid)), [])
+        own = owners.get(sid)
+        if own is None:
+            out["join"]["repliesWithNoOwner"] += 1
+        elif own not in reply_owners:
+            reply_owners.add(own)
+            out["join"]["replyOwners"] += 1
+            if str(own) in calls:
+                out["join"]["replyOwnersWithNarratorCalls"] += 1
+        mine = calls.get(str(own), [])
         keys = [c[0] for c in mine]
         model = [c[1] for c in mine[bisect_right(keys, start):bisect_right(keys, t + SLACK_MS)]]
         if not model:
