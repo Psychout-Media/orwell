@@ -2247,6 +2247,8 @@ export interface PremiereIntrosView {
     playerJustToasted?: true;
     /** ORW-997: set only on a narration view when the caller (`getMomentPrompt` with `entranceVoiced`) reports that an earlier reply already voiced what this view shows (the latest arrival, or the latest toast batch). */
     voiced?: true;
+    /** ORW-1140: the houseguests who have walked in and that no reply has shown the player yet, while production is holding the call to the circle for them. Names only. */
+    owedNames?: string[];
   };
 }
 

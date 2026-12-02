@@ -2441,6 +2441,8 @@ export interface PremiereEntranceShape {
   headcount?: string;
   arrivedNames: string[];
   justArrived?: { id: string; name: string };
+  /** ORW-1140: arrivals no reply has shown yet (the circle waits for them). */
+  owedNames?: string[];
   speakers?: { id?: string; name: string; manner?: string; metPlayer?: true }[];
   /** ORW-653 / 0205: the circle is the meet-the-cast moment. */
   meetTheCast?: true;
@@ -2557,6 +2559,10 @@ function premiereEntranceLines(
         (ent.tour.everyoneIn
           ? `Everyone is inside now and the house is open. Let the player wander and talk as they choose. When they have had a look round, signal they are ready or ask for the next thing, and they are not mid-scene with someone, call advanceGame ONCE: production then calls the whole house to the living room for the champagne circle. Never call it yourself earlier and never announce it before the game does.`
           : `The rest of the cast still arrives one at a time through the front door (advanceGame brings the next arrival; the game shows who just arrived). When the player is not in the room where an arrival walks in, voice it as something heard or glimpsed from where they stand, never as a scene in a room they are not in. Call advanceGame for the next arrival only when the player lulls or asks for it.`),
+      // ORW-1140: production holds the call to the circle until every houseguest who has walked in has been shown to the player.
+      ...(ent.owedNames && ent.owedNames.length
+        ? [`- PREMIERE \u2014 STILL TO BE SHOWN (engine truth): ${ent.owedNames.join(", ")} walked in and the player has not yet seen ${ent.owedNames.length === 1 ? "them" : "any of them"}. Show ${ent.owedNames.length === 1 ? "this arrival" : "these arrivals"} now, one short vignette each, from where the player stands, before anything else; the champagne circle is not called until they have been shown.`]
+        : []),
       // ORW-1029: a committed arrival no reply has voiced yet is handed over on the tour branch too (it was only on the plain entrances branch, so it was never voiced).
       ...(ent.justArrived && !ent.voiced
         ? [`- PREMIERE \u2014 JUST ARRIVED: ${ent.justArrived.name}. Voice this ONE arrival as a short vignette, as something the player sees or hears from where they stand (a line in their own register, one observable vibe, one reaction from someone already inside). Then let the player play.`]

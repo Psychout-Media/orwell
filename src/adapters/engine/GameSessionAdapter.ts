@@ -1118,6 +1118,8 @@ function groupPlayerDossier(
 }
 
 /** ORW-196: what `premiereIntros().remaining` shows for a houseguest who has not walked in yet (no name, no facets). */
+/** ORW-1140: how many times the call to the champagne circle may be held for an arrival no reply has shown. */
+const CIRCLE_HOLD_MAX = 2;
 export const UNARRIVED_PLACEHOLDER_NAME = "(not yet arrived)";
 
 /** A ceremony, deal or betrayal the player can see: the records that always made a recap highlight. */
@@ -3345,6 +3347,24 @@ export class GameSessionAdapter implements GameSession {
     if (log.some((c) => c.listener === PLAYER && c.speaker === input.speaker && sameClaimKey(c, input))) return undefined;
     this.heldTells.set(input.speaker, { input, turn: this.playerTurnNo });
     return { mark };
+  }
+  /**
+   * ORW-1140: a delivered reply names an arrival (the player's entrance excepted) while the entrances run: that arrival has been shown. Only recorded once a narrator echo is flowing (a headless drive never
+   * sends one, so the circle's call is untouched there). Names only; no rng; nothing here moves the clock.
+   */
+  private noteArrivalsVoiced(text: unknown): void {
+    const pe = this.live?.premiereEntrance;
+    if (!pe || pe.stage !== "entrances" || !this.house || typeof text !== "string" || text.trim().length === 0) return;
+    const me = this.house.player.id;
+    const seen = pe.voicedArrivals ?? (pe.voicedArrivals = []);
+    for (const id of pe.order.slice(0, pe.arrived)) if (id !== me && !seen.includes(id) && this.narrationNames(text, id)) seen.push(id);
+  }
+  /** ORW-1140: the houseguests who have walked in and that no delivered reply has named yet (empty unless a narrator echo is flowing). */
+  private unvoicedArrivals(): EntityId[] {
+    const pe = this.live?.premiereEntrance;
+    if (!pe || !this.house || pe.voicedArrivals === undefined) return [];
+    const me = this.house.player.id;
+    return pe.order.slice(0, pe.arrived).filter((id) => id !== me && !(pe.voicedArrivals ?? []).includes(id));
   }
   /** Does the narration name this person (their full name or their first name, as a whole word)? */
   private narrationNames(text: string, id: EntityId): boolean {
@@ -10187,12 +10207,13 @@ export class GameSessionAdapter implements GameSession {
     const s = this.live;
     if (!s || !this.house || s.playedGame !== true) return undefined;
     s.beds ??= { owner: {}, claims: [] };
-    // ORW-672 / 0201: with the bed rush on, NO NPC claims on walking in (nor on the first message): the claims run on the rush's own ticks, after the toast, each on reaching the room.
-    if (this.bedRushEnabled && ((s.premiereEntrance && !s.bedRush?.done) || (s.bedRush && !s.bedRush.done))) return s.beds;
-    // ORW-466 slice 2: every NPC already INSIDE claims, in entrance order (a staged premiere still in its entrances: only those who have walked in). Idempotent - an NPC with a bed is skipped,
-    // so calling this at each arrival claims for that arrival (and catches up whoever walked in before the game was played, still in their order).
     const pe = s.premiereEntrance;
-    const order = pe ? (pe.stage === "entrances" ? pe.order.slice(0, pe.arrived) : pe.order) : [this.house.player.id, ...this.house.npcs.map((n) => n.id)];
+    // ORW-1134 (Ryne 2026-11-28: "Beds open after the circle"): during the staged entrances and the toast NOBODY claims a bed, whatever the rush flag says. The first claim of the season is the rush, after the host closes the circle.
+    if (pe && pe.stage !== "done") return s.beds;
+    // ORW-672 / 0201: with the bed rush on, no NPC claims at the close either: the claims run on the rush's own ticks, each on reaching the room.
+    if (this.bedRushEnabled && ((pe && !s.bedRush?.done) || (s.bedRush && !s.bedRush.done))) return s.beds;
+    // ORW-466 slice 2 (rush off, or a played game with no staged premiere): every NPC claims in entrance order. Idempotent - an NPC with a bed is skipped.
+    const order = pe ? pe.order : [this.house.player.id, ...this.house.npcs.map((n) => n.id)];
     const living = new Set(this.livingIds());
     for (const who of order) if (who !== PLAYER && living.has(who) && !s.beds.owner[who]) this.claimNpcBed(s.beds, who, living);
     return s.beds;
@@ -10680,10 +10701,11 @@ export class GameSessionAdapter implements GameSession {
     const living = new Set(this.livingIds());
     const intent = this.bedIntentOf(text);
     if (!intent) return false;
-    // ORW-672 / 0201: during the bed rush a claim needs the player to actually be in the room, and before the circle closes nobody claims anything.
+    // ORW-1134: before the circle closes nobody claims anything, whatever the bed-rush setting says: the rule belongs to the circle's stage, not to the rush flag.
+    if (this.live?.premiereEntrance && this.live.premiereEntrance.stage !== "done") { this.playerBedNote = "the champagne circle has not closed, so nobody has claimed a bed and the player cannot yet: everyone is still gathered in the common area (engine truth: beds open when the circle closes)"; return false; }
+    // ORW-672 / 0201: during the bed rush a claim needs the player to actually be in the room.
     const rushCtx = this.bedRushEnabled && this.live?.playedGame === true && this.live.premiereEntrance !== undefined && !this.live.bedRush?.done;
     if (rushCtx && intent.kind !== "swap") {
-      if (this.live!.premiereEntrance!.stage !== "done") { this.playerBedNote = "the champagne circle has not closed, so nobody has claimed a bed and the player cannot yet: everyone is still gathered in the common area (engine truth: the bed rush starts when the circle closes)"; return false; }
       const target = intent.kind === "claim" ? intent.room : beds.owner[intent.who] ? roomOfBed(beds.owner[intent.who]!) : undefined;
       if (target !== undefined && this.presence?.get(this.house.player.id) !== target) { this.playerBedNote = `the player has not reached ${this.roomRefOf(target)} yet, so they have not claimed a bed there: a bed is claimed by being in its room (engine truth: they have to get there first, and others may beat them to it)`; return false; }
     }
@@ -10918,7 +10940,9 @@ export class GameSessionAdapter implements GameSession {
   private bedThePlayer(): void {
     const beds = this.ensureBeds();
     if (!beds || !this.presence || !this.live) return;
-    if (!beds.owner[PLAYER] && BED_RULES.leftoverAtFirstBedtime) { // ORW-466 slice 2 (Q4, data): the bed left over at the player's first bedtime
+    // ORW-1134: no bed of any kind (a leftover included) before the circle closes, whichever way the player got to bed (turnIn, or dozing back); the rush that follows the close gives them their chance.
+    const circleOpen = this.live.premiereEntrance !== undefined && this.live.premiereEntrance.stage !== "done";
+    if (!circleOpen && !beds.owner[PLAYER] && BED_RULES.leftoverAtFirstBedtime) { // ORW-466 slice 2 (Q4, data): the bed left over at the player's first bedtime
       const inHouse = new Set(this.livingIds());
       const left = freeBeds(beds, inHouse)[0];
       if (left) { claimBed(beds, PLAYER, left, this.live.dayNumber ?? 1, "leftover", inHouse); this.authorizePlayerBed(beds); this.logBedChange(PLAYER, undefined, left, "leftover", "first-bedtime"); this.resumeBedRush(); }
@@ -11832,6 +11856,7 @@ export class GameSessionAdapter implements GameSession {
       arrivedNames: arrivedIds.filter((id) => id !== me).map((id) => this.nameOf(id)),
       ...(lastId && lastId !== me ? { justArrived: { id: lastId, name: this.nameOf(lastId) } } : {}),
       ...(lastId && lastId === me && this.playerEntryTurn === this.playerTurnNo ? { playerJustEntered: true as const } : {}),
+      ...(pe.stage === "entrances" && pe.arrived >= pe.order.length && (pe.circleHolds ?? 0) < CIRCLE_HOLD_MAX && this.unvoicedArrivals().length ? { owedNames: this.unvoicedArrivals().map((id) => this.nameOf(id)) } : {}),
       ...(speakers ? { speakers } : {}),
       ...(pe.introduced && pe.stage === "toast" ? { meetTheCast: true as const } : {}), // ORW-653 / 0205
       // ORW-368: `toastRemaining` ("N more after this batch") exists only once a batch has been released; before the first one there is no "this batch" to count from.
@@ -11911,6 +11936,13 @@ export class GameSessionAdapter implements GameSession {
     if (pe.stage === "entrances" && s.houseTour && everyoneIn(s)) {
       // ORW-654 / 0206: everyone is in and the player has had the run of the house - production calls the champagne circle. The player is called to the living room (the same place the whole house is
       // convened for a ceremony); the circle then runs as ever (toast, then the bed rush).
+      // ORW-1140: the circle is not called while a houseguest who has walked in has never been shown to the player. The call waits (bounded: twice per premiere), the narrator is handed who is owed, and the clock does not move.
+      const owed = this.unvoicedArrivals();
+      if (owed.length > 0 && (pe.circleHolds ?? 0) < CIRCLE_HOLD_MAX) {
+        pe.circleHolds = (pe.circleHolds ?? 0) + 1;
+        this.persist();
+        return { ...this.advanceView(null), event: { beat: "premiere-entrance", content: "Production holds the circle until the last arrivals have been shown", detail: { held: true, owed: owed.map((id) => this.nameOf(id)), index: pe.arrived, of: pe.order.length } } };
+      }
       pe.stage = "toast";
       s.champagneCircle = "gathered";
       this.armMeetTheCast(); // ORW-653 / 0205: the circle is the meet-the-cast moment (armed only when the circle is called, so nothing is introduced before it)
@@ -11927,7 +11959,7 @@ export class GameSessionAdapter implements GameSession {
     if (pe.stage === "entrances") {
       const r = this.recordArrival(pe.arrived);
       pe.arrived += 1;
-      this.ensureBeds(); // ORW-466 slice 2: the arriver claims a bed as they walk in (a played game only; headless games stay bed-free)
+      // ORW-1134: no bed is claimed on walking in (ORW-466 slice 2 did): the first claim is the bed rush, after the circle closes
       this.applyTourPlacement(); // ORW-654 / 0206: the new arrival (and everyone inside) takes their place on the tour
       if (r.playerEntrance) this.noteRoomEntry("living-room"); // ORW-654 / 0206: the player walks in through the common area - their first card
       if (pe.arrived >= pe.order.length && !s.houseTour) { // ORW-654 / 0206: on the tour the house stays open after the last arrival; the NEXT advance calls the circle
@@ -25303,6 +25335,7 @@ export class GameSessionAdapter implements GameSession {
    * the background seam (no beatSeq bump). Counts only in the result.
    */
   recordNarrationUse(req: RecordNarrationUseReq): RecordNarrationUseResult {
+    this.noteArrivalsVoiced(req?.text); // ORW-1140: independent of the usage record
     if (!this.narrationUsageEnabled) return { recorded: false, reason: "off" };
     if (!this.house || !this.live || this.live.playedGame !== true) return { recorded: false, reason: "no-game" };
     if (typeof req?.text !== "string" || req.text.trim().length === 0) return { recorded: false, reason: "empty" };
