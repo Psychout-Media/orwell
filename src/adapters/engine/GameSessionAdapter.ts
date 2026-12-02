@@ -22523,6 +22523,8 @@ export class GameSessionAdapter implements GameSession {
     }
     // ORW-1097: the Final-3 eviction is atomic (no eviction-result beat), so the third-place evictee's deals, favors and assurances lapsed nowhere and stayed open into the finale. Same lapse step, same seam.
     if (ev && ev.beat === "final-eviction") this.evictedTakeWithThem();
+    // ORW-1123: the crown ends every promise still open (a final-two between the two finalists is kept; the untested and the rest lapse), once, at the finale's result.
+    if (ev && ev.beat === "finale-result" && this.live?.finalTwo) this.deals.settleAtSeasonEnd(this.live.finalTwo);
     // T0-3 (issue #1778) — derive this beat's Vault-free broadcast chyron(s), IF ANY, from the SAME
     // `ev` + the now-committed `this.live` (every read/mutation above this line is either read-only
     // over the ceremony fields `buildBeatAnnouncements` also reads, or scoped to a different beat, so
