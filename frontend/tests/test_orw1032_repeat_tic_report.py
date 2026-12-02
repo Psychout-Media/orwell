@@ -53,10 +53,10 @@ def box(tmp_path):
 def test_counts(box):
     r = rt.report(box)
     assert r["replies"] == 10 and r["sessions"] == 1
-    assert r["tics"]["delivery-flat-even-plain"]["replies"] == 2
-    assert r["tics"]["flat"]["replies"] == 1 and r["tics"]["arms-crossed-folded"]["replies"] == 1
-    assert r["tics"]["eyebrows"]["replies"] == 1 and r["tics"]["a-beat"]["replies"] == 1 and r["tics"]["shrug"]["replies"] == 1
-    assert r["tics"]["flat"]["replyShare"] == 0.1
+    assert r["tics"]["T1"]["replies"] == 2
+    assert r["tics"]["T2"]["replies"] == 1 and r["tics"]["T4"]["replies"] == 1
+    assert r["tics"]["T3"]["replies"] == 1 and r["tics"]["T5"]["replies"] == 1 and r["tics"]["T8"]["replies"] == 1
+    assert r["tics"]["T2"]["replyShare"] == 0.1
     assert r["repeats"] == {"repliesWithRepeat": 1, "repeatedSentences": 1, "close": 0, "far": 1}
     assert r["reasked"] == {"repliesWithReask": 1, "questions": 1}
 
@@ -73,6 +73,10 @@ def test_output_holds_no_text_and_the_db_is_untouched(box):
     json.loads(out)
     for frag in ("houseguest", "verdict", "kitchen", "hidden plan", "s1", "a0", "u1"):
         assert frag not in out
+    # ORW-1032 (Coordinator): the output names no phrase, only counts and ids: every key is a fixed id, never tic vocabulary
+    for frag in ("flat", "eyebrow", "arms", "beat", "jaw", "shrug", "look"):
+        assert frag not in out.lower()
+    assert sorted(json.loads(out)["tics"]) == [f"T{i}" for i in range(1, 9)]
     assert pathlib.Path(box).read_bytes() == before
 
 

@@ -2,8 +2,8 @@
 """ORW-1032: the repeats-and-tics report. READ-ONLY; AGGREGATES ONLY.
 
 For each stored assistant reply in a time window (app.db chat_messages, think blocks removed) it counts:
-  * tics: for each stage-direction tic in a fixed list (a delivery tag like "says it flat", "flat", "eyebrows", "arms crossed or folded", ...), how many replies carry it and how
-    many times it occurs, as a share of the replies seen;
+  * tics: for each stage-direction tic in a fixed list (numbered T1..T8 in the output; the legend is the TICS table below), how many replies carry it and how many times it
+    occurs, as a share of the replies seen;
   * repeats: statements (not questions) of at least 8 words that repeat, word for word or nearly (token overlap at least 0.8), a sentence of an EARLIER reply in the same session; counted per
     reply and in total, with a split for replies within the last 5 of the session (a repeat close by reads as a tic or a loop) and further back (a story retold);
   * re-asked questions: a question sentence (ending "?", at least 5 words) that nearly repeats a question of one of the 3 previous replies in the same session.
@@ -23,16 +23,24 @@ import sys
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 from reply_loss_report import _guard_path, _ms, narration, norm  # noqa: E402  (the same guards and window parsing as the reply-loss report)
 
-# The stage-direction tics the 11-26 audit counted (A2), plus their nearest kin. A key is a label, never message text; the patterns are fixed vocabulary.
+# The stage-direction tics the 11-26 audit counted (A2), plus their nearest kin. The OUTPUT names each by a numbered id only (T1..T8), never a phrase: the legend lives here, in the source.
 TICS: dict = {
-    "delivery-flat-even-plain": re.compile(r"\b(?:says?|said|saying|asks?|asked|answers?|answered|replies|replied|adds?|added)\s+(?:it\s+|this\s+|that\s+)?(?:flat(?:ly)?|even(?:ly)?|plain(?:ly)?|quiet(?:ly)?)\b", re.I),
-    "flat": re.compile(r"\bflat(?:ly)?\b", re.I),
-    "eyebrows": re.compile(r"\b(?:eyebrows?|brows?)\b", re.I),
-    "arms-crossed-folded": re.compile(r"\barms?\s+(?:crossed|folded)\b|\b(?:crosses|crossed|folds|folded)\s+(?:his|her|their)\s+arms\b", re.I),
-    "a-beat": re.compile(r"\ba\s+beat\b", re.I),
-    "jaw": re.compile(r"\bjaw\b", re.I),
-    "doesnt-look-up": re.compile(r"\b(?:doesn['’]t|does\s+not|didn['’]t|without)\s+look(?:ing)?\s+up\b", re.I),
-    "shrug": re.compile(r"\bshrug(?:s|ged|ging)?\b", re.I),
+    "T1":  # a delivery tag: says it flat / evenly / plainly / quietly
+     re.compile(r"\b(?:says?|said|saying|asks?|asked|answers?|answered|replies|replied|adds?|added)\s+(?:it\s+|this\s+|that\s+)?(?:flat(?:ly)?|even(?:ly)?|plain(?:ly)?|quiet(?:ly)?)\b", re.I),
+    "T2":  # flat
+     re.compile(r"\bflat(?:ly)?\b", re.I),
+    "T3":  # eyebrows / brows
+     re.compile(r"\b(?:eyebrows?|brows?)\b", re.I),
+    "T4":  # arms crossed or folded
+     re.compile(r"\barms?\s+(?:crossed|folded)\b|\b(?:crosses|crossed|folds|folded)\s+(?:his|her|their)\s+arms\b", re.I),
+    "T5":  # a beat
+     re.compile(r"\ba\s+beat\b", re.I),
+    "T6":  # jaw
+     re.compile(r"\bjaw\b", re.I),
+    "T7":  # does not look up
+     re.compile(r"\b(?:doesn['’]t|does\s+not|didn['’]t|without)\s+look(?:ing)?\s+up\b", re.I),
+    "T8":  # shrug
+     re.compile(r"\bshrug(?:s|ged|ging)?\b", re.I),
 }
 _SENT = re.compile(r"[^.!?\n]+[.!?]*")
 _WORD = re.compile(r"[a-z0-9']+")
