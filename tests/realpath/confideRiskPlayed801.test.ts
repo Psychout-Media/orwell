@@ -27,10 +27,13 @@ describe("a pressed confidence is routed at the cost of the secret it would tell
         for (const id of (sess.livingIds() as string[]).filter((i) => i !== PLAYER)) {
           if (!inHouse()) break;
           const room = sess.presence.get(id);
-          if (room) await at.call("moveTo", { room });
+          // ORW-1364: the walk round the house moves the clock, and the engine can put the player out of the house a beat before `playerOutReason` reads it (an eviction rolling in on this move): the refusal
+          // ends the walk like the check above does. Any other refusal is still a failure.
+          const left = (e: unknown): boolean => /has left the house/.test(String((e as Error)?.message ?? e));
+          try { if (room) await at.call("moveTo", { room }); } catch (e) { if (left(e)) break; throw e; }
           if (!inHouse()) break;
           spy.mockClear();
-          await at.call("confide", { npcId: id });
+          try { await at.call("confide", { npcId: id }); } catch (e) { if (left(e)) break; throw e; }
           const press = spy.mock.calls.map((c) => c[0]).filter((c) => c.pressure === 1);
           if (!press.length) continue; // no secret, not in the room, or not disclosed at the first gate: nothing routed
           const npc = sess.house.npcs.find((n: { id: string }) => n.id === id);
