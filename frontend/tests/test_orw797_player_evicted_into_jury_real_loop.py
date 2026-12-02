@@ -8,7 +8,7 @@ import pytest
 from test_m0_3_midgen_join import _stack  # noqa: F401  (the shared real-stack fixture)
 from _a64_walk import _decide, _fresh, _roles, _session, _send, _engine
 
-pytestmark = pytest.mark.browser
+pytestmark = [pytest.mark.browser, pytest.mark.nightly]  # ORW-797: a season walk of about 5 minutes runs in ci-nightly, never on a PR leg
 
 SEEDS = (2, 1)  # probed one per process (12-02): 2 votes the player out with the jury open in about 5 minutes, 1 in about 7, 5 does not; the walk is the cost, a season of engine advances
 PRE_JURY_EVICTIONS = 5  # 16 houseguests, a jury of 9, a final 2: the sixth eviction seats the first juror
