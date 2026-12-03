@@ -4175,21 +4175,27 @@ _LAST_AUTHORING_BACKFILL_AT: dict = {}
 
 # ORW-1224: ONE authoring run per houseguest per user in flight. The main run (`kickoff_authoring`) and a straggler backfill used to author the same houseguests in parallel (about 26 deep calls for a
 # 15-person cast, last writer wins). Ids a run is authoring are claimed here; a backfill skips what is claimed and a straggler it leaves is picked up by the next poll once the run has ended.
-_AUTHORING_INFLIGHT: dict = {}
+_AUTHORING_INFLIGHT: dict = {}  # user -> {houseguest id -> time claimed}
+_AUTHORING_CLAIM_TTL_S = 240.0  # a claim older than this is stale (a hung run never released it): a backfill may take the id over
 
 
 def _claim_authoring(user: Optional[str], ids) -> set:
-    """Claim the ids not already being authored for this user; returns the ids actually claimed."""
-    held = _AUTHORING_INFLIGHT.setdefault(_safe_user(user), set())
-    mine = {str(i) for i in ids if str(i) not in held}
-    held |= mine
+    """Claim the ids not already being authored for this user (a claim older than the TTL is stale and is taken over); returns the ids actually claimed."""
+    held = _AUTHORING_INFLIGHT.setdefault(_safe_user(user), {})
+    now = time.time()
+    mine = {str(i) for i in ids if str(i) not in held or now - held[str(i)] > _AUTHORING_CLAIM_TTL_S}
+    for i in mine:
+        if i in held:
+            logger.warning("[cast-authoring] stale authoring claim taken over for %s: %s held %.0fs by a run that never released it", _safe_user(user), i, now - held[i])
+        held[i] = now
     return mine
 
 
 def _release_authoring(user: Optional[str], ids) -> None:
     held = _AUTHORING_INFLIGHT.get(_safe_user(user))
     if held is not None:
-        held -= {str(i) for i in ids}
+        for i in ids:
+            held.pop(str(i), None)
         if not held:
             _AUTHORING_INFLIGHT.pop(_safe_user(user), None)
 
