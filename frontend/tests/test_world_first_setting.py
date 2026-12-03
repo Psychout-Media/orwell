@@ -140,3 +140,23 @@ def test_every_extraction_call_site_goes_through_the_setting_aware_text():
     assert len(uses) <= 2, uses
     assert "_SCENE_EXTRACT_INSTRUCTIONS" not in inspect.getsource(al._merged_extract_instructions)
     assert "_SCENE_EXTRACT_INSTRUCTIONS" not in inspect.getsource(al._auto_record_scene)
+
+
+def test_startup_line_says_state_and_source_only(monkeypatch):
+    # ORW-1247: read from the journal on dev and prod; a boolean and a source word, never an environment value.
+    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
+    assert settings.world_first_startup_line() == "world_first=on (source: default)"
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")
+    assert settings.world_first_startup_line() == "world_first=off (source: env)"
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "yes")
+    assert settings.world_first_startup_line() == "world_first=on (source: env)"
+    monkeypatch.delenv("ORWELL_WORLD_FIRST")
+    monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
+    assert settings.world_first_startup_line() == "world_first=off (source: env)"
+
+
+def test_startup_logs_the_line():
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "app.py").read_text()
+    assert "world_first_startup_line" in src.split("async def _startup_event", 1)[1].split("async def ", 1)[0]

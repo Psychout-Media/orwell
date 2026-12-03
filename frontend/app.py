@@ -1191,6 +1191,11 @@ app.router.lifespan_context = _lifespan
 async def _startup_event():
     global upload_cleanup_task
     logger.info("Application starting up...")
+    try:  # ORW-1247: the deployed world-first state, readable from the journal (a boolean and its source only, never a value)
+        from src.settings import world_first_startup_line as _wf_line
+        logger.info(_wf_line())
+    except Exception:  # failsoft-ok: a log line must never block startup
+        pass
     try:  # ORW-406: a fresh process has no turn in flight; clear a stale signal left by the last one
         from src.turn_inflight import publish_inflight as _pub_inflight
         _pub_inflight(0)

@@ -620,6 +620,14 @@ def world_first_enabled() -> bool:
     return raw is None or raw.strip().lower() not in _GAME_BUILD_FALSEY
 
 
+def world_first_startup_line() -> str:
+    """ORW-1247: the one startup log line that says whether world first is on and where that came from, so the deployed state can be read from the journal without
+    reading a box's .env. Booleans and a source word only, never a value: ``world_first=on|off (source: default|env)``. ``env`` means ORWELL_WORLD_FIRST or
+    ORWELL_FLAGS_OFF is set in the environment (either can decide it); ``default`` means neither is, so the shipped default (on) stands."""
+    from_env = os.getenv("ORWELL_WORLD_FIRST") is not None or str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on")
+    return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
+
+
 _FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
 _FELT_MINUTES_SENTENCE = re.compile(r"Always set `feltMinutes` [^.]*\. ")  # the one prose sentence that asks for it
 
