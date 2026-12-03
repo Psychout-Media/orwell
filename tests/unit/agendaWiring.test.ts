@@ -21,13 +21,15 @@ function withoutAgendas<T>(fn: () => T): T {
 /** ORW-314: agendas present but their pull on decisions zeroed (the season as it was before decisions read goals). */
 function withPullZeroed<T>(fn: () => T): T {
   // ORW-317: a settled goal also moves mood now (goal mood), so "agendas present but with no effect" zeroes that too.
-  const keep = { pull: proto.agendaPullOf, mood: proto.appraiseSettled, hohRead: proto.hohTargetReadOf, evidence: proto.weighEvidenceOvernight };
+  const keep = { pull: proto.agendaPullOf, mood: proto.appraiseSettled, hohRead: proto.hohTargetReadOf, evidence: proto.weighEvidenceOvernight, pawn: proto.calledPawn };
   proto.agendaPullOf = () => ({ value: 0 }); proto.appraiseSettled = () => {};
   // ORW-1106: an active find-out goal moves its holder's beliefs overnight (0160), and beliefs feed votes (the belief term): an agenda path to a decision, zeroed too.
   proto.weighEvidenceOvernight = () => {};
+  // ORW-1431: the audience reads a stated reason ("pawn, you'll be fine", which only a decider with an agenda gives) as a blindside moment; that moves the public favorite, the fan perk and so threat edges, a few weeks on (a cast whose seed first differed at the week-4 nominations through it). An agenda effect by design, like the said-aloud memory above, so "no effect" zeroes it too.
+  proto.calledPawn = () => false;
   // ORW-573 (ORW-633): the voter's knowledge-based read of the HOH's target is part of "decisions read what the houseguest knows", not of the pre-wiring season: pin it to the hidden threat read (same seam as stagedEvictionBallots).
   proto.hohTargetReadOf = function (this: { rel: { edge(a: string, b: string): { threat: number } } }, _v: string, h: string, fn: readonly [string, string]) { return this.rel.edge(h, fn[0]).threat >= this.rel.edge(h, fn[1]).threat ? fn[0] : fn[1]; };
-  try { return fn(); } finally { proto.agendaPullOf = keep.pull; proto.appraiseSettled = keep.mood; proto.hohTargetReadOf = keep.hohRead; proto.weighEvidenceOvernight = keep.evidence; }
+  try { return fn(); } finally { proto.agendaPullOf = keep.pull; proto.appraiseSettled = keep.mood; proto.hohTargetReadOf = keep.hohRead; proto.weighEvidenceOvernight = keep.evidence; proto.calledPawn = keep.pawn; }
 }
 const outcome = (l: Live) => JSON.stringify({ winner: l.winner, evictionOrder: l.evictionOrder, jury: l.jury, finalTwo: l.finalTwo, voteRecord: l.voteRecord });
 const strip = (l: Live): string => JSON.stringify({ ...l, agendas: undefined });
@@ -48,7 +50,7 @@ describe("ORW-312: NPC agendas on the live season", () => {
   it("(a) ORW-314 / ORW-1106: with every agenda path to a decision zeroed a played season decides exactly as the pre-wiring one", () => {
     // ORW-1394 (test speed): the third, agendas-ON season of each seed is gone. It was a printed report (balance is a report, never gated); its 15 agendas are pinned by the seeding test above, and a
     // full default season finishing is pinned by the other played-season tests. 4 seasons fewer, about a third of this test's time.
-    for (const seed of [1, 2, 3, 5]) {
+    for (const seed of [1, 2, 3, 5, 12]) {
       // ORW-574: the own view (ORWELL_OWN_VIEW) makes decisions read the decider's beliefs, and an agenda's find-out goals move beliefs overnight, so with it on
       // "no pull" is no longer "no effect". This test isolates the agenda's PULL, so both seasons play without the own view.
       // ORW-1106: a stated reason exists only where the decider has an agenda (ORW-314), and the said-aloud memory (ORW-578 b) records it as a witnessed event, which moves every later
