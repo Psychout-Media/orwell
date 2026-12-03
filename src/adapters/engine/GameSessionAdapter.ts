@@ -5955,6 +5955,7 @@ export class GameSessionAdapter implements GameSession {
       const grounded = this.groundedSkinTones[target.id]
         ?? ALL_ETHNICITIES.find((e) => e.heritage === target.character.ethnicity)?.skinTone;
       if (grounded) target.character.physicalCharacteristics.skinTone = grounded;
+      this.reconcileAppearance(target.character); // ORW-673: the authored facet is the look; the prose line follows it
     }
     // VOICE (0084 / the 2026-07-11 expressive-e2e widening): fold the authored idiolect/voice
     // fingerprint ONLY when it is a complete, well-formed profile (`sanitizeAuthoredVoice` — voice is
@@ -7127,7 +7128,7 @@ export class GameSessionAdapter implements GameSession {
           ...(this.roomEvents.length > 0 ? { roomEvents: this.roomEvents.map((e) => ({ ...e })) as NonNullable<SessionCore["worldFirst"]>["roomEvents"] } : {}),
           ...(this.roomEventsRefused > 0 ? { roomEventsRefused: this.roomEventsRefused } : {}),
         } : {}),
-        ...(this.lastPartnerPullMinute !== null || this.convoTether.size > 0 || this.convoPartners !== null || this.diaryAwayPartners.size > 0 ? { partner: { // S5: the partner-pull memory, written only when set (and only inside the opted-in key)
+        ...(this.lastPartnerPullMinute !== null || this.convoTether.size > 0 || this.convoPartners !== null || this.diaryAwayPartners.size > 0 || this.playerTurnNo > 0 ? { partner: { // ORW-1381: the player's turn count is saved with the rest (it was left out until a pull or a tether set the memory, so a reload restarted it at 0 and a later tether, hold or summons ran on different turns) // S5: the partner-pull memory, written only when set (and only inside the opted-in key)
           lastPull: this.lastPartnerPullMinute, turnNo: this.playerTurnNo,
           tether: [...this.convoTether].map(([id, m]) => ({ id, turn: m.turn, ...(m.hour !== undefined ? { hour: m.hour } : {}) })),
           ...(this.convoPartners ? { convo: { ids: [...this.convoPartners.ids], tick: this.convoPartners.tick } } : {}),
@@ -13350,7 +13351,7 @@ export class GameSessionAdapter implements GameSession {
     })));
     for (const n of npcs) {
       const h = hairFixes[n.id];
-      if (h !== undefined && n.character.physicalCharacteristics) n.character.physicalCharacteristics = { ...n.character.physicalCharacteristics, hair: h };
+      if (h !== undefined && n.character.physicalCharacteristics) { n.character.physicalCharacteristics = { ...n.character.physicalCharacteristics, hair: h }; this.reconcileAppearance(n.character); } // ORW-673
     }
     const changed: EntityId[] = [];
     npcs.forEach((n, i) => {
@@ -19427,6 +19428,14 @@ export class GameSessionAdapter implements GameSession {
     }
   }
 
+  /**
+   * ORW-673 (L29): one source of truth for a houseguest's look. When the structured `physicalCharacteristics` facet exists, the prose `appearance` is DERIVED from it (the same builder the portrait uses),
+   * never kept from an independent writer. A card with no facet (the player, a pre-0058 save) keeps its own prose. Idempotent; touches nothing else.
+   */
+  private reconcileAppearance(c: { physicalCharacteristics?: unknown; appearance?: string }): void {
+    if (c.physicalCharacteristics) c.appearance = physicalFacetToAppearance(c.physicalCharacteristics as Parameters<typeof physicalFacetToAppearance>[0]);
+  }
+
   /** 0181 part 2: how jealous `holder` is right now over the close friend `close` (0 when none). */
   private jealousyOf(holder: EntityId, close: EntityId): number {
     let v = 0;
@@ -25377,7 +25386,8 @@ export class GameSessionAdapter implements GameSession {
       if (!fields.includes(c) && next[c] !== undefined) { delete next[c]; cleared.push(c); }
     }
     if (fields.length === 0 && cleared.length === 0) return { accepted: false, fields: [], reason: "rejected-by-guard" };
-    target.character.physicalCharacteristics = next; // only the look keys differ; appearance / every other field untouched
+    target.character.physicalCharacteristics = next; // only the look keys differ; every other field untouched
+    this.reconcileAppearance(target.character); // ORW-673: the prose line follows the facet
     // the live house: durable but NOT a board beat (no beatSeq bump); the pre-warmed cast: committed, like recordCastProfile's pre-game write
     const ctx = { prewarm: !this.house };
     if (ctx.prewarm) this.persist();
