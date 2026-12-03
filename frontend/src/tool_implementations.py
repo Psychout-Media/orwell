@@ -5098,6 +5098,7 @@ async def do_create_character(
         # cast identity in prod). When OFF (no model, or the escape hatch) authoring can never run,
         # so the deterministic floor IS the cast — floor-shoot immediately and start instantly,
         # byte-identical to before.
+        prewarmed = False  # ORW-1224: read by the house-entry gate below (the warm step may never run)
         try:
             prompts = res.get("portraitPrompts") if isinstance(res, dict) else None
             cast = res.get("house") if isinstance(res, dict) else None
@@ -5247,7 +5248,12 @@ async def do_create_character(
                     # #544 — AI-seed the cast's descriptive identity FIRST (engine validates/repairs/folds),
                     # THEN deep-author. Best-effort/fail-soft: no model ⇒ the engine's deterministic floor
                     # stands and `then` still chains authoring (which also degrades gracefully).
-                    orwell_cast_identity.kickoff_identity(cast, owner, then=_author_then_refresh, seed=_cast_seed)
+                    # ORW-1224: the ORW-480 belt above may already have seeded the identity for the whole cast; this fallback's `cast` is the engine's arrival-filtered public view
+                    # (11 of 15), so a second seed would re-deal the unarrived houseguests' ethnicity and age. Seeded already: go straight to authoring.
+                    if orwell_cast_identity.applied_for(owner, _cast_seed):
+                        _author_then_refresh()
+                    else:
+                        orwell_cast_identity.kickoff_identity(cast, owner, then=_author_then_refresh, seed=_cast_seed)
         except Exception:
             pass  # authoring + portraits are augmentation — never let them affect game start
         # #1313 — THE HOUSE-ENTRY GATE (P0): the game must NEVER start on the deterministic FLOOR cast.
@@ -5278,8 +5284,9 @@ async def do_create_character(
                 # the rest (it re-checks authoring, clears the marker, runs the deferred post-start
                 # kicks exactly once, and pushes a game-updated so open pages reconcile the moment the
                 # cast lands).
+                # ORW-1224: with no author warm from the interview, deep authoring only starts in this very turn and takes about a minute: the inline grace (10 s) cannot be met, so the holding card goes back at once.
                 ready = await _authoring_gate.await_house_ready(
-                    owner, timeout=_authoring_gate.house_ready_inline_budget())
+                    owner, timeout=_authoring_gate.house_ready_inline_budget() if prewarmed else 0.0)
                 if ready.get("ready"):
                     _authoring_gate.clear_house_entry_gate_block(owner)
                 else:
