@@ -236,7 +236,7 @@ pyotp==2.12.2
     # via -r requirements.txt
 pypdf==7.2.0
     # via -r requirements.txt
-pytest==9.2.0
+pytest==9.0.3
     # via
     #   -r requirements.txt
     #   pytest-asyncio
