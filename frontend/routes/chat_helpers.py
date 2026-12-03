@@ -7638,6 +7638,12 @@ def _asserted_claim(rx, text: str) -> bool:
     return _committed_claim(rx, "".join(out))
 
 
+# ORW-1364 (review of #3596): shapes of an outcome stated as done that the shared claim patterns do not carry. Used ONLY by the board-absence check below: widening the shared patterns would also widen the
+# mid-week desync guard, where "Dana won the veto yesterday" is an honest recap.
+_ABSENT_EXTRA_VETO_WON_RE = re.compile(r"\b(?:you|he|she|they|i|we|(?!(?:Nobody|No|Someone|Anyone|Everyone|Everybody|Anybody|Who|Whoever|Nothing|None|Not|Never)\b)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:has\s+|have\s+|had\s+|just\s+|officially\s+)?won\s+(?:the\s+)?(?:power of veto|veto|pov)\b")
+_ABSENT_EXTRA_EVICTED_RE = re.compile(r"\b(?:were|are|have\s+been)\s+(?:now\s+)?evicted\b", re.IGNORECASE)
+
+
 def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
     """Supplementary board-ABSENCE check for the pre-ceremony (premiere-class) phases the phase-gated
     `_narration_claims_outcome` deliberately does NOT police. In those phases NO ceremony outcome can
@@ -7657,9 +7663,9 @@ def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
         return "a HEAD OF HOUSEHOLD win (no Head of Household reigns yet)"
     if _claims(_CLAIM_NOMINATED_RE) and not (live.get("noms") or []):  # ORW-1211: the worry / hypothetical exemption now lives per match in `_absent_not_a_claim` (it no longer exempts a nomination stated as done)  # ORW-429: worry about the block is not a nomination here either
         return "a NOMINATION (no houseguest is on the block yet)"
-    if _claims(_CLAIM_VETO_WINNER_RE, _CLAIM_SELF_VETO_WIN_RE) and not live.get("vetoHolder"):
+    if _claims(_CLAIM_VETO_WINNER_RE, _CLAIM_SELF_VETO_WIN_RE, _ABSENT_EXTRA_VETO_WON_RE) and not live.get("vetoHolder"):
         return "a POWER OF VETO win (no one holds the veto yet)"
-    if (_claims(_CLAIM_EVICTED_RE) or _committed_vote_claim(_CLAIM_EVICT_RESULT_RE, t) or _committed_vote_claim(_CLAIM_TALLY_RE, t)) and not live.get("evicted"):
+    if (_claims(_CLAIM_EVICTED_RE, _ABSENT_EXTRA_EVICTED_RE) or _committed_vote_claim(_CLAIM_EVICT_RESULT_RE, t) or _committed_vote_claim(_CLAIM_TALLY_RE, t)) and not live.get("evicted"):
         return "an EVICTION / a vote result (no one has been evicted yet)"
     if _claims(_CLAIM_WINNER_RE) and not live.get("finished"):
         return "the SEASON WINNER being crowned (the season is not finished)"

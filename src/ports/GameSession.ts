@@ -684,6 +684,8 @@ export interface GameStateView {
   alliancePitchesOpen?: AllianceView[];
   /** ORW-1178 (moment prompt only): the alliances the player is really in, with the engine's roster, so a group the narration names carries these members and no others. Absent when the player is in none. */
   alliancesHeld?: AllianceView[];
+  /** ORW-1349: the upcoming-event statement, set on the NARRATION view only when this turn's brief is absent (not asked for, empty, or failed), so the narrator still hears what is coming up. Public schedule words only. */
+  upcomingFallback?: string;
   /** ORW-920 (moment prompt only, this turn and the next): the player tried to go to bed before the night and `turnIn` answered `held`. Whole minutes until the night period opens, read fresh from the clock (never shown to the player as a number: the prompt phrases it). Absent otherwise. */
   bedtimeHeld?: { minutesUntil: number };
   /** ORW-913 (moment prompt only, two turns): the alliance the player proposed did not form (the houseguests are not close enough to the player yet): its name (the player's own words) and the houseguests it was proposed to. Never a number or a hidden reason. */

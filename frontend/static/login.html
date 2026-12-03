@@ -439,7 +439,10 @@
 
   <div class="error" id="error" role="alert" aria-live="assertive"></div>
 
-  <form id="authForm" autocomplete="on">
+  <!-- HIG audit 2026-12-02: novalidate - an empty field is answered in the page's own voice (#error) and the field
+       is marked aria-invalid, never with the browser's native "Please fill out this field" bubble (the ORW-993 composer
+       rule, applied to sign-in). `required` stays on the fields for assistive tech. -->
+  <form id="authForm" autocomplete="on" novalidate>
     <label for="username">Username</label>
     <!-- #1657: the username is a normal field (no reveal button), so it must NOT sit in an
          .ow-pw-field wrapper — that reserves trailing padding for a nonexistent eye toggle. -->
@@ -587,6 +590,11 @@
     e.preventDefault();
     setMode(mode === 'login' ? 'signup' : 'login');
   });
+  // An empty-field error (the submit handler below) clears as soon as the field gets text.
+  ['username', 'password'].forEach((id) => {
+    const f = document.getElementById(id);
+    if (f) f.addEventListener('input', () => { if (f.value) f.removeAttribute('aria-invalid'); });
+  });
 
   // ORW-1204: the sign-in wait lives on the shared status component: visible at once, "taking longer" + Retry when slow, a plain error + Retry.
   // Each attempt owns an AbortController, so a Retry never races the attempt it replaces (a duplicate signup would be refused).
@@ -613,6 +621,21 @@
 
     const username = document.getElementById('username').value.trim();
     const password = document.getElementById('password').value;
+
+    // HIG audit 2026-12-02: the form is novalidate, so an empty field is caught here, in the page's
+    // own voice (the #error alert), with focus on the field to fix: never the native validation bubble.
+    if (!form._totpMode) {
+      const missing = !username ? 'username' : (!password ? 'password' : null);
+      if (missing) {
+        const field = document.getElementById(missing);
+        field.setAttribute('aria-invalid', 'true');
+        errEl.textContent = missing === 'username' ? 'Enter your username.' : 'Enter your password.';
+        errEl.style.display = 'block';
+        submitBtn.disabled = false; waitEnd();
+        try { field.focus(); } catch (_) {}
+        return;
+      }
+    }
 
     // If in TOTP mode, handle the code submission directly
     if (form._totpMode) {

@@ -226,12 +226,14 @@ slow_steps_check() {
 # ORW-1207: "healthy" said nothing about a failed orwell-* unit or about how the game's turns went. Any orwell-* unit in the systemd
 # failed state is a warning that names it (a stale one is cleared with `systemctl reset-failed <unit>`).
 failed_units_check() {
-  local failed core="" aux="" u
+  local failed core="" aux="" u b
   failed="$(systemctl list-units 'orwell-*' --state=failed --no-legend --plain 2>/dev/null | awk 'NF {print $1}' | paste -sd' ' -)"
   # ORW-1207: the core services (front end, engine) failing is "still broken"; a failed auxiliary one-shot unit (an update runner, a backup) alone is "degraded", one named reason per unit
   for u in $failed; do
-    case "${u%.service}" in
-      "${ENGINE_SVC:-orwell-engine}"|"${FRONTEND_SVC:-orwell-frontend}") core+="${core:+ }${u}" ;;
+    # ORW-1354: a core unit with a suffix (a socket, an instance: orwell-engine.socket, orwell-engine@1.service) is still core; and in a mixed legacy install the new names count beside the detected ones
+    b="${u%.service}"; b="${b%.socket}"; b="${b%%@*}"
+    case "$b" in
+      "${ENGINE_SVC:-orwell-engine}"|"${FRONTEND_SVC:-orwell-frontend}"|orwell-engine|orwell-frontend) core+="${core:+ }${u}" ;;
       *) aux+="${aux:+ }${u}"; DEGRADED_REASONS+=("auxiliary unit failed: ${u}") ;;
     esac
   done
