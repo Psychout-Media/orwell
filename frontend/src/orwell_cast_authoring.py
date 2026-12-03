@@ -2978,6 +2978,8 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
     floor_truncated = 0   # #1057: the provider returned a CLIPPED/unbalanced object (after retries)
     floor_degradation = 0  # #1057: the write-back was refused as a transient degradation (after retries)
     floor_below = 0       # JSON parsed but nothing cleared the quality floor (seeded floor is richer)
+    look_failed = 0       # ORW-1215: cards whose first draft failed a look/story check (the strict retry ran)
+    look_fell_back = 0    # ORW-1215: cards whose look fell back to the seeded brief after that retry (the photo may not match the written face)
     floor_gaveup = 0      # M1-10: the per-season attempt cap is spent — give up loudly, stop calling
     floor_call_failed = 0  # RC6 S6c: the provider call RAISED (timeout/HTTP/network) — no completion body
     coherence_stripped = 0  # F2 (#1660): NPCs whose authored dossier PROSE contradicted the pinned identity
@@ -3137,7 +3139,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
     async def _author_one(npc: dict) -> int:
         nonlocal floor_no_json, floor_empty, floor_truncated, floor_degradation, floor_below, \
             floor_gaveup, floor_call_failed, coherence_stripped, identity_pinned, secret_pinned, \
-            facet_stripped, voice_repaired
+            facet_stripped, voice_repaired, look_failed, look_fell_back
         hid = npc.get("id")
         if not hid or hid == "player":
             return 0
@@ -3372,6 +3374,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             problems = look_problems(profile, npc) + story_problems(profile, npc, cast) + _no_bio(profile)
             _dropped = parse_dropped(text, npc)  # ORW-956: the biography / identityConcept the parse floors deleted from the first draft
             if problems:
+                look_failed += 1
                 logger.info(f"[cast-authoring] look check failed for {hid} ({', '.join(problems)}) — retrying once")
                 try:  # ORW-1025: counted per look-check failure
                     from src import log_rings
@@ -3407,6 +3410,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                             problems = look_problems(profile, npc) + story_problems(profile, npc, cast) + _no_bio(profile)
                         _dropped = {}
                     applied = apply_look_fallbacks(profile, npc, problems)
+                    look_fell_back += 1
                     logger.warning(
                         f"[cast-authoring] look fell back to the seeded brief for {hid} after the retry "
                         f"({', '.join(applied)}) — look-fallback")
@@ -3583,6 +3587,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
         f"{floor_gaveup} given-up, {floor_call_failed} call-failed; "
         f"{coherence_stripped} identity-incoherent prose-strip(s), "
         f"{identity_pinned} roster-contradiction field-strip(s), "
+        f"look checks: {look_failed} failed first draft(s), {look_fell_back} fell back to the seeded brief, "
         f"{secret_pinned} crosswired-vocation secret-strip(s), "
         f"{facet_stripped} closed-facet-conflict biography-strip(s)"
         + (f", {voice_repaired} voice repair(s)" if voice_repair_enabled() else "") + ")")
