@@ -211,7 +211,7 @@ every proposal passes the same rules.
 2. A summons outranks an idle want or a passing story beat.
 3. In the player's own scene, the story's version wins if it passes the rules (the player is watching). Out of
    view, the house's version wins (nobody is watching to contradict it).
-4. The proposal that loses is **deferred, not dropped:** a house want is retried later, and a story move becomes
+4. The proposal that loses is **deferred, not dropped** (ORW-1421): a house want is retried later, and a story move becomes
    "she'll be along in a minute", made real when the rules allow.
 
 **Visibility, so nothing pops in or out:**
@@ -230,14 +230,14 @@ every proposal passes the same rules.
 - *Eviction night.* The summons gathers everyone in the living room, whatever their wants.
 
 **How we'd know it works:** zero presence mismatches shown to the player; zero people appearing or vanishing without
-a line; a count of deferred moves and how long they wait; the "who's here" strip never disagreeing with the reply.
+a line; a count of deferred moves and how long they wait (ORW-1421); the "who's here" strip never disagreeing with the reply.
 
 **Ryne's rulings (2026-11-27 ~22:20 MST, question boxes, Kevin present):** (a) the conflict rules above are right as
 written: in view the story's version leads if it passes the rules, out of view the house's leads, a summons beats both,
-what the player saw stands, and the losing move is deferred; (b) houseguests may decline the player's "let's all go"
+what the player saw stands, and the losing move is deferred (ORW-1421); (b) houseguests may decline the player's "let's all go"
 for their own wants, often enough to feel real without blocking the player, and the story says who stayed and why.
 
-The engine occupancy double-buffer (ADR 0009's deferred item, which Ryne approved on 2026-11-27) is built to this
+The engine occupancy double-buffer (ORW-883; ADR 0009's deferred item, which Ryne approved on 2026-11-27) is built to this
 design (approved). C3's houseguest-move part follows the same rules.
 
 ## 4. Three pillars
@@ -336,7 +336,7 @@ The first draft asked five questions. Three were already answered on record:
    by the front end before the prose, and auto-record-scene and auto-move-npc stand down on plan-covered turns. It
    is the one change that moves the belt share (scoping doc, revision 2026-11-28, sections 4 and 6). Behind a flag,
    gated like act first.
-2. **Build the engine occupancy double-buffer now?** ADR 0009 deferred it ("Open questions" 1) until houseguest
+2. **Build the engine occupancy double-buffer now? (ORW-883)** ADR 0009 deferred it ("Open questions" 1) until houseguest
    relocations were frequent enough to jar. On 11-28: 26 narrated houseguest moves on 11 turns, 5 presence desyncs
    and a 6-turn re-ground loop. Revisit now, or keep the front-end freeze?
 3. **The act-first expansion order.** The Fable review proposed nap, hangOut, the Diary Room, offer cards,
