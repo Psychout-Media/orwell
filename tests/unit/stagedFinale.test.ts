@@ -49,7 +49,7 @@ function seatedAt(hoh: "player" | "npc", played = true): { s: Any; live: LiveSea
   const key = String(played);
   if (!memo.has(key)) {
     // ORW-1088 / ORW-1100: the first seed whose Final 3 keeps the player for an NPC Final HOH is tried first (10 played, 17 headless, re-scanned after the gameplay merges moved the old 16/21; the scan walked up to ten full seasons, about 130 s); the range stays as it was and still decides.
-    const hint = played ? 10 : 17;
+    const hint = played ? 10 : 11; // ORW-1428: headless 11 (scan 1-11 after the weighted orientation draw moved 17)
     for (const seed of [hint, ...Array.from({ length: 25 }, (_, i) => i + 1).filter((x) => x !== hint)]) {
       if (memo.has(key)) break;
       const d = freshTmpDir("orwell-fin-");   // shared by every test of the file: removed at the end of the file

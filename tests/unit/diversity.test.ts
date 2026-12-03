@@ -450,7 +450,7 @@ describe("0063 — the 0059 showmance eligibility tie (queer showmances are firs
 
   it("across seeds the seeded showmance layer can produce a QUEER (same-gender) showmance, sealed at cast time", () => {
     let queerShowmanceSeeds = 0;
-    for (let seed = 1; seed <= 80; seed++) {
+    for (let seed = 1; seed <= 600 && queerShowmanceSeeds === 0; seed++) { // ORW-1428: a mostly-straight cast makes a same-gender showmance rarer: scan to the first (bounded)
       const { sb } = liveGame(`div-show-${seed}`, seed);
       const rels = sb.session.snapshot().seededRelationships;
       if (!rels?.showmances?.length) continue;
@@ -612,5 +612,6 @@ describe("ORW-893 - the seeded orientation fits the gender presentation", () => 
       expect(q, `seed ${seed} queer floor`).toBeGreaterThanOrEqual(MIN_QUEER);
       queer += q;
     }
+    expect(queer / total, "ORW-1428: share of the cast that is not straight (was about 5 in 6)").toBeLessThan(0.3);
   });
 });

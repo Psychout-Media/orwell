@@ -130,6 +130,15 @@ interface Draft {
   renamed?: string;
 }
 
+/** ORW-1428: the orientation weights of the seeded deal (descriptive only). gay stands for both same-gender words and is fitted to the gender presentation by `coherentOrientation`. */
+const ORIENTATION_WEIGHTS: ReadonlyArray<readonly [Orientation, number]> = [
+  ["straight", 0.8], ["gay", 0.08], ["bisexual", 0.07], ["queer", 0.02], ["pansexual", 0.03],
+];
+function pickOrientationWeighted(u: number): Orientation {
+  let acc = 0;
+  for (const [o, w] of ORIENTATION_WEIGHTS) { acc += w; if (u < acc) return o; }
+  return "straight";
+}
 /** gay/lesbian fitted to the gender presentation: a man is gay, a woman is lesbian, a nonbinary houseguest is queer. Every other orientation stands. */
 export function coherentOrientation(o: Orientation, g: GenderPresentation): Orientation {
   if (o !== "gay" && o !== "lesbian") return o;
@@ -250,7 +259,8 @@ export function generateDiversityLayer(
       ethUses.set(ethnicity.heritage, (ethUses.get(ethnicity.heritage) ?? 0) + 1);
     }
     // Orientation: a recognized proposed orientation overrides the seeded pick (still drawn for isolation).
-    const dealtOrientation = ORIENTATIONS[orRng.int(ORIENTATIONS.length)]!.orientation;
+    // ORW-1428: a weighted draw (about 80% straight) in place of a uniform one over six (five of them queer); one draw per NPC as before, and the MIN_QUEER repair below still lifts a small cast.
+    const dealtOrientation = pickOrientationWeighted(orRng.next());
     const orientation = want && isKnownOrientation(want.orientation) ? want.orientation : dealtOrientation;
     // Age: a proposed age at/above the eligibility floor overrides the seeded age (descriptive only — age
     // is NOT a competition/vote input, so this never perturbs the outcome stream; the age-band repair below
