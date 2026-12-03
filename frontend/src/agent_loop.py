@@ -1639,6 +1639,7 @@ _ADVANCE_NUDGES = [
     "action THIS turn must be the advanceGame function call — do not write more narration, "
     "do not restate the scene, just make the call. Narrating around it does nothing.",
 ]
+_MAX_GUARDRAIL_REPROMPTS_PER_TURN = 6  # ORW-1433 (ADR 0011): TOTAL corrective re-prompts one turn may spend across every soft guardrail family (the per-family caps below sum to ~9; the hard bound was only MAX_AGENT_ROUNDS). Once spent, further soft nudges are skipped and the turn finishes on what it has - never a dropped reply, never a raise. The engine-progress forces (forced advance/createCharacter, anti-stale release, the loop-breaker) stay exempt: they guarantee a closed-set beat or end a loop.
 _MAX_ADVANCE_NUDGES_PER_TURN = 1  # AT MOST one nudge per turn — non-disruptive, so a beat of
 # legitimate social play at a ceremony phase isn't shoved. Forcefulness escalates ACROSS turns
 # via the persisted _ADVANCE_STALL_LEVEL, not by stacking nudges within a single turn.
@@ -11391,6 +11392,7 @@ async def _stream_agent_loop_impl(
     except Exception:
         _scrub_active = _is_live_game
     _turn_advance_nudges = 0
+    _guardrail_reprompts = 0  # ORW-1433: soft re-prompts actually sent this turn (success-gated: a skipped nudge is not counted)
     _turn_record_nudges = 0
     _turn_promise_backfills = 0  # ORW-860
     # Bound for the WHOLE turn: a turn that exits the round loop early (e.g. the model's own `ask_user`) never reaches the in-loop nudge block that assigns these, and the
@@ -12947,8 +12949,9 @@ async def _stream_agent_loop_impl(
         round_texts.append(cleaned_round)
 
         # ORW-1208: a guard cut removed a sentence that carried a question to the player (the casting interview's closing question): ONE bounded re-voice instead of a silent hole.
-        if (_is_live_game or _scrub_active) and not tool_blocks and not _question_cut_retry_used and (_guard_cuts.take_question_cut(owner) or _guard_cuts.heavy_cut(owner, len(_round_emitted_text))):
+        if (_is_live_game or _scrub_active) and not tool_blocks and not _question_cut_retry_used and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN and (_guard_cuts.take_question_cut(owner) or _guard_cuts.heavy_cut(owner, len(_round_emitted_text))):
             _question_cut_retry_used = True
+            _guardrail_reprompts += 1
             logger.info(f"[orwell] a guard cut a question to the player - one in-turn correction round {round_num} user={owner}")
             _qc_truth = ""
             try:
@@ -12966,8 +12969,9 @@ async def _stream_agent_loop_impl(
         # A/B 2026-11-04 — a whole-scene cut that left the player with only the cutaway: re-voice ONCE from the engine truth (bounded) instead of ending the turn on the hole.
         if _is_live_game and not tool_blocks and _scene_broken:
             _cut_retry = _scene_cut_retry_directive(_scene_broken, _scene_cut_retry_used, full_response, owner)
-            if _cut_retry:
+            if _cut_retry and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN:
                 _scene_cut_retry_used = True
+                _guardrail_reprompts += 1
                 logger.info(f"[orwell] scene cut left only the cutaway — one in-turn re-voice from the engine truth round {round_num} user={owner}")
                 messages.append({"role": "system", "content": _cut_retry})
                 if _hold_prose and _round_emitted_text:  # ORW-1352: held: the re-voice replaces this round's draft
@@ -13062,9 +13066,11 @@ async def _stream_agent_loop_impl(
                 and len(_intent_text) < 400
                 and "```" not in _intent_text
                 and _intent_nudge_count < _MAX_INTENT_NUDGES
+                and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN
             )
             if _looks_like_promise:
                 _intent_nudge_count += 1
+                _guardrail_reprompts += 1
                 _matched_phrase = _intent_match.group(0).strip()
                 logger.info(f"[agent] intent-without-action nudge #{_intent_nudge_count} on round {round_num}: {_matched_phrase!r}")
                 messages.append({
@@ -13625,9 +13631,10 @@ async def _stream_agent_loop_impl(
                             _POSTSEASON_OFFTOPIC_TURNS[_key] = _off
                             _level = _REAPPROACH_LEVEL.get(_key, 0)
                             _ready = _off >= _POSTSEASON_OFFTOPIC_TURNS_BEFORE_REAPPROACH
-                            if (_want_reapproach and _ready
+                            if (_want_reapproach and _ready and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN
                                     and _level < len(_REAPPROACH_NUDGES)):
                                 _turn_reapproach_nudges += 1
+                                _guardrail_reprompts += 1
                                 _REAPPROACH_LEVEL[_key] = _level + 1
                                 logger.info(f"[orwell] post-season re-approach (level {_level}, "
                                             f"off-turns={_off}) round {round_num} user={owner}")
@@ -14639,7 +14646,7 @@ async def _stream_agent_loop_impl(
                     # the staged finale is a one-beat-per-turn reveal, NOT a lingering window, so an NPC
                     # approach there would interrupt the jury vote with a side scene. Exclude it (preserves
                     # the prior behavior — the finale was never an approach phase).
-                    if _want_approach and _phase in _ADVANCE_PHASES and _phase != "finale":
+                    if _want_approach and _phase in _ADVANCE_PHASES and _phase != "finale" and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN:
                         _inits = []
                         try:
                             from src import orwell_engine as _oe2
@@ -14653,6 +14660,7 @@ async def _stream_agent_loop_impl(
                             _name = _hg.get("name")
                             if _name:
                                 _turn_approach_nudges += 1
+                                _guardrail_reprompts += 1
                                 logger.info(f"[orwell] approach nudge ({_name}, phase={_phase}) round {round_num} user={owner}")
                                 messages.append({"role": "system", "content": _approach_nudge(_name, _top.get("motive"))})
                                 yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
@@ -14667,9 +14675,10 @@ async def _stream_agent_loop_impl(
                 # content ("Let me get the lay of the land…") and stops with no tools — the scrub
                 # strips it, leaving the player a BLANK turn. If nothing was shown, re-prompt once
                 # for the actual in-character scene rather than ending on silence.
-                if (not _emitted_visible and _turn_narrate_nudges < 1
+                if (not _emitted_visible and _turn_narrate_nudges < 1 and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN
                         and not (tool_policy and tool_policy.blocks("ask_user"))):
                     _turn_narrate_nudges += 1
+                    _guardrail_reprompts += 1
                     _turn_opened = False  # ORW-1360: the re-written reply is a new attempt with its own opening
                     logger.info(f"[orwell] blank-turn guard: re-prompting for narration round {round_num} user={owner}")
                     _rf_fact = ("The previous attempt produced no scene. Continue the scene from the engine facts. "
@@ -14960,9 +14969,11 @@ async def _stream_agent_loop_impl(
             # reads as "narrate the whole thing again" — the same guard every sibling re-prompt in this
             # block carries (see `test_source_pin_casting_finalize_force_reprompts_carry_the_same_gate`).
             if (_casting_finalized_this_turn and not _premiere_opener_refire_used
+                    and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN
                     and not (_visible_chars_at_finalize is not None
                              and len(full_response.strip()) > _visible_chars_at_finalize)):
                 _premiere_opener_refire_used = True
+                _guardrail_reprompts += 1
                 _refire_txt = _PREMIERE_OPENER_REFIRE
                 if _emitted_visible:
                     _refire_txt = _CONTINUE_NEVER_REOPEN + "\n\n" + _refire_txt
