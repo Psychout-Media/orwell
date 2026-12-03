@@ -9958,9 +9958,17 @@ export class GameSessionAdapter implements GameSession {
    * A read-side override like the gathered whereabouts it agrees with: the seeded sim (`awakeNow`: the society, overhearing, night owls) is untouched, so played seasons replay
    * byte-identically. Without it a toast that ran past an early riser's bedtime listed them both asleep and gathered in the room ("With you").
    */
+  /** ORW-1446: the player took a bed and is UP at their own wake hour, before the house's 8am call (the window ORW-705 reads for its doze-back, without its flag; the flag `playerRetired` is still set right after the goodnight, so it is not read). */
+  private preDawnAfterBed(): boolean {
+    const l = this.live;
+    return !!l && l.wakeHour !== undefined && l.timeOfDay === DAY_START && l.nightDepth !== undefined && l.nightDepth >= 0 && l.nightDepth < WAKE_HOUR - 1e-6;
+  }
   private publishedAwakeNow(): Set<EntityId> | null {
     const awake = this.awakeNow();
     if (!awake || this.live?.playedGame !== true || !this.houseEventInSession()) return awake;
+    // ORW-1446: not in the pre-dawn window after the player's own bed. The player owns their bedtime (ADR 0006), so a goodnight goes through with the premiere toast still open (and the circle stays open, ORW-1134);
+    // the player who wakes at 5am (bed + 8h) is up BEFORE the house's wake-up call, and an event nobody is running at that hour is not holding the house up: the house's own sleep stands (bed-wake-probe N5).
+    if (this.preDawnAfterBed()) return awake;
     for (const id of this.presenceActive()) if (id !== this.house?.player.id) awake.add(id);
     return awake;
   }
