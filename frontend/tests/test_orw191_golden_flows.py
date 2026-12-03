@@ -26,6 +26,7 @@ FOOTER_ACTION = ".msg-footer button"
 
 
 _T0 = [0.0]
+_STACK: dict = {}
 _LAPS: list = []
 
 
@@ -54,7 +55,12 @@ def _diag(page):
         st = f"stub script={len(STUB.script)} requests={len(STUB.requests)} tail={reqs}"
     except Exception as e:  # noqa: BLE001
         st = f"stub diag failed: {e}"
-    return f"{pg} | {st}"
+    try:
+        with open(_STACK["fe_log"], encoding="utf-8", errors="replace") as fh:
+            tail = [ln.strip()[:170] for ln in fh.read().splitlines() if "agent-run" in ln or "queued" in ln or "ORW-1222" in ln or "house-entry" in ln or "authoring" in ln.lower()][-14:]
+    except Exception as e:  # noqa: BLE001
+        tail = [f"fe log unreadable: {e}"]
+    return f"{pg} | {st} | fe-log agent-run tail={tail}"
 
 
 def _launch(pw):
@@ -155,6 +161,8 @@ def test_golden_send_stream_reload_offline_queue_and_mirror(_stack):  # noqa: F8
 
     _T0[0] = 0.0
     _LAPS.clear()
+    _STACK.clear()
+    _STACK.update(_stack)
     _session(_stack, "orw191-golden")
     say1, reply1 = "Golden flow one: look around the kitchen.", "The kitchen hums with golden-one."
     say2, reply2 = "Golden flow two: queued while offline.", "A queued line lands as golden-two."
