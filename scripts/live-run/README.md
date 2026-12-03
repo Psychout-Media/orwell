@@ -78,7 +78,7 @@ no CI job, no cron, no nightly: an operator (or the coordinator's agent) runs it
   importable (the FE venv) record `degraded` when they were not live.
 - **Report:** `report.md`, `report.json` and `plane-comment.html` in `--out`, anonymised (cast names become a role word, the account name and server are redacted, no transcript, no key).
   Header (build from `/api/orwell/health`, tier, UTC and Arizona time, model, turns, spend), verdict line, the check counts, the longest wait for a due event, the stall result, the six finding
-  groups with turn numbers, notes, a "Not judged" list, and "what this run did not cover" (T8, T10, T12, T14, T15, T17-T20, two windows, hidden-information reads beyond the regexes).
+  groups with turn numbers, notes, a "Not judged" list, and "what this run did not cover" (T8 for a veto use or houseguest's choice, T10, T12, T14, T15, T17-T20, two windows, hidden-information reads beyond the regexes).
 - **Offline, no network, no model, no spend:** `--stub healthy|planted|stall|stand_in|missing|leak|unanswered|retcon|timeskip|orw10` plays a generated week through the SAME loop and judge; `--replay FILE`
   plays a recorded `{first, steps}` JSON. `frontend/tests/test_live_full.py` pins a positive control for every finding class, the caps, the stream readers, the report and the credential handling.
 - **Not proven live yet:** the WebSocket `turn` transport and the real `/api/orwell/health` shape; the first operator run is that proof (a transport failure shows as a no-reply turn, never as made-up text).

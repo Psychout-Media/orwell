@@ -131,6 +131,12 @@ def committed_events(a, b):
     return ev
 
 
+def pending_kind(f):
+    """The open decision card's kind from one screen read's facts ("nominations", "eviction-vote"...), or None when no card is open or its kind is not shown."""
+    p = f.get("pending")
+    return p.get("kind") if isinstance(p, dict) and isinstance(p.get("kind"), str) else None
+
+
 def turn_record(label, msg, st0, st, reply, secs=None, error=None):
     """The record live_compare.compare_turn and the run-level rules read. `reply` is the PUBLIC bubble text of the turn (reasoning is kept apart by the transport)."""
     f0, f1 = facts(st0), facts(st)
@@ -138,6 +144,7 @@ def turn_record(label, msg, st0, st, reply, secs=None, error=None):
             "phase": f1["phase"], "phase_before": f0["phase"], "week": f1["week"], "clock": f1["clock"], "clock_before": f0["clock"], "ds": f1["ds"],
             "nominees": f1["nominees"], "veto_holder": f1["veto_holder_raw"], "hoh_name": f1["hoh"], "evicted": f1["evicted"], "cast": f1["cast"], "player": f1["player"],
             "winner": f1["winner"], "finished": f1["finished"], "finalists": [], "engine_pending": bool(f1["pending"]), "pending_before": bool(f0["pending"]),
+            "pending_kind_before": pending_kind(f0), "pending_kind": pending_kind(f1),
             "counts_start": f0["counts"], "counts": f1["counts"], "events": committed_events(st0, st)}
 
 
