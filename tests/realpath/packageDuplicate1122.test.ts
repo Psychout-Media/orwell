@@ -3,18 +3,19 @@ import { playUntil } from "./playedSeason";
 import { PLAYER } from "../../src/domain/ids";
 
 /**
- * ORW-1122 REAL PATH: the scripted talking player plays into week 3; with two houseguests in the room (A, B) and no decision pending, the player makes a safety deal with B, then
+ * ORW-1122 (constructed since ORW-1401): the scripted talking player plays a few messages; a houseguest B is brought into the player's room and no decision is pending, the player makes a safety deal with B, then
  * asks B for a package [vote, safety]. The package's second part would duplicate the live safety deal, so the WHOLE package is refused with a reason and no part is left
- * behind as a stand-alone deal (before: a bare null and an orphan vote deal). Nothing set by hand. Roles only.
+ * behind as a stand-alone deal (before: a bare null and an orphan vote deal). Only B's room is set by hand. Roles only.
  */
 describe("a package with a part that duplicates a live deal is refused whole (played)", () => {
   it("refused with a reason; the deal count does not move; no orphan part", async () => {
+    // ORW-1401 (built, not scanned): the same few played messages as the other ORW-1198 rebuilds, then a houseguest is brought into the player's room (the engine's own move) and the two asks are made through the real lever.
+    // The old test played into week 3 for up to two seasons (about 120 s).
     let tried = 0;
-    for (const seed of [2, 3]) {
-      const room = (s: any): string[] => (s.sess.livingIds() as string[]).filter((id) => id !== PLAYER && s.sess.presence.get(id) === s.sess.presence.get(PLAYER));
-      let at;
-      try { at = await playUntil(seed, (s) => (s.sess.live?.week ?? 0) >= 3 && !s.sess.getGameState().pending && room(s).length >= 1, { user: `wf-1122-${seed}`, maxMessages: 1500, survive: true }); } catch { continue; }
-      const b = room(at)[0]!;
+    for (const seed of [1, 2, 3]) {
+      const at = await playUntil(seed, (s) => s.msg >= 3 && (s.sess.livingIds() as string[]).length > 2 && !s.sess.getGameState().pending, { user: `wf-1122-${seed}`, maxMessages: 200 });
+      const b = (at.sess.livingIds() as string[]).find((id) => id !== PLAYER)!;
+      at.sess.presence.set(b, at.sess.presence.get(PLAYER));
       const deals = () => (at.sess.deals.all as Array<{ status: string; kind: string; parties: string[]; packageId?: string }>);
       const safety = await at.call("makeDeal", { with: b, kind: "safety", terms: "we keep each other safe this week" });
       if (!safety || (safety as { refused?: boolean }).refused) continue; // the houseguest said no to the first deal: nothing live to duplicate
