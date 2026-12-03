@@ -1216,7 +1216,7 @@ def look_problems(profile: dict, npc: dict, taken: Optional[dict] = None) -> lis
     there is no facet). The optional wardrobe/photoHair/onCamera are checked only when present (absent =
     omitted, the prompt then uses its fallback lines). `taken` ({"mainPieces": [...], "spots": {...}}) turns on
     the wardrobe-taken check. Vault-free: codes only, never the authored text."""
-    from src.orwell_style_families import families_mentioned, family_for_label
+    from src.orwell_style_families import families_mentioned, family_for_label, family_keyword_hits
     pc = (profile or {}).get("physicalCharacteristics")
     if not isinstance(pc, dict):
         return []
@@ -1232,8 +1232,12 @@ def look_problems(profile: dict, npc: dict, taken: Optional[dict] = None) -> lis
     items = [str(x) for x in wardrobe] if isinstance(wardrobe, list) else []
     fam = family_for_label(str((npc or {}).get("presentation") or ""))
     if fam is not None:
-        mentioned = families_mentioned(str(pc.get("style") or "") + " " + " ".join(items))
-        if fam["id"] not in mentioned and any(m != fam["id"] for m in mentioned):
+        _text = str(pc.get("style") or "") + " " + " ".join(items)
+        mentioned = families_mentioned(_text)
+        # ORW-1389: the writer is told to build the outfit from the person (job, town, money) with the dealt family only a tiebreak, so a realistic outfit often carries ONE word another family
+        # also lists (flannel, fleece, polo, slides, retro, pastel). That is not a different style family: it takes at least two keyword hits from ONE other family (a theme).
+        _other_hits = max([family_keyword_hits(m, _text) for m in mentioned if m != fam["id"]] or [0])
+        if fam["id"] not in mentioned and _other_hits >= 2:
             out.append("style-wrong-family")
     if "wardrobe" in pc and (
             not isinstance(wardrobe, list) or not R.WARDROBE_MIN_PIECES <= len(items) <= R.WARDROBE_MAX_PIECES
