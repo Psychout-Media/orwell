@@ -7127,7 +7127,7 @@ export class GameSessionAdapter implements GameSession {
           ...(this.roomEvents.length > 0 ? { roomEvents: this.roomEvents.map((e) => ({ ...e })) as NonNullable<SessionCore["worldFirst"]>["roomEvents"] } : {}),
           ...(this.roomEventsRefused > 0 ? { roomEventsRefused: this.roomEventsRefused } : {}),
         } : {}),
-        ...(this.lastPartnerPullMinute !== null || this.convoTether.size > 0 || this.convoPartners !== null || this.diaryAwayPartners.size > 0 ? { partner: { // S5: the partner-pull memory, written only when set (and only inside the opted-in key)
+        ...(this.lastPartnerPullMinute !== null || this.convoTether.size > 0 || this.convoPartners !== null || this.diaryAwayPartners.size > 0 || this.playerTurnNo > 0 ? { partner: { // ORW-1381: the player's turn count is saved with the rest (it was left out until a pull or a tether set the memory, so a reload restarted it at 0 and a later tether, hold or summons ran on different turns) // S5: the partner-pull memory, written only when set (and only inside the opted-in key)
           lastPull: this.lastPartnerPullMinute, turnNo: this.playerTurnNo,
           tether: [...this.convoTether].map(([id, m]) => ({ id, turn: m.turn, ...(m.hour !== undefined ? { hour: m.hour } : {}) })),
           ...(this.convoPartners ? { convo: { ids: [...this.convoPartners.ids], tick: this.convoPartners.tick } } : {}),
