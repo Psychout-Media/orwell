@@ -39,7 +39,7 @@
   // Persona facet -> a short label. Mirrors the route's `_PERSONA_FIELDS` allowlist order.
   const PERSONA_LABELS = {
     vocation: "Vocation",
-    hometown: "Hometown", age: "Age", demeanor: "Demeanor", background: "Background",
+    hometown: "Hometown", bornAbroad: "Born", age: "Age", demeanor: "Demeanor", background: "Background",
   };
 
   const TYPE_LABEL = {
