@@ -3656,8 +3656,8 @@ export class GameSessionAdapter implements GameSession {
   private dayBreakFatigueEnabled = flagDefaultOn("ORWELL_DAYBREAK_FATIGUE"); // ORW-856
   setDayBreakFatigueEnabled(on: boolean): void { this.dayBreakFatigueEnabled = on; }
   /**
-   * Feature #1400 — generative competition design. default ON in the shipped game (the calibration/UAT harness turns it off) (its `ORWELL_GEN_COMPETITIONS` env
-   * default): when off, `competitionStagingView` returns null and `recordCompetitionFiction` refuses, so
+   * Feature #1400 — generative competition design. default OFF: on only with `ORWELL_GEN_COMPETITIONS=1` (its env
+   * default, read by `genCompetitionsEnvDefault`; ORW-748 corrected this line, which said ON): when off, `competitionStagingView` returns null and `recordCompetitionFiction` refuses, so
    * NO fiction is ever authored/stored ⇒ the deterministic 0042 library floor stands, byte-identical to
    * the pre-feature model (the `genCompetitionNeutral` proof pins it). Flipped by a test's setter (below).
    */
