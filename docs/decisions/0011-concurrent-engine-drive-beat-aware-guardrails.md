@@ -154,7 +154,7 @@ engine change. Any tab may still SEND anytime and turns still serialize (0064 un
 
 **Verification 2026-12-03 (ORW-748), per item above:**
 
-- *Guardrail-cascade total cap:* **not built.** The nudge families each carry a per-turn cap of 1
+- *Guardrail-cascade total cap:* **not built (ORW-1433).** The nudge families each carry a per-turn cap of 1
   (`frontend/src/agent_loop.py:1642`, `:3683`, `:4244`, `:4695`, `:9623`, `:9624`), the loop-breaker only counts
   repeated identical calls with no text (`agent_loop.py:15001`), and the only aggregate bound is the hard
   `MAX_AGENT_ROUNDS = 50` (`frontend/src/agent_tools.py:25`). There is no single cap on total guardrail re-prompts.
@@ -170,4 +170,4 @@ engine change. Any tab may still SEND anytime and turns still serialize (0064 un
 - *Default-on Thinking accordion (NARR-2):* **true.** `gameBuildShowsThinkingAccordion()` returns true in the game build
   unless an operator hides it (`frontend/static/js/markdown.js:962`), collapsed by default. Pinned by
   `frontend/tests/test_thinking_public_split.py`.
-- *Engine double-buffer:* **still deferred**; see the 2026-12-03 line in ADR 0009 Open-Q #1.
+- *Engine double-buffer:* **still deferred (ORW-1247, the turn contract's world-first step)**; see the 2026-12-03 line in ADR 0009 Open-Q #1.
