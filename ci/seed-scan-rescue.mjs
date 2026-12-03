@@ -36,7 +36,7 @@ if (!missFile || !existsSync(missFile) || !readFileSync(missFile, "utf8").trim()
 // One entry per missed scan (the key is the test file and name, the precondition's words and the sandbox naming).
 const misses = new Map();
 for (const line of readFileSync(missFile, "utf8").split("\n").filter(Boolean)) {
-  const m = JSON.parse(line);
+  let m; try { m = JSON.parse(line); } catch { continue; } // ORW-1445: a torn line is skipped, not fatal
   const had = misses.get(m.key);
   misses.set(m.key, { ...m, n: Math.max(m.n ?? 1, had?.n ?? 1) });
 }
@@ -58,7 +58,8 @@ function probe(m, seeds) {
     child.on("close", () => {
       const found = [];
       for (const f of readdirSync(rec)) for (const l of readFileSync(join(rec, f), "utf8").split("\n").filter(Boolean)) {
-        const { key, seeds: got } = JSON.parse(l);
+        let rec; try { rec = JSON.parse(l); } catch { continue; } // ORW-1445: a torn line is skipped, not fatal
+        const { key, seeds: got } = rec;
         if (key === m.key) for (const s of got) if (!found.includes(s)) found.push(s);
       }
       resolve(found);
