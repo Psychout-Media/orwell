@@ -5102,6 +5102,14 @@ async def do_create_character(
         try:
             prompts = res.get("portraitPrompts") if isinstance(res, dict) else None
             cast = res.get("house") if isinstance(res, dict) else None
+            # ORW-1224: `res["house"]` is the engine's arrival-filtered public view (11 of 15 while the entrances run). Identity seeding and deep authoring need the WHOLE cast: a pass over the 11 re-deals
+            # the unarrived houseguests' heritage and age from a short table and leaves them for a second run. Read the full cast; the met-only view stands when the engine cannot give it.
+            if cast and isinstance(res, dict) and res.get("started"):
+                try:
+                    from src import orwell_cast_authoring as _full_cast_src
+                    cast = await _full_cast_src.whole_cast_or(owner, cast)
+                except Exception:  # failsoft-ok: the met-only view is the old behaviour
+                    pass
             # #1842: engine-computed cast-identity auto-correction diagnostic → wire to health rollup
             cast_coherence = res.get("castCoherence") if isinstance(res, dict) else None
             if cast_coherence and isinstance(cast_coherence, dict):

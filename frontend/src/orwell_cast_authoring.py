@@ -4291,6 +4291,14 @@ async def pipeline_cast_for(owner: Optional[str]) -> Optional[dict]:
     return pc
 
 
+async def whole_cast_or(owner: Optional[str], cast: list) -> list:
+    """ORW-1224: the whole cast for a casting job given the arrival-filtered public view `cast`: the pipeline read when it lists more houseguests, else `cast` unchanged."""
+    full = await pipeline_cast_for(owner)
+    if isinstance(full, dict) and isinstance(full.get("house"), list) and len(full["house"]) > len(cast or []):
+        return full["house"]
+    return cast
+
+
 async def authoring_completeness_for(user: Optional[str]) -> Optional[dict]:
     """{total, authored, missing} for this user's active NPC cast, or None pre-game / engine-down.
 

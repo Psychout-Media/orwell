@@ -592,3 +592,25 @@ describe("0063 — RNG isolation: identity never bends a seeded outcome (the #33
     expect(withDiversity).toBe(withoutDiversity);
   });
 });
+
+describe("ORW-893 - the seeded orientation fits the gender presentation", () => {
+  it("no man is lesbian and no woman is gay across seeds; the queer floor holds", () => {
+    let queer = 0, total = 0;
+    for (let seed = 1; seed <= 120; seed++) {
+      const npcs = startNewGame({ seed, playerName: "The Player" }).npcs;
+      const layer = generateDiversityLayer(seed, npcs);
+      let q = 0;
+      for (const n of npcs) {
+        const pub = layer.public[n.id]!;
+        const o = pub.outOrientation ?? layer.privateOrientations[n.id] ?? "straight";
+        if (pub.genderPresentation === "man") expect(o, `seed ${seed}`).not.toBe("lesbian");
+        if (pub.genderPresentation === "woman") expect(o, `seed ${seed}`).not.toBe("gay");
+        if (pub.genderPresentation === "nonbinary") expect(["gay", "lesbian"], `seed ${seed}`).not.toContain(o);
+        if (o !== "straight" || pub.genderPresentation === "nonbinary") q++;
+        total++;
+      }
+      expect(q, `seed ${seed} queer floor`).toBeGreaterThanOrEqual(MIN_QUEER);
+      queer += q;
+    }
+  });
+});
