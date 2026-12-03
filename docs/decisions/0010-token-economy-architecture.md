@@ -223,7 +223,7 @@ tactical fix surfaced, to land **with** the slices (full list + dispositions in 
   #3). Gate: `frontend/tests/test_adr0010_{token_policy,reasoning_budget}.py`;
 - the Slice-A envelope additionally records the **applied `max_tokens` + `finish_reason`** so an in-season
   capture pinpoints *which* cap truncated a turn (no live repro);
-- the #481 truncation `Continue ▸` affordance reaches **chat mode** too, or its agent-only scope is recorded.
+- the #481 truncation `Continue ▸` affordance reaches **chat mode** too, or its agent-only scope is recorded. ✅ **DONE** (#1505): `chat_routes.py` emits the `truncated` event and `chat.js` handles it; gate `frontend/tests/test_1420_4_continue_chat.py` (source pins).
 
 ## Traceability
 
