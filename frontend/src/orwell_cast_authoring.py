@@ -4133,11 +4133,13 @@ def kickoff_authoring(cast: list[dict], owner: Optional[str],
     `seed` (T0-6) — thread the season seed through when known, so `author_cast` can mint the
     cast-wide FacetLedger. Absent ⇒ authoring runs without ledger steering (byte-identical to before)."""
     async def _runner():
+        claimed = _claim_authoring(owner, [h.get("id") or h.get("name") for h in cast if isinstance(h, dict)])  # ORW-1224
         try:
             await run_authoring(cast, owner, on_authored, write, seed=seed)
         except Exception as e:  # pragma: no cover - defensive
             logger.warning(f"[cast-authoring] background run failed: {e}")
         finally:
+            _release_authoring(owner, claimed)
             if then is not None:
                 try:
                     then()
@@ -4170,6 +4172,26 @@ def kickoff_authoring(cast: list[dict], owner: Optional[str],
 
 AUTHORING_BACKFILL_DEBOUNCE_S = 10 * 60  # one auto-attempt per user per process per window
 _LAST_AUTHORING_BACKFILL_AT: dict = {}
+
+# ORW-1224: ONE authoring run per houseguest per user in flight. The main run (`kickoff_authoring`) and a straggler backfill used to author the same houseguests in parallel (about 26 deep calls for a
+# 15-person cast, last writer wins). Ids a run is authoring are claimed here; a backfill skips what is claimed and a straggler it leaves is picked up by the next poll once the run has ended.
+_AUTHORING_INFLIGHT: dict = {}
+
+
+def _claim_authoring(user: Optional[str], ids) -> set:
+    """Claim the ids not already being authored for this user; returns the ids actually claimed."""
+    held = _AUTHORING_INFLIGHT.setdefault(_safe_user(user), set())
+    mine = {str(i) for i in ids if str(i) not in held}
+    held |= mine
+    return mine
+
+
+def _release_authoring(user: Optional[str], ids) -> None:
+    held = _AUTHORING_INFLIGHT.get(_safe_user(user))
+    if held is not None:
+        held -= {str(i) for i in ids}
+        if not held:
+            _AUTHORING_INFLIGHT.pop(_safe_user(user), None)
 
 
 def _safe_user(user: Optional[str]) -> str:
@@ -4358,7 +4380,15 @@ async def backfill_unauthored(missing_ids: list, user: Optional[str]) -> int:
         except Exception as e:
             logger.info("[cast-authoring] authored re-shoot kick for %s failed: %s", hid, e)
 
-    written = await run_authoring(subset, user, on_authored=_reshoot)
+    # ORW-1224: skip houseguests another run is already authoring (the main run, or an earlier backfill)
+    claimed = _claim_authoring(user, [hg.get("id") or hg.get("name") for hg in subset])
+    subset = [hg for hg in subset if str(hg.get("id") or hg.get("name")) in claimed]
+    if not subset:
+        return 0
+    try:
+        written = await run_authoring(subset, user, on_authored=_reshoot)
+    finally:
+        _release_authoring(user, claimed)
     logger.info("[cast-authoring] backfill for %s: authored %d/%d requested",
                 _safe_user(user), written, len(subset))
     return written
