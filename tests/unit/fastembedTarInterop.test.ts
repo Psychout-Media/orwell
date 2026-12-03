@@ -10,7 +10,7 @@ import { dirname, resolve, sep } from "node:path";
  * WHY THIS EXISTS (a real prod-breaker, 2026-06-27 → 2026-07-14):
  *
  *   tar@7 was a real security bump (CVE-2026-29786 + siblings, issue #1069), so the
- *   `package.json` `overrides.tar` pin MUST stay on the 7.x line. But fastembed@2.1.0's
+ *   `package.json` `overrides.tar` pin MUST stay at or above the security floor (7.x then; 8.0.2 since ORW-1399). But fastembed@2.1.0's
  *   builds do `import tar from "tar"` (ESM) / `__importDefault(require("tar"))` (CJS),
  *   and tar@7 is pure ESM with NO default export — so the ESM entry throws at module
  *   evaluation:
@@ -38,6 +38,18 @@ function parseSemver(v: string): { major: number; minor: number; patch: number }
   return { major, minor, patch };
 }
 
+/**
+ * ORW-1399: the 7.x line is no longer secure. Fourteen advisories on tar (2026-12-02) are patched only from 8.0.0, and one
+ * only from 8.0.2, so the floor is now 8.0.2. tar@8 is still ESM-first with no default export, so the fastembed patch below
+ * is still what makes it load.
+ */
+const TAR_FLOOR = "8.0.2";
+function atOrAboveFloor(v: string): boolean {
+  const a = parseSemver(v);
+  const f = parseSemver(TAR_FLOOR);
+  return a.major !== f.major ? a.major > f.major : a.minor !== f.minor ? a.minor > f.minor : a.patch >= f.patch;
+}
+
 /** Resolve the tar that fastembed itself would load, without tripping fastembed's `exports` gate. */
 function fastembedResolvedTarPkg(): { version: string; type?: string } {
   const reqFromRepo = createRequire(resolve(repoRoot, "package.json"));
@@ -48,18 +60,12 @@ function fastembedResolvedTarPkg(): { version: string; type?: string } {
   return reqFromFastembed("tar/package.json") as { version: string; type?: string };
 }
 
-describe("fastembed ↔ tar interop (secure tar@7 kept, fastembed's default import patched — issue #1591)", () => {
-  it("pins the package.json tar override to the SECURE 7.x line (NOT the CVE-vulnerable 6.x)", () => {
+describe("fastembed ↔ tar interop (secure tar kept, fastembed's default import patched — issue #1591)", () => {
+  it("pins the package.json tar override at or above the security floor (8.0.2; ORW-1399)", () => {
     const pkg = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
     const override: unknown = pkg.overrides?.tar;
     expect(override, "package.json overrides.tar must be set").toBeTruthy();
-    expect(String(override), "tar override must be on the 7.x line — 6.x reintroduces the #1069 CVEs").toMatch(
-      /^7\./,
-    );
-    // Must satisfy the security floor for the 7.x line (the #1069 pin was 7.5.16).
-    const { major, minor, patch } = parseSemver(String(override));
-    expect(major).toBe(7);
-    expect(minor > 5 || (minor === 5 && patch >= 16)).toBe(true);
+    expect(atOrAboveFloor(String(override)), `tar override ${String(override)} is below the ${TAR_FLOOR} security floor`).toBe(true);
   });
 
   it("carries the patch-package machinery: a fastembed patch file + the postinstall hook + patch-package as a RUNTIME dependency", () => {
@@ -96,10 +102,9 @@ describe("fastembed ↔ tar interop (secure tar@7 kept, fastembed's default impo
     expect(pkg.devDependencies?.["patch-package"], "patch-package must NOT be a devDependency").toBeFalsy();
   });
 
-  it("resolves fastembed's tar to the secure 7.x build that exposes the extract API fastembed calls", () => {
+  it("resolves fastembed's tar to a secure build that exposes the extract API fastembed calls", () => {
     const tarPkg = fastembedResolvedTarPkg();
-    const { major } = parseSemver(tarPkg.version);
-    expect(major, `fastembed resolved tar@${tarPkg.version}, expected the 7.x line`).toBe(7);
+    expect(atOrAboveFloor(tarPkg.version), `fastembed resolved tar@${tarPkg.version}, below the ${TAR_FLOOR} security floor`).toBe(true);
 
     // The named `x`/`extract` API fastembed's patched `import * as tar` binds to must exist.
     const reqFromRepo = createRequire(resolve(repoRoot, "package.json"));
@@ -111,7 +116,7 @@ describe("fastembed ↔ tar interop (secure tar@7 kept, fastembed's default impo
     expect(typeof tar.x === "function" || typeof tar.extract === "function").toBe(true);
   });
 
-  it("imports fastembed's ESM entry without the tar 'no default export' error under tar@7 (the exact prod break)", async () => {
+  it("imports fastembed's ESM entry without the tar 'no default export' error under the pinned tar (the exact prod break)", async () => {
     // The literal runtime failure this guards: `import tar from "tar"` throwing
     // "does not provide an export named 'default'". Loading fastembed's entry proves
     // the patched tar import evaluates cleanly (does NOT download or init the ONNX model).
