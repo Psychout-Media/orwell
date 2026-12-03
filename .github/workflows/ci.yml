@@ -506,7 +506,7 @@ jobs:
           node ci/check-shard-union.mjs .shard-manifests --count 10 --exclude 'tests/uat/**' --exclude 'tests/property/juryReach.property.test.ts' --exclude 'tests/property/juryReachAggregate.property.test.ts' --exclude 'tests/property/juryReachShowrunnerReweight.property.test.ts' --exclude 'tests/property/calibrationGradient.property.test.ts' --exclude 'tests/property/calibrationGradientAggregate.property.test.ts' --exclude 'tests/property/calibrationGradientShowrunnerReweight.property.test.ts' --exclude 'tests/calibration/**'
       # The ONLY place the per-directory branch floors (vitest.config.ts) are enforced: one merged measurement over all ten shards.
       - run: >-
-          npx vitest run --merge-reports --coverage.provider=v8 --coverage.include='src/**' --coverage.exclude='src/ports/**' --coverage.exclude='src/main.ts'
+          npx vitest run --merge-reports=.vitest-reports --coverage.provider=v8 --coverage.include='src/**' --coverage.exclude='src/ports/**' --coverage.exclude='src/main.ts'
           --coverage
 
   # ── Deploy smoke ────────────────────────────────────────────────────────────────
