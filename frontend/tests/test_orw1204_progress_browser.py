@@ -190,3 +190,13 @@ def test_browser_offline_event_is_a_reconnect(page):
     assert _state(page) == "reconnecting"
     page.evaluate("() => window.dispatchEvent(new Event('online'))")
     assert _state(page) != "reconnecting"
+
+
+# ── queued in the outbox (offline, or sent while a turn is in flight) ───────
+def test_outbox_held_message_shows_as_queued_in_the_shared_status_then_clears(page):
+    page.evaluate("() => window.dispatchEvent(new CustomEvent('orwell:outbox-changed', { detail: { count: 1, offline: true } }))")
+    assert _state(page) == "queued" and "connection is back" in _text(page)
+    page.evaluate("() => window.dispatchEvent(new CustomEvent('orwell:outbox-changed', { detail: { count: 2, offline: false } }))")
+    assert _state(page) == "queued" and "2 messages" in _text(page) and "turn finishes" in _text(page)
+    page.evaluate("() => window.dispatchEvent(new CustomEvent('orwell:outbox-changed', { detail: { count: 0, offline: false } }))")
+    assert _text(page) is None

@@ -801,6 +801,8 @@ export function _setOutboxDeps(deps) {
   function _updateOutboxStrip() {
     try {
       const n = chatState._sendOutbox.length;
+      // ORW-1204: display-only signal for the shared status line (orwellProgressWire.js); changes nothing queued or sent.
+      try { window.dispatchEvent(new CustomEvent('orwell:outbox-changed', { detail: { count: n, offline: !_outboxOnline() } })); } catch (_) {}
       if (n < 2) {
         if (_outboxNotice) {
           try { _outboxNotice.hide(); } catch (_) {}
