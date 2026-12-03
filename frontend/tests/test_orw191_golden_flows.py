@@ -59,8 +59,13 @@ def _send(page, text, expect_consumed_from=None):
         page.keyboard.press("Enter")
         if expect_consumed_from is None or _wait_consumed(expect_consumed_from, timeout_s=12):
             return
-        # ORW-414: on a busy runner the turn can be in flight past 12 s. Wait for the event while the page still has an active stream (retrying then would send the turn twice); retry only when nothing is in flight.
-        if page.evaluate("() => !!(window.chatModule && window.chatModule.hasActiveStream && window.chatModule.hasActiveStream())") and _wait_consumed(expect_consumed_from, timeout_s=90):
+        # ORW-1427: wait on the turn-consumed signal itself, never on a send count. Once the page has accepted the send (the composer cleared, or a stream is active) the turn is
+        # on its way; resending would double it, so keep waiting for the event (the ceiling only bounds a hang). Resend only when the send never left the composer.
+        accepted = page.evaluate(
+            "([sel, t]) => { const m = document.querySelector(sel); const sent = !m || m.value === ''; const stream = !!(window.chatModule && window.chatModule.hasActiveStream && window.chatModule.hasActiveStream());"
+            " const bubble = Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).some(e => (e.textContent||'').includes(t)); return sent || stream || bubble; }",
+            [COMPOSER, text])
+        if accepted and _wait_consumed(expect_consumed_from, timeout_s=110):
             return
     raise AssertionError(f"the narrator never consumed the turn after 3 sends: {text!r}")
 

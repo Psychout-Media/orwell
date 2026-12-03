@@ -1,0 +1,54 @@
+"""ORW-1224 (PROD, 12-01): the last casting answer took 20-29 s because (1) the cast identity was seeded twice and (2) the inline house-ready grace was spent when authoring had only just started.
+
+Same setup as the ORW-971 gate-ON season start (real `do_create_character`, real gate, a fake engine and model; no author warm ran during the interview, so the no-prewarm fallback runs).
+Pinned: (1) when the ORW-480 belt already seeded this cast's identity, the fallback goes straight to authoring and does not seed again (the second seed ran on the engine's arrival-filtered view and re-dealt the
+unarrived houseguests' heritage and age); a cast not yet seeded is still seeded exactly once. (2) with no author warm, the holding card returns at once instead of waiting the inline grace. Roles only."""
+import asyncio
+import importlib
+import time
+
+import pytest
+
+from test_orw971_gate_on_season_start import eng, _start  # noqa: F401  (fixtures)
+
+ti = importlib.import_module("src.tool_implementations")
+ca = importlib.import_module("src.orwell_cast_authoring")
+cid = importlib.import_module("src.orwell_cast_identity")
+
+
+def _count(monkeypatch):
+    calls = {"identity": 0, "authoring": 0}
+
+    def kick_identity(cast, owner=None, then=None, seed=None, **k):
+        calls["identity"] += 1
+        if then:
+            then()
+    monkeypatch.setattr(cid, "kickoff_identity", kick_identity)
+    monkeypatch.setattr(ca, "kickoff_authoring", lambda *a, **k: calls.__setitem__("authoring", calls["authoring"] + 1))
+    return calls
+
+
+def test_an_identity_the_belt_already_seeded_is_not_seeded_again(eng, run, monkeypatch):
+    calls = _count(monkeypatch)
+    monkeypatch.setattr(cid, "applied_for", lambda owner, seed: True)
+    run(_start())
+    assert calls["identity"] == 0, "the fallback seeded a cast whose identity was already applied"
+    assert calls["authoring"] == 1, "authoring still starts, once"
+
+
+def test_a_cast_not_yet_seeded_is_seeded_once(eng, run, monkeypatch):
+    calls = _count(monkeypatch)
+    monkeypatch.setattr(cid, "applied_for", lambda owner, seed: False)
+    run(_start())
+    assert calls["identity"] == 1
+
+
+def test_with_no_author_warm_the_holding_card_does_not_wait_the_inline_grace(eng, run, monkeypatch):
+    _count(monkeypatch)
+    monkeypatch.setattr(cid, "applied_for", lambda owner, seed: False)
+    monkeypatch.setattr(ca, "_HOUSE_READY_INLINE_S", 4.0)
+    t0 = time.time()
+    first = run(_start())
+    took = time.time() - t0
+    assert first["started"] is False and first["castingHouse"]["state"] == "authoring"
+    assert took < 2.0, f"the holding card waited {took:.1f}s for an inline grace that cannot be met"

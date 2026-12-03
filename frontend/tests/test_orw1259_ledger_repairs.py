@@ -62,7 +62,7 @@ def test_a_multi_chunk_withhold_is_one_line_and_the_total_equals_what_was_not_sh
     caplog.set_level(logging.INFO)
     more = "A second tail sentence follows here. And a third one closes it. "
     sent = [o408.CLEAN_A, o408.BAD, o408.TAIL, more]
-    emitted, cont, stored, _ = o408._drive(monkeypatch, rounds_scripts=[{"deltas": sent}], redo="", owner=_OWNER)
+    emitted, cont, stored, _ = o408._drive(monkeypatch, rounds_scripts=[{"deltas": sent}], redo="", owner=_OWNER, hold_off=True)
     removed = len("".join(sent)) - len(emitted)
     snap = guard_cuts.ledger_snapshot(_OWNER)
     assert snap["predisplay-withhold"]["cuts"] == 1
@@ -73,7 +73,7 @@ def test_a_multi_chunk_withhold_is_one_line_and_the_total_equals_what_was_not_sh
 
 def test_a_withhold_followed_by_a_redo_is_marked_as_a_rewrite(monkeypatch):
     sent = [o408.CLEAN_A, o408.BAD, o408.TAIL]
-    o408._drive(monkeypatch, rounds_scripts=[{"deltas": sent}], redo=o408.REDO.strip(), owner=_OWNER)
+    o408._drive(monkeypatch, rounds_scripts=[{"deltas": sent}], redo=o408.REDO.strip(), owner=_OWNER, hold_off=True)
     assert guard_cuts.ledger_snapshot(_OWNER)["predisplay-withhold"]["chars"] == len("".join(sent)) - len(o408.CLEAN_A.rstrip())  # everything after the shown first sentence, its held space included
 
 

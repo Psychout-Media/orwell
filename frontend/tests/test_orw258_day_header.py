@@ -36,13 +36,22 @@ def test_orw479_the_header_says_early_morning_when_the_status_does():
     assert ch._format_game_moment({**_state("nominations", "evening"), "earlyMorning": True}) == "Week 1 · Nominations · Evening"
 
 
-def test_orw705_day_two_before_the_first_hoh_names_the_hoh_not_the_premiere():
-    # PT-11: the engine phase stays `premiere` through Day 2 until the first HOH STARTS; the stamp named "Premiere" on a Day-2 morning.
+def test_orw705_day_two_before_the_first_hoh_names_the_premiere_like_the_panel():
+    # ORW-1393 / ORW-1162 (Coordinator ruling 12-03; amends PT-11/ORW-705): the engine's headerPhase is the one source for the stamp AND the panel; until the first HOH is called it is the premiere, not the comp hours away.
     s = _state("premiere", "morning")
     s["dayNumber"] = 2
     s["daySchedule"]["next"] = "hoh-competition"
-    s["daySchedule"]["headerPhase"] = "hoh-competition"  # ORW-775: the engine applies the PT-11 rule (tests/unit/headerPhase775.test.ts)
-    assert ch._format_game_moment(s) == "Week 1 · HOH competition · Morning"
+    s["daySchedule"]["headerPhase"] = "premiere"
+    assert ch._format_game_moment(s) == "Week 1 · Premiere · Morning"
+
+
+def test_orw705_once_the_first_hoh_is_called_the_stamp_names_the_hoh():
+    s = _state("premiere", "afternoon")
+    s["dayNumber"] = 2
+    s["daySchedule"]["next"] = "hoh-competition"
+    s["daySchedule"]["due"] = True
+    s["daySchedule"]["headerPhase"] = "hoh-competition"
+    assert ch._format_game_moment(s) == "Week 1 · HOH competition · Afternoon"
 
 
 def test_orw705_the_premiere_night_itself_still_reads_premiere():

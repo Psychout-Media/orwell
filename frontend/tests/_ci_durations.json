@@ -1104,7 +1104,7 @@
  "test_orw734a_wait_time.py": 0.4,
  "test_orw738_blank_announcement_line.py": 0.08,
  "test_orw739_start_choice.py": 0.08,
- "test_orw740a_header_after_ceremony.py": 0.1,
+ "test_orw740a_header_after_ceremony.py": 317,
  "test_orw740b_event_room.py": 0.14,
  "test_orw740b_event_room_real_loop.py": 50.18,
  "test_orw747_retro_leftovers.py": 0.04,
