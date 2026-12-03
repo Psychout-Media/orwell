@@ -10325,8 +10325,9 @@ class _HeldReply:
     plain line from the engine's facts goes out instead (except a narrator outage, which the route handles as aired-nothing). One `[held-reply]` log line per turn."""
     _FLUSH_BEFORE = ("metrics",)  # the ONE release point: the turn's metrics follow every check and belt that can alter the reply ("truncated" / "rounds_exhausted" come before the overclaim belt)
 
-    def __init__(self, owner):
+    def __init__(self, owner, armed: bool = True):
         self.owner, self.text, self.redo, self.fallback = owner, "", 0, False
+        self.armed = armed  # ORW-1351: a casting turn starts UNARMED (pure pass-through, as before) and arms when the finalize lands, so the move-in narration is held
         self.t0 = self.t_beat = time.monotonic()
         self.t_delivered = None
         self.ttft = None
@@ -10378,6 +10379,12 @@ class _HeldReply:
                 d = json.loads(evt[6:])
             except Exception:
                 d = None
+        if not self.armed:
+            if isinstance(d, dict) and d.get("type") == _HELD_EVT and d.get("arm"):
+                self.armed = True
+                self.t0 = self.t_beat = time.monotonic()
+                return []
+            return [evt]
         if evt.startswith("data: [DONE]"):
             out = self._flush() + [evt]
             self._log()
@@ -10417,6 +10424,8 @@ class _HeldReply:
         return [evt]
 
     def finish(self) -> list:
+        if not self.armed:
+            return []
         out = self._flush() if self.text.strip() else []  # the never-empty line is applied at the turn's closing events ([DONE] always comes); a stream cut short adds nothing new
         self._log()
         return out
@@ -10499,8 +10508,11 @@ async def stream_agent_loop(*args, **kwargs) -> AsyncGenerator[str, None]:
     except Exception as _e:  # failsoft-ok: accounting only
         logger.debug("ORW-1014: ledger row baseline failed: %s", _e)
     _held = _HeldReply(kwargs.get("owner")) if _hold_until_checked(kwargs.get("game_mode")) else None  # ORW-1235
+    _hold_arm = False
+    if _held is None and kwargs.get("game_mode") == "casting" and _hold_until_checked(True):  # ORW-1351: the hand-off turn is a casting turn; held only once the finalize lands
+        _held, _hold_arm = _HeldReply(kwargs.get("owner"), armed=False), True
     try:
-        async for _evt in _stream_agent_loop_impl(*args, _ledger_turn_tokens=_ledger_tokens, _hold_prose=_held is not None, **kwargs):
+        async for _evt in _stream_agent_loop_impl(*args, _ledger_turn_tokens=_ledger_tokens, _hold_prose=_held is not None and not _hold_arm, _hold_arm=_hold_arm, **kwargs):
             for _out in ((await _held.feed(_evt)) if _held is not None else (_evt,)):
                 if _ttfw_rec is not None and _ttfw_rec.t_first_word is None:
                     _ttfw.note_stream_event(_ttfw_rec, _out)
@@ -10595,6 +10607,7 @@ async def _stream_agent_loop_impl(
     tool_policy: Optional[ToolPolicy] = None,
     _is_teacher_run: bool = False,
     _ledger_turn_tokens: Optional[list] = None,  # ORW-435: the public wrapper's list; the turn's sync-ledger window token is appended so the wrapper's `finally` can always close it
+    _hold_arm: bool = False,  # ORW-1351: a casting turn's hold is armed by the loop itself once the finalize lands
     _hold_prose: bool = False,  # ORW-1235: the public wrapper holds this turn's prose until it is checked (nothing reaches the player early), so a failed draft is replaced whole
 ) -> AsyncGenerator[str, None]:
     """Streaming agent loop generator.
@@ -14829,6 +14842,9 @@ async def _stream_agent_loop_impl(
                                     # opener refire covers this path too. Safe to set even though the purge
                                     # below runs inline (guarded on `_pregame_purged`, already True next line).
                                     _casting_finalized_this_turn = True
+                                    if _hold_arm and not _hold_prose:
+                                        _hold_prose = True
+                                        yield f'data: {json.dumps({"type": _HELD_EVT, "arm": 1})}\n\n'
                                     if _visible_chars_at_finalize is None:
                                         _visible_chars_at_finalize = len(full_response.strip())
                                     # #1312 (Vault Wall): the season just went live THIS turn — purge the
@@ -15362,6 +15378,9 @@ async def _stream_agent_loop_impl(
                     _cc_view = {}
                 if isinstance(_cc_view, dict) and _cc_view.get("started") and not _cc_view.get("createRefused"):
                     _casting_finalized_this_turn = True
+                    if _hold_arm and not _hold_prose:
+                        _hold_prose = True
+                        yield f'data: {json.dumps({"type": _HELD_EVT, "arm": 1})}\n\n'
                     if _visible_chars_at_finalize is None:
                         _visible_chars_at_finalize = len(full_response.strip())
             # The game advanced: clear any persisted stall escalation for this game so the

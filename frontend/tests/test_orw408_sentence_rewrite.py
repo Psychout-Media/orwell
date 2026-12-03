@@ -31,7 +31,7 @@ def _rewrite_on(monkeypatch):
     """The rewrite ships OFF by default; these tests exercise it, so turn it on (a test that needs it off sets the flag itself)."""
     monkeypatch.setenv("ORWELL_PREDISPLAY_REWRITE", "1")
 
-def _drive(monkeypatch, *, rounds_scripts, redo="", state=STATE, tool_calls=None, flag=None, owner="orw408", extra=None, status=None, engine_state=None, hold_off=False):
+def _drive(monkeypatch, *, rounds_scripts, redo="", state=STATE, tool_calls=None, flag=None, owner="orw408", extra=None, status=None, engine_state=None, hold_off=False, game_mode="game"):
     """Returns (emitted_text, continuation_calls, stored_round_texts, n_rounds). `extra` (a dict) is filled with: runs (tool blocks executed), chunks (every raw SSE chunk), cont_kwargs,
     and may carry `redo_delay_s` (the stubbed continuation takes that long)."""
     extra = extra if extra is not None else {}
@@ -101,7 +101,7 @@ def _drive(monkeypatch, *, rounds_scripts, redo="", state=STATE, tool_calls=None
 
     async def fake_exec(block, **kw):
         extra["runs"].append(block.tool_type)
-        return block.tool_type, {"output": "{}", "exit_code": 0}
+        return block.tool_type, {"output": extra.get("exec_output", "{}"), "exit_code": 0}
     monkeypatch.setattr(al, "execute_tool_block", fake_exec)
 
     stored = []
@@ -118,7 +118,7 @@ def _drive(monkeypatch, *, rounds_scripts, redo="", state=STATE, tool_calls=None
         async for chunk in al.stream_agent_loop(
             OR_URL, "z-ai/glm-4.7",
             [{"role": "system", "content": "narrator"}, {"role": "user", "content": "I wait."}],
-            max_rounds=3, game_mode="game", owner=owner, pinned_tools={"advanceGame"},
+            max_rounds=3, game_mode=game_mode, owner=owner, pinned_tools={"advanceGame"},
         ):
             out.append(chunk)
         return out
