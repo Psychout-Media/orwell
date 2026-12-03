@@ -209,6 +209,11 @@ snapshot skew:
    the reshuffle in lockstep with the gadget (a single-source-of-truth win the FE-freeze cannot give).
    Until then the FE-freeze stands.
 
+   **Verified 2026-12-03 (ORW-748):** still deferred and still true as written. The engine has no displayed/live
+   presence split (`src/engine/presence.ts`, `liveSeason.ts` and `GameSession.ts` carry no displayed-occupancy map), and
+   the FE-freeze stands. Pinned by `frontend/tests/test_adr0009_d1_freeze.py` (freeze view, model-moved and player-recenter
+   fall back to live) and the D4 dual-map guard. Neither revisit trigger is recorded as met.
+
 ## Verification (roadmap R4, #1415 — 2026-07-12)
 
 The R4 roadmap item verified this ADR under stress and folded in the audit's F-S4-F suspicion. No
