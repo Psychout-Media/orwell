@@ -64,14 +64,14 @@ describe("ORW-1159: the conversation tether", () => {
       expect(staysThrough(s, a, 40, seed), `seed ${seed}`).toBe(true);
     }
   });
-  it("the tether expires by itself: after the talk lulls (past the last two replies) the houseguest is free to go", () => {
+  it("the tether expires by itself: after the talk lulls (past the last three replies) the houseguest is free to go", () => {
     let leftSomewhere = 0;
     for (const seed of SEEDS) {
       const { sb, s, npcs } = setup(seed);
       const a = npcs[0]!;
       s.presence.set(a, "kitchen"); s.presenceBase?.set(a, "kitchen");
       sb.session.recordHouseguestMove(a, "living-room");
-      for (const id of ["m2", "m3", "m4"]) sb.session.noteMessage({ messageId: id }); // three more replies with no talk to them
+      for (const id of ["m2", "m3", "m4", "m5"]) sb.session.noteMessage({ messageId: id }); // four more replies with no talk to them
       if (!staysThrough(s, a, 60, seed)) leftSomewhere++;
     }
     expect(leftSomewhere).toBeGreaterThan(0);

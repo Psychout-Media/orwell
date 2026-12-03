@@ -6372,19 +6372,25 @@ async def do_form_alliance(content: str, owner: Optional[str] = None) -> Dict:
 async def do_join_alliance(content: str, owner: Optional[str] = None) -> Dict:
     """Feature 0107 Phase B — the player ACCEPTS an NPC's pitch and joins their named alliance. The
     ENGINE is the single authority: only a live pitch the player is close enough to the founder for
-    takes. We only forward {allianceId}."""
+    takes. We only forward {allianceId} and/or {inviter}, plus the optional name."""
     from src import orwell_engine
     try:
         args = _parse_tool_args(content)
     except ValueError:
         return {"error": "Invalid JSON arguments", "exit_code": 1}
     alliance_id = (args.get("allianceId") or args.get("alliance_id") or "").strip()
-    if not alliance_id:
-        return {"error": "allianceId (from gameStatus.alliancePitches) is required", "exit_code": 1}
+    inviter = str(args.get("inviter") or "").strip()  # ORW-1188: the houseguest who invited the player and heard the yes
+    if not alliance_id and not inviter:
+        return {"error": "allianceId (from gameStatus.alliancePitches) or inviter (the houseguest who invited the player) is required", "exit_code": 1}
     try:
         name = str(args.get("name") or "").strip()
         # ORW-509: the narrator may author the group's own name at the moment the player is let in; forwarded only when given (the engine reads it with its naming rules).
-        res = await (orwell_engine.join_alliance(alliance_id, user=owner, name=name) if name else orwell_engine.join_alliance(alliance_id, user=owner))
+        kw: dict = {"user": owner}
+        if name:
+            kw["name"] = name
+        if inviter:
+            kw["inviter"] = inviter
+        res = await orwell_engine.join_alliance(alliance_id, **kw)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
