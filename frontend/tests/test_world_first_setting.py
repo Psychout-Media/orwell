@@ -42,16 +42,18 @@ def _walk(x):
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: unset is ON now; these cases test the setting off
     monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
 
 
-def test_default_off_and_on_values(monkeypatch):
-    assert settings.world_first_enabled() is False
+def test_default_on_and_off_values(monkeypatch):
+    # ORW-1247: ON for the shipped game when unset (Ryne, 2026-12-03: built means on); only a false value turns it off.
+    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    assert settings.world_first_enabled() is True
     for v in ("1", "true", "yes", "on", "ON"):
         monkeypatch.setenv("ORWELL_WORLD_FIRST", v)
         assert settings.world_first_enabled() is True
-    for v in ("0", "false", "no", "off", "", "banana"):
+    for v in ("0", "false", "no", "off", "OFF", ""):
         monkeypatch.setenv("ORWELL_WORLD_FIRST", v)
         assert settings.world_first_enabled() is False
 
