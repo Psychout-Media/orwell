@@ -130,3 +130,18 @@ describe("ORW-1160: exits are handed to the narrator", () => {
     expect(renderGameContext(sb.session.getGameState())).not.toContain("JUST LEFT");
   });
 });
+
+describe("ORW-1252: a departure of someone who was in the talk is marked mid-talk (the season report counts these)", () => {
+  type Left = Array<{ id: string; midTalk?: true }>;
+  it("a houseguest tethered at the send is marked midTalk when they leave; one who was not in the talk is not", () => {
+    const { sb, s, npcs } = setup();
+    const [talking, bystander] = [npcs[0]!, npcs[1]!];
+    for (const id of [talking, bystander]) { s.presence.set(id, "living-room"); s.presenceBase?.set(id, "living-room"); }
+    sb.session.noteMessage({ messageId: "m2", withIds: [talking] } as { messageId: string }); // a scene with them: the tether holds them
+    sb.session.noteMessage({ messageId: "m3" }); // the next send: the roster is frozen with the talk held
+    s.presence.set(talking, "kitchen"); s.presence.set(bystander, "kitchen"); // both walk out (as a strong reason would take them)
+    const left = (sb.session.whereabouts()!.sinceSend as { left?: Left }).left!;
+    expect(left.find((l) => l.id === talking)?.midTalk).toBe(true);
+    expect(left.find((l) => l.id === bystander)?.midTalk).toBeUndefined();
+  });
+});

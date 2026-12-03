@@ -1440,6 +1440,7 @@ export class GameSessionAdapter implements GameSession {
     // not treat a houseguest who walked in AFTER the player spoke as a witness. A frozen copy; cleared if the player changes rooms; replaced by the next send.
     const nowOcc = this.witnessOccupancy();
     this.sendOccupancy = nowOcc ? new Map(nowOcc) as Occupancy : null;
+    this.sendTalking = this.live?.playedGame === true ? this.tetheredIds() : null; // ORW-1252: who was held in an active talk with the player at send; a later departure of theirs is a mid-talk departure (counted, and voiced or not, in the season report)
     this.sendAwake = this.awakeNow() ? new Set(this.awakeNow()!) : null; // ORW-249 (#2321): who was visibly UP at send, frozen BEFORE the clock step below can put someone to bed
     this.messageMode = true;
     this.ensurePremiereClock(); // ORW-116: a player talking during the premiere starts the clock (afternoon) - never a later jump
@@ -2040,6 +2041,8 @@ export class GameSessionAdapter implements GameSession {
   private playerEntryTurn: number | undefined;
   /** The awake set frozen with `sendOccupancy` (null = the clock was off, everyone visible). Memory-only. */
   private sendAwake: Set<EntityId> | null = null;
+  /** ORW-1252: who was in an active talk with the player (tethered) when the player sent the latest message. Memory-only, replaced by the next send, cleared with `sendAwake`. */
+  private sendTalking: Set<EntityId> | null = null;
   /**
    * The occupancy the WITNESS grounding reads for a recorded scene: the send-time roster while it still applies (the player is still in the room they sent from), else the live witness occupancy.
    * Anyone who arrived after the player spoke is placed elsewhere here, so the engine drops them as a phantom witness; anyone who was there and left still heard it.
@@ -9332,7 +9335,7 @@ export class GameSessionAdapter implements GameSession {
     this.presenceBase?.set(me, dest);
     (this.presenceTenure ??= new Map()).set(me, 0); // a fresh arrival
     this.sendOccupancy = null; // ORW-249 (#2321): the frozen send-time roster dies at the FIRST room change, so leaving and returning during one reply cannot revive it
-    this.sendAwake = null;
+    this.sendAwake = null; this.sendTalking = null;
     if (dest === "hoh-room") this.noteHohVisit(); // ORW-1076
     this.noteRoomEntry(dest); // ORW-654 / 0206: the first entry into a room is a one-time card
     this.detectWalkIn(dest); // ORW-473: walking in on a private talk
@@ -9687,7 +9690,7 @@ export class GameSessionAdapter implements GameSession {
     live.talkHold = { npc, room: dest, until: now + TALK_ALONE.holdHours, private: priv };
     if (priv && dest !== here) this.movePlayer(dest); // the player walks there too (one move, witnessed along the way like any other)
     if (theirRoom !== dest) { this.presence.set(npc, dest); this.presenceBase?.set(npc, dest); this.presenceTenure?.set(npc, 0); this.presenceZone?.delete(npc); }
-    this.sendOccupancy = null; this.sendAwake = null; // they are here now: the scene that follows is theirs, not the roster the player spoke to
+    this.sendOccupancy = null; this.sendAwake = null; this.sendTalking = null; // they are here now: the scene that follows is theirs, not the roster the player spoke to
     if (live.talkAsk?.npc === npc) delete live.talkAsk;
     this.noteConversationPartners([npc]);
     this.persist();
@@ -9715,7 +9718,7 @@ export class GameSessionAdapter implements GameSession {
     if (dest === null) return finish({ outcome: "occupied" });
     live.talkHold = { npc: PLAYER, room: dest, until: this.absHour() + TALK_ALONE.holdHours, private: true, alone: true }; // written before the walk (ORW-836): the walk's tick must not seat anyone into the room
     if (dest !== here) this.movePlayer(dest);
-    this.sendOccupancy = null; this.sendAwake = null;
+    this.sendOccupancy = null; this.sendAwake = null; this.sendTalking = null;
     this.convoPartners = null; // nobody is in a talk with the player now: the calm-presence hold must not keep a houseguest beside them
     this.convoTether.clear();
     this.persist();
@@ -11476,12 +11479,12 @@ export class GameSessionAdapter implements GameSession {
    * destination is named only for a room the player could watch them step into (next door). Engine moves, schedule pulls and production calls all end here; a move the narrator made itself is already in the prose and
    * is never in this list (the roster is re-frozen at each send, after it). Names, rooms and a plain reason; no ids in prose, no numbers.
    */
-  private departuresFromRoom(me: EntityId, room: Room, sent: Occupancy): Array<{ id: EntityId; name: string; to?: string; toName?: string; why?: string }> {
+  private departuresFromRoom(me: EntityId, room: Room, sent: Occupancy): Array<{ id: EntityId; name: string; to?: string; toName?: string; why?: string; midTalk?: true }> {
     if (!this.presence) return [];
     const evicted = new Set(this.live?.evictionOrder ?? []);
     const diary = this.diaryAwayIds();
     const awakeNow = this.awakeNow();
-    const out: Array<{ id: EntityId; name: string; to?: string; toName?: string; why?: string }> = [];
+    const out: Array<{ id: EntityId; name: string; to?: string; toName?: string; why?: string; midTalk?: true }> = [];
     for (const [id, where] of sent) {
       if (where !== room || id === me || evicted.has(id) || (this.sendAwake && !this.sendAwake.has(id))) continue;
       const now = this.presence.get(id);
@@ -11492,7 +11495,7 @@ export class GameSessionAdapter implements GameSession {
       const thisMsg = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1] : undefined;
       const cue = !called && this.worldFirstTurn !== null ? [...this.roomEvents].reverse().find((e) => e.id === id && e.to === now && e.msg === thisMsg)?.cue : undefined; // only THIS turn's move of this houseguest (a recency check) // S3: the public cue of the recorded move, when the setting is on
       const why = called ? "production called them to the Diary Room" : awakeNow && !awakeNow.has(id) ? "turning in for the night" : cue;
-      out.push({ id, name: this.nameOf(id), ...(near && dest ? { to: dest, toName: this.roomRefOf(dest) } : {}), ...(why ? { why } : {}) });
+      out.push({ id, name: this.nameOf(id), ...(near && dest ? { to: dest, toName: this.roomRefOf(dest) } : {}), ...(why ? { why } : {}), ...(this.sendTalking?.has(id) ? { midTalk: true as const } : {}) }); // ORW-1252: midTalk = they were in an active talk with the player at send
     }
     return out;
   }

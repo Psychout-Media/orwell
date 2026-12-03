@@ -299,3 +299,33 @@ def test_counters_are_a_separate_field_and_never_enter_the_belts():
     assert ledger.get_belt_totals("p") == {}
     r = ledger.accuracy_report("p")
     assert r["redoTurns"] == 1 and r["fallbackLineTurns"] == 1
+
+
+def test_mid_talk_departures_are_counted_and_the_voiced_share_is_reported():
+    """Ryne 12-03: the season report counts mid-talk departures (a houseguest in an active talk with the player leaves), target 100% voiced."""
+    _turn(counters={"exits-handed": 3, "exits-unvoiced": 1, "exits-midtalk": 2, "exits-midtalk-unvoiced": 1})
+    _turn(counters={"exits-handed": 1, "exits-midtalk": 1})
+    _turn()
+    r = ledger.accuracy_report("p")
+    assert r["exitsHanded"] == 4 and r["exitsUnvoiced"] == 1 and r["exitsVoicedRate"] == 0.75
+    assert r["midTalkDepartures"] == 3 and r["midTalkUnvoiced"] == 1 and r["midTalkVoicedRate"] == 0.667
+
+
+def test_no_exits_means_no_rate_not_a_perfect_one():
+    _turn()
+    r = ledger.accuracy_report("p")
+    assert r["midTalkDepartures"] == 0 and r["midTalkVoicedRate"] is None and r["exitsVoicedRate"] is None
+    line = importlib.import_module("src.orwell_accuracy_report").format_line("p", "s1", r)
+    assert "mid-talk departures 0 (voiced n/a, target 100%)" in line
+
+
+def test_check_exits_voiced_counts_what_it_was_handed_and_what_the_reply_missed():
+    ch = importlib.import_module("routes.chat_helpers")
+    ch.note_exits_for_voicing("p", {"sinceSend": {"left": [
+        {"id": "a", "name": "Alpha Seat", "toName": "the kitchen", "midTalk": True},
+        {"id": "b", "name": "Bravo Desk", "toName": "the garden"}]}})
+    ch.check_exits_voiced("p", "Alpha Seat mutters something and walks out to the kitchen.")  # Alpha voiced, Bravo not
+    _turn()
+    r = ledger.accuracy_report("p")
+    assert (r["exitsHanded"], r["exitsUnvoiced"]) == (2, 1)
+    assert (r["midTalkDepartures"], r["midTalkUnvoiced"]) == (1, 0) and r["midTalkVoicedRate"] == 1.0
