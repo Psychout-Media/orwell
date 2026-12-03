@@ -193,7 +193,7 @@ pillow==13.0.0
     # via
     #   fastembed
     #   qrcode
-playwright==1.65.2
+playwright==1.56.0
     # via -r requirements.txt
 pluggy==1.7.0
     # via pytest
