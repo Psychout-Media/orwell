@@ -12409,6 +12409,8 @@ async def _stream_agent_loop_impl(
                                             _pd_wall_case = False
                                             from src.predisplay_check import split_at_first_conflict as _pd_split_fn
                                             _pd_split = _pd_split_fn(_guarded_text, owner, in_quote=_pd_qopen(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
+                                            if _pd_split is not None:
+                                                _pd_whole = bool(_hold_prose)  # ORW-1352: a hard-fact conflict under the hold redoes the WHOLE reply too: a kept prefix plus a continuation is two generations glued without a seam
                                             if _pd_split is None and _pw_in != _guarded_text:  # ORW-408: the presence wall cut a sentence: redo it once rather than show the hole
                                                 from src.predisplay_check import split_at_wall_drop as _pd_wall_fn
                                                 _pd_split = _pd_wall_fn(_pw_in, _guarded_text, owner)
@@ -12943,6 +12945,8 @@ async def _stream_agent_loop_impl(
             except Exception:  # failsoft-ok: the correction goes without the extra line
                 _qc_truth = ""
             messages.append({"role": "system", "content": _QUESTION_CUT_RETRY + _qc_truth})
+            if _hold_prose and _round_emitted_text:  # ORW-1352: held, so the re-voice REPLACES this round's draft (never two generations glued with a paragraph break)
+                yield f'data: {json.dumps({"type": _HELD_EVT, "discard": _round_emitted_text, "redo": 1})}\n\n'
             yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
             continue
 
@@ -12953,6 +12957,8 @@ async def _stream_agent_loop_impl(
                 _scene_cut_retry_used = True
                 logger.info(f"[orwell] scene cut left only the cutaway — one in-turn re-voice from the engine truth round {round_num} user={owner}")
                 messages.append({"role": "system", "content": _cut_retry})
+                if _hold_prose and _round_emitted_text:  # ORW-1352: held: the re-voice replaces this round's draft
+                    yield f'data: {json.dumps({"type": _HELD_EVT, "discard": _round_emitted_text, "redo": 1})}\n\n'
                 yield f'data: {json.dumps({"type": "agent_step", "round": round_num + 1})}\n\n'
                 continue
 

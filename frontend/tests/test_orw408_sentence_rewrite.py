@@ -18,11 +18,20 @@ REDO = "Everyone else keeps their voices low. "
 
 
 @pytest.fixture(autouse=True)
+def _hold_off(monkeypatch):
+    """ORW-1352: this file pins the STREAMING rewrite (a kept prefix plus ONE continuation). Under the hold (game_hold_until_checked, the default) the reply is redone whole instead
+    (test_orw1235_whole_reply.py), so the streaming behaviour is exercised with the hold turned off."""
+    from src import settings as st
+    real = st.get_setting
+    monkeypatch.setattr(st, "get_setting", lambda k, d=None: False if k == "game_hold_until_checked" else real(k, d))
+
+
+@pytest.fixture(autouse=True)
 def _rewrite_on(monkeypatch):
     """The rewrite ships OFF by default; these tests exercise it, so turn it on (a test that needs it off sets the flag itself)."""
     monkeypatch.setenv("ORWELL_PREDISPLAY_REWRITE", "1")
 
-def _drive(monkeypatch, *, rounds_scripts, redo="", state=STATE, tool_calls=None, flag=None, owner="orw408", extra=None, status=None, engine_state=None):
+def _drive(monkeypatch, *, rounds_scripts, redo="", state=STATE, tool_calls=None, flag=None, owner="orw408", extra=None, status=None, engine_state=None, hold_off=False):
     """Returns (emitted_text, continuation_calls, stored_round_texts, n_rounds). `extra` (a dict) is filled with: runs (tool blocks executed), chunks (every raw SSE chunk), cont_kwargs,
     and may carry `redo_delay_s` (the stubbed continuation takes that long)."""
     extra = extra if extra is not None else {}
@@ -37,6 +46,10 @@ def _drive(monkeypatch, *, rounds_scripts, redo="", state=STATE, tool_calls=None
     import src.llm_core as lc
 
     monkeypatch.delenv("ORWELL_GAME_BUILD", raising=False)
+    if hold_off:  # ORW-1352: these tests pin the STREAMING rewrite (a kept prefix plus ONE continuation); under the hold (the default) the reply is redone whole (test_orw1235_whole_reply.py)
+        from src import settings as _st
+        _real_gs = _st.get_setting
+        monkeypatch.setattr(_st, "get_setting", lambda k, d=None: False if k == "game_hold_until_checked" else _real_gs(k, d))
     if flag is not None:
         monkeypatch.setenv("ORWELL_PREDISPLAY_REWRITE", flag)
     monkeypatch.setattr(ti, "get_tool_index", lambda: None)

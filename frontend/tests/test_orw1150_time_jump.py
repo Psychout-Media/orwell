@@ -62,7 +62,7 @@ def test_every_new_fact_has_a_correction():
 
 def test_the_live_stream_withholds_the_jump_and_redoes_it_once_with_the_clock(monkeypatch):
     redo = "You lie in the dark and the house settles around you. "
-    emitted, cont, stored, _ = _drive(monkeypatch, rounds_scripts=[{"deltas": [CLEAN_A, JUMP, TAIL]}], redo=redo, state=NIGHT)
+    emitted, cont, stored, _ = _drive(monkeypatch, rounds_scripts=[{"deltas": [CLEAN_A, JUMP, TAIL]}], redo=redo, state=NIGHT, hold_off=True)
     assert "next morning" not in emitted and "for hours" not in emitted
     assert emitted.strip() == (CLEAN_A + redo).strip() and stored[0] == emitted.strip()
     assert len(cont) == 1 and "has not moved" in cont[0][-1]["content"]
