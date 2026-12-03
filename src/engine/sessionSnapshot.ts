@@ -190,6 +190,8 @@ export interface SessionCore {
   secretBarterRecent?: Record<EntityId, { n: number; t: number }>;
   /** ORW-581 (Fable T1-14): the per-night conflict tally (0066 Phase-2 Extension 2) - a fight tonight sends the people in it to bed earlier. Persisted so a restart mid-night turns the same people in at the same hour. Cleared at each new morning. Absent => none (a pre-ORW-581 save, or no fight tonight). ENGINE-ONLY. */
   nightConflicts?: Record<EntityId, number>;
+  /** ORW-1426: tonight's conflicts recorded while the turn's picture was frozen; they take effect at the next settle's minute step (absent => none). */
+  heldNightConflicts?: Record<EntityId, number>;
   /** ORW-581 (Fable T1-14): per houseguest, the in-game day, how many memories of the player they have raised that day (`bringUp`) and which memories they raised lately (ORW-131). Persisted so a restart neither re-raises a memory nor grants an extra mention. Absent => none. ENGINE-ONLY. */
   bringUp?: Record<EntityId, { day: number; used: number; recent: Array<{ key: string; day: number }> }>;
   /** Every active houseguest's current DRIVE (0086) — sticky motivation+intensity, so an agenda survives a
