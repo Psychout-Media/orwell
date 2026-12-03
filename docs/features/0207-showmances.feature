@@ -1,5 +1,5 @@
 # Feature 0207 - showmances and attraction (Ryne approved all four slices 2026-11-18; the slow build is Ryne's ruling of 2026-11-20, ORW-736). Design: 0207-showmances.md. Roles only. Never assume the player's gender or orientation.
-# Executable since ORW-742 (steps in features/step_definitions/showmances_*.steps.ts): every scenario plays real seasons or real writers; none sets state by hand.
+# Executable since ORW-742 (steps in features/step_definitions/showmances_*.steps.ts): every scenario plays real seasons or real writers, except the one marked constructed (ORW-766), which sets the days and the time together by hand and lets the engine do the stepping.
 
 Feature: Showmances and attraction
 
@@ -51,6 +51,13 @@ Feature: Showmances and attraction
     Given played seasons with showmances
     Then no pair was known house-wide in the first week
     And the pace rule itself, run day by day, makes no public couple before the late day
+
+  # ORW-766: the positive proof. A played season under the BDD flag pins reaches no public couple (nothing here scans seeds for one), so the public couple is read on a CONSTRUCTED state: the days and the time together are set, the stepping is the engine's own.
+  Scenario: A strong pair becomes the public couple, one level at a time, and only late (constructed)
+    Given a strong pair spending a quarter of a day together each day while the room catches on
+    When the engine steps the pair day by day for forty days
+    Then the pair became the public couple, climbing one level at a time, not before the late day
+    And the house is told of the public couple once, and the pair reads as visible after it and not before
 
   Scenario: A showmance is noticed in steps, and known only late
     Given played seasons with showmances
