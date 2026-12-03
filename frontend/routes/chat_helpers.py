@@ -21,6 +21,7 @@ from src.auth_helpers import get_current_user
 from src.prompt_security import untrusted_context_message
 from src.settings import front_end_context_sources
 from src.orwell_sync_ledger import note_belt as _note_belt  # gap #3 belt-fire telemetry (never raises)
+from src.orwell_sync_ledger import note_counter as _note_counter  # ORW-1252: season accuracy measurements (never raises)
 from routes.prefs_routes import _load_for_user as load_prefs_for_user
 
 from fastapi import HTTPException
@@ -1776,7 +1777,7 @@ def note_exits_for_voicing(user, whereabouts) -> None:
         since = whereabouts.get("sinceSend") if isinstance(whereabouts, dict) and isinstance(whereabouts.get("sinceSend"), dict) else {}
         left = [l for l in (since.get("left") or []) if isinstance(l, dict) and isinstance(l.get("name"), str) and l["name"].strip()]
         if left:
-            _EXITS_UNVOICED[k] = [{"name": l["name"].strip(), "to": str(l.get("toName") or ""), "why": str(l.get("why") or "")} for l in left]
+            _EXITS_UNVOICED[k] = [{"name": l["name"].strip(), "to": str(l.get("toName") or ""), "why": str(l.get("why") or ""), "midTalk": l.get("midTalk") is True} for l in left]
         else:
             _EXITS_UNVOICED.pop(k, None)
     except Exception as _fs_exc:
@@ -1819,6 +1820,11 @@ def check_exits_voiced(user, narration: str) -> None:
         if not exits or not narration:
             return
         missed = [e for e in exits if _exit_unvoiced(narration, e)]
+        # ORW-1252: the season accuracy report's exit numbers (an exit handed over, and how many the reply did not voice), and the same for mid-talk departures (Ryne 12-03: target 100% voiced)
+        _note_counter(user, "exits-handed", len(exits))
+        _note_counter(user, "exits-unvoiced", len(missed))
+        _note_counter(user, "exits-midtalk", sum(1 for e in exits if e.get("midTalk")))
+        _note_counter(user, "exits-midtalk-unvoiced", sum(1 for e in missed if e.get("midTalk")))
         if not missed:
             return
         who = _walk_in_names([e["name"] for e in missed])
