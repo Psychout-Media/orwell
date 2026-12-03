@@ -380,7 +380,6 @@ import {
   type FinaleProgress, type EvictionProgress, type DailyRecapHook,
 } from "../../engine/liveSeason";
 import { buildBeatAnnouncements, announcementHeadline, type BeatAnnouncement } from "../../engine/beatAnnouncement";
-import { genCompetitionsEnvDefault } from "../../engine/genCompetitionConstants";
 import { themeForWeek, applyTheme } from "../../engine/competitionThemes";
 import { sideStream, type WorldAvoid } from "../../engine/data/composedFloor";
 import type { HouseTheme } from "../../engine/data/houseThemes";
@@ -3656,12 +3655,12 @@ export class GameSessionAdapter implements GameSession {
   private dayBreakFatigueEnabled = flagDefaultOn("ORWELL_DAYBREAK_FATIGUE"); // ORW-856
   setDayBreakFatigueEnabled(on: boolean): void { this.dayBreakFatigueEnabled = on; }
   /**
-   * Feature #1400 — generative competition design. default OFF: on only with `ORWELL_GEN_COMPETITIONS=1` (its env
-   * default, read by `genCompetitionsEnvDefault`; ORW-748 corrected this line, which said ON): when off, `competitionStagingView` returns null and `recordCompetitionFiction` refuses, so
+   * Feature #1400 — generative competition design. default ON (ORW-748; `ORWELL_GEN_COMPETITIONS=0` turns it off; its env
+   * default is `flagDefaultOn`): when off, `competitionStagingView` returns null and `recordCompetitionFiction` refuses, so
    * NO fiction is ever authored/stored ⇒ the deterministic 0042 library floor stands, byte-identical to
    * the pre-feature model (the `genCompetitionNeutral` proof pins it). Flipped by a test's setter (below).
    */
-  private genCompetitionsEnabled = genCompetitionsEnvDefault();
+  private genCompetitionsEnabled = flagDefaultOn("ORWELL_GEN_COMPETITIONS");
   /** The DEDICATED jury-house rng tick counter — jury-house draws fork off the game seed + this, NEVER the
    * orchestrator's shared society/competition/vote stream, so even with the layer ON the main house's seeded
    * outcomes stay in phase (only the hidden finale lean changes). Persisted so the stream is restart-stable. */
