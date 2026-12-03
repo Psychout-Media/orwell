@@ -2815,7 +2815,7 @@ def _volatile_tail_wire(messages):
 #:   bedtime   - turnIn when the player went to bed: the FE already runs it directly before narration (ORW-310b, proven live).  OFF (direct path kept)
 #:   whereabouts - BL-007: forced on every premiere/group free-play turn; not owed by the engine and costs a round each turn.    OFF
 _ESC_INELIGIBLE_ROUNDS: dict = {}  # ORW-1041: owner -> consecutive rounds the S1b escalation stayed armed on a route that rejects tool_choice
-_DEEPSEEK_FORCE_SITES = frozenset({"beat", "casting", "stall", "actfirst"})
+_DEEPSEEK_FORCE_SITES = frozenset({"beat", "casting", "stall", "actfirst", "reading"})
 
 
 def _deepseek_direct_thinking_off(model: str, url) -> bool:
