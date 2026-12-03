@@ -26,6 +26,7 @@ FOOTER_ACTION = ".msg-footer button"
 
 
 _T0 = [0.0]
+_LAPS: list = []
 
 
 def _lap(what):
@@ -34,7 +35,9 @@ def _lap(what):
     now = time.time()
     if not _T0[0]:
         _T0[0] = now
-    print(f"[golden-lap] +{now - _T0[0]:6.1f}s {what}", flush=True)
+    line = f"+{now - _T0[0]:6.1f}s {what}"
+    _LAPS.append(line)
+    print(f"[golden-lap] {line}", flush=True)
 
 
 def _launch(pw):
@@ -133,6 +136,7 @@ def test_golden_send_stream_reload_offline_queue_and_mirror(_stack):  # noqa: F8
     from playwright.sync_api import sync_playwright
 
     _T0[0] = 0.0
+    _LAPS.clear()
     _session(_stack, "orw191-golden")
     say1, reply1 = "Golden flow one: look around the kitchen.", "The kitchen hums with golden-one."
     say2, reply2 = "Golden flow two: queued while offline.", "A queued line lands as golden-two."
@@ -208,4 +212,6 @@ def test_golden_send_stream_reload_offline_queue_and_mirror(_stack):  # noqa: F8
             "([sel, t]) => Array.from(document.querySelectorAll(sel)).some(e => (e.textContent||'').includes(t))",
             arg=[AI_BUBBLE, reply3], timeout=40000)
         _expect_once(page_b, [(USER_BUBBLE, say3), (AI_BUBBLE, reply3)], "window B shows the new turn once")
+        import warnings
+        warnings.warn("golden-flow laps (ORW-1427): " + " | ".join(_LAPS))  # always shown in the CI warnings summary, so a passing run still says where its time goes
         browser.close()
