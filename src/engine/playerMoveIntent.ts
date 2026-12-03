@@ -397,6 +397,18 @@ function personFromClause(raw: string, current: Room | null, themed?: Themed): s
   return p;
 }
 
+/** ORW-1354: a clause that holds a wait / stay piece ("wait for her, then go find Jake", "I stay put and go find Jake", "walk with Dana, wait up Jake") reads its other pieces one by one; the last person wins.
+ *  Only when the clause has a stay piece and no hedge or negation anywhere in it, so "if Dana is free, I walk with Dana" stays no move. */
+const STAY_PIECE = /^(?:(?:i|we)(?:'?ll|\s+will|'?m|\s+am)?\s+)?(?:just\s+)?(?:wait|waits|waiting|stay|stays|staying|stand|sit|hang|remain)\b/;
+const PIECE_HEDGE = /\b(?:if|unless|maybe|perhaps|might|should|could|would|can'?t|cannot|won'?t|don'?t|not|never|no|but)\b/;
+function personFromPieces(clause: string, current: Room | null, themed?: Themed): string | null {
+  const pieces = clause.split(SEG_SPLIT).filter((_, i) => i % 2 === 0).map((p) => clean(p)).filter((p) => p !== "");
+  if (pieces.length < 2 || !pieces.some((p) => STAY_PIECE.test(p)) || pieces.some((p) => PIECE_HEDGE.test(p))) return null;
+  let out: string | null = null;
+  for (const p of pieces) { if (STAY_PIECE.test(p)) continue; const r = personFromClause(p, current, themed); if (r !== null) out = r; }
+  return out;
+}
+
 /** The houseguest name phrase the player says they are going to / looking for, or null. LAST clause wins; quoted speech is ignored. */
 export function parsePlayerPersonIntent(text: string, current: Room | null, themed?: Themed): string | null {
   if (typeof text !== "string" || text.trim() === "") return null;
@@ -409,9 +421,15 @@ export function parsePlayerPersonIntent(text: string, current: Room | null, them
     const parts = c.split(SEG_SPLIT); // pieces at even indexes, separators between
     let k = -1;
     for (let i = 0; i < parts.length; i += 2) if (personTakeback(parts[i]!) !== null) k = i; // the LAST take-back in the clause wins
-    if (k >= 0) { out = null; text = (personTakeback(parts[k]!) ?? "") + parts.slice(k + 1).join(""); text = text.replace(/^[,;\s]+/, ""); } // what is stated AFTER the last take-back is the move; nothing after it is no move
+    if (k >= 0) {
+      out = null;
+      let rem = personTakeback(parts[k]!) ?? "";
+      if (/^[a-z'-]+(?: [a-z'-]+)?$/.test(rem) && !/^(?:go|follow|find|walk|head|join|come|meet|look|try)\b/.test(rem) && k + 2 < parts.length) rem = ""; // ORW-1354: "never mind Dana, follow Jake": the person the player drops is not a move
+      text = rem + parts.slice(k + 1).join("");
+      text = text.replace(/^[,;\s]+/, "");
+    } // what is stated AFTER the last take-back is the move; nothing after it is no move
     if (text.trim() === "") continue;
-    const r = personFromClause(text, current, themed);
+    const r = personFromClause(text, current, themed) ?? personFromPieces(text, current, themed);
     if (r !== null) out = r;
   }
   return out;
