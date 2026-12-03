@@ -459,14 +459,15 @@ if [[ "$SET_TOKEN" -eq 1 ]]; then
   # Rotate in place: drop any previous GIT_TOKEN line, then append the new one. The temp file holds
   # the token, so it is removed on any exit.
   TMP_ENV="$(mktemp "${APP_DIR}/data/.env.XXXXXX")"
-  trap 'rm -f "$TMP_ENV"' EXIT
+  # ORW-1048: the temp-file cleanup must not displace the run record: the trap removes the file, then records.
+  trap 'rm -f "$TMP_ENV"; ops_run_record_exit' EXIT
   trap 'exit 130' INT TERM
   grep -v '^GIT_TOKEN=' "$ENV_FILE" > "$TMP_ENV" || true
   printf 'GIT_TOKEN=%s\n' "$TOKEN" >> "$TMP_ENV"
   chmod 600 "$TMP_ENV"
   chown --reference="$OWNER_REF" "$TMP_ENV" 2>/dev/null || true
   mv "$TMP_ENV" "$ENV_FILE"
-  trap - EXIT
+  trap ops_run_record_exit EXIT
   wire_credential_helper
   echo "==> deploy token saved to ${ENV_FILE} and git credential helper wired."
   echo "    Rotation: re-run 'orwell-update.sh --set-token' (fine-grained PATs cap at one year)."
@@ -1857,6 +1858,7 @@ if [[ "$NO_RESTART" -eq 1 ]]; then
   # --no-restart: the composed Update + Reset tier owns the SINGLE final restart, so the OOBE reset
   # that runs next will publish its own restart/OOBE-ready progress. Mark the update phase done.
   echo "==> --no-restart: build is in place but services were NOT restarted (the caller restarts)."
+  ops_run_record 0   # ORW-1048: the success paths clear the EXIT trap, so they write the run record themselves
   trap - EXIT
   ! declare -F update_force_flag_clear >/dev/null || update_force_flag_clear "${APP_DIR%/}/data/ops"   # ORW-485
   ops_progress_done "updated — handing off to the reset for the final restart"
@@ -1919,6 +1921,7 @@ else
         "$(! declare -F update_probe_host >/dev/null || update_probe_host "${ALLOWED_HOSTS:-$(sed -n 's/^ALLOWED_HOSTS=//p' "$ENV_FILE" 2>/dev/null | tail -n1 || true)}")" || true
     fi
     [[ "${__HOLD_ON:-0}" != 1 ]] || { ! declare -F update_turn_hold_end >/dev/null || update_turn_hold_end; }   # ORW-461: the new build is warm: let the held turns through
+    ops_run_record 0   # ORW-1048: see the --no-restart branch
     trap - EXIT
     ! declare -F update_force_flag_clear >/dev/null || update_force_flag_clear "${APP_DIR%/}/data/ops"   # ORW-485
     ops_progress_done "updated — services restarting"

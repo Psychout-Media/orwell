@@ -61,3 +61,17 @@ def test_exit_trap_records_a_run_that_dies(tmp_path):
 def test_wired_into_every_exit_path():
     assert "ops_run_tee_output" in SRC and "trap ops_run_record_exit EXIT" in SRC
     assert re.search(r"ops_run_record \"\$rrc\"", SRC) and "RUN_REVERT=\"reverted\"" in SRC
+
+
+def test_success_paths_that_clear_the_exit_trap_write_the_record_first():
+    # Each `trap - EXIT` on a success path would otherwise drop the record (no on_update_exit to write it).
+    for marker in ('services were NOT restarted (the caller restarts)."', 'ops_progress_done "updated — services restarting"'):
+        i = SRC.index(marker)
+        block = SRC[max(0, i - 700): i + 400]
+        assert "ops_run_record 0" in block, marker
+
+
+def test_set_token_keeps_the_record_trap():
+    i = SRC.index("TMP_ENV=\"$(mktemp")
+    block = SRC[i: i + 900]
+    assert "ops_run_record_exit" in block and "trap - EXIT" not in block

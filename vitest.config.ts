@@ -50,7 +50,8 @@ export default defineConfig({
     globalSetup: ["tests/support/tmpRunGlobalSetup.ts"],
     // The architecture test shells out to dependency-cruiser, which can take a
     // moment on a cold cache; give the whole suite generous headroom.
-    testTimeout: 30_000,
+    // ORW-1429: 30 s by default (CI); the shared runner wrapper sets ORWELL_TEST_TIMEOUT_MS=60000 because overlapping gates there slow every test.
+    testTimeout: Number(process.env.ORWELL_TEST_TIMEOUT_MS) || 30_000,
     // ORW-229 flaky-test rule (docs/CI.md): on GitHub Actions, also list every test that needed CI's automatic retry (`--retry=1` in ci.yml) in the
     // job summary, so a flake is counted, not hidden (tests/support/flakyReporter.ts). A lane that passes its own `--reporter` (the coverage-shard
     // blobs) replaces this list; the `coverage` merge job reads those blobs back and reports their retries.

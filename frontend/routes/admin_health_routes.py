@@ -2658,6 +2658,7 @@ _STATUS_PAGE = """<!doctype html>
 </style></head>
 <body>
 <h1>ORWELL · STATUS</h1>
+<div id="signed-out" class="sub" style="display:none;color:#ff6b6b;font-weight:600">Signed out: the page stopped polling. <a href="/" style="color:inherit">Sign in again</a>, then return to this tab (it resumes by itself).</div>
 <div class="sub">Self-contained ops page — renders even when the app shell is broken. Polls every 10s. <span id="ts"></span></div>
 <!-- P1: the DEGRADED-boot banner. Shown only when the FE booted past a broken/inaccessible
      data store (init_db failed) — the operator's cue that the recovery actions below are the
@@ -2755,6 +2756,26 @@ _STATUS_PAGE = """<!doctype html>
 </div>
 <div id="err"></div>
 <script nonce="{{CSP_NONCE}}">
+// ORW-1049: a 401 from any admin read means the session is gone. Stop every poller (they call fetch), show the banner, and resume only when the tab
+// is looked at again AND one probe is answered; never keep sending four reads a minute into a wall of 401s. Writes (button clicks) are never blocked.
+(function () {
+  const _fetch = window.fetch.bind(window);
+  let out = false;
+  function show(on) { const b = document.getElementById("signed-out"); if (b) b.style.display = on ? "" : "none"; }
+  async function probe() {
+    if (!out) return;
+    try { const r = await _fetch("/api/admin/health", { credentials: "same-origin", cache: "no-store" }); if (r.status !== 401) location.reload(); } catch (e) {}
+  }
+  window.addEventListener("focus", probe);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) probe(); });
+  window.fetch = async function (url, opts) {
+    const method = String((opts && opts.method) || "GET").toUpperCase();
+    if (out && method === "GET") throw new Error("signed out");
+    const r = await _fetch(url, opts);
+    if (r.status === 401 && method === "GET" && String(url).indexOf("/api/admin/") === 0 && !out) { out = true; show(true); }
+    return r;
+  };
+})();
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const up = s => { s = Math.max(0, +s || 0); const d = (s/86400)|0, h = ((s%86400)/3600)|0, m = ((s%3600)/60)|0;
   return d ? d+"d "+h+"h" : h ? h+"h "+m+"m" : m ? m+"m" : (s|0)+"s"; };
