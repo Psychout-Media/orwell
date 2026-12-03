@@ -5263,7 +5263,7 @@ async def _scene_check_gate(owner, ids, kind, content, consequence, present_ids,
 
 
 async def _auto_record_scene(narration, last_user, house, endpoint_url, model, headers, owner,
-                              session_id=None, raw=None) -> bool:
+                              session_id=None, raw=None, skip_ids=None) -> bool:
     """GUARANTEE the consequence loop fires (0055). When the model narrated a player↔houseguest
     scene but never recorded it, a constrained extraction call proposes {withIds, kind, content}
     and we call recordInteraction ourselves — so the hidden trust/affinity/threat weights actually
@@ -5391,6 +5391,12 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
                     _failsoft_note("agent_loop:_auto_record_scene:3", _fs_exc)
                     pass
             return False
+        if skip_ids:
+            # ORW-1042 4(b): the deal back-fill already folded these houseguests this turn (makeDeal records a witnessed event); fold only the others in the scene.
+            ids = [i for i in ids if i not in skip_ids]
+            if not ids:
+                logger.info(f"[orwell] auto-record: every houseguest in the scene was already folded by this turn's deal back-fill (ORW-1042) user={owner}")
+                return False
         # #1730 (B3) — the witness set must be derived from ENGINE whereabouts at scene time, not
         # trusted from the model's withIds guess (which follows the narrated — possibly
         # hallucinated — blocking). The model still PROPOSES participants; the engine INTERSECTS
@@ -6019,6 +6025,25 @@ def _faith_search_room(ev: dict) -> str:
     return ""
 
 
+def _faith_move_result_room(ev: dict) -> str:
+    """ORW-1354: the room a moveTo ended in, from the engine's own result on the event (`engine_result`, else `output`; the top-level `room`, else `whereabouts.room`); "" when no result with a room is there."""
+    for key in ("engine_result", "output"):
+        raw = ev.get(key)
+        if not (isinstance(raw, str) and raw.strip().startswith("{")):
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        wh = data.get("whereabouts")
+        room = data.get("room") or (wh.get("room") if isinstance(wh, dict) else "")
+        if isinstance(room, str) and room.strip():
+            return room.strip()[:60]
+    return ""
+
+
 def _faith_committed_changes(tool_events) -> list:
     """ORW-1239 review: the changes the engine committed DURING this turn, read from the turn's own tool events (the loop's record of every applied
     write, act-first commits included), never from a second read of the board: the player moved, the clock stepped. A held or failed call is left out.
@@ -6029,12 +6054,13 @@ def _faith_committed_changes(tool_events) -> list:
             continue
         tool = ev.get("tool")
         if tool == "moveTo":
-            room = ""
-            try:
-                a = json.loads(ev.get("command") or "{}")
-                room = str(a.get("room") or "").strip()[:60] if isinstance(a, dict) else ""
-            except ValueError:
-                pass
+            room = _faith_move_result_room(ev)  # ORW-1354: the room the engine put the player in, from its own result; the call's argument only when no result is on the event
+            if not room:
+                try:
+                    a = json.loads(ev.get("command") or "{}")
+                    room = str(a.get("room") or "").strip()[:60] if isinstance(a, dict) else ""
+                except ValueError:
+                    pass
             out.append(f"the player moved to the {room}" if room else "the player moved to another room")
         elif tool == "searchForHouseguest":
             room = _faith_search_room(ev)  # the room the engine moved the player to; none when the player did not move (or the result is not on the event)
@@ -8138,6 +8164,7 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
             # ORW-1154: "You go to sleep." while the engine clock reads night and no `turnIn` committed - DROP the phantom sleep before emission and re-ground next turn.
             if chat_helpers._sentence_has_unbacked_sleep_claim(part):
                 if not await chat_helpers.screen_streamed_unbacked_sleep(owner, part):
+                    _guard_cuts.record_cut("unbacked-sleep", part, owner)  # ORW-1208: the one screen that dropped silently
                     continue
             # ORW-422: "the house is up" / a morning greeting while the engine clock is before the 8am house wake (early bed => wakes alone, house asleep).
             if chat_helpers._sentence_has_house_awake_claim(part):
@@ -8265,9 +8292,11 @@ async def _player_voice_guard(text: str, owner, player_msg, state, in_quote: boo
         return text, []
 
 
-def _count_spoken_for(text: str, owner, player_msg, state, in_quote: bool = False) -> None:
-    """ORW-1253: the COUNTER for "the game never speaks for the player". Reads the narrator's chunk BEFORE any cut (so the cut's own removals count too, by kind) and notes one `player-spoken-for` per sentence that appears to speak, act or decide
-    for the player, so the season report can show the rate. It never removes or changes text (turn contract, rule 4), only in a STARTED game on a cached read, and never raises."""
+def _count_spoken_for(text: str, owner, player_msg, state=None, in_quote: bool = False) -> None:
+    """ORW-1253: the COUNTER for "the game never speaks for the player". ORW-1350: called ONCE per turn on the reply as delivered (the rounds a reload shows, after every cut and rewrite),
+    so a reply the one check or a re-ground redid is counted once, from what the player saw; the cut's own removals are in the cut ledger, not here. Notes one `player-spoken-for` per
+    sentence that appears to speak, act or decide for the player, so the season report can show the rate. It never removes or changes text (turn contract, rule 4), only in a STARTED
+    game on a cached read, and never raises."""
     if not text or not str(player_msg or "").strip():
         return
     try:
@@ -12357,7 +12386,6 @@ async def _stream_agent_loop_impl(
                                     # presence wall runs right after it and is equally non-overridden: it
                                     # drops a phantom (off-scene/evicted) houseguest staged as present,
                                     # same-turn, before the player ever sees it.
-                                    _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                                     _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                                     round_response = _mirror_confession_replace(round_response, _cf_ops)
                                     _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
@@ -12709,7 +12737,6 @@ async def _stream_agent_loop_impl(
                 # A0 knowledge wall: a Vault-Wall leak is never re-admitted by a fallback. A2 (#1726)
                 # presence wall runs right after it, equally non-overridden — drops a phantom
                 # (off-scene/evicted) houseguest staged as present, same-turn, before the player sees it.
-                _count_spoken_for(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-1253: the narrator's own words, before any cut
                 _cf_text, _cf_ops = await _confession_guard(_guarded.text, owner, _pv_msg)  # N-17
                 round_response = _mirror_confession_replace(round_response, _cf_ops)
                 _guarded = _guarded._replace(text=_cf_text)  # downstream walls + their mirror now see the post-confession text
@@ -13713,6 +13740,7 @@ async def _stream_agent_loop_impl(
                         """The ordered belt chain (unchanged by ORW-910 but for the prefetch above): see `_bank_belt_chain`."""
                         nonlocal _turn_deal_nudges, _turn_record_nudges, _turn_confide_nudges, _turn_offer_nudges
                         nonlocal _turn_expose_nudges, _turn_trade_nudges, _turn_alliance_nudges, _turn_promise_nudges, _turn_promise_backfills, _turn_talk_nudges
+                        _deal_folded_ids: set = set()  # ORW-1042 4(b): the houseguests an applied deal back-fill already folded, when that alone closed the scene record
                         if _want_deal and _touched_deal:
                             _turn_deal_nudges += 1  # once per turn
                             _applied_deals: list = []
@@ -13721,7 +13749,9 @@ async def _stream_agent_loop_impl(
                                                        _house, _belt_endpoint, _belt_model, _belt_headers, owner,
                                                        skip_ids=_turn_model_deal_partners, applied_out=_applied_deals,
                                                        renewed_out=_renewed_deals):
-                                _turn_record_nudges = max(_turn_record_nudges, 1)  # deal banked the fold
+                                if _turn_record_nudges == 0:
+                                    _deal_folded_ids = {d for d in _applied_deals if d}
+                                _turn_record_nudges = max(_turn_record_nudges, 1)  # deal banked the fold (for its partners: the scene belt below still folds anyone else)
                                 # gap #3 telemetry - only a genuinely APPLIED deal counts (no deal / a failed
                                 # extraction / an engine refusal is a no-op, not a correction): one fire per applied deal
                                 for _ in (_applied_deals or [None]):  # a True return always counts at least once
@@ -13807,7 +13837,7 @@ async def _stream_agent_loop_impl(
                             _turn_promise_backfills += 1  # once per turn
                             if await _auto_record_promise(_extract_last_user_message(messages), _house, _belt_endpoint, _belt_model, _belt_headers, owner, session_id=session_id):
                                 _note_belt(owner, "auto-record-promise")
-                        if (_want_record and _touched and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN
+                        if (_want_record and _touched and (_turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN or _deal_folded_ids)
                                 and not _progress_only_board_advanced(
                                     owner, _extract_last_user_message(messages), _ledger_beat_seq_before)):
                             _turn_record_nudges += 1  # once per turn
@@ -13817,7 +13847,7 @@ async def _stream_agent_loop_impl(
                             _merged_scene.clear()
                             if await _auto_record_scene(cleaned_round, _extract_last_user_message(messages),
                                                         _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                        session_id=session_id, raw=_scene_raw):
+                                                        session_id=session_id, raw=_scene_raw, skip_ids=_deal_folded_ids or None):
                                 # gap #3 telemetry — only a recordInteraction the belt actually FIRED
                                 # counts (a withIds:[] extraction / failed call is a no-op)
                                 _note_belt(owner, "auto-record-scene")
@@ -14185,18 +14215,22 @@ async def _stream_agent_loop_impl(
                                 break
                             # else: silent commit genuinely failed — fall through to the re-prompt below.
 
-                        # ── 0080 ACTIVE OVERSEER — the reasoning tier as the PRIMARY actor at the stall
-                        # junction (Model D: primary + floor). STRICTLY ADDITIVE-IN-FRONT: when the
-                        # overseer is in `active` mode AND a real utility model resolves AND the sparse
-                        # 0079 symptom-gate trips, the overseer's LLM-judged VERDICT decides which
-                        # correction fires — and each lever ROUTES THROUGH THE EXISTING action code below
-                        # (§5). It NEVER authors an outcome (trigger-only, §7): every lever only triggers
-                        # the same deterministic engine action the heuristic floor would. On mode!='active',
-                        # no model, a gate miss, a None verdict, a non-applied dispatch, OR ANY error, we
-                        # FALL THROUGH to the existing heuristic guardrails (the L39b force + the text
-                        # nudges below) BYTE-IDENTICALLY — the seeded lanes never wire a model, so they are
-                        # unchanged and need no re-baseline (§6). The whole block is fail-soft: the overseer
-                        # must never hurt a turn. The 0079 post-turn shadow hook still records separately.
+                        # ── 0080 ACTIVE OVERSEER at the stall junction (Model D: primary + floor). When the
+                        # overseer is in `active` mode and the sparse 0079 symptom-gate trips, the RULE TABLE's
+                        # verdict (ORW-1238: never a model's; a model only adds log text when the explain
+                        # setting is on) decides the NON-PACING corrections: propose-record, reinject-delta,
+                        # escalate. Each lever routes through the existing action code below (§5) and never
+                        # authors an outcome (trigger-only, §7). This runs with or without a model, seeded
+                        # lanes included (ORW-1353: decided intended; the whole non-browser FE suite reaches
+                        # it three times, all propose-record / reinject-delta).
+                        # ORW-1353: a PACING verdict (`nudge`) is NOT dispatched here: it falls through to
+                        # the floor below, which owns the stall ladder (the graduated nudge for this level,
+                        # the preview/decision/loop-break nudges, the L39b force and the eviction drain). The
+                        # rule table never picks `force-advance`, so dispatching its `nudge` in front of the
+                        # floor re-prompted every stall and the L39b force could never fire. On mode!='active',
+                        # a gate miss, a None/hold/nudge verdict, a non-applied dispatch or ANY error we fall
+                        # through to the floor unchanged. Fail-soft: the overseer must never hurt a turn. The
+                        # 0079 post-turn hook still records separately.
                         try:
                             from src.overseer import overseer_mode as _ov_mode
                             if _ov_mode() == "active":
@@ -14210,7 +14244,7 @@ async def _stream_agent_loop_impl(
                                         _ov_llm_a = await _ov_resolve(owner)
                                 except Exception:
                                     _ov_llm_a = None
-                                if True:  # ORW-1238: the rule table decides; no model needed
+                                if True:  # ORW-1238: the rule table decides; no model needed (ORW-1353: decided intended)
                                     # Build the SAME Vault-free Signals the post-turn hook implies for this
                                     # stall: parked at an advance phase, the play was quiet, no progression
                                     # tool fired (we are in the _want_advance block precisely because of
@@ -14253,8 +14287,9 @@ async def _stream_agent_loop_impl(
                                         # (explain setting, default off) only adds log text.
                                         _ov_verdict_a = await _ov_decide(_ov_sig_a, _ov_llm_a)
                                         # `hold` (and a None verdict) take NO action ⇒ fall through to the
-                                        # heuristic floor unchanged. Only an ACTIONABLE lever dispatches.
-                                        if _ov_verdict_a is not None and _ov_verdict_a.lever != "hold":
+                                        # heuristic floor unchanged. ORW-1353: so does `nudge` - pacing is
+                                        # the floor's (it holds the L39b force the rule table never picks).
+                                        if _ov_verdict_a is not None and _ov_verdict_a.lever not in ("hold", "nudge"):
                                             from src.overseer import dispatch_lever as _ov_dispatch
                                             # The control-flow each lever takes once it APPLIES — set by the
                                             # action callable so the post-dispatch code mirrors exactly what
@@ -15633,6 +15668,11 @@ async def _stream_agent_loop_impl(
                 yield f'data: {json.dumps({"type": "realign_body", "beat": _s2a.text})}\n\n'
         except Exception as _s2a_err:
             logger.warning(f"[orwell] S2a in-turn realignment belt skipped: {_s2a_err}")
+        try:
+            from routes.chat_helpers import _round_join_exact as _rje_sf
+            _count_spoken_for(_rje_sf(round_texts), owner, _pv_msg)  # ORW-1350: once per turn, on the reply as delivered (the rounds a reload shows, after every cut, rewrite and realignment)
+        except Exception as _sf_err:  # failsoft-ok: telemetry must never hurt the turn
+            logger.debug(f"[orwell] spoken-for count skipped: {_sf_err}")
 
         # ── S1c (RC7) + S1b (RC2) — the STALL-UNCONVERTED telemetry + the desync escalation arm. ──────
         # The belt-fire telemetry is success-gated (a belt fire means an APPLIED correction), so an

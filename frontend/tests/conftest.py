@@ -159,6 +159,12 @@ def pytest_collection_modifyitems(config, items):
         if item.get_closest_marker("browser") is not None and item.fspath.basename not in _BROWSER_SPREAD_FILES and item.get_closest_marker("xdist_group") is None:
             item.add_marker(pytest.mark.xdist_group(name=item.fspath.basename))
     yield  # every other modifyitems hook (notably `-m` deselection) has run once we resume
+    # ORW-797: the `nightly` marker (a season walk of minutes) is deselected unless ORWELL_RUN_NIGHTLY=1 (ci-nightly), here, before the shard split, so no PR leg pays for it.
+    if os.environ.get("ORWELL_RUN_NIGHTLY") != "1":
+        nightly = [i for i in items if i.get_closest_marker("nightly") is not None]
+        if nightly:
+            config.hook.pytest_deselected(items=nightly)
+            items[:] = [i for i in items if i.get_closest_marker("nightly") is None]
     # ORW-193: optional CI sharding (ORWELL_CI_SHARD="i/n"), by test file, so each shard balances exactly the lane being run. Done here (not later in
     # pytest_collection_finish) because xdist workers report their collected ids from that later hook. Deselects (never skips) the other shards' files.
     raw = os.environ.get("ORWELL_CI_SHARD")

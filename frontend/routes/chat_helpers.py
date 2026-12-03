@@ -1051,7 +1051,7 @@ def defer_postreply_arrival_commit(user) -> bool:
         return True
     except Exception:
         return False
-_TOAST_FLOW_BATCHES = 4  # ORW-997: an explicit next / continue plays up to this many toast batches (two speakers each) in one turn
+_TOAST_FLOW_BATCHES = 3  # ORW-997 / ORW-1131: an explicit next / continue plays up to this many toast batches (ONE speaker each since ORW-1131, Ryne's "keep going" default of 2-3) in one turn; never past the player's slot
 _TOAST_BATCH_NAMED: dict = {}   # runway key -> tuple of the toast batch a reply already voiced
 # ORW-997: the latest staged release (an arrival or a toast batch) and how many framed turns have handed it to the narrator. A release handed once and named in the reply (or handed twice) is VOICED: the next
 # framing of the same release says so (the engine marks the entrance `voiced`), so a no-advance turn never plays it again. A new release (a new signature) starts again at zero.
@@ -1083,7 +1083,8 @@ def _note_entrance_frame(user, key, stage, ent) -> bool:
         else:
             if stage == "toast":
                 people = tuple(x for x in sig[1] if x not in ("host", "player"))
-                named = bool(people) and _TOAST_BATCH_NAMED.get(key) == people
+                # ORW-1129: the player's own slot is released alone; a reply has invited it, so the player's next message IS their toast (or their pass) and the circle moves on.
+                named = (bool(people) and _TOAST_BATCH_NAMED.get(key) == people) or (not people and "player" in sig[1])
             else:
                 named = bool(sig[2]) and sig[2] in _ARRIVALS_NAMED.get(key, set())
             voiced = n >= 1 and (named or n >= 2 or not sig[2])  # ORW-1220: the player's own entrance has no name in its signature; one framed turn voiced it
@@ -4980,6 +4981,17 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
     # ORW-1235: a houseguest TALKED ABOUT inside a closed quote ("Mara sits upstairs most nights," Ana says) is a mention, not a placement. Judge the NARRATION with each closed quote reduced to an
     # empty quote mark, so a speaker line ("Name: \"...\"", "@[Name] - \"...\"") still reads as staged. An unclosed quote is left as written (the old reading).
     _narr_only = _narration_outside_quotes(sentence, quote_before)
+    # ORW-1139: a line opening with a speaker tag IS that houseguest speaking here, whatever action sits between the tag and the words ("@[Name] — *sits on the dresser* \"Night.\"").
+    _tagged = _LINE_TAG_RE.match(_narr_only or "")
+    if _tagged:
+        _who = _tagged.group(1).strip().lower()
+        _away = list(facts.get("evicted") or ()) + list(facts.get("active_offscene") or ())
+        if not _sentence_frames_elsewhere(sentence, facts):
+            _away += list(facts.get("adjacent") or ())
+        for n in _away:
+            first = str(n).split()[0].lower()
+            if n not in _exempt and (_who == str(n).lower() or (_who == first and first_counts.get(first, 0) <= 1)):
+                return n
     for n in facts.get("evicted") or ():
         if n not in _exempt and _name_staged_unique(_narr_only, n, first_counts):
             return n
@@ -5014,6 +5026,10 @@ def _far_zone_speaker(sentence: str, facts: dict, first_counts: dict) -> Optiona
         if _name_staged_unique(sentence, n, first_counts):
             return n
     return None
+
+
+# ORW-1139: the speaker tag at a line's head (the SPEAKER TAGS convention), bold allowed around it.
+_LINE_TAG_RE = re.compile(r"^\s*(?:\*\*)?@\[([^\]]+)\]")
 
 
 # ORW-501: a double-quoted span of speech (straight or curly), blanked to find what the NARRATION alone says.
@@ -7622,6 +7638,12 @@ def _asserted_claim(rx, text: str) -> bool:
     return _committed_claim(rx, "".join(out))
 
 
+# ORW-1364 (review of #3596): shapes of an outcome stated as done that the shared claim patterns do not carry. Used ONLY by the board-absence check below: widening the shared patterns would also widen the
+# mid-week desync guard, where "Dana won the veto yesterday" is an honest recap.
+_ABSENT_EXTRA_VETO_WON_RE = re.compile(r"\b(?:you|he|she|they|i|we|(?!(?:Nobody|No|Someone|Anyone|Everyone|Everybody|Anybody|Who|Whoever|Nothing|None|Not|Never)\b)[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:has\s+|have\s+|had\s+|just\s+|officially\s+)?won\s+(?:the\s+)?(?:power of veto|veto|pov)\b")
+_ABSENT_EXTRA_EVICTED_RE = re.compile(r"\b(?:were|are|have\s+been)\s+(?:now\s+)?evicted\b", re.IGNORECASE)
+
+
 def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
     """Supplementary board-ABSENCE check for the pre-ceremony (premiere-class) phases the phase-gated
     `_narration_claims_outcome` deliberately does NOT police. In those phases NO ceremony outcome can
@@ -7641,9 +7663,9 @@ def _unbacked_outcome_absent(text: str, live: dict) -> Optional[str]:
         return "a HEAD OF HOUSEHOLD win (no Head of Household reigns yet)"
     if _claims(_CLAIM_NOMINATED_RE) and not (live.get("noms") or []):  # ORW-1211: the worry / hypothetical exemption now lives per match in `_absent_not_a_claim` (it no longer exempts a nomination stated as done)  # ORW-429: worry about the block is not a nomination here either
         return "a NOMINATION (no houseguest is on the block yet)"
-    if _claims(_CLAIM_VETO_WINNER_RE, _CLAIM_SELF_VETO_WIN_RE) and not live.get("vetoHolder"):
+    if _claims(_CLAIM_VETO_WINNER_RE, _CLAIM_SELF_VETO_WIN_RE, _ABSENT_EXTRA_VETO_WON_RE) and not live.get("vetoHolder"):
         return "a POWER OF VETO win (no one holds the veto yet)"
-    if (_claims(_CLAIM_EVICTED_RE) or _committed_vote_claim(_CLAIM_EVICT_RESULT_RE, t) or _committed_vote_claim(_CLAIM_TALLY_RE, t)) and not live.get("evicted"):
+    if (_claims(_CLAIM_EVICTED_RE, _ABSENT_EXTRA_EVICTED_RE) or _committed_vote_claim(_CLAIM_EVICT_RESULT_RE, t) or _committed_vote_claim(_CLAIM_TALLY_RE, t)) and not live.get("evicted"):
         return "an EVICTION / a vote result (no one has been evicted yet)"
     if _claims(_CLAIM_WINNER_RE) and not live.get("finished"):
         return "the SEASON WINNER being crowned (the season is not finished)"
@@ -10294,13 +10316,22 @@ async def maybe_release_premiere_arrival(user, game_state, *, retry: bool, playe
             return game_state
         _refresh_beat_seq(user, fresh)
         _st = _SCHEDULE_STEER.get(key) or ""
-        _i = _st.find("ENTRANCES OWED (engine truth)")
+        _i = min([x for x in (_st.find("ENTRANCES OWED (engine truth)"), _st.find("THE TOAST BATCH HAS ALREADY BEEN VOICED")) if x >= 0] or [-1])  # ORW-1130: the old board's "already voiced" line is about the batch this release replaces
         if _i >= 0:  # the first framing call appended the owed-arrivals paragraph off the OLD board; the re-stamp below writes it again off the new one
             _SCHEDULE_STEER[key] = _st[:_i].rstrip()
             if not _SCHEDULE_STEER[key]:
                 _SCHEDULE_STEER.pop(key, None)
         note_premiere_turn(user, fresh)  # re-stamp justArrived / owed arrivals / the voicing check on the board the narrator now sees (clears the release mark, so:)
         mark_premiere_release(user)  # this turn's one release is spent: the narrator's own advanceGame is answered `held`
+        _ev = adv.get("event") if isinstance(adv, dict) else None
+        if _toast and isinstance(_ev, dict) and isinstance(_ev.get("detail"), dict) and _ev["detail"].get("closed"):
+            # ORW-1132 (Ryne, 2026-11-28: "Why are people leaving the room in the middle of this champagne circle ... I think it's ended"): the circle closed with no voice, and the house just drifted off.
+            # The close is a moment: the host ends the circle and opens the bedrooms, and only then does the house break up.
+            _SCHEDULE_STEER[key] = (_SCHEDULE_STEER.get(key, "") + "\n\n" if _SCHEDULE_STEER.get(key) else "") + (
+                "THE CHAMPAGNE CIRCLE HAS JUST CLOSED (engine truth): the last toast has been given. First answer what the player just said, briefly, still in the circle. Then the production host's voice "
+                "comes over the room: thanks the house for the circle and tells everyone the bedrooms are open \u2014 go claim a bed and settle in. Until that line everyone is still in the circle in the living room; "
+                "only after it does the house break up. Voice the host's call once.")
+            return fresh
         if _toast and not _cue:
             # ORW-997 (the player's own request must not lose to the ceremony): the committed toast step is voiced in a short passage, then what the player asked happens in this same reply.
             _SCHEDULE_STEER[key] = (_SCHEDULE_STEER.get(key, "") + "\n\n" if _SCHEDULE_STEER.get(key) else "") + (

@@ -9,6 +9,7 @@ and nowhere else, and a log line carries a rule name or a number, never text. Pu
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from typing import Any, Callable, Iterable, NamedTuple, Optional
 
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 MODE_FINDING, MODE_COUNT = "finding", "count"
 RESULT_PASS, RESULT_FINDINGS, RESULT_UNREADABLE, RESULT_INACTIVE = "pass", "findings", "state_unreadable", "inactive"
 FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character")
+MAX_HITS_PER_RULE = 20  # ORW-1383: the most hits one rule may contribute in one check
 MAX_REWRITE_FINDINGS = 6  # the rewrite note names at most this many sentences (the first ones, in text order)
 _MAX_VALUE_CHARS, _MAX_LIST_ITEMS = 80, 12
 
@@ -261,7 +263,7 @@ def public_fact_all(f: dict) -> dict:
 
 def _join(v: Any) -> str:
     items = v if isinstance(v, list) else [v]
-    items = [str(i) for i in items if str(i)]
+    items = [str(i) for i in items if not isinstance(i, bool) and str(i)]  # ORW-1383: a boolean in a list is never printed as "True"
     return items[0] if len(items) == 1 else (", ".join(items[:-1]) + " and " + items[-1] if items else "")
 
 
@@ -358,7 +360,7 @@ async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckR
             out = r.fn(text, copy.deepcopy(snap), ctx)
             if hasattr(out, "__await__"):  # S2: a rule may be async (the presence adapter awaits the wall's own predicate)
                 out = await out
-            hits = [_validate_hit(h, text) for h in (out or ())]
+            hits = [_validate_hit(h, text) for h in list(out or ())[:MAX_HITS_PER_RULE]]  # ORW-1383: a rule that returns hundreds of hits cannot flood the note
             made = [_finding(r, h, facts, text, beat, mode, attempt) for h in hits]
         except Exception:  # failsoft-ok: a broken rule must not break the turn; the name is all that is logged
             errors.append(r.name)
@@ -377,7 +379,8 @@ async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckR
 
 
 def _one_line(s: str) -> str:
-    return " ".join(str(s).replace('"', "'").split())
+    """One line, no double quotes, and no "(N)" marker of its own: the note numbers its sentences "(1)", "(2)", so a "(2) " inside narrator text must not read as a second numbering (ORW-1383)."""
+    return re.sub(r"\((\d+)\)", r"[\1]", " ".join(str(s).replace('"', "'").split()))
 
 
 def rewrite_messages(messages: "list[dict]", draft: str, findings: "Iterable[Finding]", limit: Optional[int] = None) -> "list[dict]":
@@ -388,7 +391,7 @@ def rewrite_messages(messages: "list[dict]", draft: str, findings: "Iterable[Fin
     items = list(findings)[:(MAX_REWRITE_FINDINGS if limit is None else max(1, int(limit)))]  # S2 passes its own cap (12); the default stays
     if not items:
         raise ValueError("rewrite_messages needs at least one finding")
-    lines = " ".join(f'({i}) "{_one_line(f.sentence)}" - {f.correction}' for i, f in enumerate(items, 1))
+    lines = " ".join(f'({i}) "{_one_line(f.sentence)}" - {_one_line(f.correction)}' for i, f in enumerate(items, 1))
     note = ("Production note, not for the player. These sentences of your reply contradict the game: " + lines +
             " Write the whole reply again from its first word. Keep everything else that was right. Call no tools. Do not mention this note.")
     return _flatten_tool_history(messages) + [{"role": "assistant", "content": draft}, {"role": "user", "content": note}]

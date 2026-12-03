@@ -684,6 +684,8 @@ export interface GameStateView {
   alliancePitchesOpen?: AllianceView[];
   /** ORW-1178 (moment prompt only): the alliances the player is really in, with the engine's roster, so a group the narration names carries these members and no others. Absent when the player is in none. */
   alliancesHeld?: AllianceView[];
+  /** ORW-1349: the upcoming-event statement, set on the NARRATION view only when this turn's brief is absent (not asked for, empty, or failed), so the narrator still hears what is coming up. Public schedule words only. */
+  upcomingFallback?: string;
   /** ORW-920 (moment prompt only, this turn and the next): the player tried to go to bed before the night and `turnIn` answered `held`. Whole minutes until the night period opens, read fresh from the clock (never shown to the player as a number: the prompt phrases it). Absent otherwise. */
   bedtimeHeld?: { minutesUntil: number };
   /** ORW-913 (moment prompt only, two turns): the alliance the player proposed did not form (the houseguests are not close enough to the player yet): its name (the player's own words) and the houseguests it was proposed to. Never a number or a hidden reason. */
@@ -2231,7 +2233,7 @@ export interface PremiereIntrosView {
     arrivedNames: string[];
     justArrived?: NamedRef;
     playerJustEntered?: boolean;
-    speakers?: Array<{ id?: string; name: string; host?: true; isPlayer?: true; /** ORW-653 / 0205: how this introduced houseguest comes across to the player on meeting (a plain word; never a number). */ manner?: "drawn-to" | "even" | "guarded" }>;
+    speakers?: Array<{ id?: string; name: string; host?: true; isPlayer?: true; /** ORW-1130: this houseguest already spoke with the player before the circle, so their toast is not a first introduction. */ metPlayer?: true; /** ORW-653 / 0205: how this introduced houseguest comes across to the player on meeting (a plain word; never a number). */ manner?: "drawn-to" | "even" | "guarded" }>;
     /** ORW-653 / 0205: this circle is the meet-the-cast moment (official introductions, first impressions). */
     meetTheCast?: true;
     /**
@@ -2241,8 +2243,12 @@ export interface PremiereIntrosView {
     playerToast?: "later" | "now" | "done";
     /** ORW-368: toast speakers (the player's slot included) still to be released AFTER the latest batch, from the engine's done list. The toast is over only when this reaches 0 and the stage reads done. Toast stage only. */
     toastRemaining?: number;
+    /** ORW-1129: the latest release follows straight on from the player's own toast slot, so the player's last message was their toast (or their pass); the room answers it first. Toast stage only. */
+    playerJustToasted?: true;
     /** ORW-997: set only on a narration view when the caller (`getMomentPrompt` with `entranceVoiced`) reports that an earlier reply already voiced what this view shows (the latest arrival, or the latest toast batch). */
     voiced?: true;
+    /** ORW-1140: the houseguests who have walked in and that no reply has shown the player yet, while production is holding the call to the circle for them. Names only. */
+    owedNames?: string[];
   };
 }
 

@@ -1,5 +1,5 @@
 {
- "_about": "ORW-508 ratchet. Over 200 seeded casts (seeds 1000 + 7919 i) of 15: the measured value is today's; a field that gets worse than its ceiling fails. A fix lowers the ceiling in the same PR. distinguishingMark counts named marks only (none notable is the plain majority by design). Shot cards and portrait prompts: PR 2821. ORW-995: hometown and hometown.state were re-pinned on purpose to the census frequency (a fifth of all residents live in the 37 biggest cities and 15.7% in California, so those repeat more than the old flattened draw: hometown top share 2.1% to 3.1%, top state 11.0% to 15.4%); phys.style moved by 2 distinct and 0.1 shared-consecutive because the style deal reads the hometown.",
+ "_about": "ORW-508 ratchet. Over 200 seeded casts (seeds 1000 + 7919 i) of 15: the measured value is today's; a field that gets worse than its ceiling fails. A fix lowers the ceiling in the same PR. distinguishingMark counts named marks only (none notable is the plain majority by design). Shot cards and portrait prompts: PR 2821. ORW-995: hometown and hometown.state were re-pinned on purpose to the census frequency (a fifth of all residents live in the 37 biggest cities and 15.7% in California, so those repeat more than the old flattened draw: hometown top share 2.1% to 3.1%, top state 11.0% to 15.4%); phys.style moved by 2 distinct and 0.1 shared-consecutive because the style deal reads the hometown. ORW-480 re-pinned four ceilings on purpose: the job deal now caps the casting-director sector and job head noun per cast, so the most common job (cashier, the most common US job) is in 22.5% of casts (vocation castPresenceMax 0.195 to 0.23, inside its 25% target) and phys.style lost 2 distinct (the style deal reads the job); voice energy and humor are now spread inside a cast (at most 4 of 15 on one value, where warm energy reached 10 of 15), so with only five values nearly every cast holds all five and consecutive casts share more (energy 3.98 to 4.75, humor 4.67 to 4.85).",
  "casts": 200,
  "fields": {
   "name.given": {
@@ -68,7 +68,7 @@
    },
    "floorDistinct": 418,
    "maxTopShare": 0.015,
-   "maxCastPresence": 0.195,
+   "maxCastPresence": 0.23,
    "maxSharedConsecutive": 0.91,
    "target": {
     "distinct": 430,
@@ -219,7 +219,7 @@
    "floorDistinct": 5,
    "maxTopShare": 0.441,
    "maxCastPresence": 1.005,
-   "maxSharedConsecutive": 3.98,
+   "maxSharedConsecutive": 4.75,
    "target": {
     "distinct": 300,
     "topShare": 0.02,
@@ -269,7 +269,7 @@
    "floorDistinct": 5,
    "maxTopShare": 0.266,
    "maxCastPresence": 1.005,
-   "maxSharedConsecutive": 4.67,
+   "maxSharedConsecutive": 4.85,
    "target": {
     "distinct": 300,
     "topShare": 0.02,
@@ -683,7 +683,7 @@
     "castPresenceMax": 0.74,
     "sharedConsecutive": 8.13
    },
-   "floorDistinct": 358,
+   "floorDistinct": 356,
    "maxTopShare": 0.008,
    "maxCastPresence": 0.11,
    "maxSharedConsecutive": 0.695,

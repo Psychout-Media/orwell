@@ -75,7 +75,7 @@ export interface Deal {
   secretVote?: boolean;
   /** The event that recorded the deal being made (player-witnessed → knowledge; NPC↔NPC → Vault). */
   madeEventId?: string;
-  /** The event that recorded it being kept/broken (set on reconciliation). */
+  /** ORW-1124: the event that recorded the deal being BROKEN, set only when the wronged party learns of the break (`DealLedger.applyBreak`, deals.ts). A kept or expired deal never has one: no event is recorded for it and nothing reads this field for kept deals. */
   resolvedEventId?: string;
   /**
    * The week the promise was made (audit E43): `safety`/`vote` deals bind through THAT week's

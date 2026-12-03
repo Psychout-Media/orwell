@@ -1871,6 +1871,8 @@ export function renderGameContext(view: GameStateView): string {
             : `- IT IS TIME: the ${milestoneLabel(view.daySchedule.next, view.daySchedule.finalHohPart)} is starting NOW — production calls the whole house to ${view.daySchedule.stagingRoom ? roomRefHere(view.daySchedule.stagingRoom) : "the living room"}${view.daySchedule.stagingRoom && wa ? ` (you are in ${roomRefHere(wa.room)})` : ""}; the scheming pauses and everyone gathers for the ceremony.`,
         ]
       : []),
+    // ORW-1349: with no brief this turn the upcoming-event statement is made here (the brief states it otherwise, once).
+    ...(view.upcomingFallback ? [`- ${neutralizeForPrompt(view.upcomingFallback, 400)}`] : []),
     // ORW-668 (0210 C2): the Diary Room calls as facts to voice (absent unless a call is live, a return just happened, or the player is invited). Per-turn, never the base prompt.
     ...renderDiaryCallLines(view.diaryCall),
     // ORW-669 (0210 C3): the producer's pushback as facts to voice (absent unless the player is in the Diary Room and their own record contradicts their word). Per-turn, never the base prompt.
@@ -2439,7 +2441,9 @@ export interface PremiereEntranceShape {
   headcount?: string;
   arrivedNames: string[];
   justArrived?: { id: string; name: string };
-  speakers?: { id?: string; name: string; manner?: string }[];
+  /** ORW-1140: arrivals no reply has shown yet (the circle waits for them). */
+  owedNames?: string[];
+  speakers?: { id?: string; name: string; manner?: string; metPlayer?: true }[];
   /** ORW-653 / 0205: the circle is the meet-the-cast moment. */
   meetTheCast?: true;
   playerEntrance?: boolean;
@@ -2449,8 +2453,25 @@ export interface PremiereEntranceShape {
   playerToast?: "later" | "now" | "done";
   /** ORW-368: speakers still to be released after this batch (the engine's done list). */
   toastRemaining?: number;
+  /** ORW-1129: the player's last message was their own toast (the latest release follows their slot). */
+  playerJustToasted?: true;
   /** ORW-997: the front end reports that an earlier reply already voiced what the game shows now (the latest arrival, or the toast batch): nothing new was committed this turn. */
   voiced?: true;
+}
+
+// ORW-653 / 0205: the circle is the meet-the-cast moment. A rule, never a sample line.
+const MEET_THE_CAST_LINE = `- PREMIERE \u2014 MEET THE CAST (engine truth): each speaker this batch is officially introduced to the house and to the player, in their own voice, from their facts. Where a speaker's facts say how they come across on meeting the player, show it in how they greet the player (conduct and tone only); never state it, never turn it into a number or a verdict, and never say what the player feels about anyone. The player introduces themselves in their own words when they choose; you never write their introduction or their first impressions.`;
+
+/** ORW-1130: the meet-the-cast rule for THIS batch. Houseguests the player already spoke with before the circle are not introduced a second time (ORW-653 makes the circle the introduction, it never asks for one twice). */
+function meetTheCastLineFor(ent: PremiereEntranceShape): string {
+  const people = (ent.speakers ?? []).filter((x) => !(x as { host?: boolean }).host && !(x as { isPlayer?: boolean }).isPlayer);
+  const met = people.filter((x) => x.metPlayer).map((x) => x.name);
+  if (met.length === 0) return MEET_THE_CAST_LINE;
+  const fresh = people.filter((x) => !x.metPlayer).map((x) => x.name);
+  const metRule = `${met.join(", ")} ${met.length === 1 ? "has" : "have"} already met the player (they spoke with the player before the circle): ${met.length === 1 ? "their" : "each"} toast is NOT a first introduction, so they must not restate name, job or home town as news; they give a short toast of another kind (to the house, to the night, a wry line from what the player has already seen of them) and greet the player as someone they already know. `;
+  return fresh.length === 0
+    ? `- PREMIERE \u2014 MEET THE CAST (engine truth): ${metRule}Never write the player's introduction or their first impressions.`
+    : MEET_THE_CAST_LINE.replace("each speaker this batch is officially introduced", `only ${fresh.join(", ")} ${fresh.length === 1 ? "is" : "are"} officially introduced`) + ` ${metRule}`;
 }
 
 /** ORW-1219: true while the staged premiere entrances are running and the player has not walked in yet: the engine seats the house before them, so every projection that says "you are in the room" must say "outside" instead. */
@@ -2538,6 +2559,10 @@ function premiereEntranceLines(
         (ent.tour.everyoneIn
           ? `Everyone is inside now and the house is open. Let the player wander and talk as they choose. When they have had a look round, signal they are ready or ask for the next thing, and they are not mid-scene with someone, call advanceGame ONCE: production then calls the whole house to the living room for the champagne circle. Never call it yourself earlier and never announce it before the game does.`
           : `The rest of the cast still arrives one at a time through the front door (advanceGame brings the next arrival; the game shows who just arrived). When the player is not in the room where an arrival walks in, voice it as something heard or glimpsed from where they stand, never as a scene in a room they are not in. Call advanceGame for the next arrival only when the player lulls or asks for it.`),
+      // ORW-1140: production holds the call to the circle until every houseguest who has walked in has been shown to the player.
+      ...(ent.owedNames && ent.owedNames.length
+        ? [`- PREMIERE \u2014 STILL TO BE SHOWN (engine truth): ${ent.owedNames.join(", ")} walked in and the player has not yet seen ${ent.owedNames.length === 1 ? "them" : "any of them"}. Show ${ent.owedNames.length === 1 ? "this arrival" : "these arrivals"} now, one short vignette each, from where the player stands, before anything else; the champagne circle is not called until they have been shown.`]
+        : []),
       // ORW-1029: a committed arrival no reply has voiced yet is handed over on the tour branch too (it was only on the plain entrances branch, so it was never voiced).
       ...(ent.justArrived && !ent.voiced
         ? [`- PREMIERE \u2014 JUST ARRIVED: ${ent.justArrived.name}. Voice this ONE arrival as a short vignette, as something the player sees or hears from where they stand (a line in their own register, one observable vibe, one reaction from someone already inside). Then let the player play.`]
@@ -2577,10 +2602,28 @@ function premiereEntranceLines(
       ];
     }
     const sp = (ent.speakers ?? []).map((x) => (x as { isPlayer?: boolean }).isPlayer ? `${x.name} (the PLAYER'S slot: invite it, never voice it)` : x.name).join(", ");
+    // ORW-1129 (Ryne, 2026-11-28: "it has skipped me in the champagne circle"): the player's slot is released ALONE and the circle waits on it - no houseguest toasts in that reply, it ends on the invitation.
+    const playerOnly = (ent.speakers ?? []).length > 0 && (ent.speakers ?? []).every((x) => (x as { isPlayer?: boolean }).isPlayer || (x as { host?: boolean }).host);
+    if (playerOnly && ent.playerToast === "now") {
+      return [
+        `- PREMIERE — THE TOAST (engine truth): the house is gathered with the player in the living room. ` +
+          (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. Never count the room yourself. ` : "") +
+          `IT IS THE PLAYER'S TURN TO TOAST, AND THE CIRCLE WAITS FOR THEM. No houseguest gives a toast or introduces themselves in this reply. In a line or two the room turns to the player (the host, or whoever spoke last, hands them the floor, glasses up) and invites their toast \u2014 invite it once, never force it \u2014 and the reply ENDS on that invitation. ` +
+          `Never write the player's toast, never speak for them, never move the circle on and do not call advanceGame: the game hands the next toast out only after the player has spoken (their toast, or a pass). ` +
+          (typeof ent.toastRemaining === "number" && ent.toastRemaining > 0 ? `THE TOAST IS NOT OVER: ${ent.toastRemaining} more speaker${ent.toastRemaining === 1 ? "" : "s"} still to come after the player. ` : ""),
+        ...(ent.meetTheCast ? [meetTheCastLineFor(ent)] : []),
+      ];
+    }
+    const single = !playerOnly && (ent.speakers ?? []).filter((x) => !(x as { host?: boolean }).host && !(x as { isPlayer?: boolean }).isPlayer).length === 1;
     return [
       `- PREMIERE \u2014 THE TOAST (engine truth): everyone has arrived and the house is gathered with the player in the living room. ` +
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. Never count the room yourself. ` : "") +
         (sp ? `Speakers this batch, in order: ${sp}. Voice EVERY houseguest speaker named here, each as their own toast (their name and whichever of age, hometown, job and one line of personality the facts below actually give: use only the facts supplied, never fill in one that is missing), none skipped, merged or summarized. The player's own slot, when listed, is an invitation only, never a toast you voice. ` : "") +
+        // ORW-1131 (Ryne, 2026-11-28): one toast a turn, and the room plays off it - the circle is the cast's first moment all together, for getting to know each other.
+        (single ? `This is ONE person's moment: after the toast, let two or three others in the circle react to it and play off it in their own voices (humour, a shared detail, a callback to an earlier toast, a first small spark or friction), from public facts and what was just said only. A reaction is never a second toast and never another houseguest's introduction. ` : "") +
+        // ORW-1130 (the 11-28 prod premiere: one reply voiced 14 toasts while two were released, and each later release made them toast again): only the speakers named here toast in this reply.
+        `ONLY the speaker${single ? "" : "s"} named in this batch toast${single ? "s" : ""} in this reply: everyone else may react, but must not give their toast or introduce themselves (name, hometown, job) — the game hands each toast out, in order, one at a time. ` +
+        (ent.playerJustToasted ? `THE PLAYER HAS JUST GIVEN THEIR TOAST (their last message): open by letting the room answer it — a laugh, glasses raised, a line back from one or two houseguests — before the next speaker. ` : "") +
         `Open with the production host if the toast has not begun. ` +
         // ORW-368 (Ryne: "it has kept trying to end and had not had everyone go"): the engine, not the narrator, decides when the circle is over.
         (typeof ent.toastRemaining === "number"
@@ -2592,7 +2635,7 @@ function premiereEntranceLines(
         (ent.playerToast === undefined
           ? `the player's slot is theirs to take in chat \u2014 invite it, never force it. `
           : ent.playerToast === "now"
-          ? `THE PLAYER'S SLOT IS IN THIS BATCH: give them ONE line of room to take it in chat (invite it once, never force it, never speak their toast for them), voice the other speaker(s), then call advanceGame for the next batch. The circle does NOT wait for the player and does NOT come back to them. `
+          ? `THE PLAYER'S SLOT IS IN THIS BATCH: hand them the floor (invite it once, never force it, never speak their toast for them) and end the reply on that invitation; the circle waits for the player's own words. `
           : ent.playerToast === "done"
             ? `The player's own toast slot has PASSED (the game has recorded it): never invite the player to toast again and never turn the scene back to them; stay on the circle. `
             : `The player's own toast slot has NOT come up yet: do not invite them to speak, do not speak for them and do not turn the scene back to them; stay on the circle. `) +
@@ -2603,10 +2646,10 @@ function premiereEntranceLines(
         const id = (x as { id?: string }).id;
         const card = id ? (met as ReadonlyArray<{ houseguest: { id: string; name: string } }>).find((m) => m.houseguest.id === id) : undefined;
         const manner = (x as { manner?: string }).manner;
-        return card && !(x as { isPlayer?: boolean }).isPlayer ? [`- THE TOAST \u2014 ${x.name}'s facts (voice their toast from these only, woven into the scene, never read out as a list):${(observable as (fi: unknown) => string)(card)}${ent.meetTheCast && manner ? ` On meeting the player they come across as ${manner}.` : ""}`] : [];
+        return card && !(x as { isPlayer?: boolean }).isPlayer ? [`- THE TOAST \u2014 ${x.name}'s facts (voice their toast from these only, woven into the scene, never read out as a list):${(observable as (fi: unknown) => string)(card)}${ent.meetTheCast && manner && !(x as { metPlayer?: boolean }).metPlayer ? ` On meeting the player they come across as ${manner}.` : ""}`] : [];
       })),
       // ORW-653 / 0205: the circle is the meet-the-cast moment. A rule, never a sample line.
-      ...(ent.meetTheCast ? [`- PREMIERE \u2014 MEET THE CAST (engine truth): each speaker this batch is officially introduced to the house and to the player, in their own voice, from their facts. Where a speaker's facts say how they come across on meeting the player, show it in how they greet the player (conduct and tone only); never state it, never turn it into a number or a verdict, and never say what the player feels about anyone. The player introduces themselves in their own words when they choose; you never write their introduction or their first impressions.`] : []),
+      ...(ent.meetTheCast ? [meetTheCastLineFor(ent)] : []),
     ];
   }
   return [];

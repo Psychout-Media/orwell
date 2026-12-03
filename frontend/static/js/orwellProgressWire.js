@@ -116,5 +116,18 @@
       else rctrl.done();
     } catch (_) {}
   });
+  // ORW-1204: a message held in the send outbox (offline, or sent while a turn is in flight) shows as queued in the shared status line, never silently held.
+  var octrl = null;
+  window.addEventListener("orwell:outbox-changed", function (e) {
+    try {
+      var d = (e && e.detail) || {};
+      if (!(d.count > 0)) { if (octrl) octrl.done(); return; }
+      if (!octrl) octrl = P.create({ id: "outbox", host: "default", label: "Queued", slowMs: 3600000 });
+      var txt = d.offline
+        ? (d.count > 1 ? d.count + " messages queued - they go out when the connection is back." : "Message queued - it goes out when the connection is back.")
+        : (d.count > 1 ? d.count + " messages queued - they go out when the current turn finishes." : "Message queued - it goes out when the current turn finishes.");
+      octrl.queued(txt);
+    } catch (_) {}
+  });
   window.OrwellProgressWire = { _onChatFrame: onChatFrame, _begin: begin };
 })();

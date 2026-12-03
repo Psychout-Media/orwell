@@ -419,3 +419,30 @@ def test_the_full_week_scripts_compile():
     for f in ("live_full.py", "live_full_eval.py", "live_detect.py", "live_truth.py"):
         r = subprocess.run([sys.executable, "-m", "py_compile", str(_LIVE / f)], capture_output=True)
         assert r.returncode == 0, f
+
+
+# --- T8: a choice goes through its card (Ryne 2026-11-03) ------------------------------------------------------------------------------------------------------
+def test_a_card_closed_by_a_chat_message_with_its_result_committed_fails_t8():
+    t = _t(pending_kind_before="nominations", pending_kind=None, events=[{"kind": "nominations", "subjects": ["Aa Bb"]}])
+    hits = [f for f in ev.judge_run([t])[0] if f["check"] == "T8"]
+    assert hits and hits[0]["severity"] == "fail" and hits[0]["category"] == "contradictions"
+    assert ev.verdict(*ev.judge_run([t])) == "FAIL"
+    vote = _t(pending_kind_before="eviction-vote", pending_kind="goodbye-message", events=[{"kind": "eviction", "subjects": ["Cc Dd"]}])
+    assert [f for f in ev.judge_run([vote])[0] if f["check"] == "T8"]
+
+
+@pytest.mark.parametrize("kw", [
+    {"pending_kind_before": "nominations", "pending_kind": "nominations", "events": [{"kind": "nominations", "subjects": ["Aa Bb"]}]},   # the card is still open
+    {"pending_kind_before": "nominations", "pending_kind": None, "events": []},                                                          # closed, nothing committed
+    {"pending_kind_before": None, "pending_kind": None, "events": [{"kind": "nominations", "subjects": ["Aa Bb"]}]},                     # an NPC's nominations
+    {"pending_kind_before": "eviction-vote", "pending_kind": None, "events": [{"kind": "veto", "subjects": ["Ee Ff"]}]},                 # another result, not the card's
+    {"pending_kind_before": "houseguests-choice", "pending_kind": None, "events": [{"kind": "veto", "subjects": ["Ee Ff"]}]},            # a card no screen result shows
+])
+def test_t8_is_not_flagged_without_a_card_bypassed(kw):
+    assert not [f for f in ev.judge_run([_t(**kw)])[0] if f["check"] == "T8"]
+
+
+def test_turn_record_carries_the_card_kind_before_and_after():
+    nom = {"kind": "nominations", "options": []}
+    row = lt.turn_record("turn-1", "I pick.", _state(pending=nom), _state(pending=None), SCENE)
+    assert row["pending_kind_before"] == "nominations" and row["pending_kind"] is None

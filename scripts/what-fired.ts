@@ -53,8 +53,8 @@ async function baseline(out: string): Promise<void> {
     for (const point of restartSeeds.includes(seed) ? restartPoints(seed, restartsPer, r.messages) : []) {
       mkdirSync(scratch, { recursive: true }); // a runner that sweeps its temp folder between jobs must not take the scratch folder from under a run
       const dir = mkdtempSync(join(scratch, "save-"));
-      const run = await playSeason({ seed, maxMessages, survive: true, restartAt: point, saveDir: dir });
-      const difference = firstDifference(trace, run.trace);
+      const run = await playSeason({ seed, maxMessages, survive: true, restartAt: point, saveDir: dir, narratorView: false });
+      const difference = firstDifference(trace, run.trace, { narratorView: false }); // ORW-1196: a restart is judged on events and saved state
       restarts.push({ seed, point, difference, verdict: restartVerdict(point, difference, run.trace), finished: run.finished });
       rmSync(dir, { recursive: true, force: true });
       console.log(`[what-fired] seed ${seed}: restart at ${point}: ${(restarts[restarts.length - 1] as { verdict: string }).verdict}`);

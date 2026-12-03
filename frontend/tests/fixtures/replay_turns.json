@@ -256,8 +256,7 @@
   "input": {
    "text": "The version you'd tell a stranger at one in the morning."
   },
-  "expect": false,
-  "xfail": "ORW-1208"
+  "expect": false
  },
  {
   "id": "ck-11",
@@ -312,8 +311,7 @@
   "input": {
    "text": "He drifts in off the hallway, talking mid-sentence to nobody in particular."
   },
-  "expect": [],
-  "xfail": "ORW-1208"
+  "expect": []
  },
  {
   "id": "er-05",
@@ -343,8 +341,7 @@
   "input": {
    "text": "Pell stands in the kitchen with empty hands, grinning."
   },
-  "expect": [],
-  "xfail": "ORW-1208"
+  "expect": []
  },
  {
   "id": "er-08",
@@ -396,8 +393,7 @@
   "input": {
    "text": "She laughs, one short, blunt sound."
   },
-  "expect": false,
-  "xfail": "ORW-1208"
+  "expect": false
  },
  {
   "id": "vt-05",

@@ -229,7 +229,15 @@ def test_old_shell_after_deploy_self_corrects_once_in_a_real_browser():
                         break
             else:
                 raise AssertionError("the composer never kept the player's text")
-            page.evaluate("() => window.__releasePurge()")
+            # ORW-1307: the purge's cache calls are real async I/O, so the app's own start-up could still empty the box between the last check and the
+            # shell's second look. Pin the typed text on this box (the app's empty assignments are ignored, as if the player's keys had landed after
+            # them) and release the purge in the same step, so the shell's second look reads the typed text on every run, not by timing.
+            page.evaluate("""() => {
+              const b = document.getElementById('message');
+              const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value') || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+              Object.defineProperty(b, 'value', { configurable: true, get() { return proto.get.call(b); }, set(v) { if (v !== '') proto.set.call(b, v); } });
+              window.__releasePurge();
+            }""")
             page.wait_for_timeout(1500)
             assert len(nav) == 1, f"a reload interrupted the player's typing: {nav}"
             assert page.evaluate(meta) == "buildAAA"
