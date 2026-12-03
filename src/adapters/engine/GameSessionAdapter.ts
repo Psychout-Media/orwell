@@ -1685,6 +1685,7 @@ export class GameSessionAdapter implements GameSession {
     this.promoteSummons(null); // S9: a houseguest called and on the way arrives now, never dropped
     this.flushDeferredRoomMoves();
     this.frozen = null;
+    this.foldHeldNightConflicts(); // ORW-1426: nothing is frozen any more
     this.shownHere = new Set();
     this.shownRoom = undefined;
     this.pendingProduction = [];
@@ -1859,6 +1860,7 @@ export class GameSessionAdapter implements GameSession {
     if (seen) return seen.view;
     if (req.worldFirst !== true || this.worldFirstTurn !== id) return { snapshotId: "", minutes: 0, deferredApplied: 0, reason: "not-opted-in" };
     const me = this.house.player.id;
+    this.foldHeldNightConflicts(); // ORW-1426: last turn's held conflicts take effect before anything this settle reads who is awake
     this.promoteSummons(id); // S9: the summons due at this settle join the waiting moves (and outrank any idle one)
     const wasHere = new Map<EntityId, Room>(this.deferredRoomMoves.map((d) => [d.id, this.presence!.get(d.id) as Room] as const));
     const roomBefore = this.presence.get(me);
@@ -4953,6 +4955,15 @@ export class GameSessionAdapter implements GameSession {
    *  drains the people in it ⇒ they turn in earlier tonight. ORW-581 (Fable T1-14): saved with the season (`nightConflicts`), so a mid-night
    *  restart turns the same people in at the same hour; only ever populated on the clock-ON path, so the calibration spine is unaffected. */
   private nightConflicts = new Map<EntityId, number>();
+  /** ORW-1426: a conflict recorded while the turn's picture is frozen (the settle's commit runs the off-screen tick after the freeze) waits here. Applied at once it
+   *  would pull a bedtime under the current hour and drop a houseguest the reply shows from the board, with no line (Ryne's turn-contract amendment, 2026-12-03:
+   *  nobody vanishes from the player's room without a voiced exit and a reason). It lands at the next settle, before that turn's minute step and freeze, where a
+   *  houseguest who turns in is in the picture as asleep in the room ("Asleep here with you"). A turn that does not opt in applies it at once. Saved with the season. */
+  private heldNightConflicts = new Map<EntityId, number>();
+  private foldHeldNightConflicts(): void {
+    for (const [id, n] of this.heldNightConflicts) this.nightConflicts.set(id, (this.nightConflicts.get(id) ?? 0) + n);
+    this.heldNightConflicts.clear();
+  }
 
   /**
    * The season record providers (0048/B56): the full event record + the Vault's hidden records,
@@ -7057,6 +7068,7 @@ export class GameSessionAdapter implements GameSession {
       ...(this.lastConfessionalSweepDay > 0 ? { lastConfessionalSweepDay: this.lastConfessionalSweepDay } : {}),
       // ORW-581 (Fable T1-14): tonight's conflict tally and the houseguests' raised-memory record survive a restart (absent => none, byte-shaped as an older save).
       ...(this.nightConflicts.size ? { nightConflicts: Object.fromEntries(this.nightConflicts) } : {}),
+      ...(this.heldNightConflicts.size ? { heldNightConflicts: Object.fromEntries(this.heldNightConflicts) } : {}), // ORW-1426
       ...(this.bringUp.size ? { bringUp: Object.fromEntries([...this.bringUp].map(([k, v]) => [k, { day: v.day, used: v.used, recent: v.recent.map((r) => ({ ...r })) }])) } : {}),
       // 0099 (hidden half) — the DEDICATED secret-barter rng tick counter + the monotonic count of secrets
       // spent into the hidden economy, persisted so the isolated barter stream + the non-degradation count
@@ -7418,6 +7430,7 @@ export class GameSessionAdapter implements GameSession {
     this.legendLastActTick = core.legendLastActTick ?? 0;
     this.lastConfessionalSweepDay = core.lastConfessionalSweepDay ?? 0; // 0122 — restore the sweep watermark
     this.nightConflicts = new Map(Object.entries(core.nightConflicts ?? {})); // ORW-581
+    this.heldNightConflicts = new Map(Object.entries(core.heldNightConflicts ?? {})); // ORW-1426
     this.bringUp = new Map(Object.entries(core.bringUp ?? {}).map(([k, v]) => [k, { day: v.day, used: v.used, recent: v.recent.map((r) => ({ ...r })) }] as const)); // ORW-581
     // 0101/#1401: restore the showrunner's production bible + its monotonic count (absent on a pre-0101
     // save / when the layer is off ⇒ []/0 — byte-identical to a pre-feature load).
@@ -10183,7 +10196,7 @@ export class GameSessionAdapter implements GameSession {
    *  tonight's fights don't follow anyone into tomorrow. Called right after the clock advances / the player
    *  turns in; a no-op mid-day (still the same night) and harmless at game start (empty). */
   private rollNightConflicts(): void {
-    if (this.live?.timeOfDay === DAY_START && (this.live?.nightDepth ?? WAKE_HOUR) === (this.live?.wakeHour ?? WAKE_HOUR)) this.nightConflicts.clear();
+    if (this.live?.timeOfDay === DAY_START && (this.live?.nightDepth ?? WAKE_HOUR) === (this.live?.wakeHour ?? WAKE_HOUR)) { this.nightConflicts.clear(); this.heldNightConflicts.clear(); }
   }
 
   /** ORW-383 - the houseguests who are UP and available now (day or night): the arrived, active NPCs in the awake set. Vault-free; `undefined` when the clock is off. */
@@ -12572,7 +12585,7 @@ export class GameSessionAdapter implements GameSession {
       this.resetLegends(); // 0101 — a fresh season has minted no legend, the cap unspent
       this.resetJuryHouse(); // 0100 — a fresh season's jury house has processed no arrivals
     this.lastConfessionalSweepDay = 0; // 0122 — a fresh season hasn't swept any in-game day yet
-    this.nightConflicts = new Map(); this.bringUp = new Map(); // ORW-581: a fresh season starts with no fights tonight and nothing raised
+    this.nightConflicts = new Map(); this.heldNightConflicts = new Map(); this.bringUp = new Map(); // ORW-581: a fresh season starts with no fights tonight and nothing raised
       this.resetSecretBarter(); // 0099 — a fresh season has bartered no secret off-screen
       this.resetShowrunner(); // 0101/#1401 — a fresh season's production bible is empty
       // 0116 — carry the model-authored genesis layer off the warm: the validated tie graph (preferred
@@ -12910,7 +12923,7 @@ export class GameSessionAdapter implements GameSession {
     this.resetLegends(); // 0101 — a warmed/fresh cast has minted no legend, the cap unspent
     this.resetJuryHouse(); // 0100 — a fresh season's jury house has processed no arrivals
     this.lastConfessionalSweepDay = 0; // 0122 — a fresh/warmed season hasn't swept any in-game day yet
-    this.nightConflicts = new Map(); this.bringUp = new Map(); // ORW-581: a fresh season starts with no fights tonight and nothing raised
+    this.nightConflicts = new Map(); this.heldNightConflicts = new Map(); this.bringUp = new Map(); // ORW-581: a fresh season starts with no fights tonight and nothing raised
     this.resetSecretBarter(); // 0099 — a warmed/fresh cast has bartered no secret off-screen
     this.resetShowrunner(); // 0101/#1401 — a warmed/fresh cast carries no producer notes yet
     // 0116 — a freshly-warmed cast carries no model-authored genesis yet (recordCastGenesis, if the FE
@@ -13440,7 +13453,7 @@ export class GameSessionAdapter implements GameSession {
     this.resetLegends(); // 0101 — a fresh season has minted no legend, the cap unspent
     this.resetJuryHouse(); // 0100 — a fresh season's jury house has processed no arrivals
     this.lastConfessionalSweepDay = 0; // 0122 — a fresh season hasn't swept any in-game day yet
-    this.nightConflicts = new Map(); this.bringUp = new Map(); // ORW-581: a fresh season starts with no fights tonight and nothing raised
+    this.nightConflicts = new Map(); this.heldNightConflicts = new Map(); this.bringUp = new Map(); // ORW-581: a fresh season starts with no fights tonight and nothing raised
     this.resetSecretBarter(); // 0099 — a fresh season has bartered no secret off-screen
     this.resetShowrunner(); // 0101/#1401 — a fresh season's production bible is empty
     // Full-fidelity recall (L27b): the authored hidden detail is recorded into each NPC's AUTHORITATIVE
@@ -19601,8 +19614,9 @@ export class GameSessionAdapter implements GameSession {
     // dedicated social-fatigue flag (and the clock) — the tally is read by `effectiveBedDepth`; off ⇒
     // never populated ⇒ no effect on who's awake or any deficit ⇒ byte-identical.
     if (this.socialFatigueEnabled && this.timeOfDayEnabled && this.live?.timeOfDay && (type === "conflict" || type === "betrayal")) {
-      this.nightConflicts.set(initiator, (this.nightConflicts.get(initiator) ?? 0) + 1);
-      this.nightConflicts.set(partner, (this.nightConflicts.get(partner) ?? 0) + 1);
+      const tally = this.frozen !== null ? this.heldNightConflicts : this.nightConflicts; // ORW-1426: never under a frozen picture
+      tally.set(initiator, (tally.get(initiator) ?? 0) + 1);
+      tally.set(partner, (tally.get(partner) ?? 0) + 1);
     }
   }
 
