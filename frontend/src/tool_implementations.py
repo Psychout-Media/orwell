@@ -5121,7 +5121,9 @@ async def do_create_character(
                         owner, "cast-coherence",
                         f"engine enforceCastCoherence repaired {repaired} and floored {floored} "
                         f"houseguest(s) at game start — auto-corrected but RED-eligible per #1599",
-                        detail=_cast_coherence_detail(repaired, floored, corrected)
+                        detail=_cast_coherence_detail(repaired, floored, corrected),
+                        # ORW-1215: a repair that floored nothing worked as designed: it stays in the ledger and RED-eligible (#1842), but its log line is INFO so ERROR is left for a floored (prose-stripped) cast
+                        log_level="error" if floored > 0 else "info",
                     )
             # (the player's name is intentionally NOT read here — cast authoring is player-independent)
 
