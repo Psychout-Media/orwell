@@ -119,6 +119,8 @@ interface Draft {
   ethnicity: EthnicityIdentity;
   genderPresentation: GenderPresentation;
   orientation: Orientation;
+  /** ORW-893: the orientation was a recognized model proposal (kept as proposed; only the seeded deal is fitted to gender). */
+  orientationProposed?: boolean;
   /** True when the orientation is public (out); false when held privately (Vault-sealed). */
   out: boolean;
   /** True when the balance repair had to flip a clearly-gendered name (a bounded, documented exception). */
@@ -255,7 +257,7 @@ export function generateDiversityLayer(
     // still guarantees the spread). Below the floor / absent ⇒ the seed-stable Character age stands.
     const age = want && typeof want.age === "number" && want.age >= AGE_ELIGIBILITY_FLOOR
       ? Math.floor(want.age) : n.character.age;
-    return { id: n.id, name: n.name, nameGender, age, ethnicity, genderPresentation, orientation, out: true };
+    return { id: n.id, name: n.name, nameGender, age, ethnicity, genderPresentation, orientation, out: true, ...(want && isKnownOrientation(want.orientation) ? { orientationProposed: true } : {}) };
   });
 
   // ── 2. Repair — BIPOC floor (swap non-BIPOC drafts up to BIPOC heritages, respecting the cap) ────
@@ -359,8 +361,8 @@ export function generateDiversityLayer(
     }
   }
 
-  // ── 6b. Coherence — gay/lesbian name the houseguest's own gender (ORW-893): "man, lesbian" and "woman, gay" never stand. A man or woman is relabelled to the matching word; a nonbinary houseguest holds the open "queer".
-  for (const d of drafts) d.orientation = coherentOrientation(d.orientation, d.genderPresentation);
+  // ── 6b. Coherence — gay/lesbian name the houseguest's own gender (ORW-893): "man, lesbian" and "woman, gay" never stand. A man or woman is relabelled to the matching word; a nonbinary houseguest holds the open "queer". A model's proposed orientation is left as proposed.
+  for (const d of drafts) if (!d.orientationProposed) d.orientation = coherentOrientation(d.orientation, d.genderPresentation);
 
   // ── 7. Disclosure — character-driven: some queer houseguests are OUT (public), some PRIVATE ───────
   // A seeded per-houseguest roll (NOT a uniform rule). Only NON-straight orientations can be "private";
