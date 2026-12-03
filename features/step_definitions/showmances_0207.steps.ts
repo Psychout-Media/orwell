@@ -360,4 +360,55 @@ Then("the pace rule itself, run day by day, only ever adds to a pair's steps", f
   }
   assert.ok(steps(states).length >= 4, "positive control: steps were recorded");
 });
+// ORW-766: the positive proof of a public couple, on a CONSTRUCTED state (the played seasons under the BDD flag pins never reach one; scanning seeds for one is not a test). The engine's own advanceShowmances does the stepping.
+type Constructed = { surfacedOn: number[]; stageByDay: Record<number, string>; rec?: PaceRecord };
+const ckey = (f: string, t: string): string => `chem:${f}>${t}`;
+Given("a strong pair spending a quarter of a day together each day while the room catches on", function () {
+  const sb = new GameSessionRegistry().sandboxFor("showmance-public-766");
+  sb.session.createCharacter({ playerName: "The Player", seed: 7 } as never);
+  const s = sb.session as Any;
+  s.live.playedGame = true;
+  s.setShowmancePacingEnabled(true);
+  const events: Any[] = [];
+  s.setRecordProviders({ events: () => events, hidden: () => [] });
+  const [a, b, ...others] = s.live.active.filter((i: string) => i !== "player") as string[];
+  s.seededRels.showmances = [{ a, b, stage: "spark" }];
+  s.live.chemistry = { [ckey(a!, b!)]: 0.8, [ckey(b!, a!)]: 0.8 };
+  s.live.together = {};
+  const watched = (by: string): void => { events.push({ id: `r${events.length}`, ts: events.length, type: "showmance", initiator: a, witnessSet: [a, b], hidden: true, content: "x", baseContent: "x", houseLife: { action: "flirt", seenBy: [by] } }); };
+  (this as Any).s766 = { s, a, b, others, watched, out: { surfacedOn: [], stageByDay: {} } as Constructed };
+});
+When("the engine steps the pair day by day for forty days", function () {
+  const { s, a, b, others, watched, out } = (this as Any).s766 as Any;
+  s.live.dayNumber = 1;
+  s.advanceShowmances();
+  for (let d = 2; d <= 40; d++) {
+    if (d === 8) watched(others[0]); // the first to catch on
+    if (d === 14) for (const o of others.slice(0, Math.ceil(others.length * 0.7))) watched(o); // then most of the room
+    s.rel.edge(others[0], a).affinity = 0.9; // a close ally of one of the pair
+    s.live.dayNumber = d;
+    for (const k of [ckey(a, b), ckey(b, a)]) s.live.together[k] = (s.live.together[k] ?? 0) + 0.25 * ATTRACTION_LIFE.stretchesPerDay;
+    const told = s.advanceShowmances() as unknown[];
+    if (told.length) out.surfacedOn.push(d);
+    out.stageByDay[d] = s.seededRels.showmances[0].stage;
+  }
+  out.rec = s.live.showmancePace[pairKeyOf(a, b)];
+});
+Then("the pair became the public couple, climbing one level at a time, not before the late day", function () {
+  const { rec } = (this as Any).s766.out as Constructed;
+  assert.ok(rec, "the pair has a pace record");
+  const at = rec.steps.findIndex((x) => x.to === 4);
+  assert.ok(at >= 0, "positive control: the pair reached the public couple");
+  assert.deepEqual(rec.steps.slice(0, at + 1).map((x) => x.to), [1, 2, 3, 4]);
+  assert.ok(rec.steps[at]!.day >= EARLIEST_PUBLIC_DAY && rec.steps[at]!.day >= SHOWMANCE_PACE.publicNotBeforeDay, `public on day ${rec.steps[at]!.day}`);
+  assert.ok(rec.steps[at]!.seenBy.length > 0, "the house had caught it");
+});
+Then("the house is told of the public couple once, and the pair reads as visible after it and not before", function () {
+  const { rec, surfacedOn, stageByDay } = (this as Any).s766.out as Constructed;
+  const day = rec!.steps.find((x) => x.to === 4)!.day;
+  assert.deepEqual(surfacedOn, [day]);
+  for (let d = 2; d < day; d++) assert.notEqual(stageByDay[d], "visible", `day ${d}`);
+  assert.equal(stageByDay[day], "visible");
+  assert.equal(stageByDay[40], "visible");
+});
 void When; void ATTRACTION_LIFE;
