@@ -90,3 +90,21 @@ describe("sentences that are not a request to move stay no-person", () => {
     "I follow the sound of music",
   ])("%s", (t) => expect(matchHouseguestName(person(t) ?? "", roster)).toBeNull());
 });
+
+describe("ORW-1354: waiting and staying are not moves, and a later person is the move", () => {
+  it.each([
+    ["wait for her, then go find Jake", "jake"],
+    ["wait here and go find Jake", "jake"],
+    ["I stay put and go find Jake", "jake"],
+    ["walk with Dana, wait up Jake", "dana"],
+    ["actually never mind Dana, follow Jake", "jake"],
+    ["I go find Dana, actually no I stay put, then go find Jake", "jake"],
+  ])("%s", (t, want) => expect(person(t as string)).toBe(want));
+  it.each([
+    "wait for her",
+    "I stay put",
+    "if Dana is free, I stay and walk with Dana",
+    "maybe wait and go find Jake",
+    "I can't wait, go find Jake",
+  ])("no move: %s", (t) => expect(person(t)).toBeNull());
+});

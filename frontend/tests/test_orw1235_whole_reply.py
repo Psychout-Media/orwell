@@ -321,3 +321,38 @@ def test_a_closed_set_excision_in_the_held_reply_writes_a_ledger_line(monkeypatc
     assert h.text == "She grins."
     snap = guard_cuts.ledger_snapshot("u1235-ledger")
     assert snap["realign-excision"]["cuts"] == 1 and snap["realign-excision"]["chars"] == len(original) - len("She grins.")
+
+
+# ── ORW-1352: a hard-fact check (an asleep houseguest who speaks) redoes the WHOLE held reply too, never a kept prefix plus a continuation ─────────────────
+_ASLEEP_BOARD = dict(_BOARD, asleep=[{"name": "Bo Lane"}])
+_OPEN = "Ana Reed wipes down the counter. "
+_SPOKEN = 'Bo Lane says, "Morning, everyone." '
+
+
+def test_a_hard_fact_conflict_under_the_hold_replaces_the_whole_reply(monkeypatch):
+    extra = {}
+    _, cont, stored, _ = _drive(monkeypatch, rounds_scripts=[{"deltas": [_OPEN, _SPOKEN, TAIL]}], redo=_REDO, state=_ASLEEP_BOARD, extra=extra)
+    shown = _shown(extra["chunks"])
+    assert "Bo Lane says" not in shown
+    assert _OPEN.strip() not in shown, "the kept prefix of the failed draft is never glued in front of the redo"
+    assert shown.strip() == _REDO and len(cont) == 1
+    assert "".join(stored).strip() == shown.strip(), "the delivered text is the stored text"
+
+
+def test_a_question_cut_re_voice_under_the_hold_replaces_the_first_draft(monkeypatch):
+    """ORW-1352: the second in-turn re-voice (a guard cut a question to the player) is not glued after the first draft: the delivered text is the second voice alone."""
+    from src import guard_cuts
+    calls = {"n": 0}
+
+    def once(owner=None):
+        calls["n"] += 1
+        return calls["n"] == 2  # the first read is the turn start clearing a stale flag
+    monkeypatch.setattr(guard_cuts, "take_question_cut", once)
+    monkeypatch.setattr(guard_cuts, "heavy_cut", lambda *a, **k: False)
+    extra = {}
+    _, _cont, stored, _ = _drive(monkeypatch, rounds_scripts=[{"deltas": ["Ana Reed stares at the wall. "]}, {"deltas": ["Ana Reed asks what you want to do."]}], redo="", state=_BOARD, extra=extra)
+    shown = _shown(extra["chunks"])
+    assert calls["n"] >= 1, "the question-cut flag was never read"
+    assert shown.strip() == "Ana Reed asks what you want to do.", shown
+    assert "stares at the wall" not in shown
+    assert len(_prose_frames(extra["chunks"])) == 1

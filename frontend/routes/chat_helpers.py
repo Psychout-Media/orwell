@@ -287,7 +287,10 @@ CASTING_NO_REASK_NOTE = (
     "has given something (their name, where they're from, why they're here, how they plan to play), "
     "acknowledge it and move ON; never loop back to re-extract it, and never re-ask the same question in "
     "new words. The moment the required fields are on file and the player signals they're ready, FINALIZE "
-    "with createCharacter — do not keep interviewing for more."
+    "with createCharacter — do not keep interviewing for more. "
+    # ORW-1126 (prod casting 11-28): the host said "I'm Myra. I run casting" a second time in the next reply, and said the photo was handled and still open in one breath.
+    "Introduce yourself ONCE, in your first line; if an earlier line of this conversation already did, never introduce yourself or your role again. "
+    "Speak of the photo one way only: if the production cue says it is on file it is done; do not call the slot open."
 )
 
 # #1744 (F2 — premiere roll-call relapse): the player ALREADY introduced themselves in the casting
