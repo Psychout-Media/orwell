@@ -4,7 +4,8 @@ import type { DealRefusal, DealView } from "../../src/ports/GameSession";
 import { playedGame } from "../support/playedGame";
 
 /**
- * ORW-930 (a playtest: a houseguest asked the player to put a promise in their own words, the player did, and the houseguest then refused to "sign for it"). REAL PATH, rebuilt on a CONSTRUCTED state
+ * ORW-1401: a CONSTRUCTED-state test, so it lives in tests/unit (the real-path guard, ORW-758, keeps tests/realpath to played state); the played version of this claim was the 66 s seed scan this replaces.
+ * ORW-930 (a playtest: a houseguest asked the player to put a promise in their own words, the player did, and the houseguest then refused to "sign for it"). Rebuilt on a CONSTRUCTED state
  * (ORW-1401; it scanned seeds 1 to 12 and played to the first standing offer, about 66 s): a season is played to its second week, then the engine's own standing offer (the shape `maybeCounterOffer`
  * and the NPC offers write) is put in the live state, from a houseguest whose read of the player is set cold, so on their own read they would refuse. The player takes it up the way a player says yes in
  * words, `makeDeal` to that houseguest with the offer's own kind. The houseguest asked for this deal, so the engine does not re-roll their consent on it: the deal is made, the offer is spent, and no refusal and no
