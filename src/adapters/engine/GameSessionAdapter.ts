@@ -8909,6 +8909,12 @@ export class GameSessionAdapter implements GameSession {
     for (const [id, k] of Object.entries(live.approachAsked ?? {})) {
       if (k.answered !== true && this.absHour() - k.shownAt < DESIRE.cooldownHours * (1 + k.n)) out.add(id as EntityId);
     }
+    // ORW-1006: a houseguest whose step AIMED AT the player has surfaced (a `shown` record) and is still waiting for the player's answer is held the same way (one approach cooldown, never longer), so the
+    // answer reaches them in the room it was addressed in. Without the hold the engine's own movement could take them elsewhere before the reply: the answer then names someone placed in another room (a phantom
+    // witness, BL-014, refused on purpose), the record closed as ignored and the fight folded days after a kind answer.
+    for (const r of live.aimedAtPlayer ?? []) {
+      if (r.status === "shown" && this.absHour() - r.hour < DESIRE.cooldownHours) out.add(r.actor);
+    }
     return out;
   }
   /**
