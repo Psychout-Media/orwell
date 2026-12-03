@@ -792,7 +792,7 @@
   }
  },
  "played": {
-  "_about": "The same measures on UNSEEDED played-season casts (the adapter's preSeedCast with no seed), where the real tables deal names, towns and jobs. The draw is random, so the ceilings carry a wide margin over three 300-cast runs; the seeded rows above keep the floor lists and cannot see these tables.",
+  "_about": "The same measures on UNSEEDED played-season casts (the adapter's preSeedCast with no seed), where the real tables deal names, towns and jobs. The draw is random, so the ceilings carry a wide margin over three 300-cast runs; the seeded rows above keep the floor lists and cannot see these tables. name.given maxCastPresence 0.11 -> 0.13 (ORW-533): 50 runs of 300 unseeded casts, 25 on main and 25 with the jobs change, gave the same spread (mean 0.075 vs 0.077, sd 0.010, max 0.100 vs 0.113); 0.11 sat inside that spread and failed CI at 0.1133. The given name is dealt from birth decade and gender on its own stream, which the job table does not reach. 0.13 is about five sd over the pooled mean.",
   "casts": 300,
   "fields": {
    "name.given": {
@@ -810,7 +810,7 @@
     },
     "floorDistinct": 1500,
     "maxTopShare": 0.008,
-    "maxCastPresence": 0.11,
+    "maxCastPresence": 0.13,
     "maxSharedConsecutive": 0.3
    },
    "name.surname": {
