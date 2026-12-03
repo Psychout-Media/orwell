@@ -40,6 +40,23 @@ def _lap(what):
     print(f"[golden-lap] {line}", flush=True)
 
 
+def _diag(page):
+    """What the page and the stub look like at a stall: the outbox, the stream flag, the last bubbles and the stub's own request tail."""
+    try:
+        pg = page.evaluate(
+            """() => ({online: navigator.onLine, composer: (document.querySelector('#message')||{}).value, stream: !!(window.chatModule && window.chatModule.hasActiveStream && window.chatModule.hasActiveStream()),
+              outbox: Object.keys(sessionStorage).filter(k => /outbox|queue|pending/i.test(k)).map(k => k + '=' + String(sessionStorage.getItem(k)).slice(0, 160)),
+              last: Array.from(document.querySelectorAll('#chat-history .msg')).slice(-3).map(e => e.className.replace(/\\s+/g, '.') + ':' + (e.textContent||'').replace(/\\s+/g, ' ').slice(0, 50))})""")
+    except Exception as e:  # noqa: BLE001
+        pg = f"page diag failed: {e}"
+    try:
+        reqs = [(bool(r.get("stream")), bool(r.get("tools")), str((r.get("messages") or [{}])[-1].get("content"))[:40]) for r in STUB.requests[-4:]]
+        st = f"stub script={len(STUB.script)} requests={len(STUB.requests)} tail={reqs}"
+    except Exception as e:  # noqa: BLE001
+        st = f"stub diag failed: {e}"
+    return f"{pg} | {st}"
+
+
 def _launch(pw):
     try:
         return pw.chromium.launch()
@@ -83,6 +100,7 @@ def _send(page, text, expect_consumed_from=None):
             " const bubble = Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).some(e => (e.textContent||'').includes(t)); return sent || stream || bubble; }",
             [COMPOSER, text])
         _lap(f"send not consumed in 12 s (accepted={accepted})")
+        _lap("  diag " + _diag(page))
         if accepted and _wait_consumed(expect_consumed_from, timeout_s=110):
             _lap(f"send consumed late {text[:24]!r}")
             return
@@ -199,6 +217,7 @@ def test_golden_send_stream_reload_offline_queue_and_mirror(_stack):  # noqa: F8
                 arg=[sel, needle], timeout=30000)
         _expect_once(page_b, [(USER_BUBBLE, say1), (USER_BUBBLE, say2), (AI_BUBBLE, reply1), (AI_BUBBLE, reply2)], "window B mirrors the earlier transcript")
         _lap('window B converged')
+        _lap("  diag before turn three " + _diag(page))
         STUB.script.append({"deltas": ["The mirror shows ", "golden-three."], "delay": 0.1})
         n2 = len(STUB.script)
         _send(page, say3, n2)
