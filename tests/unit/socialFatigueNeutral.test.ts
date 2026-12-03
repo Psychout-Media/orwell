@@ -87,22 +87,34 @@ function play(opts: { clockOn: boolean; extensionOn: boolean }): Outcome {
 const hash = (o: Outcome): string =>
   createHash("sha256").update(JSON.stringify({ c: o.ceremonies, e: o.evictionOrder, w: o.winner })).digest("hex");
 
+// ORW-985: each full game is its own test (memoised, so the two comparisons reuse them); same four games, same comparisons, no single test carries two.
+const arms = new Map<string, Outcome>();
+const arm = (clockOn: boolean, extensionOn: boolean, n = 0): Outcome => {
+  const k = `${clockOn}/${extensionOn}/${n}`;
+  if (!arms.has(k)) arms.set(k, play({ clockOn, extensionOn }));
+  return arms.get(k)!;
+};
+
 describe("0066 Phase-2 Ext 2 — NPC social fatigue is calibration-neutral", () => {
-  it("CALIBRATION SPINE (master clock OFF): the extension flag ON-vs-OFF is byte-identical", { timeout: 120_000 }, () => { // ORW-985: two full games: an explicit budget, not the 30 s default
-    const off = play({ clockOn: false, extensionOn: false });
-    const on = play({ clockOn: false, extensionOn: true });
+  it("plays the master-clock-OFF game with the extension OFF", { timeout: 120_000 }, () => { arm(false, false); });
+  it("plays the master-clock-OFF game with the extension ON", { timeout: 120_000 }, () => { arm(false, true); });
+  it("CALIBRATION SPINE (master clock OFF): the extension flag ON-vs-OFF is byte-identical", () => {
+    const off = arm(false, false);
+    const on = arm(false, true);
     expect(off.winner, "the game reaches a real ending").toBeDefined();
     expect(off.evictionOrder.length, "a real multi-eviction game was played").toBeGreaterThan(3);
     expect(hash(on), "master clock OFF ⇒ the extension is fully inert ⇒ byte-identical outcomes").toBe(hash(off));
   });
 
-  it("master clock ON, extension OFF: a deterministic fixed point (byte-identical when off)", { timeout: 120_000 }, () => { // ORW-985: two full games: an explicit budget, not the 30 s default
+  it("plays the master-clock-ON, extension-OFF game (first run)", { timeout: 120_000 }, () => { arm(true, false, 0); });
+  it("plays the master-clock-ON, extension-OFF game (second run)", { timeout: 120_000 }, () => { arm(true, false, 1); });
+  it("master clock ON, extension OFF: a deterministic fixed point (byte-identical when off)", () => {
     // NB: with the master clock ON, the Phase-1 single-night comp rest term is legitimately active (a
     // houseguest who ran late competes worse) — that is NOT Extension 2 and the clock-on run is expected
     // to differ from the clock-off baseline. The Extension-2 claim is that with ITS flag off the outcome
     // stream is a deterministic fixed point — i.e. the social-fatigue arm adds nothing when off.
-    const a = play({ clockOn: true, extensionOn: false });
-    const b = play({ clockOn: true, extensionOn: false });
+    const a = arm(true, false, 0);
+    const b = arm(true, false, 1);
     expect(a.winner).toBeDefined();
     expect(hash(a), "extension OFF is a deterministic fixed point (same seed ⇒ same SHA256)").toBe(hash(b));
   });
