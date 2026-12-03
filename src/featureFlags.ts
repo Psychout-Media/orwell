@@ -237,6 +237,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   // A22: NPC approaches during the Day-1 social morning after the toast. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   { envKey: 'ORWELL_MORNING_APPROACH', key: 'morningApproach', parser: 'defaultOn' },
   { envKey: 'ORWELL_MULTI_NIGHT_FATIGUE',    key: 'multiNightFatigue',      parser: 'defaultOn' },
+  // ORW-748: generative competitions (#1400). OFF unless `=1`/`true`/`on` (the engine also accepts `yes`); the God-Mode dial flips it per sandbox. On /health so the boot posture is visible.
+  { envKey: 'ORWELL_GEN_COMPETITIONS', key: 'genCompetitions', parser: 'loose' },
   { envKey: 'ORWELL_MYTH_MAKING',            key: 'mythMaking',             parser: 'defaultOn' },
   // 0148 / ORW-417 (Ryne 2026-11-15): the player's daytime nap (`nap` lever). ON by default; `=0` makes the lever refuse 'not available' (byte-identical).
   { envKey: 'ORWELL_NAP', key: 'nap', parser: 'defaultOn' },
