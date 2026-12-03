@@ -212,6 +212,22 @@ def _unquoted(text: str) -> str:
     return _QUOTED_RE.sub(" ", text)
 
 
+_NAMED_ROOM_RE = re.compile(r"\b(?:go|head|walk|come|move|step|bring\s+(?:her|him|them)|take\s+(?:her|him|them))\b[^.!?;\n]*?\b(?:to|into|in)\s+(?:the\s+)?([a-z][a-z' -]{2,28}?)(?=\s+(?:with|and|so|then|for|to)\b|\s*[.!?,;]|\s*$)", re.IGNORECASE)
+
+
+def named_room_phrase(text: Any) -> Optional[str]:
+    """ORW-1290: the place the player's own words say they go ("I go to the backyard with her" -> "backyard"), for the engine to resolve; None when no place is named. The engine decides whether it is one room."""
+    if not isinstance(text, str):
+        return None
+    m = None
+    for m in _NAMED_ROOM_RE.finditer(_unquoted(text)):
+        pass
+    if m is None:
+        return None
+    ph = re.sub(r"^(?:the|a|an)\s+", "", m.group(1).strip().lower())
+    return ph if ph and ph.split()[0] not in ("her", "him", "them", "me", "private", "person") else None
+
+
 def _name_alt(name: str) -> str:
     forms = {name, name.split()[0]}
     return "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True))
@@ -603,7 +619,10 @@ async def private_talk_before_narrator(text: Any, user: Optional[str], client_ms
             return await _go_off_alone(text, user, client_msg_id, here, engine, previous_reply=previous_reply)
         hid, who = intent["id"], intent["name"]
         from routes import chat_helpers as _ch
-        res = await engine.ask_to_talk_alone(hid, None, True, user=user)
+        said_room = named_room_phrase(text)  # ORW-1290: "Can we talk in private? I go to the backyard with her": the place the player named is where they go
+        res = await engine.ask_to_talk_alone(hid, said_room, True, user=user)
+        if said_room and isinstance(res, dict) and res.get("outcome") in ("unknown-room", "ambiguous-room"):
+            res = await engine.ask_to_talk_alone(hid, None, True, user=user)  # the phrase was not one room: the engine picks, as before
         if not isinstance(res, dict):
             return False
         outcome = res.get("outcome")
@@ -619,8 +638,12 @@ async def private_talk_before_narrator(text: Any, user: Optional[str], client_ms
             if room and room != here:
                 done = [("moveTo", {"room": room}, True)]
                 af.note_commit("moveTo", True)
-            notes = [f"The player asked {who} for a private talk and {who} AGREED: the engine has the two of them alone in {label} now"
-                     + (" (the player walked there too)" if done else "") + ". PRIVATE TALK: voice only the two of them, alone together; no other houseguest speaks or walks in."]
+            if res.get("shared"):  # ORW-1290: the room the player named is not a private one
+                notes = [f"The player asked {who} for a private talk in {label} and {who} AGREED: the engine has the two of them in {label} now"
+                         + (" (the player walked there too)" if done else "") + f". It is not a walled-off room: anyone the game shows there is there; voice {who} and the player together."]
+            else:
+                notes = [f"The player asked {who} for a private talk and {who} AGREED: the engine has the two of them alone in {label} now"
+                         + (" (the player walked there too)" if done else "") + ". PRIVATE TALK: voice only the two of them, alone together; no other houseguest speaks or walks in."]
         elif outcome == "declined":
             notes = [f"The player asked {who} for a private talk and {who} said NO on their own read of the player: no talk began and nobody moved. Voice {who} declining in character, with no reason given; "
                      f"{who} stays where they were. NEVER write {who} walking off alone with the player."]

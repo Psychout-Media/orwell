@@ -9678,23 +9678,28 @@ export class GameSessionAdapter implements GameSession {
       return finish({ outcome: reason, ...(resolved.kind === "ambiguous" ? { candidates: [...resolved.candidates] } : {}) });
     }
     const named: Room | null = resolved === null ? null : resolved.room;
-    const priv = req.private !== false;
     const hoh = this.ceremony.hoh;
+    const occupiedByOthers = (r: Room): boolean => [...this.presence!].some(([id, where]) => where === r && id !== PLAYER && id !== npc);
+    // ORW-1290 (dev practice season, turn 110: "Can we talk in private ... I go to the backyard with her" put the player in the bathroom): a room the player NAMED that is not a private one is where they go, both of them, and the talk is
+    // not walled off. The private-room pick only ever replaced a named room silently.
+    const sharedNamed = req.private !== false && named !== null && named !== here && WALKABLE_ROOMS.includes(named) && named !== "diary-room" && this.roomAccessFor(named, npc) === "open"
+      && talkAloneRoom({ from: here, named, hohInvolved: hoh === npc, occupiedByOthers }) !== named;
+    const priv = req.private !== false && !sharedNamed;
     const dest: Room | null = priv
-      ? talkAloneRoom({ from: here, named, hohInvolved: hoh === npc, occupiedByOthers: (r) => [...this.presence!].some(([id, where]) => where === r && id !== PLAYER && id !== npc) })
+      ? talkAloneRoom({ from: here, named, hohInvolved: hoh === npc, occupiedByOthers })
       : named !== null && WALKABLE_ROOMS.includes(named) ? named : here !== "diary-room" ? here : null;
     if (dest === null) return finish({ outcome: "occupied" });
     const theirRoom = this.presence.get(npc)!;
-    this.notePairDeparture(priv ? [here, theirRoom] : [theirRoom], npc, dest);
+    this.notePairDeparture(priv || sharedNamed ? [here, theirRoom] : [theirRoom], npc, dest);
     // ORW-836: the hold is written BEFORE the walk. The walk persists (the commit funnel runs the movement tick), and a hold written after it meant the tick seated others into the room the two were walking into.
     live.talkHold = { npc, room: dest, until: now + TALK_ALONE.holdHours, private: priv };
-    if (priv && dest !== here) this.movePlayer(dest); // the player walks there too (one move, witnessed along the way like any other)
+    if ((priv || sharedNamed) && dest !== here) this.movePlayer(dest); // the player walks there too (one move, witnessed along the way like any other)
     if (theirRoom !== dest) { this.presence.set(npc, dest); this.presenceBase?.set(npc, dest); this.presenceTenure?.set(npc, 0); this.presenceZone?.delete(npc); }
     this.sendOccupancy = null; this.sendAwake = null; this.sendTalking = null; // they are here now: the scene that follows is theirs, not the roster the player spoke to
     if (live.talkAsk?.npc === npc) delete live.talkAsk;
     this.noteConversationPartners([npc]);
     this.persist();
-    return finish({ outcome: "accepted", room: dest, roomName: this.roomName(dest) });
+    return finish({ outcome: "accepted", room: dest, roomName: this.roomName(dest), ...(sharedNamed ? { shared: true as const } : {}) });
   }
 
   /**
@@ -9793,6 +9798,12 @@ export class GameSessionAdapter implements GameSession {
   private roomOfSightedHouseguest(text: string, here: Room | null): Room | null {
     const phrase = parsePlayerPersonIntent(text, here, this.themedAliases());
     if (phrase === null) return null;
+    // ORW-1290 (dev practice season, turn 115: "I go to Maya's room" did nothing): the Head of Household's room is public, the keys go with the crown. "<the HOH>'s room" is the HOH room; any other houseguest's room is not a place the player can name.
+    const owner = /^(.+?)'s\s+(?:room|bedroom)$/.exec(phrase);
+    if (owner) {
+      const hohId = this.ceremony.hoh;
+      return hohId && this.house && matchHouseguestName(owner[1]!, [{ id: hohId, name: this.nameOf(hohId) }]) !== null ? "hoh-room" : null;
+    }
     const w = this.whereaboutsBase();
     if (!w || w.houseEvent) return null;
     if (matchHouseguestName(phrase, w.present) !== null) return null; // already with them: no move
