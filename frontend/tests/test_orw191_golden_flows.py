@@ -25,6 +25,18 @@ AI_BUBBLE = "#chat-history .msg.msg-ai"
 FOOTER_ACTION = ".msg-footer button"
 
 
+_T0 = [0.0]
+
+
+def _lap(what):
+    """ORW-1427: one timestamped line per phase (pytest shows it on a failure), so a slow CI run says where its time went."""
+    import time
+    now = time.time()
+    if not _T0[0]:
+        _T0[0] = now
+    print(f"[golden-lap] +{now - _T0[0]:6.1f}s {what}", flush=True)
+
+
 def _launch(pw):
     try:
         return pw.chromium.launch()
@@ -50,6 +62,7 @@ def _open(browser, stack, ctx=None):
 
 
 def _send(page, text, expect_consumed_from=None):
+    _lap(f"send start {text[:24]!r}")
     """A deterministic send (the A58/ORW-251g pattern): wait for an enabled composer, type, Enter, and - when the caller says how long the stub script was - confirm the narrator CONSUMED the turn,
     retrying (up to 3 attempts) if the send never reached the server. 'The bubble appeared' is not proof: the optimistic bubble shows even when the request never leaves the page."""
     for _attempt in (1, 2, 3):
@@ -58,6 +71,7 @@ def _send(page, text, expect_consumed_from=None):
         page.fill(COMPOSER, text)
         page.keyboard.press("Enter")
         if expect_consumed_from is None or _wait_consumed(expect_consumed_from, timeout_s=12):
+            _lap(f"send consumed {text[:24]!r}")
             return
         # ORW-1427: wait on the turn-consumed signal itself, never on a send count. Once the page has accepted the send (the composer cleared, or a stream is active) the turn is
         # on its way; resending would double it, so keep waiting for the event (the ceiling only bounds a hang). Resend only when the send never left the composer.
@@ -65,7 +79,9 @@ def _send(page, text, expect_consumed_from=None):
             "([sel, t]) => { const m = document.querySelector(sel); const sent = !m || m.value === ''; const stream = !!(window.chatModule && window.chatModule.hasActiveStream && window.chatModule.hasActiveStream());"
             " const bubble = Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).some(e => (e.textContent||'').includes(t)); return sent || stream || bubble; }",
             [COMPOSER, text])
+        _lap(f"send not consumed in 12 s (accepted={accepted})")
         if accepted and _wait_consumed(expect_consumed_from, timeout_s=110):
+            _lap(f"send consumed late {text[:24]!r}")
             return
     raise AssertionError(f"the narrator never consumed the turn after 3 sends: {text!r}")
 
@@ -116,6 +132,7 @@ def _wait_consumed(n_before, timeout_s=30):
 def test_golden_send_stream_reload_offline_queue_and_mirror(_stack):  # noqa: F811
     from playwright.sync_api import sync_playwright
 
+    _T0[0] = 0.0
     _session(_stack, "orw191-golden")
     say1, reply1 = "Golden flow one: look around the kitchen.", "The kitchen hums with golden-one."
     say2, reply2 = "Golden flow two: queued while offline.", "A queued line lands as golden-two."
@@ -124,6 +141,7 @@ def test_golden_send_stream_reload_offline_queue_and_mirror(_stack):  # noqa: F8
         browser = _launch(pw)
         ctx_a = browser.new_context()
         page = _open(browser, _stack, ctx_a)
+        _lap('page A open')
 
         # (1) send  +  (2) stream and settle
         STUB.script.append({"deltas": ["The kitchen hums ", "with golden-one."], "delay": 0.2})
@@ -134,10 +152,12 @@ def test_golden_send_stream_reload_offline_queue_and_mirror(_stack):  # noqa: F8
             arg=[USER_BUBBLE, say1], timeout=15000)
         assert page.input_value(COMPOSER) == "", "the composer clears once a message is sent"
         _wait_settled(page, reply1)
+        _lap('turn 1 settled')
         _expect_once(page, [(USER_BUBBLE, say1), (AI_BUBBLE, reply1)], "after the live turn")
 
         # (3) reload restores the transcript once, user before assistant
         page.reload(wait_until="load")
+        _lap('reload')
         page.wait_for_function(
             "([sel, t]) => Array.from(document.querySelectorAll(sel)).some(e => (e.textContent||'').includes(t))",
             arg=[AI_BUBBLE, reply1], timeout=30000)
@@ -159,23 +179,28 @@ def test_golden_send_stream_reload_offline_queue_and_mirror(_stack):  # noqa: F8
         assert len(STUB.script) == n1, "nothing is delivered while the browser is offline"
         ctx_a.set_offline(False)
         page.reload(wait_until="load")
+        _lap('reload')
         _wait_settled(page, reply2)
+        _lap('turn 2 settled')
         _expect_once(page, [(USER_BUBBLE, say2), (AI_BUBBLE, reply2)], "queued message after reload + reconnect")
         assert len(STUB.script) == n1 - 1, "the queued message was delivered to the narrator exactly once"
 
         # (5) a second window mirrors the transcript, then a new turn from window A shows up in B live
         page_b = _open(browser, _stack)
+        _lap('window B open')
         # window B converges: wait for the WHOLE earlier transcript (history paints in steps), then count
         for sel, needle in ((USER_BUBBLE, say1), (AI_BUBBLE, reply1), (USER_BUBBLE, say2), (AI_BUBBLE, reply2)):
             page_b.wait_for_function(
                 "([sel, t]) => Array.from(document.querySelectorAll(sel)).some(e => (e.textContent||'').includes(t))",
                 arg=[sel, needle], timeout=30000)
         _expect_once(page_b, [(USER_BUBBLE, say1), (USER_BUBBLE, say2), (AI_BUBBLE, reply1), (AI_BUBBLE, reply2)], "window B mirrors the earlier transcript")
+        _lap('window B converged')
         STUB.script.append({"deltas": ["The mirror shows ", "golden-three."], "delay": 0.1})
         n2 = len(STUB.script)
         _send(page, say3, n2)
         try:
             _wait_settled(page, reply3)
+            _lap('turn 3 settled')
         except Exception:
             diag = page.evaluate("() => Array.from(document.querySelectorAll('#chat-history .msg')).slice(-4).map(e => e.className + ' | ' + (e.textContent||'').replace(/\\s+/g,' ').slice(0,90))")
             raise AssertionError(f"window A never settled turn three: stub_left={len(STUB.script)}/{n2} last={diag}")
