@@ -1721,14 +1721,15 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "joinAlliance",
-            "description": "Feature 0107 — when an NPC has PITCHED the player into a named alliance and the player accepts in the scene, call joinAlliance({allianceId}) so they're enrolled. Only a live pitch the player is close enough to the founder for takes; a cold 'add me' is refused — voice the refusal. Pitches and their allianceId surface on gameStatus.alliancePitches.",
+            "description": "Feature 0107 — when an NPC has PITCHED the player into a named alliance and the player accepts in the scene, call joinAlliance({allianceId}) (or joinAlliance({inviter}) when the invitation was voiced in the scene and no pitch id is on gameStatus) so they're enrolled. Only a live pitch the player is close enough to the founder for takes; a cold 'add me' is refused — voice the refusal. Pitches and their allianceId surface on gameStatus.alliancePitches.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "allianceId": {"type": "string", "description": "The id of the alliance the player was pitched (from gameStatus.alliancePitches)."},
+                    "allianceId": {"type": "string", "description": "The id of the alliance the player was pitched (from gameStatus.alliancePitches). Omit only when you pass `inviter`."},
+                    "inviter": {"type": "string", "description": "ORW-1188. Instead of allianceId: the id of the houseguest who invited the player and heard the yes in the scene. The engine joins the alliance that houseguest is really in, or founds one with them; a cold 'add me' is still refused."},
                     "name": {"type": "string", "description": "Optional. The name THIS group would give itself, invented from who they are and how they came together (never a houseguest's name, not one already in use). The engine accepts it only under its naming rules; otherwise its own name stands."},
                 },
-                "required": ["allianceId"],
+                "required": [],
             },
         },
     },
