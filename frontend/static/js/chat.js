@@ -57,7 +57,7 @@ import { openAttachment, _setAttachmentsApiBase } from './chatAttachments.js';
 // (_renderLiveStream — the R2 render seam; softReloadHistory — reconcile; _senderLabel — the single-
 // source sender label) via _setWsSpliceDeps, mirroring the PR2/PR3 injection pattern. None of these
 // are on the chatModule public API. Imported here only, so #1399 single-eval holds.
-import { _wsChatActive, _wsResetRound, _wsPinRound, _wsRegisterChat, _onWsResync, _onWsRunBoundary, _setWsSpliceDeps } from './chatWsSplice.js';
+import { _wsChatActive, _wsResetRound, _wsPinRound, _wsRegisterChat, _onWsResync, _onWsRunBoundary, _onWsRunInFlight, _setWsSpliceDeps, _wsSenderRound, _wsHoldRound, _wsBindRun, _wsStopRound, _onWsRunAttached } from './chatWsSplice.js';
 // #1414 (R3 PR5): the per-message actions cluster — edit / resend / regenerate / variant-nav /
 // fork / delete / rewrite / continue. Behavior-preserving: the 8 action functions are called
 // cross-file by chatRenderer.js via window.chatModule.<fn> (the per-message footer buttons), so
@@ -799,13 +799,22 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
         if (el._spinner) el._spinner.destroy();
         el.remove();
       });
+      // ORW-1379: a turn on the socket renders in its pinned round. Release it; text already shown stays (the saved partial replaces it at the run's end).
+      const _stopRound = _wsSenderRound();
+      if (_stopRound) {
+        if (_stopRound._spinner) { try { _stopRound._spinner.destroy(); } catch (_) {} }
+        if (!_stopRound.reply && !_stopRound.reasoning) { _renderCancelledBubble(_stopRound.holder); _stopRound.holder.classList.remove('streaming'); }
+        _wsResetRound();   // releases the hold: the turn's own settle runs (it drains anything queued meanwhile)
+        currentHolder = null;
+        currentSpinner = null;
+      }
       // No text accumulated — remove the empty holder with spinner
-      if (currentHolder && !currentAccumulated) {
+      if (_stopRound || (currentHolder && !currentAccumulated)) {
         if (currentSpinner) { currentSpinner.destroy(); currentSpinner = null; }
         // Empty cancel — keep the assistant bubble around with a "Cancelled
         // by user" indicator and persist a placeholder server-side so the
         // turn survives a refresh instead of vanishing without a trace.
-        _renderCancelledBubble(currentHolder);
+        if (!_stopRound) _renderCancelledBubble(currentHolder);
         currentHolder = null;
         updateSubmitButton('idle', submitBtn);
         const messageInput = uiModule.el('message');
@@ -1218,6 +1227,11 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // silently override their explicit cancel. Read by the finally block alongside
     // `_orwellPremiereRecoveryArmed`.
     let _orwellUserStoppedThisTurn = false;
+    // ORW-1235: the turn was ACCEPTED over the WebSocket and handed to the persistent consumer (_onWsChatFrame), which owns the settle: its `done` releases the
+    // active-stream lock and reconciles. The `finally` below must then leave both alone, or a reconcile rebuilds the chat while the reply is still being written
+    // and wipes the sender's live bubble (with a reply held until checked, a blank pane for the whole wait).
+    let _wsTurnHandedOff = false;
+    let _wsTurnRound = null;   // ORW-1379: this turn's pinned WS round; Stop and the idle button follow its release
     // Are we currently inside an unclosed <think> block? Toggled per think/answer
     // cycle so a multi-round agent response (one reasoning phase PER round) wraps each
     // round's reasoning in its own <think>…</think> instead of leaking rounds 2+ as text.
@@ -1755,8 +1769,17 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
         const _bodyDiv = holder.querySelector('.body');
         let _sc = _bodyDiv && _bodyDiv.querySelector('.stream-content');
         if (_bodyDiv && !_sc) { _sc = document.createElement('div'); _sc.className = 'stream-content'; _bodyDiv.appendChild(_sc); }
-        _wsPinRound({ holder: holder, contentDiv: _sc, state: {}, reply: '', reasoning: '',
-                     sessionId: streamSessionId, clientMsgId: _clientMsgId, _spinner: spinner });
+        if (abortCtrl._userStopped) { try { _outboxReleaseInflightSend(_clientMsgId); } catch (_) {} return; }   // ORW-1379: Stop was pressed while the socket was still connecting: send nothing
+        _wsTurnRound = { holder: holder, contentDiv: _sc, state: {}, reply: '', reasoning: '',
+                         sessionId: streamSessionId, clientMsgId: _clientMsgId, _spinner: spinner,
+                         priorRunId: (window.OrwellWs.lastRunId && window.OrwellWs.lastRunId()) || null,
+                         // ORW-1379: stopped while queued behind another turn: the server never ran it, so the line goes back to the composer.
+                         onNeverRan: () => {
+                           try { holder.remove(); if (_userMsgEl) _userMsgEl.remove(); } catch (_) {}
+                           const msgEl = document.getElementById('message');
+                           if (msgEl && !msgEl.value) msgEl.value = _finalMsgWithInject;
+                         } };
+        _wsPinRound(_wsTurnRound);
         // ORW-461: an update is restarting the game and holds new turns for a few seconds: the bubble says "one moment…" and the same turn goes through right after. The turn has
         // not started, so the stream idle-abort is stood down for the hold (review of #2805: past its bound it would POST /api/chat/stop for the shared game session and could cut a
         // turn admitted in another window); sendTurnWhenLive bounds the hold itself, and the accepted send or the refusal below disarms the guard anyway.
@@ -1776,7 +1799,8 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
           // settle on `done` (it releases _streamSessionId + reconciles). Keep the
           // active-stream lock set until then so a racing reconcile defers past us.
           if (clearResponseTimeout) clearResponseTimeout();
-          _settleWsTurnAck(_turnAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223
+          _wsTurnHandedOff = !_settleWsTurnAck(_turnAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223; ORW-1235
+          if (_wsTurnHandedOff) _wsBindRun(_wsTurnRound, _turnAck);   // ORW-1379
           return;
         } catch (err) {
           // ── ORW-909: the turn's ack never came (and no run ended to settle it). The frame may well have landed, so nothing is re-sent, the composer text is NOT restored (that would
@@ -1803,7 +1827,8 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
               }, undefined, _holdOpts);   // review of #2805: an update hold during the retry shows "one moment…" too
               // Retry ACCEPTED — normal stream flow continues. Keep the pinned round.
               if (clearResponseTimeout) clearResponseTimeout();
-              _settleWsTurnAck(_retryAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223
+              _wsTurnHandedOff = !_settleWsTurnAck(_retryAck, _clientMsgId, streamSessionId, { spinner: spinner, holder: holder, userMsgEl: _userMsgEl });   // ORW-1223; ORW-1235
+              if (_wsTurnHandedOff) _wsBindRun(_wsTurnRound, _retryAck);   // ORW-1379
               return;
             } catch (retryErr) {
               // Retry failed again — fall through to existing cleanup + restore composer.
@@ -2412,7 +2437,8 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                 const _replyPrefixes = ['Hey', 'Hi ', 'Hi!', 'Hello', 'Sure', 'Yes', 'No ', 'No,', 'Yo', 'OK', 'Here', 'Absolutely', 'Of course', 'Great', 'Alright', 'Thanks', 'Welcome', 'Good ', "I'm happy", "I'd be"];
                 if (!hasUnclosedThink && !/<(?:think(?:ing)?|thought)(?:\s+[^>]*)?>|<\|channel>thought/i.test(roundText)) {
                   const _trimmedRT = roundText.trimStart();
-                  const _isReasoning = markdownModule.startsWithReasoningPrefix(_trimmedRT);
+                  // ORW-1361: in the game build only an explicit "Thinking:" / "Thinking Process:" label holds (a narrator reply that opens "They are ..." is story)
+                  const _isReasoning = isGameBuild() ? markdownModule.startsWithReasoningLabel(_trimmedRT) : markdownModule.startsWithReasoningPrefix(_trimmedRT);
                   if (_isReasoning) {
                     // Check if we can see a reply boundary yet (newline then reply pattern)
                     const _lines = _trimmedRT.split('\n');
@@ -3113,9 +3139,8 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                   // tool follows. Only a truly-EMPTY tool-only round is hidden. The old L6b rule hid
                   // every intermediate round in the game build, which structurally lost a multi-line
                   // interview ("4 answers go away" — prod casting loop). `dt` is reply-only (reasoning
-                  // → accordion) and game-build scrubbed by processWithThinking (scrubReasoningPreamble
-                  // strips planning preambles / raw npc:<id>), so a planning round still scrubs down
-                  // (often to empty → hidden) without losing real narration. Game + non-game identical.
+                  // → accordion) and rendered by processWithThinking as delivered (ORW-1361: only raw npc:<id> tokens are
+                  // redacted; no planning-preamble scrub runs any more), so narration is never lost. Game + non-game identical.
                   if (dt.trim()) {
                     var _body3 = roundHolder.querySelector('.body');
                     var _contentEl3 = _ensureStreamLayout(_body3);
@@ -4590,7 +4615,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // (the two-tabs-streaming-concurrently residual the ADR-0008 live verification found). Guarded to
       // `=== streamSessionId` so a newer stream's session isn't cleared by a late-settling old finally;
       // a backgrounded stream stays covered by _backgroundStreams in hasActiveStream.
-      if (chatState._streamSessionId === streamSessionId) chatState._streamSessionId = null;
+      if (chatState._streamSessionId === streamSessionId && !_wsTurnHandedOff) chatState._streamSessionId = null;   // ORW-1235: a handed-off WS turn keeps it until its `done`
       // ADR 0008: read-your-writes. The turn has persisted, so reconcile the sender's optimistic
       // bubbles to the authoritative {id, seq} log (the adopt pass is cheap + flicker-free; it only
       // rebuilds if a PEER also wrote during this turn). Was: the sender never re-fetched, so its DOM
@@ -4614,7 +4639,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // after the reconcile's softReloadHistory settles, so the peer's user turn is adopted first and
       // its reply attaches on top (matching sessionSync's "rebuild lands before the live bubble"
       // ordering). flushPendingPeerResume is a no-op in the common case (no peer resume deferred).
-      try {
+      if (!_wsTurnHandedOff) try {   // ORW-1235: a handed-off WS turn reconciles at its own `done` (chatWsSplice), never while its reply is being written
         setTimeout(() => {
           try {
             Promise.resolve(flushPendingReconcile(streamSessionId)).then(function () {
@@ -4643,75 +4668,85 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       }
 
       // Only reset UI state if still on the stream's session and was never backgrounded
-      const _isBgFinally = (sessionModule.getCurrentSessionId() !== streamSessionId) || chatState._backgroundStreams.has(streamSessionId);
-
-      if (!_isBgFinally) {
-        // Reset button to idle state
-        updateSubmitButton('idle', submitBtn);
-
-        // Re-enable message input; on mobile blur to dismiss keyboard.
-        // J4-01: if a decision card is showing, focus it instead of the composer —
-        // the post-stream cleanup must not steal focus from a binding decision the
-        // player needs to act on. The composer is re-focused when the card is
-        // confirmed or dismissed (the confirm handler calls box.focus()).
-        if (messageInput) {
-          messageInput.disabled = false;
-          if (isNarrow()) {
-            messageInput.blur();
+      const _isBg = () => (sessionModule.getCurrentSessionId() !== streamSessionId) || chatState._backgroundStreams.has(streamSessionId);
+      // Re-enable message input; on mobile blur to dismiss keyboard.
+      // J4-01: if a decision card is showing, focus it instead of the composer —
+      // the post-stream cleanup must not steal focus from a binding decision the
+      // player needs to act on. The composer is re-focused when the card is
+      // confirmed or dismissed (the confirm handler calls box.focus()).
+      if (messageInput && !_isBg()) {
+        messageInput.disabled = false;
+        if (isNarrow()) {
+          messageInput.blur();
+        } else {
+          var _pendingCard = document.getElementById('orwell-decision-card');
+          if (_pendingCard) {
+            try { _pendingCard.focus(); } catch (_) {}
           } else {
-            var _pendingCard = document.getElementById('orwell-decision-card');
-            if (_pendingCard) {
-              try { _pendingCard.focus(); } catch (_) {}
-            } else {
-              messageInput.focus();
-            }
+            messageInput.focus();
           }
         }
-
-        // Clear tracking variables
-        currentAccumulated = '';
-        currentHolder = null;
-        currentSpinner = null;
-        chatState._researchingStreamIds.delete(streamSessionId);
-        // Clear research-running highlight if no more active research
-        if (chatState._researchingStreamIds.size === 0) {
-          var _rToggle2 = document.getElementById('research-toggle-btn');
-          if (_rToggle2) _rToggle2.classList.remove('research-running');
-        }
-        _clearResearchTimer();
-
-        // Re-enable research button and auto-untoggle after use
-        // (skip if clarification round — keep toggle on for follow-up)
-        const _el = uiModule.el;
-        const _researchBtn = _el('research-toggle-btn');
-        const _researchToggle = _el('research-toggle');
-        if (_researchToggle && _researchToggle.checked) {
-          _researchToggle.checked = false;
-          Storage.setToggle('research', false);
-        }
-        if (_researchBtn) {
-          _researchBtn.disabled = false;
-          _researchBtn.classList.remove('active');
-          _researchBtn.style.display = 'none';
-        }
-        // Also sync overflow and tool sidebar buttons
-        const _overflowRes = _el('overflow-research-btn');
-        if (_overflowRes) _overflowRes.classList.remove('active');
-        const _toolRes = _el('tool-research-btn');
-        if (_toolRes) _toolRes.classList.remove('active');
-
-        // #985 P2-A: the turn has settled and `updateSubmitButton('idle')` above cleared `isStreaming`,
-        // so DRAIN the next queued send (FIFO, one at a time). Deferred past this finally so the reconcile
-        // / peer-resume chains settle first and the flushed send re-enters cleanly. A no-op when empty.
-        try { setTimeout(() => { try { _flushSendOutbox(); } catch (_) {} }, 0); } catch (_) {}
-      } else {
-        // #971 — the turn settled while BACKGROUNDED, so the idle reset above was skipped and the button
-        // (and the `isStreaming` flag) can be stranded on Stop for whatever session is now in the
-        // foreground. Reconcile it to the true state: if this window is in fact looking at the settled
-        // session, the button repairs to Send/upload-file; a still-live foreground stream is untouched.
-        // Deferred so any selectSession/reconcile racing this finally settles first.
-        try { setTimeout(() => { try { _syncSubmitButtonState(); } catch (_) {} }, 0); } catch (_) {}
       }
+
+      const _settleTurnUi = () => {
+        if (_wsTurnRound && _wsSenderRound() && _wsSenderRound() !== _wsTurnRound) return;   // ORW-1379: a newer turn owns the button now
+        const _isBgFinally = _isBg();
+
+        if (!_isBgFinally) {
+          // Reset button to idle state
+          updateSubmitButton('idle', submitBtn);
+
+          // Clear tracking variables
+          currentAccumulated = '';
+          currentHolder = null;
+          currentSpinner = null;
+          chatState._researchingStreamIds.delete(streamSessionId);
+          // Clear research-running highlight if no more active research
+          if (chatState._researchingStreamIds.size === 0) {
+            var _rToggle2 = document.getElementById('research-toggle-btn');
+            if (_rToggle2) _rToggle2.classList.remove('research-running');
+          }
+          _clearResearchTimer();
+
+          // Re-enable research button and auto-untoggle after use
+          // (skip if clarification round — keep toggle on for follow-up)
+          const _el = uiModule.el;
+          const _researchBtn = _el('research-toggle-btn');
+          const _researchToggle = _el('research-toggle');
+          if (_researchToggle && _researchToggle.checked) {
+            _researchToggle.checked = false;
+            Storage.setToggle('research', false);
+          }
+          if (_researchBtn) {
+            _researchBtn.disabled = false;
+            _researchBtn.classList.remove('active');
+            _researchBtn.style.display = 'none';
+          }
+          // Also sync overflow and tool sidebar buttons
+          const _overflowRes = _el('overflow-research-btn');
+          if (_overflowRes) _overflowRes.classList.remove('active');
+          const _toolRes = _el('tool-research-btn');
+          if (_toolRes) _toolRes.classList.remove('active');
+
+          // #985 P2-A: the turn has settled and `updateSubmitButton('idle')` above cleared `isStreaming`,
+          // so DRAIN the next queued send (FIFO, one at a time). Deferred past this finally so the reconcile
+          // / peer-resume chains settle first and the flushed send re-enters cleanly. A no-op when empty.
+          try { setTimeout(() => { try { _flushSendOutbox(); } catch (_) {} }, 0); } catch (_) {}
+        } else {
+          // #971 — the turn settled while BACKGROUNDED, so the idle reset above was skipped and the button
+          // (and the `isStreaming` flag) can be stranded on Stop for whatever session is now in the
+          // foreground. Reconcile it to the true state: if this window is in fact looking at the settled
+          // session, the button repairs to Send/upload-file; a still-live foreground stream is untouched.
+          // Deferred so any selectSession/reconcile racing this finally settles first.
+          try { setTimeout(() => { try { _syncSubmitButtonState(); } catch (_) {} }, 0); } catch (_) {}
+        }
+      };
+      // ORW-1379: a turn handed to the socket is still being answered: Stop stays until its pinned round is released (its end-of-run signal, Stop, or a resync).
+      if (_wsTurnHandedOff && !_isBg() && _wsHoldRound(_wsTurnRound, () => {
+        _settleTurnUi();
+        const _card = document.getElementById('orwell-decision-card');
+        if (_card && !isNarrow()) { try { _card.focus(); } catch (_) {} }
+      })) { /* settled on release */ } else _settleTurnUi();
 
       // Research clarification timeout — if user doesn't reply within 5 min, show timeout
       if (holder && holder._roleSuffix === 'Research' && !chatState._researchingStreamIds.has(streamSessionId)) {
@@ -4769,10 +4804,13 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
   // the server run — otherwise closing the tab would kill the background task,
   // defeating the whole point. Only the Stop button cancels the server run.
   export function abortCurrentRequest(stopServer = false) {
+    if (stopServer && chatState.currentAbort) chatState.currentAbort._userStopped = true;
     if (chatState.currentAbort) {
       chatState.currentAbort.abort();
       // Don't set to null here - let catch block handle it
     }
+    if (stopServer && _wsSenderRound()) { _wsStopRound(_wsSenderRound()); return; }   // ORW-1379: stop this turn's own run
+    if (stopServer && _wsOnlyTransport()) return;   // ORW-1379: nothing of ours has gone up yet: never stop another turn's run
     if (stopServer) {
       try {
         const _sid = chatState._streamSessionId
@@ -5060,7 +5098,9 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
    * Called when user switches sessions mid-stream.
    */
   export function detachCurrentStream(sessionId) {
-    if (!chatState.isStreaming || !chatState.currentAbort) {
+    const _sent = _wsSenderRound();
+    if (_sent) { _sent.onRelease = null; updateSubmitButton('idle', document.querySelector('.send-btn')); }   // ORW-1379: a socket turn is not backgrounded
+    if (_sent || !chatState.isStreaming || !chatState.currentAbort) {
       // Not streaming — fall through to abort
       abortCurrentRequest();
       return;
@@ -5821,6 +5861,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       // runs even when not streaming, so the stuck-Stop case recovers the moment the user looks back.
       try { _syncSubmitButtonState(); } catch (_) {}
       if (!chatState.isStreaming) return;
+      if (_wsSenderRound()) return;   // ORW-1379: a turn on the socket has no reader to go stale; its end-of-run signal or the reconnect settles it
 
       // Stream claims to be running — check if reader is actually alive
       const staleSince = Date.now() - _lastReaderActivity;
@@ -6254,10 +6295,12 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // down any wedged live holder, releases the dead stream lock, and rebuilds from history. A
     // DISTINCT event from `orwell:gamechanged` (the g15 single-dispatcher rule is untouched).
     window.addEventListener('orwell:ws-resync', _onWsResync);
+    window.addEventListener('orwell:ws-run-attached', _onWsRunAttached);
     // orwellWs emits `orwell:ws-run-boundary` when it re-attaches to a genuinely-new run: the OBSERVER
     // resets its live round so the new run mounts a FRESH incremental container (mirror-parity) + shows
     // an immediate "responding…" spinner. DISTINCT from `orwell:gamechanged` (g15 rule untouched).
     window.addEventListener('orwell:ws-run-boundary', _onWsRunBoundary);
+    window.addEventListener('orwell:ws-run-inflight', _onWsRunInFlight);  // ORW-1235: a held reply is being written (join / reload / reconnect)
   }
 
   // Public API

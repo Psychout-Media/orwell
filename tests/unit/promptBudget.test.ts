@@ -84,7 +84,7 @@ describe("#1391 — narrator-prompt token budget (anti-re-bloat gate)", () => {
     // block (whereabouts pins the house; the two-step close→HOH framing) — 72,853 chars. Consciously
     // bumped, not widened to sneak past: the new tokens buy the pin + close-edge framing that stops the
     // toast firing off-screen (the reported bug).
-    const BUDGET = 76_600; // +200 for ORW-1167: the earshot line in BASE and the per-turn earshot lines; ~19.1k tok — ≈2.1% over the 74,840-char post-ORW-194 size (re-baselined: the toast now lists each of the 15 houseguests' public job + hometown and asks for a woven-in first impression - Ryne's request, 2026-11-06)
+    const BUDGET = 76_720; // +20 for ORW-480 (the capped job deal and voice spread change the seeded cast text by 5 chars; no new prompt text); +100 for ORW-1244: the one levers sentence that restores the call rule (replaces "Never skip them"); // +200 for ORW-1167: the earshot line in BASE and the per-turn earshot lines; ~19.1k tok — ≈2.1% over the 74,840-char post-ORW-194 size (re-baselined: the toast now lists each of the 15 houseguests' public job + hometown and asks for a woven-in first impression - Ryne's request, 2026-11-06)
     expect(buildSystemPrompt("premiere", LIVE_VIEW).length).toBeLessThanOrEqual(BUDGET);
   });
 

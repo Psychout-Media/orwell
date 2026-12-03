@@ -18,7 +18,9 @@ type Sess = {
 describe("ORW-749 the narrator's consent read is the engine's decision", () => {
   it("the stance in the narrator's block matches what makeDeal then does, so a refusal is never voiced as accepted", async () => {
     let accepts = 0, declines = 0, wrong = 0, blocksWithStance = 0, blockMismatch = 0;
-    for (const seed of [3, 4]) {
+    // ORW-979/980 moved these seasons: the seeds are walked in a fixed order until some houseguest has a decided stance (seeds 3 and 4 first, as before), never re-pinned (ORW-880).
+    for (const seed of [3, 4, 5, 6, 7, 8]) {
+      if (accepts + declines > 0) break;
       const g = await playDealsGame(seed, 400, { until: (x) => (x.session as unknown as Sess).live?.playedGame === true && x.week() >= 2 });
       const s = g.session as unknown as Sess;
       if (s.live?.playedGame !== true) continue;
@@ -40,7 +42,7 @@ describe("ORW-749 the narrator's consent read is the engine's decision", () => {
     expect(blockMismatch).toBe(0);
     expect(accepts + declines).toBeGreaterThan(0);
     expect(blocksWithStance + accepts + declines).toBeGreaterThan(0);
-  }, 180000);
+  }, 600000);
 });
 
 describe("ORW-749 the narrator is handed the consent and the rule", () => {

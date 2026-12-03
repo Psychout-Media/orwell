@@ -42,7 +42,7 @@ def test_several_moves_end_on_the_last_token(monkeypatch):
     ch._refresh_beat_seq("owner29b", {"beatSeq": 10})
     _wire(monkeypatch, '{"moves":[{"id":"npc:1","room":"kitchen"},{"id":"npc:2","room":"backyard"}]}',
           [{"status": "moved", "whereabouts": {}, "beatSeq": 11}, {"status": "moved", "whereabouts": {}, "beatSeq": 12}])
-    assert _run(al._auto_move_npc("Both walk out.", "I stay", _HOUSE, "url", "m", {}, "owner29b")) == 2
+    assert _run(al._auto_move_npc("Both walk out: One to the kitchen, Two to the backyard.", "I stay", _HOUSE, "url", "m", {}, "owner29b")) == 2
     assert ch.last_beat_seq("owner29b") == 12
 
 

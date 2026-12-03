@@ -41,6 +41,7 @@ FACT_PLAYER_ROOM = "player-room"  # ORW-1003, a hard fact here since ORW-408
 FACT_TIME_JUMP = "time-jump"  # ORW-1150: the narration passes the night (morning comes, hours go by, people wake) while the engine clock still stands at night
 FACT_BED_WORD = "bed-word"  # ORW-1150: a bed word the room's real beds do not have ("double" in a room of singles)
 FACT_SLEEPER_ROOM = "sleeper-room"  # ORW-1150: a sleeping houseguest the engine does not have in the player's room is narrated in a bed there
+FACT_EVENT_SPEAKER = "event-speaker"  # ORW-1175: during a whole-house event a named houseguest speaks from a room other than the event's (the engine has the whole house in the event room)
 FACT_ABSENT = "absent-present"  # ORW-408: someone who is not in the room speaks or acts there (the presence wall detects it)
 FACT_DEAL = "binding-deal"  # ORW-408: a deal with a houseguest the player holds no deal with, or a standing deal narrated as broken
 FACT_MEETING = "meeting-answer"  # ORW-408 (ORW-562): the accused at this week's house meeting voiced answering other than the engine's fixed answer, or the player's answer given for them
@@ -332,7 +333,7 @@ def evictee_conflict(text: str, eviction: Any, ceremony: Any) -> "Optional[str]"
 # While a whole-house event is in session the engine seats everyone in ONE room (`whereabouts.houseEvent.room`, the same read as `whereabouts.room`: ceremonies in the living room, competitions in the
 # backyard). A sentence that CALLS or GATHERS the house into a different room of this house contradicts it. Checked including quoted speech (production's call is spoken). Fail-open: no event in
 # session, no room names, or an unreadable board => no conflict. A sentence that also names the engine's room (a move from one to the other) is never a conflict.
-_EVENT_KINDS = ("hoh-competition", "veto-competition", "nominations", "veto-draw", "veto-ceremony", "eviction")
+_EVENT_KINDS = ("hoh-competition", "veto-competition", "nominations", "veto-draw", "veto-ceremony", "eviction", "champagne-circle")  # ORW-1175: the circle is staged in the living room like a ceremony
 _CALL_RE = re.compile(r"\b(?:called|calls|calling|gather\w*|summon\w*|herd\w*|assembl\w*|everyone|everybody|whole\s+house|all\s+of\s+you|houseguests|spill\w*|files?|filed|filing|fills?|filled)\b", re.IGNORECASE)
 
 
@@ -366,6 +367,51 @@ def event_room_conflict(text: str, whereabouts: Any) -> Optional[str]:
                     return str(names[ev["room"]])
         return None
     except Exception:  # failsoft-ok: orw740b-event-room (an unreadable check never holds narration)
+        return None
+
+
+_SPEECH_RE = re.compile(r'["\u201c\u201d]|@\[|\b(?:says?|said|asks?|asked|calls?|called|shouts?|shouted|yells?|yelled|answers?|answered|replies|replied|laughs?|laughed|speaks?|spoke|whispers?|whispered|announces?|announced|voice)\b', re.IGNORECASE)
+_ELSEWHERE_PLACES = r"(?:stairs|staircase|landing|out\s+back|upstairs|downstairs)"
+
+
+def event_speaker_conflict(text: str, whereabouts: Any, *, in_quote: bool = False) -> Optional[str]:
+    """ORW-1175 (Ryne 11-28: houseguests spoke "from the stairs" and from the kitchen during the champagne circle). While a whole-house event is in session the engine has every houseguest in the event room, so a sentence
+    where a houseguest of the house SPEAKS and the narration (outside quotes) puts them in another room of the house returns that room's name; None otherwise. A sentence that also names the event's room, or that
+    carries no speech, is never a conflict. Fail-open: no event, no room, no names or an unreadable board => None."""
+    try:
+        if not text or not isinstance(whereabouts, dict):
+            return None
+        ev = whereabouts.get("houseEvent")
+        if not isinstance(ev, dict) or ev.get("kind") not in _EVENT_KINDS or not isinstance(ev.get("room"), str):
+            return None
+        names = whereabouts.get("roomNames") if isinstance(whereabouts.get("roomNames"), dict) else {}
+        room = ev["room"]
+        present = [str(p.get("name")) for p in (whereabouts.get("present") or []) if isinstance(p, dict) and p.get("name")]
+        if not present or not names or room not in names:
+            return None
+        firsts: "dict[str, int]" = {}
+        for n in present:
+            firsts[n.split()[0].lower()] = firsts.get(n.split()[0].lower(), 0) + 1
+        who = [f for n in present for f in _name_forms(n) if f == n or firsts.get(f.lower(), 0) == 1]
+        here = _room_words(names[room]) + _room_words(room.replace("-", " "))
+        others = [w for k, v in names.items() if k != room for w in _room_words(v) + _room_words(str(k).replace("-", " "))]
+        place = r"(?:" + "|".join([re.escape(o) for o in others] + [_ELSEWHERE_PLACES]) + r")"
+        loc_re = re.compile(r"\b(?:from|in|inside|on|at|by|out\s+in|up\s+in|down\s+in|over\s+in|up\s+on|out\s+on)\s+(?:the\s+|that\s+|a\s+)?(?:\w+\s+)?" + place + r"\b|\b(?:from|out)\s+" + _ELSEWHERE_PLACES + r"\b", re.IGNORECASE)
+        q = in_quote
+        for sent in _sentences(text):
+            narr = _outside_quotes(sent, q)
+            q = quote_open_after(sent, q)
+            low = narr.lower()
+            if not _SPEECH_RE.search(sent) or any(h in low for h in here):
+                continue
+            if not any(re.search(r"\b" + re.escape(f) + r"\b", narr) for f in who):
+                continue
+            m = loc_re.search(narr)
+            if m:
+                hit = re.search(place, m.group(0), re.IGNORECASE)
+                return hit.group(0) if hit else m.group(0)
+        return None
+    except Exception:  # failsoft-ok: orw1175-event-speaker (an unreadable check never holds narration)
         return None
 
 
@@ -578,6 +624,7 @@ def correction_for(fact: str) -> str:
         FACT_BED_WORD: "A bed was named that the room does not have; name only the room's real beds.",
         FACT_SLEEPER_ROOM: "A sleeping houseguest was put in a bed in the player's room; narrate sleepers only where the game has them.",
         FACT_PLAYER_ROOM: "The narration put the player in a room they are not in; keep them where the game has them.",
+        FACT_EVENT_SPEAKER: "A houseguest spoke from a room other than the event's; during the event the whole house is in the event room.",
         FACT_EVENT_ROOM: "The house is called to, or gathered in, a room other than the one the game staged the event in; name only the engine's room.",
         FACT_DEAL: "A deal was narrated that the player does not hold, or a standing deal was narrated as broken; name only the deals the game lists.",
         FACT_MEETING: "The house meeting's accused was voiced answering other than the game's fixed answer; voice only the engine's answer.",
@@ -683,7 +730,68 @@ def _claim_stats() -> "dict[str, Any]":
         return {}
 
 
+def with_turn_facts(state: Any, facts: Any, owner: Any = None) -> Any:
+    """ORW-1247 (world first): `state` read together with the turn's frozen snapshot (`turnFacts`), the facts the narrator's prompt was built from. A NEW dict (inputs unchanged).
+
+    The snapshot FILLS what the live board lacks (no room on the board: the snapshot's room) and is never allowed to override a live change: the narrator's own tools may move the player or a houseguest after
+    the freeze (plan s5 point 3), and a reply that voices its own tool result must not be held to the earlier picture. A difference is DRIFT, counted once per kind per turn (`world_first_turn.note_drift`),
+    never a conflict, and compared like with like: the room; the AWAKE company (the snapshot's `here`, awake-only, against the board's `present` minus its sleepers); the sleepers (whole house, against the
+    snapshot's `asleep`). No facts, or an unreadable shape => `state` as it is."""
+    try:
+        if not isinstance(state, dict) or not isinstance(facts, dict):
+            return state
+        wh = state.get("whereabouts")
+        snap_room = facts.get("room") if isinstance(facts.get("room"), str) and facts.get("room") else None
+        if isinstance(wh, dict) and wh.get("room"):
+            if snap_room and wh.get("room") != snap_room:
+                _drift("room", owner)
+                return state
+            live_asleep = {str(a.get("id")) for a in (state.get("asleep") or []) if isinstance(a, dict) and a.get("id")}
+            if isinstance(facts.get("here"), list) and isinstance(wh.get("present"), list):
+                snap_awake = {str(i) for i in facts["here"]}
+                live_awake = {str(p.get("id")) for p in wh["present"] if isinstance(p, dict) and p.get("id") and str(p.get("id")) not in live_asleep}
+                if snap_awake != live_awake:
+                    _drift("company", owner)
+            if isinstance(facts.get("asleep"), list) and isinstance(state.get("asleep"), list) and {str(i) for i in facts["asleep"]} != live_asleep:
+                _drift("asleep", owner)
+            return state
+        if isinstance(wh, dict) and snap_room:
+            out = dict(state)
+            out["whereabouts"] = {**wh, "room": snap_room}
+            return out
+        return state
+    except Exception:  # failsoft-ok: an unreadable snapshot never changes the check
+        return state
+
+
+def _drift(kind: str, owner: Any = None) -> None:
+    try:
+        from src import world_first_turn
+        world_first_turn.note_drift(kind, owner)
+    except Exception:  # failsoft-ok: counter only
+        pass
+
+
+def _turn_facts_of(owner: Any) -> Any:
+    try:
+        from src import world_first_turn
+        from src.settings import world_first_enabled
+        return world_first_turn.facts_for_owner(owner) if world_first_enabled() else None
+    except Exception:  # failsoft-ok: no snapshot module state means no overlay
+        return None
+
+
 async def _usable_state(owner: Any) -> "tuple[Any, str]":
+    """The board the check reads. With a world-first snapshot for this turn the room, the company and the sleepers come from it (`with_turn_facts`); otherwise exactly `_live_state`."""
+    state, why = await _live_state(owner)
+    if state is not None:
+        facts = _turn_facts_of(owner)
+        if facts is not None:
+            state = with_turn_facts(state, facts, owner)
+    return state, why
+
+
+async def _live_state(owner: Any) -> "tuple[Any, str]":
     """(state, "") or (None, skip reason). The cached state when fresh; otherwise ONE bounded getGameState read (ORW-408: a narrator turn writes, which drops the cache, so a
     peek-only check skipped almost every reply). The read is single-flight and stored by `engine_read_cache`, so the rewrite's synchronous `peek` right after sees it too. Never
     waits longer than `predisplay_read_timeout_s()`; a timeout or failure is a counted skip and backs off 10 s so a slow engine cannot tax every chunk."""
@@ -774,7 +882,7 @@ def predisplay_rewrite_enabled() -> bool:
 
 # ORW-408 (part of day): the narrator is handed the part of the day every turn and still wrote "the night wears on" at 6pm and "this afternoon" at night. Only the NARRATION places the time (quoted talk
 # is a character's guess), and a sentence about the past or the future ("was", "earlier", "tomorrow") is not placing the present.
-_NIGHT_NOW_RE = re.compile(r"\b(?:the\s+night\s+wears\s+on|(?:the\s+)?(?:middle|dead)\s+of\s+the\s+night|(?:the\s+)?small\s+hours|(?:it\s+is|it's|this)\s+late\s+(?:at\s+)?night|late\s+into\s+the\s+night|past\s+midnight)\b", re.IGNORECASE)
+_NIGHT_NOW_RE = re.compile(r"\b(?:the\s+night\s+wears\s+on|(?:the\s+)?(?:middle|dead)\s+of\s+the\s+night|(?:the\s+)?small\s+hours|(?:it\s+is|it's|this)\s+late\s+(?:at\s+)?night|late\s+into\s+the\s+night|past\s+midnight|night\s+(?:has\s+)?(?:settled|fallen|set\s+in|come|closed\s+in)|(?:has|have)\s+gone\s+(?:fully\s+|completely\s+|pitch\s+)?(?:black|dark)|pitch[- ]black|(?:black|blackened)\s+windows?|windows?\s+(?:are\s+|have\s+gone\s+|gone\s+)(?:fully\s+|completely\s+)?black)\b", re.IGNORECASE)
 _DAY_NOW_RE = re.compile(r"\b(?:this\s+(?:morning|afternoon)|the\s+(?:morning|afternoon|midday)\s+(?:sun|light))\b", re.IGNORECASE)
 _NOT_NOW_RE = re.compile(r"\b(?:tomorrow|yesterday|last\s+night|earlier|was|were|had|will|won't|until|by\s+the\s+time)\b", re.IGNORECASE)
 
@@ -847,12 +955,14 @@ _IN_BED_RE = re.compile(r"\b(?:in\s+(?:his|her|their|the|a)\s+(?:own\s+)?(?:beds
 
 
 def sleeper_room_conflict(text: str, state: Any, *, in_quote: bool = False) -> Optional[str]:
-    """The names (the engine's present list, for the correction) when a sentence puts an asleep houseguest who is not present in the player's room into a bed in it; None otherwise."""
+    """The names (who the engine has in the room, for the correction) when a sentence puts an asleep houseguest the engine does not have in the player's room into a bed in it; None otherwise."""
     try:
         wh = state.get("whereabouts") if isinstance(state, dict) else None
         if not text or not isinstance(wh, dict) or not wh.get("room"):
             return None
         here = {str(p.get("name")) for p in (wh.get("present") or []) if isinstance(p, dict) and p.get("name")}
+        # ORW-1154 seats sleepers in their own beds and lists the ones in THIS room apart from `present`: narrating them in bed here is right.
+        here |= {str(p.get("name")) for p in (wh.get("asleepHere") or []) if isinstance(p, dict) and p.get("name")}
         sleepers = [str(a.get("name")) for a in (state.get("asleep") or []) if isinstance(a, dict) and a.get("name") and str(a.get("name")) not in here]
         if not sleepers:
             return None
@@ -909,6 +1019,9 @@ def conflict_details(text: str, state: Any, *, zero_clocks: bool, in_quote: bool
         room = event_room_conflict(text, state.get("whereabouts"))
         if room:
             out.append(Conflict(FACT_EVENT_ROOM, room))
+        spk = event_speaker_conflict(text, state.get("whereabouts"), in_quote=in_quote)
+        if spk:
+            out.append(Conflict(FACT_EVENT_SPEAKER, spk))
         mine = player_room_conflict(text, state.get("whereabouts"), in_quote=in_quote)
         if mine:
             out.append(Conflict(FACT_PLAYER_ROOM, mine))
@@ -938,7 +1051,9 @@ def _parts(text: str) -> "list[str]":
 def _fresh_state(owner: Any):
     from src import engine_read_cache
     from src.zero_clocks import zero_clocks_on
-    return engine_read_cache.peek("getGameState", owner, fields=_STATE_FIELDS), zero_clocks_on()
+    st = engine_read_cache.peek("getGameState", owner, fields=_STATE_FIELDS)
+    facts = _turn_facts_of(owner)
+    return (with_turn_facts(st, facts, owner) if st is not None and facts is not None else st), zero_clocks_on()
 
 
 def split_at_wall_drop(before: str, after: str, owner: Any) -> "Optional[RewriteSplit]":
@@ -1057,6 +1172,8 @@ def _correction_line(c: Conflict) -> str:
         return f"It is {c.detail or 'the part of day the game gave'} now; place nothing in another part of the day."
     if c.fact == FACT_EVENT_ROOM:
         return f"The whole house is gathered in {c.detail} for this event; do not call or place it anywhere else."
+    if c.fact == FACT_EVENT_SPEAKER:
+        return "During this event the whole house is gathered in the event room: every houseguest who speaks is in that room with the player, never in the " + (c.detail or "other room") + ". Voice them there."
     if c.fact == FACT_TIME_JUMP:
         return f"The game's clock has not moved: it is still {c.detail or 'the same part of the day'}. Do not pass the night, wake anyone, or say hours went by; stay in this moment."
     if c.fact == FACT_BED_WORD:
@@ -1075,6 +1192,31 @@ def _correction_line(c: Conflict) -> str:
     if c.fact in claim_commit.FACTS:  # ORW-1156
         return claim_commit.correction_for(c.fact, c.detail)
     return correction_for(c.fact)
+
+
+def whole_reply_fallback(detail: str) -> str:
+    """ORW-1235: the short plain line the player gets when the presence check tripped TWICE (the redo still placed someone who is elsewhere): who really is in the room, from the engine's own
+    list (`detail` is the correction's name list, "nobody else", or ""). Never a cut reply."""
+    d = (detail or "").strip()
+    if d == "nobody else":
+        return "Nobody else is here with you right now."
+    if not d:
+        return "The room is quiet for a moment."
+    names = [n.strip() for n in d.split(",") if n.strip()]
+    if len(names) == 1:
+        return f"{names[0]} is the only one here with you right now."
+    return f"{', '.join(names[:-1])} and {names[-1]} are the only ones here with you right now."
+
+
+def plain_line(owner: Any) -> str:
+    """ORW-1235: the plain line from the engine's own list of who is in the player's room (a held game reply that would otherwise be empty). Fail-open to the neutral line."""
+    try:
+        state, _ = _fresh_state(owner)
+        here = ((state or {}).get("whereabouts") or {}).get("present") if isinstance(state, dict) else None
+        names = ", ".join(str(p.get("name")) for p in (here or []) if isinstance(p, dict) and p.get("name"))
+        return whole_reply_fallback(names if here else ("nobody else" if here == [] else ""))
+    except Exception:  # failsoft-ok: the neutral line still keeps the reply from being empty
+        return whole_reply_fallback("")
 
 
 _TAIL_CHARS = 200

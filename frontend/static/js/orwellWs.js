@@ -140,6 +140,9 @@
   // socket drops). A `hasRun:false` ack for a run-started edge while this is true is NOT a stale replay — it is
   // this window's own run racing its own re-attach — so it must retry the subscribe, never tear the live holder down.
   var _ownTurnLive = false;
+  // ORW-1379: the run of this window's own turn (the turn ack names it), and a newer run's start held back while we still tail our own.
+  var _ownRunId = null;
+  var _deferredRunId = null;
   // #1087 queued-run attach: the id of a run that QUEUED behind the run we're currently tailing.
   // ws_routes publishes a queued turn's `run-started` edge IMMEDIATELY (right after
   // `agent_runs.start(queue=True)`), stamped with the queued run's id (the registry's current run) —
@@ -232,8 +235,12 @@
           // `_lastRunId` is deliberately KEPT: it is what lets a stale replayed `run-started` for
           // this now-finished run be ignored (#1087).
           var _chatDone = !!(frame.d && frame.d.done);
-          if (_chatDone) { _chatTailActive = false; _liveRunKnown = false; _ownTurnLive = false; _settleTurnsWithoutAck(); }
+          // ORW-1379: a late end-of-run signal for a run we no longer tail (a newer one was announced) settles nothing.
+          if (_chatDone && frame.d.runId != null && _lastRunId != null && frame.d.runId !== _lastRunId) return;
+          var _next = null;
+          if (_chatDone) { _chatTailActive = false; _liveRunKnown = false; _ownTurnLive = false; _ownRunId = null; _next = _deferredRunId; _deferredRunId = null; _settleTurnsWithoutAck(); }
           _emit("chat", frame);
+          if (_next != null) _onRunStarted(_next);
         } else if (_handlers[frame.ch]) {
           _emit(frame.ch, frame);
         }
@@ -346,11 +353,16 @@
         // its `done` event (or a drop) clears it.
         if (frame.d && frame.d.hasRun === false) { _chatTailActive = false; _liveRunKnown = false; }
         else if (frame.d && frame.d.hasRun === true) _liveRunKnown = true; // ORW-217: positive evidence of a live (or buffered, until `done`) run
+        // ORW-1235: a reply is being written right now (a game reply is held until checked, so no delta may come for a while): tell the render layer to show the waiting state.
+        // Fires on every chat subscribe (fresh window, reload, reconnect); the render side mounts it only for an observer round that has no text yet.
+        if (frame.d && frame.d.hasRun === true && frame.d.running === true) _emitWindow("orwell:ws-run-inflight", { runId: frame.d.runId != null ? frame.d.runId : null });
         // #1087 reconcile-by-id: the ack names the run this subscribe attached to (the run whose
         // buffer replays/tails). Record it so a later ring-replayed `run-started` for the SAME run
         // is recognized as stale and ignored.
-        if (frame.d && frame.d.runId != null) _lastRunId = frame.d.runId;
+        // ORW-1379: a turn ack names its run too, but it is not a subscribe: only a subscribe ack says which run this channel tails.
+        if (q.t !== "turn" && frame.d && frame.d.runId != null) { _lastRunId = frame.d.runId; _emitWindow("orwell:ws-run-attached", { runId: frame.d.runId }); }
       }
+      if (q.t === "turn" && frame.d && frame.d.runId != null) _ownRunId = frame.d.runId;
       try { q.resolve(frame); } catch (_) {}
       return;
     }
@@ -545,6 +557,9 @@
     // carries the SAME id — ignore it (the duplicate-bubble churn guard). Checked FIRST so it holds
     // whether or not we're currently tailing.
     if (runId != null && runId === _lastRunId) return;
+    // ORW-1379: our own turn's run is still being tailed (a held reply: its end-of-run signal is the only thing that ends our Stop button and spinner).
+    // Runs are served one after another, so attach the newer one when ours has ended.
+    if (runId != null && _chatTailActive && _ownRunId != null && _lastRunId === _ownRunId) { _deferredRunId = runId; return; }
     if (_chatTailActive) {
       // An ID-LESS edge while tailing can't be told apart from a stale replay — keep the conservative
       // #1087 behaviour (don't tear a live tail down on an ambiguous edge; the active run's `done` frees it).
@@ -976,6 +991,9 @@
             if (typeof _hb === "number") _adoptBeat(_hb);
           } catch (_) {}
         }
+        // ORW-1342: the hello names the server's build. A reconnect whose build differs from the one this page last talked to is a deploy restart; a first connect whose build
+        // differs from the one this browser last saw is a return after an update. Announced BEFORE ws-active so the status line can say "updated" as it clears.
+        try { _noteServerBuild(helloAck && helloAck.d && helloAck.d.build, wasReconnect); } catch (_) {}
         _activate();
         // ORW-308: a RECONNECT may have missed board changes (a ceremony step that advanced, a pending card that changed) while the phone was away: the state/hud edge pings that carried
         // them died with the old socket, and the pollers are off while a socket is live. If the server's beat at reconnect differs from the beat we held at the drop (or we did not know it),
@@ -1051,13 +1069,31 @@
     };
   }
 
+  // ORW-1342: server build tracking. `_serverBuild` is the build the live socket's hello last named; the browser-wide copy (localStorage, best effort) lets a player who returns
+  // later hear, once, that the game was updated. Emits `orwell:ws-updated` {from,to,returning}; nothing is lost either way (the hello resumes from the gap cursor).
+  var _serverBuild = null;
+  var BUILD_KEY = "orwell.lastServerBuild";
+  function _noteServerBuild(build, wasReconnect) {
+    if (typeof build !== "string" || !build) return;
+    var prev = _serverBuild, returning = false;
+    if (prev === null) {
+      try { prev = window.localStorage.getItem(BUILD_KEY) || null; } catch (_) { prev = null; }
+      returning = !wasReconnect;
+    }
+    _serverBuild = build;
+    try { window.localStorage.setItem(BUILD_KEY, build); } catch (_) {}
+    if (prev && prev !== build) _emitWindow("orwell:ws-updated", { from: prev, to: build, returning: returning });
+  }
+
   // ORW-308: the one place a dead socket is accounted for (called from onclose AND from the hello-timeout/hello-reject paths, which can see the death before onclose fires).
   function _onSocketGone(sock) {
     if (_sock !== sock) return;
     _sock = null;
+    if (_everLive && !_closingForGood && _gameBuild()) _emitWindow("orwell:ws-dropped", { canonicalId: _canonicalId });   // ORW-1342: the status line says "Updating... reconnecting"
     if (_mode === "ws") _beatAtDrop = (typeof _beatSeq === "number" ? _beatSeq : -1);
     _chatSubscribed = false;
     if (_liveRunKnown) _runInFlightAtDrop = true; // ORW-217: remember it BEFORE the reset below (a run was known live at the drop)
+    _ownRunId = null; _deferredRunId = null;   // ORW-1379: the reconnect subscribe attaches the newest run
     _liveRunKnown = false;
     _chatTailActive = false;
     _edgesSubscribed = false;

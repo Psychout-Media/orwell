@@ -6,6 +6,7 @@ All modules should import from here instead of accessing files directly.
 """
 
 import os
+import re
 import json
 import time
 import logging
@@ -45,11 +46,16 @@ DEFAULT_SETTINGS = {
     # falling back to the spontaneous call + the reactive belts (stall-nudge, forced advanceGame,
     # _auto_record_scene) exactly as before this feature.
     "force_tool_choice_at_beats": True,
+    # ORW-1235 (owner ruling 2026-12-01, "hold until checked"): a game turn's narrator prose is held server-side until the whole reply has passed the pre-display checks, then delivered
+    # whole (nothing the player reads is later cut or swapped). ON by default; OFF streams prose as it is generated (the fallback, one step, read per turn).
+    "game_hold_until_checked": True,
+    # ORW-1249 (contract step 4): ONE check of the whole held reply before display, with a rewrite and the plain line (module `one_check`). OFF by default; it means something only for a game turn with `game_hold_until_checked` on (`one_check_active` in agent_loop).
+    "game_one_check": False,
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
-    # answer an open step). OFF by default; read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=1 also turns it on.
-    "act_first_enabled": False,
-    # ORW-1011 C3: commit scene records and planned houseguest moves from a pre-reply plan (the belts stay as the fallback). OFF by default; the env flag ORWELL_COMMIT_FROM_PLAN=1 also turns it on.
-    "commit_from_plan_enabled": False,
+    # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
+    "act_first_enabled": True,
+    # ORW-1011 C3: commit scene records and planned houseguest moves from a pre-reply plan (the belts stay as the fallback). ON by default (ORW-1242); the env flag ORWELL_COMMIT_FROM_PLAN=0 turns it off.
+    "commit_from_plan_enabled": True,
     # #1782 — the veto-ceremony DECIDE→COMMIT→VOICE micro-call pipeline.
     # OFF by default; this is the runtime KILL-SWITCH so the pipeline can be disabled
     # without a redeploy. OFF ⇒ the veto-ceremony handler runs exactly as today (no
@@ -100,6 +106,9 @@ DEFAULT_SETTINGS = {
     # Casting in the background: the most check-driven re-shoots one face may get (the in-pass one plus the upgrader's).
     # ORW-1205 (Kevin 2026-12-01): 1, the in-pass re-shoot only (one retry per NPC per season); 0 turns them off.
     "portrait_check_reshoot_cap": 1,
+    # ORW-1337: how many cast-authoring model calls run at once (the concurrency trial, 2 toward 5 on the DeepSeek API;
+    # clamped 1..8). 4 halves the 15-card wall measured at 2; each run logs a `[cast-authoring] trial:` line to compare.
+    "cast_author_concurrency": 4,
     # ORW-1205: the most cast photos one season may generate (all paths; the player's own photo is outside it).
     "portrait_season_image_budget": 20,
     "portrait_gemini_fallback": False,  # ORW-480: allow the Gemini chat route when GPT Image fails (off: a fallback image can carry a visible watermark)
@@ -601,6 +610,27 @@ GAME_UI_CONTROL_SECTION = (
 _GAME_BUILD_FALSEY = {"0", "false", "no", "off", ""}
 
 
+def world_first_enabled() -> bool:
+    """World first (ORW-1247, turn-contract step 2): the turn order where the world settles before the narrator's prompt is built. OFF by default; ``ORWELL_WORLD_FIRST=1|true|yes|on`` turns
+    it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read ONLY here: the engine reads no environment for it, the front end passes the per-turn opt-in (`worldFirst`) on the calls that
+    open a turn, so a headless, calibration or seeded driver (which never passes it) takes exactly the paths it always did. Read per call so an operator can flip it without a restart."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_WORLD_FIRST", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+_FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
+_FELT_MINUTES_SENTENCE = re.compile(r"Always set `feltMinutes` [^.]*\. ")  # the one prose sentence that asks for it
+
+
+def without_felt_minutes_text(text: str) -> str:
+    """World first (TC-2.2): the narrator and the extraction models never set or propose the clock. Under ``world_first_enabled()`` return an instruction text with its ``"feltMinutes":<...>`` field
+    description removed (the rest of the JSON shape is untouched); with the setting off return ``text`` itself, byte for byte."""
+    if not world_first_enabled():
+        return text
+    return _FELT_MINUTES_SENTENCE.sub("", _FELT_MINUTES_FIELD.sub("", text))
+
+
 def game_build_enabled() -> bool:
     """The game build is ON by default for this product. ORWELL_GAME_BUILD=0 (or the
     deprecated BBAI_GAME_BUILD fallback) turns it off to expose the full workspace for
@@ -608,6 +638,15 @@ def game_build_enabled() -> bool:
     raw = os.getenv("ORWELL_GAME_BUILD")
     if raw is None:
         raw = os.getenv("BBAI_GAME_BUILD")
+    if raw is None:
+        return True
+    return raw.strip().lower() not in _GAME_BUILD_FALSEY
+
+
+def zone_follows_player_enabled() -> bool:
+    """ORW-1357: ON by default. In a room with zones (the yard) the player's own zone follows the player: the web tier calls the engine's `joinConversation`
+    once per live player message, before the briefing is built. ORWELL_ZONE_FOLLOWS_PLAYER=0 (or false/no/off) turns it off. Read per call, so flipping it needs no restart."""
+    raw = os.getenv("ORWELL_ZONE_FOLLOWS_PLAYER")
     if raw is None:
         return True
     return raw.strip().lower() not in _GAME_BUILD_FALSEY

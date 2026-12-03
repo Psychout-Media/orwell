@@ -589,6 +589,34 @@ export interface SessionCore {
    */
   seenMessageIds?: string[];
   /**
+   * World first (ORW-1247, S4) - the memory the minute step and the owners' room-rate bound read, so a game with the setting on continues identically after a reload: the game minute the map was last stepped to,
+   * the count of opted-in messages, the opted-in message number of each recent entrance or exit of the player's room, the moves waiting for the next settle, the production items waiting, and the move log.
+   * Written ONLY while an opted-in message's memory exists (the last message opted in); absent otherwise, so a setting-off save, and one whose last message was not opted in, is byte-identical to before (a setting-off save is byte-identical to before) and absent on an older save (fresh defaults).
+   */
+  worldFirst?: {
+    /** The step's counters (saved once the session has ever opted in). */
+    lastStepAbsMinute?: number | null;
+    msgNo?: number;
+    touches?: number[];
+    deferredRoomMoves?: Array<{ id: EntityId; to: string; cause: { category: string; source: string; [k: string]: unknown }; queuedAt: string; from?: string; bare?: boolean }>;
+    pendingProduction?: Array<{ id: EntityId; groupId: string }>;
+    roomEvents?: Array<{ id: EntityId; from?: string; to: string; category: string; kind: string; cue: string; atMinute: number; msg: string }>;
+    roomEventsRefused?: number;
+    /**
+     * S5 - who the player is in conversation with and the partner-pull bound, so a reload right after a partner pull continues the same game: the game minute of the last routine pull, the player-message counter the tether
+     * marks are measured against, the tether marks, and the calm-presence hold's partners. Written only when one of them is set.
+     */
+    partner?: { lastPull: number | null; turnNo: number; tether: Array<{ id: EntityId; turn: number; hour?: number }>; convo?: { ids: EntityId[]; tick: number }; away?: EntityId[] };
+    /** The per-turn memory of S0 and S1 (plain data, bounded: the last two facts and settled views, the shown set at most the size of the house): the opted-in message the game stands on, the frozen picture and what the player was shown. */
+    /** The marker: present only while an opted-in turn is in progress (a key without it means none). */
+    turn?: string;
+    frozen?: unknown;
+    shownHere?: EntityId[];
+    shownRoom?: string;
+    facts?: unknown[];
+    settledViews?: unknown[];
+  };
+  /**
    * B20 - the B10/B11 co-presence TOLD ledger (who already decided to share/slip/hold which fact to which listener), so a restart does not re-decide (and re-roll) a telling the house already saw.
    * Ids + a closed outcome only (no Vault content). Absent on a pre-feature save OR when nothing was ever decided => an empty ledger (byte-identical load). Not a monotonic accumulator: a superseded
    * fact can `reopen` (delete) its entries by design, so it is exempt from the superset/count guards.
@@ -1058,6 +1086,7 @@ export function sessionCoreSupersetViolation(later: SessionSnapshot, earlier: Se
   const keysKept = (a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): boolean => Object.keys(a ?? {}).every((k) => (b ?? {})[k] !== undefined);
   const numsKept = (a: Record<string, number> | undefined, b: Record<string, number> | undefined): boolean => Object.entries(a ?? {}).every(([k, v]) => (b ?? {})[k] !== undefined && (b ?? {})[k]! >= v);
   if (!keysKept(ev?.routines, lv?.routines) || Object.entries(ev?.routines ?? {}).some(([k, rs]) => (lv?.routines?.[k]?.length ?? 0) < rs.length)) return "routines";
+  if (Object.entries(ev?.routines ?? {}).some(([k, rs]) => rs.some((r, i) => r.retiredWeek !== undefined && lv?.routines?.[k]?.[i]?.retiredWeek !== r.retiredWeek))) return "routines"; // ORW-980: a set-aside routine is history; never un-set or re-dated
   const sightKept = Object.entries(ev?.routineSightings ?? {}).every(([who, byKey]) => Object.entries(byKey).every(([key, days]) => days.every((d) => (lv?.routineSightings?.[who]?.[key] ?? []).includes(d))));
   if (!sightKept) return "routineSightings";
   const npcSightKept = Object.entries(ev?.npcRoutineSightings ?? {}).every(([o, byHolder]) => Object.entries(byHolder).every(([who, byKey]) => Object.entries(byKey).every(([key, days]) => days.every((d) => (lv?.npcRoutineSightings?.[o]?.[who]?.[key] ?? []).includes(d)))));

@@ -185,6 +185,37 @@ export function floorRoutinesFor(c: AgendaCharacter, owner: EntityId, seed: numb
   });
 }
 
+/**
+ * ORW-980: the routine a shaken houseguest takes up in place of the one they set aside (`gone`). First the same act kept elsewhere (an act with no usual place of its own moves to another shared
+ * room at the same time of day) or at another of its own times (an act with a usual place); when the act has nowhere else to go, an act they have never kept (each act's own keyed roll for the
+ * week, the archetype's lean adding the same bonus as the first draw). Every choice is its own keyed `agendaRoll` (no shared draw); the strength is the set-aside routine's, so the hour it fills
+ * is as firm as before. Engine words: `floor` (the narrator words it from the act and place). Undefined when there is nothing new to take up.
+ */
+export function changedRoutine(gone: Routine, c: AgendaCharacter, owner: EntityId, seed: number, week: number, takenActs: ReadonlySet<string>): Routine | undefined {
+  const k = `w${week}`;
+  const pick = <T>(xs: readonly T[], key: string): T | undefined => (xs.length ? xs[Math.min(xs.length - 1, Math.floor(agendaRoll(seed, owner, key) * xs.length))] : undefined);
+  const spec = ACTIONS[gone.action as ActionKind];
+  const base = { company: gone.company, strength: gone.strength, source: "floor" as const };
+  if (spec && spec.place === undefined) {
+    const room = pick(ROUTINE_ROOMS.filter((r) => r !== gone.place), `routine-move-place:${k}`);
+    if (room) return { slot: gone.slot, place: room, action: gone.action, ...base };
+  } else if (spec) {
+    const natural = [...new Set(Object.values(HABIT_ACTION).filter((h) => h.action === gone.action).flatMap((h) => h.when))].filter((t) => t !== gone.slot);
+    const slot = pick(natural, `routine-move-slot:${k}`);
+    if (slot) return { slot, place: gone.place, action: gone.action, ...base };
+  }
+  const lean = (HOUSE_LIFE.habitLean[c.archetype] ?? []).map((h) => HABIT_ACTION[h].action);
+  const act = ROUTINE_ACTIONS.filter((a) => !takenActs.has(a)).map((a) => ({ a, w: (lean.includes(a) ? HOUSE_LIFE.habitLeanBonus : 0) + agendaRoll(seed, owner, `routine-change-act:${k}:${a}`) }))
+    .sort((x, y) => y.w - x.w || x.a.localeCompare(y.a))[0]?.a;
+  if (!act) return undefined;
+  // the same composition as the first draw (`floorRoutinesFor`): a time the act belongs to, its usual place or a rolled shared room, each its own keyed roll for the week
+  const natural = [...new Set(Object.values(HABIT_ACTION).filter((h) => h.action === act).flatMap((h) => h.when))];
+  const r = composeFloorRoutine({ slots: natural.length ? natural : TIME_OF_DAY_ORDER.filter((t) => t !== "late-night"), rooms: ROUTINE_ROOMS, actions: [act] }, {
+    slot: agendaRoll(seed, owner, `routine-change-slot:${k}`), place: agendaRoll(seed, owner, `routine-change-place:${k}`), action: 0, company: 0, strength: 0,
+  });
+  return { slot: r.slot, place: ACTIONS[act].place ?? r.place, action: act, ...base, company: ACTIONS[act].partners.max > 0 && gone.company === "alone" ? "whoever" : ACTIONS[act].partners.max === 0 ? "alone" : gone.company };
+}
+
 /** ORW-651 (0209): a save (or a cast-authoring pass) that wrote the old named habits keeps them: each becomes a routine at one of its own times, doing its own act, so no authored habit thins. */
 export function routinesFromHabits(habits: readonly Habit[], owner: EntityId, seed: number): Routine[] {
   return habits.map((h, i) => {
@@ -207,6 +238,11 @@ export interface HourView {
   habits: readonly Habit[];
   /** ORW-651 (0209): this houseguest's routines. Present = the routine pull replaces the habit pull for the hour; absent = the habit branch, byte-identical. */
   routines?: readonly Routine[];
+  /**
+   * ORW-979 (spec 0209 slice 7.1, the morning anchor): set when this houseguest is up before the house's wake-up call and their own routines make them an early riser (`upBeforeTheCall`). Their strongest
+   * morning routine takes the hour with no roll (that is what being an early riser means) unless the hour takes them to the player, so the early morning is where routines show. Absent = byte-identical.
+   */
+  morningAnchor?: boolean;
   /** Soul emotional state 0..1 (0.5 calm). */
   emotional: number;
   /** Where they are now. */
@@ -443,6 +479,26 @@ export function nextStepFor(goal: Goal, v: HourView, variant = 0): Omit<PlannedA
  * Purposeful actions go where the partner is (they walk there on purpose); house life happens in its usual room or where they are.
  */
 export function chooseHourAction(v: HourView, seed: number): PlannedAction {
+  const chosen = chooseHourActionOf(v, seed, false);
+  // ORW-979: the morning anchor. An early riser up before the house's wake-up call keeps their strongest morning routine (no roll, not slipped by stress) unless the hour takes them to the player (an approach,
+  // an offer, a court or a draw toward the player stays exactly as it was: a first cut put the anchor before everything and the houseguests up early stopped bringing the player offers). What it replaces is the
+  // hour's scheming or idling among the others, and a weaker morning routine the hour drew when the strongest missed its roll; a routine that needs company and finds none leaves the hour as it was.
+  if (!v.morningAnchor || !v.routines || chosen.with.includes(PLAYER)) return chosen;
+  const anchored = chooseHourActionOf(v, seed, true);
+  return anchored && anchored.routine !== chosen.routine ? anchored : chosen;
+}
+
+/**
+ * ORW-979: the anchored hour alone (the strongest morning routine, no roll), or undefined when the houseguest has no anchor or the routine needs company it does not find. For the caller whose
+ * chosen hour took an early riser to the player and whose walk then refuses that approach (trust, an avoidant tie, the desire clock): that hour takes them nowhere, so the anchor holds.
+ */
+export function anchoredHourAction(v: HourView, seed: number): PlannedAction | undefined {
+  return v.morningAnchor && v.routines ? chooseHourActionOf(v, seed, true) : undefined;
+}
+
+function chooseHourActionOf(v: HourView, seed: number, anchorOnly: true): PlannedAction | undefined;
+function chooseHourActionOf(v: HourView, seed: number, anchorOnly: false): PlannedAction;
+function chooseHourActionOf(v: HourView, seed: number, anchorOnly: boolean): PlannedAction | undefined {
   const hourKey = `d${v.day}h${v.hour}${v.repeat ? `r${v.repeat}` : ""}`; // ORW-581: the first stretch of an hour keys exactly as before; a repeat gets its own dice
   const roll = (salt: string): number => agendaRoll(seed, v.owner, `hour:${hourKey}:${salt}`);
   const pool = others(v);
@@ -460,6 +516,17 @@ export function chooseHourAction(v: HourView, seed: number): PlannedAction {
     const fold = foldOf(a.kind, a.with[0], v.mates);
     return { actor: v.owner, ...a, place, manner: mannerOf(v.emotional, a.kind), truthful, ...(fold && fold !== ACTIONS[a.kind].fold ? { fold } : {}) };
   };
+  const routineStep = (r: Routine | undefined): PlannedAction | undefined => {
+    if (!r) return undefined;
+    const k = r.action as ActionKind;
+    const spot = k === "nap" && v.bedroom ? v.bedroom : r.place;
+    const there = pool.filter((p) => roomOf(v, p) === spot && !avoid.has(p));
+    const regular = byScore(pool.filter((p) => !avoid.has(p)), (p) => v.affinity.get(p) ?? 0.4)[0];
+    const company = r.company === "alone" ? [] : r.company === "a-regular" ? (regular !== undefined && there.includes(regular) ? [regular] : there) : there; // a regular is the closest bond if they are there, else whoever is
+    // a pastime that needs company and finds none falls through to ordinary life (the same as a ritual with nobody to share it)
+    return company.length >= ACTIONS[k].partners.min ? { ...finish({ kind: k, with: company.slice(0, ACTIONS[k].partners.max), place: spot }), routine: routineKey(r) } : undefined;
+  };
+  if (anchorOnly) return v.routines ? routineStep(routineNow(v.routines, v.timeOfDay, false, () => 0)) : undefined; // ORW-979: the anchor's own step (see `chooseHourAction`)
 
   if (v.inCompetition) {
     const target = byScore(here.length ? here : pool, (p) => Math.abs((v.affinity.get(p) ?? 0.4) - 0.5))[0];
@@ -514,10 +581,15 @@ export function chooseHourAction(v: HourView, seed: number): PlannedAction {
   if (v.attract && !v.showmance) {
     const drawn = [...v.attract.entries()].filter(([p, a]) => a > 0 && pool.includes(p) && !avoid.has(p)).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     const top = drawn[0];
+    // ORW-892: someone they are drawn to is ALREADY in the room and the attraction is real (at least `flirtAtLeast`): a flirt or a cuddle may start, with the romance chance scaled by the attraction up to `flirtFullAt` (keyed
+    // roll, no shared draw). It used to be reached only through the seek roll below (seekChance x attraction, about 6% at 0.2) AND then a second roll, so outside the seeded showmances no flirt was ever played; the attraction
+    // the house felt never showed. The seek below still sends them toward a person who is not here.
+    const here = drawn.find(([p, a]) => v.flirtable?.has(p) === true && a >= ATTRACTION_LIFE.flirtAtLeast && p !== PLAYER && roomOf(v, p) === v.room);
+    if (here && roll("attract-flirt") < HOUSE_LIFE.romanceChance * cFlirt * Math.min(1, here[1] / ATTRACTION_LIFE.flirtFullAt)) {
+      return { ...finish({ kind: roll("attract-kind") < 0.5 ? "flirt" : "cuddle", with: [here[0]] }), drawn: true };
+    }
     if (top && roll("attract-seek") < ATTRACTION_LIFE.seekChance * top[1]) {
-      const [who, level] = top;
-      const flirt = v.flirtable?.has(who) === true && level >= ATTRACTION_LIFE.flirtAtLeast && who !== PLAYER && roomOf(v, who) === v.room && roll("attract-flirt") < HOUSE_LIFE.romanceChance * cFlirt;
-      return { ...finish({ kind: flirt ? (roll("attract-kind") < 0.5 ? "flirt" : "cuddle") : "check-in", with: [who] }), drawn: true };
+      return { ...finish({ kind: "check-in", with: [top[0]] }), drawn: true };
     }
   }
 
@@ -543,16 +615,8 @@ export function chooseHourAction(v: HourView, seed: number): PlannedAction {
   }
   if (v.routines) {
     // ORW-651 (0209): the routine pull. One keyed roll per routine (no shared draw); weaker when stressed. They go to the routine's place (only the actor moves) and take its act; company is whoever is ALREADY there.
-    const r = routineNow(v.routines, v.timeOfDay, isStressed(v.emotional, v.nominees.includes(v.owner)), (k) => roll(`routine:${k}`));
-    if (r) {
-      const k = r.action as ActionKind;
-      const spot = k === "nap" && v.bedroom ? v.bedroom : r.place;
-      const there = pool.filter((p) => roomOf(v, p) === spot && !avoid.has(p));
-      const regular = byScore(pool.filter((p) => !avoid.has(p)), (p) => v.affinity.get(p) ?? 0.4)[0];
-      const company = r.company === "alone" ? [] : r.company === "a-regular" ? (regular !== undefined && there.includes(regular) ? [regular] : there) : there; // a regular is the closest bond if they are there, else whoever is
-      // a pastime that needs company and finds none falls through to ordinary life (the same as a ritual with nobody to share it)
-      if (company.length >= ACTIONS[k].partners.min) return { ...finish({ kind: k, with: company.slice(0, ACTIONS[k].partners.max), place: spot }), routine: routineKey(r) };
-    }
+    const step = routineStep(routineNow(v.routines, v.timeOfDay, isStressed(v.emotional, v.nominees.includes(v.owner)), (k) => roll(`routine:${k}`)));
+    if (step) return step;
   }
   const habit = v.routines ? undefined : v.habits.find((h) => HABIT_ACTION[h].when.includes(v.timeOfDay) && roll(`habit:${h}`) < HOUSE_LIFE.habitChance);
   if (habit) {

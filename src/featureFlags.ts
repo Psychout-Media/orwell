@@ -56,6 +56,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_APPROACH_MEMORY', key: 'approachMemory', parser: 'defaultOn' },
   // B4 / #2017: casual assurances ("you're safe with me") recorded on scenes. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   { envKey: 'ORWELL_ASSURANCES', key: 'assurances', parser: 'defaultOn' },
+  // 0212 / ORW-1340: the bloc vote pact (allies agree a target and vote it together, bound by personality and stakes). OPT-IN (`=1`) until the spec's calibration gates pass on a runner; unset/`=0` = byte-identical.
+  { envKey: 'ORWELL_BLOC_PACT', key: 'blocPact', parser: 'strict' },
   // ORW-723 (Ryne: "Depends on the person. For sure."): a vote promise's pull comes from the voter's own loyalty, honesty and bond to the nominee (not a fixed weight); loyal honest friends keep it, schemers often break it. Needs ORWELL_ASSURANCES. Played games only. `=0` restores the fixed weight byte for byte.
   { envKey: 'ORWELL_ASSURANCE_PULL', key: 'assurancePull', parser: 'defaultOn' },
   // ORW-624: the audience outside - a simulated public that judges from what would make the edit; felt as the crowd at a walk-out, a fan reward, America's Favorite. `=0` = no public.
@@ -199,6 +201,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_HOUSE_TOUR', key: 'houseTour', parser: 'defaultOn' },
   { envKey: 'ORWELL_JUROR_PROFILES',          key: 'jurorProfiles',          parser: 'defaultOn' },
   { envKey: 'ORWELL_JURY_HOUSE',             key: 'juryHouse',              parser: 'defaultOn' },
+  // ORW-745 (0129 leftovers): the juror-player's jury house paced like the show - a few talks a day, news when a juror arrives, a catch-up on the public ceremonies since the player left. ON by default; `=0` restores unlimited askJuror and no news, byte-identical.
+  { envKey: 'ORWELL_JURY_HOUSE_PACING', key: 'juryHousePacing', parser: 'defaultOn' },
   // B26-jury layer. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   { envKey: 'ORWELL_JURY_MEMORY', key: 'juryMemory', parser: 'defaultOn' },
   // 0202 / ORW-645: leverage in two registers - a houseguest who holds a secret about someone may lean on them blunt (an explicit demand) or sneaky (quiet pressure), or simply keep it; the player can lean either way too (a `manner` on makeDeal's leverage). Played games only. ON by default; `=0` turns it off, byte-identical.
@@ -299,6 +303,10 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_ROOM_LIFE', key: 'roomLife', parser: 'defaultOn' },
   // 0209 / ORW-651 (Ryne approved 2026-11-17): each houseguest's routines (a time, a place, an act, composed from the character) shape where they are and what they do in a free hour, replacing the named-habit pull; the player learns one by seeing it on three separate days. Played games only; `=0` = the old habit branch.
   { envKey: 'ORWELL_ROUTINES', key: 'routines', parser: 'defaultOn' },
+  // 0209 / ORW-980: routines change as the houseguest changes: the ally an eviction blindsides sets one routine aside and takes up another (the same act elsewhere or at another time, or a new act). Additive: the old row stays, flagged with its week. Played games with routines on only; `=0` = no routine is ever set aside.
+  { envKey: 'ORWELL_ROUTINE_CHANGE', key: 'routineChange', parser: 'defaultOn' },
+  // 0209 slice 7.1 / ORW-979: the morning anchor: before the house's wake-up call, a houseguest already up whose own routines make them an early riser keeps their morning routine, no roll, unless the hour takes them to the player (where the player who is up early finds them). Nobody is woken. Played games with routines on only; `=0` = the ordinary hour.
+  { envKey: 'ORWELL_MORNING_ANCHOR', key: 'morningAnchor', parser: 'defaultOn' },
   // ORW-743 (0204 part 2): when a fact about the player is closing in, the narrator is told one bit (people are talking about the player) and the player may say it first in their own words (submitDecision say-it-first). ON by default; `=0` = no card.
   { envKey: 'ORWELL_SAY_IT_FIRST', key: 'sayItFirst', parser: 'defaultOn' },
   // ORW-1079 (Ryne 2026-11-26, ORW-763): mentor and puppet-master bonds lead votes; a mentor shields their protege. ON by default; `=0` = no lean, no shield (byte-identical).

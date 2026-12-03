@@ -136,6 +136,19 @@ IMAGE_BEAT_SPACING_S = 0.25
 # the fix only stops the front-end over-firing INTO it.
 IMAGE_BEAT_PER_TURN_CAP = 3  # == IMAGE_BUDGET.perTurnCap (src/engine/imageConstants.ts)
 
+# ORW-1386: before the first competition the engine does not meter a houseguest's FIRST re-shoot; the ones already sent, per (user, cast epoch, houseguest).
+_FIRST_RESHOOT_SENT: set = set()
+
+
+async def _before_first_competition(user: Optional[str]) -> bool:
+    """Mirrors the engine's ORW-1386 test: week 1 with no head of household. Unreadable state ⇒ False (the metered path)."""
+    try:
+        from src import orwell_engine
+        state = await orwell_engine.get_game_state(user=user)
+        return isinstance(state, dict) and state.get("week") == 1 and not state.get("hoh")
+    except Exception:  # failsoft-ok: expected-empty (no state read: keep the metered pre-check)
+        return False
+
 
 def _image_beat_budget_remaining(user: Optional[str]) -> int:
     """The remaining METERED image-beat budget for a fresh generation burst — the engine's per-turn
@@ -3447,6 +3460,8 @@ async def _record_image_beats(shown: list, user: Optional[str],
     metered = {_safe_id(str(h)) for h in (metered_ids or set())}
     # A fresh burst gets the full per-turn metered budget; recomputed only when it's needed.
     remaining = _image_beat_budget_remaining(user) if metered else 0
+    early = bool(metered) and await _before_first_competition(user)
+    epoch = (_load_cast_epoch(user) or "") if early else ""
 
     # De-dupe by id (the L17 pass can append an already-shown id) so a face is recorded once.
     seen: set = set()
@@ -3454,6 +3469,10 @@ async def _record_image_beats(shown: list, user: Optional[str],
     fired = 0
     for hid, ref in ordered:
         is_metered = _safe_id(str(hid)) in metered
+        first_key = (str(user), epoch, _safe_id(str(hid)))
+        free_first = is_metered and early and first_key not in _FIRST_RESHOOT_SENT  # ORW-1386
+        if free_first:
+            is_metered = False
         if is_metered and remaining <= 0:
             # Budget spent for this burst — do NOT fire a metered beat the engine will refuse.
             # #1599: a prevented `EngineRefusal` is still a RED-eligible fault, never silent.
@@ -3478,6 +3497,8 @@ async def _record_image_beats(shown: list, user: Optional[str],
             except Exception:  # pragma: no cover — failsoft-ok: recorder-self
                 pass
         else:
+            if free_first:
+                _FIRST_RESHOOT_SENT.add(first_key)
             if is_metered:
                 # Only a beat the engine ACCEPTED consumes the metered budget (matches the engine,
                 # which increments its per-turn tally only on an accepted recordImageBeat).

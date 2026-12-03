@@ -90,13 +90,18 @@ from src.secret_redaction import install_log_redaction as _install_log_redaction
 _install_log_redaction()
 
 # ========= APP =========
+def _release_version() -> str:
+    from src.orwell_version import get_version
+    return get_version()
+
+
 # Lifespan is defined below (after all helpers it references are in scope)
 # and passed to FastAPI so we can use the modern context-manager lifecycle
 # instead of the deprecated @app.on_event("startup"/"shutdown") decorators.
 app = FastAPI(
     title="AI Chat Application",
     description="Comprehensive AI chat with memory, research, and multi-modal capabilities",
-    version="1.0.0",
+    version=_release_version(),   # the one release version (src/orwell_version.py), same as /api/version
 )
 
 # ========= CORS =========
@@ -1122,14 +1127,12 @@ async def serve_login(request: Request):
 
 @app.get("/api/version")
 async def get_version():
-    # Version is derived from the deployed checkout's git history — the highest
-    # merged PR number, rendered v{PR/100} (e.g. PR #360 -> v3.60). Computed once
-    # and cached; falls back to a committed string when git is unavailable. See
-    # src/orwell_version.py.
+    # Day-numbered release version (MAJOR.DAY.N), stamped at deploy time into
+    # frontend/BUILD_INFO.json by deploy/orwell-update.sh. See src/orwell_version.py
+    # and docs/decisions/0026-day-numbered-release-versioning.md.
     from src.orwell_version import get_version as _fe_version
     from src.orwell_version import get_build as _fe_build
-    # "build" = the deployed commit's short SHA (changes on EVERY deploy, unlike the
-    # PR-derived "version"); the page shell compares its stamped copy against this (ORW-203).
+    # "build" = the deployed commit's short SHA (changes on EVERY deploy); the page shell compares its stamped copy against this (ORW-203).
     return {"version": _fe_version(), "build": _fe_build()}
 
 @app.get("/api/health")
@@ -1545,6 +1548,13 @@ async def _startup_event():
 
 async def _shutdown_event():
     logger.info("Application shutting down...")
+    try:  # ORW-1355: running turns and their after-reply work get a bounded grace (not cancelled at once), so the stop never stores a half-processed turn
+        from src import turn_inflight as _ti_stop
+        _left = await _ti_stop.wait_idle(_ti_stop.shutdown_grace_s())
+        if _left:
+            logger.warning("shutdown grace over with %d turn(s)/task(s) still running", _left)
+    except Exception:  # failsoft-ok: the stop must always proceed
+        pass
     try:  # ORW-954: flush the pacing counters (the entrance cadence) now - the debounced turn-end save may still be waiting on its timer
         from src import belt_state_persist as _bsp_shutdown
         _bsp_shutdown.save_now()

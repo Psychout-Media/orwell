@@ -451,6 +451,37 @@ def consume_scene_nobody(owner: Optional[str]) -> bool:
     return hit
 
 
+# ORW-1357: participants the recorder dropped from a scene because the engine seated them out of earshot. A plain process counter (read by tests and the accuracy report), not a belt: nothing here acts.
+# `turns` = replies with at least one far drop; `people` = ids dropped; `solo` = replies where that left nobody and the turn was recorded as a solo turn.
+FAR_DROP_LOG_PREFIX = "participants out of earshot:"
+_FAR_DROPS: dict = {"turns": 0, "people": 0, "solo": 0}
+
+
+def note_far_drop(n: int, solo: bool) -> None:
+    _FAR_DROPS["turns"] += 1
+    _FAR_DROPS["people"] += int(n)
+    if solo:
+        _FAR_DROPS["solo"] += 1
+
+
+_FAR_NOBODY: set = set()
+
+
+def note_far_nobody(owner: Optional[str]) -> None:
+    """The scene extraction found nobody left ONLY because the far houseguests were dropped: the E22 guard names that, not "a solo turn"."""
+    _FAR_NOBODY.add(owner)
+
+
+def consume_far_nobody(owner: Optional[str]) -> bool:
+    hit = owner in _FAR_NOBODY
+    _FAR_NOBODY.discard(owner)
+    return hit
+
+
+def far_drop_counts() -> dict:
+    return dict(_FAR_DROPS)
+
+
 # ORW-328: houseguests who WERE in the player's room for this turn's scene and then walked out of it in the same narration (the NPC move belt
 # relocated them before the scene belt's presence check ran). Without this the check read the POST-move board, called them off-scene, dropped
 # the only participant, and the E22 guard recorded a fallback for a perfectly real talk turn. Keyed by owner, short-lived (a turn), consumed once.

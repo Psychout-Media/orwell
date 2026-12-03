@@ -16,6 +16,8 @@ export const ATTRACTION_LIFE = {
   seekChance: 0.3,
   /** The attraction at which a flirt or a cuddle can start without a seeded showmance behind it. */
   flirtAtLeast: 0.2,
+  /** ORW-892: a drawn person who is in the room gets the romance chance times (attraction / flirtFullAt) for a flirt or a cuddle. Attraction is at most 1, so at 2 the chance is at most half the plain romance chance. */
+  flirtFullAt: 2,
   /** A seeded showmance pair starts with chemistry at least this high, and with this many shared days already behind them. */
   seededChemistry: 0.7,
   seededDays: 5,

@@ -10,6 +10,7 @@ import { firstSeedWhereSync } from "../support/firstSeedWhere";
  * The precondition (a claim the player already heard comes back at all) is reached by a seed scan in a fixed order (ORW-880); the sandbox name is part of the game's identity. Roles only.
  * BOUNDED (Coordinator, 2026-11-26): at most five seasons of 900 turns (the hints 11, then 1 and 2; 9 since ORW-1159 (the conversation tether pins people in the player's room, which moved the played seasons; an uncapped probe over 1-60 found 9 first), 40 since ORW-1104's 50-mechanic pool moved the played seasons (ORW-1114), 27 since ORW-779 moved the played seasons, 12 since ORW-972 did) and a 7-minute cap, so a change that moves played seasons fails fast and names the
  * seeds it tried, never runs a shard into its time limit. A PR that moves every listed season past the precondition re-hints this to a seed that reaches it.
+ * ORW-480 (dealt cast caps move the cast and so the played seasons): an uncapped probe over 1-60 found 7 first; 11 no longer reaches it.
  * ORW-1159 on the ORW-995 cast: probe found 11 (seeds 1-14, 18, 27, 34, 40 probed one per process; 22 s); main's 18, 34 and the branch's 9 no longer reach it.
  */
 type Claim = { id: string; speaker: string; listener: string; kind: string; subject: string; object?: string; label?: string };
@@ -46,7 +47,7 @@ describe("ORW-931 REAL PATH: what the player was already told never comes back a
       // the precondition: a comeback the narrator's view carries (a claim can also reach the player through a scene they were in, e.g. an accusation: never through the view, so not the narrator's to mark)
       g.playUntil(() => { read(); return comebacks.some((c) => c.tell); }, 900, "a claim the player already heard coming back through the narrator");
       return comebacks;
-    }, { from: 1, to: 2, hint: [11], sandbox: (s) => `t931-${s}`, what: "a claim the player already heard coming back through the narrator" });
+    }, { from: 1, to: 2, hint: [12, 7, 11], sandbox: (s) => `t931-${s}` /* ORW-1154 drift: probe 1-16 found only 12 */, what: "a claim the player already heard coming back through the narrator" });
     for (const c of at) {
       expect(c.before, "a houseguest re-told the player the same thing").not.toContain(c.speaker);
       if (c.tell) expect(c.tell.alreadyHeard, "another houseguest's telling of what the player already heard is marked as not news").toBe(true);

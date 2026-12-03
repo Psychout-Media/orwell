@@ -38,7 +38,10 @@ describe("ORW-754 REAL PATH: leverage on a real secret", () => {
       setup: (sess) => sess.setLeveragePlaysEnabled(false), // not as shipped: the flag-off run proves the play is the feature
       watch: ({ sess }) => (sess.live?.leveragePlays?.length ?? 0) > 0,
     });
-    expect(off.stopped, "the off run played past the on run's play without one").toBe("cap");
+    // The off run either reaches its cap (MARGIN messages past the on run's play) or plays the season to its end: once the flag changes the trajectory, the off run's player may be evicted soon after
+    // the on run's play and the driver then plays out the rest of the season (ORW-979/980: seed 3's off run went from week 3 to the finale, week 14). A season played to its end with none covers more
+    // than the margin, so either end proves the flag is the switch; stopping for any other reason (stalled, diverged, watched) or before the on run's play still fails.
+    expect(["cap", "finished"], "the off run played past the on run's play without one").toContain(off.stopped);
     expect(off.messages).toBeGreaterThan(on.messages);
     expect(off.milestones["state.leveragePlays"]).toBeUndefined();
   }, 600_000);

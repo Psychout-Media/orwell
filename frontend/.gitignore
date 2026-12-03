@@ -97,3 +97,7 @@ docs/windows-port/
 compound.config.json
 *.error.log
 _scratch/
+
+# Deploy-time release stamp (written by deploy/orwell-update.sh)
+BUILD_INFO.json
+BUILD_INFO.json.tmp

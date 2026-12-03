@@ -177,6 +177,124 @@ def offenders_for(tags: dict, earlier: list, n: int) -> dict:
     return out
 
 
+# ORW-480 (the deal): the on-camera moment and the look facets a per-card writer collapses on (eyes on the lens, a half smile, a
+# mug, a navy top, a jewellery signature) are DEALT across the cast before any card is written, without replacement and inside the
+# caps of the table above, so each writer is handed a different moment instead of choosing its favourite. The words are chosen so
+# the tagger reads the authored line back as the dealt value (the post-authoring check compares the two).
+STANCE_KINDS = ("gaze", "expression", "smile-kind", "pose", "prop", "colour", "signature")
+_STANCE_WORDS = {
+    "gaze": {"lens": "eyes on the camera", "away": "looking away from the camera (off-camera, at something in the room or out of frame)"},
+    "expression": {"serious": "a serious, unsmiling face, mouth at rest"},
+    "smile-kind": {"wide": "a broad, open smile", "warm-easy": "an easy, gentle smile", "closed-mouth": "a closed-mouth smile",
+                   "half": "a half-smile, one corner of the mouth up", "knowing": "a knowing smile"},
+    "pose": {"arms-crossed": "arms crossed", "chin-on-hand": "chin resting on a hand", "leaning": "leaning against something",
+             "seated": "seated", "standing": "standing upright"},
+    "prop": {"none": "hands empty, nothing held", "book": "holding a book from their own life",
+             "device": "holding a phone or headphones", "bag": "a bag on the shoulder or in hand", "drink": "holding a bottle of water or soda",
+             "instrument": "holding a small musical instrument they play", "ball": "holding a ball or racket from a sport they play"},
+}
+# the smile kinds and props dealt are the table's own values (a new value in the table is dealt too) less the ones never handed out:
+# the "knowing" smile (the writers' favourite), the mug, and the props that give the job away (tool, keys, papers, food)
+_NOT_DEALT = {"smile-kind": {"knowing"}, "prop": {"mug", "tool", "keys", "papers", "food"}}
+
+
+def _dealt_values(kind_id: str) -> list:
+    return [v for v in table()["kinds"][kind_id]["values"] if v not in _NOT_DEALT.get(kind_id, set()) and v in _STANCE_WORDS.get(kind_id, {})]
+
+
+def _round_robin(rng, kind_id: str, values, count: int, n: int) -> list:
+    """`count` values dealt evenly over `values` in a seeded order, never past a value's cap for a cast of `n`, then shuffled."""
+    order = list(values)
+    rng.shuffle(order)
+    used: dict = {}
+    out: list = []
+    while len(out) < count:
+        open_ = [v for v in order if used.get(v, 0) < cap_for(kind_id, v, n)]
+        if not open_:
+            open_ = order  # every value full (a tiny value list): spread evenly past the cap rather than stall
+        v = min(open_, key=lambda x: (used.get(x, 0), order.index(x)))
+        used[v] = used.get(v, 0) + 1
+        out.append(v)
+    rng.shuffle(out)
+    return out
+
+
+def deal_stances(n: int, key) -> list:
+    """One dealt moment per card for a cast of `n`: {kind: value} for every STANCE_KIND (prop "none" = empty hands; no smile-kind on
+    an unsmiling card). Seeded by `key`, deterministic, and every value inside its cap for a cast of `n`: the counts are dealt first
+    (eyes on the lens and a smile on about half the cast, each pose, smile kind, prop, main colour and signature kind spread evenly)
+    and then shuffled over the slots."""
+    import random
+
+    n = max(0, int(n))
+    if n == 0:
+        return []
+    rng = random.Random(f"orw480-stance:{key}:{n}")
+    lens = min(cap_for("gaze", "lens", n), n // 2 + 1)
+    gaze = ["lens"] * lens + ["away"] * (n - lens)
+    smiles = min(cap_for("expression", "smile", n), n // 2)
+    expression = ["smile"] * smiles + ["serious"] * (n - smiles)
+    rng.shuffle(gaze)
+    rng.shuffle(expression)
+    smile_kinds = _round_robin(rng, "smile-kind", _dealt_values("smile-kind"), smiles, n)
+    poses = _round_robin(rng, "pose", table()["kinds"]["pose"]["values"], n, n)
+    n_props = (n + 2) // 3
+    props = _round_robin(rng, "prop", _dealt_values("prop"), n_props, n) + ["none"] * (n - n_props)
+    rng.shuffle(props)
+    colours = _round_robin(rng, "colour", table()["kinds"]["colour"]["values"], n, n)
+    sigs = _round_robin(rng, "signature", [c for c in signature_categories() if c != "hair"], n, n)  # hair is kept off the deal (it must match the dealt hair)
+    out, si = [], 0
+    for i in range(n):
+        d = {"gaze": gaze[i], "expression": expression[i], "pose": poses[i], "prop": props[i], "colour": colours[i], "signature": sigs[i]}
+        if expression[i] == "smile":
+            d["smile-kind"] = smile_kinds[si]
+            si += 1
+        out.append(d)
+    return out
+
+
+def render_stance(stance: dict) -> str:
+    """The dealt moment in plain words for a writer's prompt (no internal label reaches the prompt)."""
+    if not isinstance(stance, dict) or not stance:
+        return ""
+    parts = []
+    if stance.get("gaze"):
+        parts.append("gaze: " + _STANCE_WORDS["gaze"].get(stance["gaze"], stance["gaze"]))
+    if stance.get("expression") == "smile":
+        parts.append("face: " + _STANCE_WORDS["smile-kind"].get(stance.get("smile-kind") or "", "a smile"))
+    elif stance.get("expression"):
+        parts.append("face: " + _STANCE_WORDS["expression"].get(stance["expression"], stance["expression"]))
+    if stance.get("pose"):
+        parts.append("body: " + _STANCE_WORDS["pose"].get(stance["pose"], stance["pose"]))
+    if stance.get("prop"):
+        parts.append("hands: " + _STANCE_WORDS["prop"].get(stance["prop"], stance["prop"]))
+    if stance.get("colour"):
+        parts.append("the first wardrobe piece is mainly " + plain_label("colour", stance["colour"]).replace("-", " or "))
+    if stance.get("signature"):
+        parts.append("the lookSignature is about: " + plain_label("signature", stance["signature"]).replace("-", " or "))
+    return "; ".join(parts)
+
+
+def stance_misses(stance: dict, card: dict) -> list:
+    """The dealt kinds the authored card does not carry (post-authoring check): a kind is missed when the card is tagged with a
+    DIFFERENT value of it (an untagged line is not a miss: the writer said nothing the tagger reads). Empty hands are missed by any prop."""
+    if not isinstance(stance, dict):
+        return []
+    tags = tag_card(card)
+    out = []
+    for k in STANCE_KINDS:
+        want = stance.get(k)
+        got = tags.get(k) or []
+        if want is None:
+            continue
+        if k == "prop":
+            if (want == "none" and got) or (want != "none" and got and want not in got):
+                out.append(k)
+        elif got and want not in got:
+            out.append(k)
+    return out
+
+
 def unreal_clothes(text: str) -> list:
     """The unreal-clothes words found in a wardrobe piece or the style line (a work badge, a costume, a uniform as a style...)."""
     return [w for w in table()["unreal-clothes"]["words"] if re.search(r"\b" + re.escape(w), text or "", re.I)]

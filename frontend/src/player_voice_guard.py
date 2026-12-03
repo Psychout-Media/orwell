@@ -113,10 +113,10 @@ class PlayerVoiceState:
         self.recent_words: List[str] = []
 
 
-def screen(text: str, player_msg: Any, state: Optional[PlayerVoiceState] = None, *, in_quote: bool = False) -> Tuple[str, List[Tuple[str, str]]]:
+def screen(text: str, player_msg: Any, state: Optional[PlayerVoiceState] = None, *, in_quote: bool = False, force: bool = False) -> Tuple[str, List[Tuple[str, str]]]:
     """(kept text, [(fact, withheld sentence)]). Whole sentences only; the kept text is the original minus those sentences. Fail-open: any problem returns the text unchanged."""
     try:
-        if not text or not enabled() or not str(player_msg or "").strip():
+        if not text or not (force or enabled()) or not str(player_msg or "").strip():
             return text, []
         st = state if state is not None else PlayerVoiceState()
         pm_words = _norm_words(player_msg)
@@ -172,3 +172,139 @@ def screen(text: str, player_msg: Any, state: Optional[PlayerVoiceState] = None,
         return "".join(kept), dropped
     except Exception:  # failsoft-ok: player-voice detector (fail-open: the text is emitted as today)
         return text, []
+
+
+FACT_GESTURE = "gesture"
+FACT_INNER = "inner"
+FACT_ACTION = "action"
+# ORW-1253 / ORW-1350: the COUNTER's own shapes (never used to cut). A sentence counts only when its subject is the player ("You ...", at the start of the sentence or of a
+# clause joined by "and"/"then") and the verb is the present tense the narrator uses to MAKE the player act: past tense is a recollection ("You voted with the house last week"),
+# "makes you wish" has the player as object, and a sentence a houseguest or a sign reports ("..., A reminds the room", "... is what the card says") is not the narrator's.
+_ACTION_VERBS = {"walk", "head", "go", "move", "step", "sit", "stand", "leave", "cross", "climb", "follow", "join", "wander", "slip", "return", "run", "lean", "raise",
+                 "grab", "take", "hand", "give", "pull", "push", "reach", "touch", "hold", "kneel", "knock", "open", "close"}
+_SPEECH_VERBS = {"tell", "say", "ask", "answer", "reply", "whisper", "shout", "apologize", "apologise", "thank", "admit", "confess", "explain", "insist", "beg", "joke", "tease", "warn", "assure", "reassure"}
+_DECISION_VERBS = {"decide", "agree", "accept", "choose", "vote", "promise", "resolve", "volunteer", "nominate", "refuse", "swear", "commit", "pledge", "offer", "betray", "flip"}
+# a gesture counts when it is aimed at someone or stands alone ("You nod.", "You smile at A", "You kiss A"); aimed at a thing or used as an idiom ("You hug the wall", "You wave off the steam") it is not the player's social act
+_GESTURE_ONLY = {"nod", "smile", "laugh", "shrug", "sigh", "wink", "grin", "frown", "hug", "kiss", "wave", "hesitate", "blush", "cry", "groan"}
+_INNER_VERBS = {"wish", "hope", "resent", "regret", "trust", "forgive"}
+_FEEL_ADJ = {"guilty", "proud", "ashamed", "torn", "relieved", "betrayed", "anxious", "nervous", "angry", "flattered", "insulted", "trapped", "sorry", "hurt", "jealous", "grateful"}
+_ADVERBS = {"also", "then", "just", "quickly", "slowly", "quietly", "gently", "finally", "simply", "calmly", "carefully", "softly", "now", "still", "immediately", "suddenly"}
+_PERSON_WORDS = {"him", "her", "them", "everyone", "everybody", "someone", "somebody", "anyone", "nobody", "each", "both", "the"}  # "the" only with a person noun, checked below
+_PERSON_NOUNS = {"houseguest", "houseguests", "group", "room", "house", "others", "hoh", "nominee", "nominees", "jury", "host", "camera", "cameras"}
+_REPORT_VERBS = {"says", "said", "reminds", "reminded", "tells", "told", "claims", "claimed", "insists", "insisted", "whispers", "whispered", "recalls", "recalled", "notes",
+                 "noted", "adds", "added", "announces", "announced", "reads", "jokes", "joked", "thinks", "believes", "swears", "swore", "hears", "heard", "points"}
+_CLAUSE_YOU_RE = re.compile(r"(?:^\s*(?:[*_]+\s*)?|[,;:]\s+(?:and\s+|then\s+|but\s+)?|\s(?:and|then)\s+|\b(?:realize|realise|know|understand|sense)\s+(?:that\s+)?)you\s+", re.IGNORECASE)
+_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’]*")
+# the counter's own hedge list: the shared one also holds "promise", "swear" and "when", which would hide the very commitments it counts (a conditional before the clause is `_COND_BEFORE_RE`'s)
+_COUNTER_HEDGE_RE = re.compile(r"\b(?:maybe|perhaps|suppose|supposing|wonder\w*|what\s+if|hypothetical\w*|almost|nearly)\b", re.IGNORECASE)
+
+
+def _reported(outside: str) -> bool:
+    """True when a reporting verb in the sentence has a subject other than the player ("A reminds the room", "the card says"): the sentence is someone else's account."""
+    words = _WORD_RE.findall(outside)
+    for i, w in enumerate(words):
+        if w.lower() in _REPORT_VERBS and not (i > 0 and words[i - 1].lower() == "you"):
+            return True
+    return False
+
+
+def _aimed_at_someone(after: List[str]) -> bool:
+    """For a gesture: True when nothing follows (the gesture stands alone), or it is aimed at a person (a name, a pronoun, "at/to/toward ..."), never at a thing or as an idiom."""
+    if not after:
+        return True
+    nxt = after[0]
+    low = nxt.lower()
+    if low in ("at", "to", "toward", "towards", "back", "and"):
+        return True
+    if low in ("off", "away", "down", "up", "out"):
+        return False
+    if nxt[:1].isupper():
+        return True
+    if low == "the":
+        return len(after) > 1 and after[1].lower() in _PERSON_NOUNS
+    return low in _PERSON_WORDS
+
+
+def _clause_verbs(rest: str) -> List[Tuple[str, List[str]]]:
+    """The verb heads of a "you ..." clause and the words after each: "lean in and kiss A on the cheek" -> [("lean", [...]), ("kiss", ["A", "on", ...])]. Stops at the clause's end."""
+    clause = re.split(r"[,;:.!?\u2014]|\s[\u2013-]\s", rest, maxsplit=1)[0]
+    words = _WORD_RE.findall(clause)
+    out: List[Tuple[str, List[str]]] = []
+    i = 0
+    expect = True
+    while i < len(words):
+        w = words[i].lower()
+        if expect:
+            if w in _ADVERBS:
+                i += 1
+                continue
+            out.append((w, words[i + 1:]))
+            expect = False
+        elif w in ("and", "then"):
+            expect = True
+        i += 1
+    return out
+
+
+def _you_acts(outside: str, pm_words: List[str]) -> Optional[str]:
+    """The kind of the first act this sentence writes for the player, or None."""
+    if _reported(outside):
+        return None
+    for m in _CLAUSE_YOU_RE.finditer(outside):
+        if _COND_BEFORE_RE.search(outside[:m.start()]):
+            continue
+        rest = outside[m.end():]
+        if _FUTURE_AFTER_RE.match(rest):
+            continue
+        for verb, after in _clause_verbs(rest):
+            if verb in pm_words:   # the player's own message holds this act: it is theirs
+                continue
+            if verb == "lie":   # "You lie to A" is speech; "You lie awake / still" is not
+                if after[:1] and (after[0].lower() == "to" or after[0][:1].isupper()):
+                    return FACT_SPEECH
+                continue
+            if verb in _GESTURE_ONLY:
+                if _aimed_at_someone(after):
+                    return FACT_GESTURE
+                continue
+            if verb in _DECISION_VERBS:
+                if verb in _DECISION_VERB_OF and any(w in _DECISION_FORMS[_DECISION_VERB_OF[verb]] for w in pm_words):
+                    continue
+                return FACT_DECISION
+            if verb in _SPEECH_VERBS:
+                return FACT_SPEECH
+            if verb in _ACTION_VERBS:
+                return FACT_ACTION
+            if verb in _INNER_VERBS:
+                return FACT_INNER
+            if verb == "want" and after[:1] and (after[0].lower() in ("to", "this", "that", "him", "her", "them", "it", "out", "in") or after[0][:1].isupper()):
+                return FACT_INNER
+            if verb == "feel" and after[:1] and after[0].lower() in _FEEL_ADJ and (len(after) == 1 or after[1].lower() in ("about", "that", "for", "at", "toward", "towards", "when", "because", "and", "as", "to", "with", "of")):
+                return FACT_INNER
+    return None
+
+
+def spoken_for(text: Any, player_msg: Any, state: Optional[PlayerVoiceState] = None, *, in_quote: bool = False) -> List[Tuple[str, str]]:
+    """ORW-1253 / ORW-1350 - the COUNTER: [(kind, sentence)] for every sentence of a DELIVERED reply that speaks, acts or decides for the player. It only reads: it never removes or
+    alters text (turn contract, rule 4). The cut's structural shapes (a first-person line and its answer, a line written for the player, a recited player question) count by
+    their kind; every other sentence is judged by `_you_acts`. Quoted houseguest speech, questions and hedges never count. Fail-open (any problem counts nothing)."""
+    try:
+        if not text or not str(player_msg or "").strip():
+            return []
+        pm_words = _norm_words(player_msg)
+        _, dropped = screen(text, player_msg, state, in_quote=in_quote, force=True)
+        out: List[Tuple[str, str]] = []
+        structural = {sent for k, sent in dropped if k != FACT_DECISION}
+        out.extend((k, x) for k, x in dropped if k != FACT_DECISION)  # the decision shape is re-judged below with the tense and report rules
+        q_open = in_quote
+        for part in _parts(text):
+            outside, q_after = _scan_quotes(part, q_open)
+            q_open = q_after
+            if part in structural or not part.strip() or "?" in outside or _COUNTER_HEDGE_RE.search(outside):
+                continue
+            kind = _you_acts(outside, pm_words)
+            if kind:
+                out.append((kind, part))
+        return out
+    except Exception:  # failsoft-ok: the counter reads only (fail-open: counts nothing)
+        return []

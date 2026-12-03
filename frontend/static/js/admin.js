@@ -2493,7 +2493,7 @@ function initHealthLogs() {
   function render(d) {
     const eng = d.engine || {};
     const rows = [];
-    // Build (deployed checkout's short commit SHA) + version (PR-derived "vX.XX"), for
+    // Build (deployed checkout's short commit SHA) + version (the release "v1.DAY.N"), for
     // one-glance "what is running here?" triage. Absent on a history-less/old engine ⇒ skipped.
     const ver = d.versions || {};
     const verBits = [];

@@ -250,7 +250,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40 # ORW-1198: room for a seed-index rescue (probes + one re-run of the leg) when a gameplay change moved a scan's seeds
     strategy:
       fail-fast: false
       matrix:
@@ -275,13 +275,22 @@ jobs:
       # ORW-413 PR 2: coverage is collected HERE, in the one run of the unit suite (the separate `coverage-shard` legs, which ran every test a second time under v8, are gone).
       # Same flags as `npm run test:cov` on a slice: the shard config zeroes the per-shard floors (a slice cannot meet them), the blob carries the coverage to the `coverage` job,
       # which merges all ten and is still the ONLY place the floors are enforced. The default and flaky reporters stay on next to the blob so the log and the flake summary are as before.
+      # ORW-1198: a played-season scan that finds no seed logs a miss (ORWELL_SEED_MISS_LOG); ci/seed-scan-rescue.mjs then probes that scan on THIS code (one seed per check, 4 at a
+      # time, seeds 1..60), writes a seed index and re-runs the leg against it (the blob is rewritten, so the coverage merge sees the re-run). No PR edits a seed hint. A failure with no
+      # miss is a real failure and is not re-run; a scan no seed in 1..60 reaches fails naming the moment as gone (a behaviour change).
       - name: unit suite leg with coverage (duration-balanced slice; writes its file manifest for the union check in `coverage`)
         env:
           ORWELL_SHARD_MANIFEST_DIR: .shard-manifests
-        run: >-
-          npx vitest run --config vitest.shard.config.ts --coverage --coverage.provider=v8 --coverage.include='src/**' --coverage.exclude='src/ports/**' --coverage.exclude='src/main.ts'
-          --exclude 'tests/uat/**' --exclude 'tests/property/juryReach.property.test.ts' --exclude 'tests/property/juryReachAggregate.property.test.ts' --exclude 'tests/property/juryReachShowrunnerReweight.property.test.ts' --exclude 'tests/property/calibrationGradient.property.test.ts' --exclude 'tests/property/calibrationGradientAggregate.property.test.ts' --exclude 'tests/property/calibrationGradientShowrunnerReweight.property.test.ts' --exclude 'tests/calibration/**'
-          --coverage.reporter=json --shard=${{ matrix.shard }}/10 --reporter=default --reporter=./tests/support/flakyReporter.ts --reporter=blob --outputFile.blob=.vitest-reports/blob-${{ matrix.shard }}.json --retry=1
+          SHARD: ${{ matrix.shard }}
+        run: |
+          leg() {
+            npx vitest run --config vitest.shard.config.ts --coverage --coverage.provider=v8 --coverage.include='src/**' --coverage.exclude='src/ports/**' --coverage.exclude='src/main.ts' \
+              --exclude 'tests/uat/**' --exclude 'tests/property/juryReach.property.test.ts' --exclude 'tests/property/juryReachAggregate.property.test.ts' --exclude 'tests/property/juryReachShowrunnerReweight.property.test.ts' --exclude 'tests/property/calibrationGradient.property.test.ts' --exclude 'tests/property/calibrationGradientAggregate.property.test.ts' --exclude 'tests/property/calibrationGradientShowrunnerReweight.property.test.ts' --exclude 'tests/calibration/**' \
+              --coverage.reporter=json --shard=$SHARD/10 --reporter=default --reporter=./tests/support/flakyReporter.ts --reporter=blob --outputFile.blob=.vitest-reports/blob-$SHARD.json --retry=1
+          }
+          export -f leg
+          export ORWELL_SEED_MISS_LOG="$RUNNER_TEMP/seed-misses.jsonl"
+          leg || SEED_PROBE_PARALLEL=4 ORWELL_SEED_PROBE_TMP="$RUNNER_TEMP" node ci/seed-scan-rescue.mjs --misses "$ORWELL_SEED_MISS_LOG" -- bash -c leg
       - uses: actions/upload-artifact@v4
         with:
           name: coverage-blob-${{ matrix.shard }}
@@ -323,7 +332,7 @@ jobs:
     # ORW-193: measured on 25 post-ORW-39 runs, each of the ten per-file legs ran 35-140 s of real work behind 20-30 s of runner start-up
     # and (under load) a 4-13 min queue for a slot, so ten slots were spent on about 15 minutes of work. The same ten npm scripts now run in
     # four balanced legs (about 2-4 min each). Every script still runs exactly once; a failing script does not hide the later ones in its leg.
-    timeout-minutes: 25
+    timeout-minutes: 50 # ORW-1198: room for a seed-index rescue
     strategy:
       fail-fast: false
       matrix:
@@ -378,11 +387,13 @@ jobs:
         env:
           UAT_TIMEOUT_SCALE: "10"
           SCRIPTS: ${{ matrix.scripts }}
+        # ORW-1198: a scan that finds no seed logs a miss; the rescue probes it on this code, builds a seed index and re-runs the script against it (see test-unit).
         run: |
           rc=0
           for s in $SCRIPTS; do
             echo "::group::npm run test:heavy:$s"
-            npm run "test:heavy:$s" || { echo "::error::heavy sim '$s' FAILED"; rc=1; }
+            export ORWELL_SEED_MISS_LOG="$RUNNER_TEMP/seed-misses-$s.jsonl"
+            npm run "test:heavy:$s" || SEED_PROBE_PARALLEL=4 ORWELL_SEED_PROBE_TMP="$RUNNER_TEMP" node ci/seed-scan-rescue.mjs --misses "$ORWELL_SEED_MISS_LOG" -- npm run "test:heavy:$s" || { echo "::error::heavy sim '$s' FAILED"; rc=1; }
             echo "::endgroup::"
           done
           exit $rc

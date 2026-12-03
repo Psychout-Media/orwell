@@ -20,6 +20,7 @@ import { HOUSE_ROOMS, type Room } from "../domain/house";
 import { fixturesForBrief, roomPhrase } from "../domain/houseFixtures";
 import type { BriefSeenState, GameStateView, ShowBriefReq, ShowBriefView } from "../ports/GameSession";
 import { neutralizeForPrompt } from "./castingIntake";
+import { MILESTONE_LABEL, milestoneLabel } from "./daySchedule";
 
 /** The quoted tail of the last scene is capped (about 40 words). */
 export const BRIEF_LAST_SHOWN_MAX_CHARS = 320;
@@ -121,11 +122,30 @@ const QUIETING_NUM = 2;
 const QUIETING_DEN = 3;
 const QUIETING_QUIET_MINUTES = 120;
 
+/** ORW-1251: an event due within this many in-game minutes is "due soon": only the wording changes ("soon" against "later"), never whether the line appears. */
+export const UPCOMING_SOON_MINUTES = 60;
+
+/**
+ * ORW-1251: the ONE statement of what is coming up next, for the narrator's facts, in house terms ("this afternoon", "tomorrow morning"). Reads only the public schedule fields.
+ * Present on every turn while an event is scheduled (today or tomorrow) and not yet due, exactly as the old game-context bullets were; an event due NOW is stated by the game context's "IT IS TIME" line, so nothing is said twice.
+ * `undefined` when nothing is scheduled or it is due.
+ */
+export function upcomingLine(ds: GameStateView["daySchedule"]): string | undefined {
+  if (!ds || ds.due || !(ds.next in MILESTONE_LABEL)) return undefined;
+  const what = milestoneLabel(ds.next, ds.finalHohPart);
+  if (ds.tomorrow || ds.todaysEvent) {
+    const today = ds.todaysEvent ? `Today belongs to the ${MILESTONE_LABEL[ds.todaysEvent]}; nothing else` : "Nothing";
+    return `Coming up: the ${what}, tomorrow ${ds.phase}. ${today} is called tonight: the house winds down for the night. Production has not announced it yet.`;
+  }
+  const soon = (ds.minutesUntil ?? Infinity) <= UPCOMING_SOON_MINUTES;
+  return `Coming up: the ${what}, ${soon ? `this ${ds.phase}, soon` : `later this ${ds.phase}`}. Production has not announced it yet, though the house knows it is on the schedule. Let it colour the scene when it fits.`;
+}
+
 /**
  * Build the brief for this turn, or `undefined` when there is nothing to brief (pre-game, the player out of the
  * house, no whereabouts). `req` carries only the FE's optional echoes; the facts come from `view`.
  */
-export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, canonSection?: (room: Room) => string | undefined, threadLines?: readonly string[], openLedgerSection?: (hereIds: readonly EntityId[]) => string | undefined, usedSection?: (hereIds: readonly EntityId[]) => string | undefined): ShowBriefView | undefined {
+export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, canonSection?: (room: Room) => string | undefined, threadLines?: readonly string[], openLedgerSection?: (hereIds: readonly EntityId[]) => string | undefined, usedSection?: (hereIds: readonly EntityId[]) => string | undefined, doingNow?: (hereIds: readonly EntityId[], room: Room) => string | undefined, voicedMoves?: ReadonlyMap<EntityId, { dir: "in" | "out" }>): ShowBriefView | undefined {
   if (!view.started || !view.player) return undefined;
   const wa = view.whereabouts;
   if (!wa || !isRoom(wa.room)) return undefined;
@@ -158,7 +178,10 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   // ── 1. NOW ──
   const now: string[] = ["1. NOW"];
   if (typeof view.clockLabel === "string" && view.clockLabel) now.push(`It is ${neutralizeForPrompt(view.clockLabel, 40)}.`);
-  else if (typeof view.clockBand === "string" && view.clockBand) now.push(`It is ${neutralizeForPrompt(view.clockBand, 40)} (the house has no clocks: name the part of the day, never a clock time).`);
+  // ORW-1236: with no clock label the part of the day is stated ONCE, in the GAME CONTEXT (`- Part of the day:`); the brief no longer repeats it as a second statement.
+  // ORW-1251: what is coming up next in the day, as the house would know it (public schedule only: the event's name, a part of day, and whether production has called it yet; never a clock time or who is involved).
+  const upcoming = upcomingLine(view.daySchedule);
+  if (upcoming) now.push(upcoming);
   // ORW-1219: while the staged premiere entrances run and the player has not walked in, the brief says so instead of seating them in the living room.
   const prEnt = (view.premiere as { entrance?: { stage?: string; playerInside?: boolean } } | null | undefined)?.entrance;
   const outside = prEnt?.stage === "entrances" && prEnt.playerInside === false;
@@ -171,6 +194,9 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
     : hereIds.length
     ? `HERE with you: ${hereIds.map((id) => (wa.houseEvent ? name(id) : `${name(id)} (${tenure(tenureOf.get(id) ?? 0)})`)).join(", ")}.`
     : "Nobody else is here.");
+  // ORW-1251: what the houseguests with the player are doing now (their public, authored routines), when the engine supplies it.
+  const doing = !outside && hereIds.length ? doingNow?.(hereIds, wa.room) : undefined;
+  if (doing) now.push(doing);
   if (inView.length) {
     now.push(`In view: ${inView.map((v) => `${room(v.room)}: ${v.ids.length ? nameList(v.ids.map(name), false) : "nobody"}`).join("; ")}.`);
   } else if (!wa.houseEvent) {
@@ -210,6 +236,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
 
   // ── 2. CHANGED SINCE YOUR LAST TURN (since the previous brief this conversation served) ──
   const changed: string[] = ["2. CHANGED SINCE YOUR LAST TURN"];
+  let handedOver: { left: string[]; arrived: string[] } = { left: [], arrived: [] }; // ORW-1160: the exits and entrances this brief tells the narrator to show (the front end's presence check excuses these names)
   if (!seen) {
     changed.push("Unknown: this is the first brief of this conversation. Trust section 1.");
   } else {
@@ -228,6 +255,21 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
         return `${name(id)} (${at ? `now in ${room(at)}` : statusOf.get(id) !== "active" ? "no longer in the house" : asleepSet.has(id) ? "turned in" : "out of view"})`;
       }))}.`);
     }
+    // ORW-1160 / ORW-1251: every exit and entrance in the player's room is engine truth to voice in THIS reply, once, before anything else.
+    const sameRoom = seen.room === wa.room; // when the PLAYER moved, nobody else "left": the move itself is the change
+    // Only what the player has NOT been shown yet: a move the narration itself made and the engine adopted (`voicedMoves`), and the premiere arrival already voiced, were seen on the page.
+    const premEnt = (view.premiere as { entrance?: { voiced?: boolean; justArrived?: { id?: string } } } | null | undefined)?.entrance;
+    const premVoicedId = premEnt?.voiced ? premEnt.justArrived?.id : undefined;
+    const unshownArrived = arrived.filter((id) => voicedMoves?.get(id)?.dir !== "in" && id !== premVoicedId);
+    const unshownLeft = left.filter((id) => voicedMoves?.get(id)?.dir !== "out");
+    const whole = (n: number) => n >= 3 && n >= active.length; // the whole house moves: one line, not a list
+    const goneNow = !sameRoom || !unshownLeft.length ? [] : whole(unshownLeft.length) ? ["everyone left"] : [capped(unshownLeft.map((id) => {
+      const at = visible.get(id);
+      return `${name(id)} ${asleepSet.has(id) ? "went to bed" : at === "diary-room" ? "was called to the diary room" : at ? `left (heading to ${room(at)})` : "left the room"}`;
+    }))];
+    handedOver = sameRoom ? { left: unshownLeft.map((id) => name(id)), arrived: unshownArrived.map((id) => name(id)) } : { left: [], arrived: [] };
+    const cameNow = !sameRoom || !unshownArrived.length ? [] : whole(unshownArrived.length) ? ["everyone walked in"] : [capped(unshownArrived.map((id) => `${name(id)} walked in`))];
+    if (goneNow.length || cameNow.length) changed.push(`- Show in this reply, once, in a clause, before anything else happens: ${[...goneNow, ...cameNow].join("; ")}. These are facts of the room to voice, in your own words.`);
     const movedInView = byPlace([...visible.keys()].filter((id) => !hereSet.has(id) && before.has(id) && !seen.here.includes(id) && before.get(id) !== visible.get(id)), (id) => visible.get(id)!);
     if (movedInView.length) changed.push(`- Moved within view: ${capped(movedInView.map((id) => `${name(id)} from ${room(before.get(id)!)} to ${room(visible.get(id)!)}`))}.`);
     const newlyInView = byPlace([...visible.keys()].filter((id) => !hereSet.has(id) && !before.has(id)), (id) => visible.get(id)!);
@@ -238,7 +280,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
       changed.push(`- Clock: ${neutralizeForPrompt(seen.clock, 40)} -> ${neutralizeForPrompt(view.clockLabel, 40)}.`);
     }
     else if (view.clockBand && seen.clock && seen.clock !== view.clockBand) {
-      changed.push(`- Part of the day: now ${neutralizeForPrompt(view.clockBand, 40)}.`); // ORW-377: the new band only, never the stored (possibly raw-clock) old one
+      changed.push("- The part of the day has moved on since your last reply: the GAME CONTEXT names it; voice the change in the light."); // ORW-377: the new band only, never the stored (possibly raw-clock) old one
     }
     if (changed.length === 1) changed.push("Nothing you could see has changed.");
   }
@@ -285,6 +327,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   return {
     text,
     seen: nextSeen,
+    ...(handedOver.left.length || handedOver.arrived.length ? { handedOver } : {}),
     beatSeq: view.beatSeq,
     tokens: estimateBriefTokens(text),
     sections: sections.map((s) => ({ id: s.id, tokens: estimateBriefTokens(s.text) })),

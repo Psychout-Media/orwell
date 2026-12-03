@@ -72,6 +72,15 @@ from src.orwell_engine import DECISION_KINDS as _DECISION_KINDS  # ONE source (o
 
 # ── monkeypatchable seams (kept module-level so tests can swap them without a booted app) ──────────
 
+def _server_build() -> str:
+    """The deployed build id (short SHA) for the hello ack (ORW-1342); never raises."""
+    try:
+        from src.orwell_version import get_build
+        return str(get_build() or "")
+    except Exception:
+        return ""
+
+
 def _auth_disabled() -> bool:
     """True when the operator turned auth off (``AUTH_ENABLED=false``). Mirrors the parse the rest of
     the FE uses; single-tenant then, so every socket is the one ``default`` bucket."""
@@ -361,6 +370,7 @@ def _ws_owns(user: Optional[str], session_id: str) -> bool:
 # TTL as a safety net.
 _ADMITTED_TURNS: "dict[tuple, float]" = {}
 _ADMITTED_TTL_S = 30 * 60
+_ADMITTED_RUNS: "dict[tuple, str]" = {}   # ORW-1379: the live admitted turn's run id, for a duplicate ack
 _ADMITTED_MAX = 4096
 
 
@@ -372,6 +382,7 @@ def _admitted_before(user, client_msg_id: str) -> bool:
 
 def _forget_admitted(user, client_msg_id: str) -> None:
     _ADMITTED_TURNS.pop((user, client_msg_id), None)
+    _ADMITTED_RUNS.pop((user, client_msg_id), None)
 
 
 def _note_admitted(user, client_msg_id: str) -> None:
@@ -567,11 +578,12 @@ async def ws_session(websocket: WebSocket) -> None:
             # terminal-but-buffered (within the 180s evict grace) and MUST still replay the whole turn
             # (ADR 0012 / the has_run fix). No run at all → nothing to mirror; tell the client so it can
             # do a normal history load (spec §3.6).
-            if not agent_runs.has_run(canonical):
+            run = agent_runs.current(canonical)   # ORW-1379: one run object for the ack, the tail and the `done` stamp
+            if run is None:
                 await send({"t": "ack", "ch": "chat", "cid": cid,
                             "d": {"fromSeq": from_seq, "headSeq": -1, "hasRun": False}})
                 return
-            head = agent_runs.head_seq(canonical)
+            head = len(run.buffer) - 1
             # Clamp an over-shot cursor to the buffer so a live event with a real seq < from_seq is not
             # skipped by the de-dup (spec §3.1 "clamped to the buffer if it over-shot").
             start = max(0, from_seq)
@@ -579,14 +591,22 @@ async def ws_session(websocket: WebSocket) -> None:
                 start = head + 1
             # `runId` (#1087): name the run this subscribe attaches to, so the client can later
             # recognize a ring-replayed `run-started` edge for the SAME run as stale (reconcile-by-id).
+            # ORW-1235: `running` says the reply is still being written. With a game reply held until checked a joining / reloading window gets no delta to learn that from,
+            # so the client shows its waiting state off this flag (a finished-but-buffered run is False: it replays straight to its reply).
             await send({"t": "ack", "ch": "chat", "cid": cid,
                         "d": {"fromSeq": start, "headSeq": head, "hasRun": True,
-                              "runId": agent_runs.run_id(canonical)}})
+                              "runId": run.run_id, "running": run.status == "running"}})
             seq = start
             try:
-                async for raw in agent_runs.subscribe(canonical, from_seq=start):
-                    await send({"t": "event", "ch": "chat", "seq": seq, "d": _sse_to_payload(raw)})
+                async for raw in agent_runs.subscribe(canonical, from_seq=start, run=run):
+                    d = _sse_to_payload(raw)
+                    if d.get("done"):
+                        d["runId"] = run.run_id   # ORW-1379: the client ignores another run's late end-of-run signal
+                    await send({"t": "event", "ch": "chat", "seq": seq, "d": d})
                     seq += 1
+                # ORW-1379: the sender's Stop button lasts until the end-of-run signal, so a run that ended without one still sends it.
+                if run.status != "running" and not any(ev.startswith("data: [DONE]") for ev in run.buffer):
+                    await send({"t": "event", "ch": "chat", "seq": seq, "d": {"done": True, "runId": run.run_id}})
             except (asyncio.CancelledError, WebSocketDisconnect, RuntimeError):
                 return
             except Exception:
@@ -704,6 +724,7 @@ async def ws_session(websocket: WebSocket) -> None:
             await send({"t": "ack", "cid": cid, "d": {
                 "canonicalId": canonical, "adopted": adopted,
                 "beatSeq": sock["beatSeq"], "live": live,
+                "build": _server_build(),   # ORW-1342: lets the page tell a deploy restart from a plain drop
             }})
             return True
 
@@ -796,7 +817,7 @@ async def ws_session(websocket: WebSocket) -> None:
             # (`duplicate`, the sender tails the run already going) and never starts a second run.
             if _tok and _admitted_before(user, _tok):
                 logger.info("[ws] duplicate turn acked without a run cid=%s clientMsgId=%s user=%s", cid, _tok, user)
-                await send({"t": "ack", "ch": "chat", "cid": cid, "d": {"accepted": True, "duplicate": True, "beatSeq": sock.get("beatSeq")}})
+                await send({"t": "ack", "ch": "chat", "cid": cid, "d": {"accepted": True, "duplicate": True, "beatSeq": sock.get("beatSeq"), "runId": _ADMITTED_RUNS.get((user, _tok))}})
                 return
             # ORW-1223: idempotent across runs, restarts and chats. A clientMsgId this user already stored is handled: when it was answered, or it was stored in ANOTHER
             # chat, the repeat is acked `duplicate` + `finished` (with where the line and its reply live) and never starts a run. A line stored in THIS chat with no reply
@@ -836,10 +857,13 @@ async def ws_session(websocket: WebSocket) -> None:
                     _turn_inflight.admit_release_pinned(k, st)
                     if tok:
                         _forget_admitted(user, tok)   # ORW-941: the run is over; a later re-send runs again (data-layer idempotent)
-                agent_runs.start(sock["canonical"], producer, queue=True, on_finish=_on_finish)
+                run = agent_runs.start(sock["canonical"], producer, queue=True, on_finish=_on_finish)
                 _run_started = True
+                _rid = getattr(run, "run_id", None)   # ORW-1379: the sender's Stop and its end-of-run signal name this run
+                if _tok and _rid:
+                    _ADMITTED_RUNS[(user, _tok)] = _rid
                 session_events.publish(sock["canonical"], "run-started")
-                await send({"t": "ack", "ch": "chat", "cid": cid, "d": {"accepted": True, "beatSeq": sock.get("beatSeq")}})  # ORW-941: the page catches up to the current beatSeq
+                await send({"t": "ack", "ch": "chat", "cid": cid, "d": {"accepted": True, "beatSeq": sock.get("beatSeq"), "runId": _rid}})  # ORW-941: the page catches up to the current beatSeq
             except Exception as e:
                 logger.warning("[ws] turn relay failed: %s", e)
                 if not _run_started:

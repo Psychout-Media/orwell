@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, vi } from "vitest";
 import { PLAYER } from "../../src/domain/ids";
 import type { FavorEntry } from "../../src/engine/favors";
+import { FAVOR } from "../../src/engine/favorConstants";
 import { playedGame } from "../support/playedGame";
 import { firstSeedWhereSync } from "../support/firstSeedWhere";
 
@@ -23,13 +24,23 @@ describe("0171 REAL PATH: favors the house banked, called in at real votes", () 
       const p = g.s as unknown as Priv;
       const rel = g.sb.engine.relationships;
       const refused: Array<{ before: number; after: number }> = [];
+      // A refusal's cost is read where it lands: the holder's trust in the debtor just before and just after the refusal's directed betrayal (a spy that only reads and calls through). The turn goes on
+      // after the tally, and the house's off-screen scenes fold the same pair's trust, so trust read at the end of the turn can be lifted again (ORW-979/980: seed 2, a refusal took it 0.96 to
+      // 0.84, then a game scene between the two lifted it to 1 in the same turn). A refusal with no betrayal of its own on that turn still fails below.
+      const landed: Array<{ holder: string; debtor: string; before: number; after: number }> = [];
+      const through = rel.applyDirected.bind(rel);
+      vi.spyOn(rel, "applyDirected").mockImplementation((holder, other, type, rng, scale) => {
+        const before = rel.edge(holder, other).trust;
+        through(holder, other, type, rng, scale);
+        if (type === "betrayal" && scale === FAVOR.refusalScale) landed.push({ holder, debtor: other, before, after: rel.edge(holder, other).trust }); // the refusal's own (a witness's is scaled down)
+      });
       let finished = false;
       const enough = (): boolean => refused.length > 0 && p.favorLedger().some((f) => f.state === "repaid" && f.calledBeat !== undefined);
       for (let i = 0; i < 20_000 && !finished && !enough(); i++) {
         const before = new Map(p.favorLedger().map((f) => [f.id, f.state]));
-        const trust = new Map(p.favorLedger().filter((f) => f.state === "owed").map((f) => [f.id, rel.edge(f.holder, f.owedBy).trust]));
+        landed.length = 0;
         finished = g.turn().finished === true;
-        for (const f of p.favorLedger()) if (f.state === "refused" && before.get(f.id) === "owed") refused.push({ before: trust.get(f.id)!, after: rel.edge(f.holder, f.owedBy).trust });
+        for (const f of p.favorLedger()) if (f.state === "refused" && before.get(f.id) === "owed") refused.push(landed.find((x) => x.holder === f.holder && x.debtor === f.owedBy) ?? { before: Number.NaN, after: Number.NaN });
       }
       return enough() ? { p, refused } : undefined;
     }, { from: 1, to: 12, hint: [3, 1, 5], sandbox: (s) => (s === 5 ? "pf5" : `pf-${s}`), what: "a season that calls in a favor that is repaid and one that is refused" });
