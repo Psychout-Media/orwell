@@ -22,16 +22,6 @@ import urllib.request
 pytestmark = pytest.mark.browser
 
 
-def _panel_expects(gs, expect):
-    """ORW-1162 (after this test was written): before the first HOH starts, while the premiere is still the moment and the comp is not due, the panel's phase row reads "Premiere" (orwellWhen.js
-    headerPhase); the bubble stamp keeps the engine's headerPhase (the comp that is hours away). Every other moment the two are the same string."""
-    ds = gs.get("daySchedule") or {}
-    if gs.get("phase") == "premiere" and (ds.get("headerPhase") or gs.get("phase")) == "hoh-competition" and not ds.get("due"):
-        w, _p, tod = expect.split(" · ")
-        return " · ".join([w, "Premiere", tod])
-    return expect
-
-
 def _get(stack, path):
     return json.loads(urllib.request.urlopen(stack["fe"] + path, timeout=30).read())
 
@@ -76,14 +66,14 @@ def test_the_reply_stamp_and_the_panel_header_match_the_engine_after_every_cerem
             def _panel():
                 return page.evaluate("() => [ (document.getElementById('os-week')||{}).textContent, (document.getElementById('os-phase')||{}).textContent, (document.getElementById('os-tod')||{}).textContent ].join(' | ')")
             def _agree(gs_, panel_):  # the panel is poll/event driven: give it up to 12 s to catch up with the still engine
-                e_ = _panel_expects(gs_, ch._format_game_moment(gs_)).split(" · "); p_ = [x.strip() for x in panel_.split("|")]
+                e_ = ch._format_game_moment(gs_).split(" · "); p_ = [x.strip() for x in panel_.split("|")]
                 return len(p_) == 3 and len(e_) == 3 and (p_[0], p_[1]) == (e_[0], e_[1]) and (p_[2].split(",")[0].split()[-1] == e_[2].split()[-1] or e_[2] == "Early morning")
             panel = _panel(); end = time.time() + 12
             while not _agree(gs, panel) and time.time() < end:
                 page.wait_for_timeout(500)
                 gs = _engine(stack, "getGameState"); panel = _panel()
             stamp = page.evaluate("() => { const e = Array.from(document.querySelectorAll('#chat-history .msg-ai .role-timestamp-moment')); return e.length ? e[e.length-1].textContent.trim() : null }")
-            rows.append((gs.get("phase"), (gs.get("daySchedule") or {}).get("todaysEvent"), (gs.get("daySchedule") or {}).get("next"), ch._format_game_moment(gs), stamp, panel, observed, _panel_expects(gs, ch._format_game_moment(gs))))
+            rows.append((gs.get("phase"), (gs.get("daySchedule") or {}).get("todaysEvent"), (gs.get("daySchedule") or {}).get("next"), ch._format_game_moment(gs), stamp, panel, observed))
             return ""
         monkeypatch.setattr(_a64_walk, "_send", send)
         _a64_walk._walk_week_one(_stack, sid)
@@ -95,10 +85,10 @@ def test_the_reply_stamp_and_the_panel_header_match_the_engine_after_every_cerem
     assert {("nominations", "hoh-competition"), ("veto-competition", "nominations"), ("veto-ceremony", "veto-competition")} <= ahead, ahead
     assert any(r[0] == "eviction" for r in rows), "the walk never reached eviction night"
     assert "Eviction night" in rows[-1][3] and rows[-1][5].split("|")[1].strip() == "Eviction night", rows[-1]  # the reply after the eviction still reads Eviction night (ORW-258/713) in the stamp AND the panel
-    for phase, today, nxt, expect, stamp, panel, observed, panel_expect in rows:
+    for phase, today, nxt, expect, stamp, panel, observed in rows:
         # the stamp names a moment the engine really passed through during this turn (never a made-up or stale one); the panel header equals the engine once it is still
         assert stamp in observed, ("bubble stamp is not a moment of this turn", phase, today, expect, stamp, sorted(observed))
-        e_week, e_phase, e_tod = panel_expect.split(" · ")
+        e_week, e_phase, e_tod = expect.split(" · ")
         p_week, p_phase, p_tod = [x.strip() for x in panel.split("|")]
         assert (p_week, p_phase) == (e_week, e_phase), ("panel header != engine", phase, today, expect, panel)
         assert p_tod.split(",")[0].split()[-1] == e_tod.split()[-1] or e_tod == "Early morning", ("panel time of day != engine", expect, panel)
