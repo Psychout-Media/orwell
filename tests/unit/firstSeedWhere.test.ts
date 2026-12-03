@@ -87,11 +87,18 @@ describe("ORW-880 firstSeedWhere", () => {
       expect(() => firstSeedsWhereSync(3, (s) => { played.push(s); return s === 1 ? s : undefined; }, { from: 1, to: 30, sandbox: (s) => `x-${s}` })).toThrow(/stopped at the bound: 7 seasons/);
       expect(played).toHaveLength(3 + SCAN_BOUND.extraSeasons);
     });
-    it("no new season starts once the time budget has passed", () => {
+    it("the default scan has no time budget: machine speed never changes which seeds are tried (ORW-1397)", () => {
       let now = 0;
       vi.spyOn(Date, "now").mockImplementation(() => now);
       const played: number[] = [];
-      expect(() => firstSeedWhereSync((s) => { played.push(s); now += SCAN_BOUND.budgetMs; return undefined; }, { from: 1, to: 30, sandbox: (s) => `x-${s}` })).toThrow(/stopped at the bound: 600 s of scanning/);
+      expect(() => firstSeedWhereSync((s) => { played.push(s); now += SCAN_BOUND.budgetMs * 10; return undefined; }, { from: 1, to: 30, sandbox: (s) => `x-${s}` })).toThrow(/stopped at the bound: 5 seasons/);
+      expect(played).toHaveLength(SCAN_BOUND.maxSeasons);
+    });
+    it("a wide scan keeps its time budget: no new season starts once it has passed", () => {
+      let now = 0;
+      vi.spyOn(Date, "now").mockImplementation(() => now);
+      const played: number[] = [];
+      expect(() => firstSeedWhereSync((s) => { played.push(s); now += SCAN_BOUND.budgetMs; return undefined; }, { from: 1, to: 30, sandbox: (s) => `x-${s}`, wide: { maxSeasons: 12, reason: "a rare state" } })).toThrow(/stopped at the bound: 600 s of scanning/);
       expect(played).toEqual([1, 2]);
     });
     it("a caller that needs more says so, with a reason; without one it is refused", () => {

@@ -3,6 +3,7 @@ import { playUntil, wfScan } from "./playedSeason";
 import { firstSeedWhere } from "../support/firstSeedWhere";
 import * as route from "../../src/engine/disclosureRoute";
 import { PLAYER } from "../../src/domain/ids";
+import { playerOutReason } from "../../src/engine/inHouse";
 
 /**
  * ORW-801 (leftover of ORW-798) REAL PATH: the scripted talking player plays a season into week 4 (when bonds let houseguests open up), then walks to each houseguest and presses them (moveTo + confide, the real
@@ -18,13 +19,21 @@ describe("a pressed confidence is routed at the cost of the secret it would tell
       const found = await firstSeedWhere(async (seed) => {
         const at = await playUntil(seed, (x) => (x.sess.live?.week ?? 0) >= 4 && !x.sess.getGameState().pending, { user: `wf-${seed}`, maxMessages: 2000 });
         const sess = at.sess;
-        if (!sess.livingIds().includes(PLAYER)) return undefined;
+        // ORW-1086: livingIds always lists the player; the player is in the house until evicted (or the season ends). The walk round the house moves the clock, so a week-4 eviction can also take
+        // the player out part way: the presses made before it are checked, and no more are made.
+        const inHouse = (): boolean => playerOutReason(sess.live) === undefined;
+        if (!inHouse()) return undefined;
         const seen: number[] = [];
         for (const id of (sess.livingIds() as string[]).filter((i) => i !== PLAYER)) {
+          if (!inHouse()) break;
           const room = sess.presence.get(id);
-          if (room) await at.call("moveTo", { room });
+          // ORW-1364: the walk round the house moves the clock, and the engine can put the player out of the house a beat before `playerOutReason` reads it (an eviction rolling in on this move): the refusal
+          // ends the walk like the check above does. Any other refusal is still a failure.
+          const left = (e: unknown): boolean => /has left the house/.test(String((e as Error)?.message ?? e));
+          try { if (room) await at.call("moveTo", { room }); } catch (e) { if (left(e)) break; throw e; }
+          if (!inHouse()) break;
           spy.mockClear();
-          await at.call("confide", { npcId: id });
+          try { await at.call("confide", { npcId: id }); } catch (e) { if (left(e)) break; throw e; }
           const press = spy.mock.calls.map((c) => c[0]).filter((c) => c.pressure === 1);
           if (!press.length) continue; // no secret, not in the room, or not disclosed at the first gate: nothing routed
           const npc = sess.house.npcs.find((n: { id: string }) => n.id === id);

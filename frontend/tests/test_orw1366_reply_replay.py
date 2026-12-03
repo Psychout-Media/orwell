@@ -126,3 +126,52 @@ def test_every_split_rejoins_to_the_text():
     text = "One two. Three four five."
     for how in rr.SPLITS:
         assert "".join(rr.split(text, how)) == text
+
+
+# ORW-1366 render: the stored text is markdown and the rendered text is not. Two replies whose kept sentences carry emphasis
+# were counted as "lost on main, kept then" (lostOnMainReplayNotThen) though every word reached the screen.
+EMPH = "A nominee *whispers* to the **veto holder** by the pool."
+
+
+@pytest.fixture
+def emphasis_box(tmp_path):
+    d = tmp_path / "data"
+    d.mkdir()
+    con = sqlite3.connect(d / "app.db")
+    con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, owner TEXT)")
+    con.execute("CREATE TABLE chat_messages (id TEXT, session_id TEXT, role TEXT, content TEXT, metadata TEXT, timestamp TEXT, seq INTEGER)")
+    con.execute("INSERT INTO sessions VALUES ('s1', 'u1')")
+    rows = [("m1", "user", "hello", T0, 1), ("m2", "assistant", PLAIN + " " + EMPH, T0 + 5_000, 2),
+            ("m3", "user", "go on", T0 + 60_000, 3), ("m4", "assistant", "The yard is _loud_. " + EMPH, T0 + 65_000, 4)]
+    for mid, role, content, ms, seq in rows:
+        con.execute("INSERT INTO chat_messages VALUES (?,?,?,?,?,?,?)", (mid, "s1", role, content, None, _iso(ms), seq))
+    con.commit()
+    con.close()
+    recs = [{"ts": T0 + 4_000, "callClass": "narration", "ok": True, "user": "u1", "response": {"text": PLAIN + " " + EMPH}},
+            {"ts": T0 + 64_000, "callClass": "narration", "ok": True, "user": "u1", "response": {"text": "The yard is _loud_. " + EMPH}}]
+    (d / "llm-io.jsonl").write_text("\n".join(json.dumps(r) for r in recs) + "\n")
+    return d
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_markdown_emphasis_is_not_a_render_loss(emphasis_box, tmp_path):
+    p = _run("--llm-io", str(emphasis_box / "llm-io.jsonl"), "--db", str(emphasis_box / "app.db"), cwd=tmp_path)
+    out = json.loads(p.stdout.split("REPLYREPLAY ", 1)[1])
+    assert out["renderRan"] is True and out["replies"] == 2
+    render = out["stages"]["render"]
+    assert render["charsLost"] == 0 and out["endToEnd"]["charsLost"] == 0
+    # the two replies' emphasised sentences are counted apart, as markup only
+    assert render["markupOnlyChars"] >= 2 * len(EMPH)
+    bt = out["buildThen"]
+    assert bt["lostOnMainReplayNotThen"] == 0 and bt["repliesLostOnMainReplayNotThen"] == 0 and bt["repliesLosingText"] == 0
+
+
+def test_a_real_render_drop_still_counts():
+    sys.path.insert(0, str(FRONTEND / "scripts"))
+    import importlib
+    rr = importlib.import_module("reply_replay")
+    rl = rr._load_report_helpers()
+    stored = PLAIN + " " + EMPH
+    assert rr.lost_rendered(rl, [stored], PLAIN + " A nominee whispers to the veto holder by the pool .") == (0, len(EMPH))
+    lost, markup = rr.lost_rendered(rl, [stored], "A nominee whispers to the veto holder by the pool.")
+    assert lost == len(PLAIN) and markup == len(EMPH)

@@ -94,4 +94,38 @@ describe("a bed trade in a played season (ORW-1157)", () => {
     expect(note.length).toBe(1);
     expect(note[0]!.hidden).toBe(false);
   });
+
+  it("ORW-1364: a trade that changes who shares the player's double says so in the public event", () => {
+    const sb = new GameSessionRegistry().sandboxFor(`bedtrade-p-${Math.random()}`);
+    const s = sb.session as GameSessionAdapter;
+    s.createCharacter({ playerName: "P", seed: 7 });
+    liveOf(s).playedGame = true;
+    for (let i = 0; i < 40 && phaseOf(s) === "premiere"; i++) { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); }
+    s.setBedMoveChance(0);
+    s.bedsTick();
+    const beds = liveOf(s).beds!;
+    const living = new Set(s.livingIds());
+    const doubleFree = freeBeds(beds, living).find((b) => /#d\d+:\d$/.test(b));
+    expect(doubleFree, "this seed leaves a double half free for the player").toBeDefined();
+    s.resolvePlayerMove({ text: `I'll take the other half of the double in ${roomDisplayName(roomOfBed(doubleFree!))}.` });
+    while (freeBeds(beds, new Set(s.livingIds())).length > 0) { // fill the house so no free spot is left to move into
+      const f = freeBeds(beds, new Set(s.livingIds()))[0]!; const who = s.livingIds().find((i) => !beds.owner[i] && i !== "player"); if (!who) break; beds.owner[who] = f;
+    }
+    const mate = (s as unknown as { bedReader: () => BedReader; livingIds(): string[] }).livingIds().find((o) => o !== "player" && beds.owner[o]!.split(":")[0] === beds.owner["player"]!.split(":")[0] && beds.owner[o] !== beds.owner["player"]);
+    expect(mate, "the player has a double mate").toBeDefined();
+    const other = s.livingIds().find((o) => o !== "player" && o !== mate && roomOfBed(beds.owner[o]!) !== roomOfBed(beds.owner["player"]!) && !/#d/.test(beds.owner[o]!))!;
+    const otherRoomMates = s.livingIds().filter((o) => o !== other && o !== "player" && roomOfBed(beds.owner[o]!) === roomOfBed(beds.owner[other]!));
+    const goals: Record<string, BedGoals> = { [mate!]: { toward: [other, ...otherRoomMates], away: ["player"] }, [other]: { toward: ["player"], away: [] } };
+    (s as unknown as { bedGoalsOf: (w: string) => BedGoals }).bedGoalsOf = (w) => goals[w] ?? none;
+    (s as unknown as { rel: { applyImpactDirected: (...x: unknown[]) => void } }).rel.applyImpactDirected = () => undefined;
+    const warm = (s as unknown as { bedReader: () => BedReader }).bedReader;
+    (s as unknown as { bedReader: () => BedReader }).bedReader = () => ({ ...warm.call(s), warmth: () => 0.5 });
+    s.setBedMoveChance(1);
+    s.setBedTradesEnabled(true);
+    s.bedsTick();
+    const note = sb.engine.events.queryAll().filter((e) => e.type === "bed-claim" && e.content.includes("traded beds"));
+    expect(note.length).toBe(1);
+    expect(note[0]!.content).toContain("other half of the player's double");
+  });
 });
+

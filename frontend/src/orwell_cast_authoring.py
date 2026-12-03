@@ -2414,6 +2414,18 @@ def _signature_lean(slot: int) -> str:
         return "jewellery"
 
 
+def dealt_stances(cast, seed=None) -> list:
+    """ORW-480: the dealt on-camera moment and look for every card of the cast, in cast order (orwell_cast_realism.deal_stances), keyed
+    by the season seed (or the cast's ids when there is none) so a re-run deals the same moments. [] when the table cannot be read."""
+    cards = [n for n in (cast or []) if isinstance(n, dict)]
+    try:
+        from src import orwell_cast_realism as _R
+        key = seed if seed is not None else "|".join(str(n.get("id")) for n in cards)
+        return _R.deal_stances(len(cards), key)
+    except Exception:  # failsoft-ok: the table never blocks a card (the writer falls back to the signature lean)
+        return []
+
+
 def opening_pattern(slot: int) -> dict:
     return {"identityConcept opens with": IDENTITY_OPENINGS[slot % len(IDENTITY_OPENINGS)],
             "onCamera opens with": ONCAMERA_OPENINGS[(slot + 2) % len(ONCAMERA_OPENINGS)],
@@ -2532,6 +2544,16 @@ def build_authoring_messages(npc: dict, taken: Optional[dict] = None,
                          + ("; still free (pick one that fits their life): " + ", ".join(ph["signatures_free"]) if ph.get("signatures_free") else ""))
         if ph.get("colours"):
             parts.append("colours already worn by enough people (no more " + ", ".join(ph["colours"]) + "; use other colours)")
+        if isinstance(taken.get("stance"), dict) and taken["stance"]:
+            try:
+                from src import orwell_cast_realism as _RS
+                dealt = _RS.render_stance(taken["stance"])
+            except Exception:  # failsoft-ok: the table never blocks a card
+                dealt = ""
+            if dealt:
+                parts.append("DEALT CAMERA MOMENT AND LOOK for this card (the casting office spreads these across the whole cast so no two "
+                             "people read alike; write onCamera, the wardrobe and the lookSignature to them, in your own words, from this "
+                             "person's life): " + dealt)
         if taken.get("signature_lean"):
             parts.append(f"lookSignature leans toward {taken['signature_lean']} only if their own life supports it, otherwise a kind other than hair")
         op = taken.get("openings") if isinstance(taken.get("openings"), dict) else {}
@@ -2896,6 +2918,8 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             logger.warning(f"[cast-authoring] facet-ledger mint failed (plain prompts stand): {e}")
 
     slot_of = {str(n.get("id")): i for i, n in enumerate(n for n in (cast or []) if isinstance(n, dict))}
+    _npc_cards = [n for n in (cast or []) if isinstance(n, dict) and n.get("id") and n.get("id") != "player"]
+    stance_of = dict(zip((str(n.get("id")) for n in _npc_cards), dealt_stances(_npc_cards, seed)))
 
     def _taken_for(hid: str) -> dict:
         """The cast-wide taken-list for one houseguest: the OTHER houseguests' actually-COMMITTED
@@ -2908,9 +2932,10 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                          if isinstance(n, dict) and str(n.get("id")) != hid and n.get("hometown")],
             **({"phrases": season_gate.taken_phrases(hid)} if season_gate.registry else {}),
             "openings": opening_pattern(slot_of.get(hid, 0)),
-            # ORW-480: cards are written at the same time, so none can see the others' signatures; each slot leans toward a different kind
-            # of signature (a lean, not a deal; kept out of `opening_pattern`, whose period of 6 is its contract)
-            "signature_lean": _signature_lean(slot_of.get(hid, 0)),
+            # ORW-480: cards are written at the same time, so none can see the others' moments or looks; each is DEALT one across the cast
+            # (gaze, face, body, hands, main colour, signature kind: deal_stances), kept out of `opening_pattern`, whose period of 6 is its
+            # contract. The dealt signature kind replaces the old per-slot signature lean.
+            **({"stance": stance_of[hid]} if hid in stance_of else {"signature_lean": _signature_lean(slot_of.get(hid, 0))}),
         }
     # #1057: SERIALIZE the engine write-back. The per-NPC recordCastProfile write-backs collide on the
     # orchestrator integrity checkpoint when they run concurrently (the live-verify's 3 `degradation`
@@ -2965,6 +2990,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
     _gate_on = _gate.gate_enabled()
     season_gate = _gate.SeasonGate(user)
     season_gate.want_signature = True
+    season_gate.stances = dict(stance_of)  # ORW-480: the post-authoring check compares each card with the moment it was dealt
     gate_lock = asyncio.Lock()  # the cross-cast registry is checked and filled one card at a time
 
     async def _call_with_retries(npc: dict, hid: str):

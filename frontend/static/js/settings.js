@@ -2677,7 +2677,7 @@ function initAccount() {
     }).catch(() => {});
 
   // Visible post-login build version (mirrors the login-screen footer). Derived
-  // from the deployed checkout's highest merged PR number, rendered v{PR/100}.
+  // as a day-numbered release (MAJOR.DAY.N) stamped at deploy time (ADR 0026), rendered with a "v" prefix.
   const verEl = el('settings-app-version');
   if (verEl) {
     const cached = window._appVersion;

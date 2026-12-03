@@ -75,7 +75,10 @@ async function survey(seed: number, need: number): Promise<{ yesBonds: number[];
   await playUntil(seed, async (s) => {
     if (!freeMoment(s, 1)) return false;
     const from = roomOf(s, PLAYER)!;
-    for (const npc of company(s)) {
+    // ORW-480: only the awake are asked. A sleeper always says no (the sleep rule, not the bond), so sleepers' noes measured the hour, not the bond:
+    // on the dealt-cast-caps season 44 of 45 noes were sleepers (their mean bond 0.72 against 0.67 for the yeses; the one awake no sat at 0.26)
+    const zs = asleepNow(s);
+    for (const npc of company(s).filter((id) => !zs.has(id))) {
       const k = `${s.sess.live?.dayNumber ?? 0}-${npc}`;
       if (asked.has(k)) continue;
       asked.add(k);

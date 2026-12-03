@@ -632,7 +632,10 @@ export function styledConfirm(message, { confirmText = 'Confirm', cancelText = '
 
     win.open();
     _wireScrimClose('styled-confirm-overlay', cancel);   // backdrop click → cancel
-    try { okBtn.focus(); } catch {}
+    // HIG (Alerts): when the action is destructive, Cancel is the default, so a stray Enter or
+    // Space (a TV remote, a keyboard) never ends a season or deletes something. A safe confirm
+    // keeps its action as the default.
+    try { (danger ? cancelBtn : okBtn).focus(); } catch {}
   });
 }
 
@@ -691,6 +694,9 @@ export function styledPrompt(message, {
       id: 'styled-prompt-overlay', title: title || 'Name',
       modal: true, minimizable: false, resizable: false, closable: true,
       draggable: false, persistLayout: false,
+      // HIG audit 2026-12-02: a text-entry alert stays near the top on a phone (sheet:false), so the
+      // on-screen keyboard never rises over its field; a bottom sheet would put the field under it.
+      sheet: false,
       minWidth: 320, minHeight: 140,
       content: box,
       onClose: () => settle(null),

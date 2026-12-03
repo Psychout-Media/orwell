@@ -130,16 +130,16 @@ describe("ORW-381 no main-stream draw moved", () => {
         const l = generateCastDeepLayer(seed, npcs);
         const pub = Object.fromEntries(Object.entries(l.public).map(([k, v]) => [k, { biography: blankText ? 0 : v.biography, physicalCharacteristics: 0 }]));
         // Blanked: what ORW-508 changes (vocation, hometown, the background built from the vocation, and the secrets, goals, weakness and thread premises conditioned on it) and what ORW-480 changes (the presentation and the whole look).
-        const cast = blankText ? npcs.map((n) => ({ ...n, character: { ...n.character, background: 0, presentation: 0, vocation: 0, hometown: 0 } })) : npcs;
+        const cast = blankText ? npcs.map((n) => ({ ...n, character: { ...n.character, background: 0, presentation: 0, vocation: 0, hometown: 0, voice: 0 } })) : npcs; // ORW-480 (dealt cast caps) also blanks the voice: humor and energy are spread across the cast
         const hid = blankText ? Object.fromEntries(Object.entries(l.hidden).map(([k, v]) => [k, { ...v, secrets: 0, trueGoals: 0, weakness: 0 }])) : l.hidden;
         const thr = blankText ? l.threads.map((t) => ({ ...t, premise: 0 })) : l.threads;
         all += JSON.stringify([cast, pub, hid, thr]);
       }
       return createHash("sha256").update(all).digest("hex");
     };
-    expect(run(true)).toBe("986d0ffe76a90b933b5ad2520d0214ff3a800463f4a78fd67258fdf628f76bbd"); // identical on main and on the ORW-508 branch with ORW-508's and ORW-480's changed fields blanked: no other draw moved. NOTE (ORW-480): this blanked pin also blanks the presentation and the whole look; those draws have their own tests (castRealism.test.ts, orw480MarkRecurrence.test.ts, styleFit)
+    expect(run(true)).toBe("9ed57a9f03639f750f7a10ec1bb08da4298ed99f1e68a8710a1a8990802bdbb6"); // ORW-480 dealt cast caps: re-taken with the voice also blanked, identical on main and on that branch. Before: identical on main and on the ORW-508 branch with ORW-508's and ORW-480's changed fields blanked: no other draw moved. NOTE (ORW-480): this blanked pin also blanks the presentation and the whole look; those draws have their own tests (castRealism.test.ts, orw480MarkRecurrence.test.ts, styleFit)
     // ORW-458 (on purpose): only the background text and the biography built from it moved. Before that, ORW-432: only character.voice (dials re-picked so they coexist, tell spread, loud-vs-flat rule fixed) and the casting type moved; tests/unit/traitsAgree432.test.ts proves everything else byte-identical to main. Before that, ORW-388: only the appearance TEXT changed (no scar/gap-tooth entries, no gray under 40); with appearance blanked the hash is e58eb520... before and after, so no draw moved
-    expect(run(false)).toBe("315c28f2c5c2b682d22d74334dbd7d4c483afeab8e4da0d35d0a345717554d3a"); // re-pinned on purpose by ORW-995 (hometowns at the census frequency, so the hometown and the text and look deals that read it moved; the blanked pin above is unchanged), earlier by ORW-508 (hometown from the world table, a job the age rules out re-dealt on its own stream, and the text built from the job) on top of ORW-480 (the presentation family weighted by job, hometown and age)
+    expect(run(false)).toBe("98ac41051181473fcb4f5d12835c8331282635faf1894fc31500b3ae8935d598"); // re-pinned on purpose by ORW-480 dealt cast caps (job sector and head-noun caps move vocations and the text built from them; humor and energy spread move the voice; the blanked pin above is equal on main), earlier by ORW-995 (hometowns at the census frequency, so the hometown and the text and look deals that read it moved; the blanked pin above is unchanged), earlier by ORW-508 (hometown from the world table, a job the age rules out re-dealt on its own stream, and the text built from the job) on top of ORW-480 (the presentation family weighted by job, hometown and age)
   });
 });
 
