@@ -146,6 +146,6 @@ def test_with_the_rewrite_on_a_contradicting_reply_never_reaches_the_player_even
     """The shipped default (no env): the cache starts EMPTY (as after a narrator turn's writes), the check takes its one read, the contradicting sentence is withheld and redone."""
     monkeypatch.delenv("ORWELL_PREDISPLAY_REWRITE", raising=False)
     assert pc.predisplay_rewrite_enabled() is True
-    emitted, cont, _s, _n = t408._drive(monkeypatch, rounds_scripts=[{"deltas": [t408.CLEAN_A, t408.BAD, t408.TAIL]}], redo=t408.REDO.strip(), flag=None, engine_state=STATE, owner="orw408-on")
+    emitted, cont, _s, _n = t408._drive(monkeypatch, rounds_scripts=[{"deltas": [t408.CLEAN_A, t408.BAD, t408.TAIL]}], redo=t408.REDO.strip(), flag=None, engine_state=STATE, owner="orw408-on", hold_off=True)
     assert "Sleeper Role says" not in emitted and "Morning, everyone" not in emitted
     assert len(cont) == 1 and emitted.strip() == (t408.CLEAN_A + t408.REDO).strip()

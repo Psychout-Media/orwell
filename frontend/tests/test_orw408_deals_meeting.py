@@ -171,7 +171,7 @@ REDO = "The kitchen hums along without you. "
     (BAD_MEET, _meeting("deny"), "Bo Lane DENIED it"),
 ])
 def test_a_contradicting_sentence_never_reaches_the_player_and_is_redone_with_the_reason(monkeypatch, bad, state, expect):
-    emitted, cont, stored, _ = _drive(monkeypatch, rounds_scripts=[{"deltas": [CLEAN_A, bad, TAIL]}], redo=REDO.strip(), state=state)
+    emitted, cont, stored, _ = _drive(monkeypatch, rounds_scripts=[{"deltas": [CLEAN_A, bad, TAIL]}], redo=REDO.strip(), state=state, hold_off=True)
     assert bad.strip() not in emitted and TAIL.strip() not in emitted
     assert emitted.strip() == (CLEAN_A + REDO).strip() and stored[0] == emitted.strip()
     assert len(cont) == 1 and expect in cont[0][-1]["content"]
