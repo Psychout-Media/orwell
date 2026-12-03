@@ -63,3 +63,13 @@ def test_the_main_run_holds_the_whole_cast_until_it_finishes(monkeypatch, run):
     run(go())
     assert seen["during"] == {"npc:1", "npc:2", "npc:3"}
     assert ca._AUTHORING_INFLIGHT.get("u") is None
+
+
+def test_a_stale_claim_from_a_hung_run_is_taken_over(monkeypatch, run):
+    """A run that never returns must not hold its houseguests forever: a claim older than the TTL is stale and a backfill authors them."""
+    authored = []
+    _setup(monkeypatch, authored)
+    ca._claim_authoring("u", ["npc:1", "npc:2"])
+    ca._AUTHORING_INFLIGHT["u"]["npc:1"] -= ca._AUTHORING_CLAIM_TTL_S + 1  # npc:1's claim is stale, npc:2's is fresh
+    n = run(ca.backfill_unauthored(["npc:1", "npc:2"], "u"))
+    assert authored == [["npc:1"]] and n == 1
