@@ -68,6 +68,16 @@ def test_wrong_family():
     assert "style-wrong-family" not in ca.look_problems(ok, _npc("western ranch"))
 
 
+def test_one_stray_keyword_of_another_family_is_not_a_wrong_family():
+    """ORW-1389: the writer builds the outfit from the person, so one word another family also lists (flannel, fleece, polo) is realistic, not a different family (40 of 87 prod look-check failures were this code).
+    A theme (two or more keywords of ONE other family) still fails."""
+    n = _npc("western ranch")
+    assert "style-wrong-family" not in ca.look_problems(_pc(style="a flannel shirt, work boots"), n)
+    assert "style-wrong-family" not in ca.look_problems(_pc(style="a plain tee", wardrobe=["a fleece vest", "jeans"]), n)
+    assert "style-wrong-family" in ca.look_problems(_pc(style="a polo and a visor"), n)  # two country-club keywords
+    assert "style-wrong-family" not in ca.look_problems(_pc(style="a flannel shirt", wardrobe=["a retro knit", "work boots"]), n)  # one word each from several families: ordinary clothes, not a theme
+
+
 def test_wardrobe_rules():
     n = _npc()
     assert "wardrobe-shape" in ca.look_problems(_pc(wardrobe=["Def Leppard tee", "boots"]), n)

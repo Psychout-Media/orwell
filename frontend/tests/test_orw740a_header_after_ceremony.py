@@ -26,7 +26,7 @@ def _get(stack, path):
     return json.loads(urllib.request.urlopen(stack["fe"] + path, timeout=30).read())
 
 
-@pytest.mark.quarantine(card="ORW-1393", added="2026-12-02")  # ORW-1393: ORW-847 expired 12-01; un-quarantined it hangs on the runner (240s timeout), not a quick fix
+@pytest.mark.timeout(600)  # ORW-1393: the walk is ~70 real turns at ~3 s each (the 2 s stillness watch per turn); not a hang, but past the default 240 s
 def test_the_reply_stamp_and_the_panel_header_match_the_engine_after_every_ceremony(_stack, monkeypatch):  # noqa: F811
     from playwright.sync_api import sync_playwright
     from routes import chat_helpers as ch

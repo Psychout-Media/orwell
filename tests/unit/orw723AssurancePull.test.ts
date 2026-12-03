@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { playMixGame } from "../support/houseMixDriver";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { play } from "../support/orw723Play";
 import { voteChoice, type SeasonCtx } from "../../src/engine/liveSeason";
 import { RelationshipModel } from "../../src/engine/relationships";
 import { PLAYER } from "../../src/domain/ids";
@@ -36,41 +38,22 @@ describe("ORW-723 the pull is monotone in the person", () => {
   });
 });
 
-type Live = { assurances?: { items: Array<{ id: string; from: string; to: string; kind: string; status: string; source: string }> }; beliefs?: Record<string, Array<{ kind: string; subject: string; value: boolean }>> };
-type Sess = { assuranceBindFor(v: string, fn: readonly [string, string]): string | undefined; live?: Live & { hoh?: string; finalNominees?: [string, string] }; assurancePullOf(v: string, n: string): number; assuranceVoteFor(n: string, v: string): number; setAssurancePullEnabled(on: boolean): void };
-
-async function play(seed: number, off: boolean) {
-  const kept: number[] = [], broke: number[] = [], shields = new Set<number>();
-  const decided = new Map<string, { pull: number; shield: number }>();
-  let brokenSeen = 0, claimOnceOk = true, illegal = 0, bindsSeen = 0;
-  const bound = new Set<string>(), finalStatus = new Map<string, string>();
-  const was = process.env.ORWELL_ASSURANCE_PULL;
-  if (off) process.env.ORWELL_ASSURANCE_PULL = "0"; else delete process.env.ORWELL_ASSURANCE_PULL;
-  try {
-    await playMixGame(seed, 2500, { advanceEvery: 6, stopAtWeek: 5, onStep: (s) => {
-      const sess = s as Sess;
-      const fnn = sess.live?.finalNominees;
-      for (const a of sess.live?.assurances?.items ?? []) {
-        finalStatus.set(a.id, a.status);
-        if (a.status === "open" && fnn && fnn.length === 2) {
-          const sp = sess.assuranceBindFor(a.from, fnn);
-          if (sp === a.to) { bound.add(a.id); bindsSeen++; if (a.from === sess.live?.hoh || fnn.includes(a.from) || a.from === "player" || sess.assuranceVoteFor(a.to, a.from) === 0) illegal++; } else bound.delete(a.id); // ORW-1159: the pull moves with the bond and threat in the days before the vote; a bind the engine itself withdrew (the verdict turned to break) is no longer a bound voter at the ballot
-        }
-      }
-      for (const a of sess.live?.assurances?.items ?? []) {
-        if (a.source !== "npc" || a.from === "player" || a.to === "player" || a.kind !== "vote") continue;
-        if (a.status === "open") { const sh = sess.assuranceVoteFor(a.to, a.from); shields.add(Math.round(sh * 1000)); decided.set(a.id, { pull: sess.assurancePullOf(a.from, a.to), shield: sh }); }
-        else if (a.status === "broken" && decided.has(a.id) && !decided.has(`seen:${a.id}`)) {
-          decided.set(`seen:${a.id}`, { pull: 0, shield: 0 }); brokenSeen++;
-          const claims = (sess.live?.beliefs?.[a.to] ?? []).filter((c) => c.kind === "lied-to-me" && c.subject === a.from && c.value);
-          if (claims.length > 1) claimOnceOk = false;
-        }
-      }
-    } });
-    for (const [id, d] of decided) if (!id.startsWith("seen:")) (d.shield > 0 ? kept : broke).push(d.pull);
-  } finally { if (was === undefined) delete process.env.ORWELL_ASSURANCE_PULL; else process.env.ORWELL_ASSURANCE_PULL = was; }
-  const boundBroken = [...bound].filter((id) => finalStatus.get(id) === "broken").length;
-  return { kept, broke, shields, brokenSeen, claimOnceOk, illegal, bindsSeen, boundBroken };
+type Played = Awaited<ReturnType<typeof play>>;
+/** ORW-1425: one seed per child process (same code, same seed, so the same game); the eight seeds of the ON test now run side by side instead of one after the other. */
+function playChild(seed: number, off: boolean): Promise<Played> {
+  return new Promise((resolve, reject) => {
+    const file = fileURLToPath(new URL("../support/orw723Play.ts", import.meta.url));
+    const child = spawn(process.execPath, ["--import", "tsx", file, String(seed), off ? "1" : "0"], { cwd: process.cwd(), env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { err += d; });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code !== 0) return reject(new Error(`seed ${seed} exited ${code}: ${err.slice(-2000)}`));
+      const r = JSON.parse(out.trim().split("\n").pop() ?? "{}");
+      resolve({ ...r, shields: new Set<number>(r.shields) });
+    });
+  });
 }
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / (xs.length || 1);
 
@@ -114,7 +97,7 @@ describe("ORW-723 in real play", () => {
     const all = [];
     // ORW-1154: 8 seeds, not 4. On the sleep branch seeds 1-4 hold only 8 kept promises, and one or two outliers flipped the mean (kept 0.537 vs broke 0.556);
     // over 1-8 the rule holds clearly (kept 0.575 vs broke 0.516, n 8/14 on 1-4 widened). A bigger sample, assertions unchanged.
-    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) all.push(await play(seed, false));
+    all.push(...(await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((seed) => playChild(seed, false)))));
     const kept = all.flatMap((a) => a.kept), broke = all.flatMap((a) => a.broke);
     expect(kept.length).toBeGreaterThan(0);
     expect(broke.length).toBeGreaterThan(0);
@@ -126,7 +109,7 @@ describe("ORW-723 in real play", () => {
     expect(all.reduce((x, a) => x + a.boundBroken, 0)).toBe(0); // a bound voter did not vote the assured out, so it was never broken
   }, 1_800_000);
   it("OFF: the shield is the one fixed weight (or none)", async () => {
-    const off = await play(1, true);
+    const off = await playChild(1, true);
     expect(off.shields.size).toBeLessThanOrEqual(2);
     expect([...off.shields].every((x) => x === 0 || x === 150)).toBe(true);
   }, 1_800_000);

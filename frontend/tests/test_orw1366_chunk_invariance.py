@@ -200,7 +200,7 @@ def test_a_held_quote_led_paragraph_survives_a_pre_display_redo_in_the_shown_and
     t408 = importlib.import_module("test_orw408_sentence_rewrite")
     results = []
     for deltas in (['"Fierce." That is fine. ', "Sleeper Role walks into the kitchen. ", "More."], ['"Fierce."', " That is fine. Sleeper Role walks into the kitchen. More."]):
-        shown, _cont, stored, _n = t408._drive(monkeypatch, rounds_scripts=[{"deltas": deltas}], redo=" Then it ended.", state=t408.STATE, owner="orw1366-redo")
+        shown, _cont, stored, _n = t408._drive(monkeypatch, rounds_scripts=[{"deltas": deltas}], redo=" Then it ended.", state=t408.STATE, owner="orw1366-redo", hold_off=True)
         results.append((shown, stored))
     assert results[0] == results[1]
     assert results[0][0] == '"Fierce." That is fine. Then it ended.'
