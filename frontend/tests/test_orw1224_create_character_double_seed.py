@@ -52,3 +52,18 @@ def test_with_no_author_warm_the_holding_card_does_not_wait_the_inline_grace(eng
     took = time.time() - t0
     assert first["started"] is False and first["castingHouse"]["state"] == "authoring"
     assert took < 2.0, f"the holding card waited {took:.1f}s for an inline grace that cannot be met"
+
+
+def test_identity_and_authoring_get_the_whole_cast_not_the_arrived_view(eng, run, monkeypatch):
+    """ORW-1224 part 3: the create result's house is arrival-filtered (11 of 15); the fallback seeds identity and kicks authoring over the full 15 from the pipeline read."""
+    oe = importlib.import_module("src.orwell_engine")
+    seen = {}
+
+    async def create(*a, **k):
+        return {"started": True, "house": [{"id": f"npc:{i}", "name": f"Houseguest {i}"} for i in range(1, 12)]}
+    monkeypatch.setattr(oe, "create_character", create)
+    monkeypatch.setattr(cid, "applied_for", lambda owner, seed: False)
+    monkeypatch.setattr(cid, "kickoff_identity", lambda cast, owner=None, then=None, seed=None, **k: (seen.__setitem__("identity", len(cast)), then and then()))
+    monkeypatch.setattr(ca, "kickoff_authoring", lambda cast, *a, **k: seen.__setitem__("authoring", len(cast)))
+    run(_start())
+    assert seen.get("identity") == 15 and seen.get("authoring") == 15, seen
