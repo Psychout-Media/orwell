@@ -49,7 +49,7 @@ def tool_schema() -> dict:
             "words": {"type": "string", "description": "The player's own phrase for this act, copied from the message."},
             "pressed": {"type": "array", "maxItems": MAX_PRESSED, "items": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "The addressed houseguest's id."},
-                "question": {"type": "string", "description": "The question they are naturally pressed to answer, in a few words, e.g. will you vote with me?"}}, "required": ["id", "question"]}}},
+                "question": {"type": "string", "description": "The question they are naturally pressed to answer, in a few words, as the houseguest would hear it."}}, "required": ["id", "question"]}}},
             "required": ["kind", "words"]}}}, "required": ["proposals"]}}}
 
 
