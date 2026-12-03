@@ -41,3 +41,11 @@ module.exports = {
 // ORW-413: `ci/bdd-shard.mjs` and `ci/fast-checks.sh` run a SLICE of the executable features by setting ORWELL_BDD_FEATURES (newline-separated paths). Positional paths on the
 // cucumber command line are ADDED to the `paths` above (every feature would still run), so the slice has to replace the list here. Unset, the full list above runs.
 if (process.env.ORWELL_BDD_FEATURES) module.exports.default.paths = process.env.ORWELL_BDD_FEATURES.split("\n").filter(Boolean);
+
+// ORW-1439: a feature path given on the command line NARROWS the run (`npm run test:bdd -- docs/features/0001-vault-wall-isolation.feature`), instead of being added to
+// the whole list (cucumber merges positional paths with `paths`, so every feature still ran). `--name` / `--tags` still filter scenarios inside the narrowed list.
+// ORWELL_BDD_FEATURES (the shard legs) wins when set.
+if (!process.env.ORWELL_BDD_FEATURES) {
+  const asked = process.argv.slice(2).map((a) => a.replace(/:\d+$/, "")).filter((a) => /^docs\/features\/.*\.feature$/.test(a));
+  if (asked.length) module.exports.default.paths = [...new Set(asked)].filter((f) => fs.existsSync(path.join(__dirname, f)));
+}

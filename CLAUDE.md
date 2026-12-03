@@ -542,7 +542,8 @@ sqlite-vec** save store is **built and opt-in** (`ORWELL_STORE=sqlite`, engine-o
 | `npm run test:unit` | Vitest — unit, property, and the dependency-cruiser boundary test (the WHOLE suite, incl. the heavy sims). |
 | `npm run test:unit:fast` | Vitest minus the two heavy simulation files (`tests/uat/**` + `juryReach`); what CI's `test` job runs via `test:ci`. |
 | `npm run test:heavy` | Just the heavy simulation files (the full-game UAT — now three split files — + the juryReach and calibration-gradient gates); CI's parallel `heavy-sims` matrix runs them one-file-per-runner via `test:heavy:{uat-12seed,uat-5seed,uat-decisions,jury,gradient}`. |
-| `npm run test:bdd` | Cucumber.js over the **implemented** `.feature` files. |
+| `npm run test:bdd` | Cucumber.js over the **implemented** `.feature` files. A feature path after `--` NARROWS the run to it (ORW-1439): `npm run test:bdd -- docs/features/0001-vault-wall-isolation.feature`. |
+| `npm run test:bdd:shard -- 1/3` | One leg of the BDD gate, the same split CI's three `bdd` legs use (`ci/bdd-shard.mjs`); on the runner, run legs, not the whole suite. |
 | `npm run test:arch` | dependency-cruiser CLI (forbidden-edge report). |
 | `npm run test:cov` | Vitest with v8 coverage (excludes `src/ports/**`, `src/main.ts`, and the heavy sims — the v8-instrumented re-run of which added no gated-dir branch coverage). |
 | `npm run test:ci` | The `test`-job composite: `typecheck` → `build` → `test:unit:fast` → `test:bdd` (the heavy sims run in the parallel `heavy-sims` job). |
