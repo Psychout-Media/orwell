@@ -105,9 +105,20 @@ const EARLIEST_PUBLIC_DAY = 22;
 const bag = (w: unknown): { seasons: Season[]; ctl?: Ctl } => ((w as { s0207?: { seasons: Season[]; ctl?: Ctl } }).s0207 ??= { seasons: [] });
 
 // ------------------------------------------------------------------ the played seasons
-Given("a played season in which the player has said how they present", slow, async function () { bag(this).seasons = [await playSeason(3, "woman", MAIN)]; });
-Given("played seasons with showmances", slow, async function () { bag(this).seasons = [await playSeason(3, "woman", MAIN)]; });
-Given("a played game where the player keeps a romance going over many days", slow, async function () { bag(this).seasons = [await playSeason(3, "woman", MAIN)]; });
+/** ORW-1428: the played season's seed is the first one whose cast holds a seeded showmance (the orientation draw is weighted, so a pinned seed can land a house with none and the positive controls would have nothing to read). Found by casting only, never by playing. */
+let MAIN_SEED: number | undefined;
+function mainSeed(): number {
+  if (MAIN_SEED !== undefined) return MAIN_SEED;
+  for (let seed = 1; seed <= 60; seed++) {
+    const s = new GameSessionRegistry().sandboxFor(`s0207-pick-${seed}`).session as Any;
+    s.createCharacter({ playerName: "P", seed });
+    if ((s.snapshot()?.seededRelationships?.showmances?.length ?? 0) > 0) return (MAIN_SEED = seed);
+  }
+  throw new Error("no seed in 1..60 casts a seeded showmance");
+}
+Given("a played season in which the player has said how they present", slow, async function () { bag(this).seasons = [await playSeason(mainSeed(), "woman", MAIN)]; });
+Given("played seasons with showmances", slow, async function () { bag(this).seasons = [await playSeason(mainSeed(), "woman", MAIN)]; });
+Given("a played game where the player keeps a romance going over many days", slow, async function () { bag(this).seasons = [await playSeason(mainSeed(), "woman", MAIN)]; });
 
 const one = (w: unknown): Season => bag(w).seasons[0]!;
 const pairKeyOf = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
