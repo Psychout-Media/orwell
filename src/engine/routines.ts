@@ -45,6 +45,10 @@ export interface Routine {
   source: "authored" | "floor";
   /** The authored words for it (the model's, from the backstory; absent on the floor, where the narrator words it from the action and place). Engine-held, voiced by the narrator. */
   gist?: string;
+  /** ORW-980: the week this routine was set aside (the houseguest changed). The row stays (never thinned or rewritten beyond this flag); a set-aside routine no longer pulls, and what onlookers learned of it stays true. */
+  retiredWeek?: number;
+  /** ORW-980: the week this routine began, when a change added it (absent on the routines a houseguest came in with). */
+  sinceWeek?: number;
 }
 
 /** Does the routine pull its holder now? One keyed roll against the strength, scaled down under stress. */
@@ -55,7 +59,7 @@ export function followsRoutine(r: Routine, now: TimeOfDay, stressed: boolean, ro
 }
 
 /** Up before the 8am call? A strong morning routine. */
-export const upBeforeTheCall = (rs: readonly Routine[]): boolean => rs.some((r) => r.slot === "morning" && r.strength >= ROUTINES.earlyRiserStrength);
+export const upBeforeTheCall = (rs: readonly Routine[]): boolean => rs.some((r) => r.retiredWeek === undefined && r.slot === "morning" && r.strength >= ROUTINES.earlyRiserStrength);
 
 /** An onlooker knows someone's routine once they have seen it on enough separate days (`days` = the distinct in-game days they saw it). */
 export const knowsRoutine = (daysSeen: number): boolean => daysSeen >= ROUTINES.learnAfterDays;

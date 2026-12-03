@@ -72,9 +72,9 @@ import { juryFadeRate, juryEaseFactor, juryPersonalityMult, type JuryPersonality
 import { planJuryNotes } from "../../engine/juryNotes";
 import type { KnowledgeService } from "../../ports/KnowledgeService";
 import type { EventStore } from "../../ports/EventStore";
-import { chooseHourAction, assembleScenes, habitsFor, floorRoutinesFor, routinesFromHabits, actionLine, roomActLine, formPlan, GOAL_PLAN, ACTIONS as HOUSE_LIFE_ACTIONS, LIE_AUDIENCE, type PlannedAction, type PlanStep } from "../../engine/houseLife";
-import { addRoutines, isStressed, mergeAuthoredRoutines, noteSighting, routineKey, routineNow } from "../../engine/routineLife";
-import { ROUTINES, knowsRoutine, type Routine } from "../../engine/routines";
+import { chooseHourAction, anchoredHourAction, assembleScenes, habitsFor, floorRoutinesFor, changedRoutine, routinesFromHabits, actionLine, roomActLine, formPlan, GOAL_PLAN, ACTIONS as HOUSE_LIFE_ACTIONS, LIE_AUDIENCE, type PlannedAction, type PlanStep } from "../../engine/houseLife";
+import { addRoutines, changeRoutines, isStressed, mergeAuthoredRoutines, noteSighting, routineKey, routineNow } from "../../engine/routineLife";
+import { ROUTINES, knowsRoutine, upBeforeTheCall, type Routine } from "../../engine/routines";
 import type { Habit } from "../../engine/houseLifeConstants";
 import { HOUSE_LIFE, ROOM_LIFE } from "../../engine/houseLifeConstants";
 import { REASONS } from "../../engine/agendaConstants";
@@ -285,7 +285,7 @@ import type { PhysicalCharacteristics } from "../../domain/physicalCharacteristi
 import { cleanWardrobe, cleanOnCamera, cleanPhotoHair, cleanLookSignature, cleanStyleLine, clipCodePoints } from "../../domain/physicalCharacteristics";
 import { buildPortraitPrompt, buildCastPortraitPrompts, physicalFacetToAppearance } from "../../engine/portraitPrompts";
 import { STYLE_ANCHOR_VARIANTS } from "../../engine/imageConstants";
-import { planEntrances, toastSpeakers, TOAST_BATCH, PREMIERE_FIRST_READ, MEET_FIRST_IMPRESSION, firstImpressionLean, meetMannerOf } from "../../engine/premiereEntrances";
+import { planEntrances, toastSpeakers, nextToastRelease, TOAST_BATCH, PREMIERE_FIRST_READ, MEET_FIRST_IMPRESSION, firstImpressionLean, meetMannerOf } from "../../engine/premiereEntrances";
 import type { Houseguest } from "../../engine/characterFactory";
 import { startNewGame, resolveStrategyStyle, repairPlayerStrategyStyle, hashSeed, isPlausibleArchetype, strengthTier, dispositionOf, archetypeMenace, ARCHETYPES, VOL_OF, articleFor } from "../../engine/characterFactory";
 import type { Disposition } from "../../engine/characterFactory";
@@ -304,7 +304,7 @@ import { COMP_EFFORT, natureFoldImpact, scaleImpactByValence } from "../../engin
 import type { CompEffort } from "../../engine/liveSeason";
 import { ToldLedger } from "../../engine/heldFacts";
 import { producerReadPrompt, type ExchangeAccounting } from "../../engine/producerRead";
-import { buildShowBrief } from "../../engine/showBrief";
+import { buildShowBrief, upcomingLine } from "../../engine/showBrief";
 import { buildWorldBlock, renderWorldBlock } from "../../engine/worldBlock";
 import { doingNowSection } from "../../engine/routineNow";
 import { roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
@@ -1118,6 +1118,8 @@ function groupPlayerDossier(
 }
 
 /** ORW-196: what `premiereIntros().remaining` shows for a houseguest who has not walked in yet (no name, no facets). */
+/** ORW-1140: how many times the call to the champagne circle may be held for an arrival no reply has shown. */
+const CIRCLE_HOLD_MAX = 2;
 export const UNARRIVED_PLACEHOLDER_NAME = "(not yet arrived)";
 
 /** A ceremony, deal or betrayal the player can see: the records that always made a recap highlight. */
@@ -3345,6 +3347,24 @@ export class GameSessionAdapter implements GameSession {
     if (log.some((c) => c.listener === PLAYER && c.speaker === input.speaker && sameClaimKey(c, input))) return undefined;
     this.heldTells.set(input.speaker, { input, turn: this.playerTurnNo });
     return { mark };
+  }
+  /**
+   * ORW-1140: a delivered reply names an arrival (the player's entrance excepted) while the entrances run: that arrival has been shown. Only recorded once a narrator echo is flowing (a headless drive never
+   * sends one, so the circle's call is untouched there). Names only; no rng; nothing here moves the clock.
+   */
+  private noteArrivalsVoiced(text: unknown): void {
+    const pe = this.live?.premiereEntrance;
+    if (!pe || pe.stage !== "entrances" || !this.house || typeof text !== "string" || text.trim().length === 0) return;
+    const me = this.house.player.id;
+    const seen = pe.voicedArrivals ?? (pe.voicedArrivals = []);
+    for (const id of pe.order.slice(0, pe.arrived)) if (id !== me && !seen.includes(id) && this.narrationNames(text, id)) seen.push(id);
+  }
+  /** ORW-1140: the houseguests who have walked in and that no delivered reply has named yet (empty unless a narrator echo is flowing). */
+  private unvoicedArrivals(): EntityId[] {
+    const pe = this.live?.premiereEntrance;
+    if (!pe || !this.house || pe.voicedArrivals === undefined) return [];
+    const me = this.house.player.id;
+    return pe.order.slice(0, pe.arrived).filter((id) => id !== me && !(pe.voicedArrivals ?? []).includes(id));
   }
   /** Does the narration name this person (their full name or their first name, as a whole word)? */
   private narrationNames(text: string, id: EntityId): boolean {
@@ -8811,6 +8831,7 @@ export class GameSessionAdapter implements GameSession {
   /** A recorded player scene's NPC partners: the houseguests the player is talking to (memory-only). */
   noteConversationPartners(ids: readonly EntityId[]): void {
     this.convoPartners = { ids: ids.filter((i) => i !== PLAYER), tick: this.presenceTickCount };
+    { const pe = this.live?.premiereEntrance; if (pe && pe.stage !== "done") { const seen = pe.spokeWithPlayer ?? (pe.spokeWithPlayer = []); for (const i of this.convoPartners.ids) if (!seen.includes(i)) seen.push(i); } } // ORW-1130: the circle does not introduce this houseguest to the player a second time
     this.tetherMark(ids); // ORW-1159: the same people are tethered to the room, bounded (a one-to-one talk is also the ORW-1169 lock, below)
     this.lockPrivateTalk(this.convoPartners.ids);
   }
@@ -10186,12 +10207,13 @@ export class GameSessionAdapter implements GameSession {
     const s = this.live;
     if (!s || !this.house || s.playedGame !== true) return undefined;
     s.beds ??= { owner: {}, claims: [] };
-    // ORW-672 / 0201: with the bed rush on, NO NPC claims on walking in (nor on the first message): the claims run on the rush's own ticks, after the toast, each on reaching the room.
-    if (this.bedRushEnabled && ((s.premiereEntrance && !s.bedRush?.done) || (s.bedRush && !s.bedRush.done))) return s.beds;
-    // ORW-466 slice 2: every NPC already INSIDE claims, in entrance order (a staged premiere still in its entrances: only those who have walked in). Idempotent - an NPC with a bed is skipped,
-    // so calling this at each arrival claims for that arrival (and catches up whoever walked in before the game was played, still in their order).
     const pe = s.premiereEntrance;
-    const order = pe ? (pe.stage === "entrances" ? pe.order.slice(0, pe.arrived) : pe.order) : [this.house.player.id, ...this.house.npcs.map((n) => n.id)];
+    // ORW-1134 (Ryne 2026-11-28: "Beds open after the circle"): during the staged entrances and the toast NOBODY claims a bed, whatever the rush flag says. The first claim of the season is the rush, after the host closes the circle.
+    if (pe && pe.stage !== "done") return s.beds;
+    // ORW-672 / 0201: with the bed rush on, no NPC claims at the close either: the claims run on the rush's own ticks, each on reaching the room.
+    if (this.bedRushEnabled && ((pe && !s.bedRush?.done) || (s.bedRush && !s.bedRush.done))) return s.beds;
+    // ORW-466 slice 2 (rush off, or a played game with no staged premiere): every NPC claims in entrance order. Idempotent - an NPC with a bed is skipped.
+    const order = pe ? pe.order : [this.house.player.id, ...this.house.npcs.map((n) => n.id)];
     const living = new Set(this.livingIds());
     for (const who of order) if (who !== PLAYER && living.has(who) && !s.beds.owner[who]) this.claimNpcBed(s.beds, who, living);
     return s.beds;
@@ -10679,10 +10701,11 @@ export class GameSessionAdapter implements GameSession {
     const living = new Set(this.livingIds());
     const intent = this.bedIntentOf(text);
     if (!intent) return false;
-    // ORW-672 / 0201: during the bed rush a claim needs the player to actually be in the room, and before the circle closes nobody claims anything.
+    // ORW-1134: before the circle closes nobody claims anything, whatever the bed-rush setting says: the rule belongs to the circle's stage, not to the rush flag.
+    if (this.live?.premiereEntrance && this.live.premiereEntrance.stage !== "done") { this.playerBedNote = "the champagne circle has not closed, so nobody has claimed a bed and the player cannot yet: everyone is still gathered in the common area (engine truth: beds open when the circle closes)"; return false; }
+    // ORW-672 / 0201: during the bed rush a claim needs the player to actually be in the room.
     const rushCtx = this.bedRushEnabled && this.live?.playedGame === true && this.live.premiereEntrance !== undefined && !this.live.bedRush?.done;
     if (rushCtx && intent.kind !== "swap") {
-      if (this.live!.premiereEntrance!.stage !== "done") { this.playerBedNote = "the champagne circle has not closed, so nobody has claimed a bed and the player cannot yet: everyone is still gathered in the common area (engine truth: the bed rush starts when the circle closes)"; return false; }
       const target = intent.kind === "claim" ? intent.room : beds.owner[intent.who] ? roomOfBed(beds.owner[intent.who]!) : undefined;
       if (target !== undefined && this.presence?.get(this.house.player.id) !== target) { this.playerBedNote = `the player has not reached ${this.roomRefOf(target)} yet, so they have not claimed a bed there: a bed is claimed by being in its room (engine truth: they have to get there first, and others may beat them to it)`; return false; }
     }
@@ -10901,12 +10924,14 @@ export class GameSessionAdapter implements GameSession {
     const t = planGoalSwap(beds, movers, living, r, this.bedShare(r), (who) => this.bedGoalsOf(who, living));
     if (!t) return;
     const before = { a: bedPartner(beds, t.a, living), b: bedPartner(beds, t.b, living) };
+    const playerMateBefore = bedPartner(beds, PLAYER, living); // ORW-1364: a trade that changes who shares the player's double is said out loud
     const was = { a: beds.owner[t.a]!, b: beds.owner[t.b]! };
     if (!tradeBeds(beds, t, day, living)) return;
     this.logBedChange(t.a, was.a, beds.owner[t.a]!, "trade", `npc-trade:${t.b}`);
     this.logBedChange(t.b, was.b, beds.owner[t.b]!, "trade", `npc-trade:${t.a}`);
     const roomA = roomOfBed(beds.owner[t.a]!); const roomB = roomOfBed(beds.owner[t.b]!);
-    this.onPlayerEvent?.(`${this.nameOf(t.a)} and ${this.nameOf(t.b)} traded beds: ${this.nameOf(t.a)} now sleeps in ${this.roomName(roomA)}, ${this.nameOf(t.b)} in ${this.roomName(roomB)}`, [...new Set([PLAYER, ...living])], "bed-claim");
+    const playerMateNow = bedPartner(beds, PLAYER, living);
+    this.onPlayerEvent?.(`${this.nameOf(t.a)} and ${this.nameOf(t.b)} traded beds: ${this.nameOf(t.a)} now sleeps in ${this.roomName(roomA)}, ${this.nameOf(t.b)} in ${this.roomName(roomB)}${playerMateNow !== undefined && playerMateNow !== playerMateBefore ? `; ${this.nameOf(playerMateNow)} is now the other half of the player's double` : ""}`, [...new Set([PLAYER, ...living])], "bed-claim");
     for (const [who, prev] of [[t.a, before.a], [t.b, before.b]] as const) {
       const now = bedPartner(beds, who, living);
       this.foldBedMove(who, prev !== undefined && prev !== now ? [prev] : [], now !== undefined && now !== prev ? [now] : [], day);
@@ -10917,7 +10942,9 @@ export class GameSessionAdapter implements GameSession {
   private bedThePlayer(): void {
     const beds = this.ensureBeds();
     if (!beds || !this.presence || !this.live) return;
-    if (!beds.owner[PLAYER] && BED_RULES.leftoverAtFirstBedtime) { // ORW-466 slice 2 (Q4, data): the bed left over at the player's first bedtime
+    // ORW-1134: no bed of any kind (a leftover included) before the circle closes, whichever way the player got to bed (turnIn, or dozing back); the rush that follows the close gives them their chance.
+    const circleOpen = this.live.premiereEntrance !== undefined && this.live.premiereEntrance.stage !== "done";
+    if (!circleOpen && !beds.owner[PLAYER] && BED_RULES.leftoverAtFirstBedtime) { // ORW-466 slice 2 (Q4, data): the bed left over at the player's first bedtime
       const inHouse = new Set(this.livingIds());
       const left = freeBeds(beds, inHouse)[0];
       if (left) { claimBed(beds, PLAYER, left, this.live.dayNumber ?? 1, "leftover", inHouse); this.authorizePlayerBed(beds); this.logBedChange(PLAYER, undefined, left, "leftover", "first-bedtime"); this.resumeBedRush(); }
@@ -11807,13 +11834,13 @@ export class GameSessionAdapter implements GameSession {
     const me = this.house!.player.id;
     const arrivedIds = pe.order.slice(0, pe.arrived);
     const lastId = pe.arrived > 0 ? pe.order[pe.arrived - 1] : undefined;
-    const speakerOf = (x: string): { id?: string; name: string; host?: true; isPlayer?: true; manner?: "drawn-to" | "even" | "guarded" } => {
+    const speakerOf = (x: string): { id?: string; name: string; host?: true; isPlayer?: true; metPlayer?: true; manner?: "drawn-to" | "even" | "guarded" } => {
       if (x === "host") return { name: "The host", host: true };
       if (x === me) return { id: x, name: this.nameOf(x), isPlayer: true };
       const lean = pe.introduced ? this.meetLean(x) : undefined; // ORW-653 / 0205: the visible manner of an introduced houseguest toward the player, a plain word
-      return { id: x, name: this.nameOf(x), ...(lean !== undefined ? { manner: meetMannerOf(lean) } : {}) };
+      return { id: x, name: this.nameOf(x), ...(pe.spokeWithPlayer?.includes(x) ? { metPlayer: true as const } : {}), ...(lean !== undefined ? { manner: meetMannerOf(lean) } : {}) }; // ORW-1130: metPlayer = already spoke with the player before the circle
     };
-    let speakers: Array<{ id?: string; name: string; host?: true; isPlayer?: true; manner?: "drawn-to" | "even" | "guarded" }> | undefined;
+    let speakers: Array<{ id?: string; name: string; host?: true; isPlayer?: true; metPlayer?: true; manner?: "drawn-to" | "even" | "guarded" }> | undefined;
     if (pe.stage !== "entrances" && pe.spoke.length > 0) {
       const len = pe.spoke.length;
       const from = pe.lastRelease !== undefined && pe.lastRelease > 0 && pe.lastRelease <= len ? len - pe.lastRelease : (len % TOAST_BATCH === 0 ? len - TOAST_BATCH : len - (len % TOAST_BATCH));
@@ -11831,12 +11858,15 @@ export class GameSessionAdapter implements GameSession {
       arrivedNames: arrivedIds.filter((id) => id !== me).map((id) => this.nameOf(id)),
       ...(lastId && lastId !== me ? { justArrived: { id: lastId, name: this.nameOf(lastId) } } : {}),
       ...(lastId && lastId === me && this.playerEntryTurn === this.playerTurnNo ? { playerJustEntered: true as const } : {}),
+      ...(pe.stage === "entrances" && pe.arrived >= pe.order.length && (pe.circleHolds ?? 0) < CIRCLE_HOLD_MAX && this.unvoicedArrivals().length ? { owedNames: this.unvoicedArrivals().map((id) => this.nameOf(id)) } : {}),
       ...(speakers ? { speakers } : {}),
       ...(pe.introduced && pe.stage === "toast" ? { meetTheCast: true as const } : {}), // ORW-653 / 0205
       // ORW-368: `toastRemaining` ("N more after this batch") exists only once a batch has been released; before the first one there is no "this batch" to count from.
       // ORW-368: the player's own slot, from the engine's done list: not yet, in the latest batch, or passed.
       ...(pe.stage === "toast" && speakers ? { toastRemaining: Math.max(0, toastSpeakers(pe.order).length - pe.spoke.length) } : {}),
       ...(pe.stage === "toast" ? { playerToast: !pe.spoke.includes(me) ? "later" as const : (speakers ?? []).some((x) => x.isPlayer) ? "now" as const : "done" as const } : {}),
+      // ORW-1129: the latest release comes straight after the player's own slot, so the player's last message was their toast (or their pass): the room answers it before the next speaker.
+      ...(pe.stage === "toast" && speakers && !speakers.some((x) => x.isPlayer) && pe.spoke.indexOf(me) >= 0 && pe.spoke.indexOf(me) === pe.spoke.length - (pe.lastRelease ?? speakers.length) - 1 ? { playerJustToasted: true as const } : {}),
     };
   }
 
@@ -11899,12 +11929,22 @@ export class GameSessionAdapter implements GameSession {
     const s = this.live!;
     this.ensurePremiereClock();
     const callingCircle = s.premiereEntrance?.stage === "entrances" && !!s.houseTour && everyoneIn(s); // ORW-654 / 0206: calling the circle is not a new scene - it takes no premiere step, so the clock reads as it did before the tour
-    if (this.perConversationClockLive()) { s.clockInteractive = true; if (!callingCircle && !(this.premiereOneStepEnabled && this.messageMode && s.playedGame === true)) tickPremiereClock(s, PREMIERE_STEP_HOURS); } // ORW-116 (b): a staged premiere with the clock on IS real play - the night is held from the first entrance, never only after the first message // ORW-116: the entrances take real time
+    const clockStep = this.perConversationClockLive() && !callingCircle && !(this.premiereOneStepEnabled && this.messageMode && s.playedGame === true);
+    const toastStage = s.premiereEntrance?.stage === "toast";
+    // ORW-1131: the toast is now released one speaker a turn, so its clock is ticked below by PAIRS of speakers (the old batch of two), keeping the evening's in-game time exactly as it was.
+    if (this.perConversationClockLive()) { s.clockInteractive = true; if (clockStep && !toastStage) tickPremiereClock(s, PREMIERE_STEP_HOURS); } // ORW-116 (b): a staged premiere with the clock on IS real play - the night is held from the first entrance, never only after the first message // ORW-116: the entrances take real time
     const pe = s.premiereEntrance!;
     const me = this.house!.player.id;
     if (pe.stage === "entrances" && s.houseTour && everyoneIn(s)) {
       // ORW-654 / 0206: everyone is in and the player has had the run of the house - production calls the champagne circle. The player is called to the living room (the same place the whole house is
       // convened for a ceremony); the circle then runs as ever (toast, then the bed rush).
+      // ORW-1140: the circle is not called while a houseguest who has walked in has never been shown to the player. The call waits (bounded: twice per premiere), the narrator is handed who is owed, and the clock does not move.
+      const owed = this.unvoicedArrivals();
+      if (owed.length > 0 && (pe.circleHolds ?? 0) < CIRCLE_HOLD_MAX) {
+        pe.circleHolds = (pe.circleHolds ?? 0) + 1;
+        this.persist();
+        return { ...this.advanceView(null), event: { beat: "premiere-entrance", content: "Production holds the circle until the last arrivals have been shown", detail: { held: true, owed: owed.map((id) => this.nameOf(id)), index: pe.arrived, of: pe.order.length } } };
+      }
       pe.stage = "toast";
       s.champagneCircle = "gathered";
       this.armMeetTheCast(); // ORW-653 / 0205: the circle is the meet-the-cast moment (armed only when the circle is called, so nothing is introduced before it)
@@ -11921,7 +11961,7 @@ export class GameSessionAdapter implements GameSession {
     if (pe.stage === "entrances") {
       const r = this.recordArrival(pe.arrived);
       pe.arrived += 1;
-      this.ensureBeds(); // ORW-466 slice 2: the arriver claims a bed as they walk in (a played game only; headless games stay bed-free)
+      // ORW-1134: no bed is claimed on walking in (ORW-466 slice 2 did): the first claim is the bed rush, after the circle closes
       this.applyTourPlacement(); // ORW-654 / 0206: the new arrival (and everyone inside) takes their place on the tour
       if (r.playerEntrance) this.noteRoomEntry("living-room"); // ORW-654 / 0206: the player walks in through the common area - their first card
       if (pe.arrived >= pe.order.length && !s.houseTour) { // ORW-654 / 0206: on the tour the house stays open after the last arrival; the NEXT advance calls the circle
@@ -11950,9 +11990,12 @@ export class GameSessionAdapter implements GameSession {
     }
     // stage "toast": release the next batch of speakers.
     const all = toastSpeakers(pe.order);
+    const spokeBefore = pe.spoke.length;
+    // ORW-1130: who toasted is the engine's own record (`pe.spoke`, persisted): a speaker is recorded at the release below and nothing a reply says can add anyone to it.
     // ORW-368: the circle closes on its OWN advance, after the last speakers have had a turn as the narrator's toast batch (it used to flip to done in the same advance that released the last batch, so the last speaker(s) were
     // never in a toast prompt and the narrator wrapped the circle up on its own). Only a full done list closes it.
-    if (pe.spoke.length >= all.length) {
+    if (all.every((x) => pe.spoke.includes(x))) {
+      if (clockStep) tickPremiereClock(s, PREMIERE_STEP_HOURS); // the close is one step, as before
       pe.stage = "done";
       s.champagneCircle = "done"; // the existing release
       this.persist();
@@ -11960,8 +12003,26 @@ export class GameSessionAdapter implements GameSession {
     }
     // ORW-997: a watch-only circle may flow several batches in one advance (1 to 4); the default is the one batch it always released.
     const batches = Math.min(4, Math.max(1, Math.floor(typeof toastBatches === "number" && Number.isFinite(toastBatches) ? toastBatches : 1)));
-    const batch = all.slice(pe.spoke.length, pe.spoke.length + TOAST_BATCH * batches);
+    // ORW-1364: a houseguest who is asleep or called away is not in the room, so no toast is released to them: their slot passes (recorded as done, never introduced here) and the next speaker in the room is released.
+    const absent = new Set<EntityId>([...(this.diaryAwayIds() ?? [])]);
+    const awakeSet = this.awakeNow();
+    let batch = nextToastRelease(all, pe.spoke, me, TOAST_BATCH * batches); // ORW-1130/1129/1131: never a done speaker again, never past the player's slot (released alone), one toast a turn by default
+    for (let guard = 0; guard < all.length; guard++) {
+      const gone = batch.filter((x) => x !== "host" && x !== me && (absent.has(x) || (awakeSet !== null && !awakeSet.has(x))));
+      if (gone.length === 0) break;
+      for (const g of gone) pe.spoke.push(g);
+      batch = nextToastRelease(all, pe.spoke, me, TOAST_BATCH * batches);
+      if (batch.length === 0) { // nobody left in the room to release: the circle closes now
+        if (clockStep) tickPremiereClock(s, PREMIERE_STEP_HOURS);
+        pe.stage = "done";
+        s.champagneCircle = "done";
+        this.persist();
+        return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "The champagne toast ends", detail: { speakers: [], index: pe.spoke.length, of: all.length, closed: true } } };
+      }
+    }
     pe.lastRelease = batch.length;
+    // ORW-1131: one clock step per PAIR of speakers started (the old two-speaker batch), so single releases advance the evening exactly as the old batches did.
+    if (clockStep) for (let k = Math.ceil(spokeBefore / 2); k < Math.ceil((pe.spoke.length + batch.length) / 2); k++) tickPremiereClock(s, PREMIERE_STEP_HOURS);
     for (const sp of batch) {
       if (sp === "host") this.onPlayerEvent?.("The host opens the toast", [...pe.order], "toast-speech");
       else if (sp !== me) this.onPlayerEvent?.(`${this.nameOf(sp)} gives a toast`, [...pe.order], "toast-speech");
@@ -17679,6 +17740,7 @@ export class GameSessionAdapter implements GameSession {
     const hourKey = `d${day}h${hour}${repeat ? `r${repeat}` : ""}`;
     const seed = this.gameSeed ?? 0;
     const tod = (s.timeOfDay ?? "afternoon") as LifeTimeOfDay;
+    if (knowledge && this.routineChangeEnabled) this.noticeDroppedRoutines(playerRoom, tod, awakeIds, knowledge); // ORW-980
     for (const id of awakeIds) {
       if (id === house.player.id || this.presence?.get(id) !== playerRoom) continue;
       // ORW-981 (spec 0209, the other half): a houseguest awake in the room with the player on separate days at the same time of day has SEEN where the player usually is then. Engine-only, counted like any routine sighting
@@ -17687,10 +17749,49 @@ export class GameSessionAdapter implements GameSession {
       const character = this.agendaCharacterOf(id);
       if (!character) continue;
       const rs = this.routinesOf(id, character, s.npcMindsAuthored?.traits?.[id]?.habits, seed);
-      const r = routineNow(rs, tod, isStressed(this.soulObj(id)?.emotionalState ?? 0.5, ((s.nominees ?? []) as readonly EntityId[]).includes(id)), (k) => agendaRoll(seed, id, `hour:${hourKey}:routine:${k}`));
+      const r = this.morningAnchorOf(id, character, s.npcMindsAuthored?.traits?.[id]?.habits, seed) ? routineNow(rs, tod, false, () => 0) // ORW-979: the same anchor the planner keeps
+        : routineNow(rs, tod, isStressed(this.soulObj(id)?.emotionalState ?? 0.5, ((s.nominees ?? []) as readonly EntityId[]).includes(id)), (k) => agendaRoll(seed, id, `hour:${hourKey}:routine:${k}`));
       this.routinePicks.set(id, r);
       if (r && r.action !== "nap" && r.place === playerRoom) this.countRoutineSighting(id, routineKey(r), playerRoom, r.action, day, knowledge);
     }
+  }
+  /**
+   * ORW-980: the player sees a change the way they learned the routine, by being there. The player who KNOWS a routine (seen kept on three separate days) and is in its room at its time of day after
+   * its holder set it aside, with the holder not there keeping it, notices once: a third-person fact through the knowledge layer, witnessed, which the narrator voices ("isn't in the kitchen in the
+   * mornings any more"). Once per routine (the fact's own id); no why, no number, and the new routine is learned like any other (three separate days). No draw of its own.
+   */
+  private noticeDroppedRoutines(playerRoom: Room, tod: LifeTimeOfDay, awakeIds: readonly EntityId[], knowledge: KnowledgeService): void {
+    const me = this.house!.player.id;
+    const routines = this.live?.routines ?? {};
+    if (!Object.values(routines).some((rs) => rs.some((r) => r.retiredWeek !== undefined && r.slot === tod && r.place === playerRoom))) return; // nothing set aside here at this time: no read of the player's knowledge
+    const known = new Set(knowledge.knownTo(me).map((f) => f.factId).filter((x): x is string => !!x));
+    for (const [actor, rs] of Object.entries(routines) as Array<[EntityId, Routine[]]>) {
+      if (actor === me || this.seatOf(actor) !== "active") continue;
+      for (const r of rs) {
+        if (r.retiredWeek === undefined || r.slot !== tod || r.place !== playerRoom) continue;
+        const key = routineKey(r);
+        if (!known.has(`routine:${actor}:${key}`) || known.has(`routine-set-aside:${actor}:${key}`)) continue;
+        if (awakeIds.includes(actor) && this.presence?.get(actor) === playerRoom && routineNow(rs, tod, false, () => 0)?.place === playerRoom) continue; // they are here keeping a routine of this room: nothing is missing
+        const content = `${this.nameOf(actor)} is not in the ${playerRoom.replace(/-/g, " ")} in the ${tod.replace(/-/g, " ")} any more, the way they used to be (${r.action.replace(/-/g, " ")})`;
+        knowledge.seedBelief(me, { content, factId: `routine-set-aside:${actor}:${key}`, confidence: 1, hops: 0, distortion: 0 }, "witnessed");
+        known.add(`routine-set-aside:${actor}:${key}`);
+      }
+    }
+  }
+  /**
+   * ORW-979 / spec 0209 slice 7.1 (`ORWELL_MORNING_ANCHOR`, default ON; `=0` opts out): the morning anchor. In the hours before the house's wake-up call (the early-morning band a player wakes into after an early
+   * bed), a houseguest who is ALREADY up (their own bed + 8h; the awake set is not touched) and whose own routines make them an early riser (`upBeforeTheCall`) keeps their morning routine (no roll, no stress slip) unless the hour takes them to the player: they are where
+   * it puts them, doing it, so the player who is up early finds them there and can learn it like any routine. Nobody is woken, nobody is kept up, and the late sleepers stay in bed.
+   * Measured before (seeds 1-6, the scripted player, 124 early-wake turns): 0-6 houseguests up (mean 1.5), 5-10 early risers by routine (mean 0.9 of them up), mostly still in a bedroom or the hallway; an early riser
+   * who was up was at a morning routine's place on 21 of 108 turns, and a routine was in play in the player's room on 5 of 124 turns. Played games with routines on only; no draw (the anchor is the routine itself, not a roll).
+   */
+  private morningAnchorEnabled = flagDefaultOn("ORWELL_MORNING_ANCHOR");
+  setMorningAnchorEnabled(on: boolean): void { this.morningAnchorEnabled = on; }
+  private morningAnchorOf(id: EntityId, character: AgendaCharacter, habits: readonly Habit[] | undefined, seed: number): boolean {
+    const s = this.live;
+    if (!this.morningAnchorEnabled || !this.routinesEnabled || !s || s.playedGame !== true || s.finished || !this.house || id === this.house.player.id) return false;
+    if (s.timeOfDay !== DAY_START || s.nightDepth === undefined || s.nightDepth < 0 || s.nightDepth >= WAKE_HOUR) return false; // only before the call, on the early-morning scale
+    return upBeforeTheCall(this.routinesOf(id, character, habits, seed));
   }
   setHouseLifeEnabled(on: boolean): void { this.houseLifeEnabled = on; }
   houseLifeActiveNow(): boolean {
@@ -18048,6 +18149,10 @@ export class GameSessionAdapter implements GameSession {
     if (attractOn) this.ensureChemistry(); // 0207 A1: the private chemistry (keyed side rolls; idempotent)
     const attractView = attractOn ? (id: EntityId, targets: readonly EntityId[]) => this.attractionViewOf(id, targets) : undefined;
     const playerUp = playerRoom !== undefined && (this.awakeNow()?.has(house.player.id) ?? false); // ORW-620: a player who stays up is a night owl too
+    // ORW-507 (#2612): an NPC whose goal plan names the player but whose approach is suppressed (distrust, an avoidant tie, or the desire clock off) does not walk into the player's room for it.
+    // 0172 / ORW-611: a HOSTILE plan aimed at the player (a get-them-out or revenge goal whose target the player is) is an approach too: the trust floor exists to keep a houseguest the player does not trust from pressing a request, and a hostile one is not pressing a request. The avoidance, the cooldown and the desire clock's own guards still hold.
+    const hostileAtPlayer = (p: PlannedAction): boolean => this.groupRolesOn() && (p.goalKind === "get-them-out" || p.goalKind === "revenge") && p.with.includes(house.player.id); // ORW-709: hostile AT the player only when the step is addressed TO them; a houseguest framing the player to a third party is hidden scheming (the player is its subject, not its audience)
+    const approachAllowed = (p: PlannedAction): boolean => this.desireClockEnabled && (hostileAtPlayer(p) || this.rel.edge(p.actor, house.player.id).trust >= DESIRE.goalMinTrust) && !tieAvoids(this.agendaView(p.actor)?.character ?? this.agendaCharacterOf(p.actor)!).includes(house.player.id);
     // ORW-621: one houseguest's hour, built once for the people in other rooms (the usual stretch) and once, in `room` mode, for the people in the player's own room: a view of that room's houseguests only (the player is never a partner, never moved).
     const planFor = (id: EntityId, whereM: ReadonlyMap<EntityId, Room>, viewM: ReadonlyMap<EntityId, Room>, others: readonly EntityId[], room: boolean): PlannedAction | undefined => {
       const character = this.agendaCharacterOf(id);
@@ -18061,6 +18166,7 @@ export class GameSessionAdapter implements GameSession {
       const hv: Parameters<typeof chooseHourAction>[0] = {
         owner: id, character, agenda: s.agendas?.[id], ...(avoid.length ? { avoid } : {}), habits: authored[id]?.habits ?? habitsFor(character, id, seed),
         ...(this.routinesEnabled && s.playedGame === true ? { routines: this.routinesOf(id, character, authored[id]?.habits, seed) } : {}), // ORW-651
+        ...(this.morningAnchorOf(id, character, authored[id]?.habits, seed) ? { morningAnchor: true } : {}), // ORW-979
         emotional: this.soulObj(id)?.emotionalState ?? 0.5, room: whereM.get(id)!, whereabouts: viewM,
         affinity: new Map([...others, ...(withPlayerView ? [house.player.id] : [])].map((o) => [o, this.rel.edge(id, o).affinity] as const)),
         threat: new Map([...others, ...(withPlayerView ? [house.player.id] : [])].map((o) => [o, this.rel.edge(id, o).threat] as const)), // ORW-507 (#2612): the player is in the threat map too (the planner used a flat 0.3 for them)
@@ -18081,7 +18187,9 @@ export class GameSessionAdapter implements GameSession {
         ...(this.bondFeelingsOn() ? { rivalry: this.rivalryStrandsOf(id, [...others, ...(withPlayerView ? [house.player.id] : [])]) } : {}), // ORW-622: a grudge rubs at dinner
         ...(this.goalPlansOn() ? { plans: this.planStepsFor(id) } : {}), // ORW-625: each goal's stored plan
       };
-      const chosen = chooseHourAction(hv, seed);
+      let chosen = chooseHourAction(hv, seed);
+      // ORW-979: the hour took an early riser to the player, but the walk below refuses that approach (trust, an avoidant tie, the desire clock), so it would take them nowhere: the anchor holds instead
+      if (hv.morningAnchor && (chosen.goalId || chosen.nightOwl || chosen.drawn) && chosen.with.includes(house.player.id) && !approachAllowed(chosen)) chosen = anchoredHourAction(hv, seed) ?? chosen;
       if (!room && this.goalPlansOn() && chosen.goalId) this.noteGoalPlan(id, chosen, hv, day); // ORW-625: form or advance the goal's plan
       return chosen;
     };
@@ -18090,10 +18198,6 @@ export class GameSessionAdapter implements GameSession {
     const roomPlans = new Set<PlannedAction>();
     if (roomIds.length >= 2) for (const p of this.roomLifePlans(events, roomIds, playerRoom!, { day, hour, repeat, stretchIndex }, (id, whereM, others) => planFor(id, whereM, whereM, others, true))) { plans.push(p); roomPlans.add(p); }
     // They walk there on purpose (one hour is enough to cross the house): both presence views, so the society and the map agree.
-    // ORW-507 (#2612): an NPC whose goal plan names the player but whose approach is suppressed (distrust, an avoidant tie, or the desire clock off) does not walk into the player's room for it.
-    // 0172 / ORW-611: a HOSTILE plan aimed at the player (a get-them-out or revenge goal whose target the player is) is an approach too: the trust floor exists to keep a houseguest the player does not trust from pressing a request, and a hostile one is not pressing a request. The avoidance, the cooldown and the desire clock's own guards still hold.
-    const hostileAtPlayer = (p: PlannedAction): boolean => this.groupRolesOn() && (p.goalKind === "get-them-out" || p.goalKind === "revenge") && p.with.includes(house.player.id); // ORW-709: hostile AT the player only when the step is addressed TO them; a houseguest framing the player to a third party is hidden scheming (the player is its subject, not its audience)
-    const approachAllowed = (p: PlannedAction): boolean => this.desireClockEnabled && (hostileAtPlayer(p) || this.rel.edge(p.actor, house.player.id).trust >= DESIRE.goalMinTrust) && !tieAvoids(this.agendaView(p.actor)?.character ?? this.agendaCharacterOf(p.actor)!).includes(house.player.id);
     // ORW-709: a houseguest who has just stepped up to the player and not yet been answered stays with them (patience is the desire clock's own rest period); they do not wander off before the answer can land.
     const waiting = (id: EntityId): boolean => { const k = s.approachAsked?.[id]; return s.playedGame === true && k !== undefined && k.answered !== true && this.absHour() - k.shownAt < DESIRE.cooldownHours * (1 + k.n); };
     for (let i = plans.length - 1; i >= 0; i--) { const q = plans[i]!; if (waiting(q.actor) && presence.get(q.actor) !== undefined && presence.get(q.actor) !== q.place) plans.splice(i, 1); }
@@ -18105,6 +18209,14 @@ export class GameSessionAdapter implements GameSession {
       if (partnersNow.has(p.actor) && p.place !== presence.get(p.actor)) continue; // S5 (TC-2.6): with the setting on a planned walk never takes the player's conversation partner out of the room; only a routine's hard slot in the minute step (or production) does
       if ((p.goalId || p.nightOwl || p.drawn) && p.with.includes(house.player.id) && !approachAllowed(p)) continue;
       if (this.minuteMapOn() && p.place !== presence.get(p.actor) && this.holdsForRoomRate(p.actor, p.place, { category: classifyPlan(p), source: "plan-walk" })) continue; // S4: a planned walk into or out of the player's room waits when the room has had its two in ten messages
+      if (this.minuteMapOn() && this.frozen !== null && !this.settling) {
+        // S1 + S4: while the player's picture is frozen (the settle's own commit earns this tick, after the snapshot), a planned walk that would change who is in the player's room moves the society's base map only,
+        // the way the tick's `keepSeats` does: the player-facing map is moved by the minute step at a settle, where the move is voiced. Before this the walk landed unvoiced and the board no longer matched the
+        // frozen picture (worldFirstRepair's property, minute map on).
+        const was = presence.get(p.actor), mine = presence.get(house.player.id);
+        const touches = mine !== undefined && was !== p.place && (was === mine || p.place === mine);
+        if (touches && !(mine === this.shownRoom && (p.place === mine) === this.shownHere.has(p.actor))) { this.presenceBase?.set(p.actor, p.place); continue; }
+      }
       if (this.worldFirstTurn !== null) { // S3: a planned step that walks them somewhere is a recorded move. Public kind: getting up in the morning; a routine the player has seen on enough days; otherwise plain.
         const was = presence.get(p.actor), bed = s.beds ? sleepRoomOf(s.beds, p.actor, s.hoh) : undefined;
         const known = p.routine !== undefined && knowsRoutine((s.routineSightings?.[p.actor]?.[p.routine] ?? []).length);
@@ -18974,8 +19086,25 @@ export class GameSessionAdapter implements GameSession {
       const trust = this.rel.edge(h, evictee).trust;
       if (trust > best) { best = trust; ally = h; }
     }
-    if (ally) this.inflect(ally, "blindside");
+    if (ally) { this.inflect(ally, "blindside"); this.changeRoutinesAfterLoss(ally); }
     return ally;
+  }
+
+  /**
+   * ORW-980 / spec 0209 (`ORWELL_ROUTINE_CHANGE`, default ON; `=0` opts out): routines change as the houseguest changes. The ally an eviction blindsided (the soul's own shock, above) sets one routine aside
+   * and takes up another: the same act somewhere or sometime else, or a new act (`changedRoutine`). ADDITIVE: the old row stays with its week flagged, the new row is added, nothing is rewritten or thinned,
+   * and what anyone learned of the old one stays true. At most once a week and twice a season (`changeRoutines`). Played games with routines on only; every choice a keyed roll (no shared draw).
+   */
+  private routineChangeEnabled = flagDefaultOn("ORWELL_ROUTINE_CHANGE");
+  setRoutineChangeEnabled(on: boolean): void { this.routineChangeEnabled = on; }
+  private changeRoutinesAfterLoss(id: EntityId): void {
+    const s = this.live;
+    if (!this.routineChangeEnabled || !this.routinesEnabled || !s || s.playedGame !== true || s.finished || !this.house || id === this.house.player.id) return;
+    const character = this.agendaCharacterOf(id);
+    if (!character) return;
+    const seed = this.gameSeed ?? 0;
+    const rs = this.routinesOf(id, character, s.npcMindsAuthored?.traits?.[id]?.habits, seed);
+    changeRoutines(rs, s.week, (k) => agendaRoll(seed, id, k), (gone, taken) => changedRoutine(gone, character, id, seed, s.week, taken));
   }
 
   /**
@@ -24869,10 +24998,13 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     const worldBlock = req.worldFirst === true && typeof req.snapshotId === "string" && req.snapshotId !== "" ? this.worldBlockFor(req.snapshotId, narrView) : undefined;
+    // ORW-1349: the upcoming-event line lives in the brief; when this turn has no brief (not asked for, empty, or failed) the game context states it instead, so the narrator never hears nothing of a scheduled event.
+    const upcomingFb = !showBrief && view.started && view.player ? upcomingLine(narrView.daySchedule) : undefined;
+    const promptView = upcomingFb ? { ...narrView, upcomingFallback: upcomingFb } : narrView;
     return {
       moment,
       systemPrompt: buildSystemPrompt(
-        moment, narrView, this.storyFacts(moment), this.worldContext(moment), this.producerVoice(moment),
+        moment, promptView, this.storyFacts(moment), this.worldContext(moment), this.producerVoice(moment),
         this.freshSurfacedFacts(),
         // the diary levers are advertised only while their engine flags are live (a flag-off tool is dead)
         { playerDossier: this.playerDossierEnabled, boothReceipts: this.boothReceiptsEnabled, npcTells: this.npcTellsEnabled, npcMemorySpeech: this.npcMemorySpeechEnabled && this.npcMemoryEnabled, goalMood: this.goalMoodEnabled || this.moodCausesEnabled, confrontMisfire: this.gossipConsequenceEnabled, disclosureEngine: this.disclosureEngineOn() && !this.juryHouseView(), disclosureSpin: this.disclosureSpinOn() && !this.juryHouseView(), dodging: this.dodgingOn() && !this.juryHouseView(), askSource: this.coverSlipsOn() && !this.juryHouseView(), ...(req.worldFirst === true ? { worldFirst: true } : {}) },
@@ -25289,6 +25421,7 @@ export class GameSessionAdapter implements GameSession {
    * the background seam (no beatSeq bump). Counts only in the result.
    */
   recordNarrationUse(req: RecordNarrationUseReq): RecordNarrationUseResult {
+    this.noteArrivalsVoiced(req?.text); // ORW-1140: independent of the usage record
     if (!this.narrationUsageEnabled) return { recorded: false, reason: "off" };
     if (!this.house || !this.live || this.live.playedGame !== true) return { recorded: false, reason: "no-game" };
     if (typeof req?.text !== "string" || req.text.trim().length === 0) return { recorded: false, reason: "empty" };

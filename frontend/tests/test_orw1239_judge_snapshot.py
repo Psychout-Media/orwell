@@ -227,3 +227,24 @@ def test_a_search_with_no_engine_room_is_not_listed():
     from src.agent_loop import _faith_committed_changes
     ev = {"round": 1, "tool": "searchForHouseguest", "command": "{}", "output": "", "exit_code": 0}
     assert _faith_committed_changes([ev]) == []
+
+
+# ── ORW-1354: the move room is read from the engine's result, the call's argument only when no result is there ──
+
+def _move_event(arg_room, result=None, field="output"):
+    ev = {"round": 1, "tool": "moveTo", "command": json.dumps({"room": arg_room}), "output": "", "exit_code": 0}
+    if result is not None:
+        ev[field] = json.dumps(result)
+    return ev
+
+
+def test_a_move_is_listed_with_the_room_the_engine_reports_not_the_one_asked_for():
+    from src.agent_loop import _faith_committed_changes
+    assert _faith_committed_changes([_move_event("garden", {"room": "kitchen", "present": []})]) == ["the player moved to the kitchen"]
+    assert _faith_committed_changes([_move_event("garden", {"whereabouts": {"room": "hall"}}, field="engine_result")]) == ["the player moved to the hall"]
+
+
+def test_a_move_with_no_result_on_the_event_falls_back_to_the_call_argument():
+    from src.agent_loop import _faith_committed_changes
+    assert _faith_committed_changes([_move_event("garden")]) == ["the player moved to the garden"]
+    assert _faith_committed_changes([_move_event("garden", {"note": "no room here"})]) == ["the player moved to the garden"]

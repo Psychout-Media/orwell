@@ -6025,6 +6025,25 @@ def _faith_search_room(ev: dict) -> str:
     return ""
 
 
+def _faith_move_result_room(ev: dict) -> str:
+    """ORW-1354: the room a moveTo ended in, from the engine's own result on the event (`engine_result`, else `output`; the top-level `room`, else `whereabouts.room`); "" when no result with a room is there."""
+    for key in ("engine_result", "output"):
+        raw = ev.get(key)
+        if not (isinstance(raw, str) and raw.strip().startswith("{")):
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        wh = data.get("whereabouts")
+        room = data.get("room") or (wh.get("room") if isinstance(wh, dict) else "")
+        if isinstance(room, str) and room.strip():
+            return room.strip()[:60]
+    return ""
+
+
 def _faith_committed_changes(tool_events) -> list:
     """ORW-1239 review: the changes the engine committed DURING this turn, read from the turn's own tool events (the loop's record of every applied
     write, act-first commits included), never from a second read of the board: the player moved, the clock stepped. A held or failed call is left out.
@@ -6035,12 +6054,13 @@ def _faith_committed_changes(tool_events) -> list:
             continue
         tool = ev.get("tool")
         if tool == "moveTo":
-            room = ""
-            try:
-                a = json.loads(ev.get("command") or "{}")
-                room = str(a.get("room") or "").strip()[:60] if isinstance(a, dict) else ""
-            except ValueError:
-                pass
+            room = _faith_move_result_room(ev)  # ORW-1354: the room the engine put the player in, from its own result; the call's argument only when no result is on the event
+            if not room:
+                try:
+                    a = json.loads(ev.get("command") or "{}")
+                    room = str(a.get("room") or "").strip()[:60] if isinstance(a, dict) else ""
+                except ValueError:
+                    pass
             out.append(f"the player moved to the {room}" if room else "the player moved to another room")
         elif tool == "searchForHouseguest":
             room = _faith_search_room(ev)  # the room the engine moved the player to; none when the player did not move (or the result is not on the event)

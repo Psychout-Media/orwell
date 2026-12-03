@@ -171,8 +171,10 @@ Then("in a season where the player has not said, nobody holds chemistry toward t
 });
 
 // A2
-Then("an HOH outside a pair they read as a couple weighs that pair onto the block in some week of the season", function () {
-  assert.ok(bag(this).seasons.some((s) => s.rows.some((r) => r.push > 0)), "no HOH in the season read a pair as a couple");
+Then("an HOH outside a pair they read as a couple weighs that pair onto the block in some week of the season", slow, async function () {
+  // ORW-979/980 moved seed 3's season (an HOH reading a couple is a rare state): the seasons are scanned in a fixed order (seed 3 first), never re-pinned (ORW-880 / ORW-1198); every season played stays in the bag for the checks below.
+  for (const seed of [4, 5, 6, 7, 8]) { if (bag(this).seasons.some((s) => s.rows.some((r) => r.push > 0))) break; bag(this).seasons.push(await playSeason(seed, "woman", MAIN)); }
+  assert.ok(bag(this).seasons.some((s) => s.rows.some((r) => r.push > 0)), "no HOH in the seasons (seeds 3-8) read a pair as a couple");
 });
 Then("a houseguest reads a pair as a couple only from romance they saw or were told of", function () {
   for (const s of bag(this).seasons) for (const r of s.rows) assert.equal(r.pushUnseen, 0);

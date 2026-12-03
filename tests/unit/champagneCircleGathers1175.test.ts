@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
+import { TOAST_BATCH } from "../../src/engine/premiereEntrances";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { PLAYER } from "../../src/domain/ids";
@@ -104,7 +105,7 @@ describe("the circle's hold always has an exit (ORW-1175)", () => {
     runToCircle(sb, s);
     expect(live(s).champagneCircle).toBe("gathered");
     const speakers = ["host", ...live(s).premiereEntrance!.order].length;
-    const bound = Math.ceil(speakers / 2) + 3; // TOAST_BATCH 2 per advance, one closing advance, 2 slack
+    const bound = Math.ceil(speakers / TOAST_BATCH) + 3; // TOAST_BATCH per advance (one speaker since ORW-1131), one closing advance, 2 slack: the engine's own formula
     let n = 0;
     while (live(s).champagneCircle === "gathered" && n < bound + 5) { sb.session.noteMessage({ messageId: `m-cap-${n}` }); n++; } // no advanceGame at all
     expect(live(s).champagneCircle).toBe("done");

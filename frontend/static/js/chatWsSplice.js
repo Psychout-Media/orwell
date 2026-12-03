@@ -53,6 +53,7 @@ import uiModule from './ui.js';
 import markdownModule from './markdown.js';
 import chatRenderer from './chatRenderer.js';
 import { chatState } from './chatState.js';
+import { createReveal } from './replyReveal.js';   // ORW-1385
 
 // shortModel is a chatRenderer helper (same binding chat.js uses).
 const _shortModel = chatRenderer.shortModel;
@@ -114,7 +115,7 @@ let _wsRound = null;   // { holder, contentDiv, state, reply, reasoning, session
 // run at `done` (frames arrive in run order, `done` last).
 let _wsRichRun = false;
 const _wsLiveRender = (t) => markdownModule.processWithThinking(markdownModule.squashOutsideCode(t));
-export function _wsResetRound() { const r = _wsRound; _wsRound = null; _wsRichRun = false; if (r && r.onRelease) { const f = r.onRelease; r.onRelease = null; setTimeout(f, 0); } }
+export function _wsResetRound() { const r = _wsRound; _wsRound = null; _wsRichRun = false; if (r && r._reveal) { try { r._reveal.cancel(); } catch (_) { /* best-effort */ } } if (r && r.onRelease) { const f = r.onRelease; r.onRelease = null; setTimeout(f, 0); } }
 
 // ── ORW-1379: the sender's turn after the hand-off ───────────────────────────
 // The sender's pinned round lives until its run's end-of-run signal; chat.js keeps the Stop button for exactly that long (`onRelease` runs when the round is released by any teardown path).
@@ -135,6 +136,7 @@ export function _wsBindRun(round, ack) {
 // Stop THIS turn's run, never a later or earlier one. A turn stopped while still queued behind another never runs: `onNeverRan` gives the line back.
 export function _wsStopRound(round) {
   if (!round) return;
+  _wsSkipReveal();   // ORW-1385: Stop shows the rest of a reply being revealed at once
   if (!round.ownRunId) { round.stopRequested = true; return; }
   const sid = (window.OrwellWs && window.OrwellWs.canonicalId && window.OrwellWs.canonicalId()) || round.sessionId;
   fetch('/api/chat/stop/' + encodeURIComponent(sid) + '?run_id=' + encodeURIComponent(round.ownRunId), { method: 'POST', credentials: 'same-origin' })
@@ -152,6 +154,7 @@ export function _onWsRunAttached(ev) {
 // itself). The inbound consumer then renders reply frames into the pinned holder and runs the
 // settle on `done`.
 export function _wsPinRound(round) {
+  _wsSkipReveal();   // ORW-1385: a new turn shows the rest of the previous reply at once
   // ORW-1235: a window reloaded during a held reply mounts an OBSERVER waiting holder (the in-flight signal) and, on a slow boot, its outbox can then re-send the
   // same turn, which pins a SENDER holder: two waiting bubbles for one reply. An observer round that has shown nothing yet gives way to the pinned one (its
   // spinner and holder go, its render lock is released); one with text is left alone.
@@ -282,6 +285,7 @@ export function _onWsResync(ev) {
 // holds `chatState._streamSessionId`; the observer never does. Mirrors the SSE observer's `!_isOwnRun`
 // filter (sessionSync.js), which is why the SSE leg never had this divergence.
 export function _onWsRunBoundary() {
+  try { if (_wsRound && _wsRound._reveal) _wsRound._reveal.skip(); } catch (_) { /* best-effort */ }   // inline (not _wsSkipReveal): ORW-259's harness runs this function body alone   // ORW-1385: a new run shows the rest of the previous reply at once (the settle that waited for it runs first)
   try { if (chatState._streamSessionId) return; } catch (_) { /* observer path only */ }
   // ORW-259 (doubled header): the `_streamSessionId` guard above can be CLEARED while this window is
   // still the sender - the PRIOR run's late `done` releases it AFTER the new turn pinned its holder
@@ -342,6 +346,74 @@ function _dispatchAnnouncements(list) {
   try { window.dispatchEvent(new CustomEvent('orwell:announcements', { detail: { announcements: list } })); } catch (_) {}
 }
 
+// ── ORW-1385: the checked reply is revealed progressively ────────────────────────────────────────────────────────────────────────────────────────────
+// A game reply is held until checked and then arrives as ONE delta. The reveal (replyReveal.js) paints a growing word-boundary prefix of that final text, so it
+// feels like streaming. Only the painting is paced: the text, the checks and the settle are unchanged (the settle simply waits for the reveal to end).
+// Not animated: real streaming (small deltas, hold off), a reply nobody waited for (history, reload and reconnect replays: the round had no waiting spinner),
+// reduced-motion users, a hidden tab, and anything outside the game build.
+function _revealAllowed() {
+  try {
+    if (!(document.body && document.body.hasAttribute && document.body.hasAttribute('data-game-build'))) return false;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    if (document.hidden) return false;
+  } catch (_) { return false; }
+  return true;
+}
+// Screen readers: the animated copy is aria-hidden and a visually hidden copy carries the FULL text from the first moment; both go when the reveal ends.
+function _revealA11yText(round, text) {
+  try {
+    let plain = text;
+    try { const t = document.createElement('div'); t.innerHTML = _wsLiveRender(text); plain = t.textContent || text; } catch (_) { /* raw text is the fallback */ }
+    let sr = round.holder.querySelector('[data-reveal-sr]');
+    if (!sr) {
+      sr = document.createElement('span');
+      sr.className = 'a11y-visually-hidden';
+      sr.dataset.revealSr = '1';
+      round.holder.appendChild(sr);
+    }
+    sr.textContent = plain;
+    const el = round.state && round.state._replyEl;
+    if (el) el.setAttribute('aria-hidden', 'true');
+  } catch (_) { /* best-effort a11y */ }
+}
+function _revealA11yDone(round) {
+  try {
+    const sr = round.holder && round.holder.querySelector('[data-reveal-sr]');
+    if (sr) sr.remove();
+    const el = round.state && round.state._replyEl;
+    if (el) el.removeAttribute('aria-hidden');
+  } catch (_) { /* best-effort a11y */ }
+}
+function _revealFor(round) {
+  if (round._reveal) return round._reveal;
+  round._reveal = createReveal({
+    apply: (text) => {
+      _renderLiveStream(round.contentDiv, text, round.reasoning, _wsLiveRender, round.state, round.holder);
+      // the animated copy is hidden from assistive tech for as long as the reveal runs (the reply element exists only after the first paint)
+      try { const el = round.state && round.state._replyEl; if (el && round._reveal && round._reveal.active()) el.setAttribute('aria-hidden', 'true'); } catch (_) { /* best-effort a11y */ }
+    },
+    onTarget: (text) => _revealA11yText(round, text),
+    onEnd: () => {
+      try { if (round.state && round.state._replyCo) round.state._replyCo.now(); } catch (_) { /* the last paint goes out now, not on the next frame */ }
+      _revealA11yDone(round);
+    },
+    instant: () => !_revealAllowed(),
+  });
+  return round._reveal;
+}
+/** Show the rest of any reply being revealed, at once (Stop, a click, a key, a hidden tab, a new turn or run). */
+export function _wsSkipReveal() {
+  try { if (_wsRound && _wsRound._reveal) _wsRound._reveal.skip(); } catch (_) { /* best-effort */ }
+}
+let _revealSkipWired = false;
+function _wireRevealSkip() {
+  if (_revealSkipWired || typeof document === 'undefined' || !document.addEventListener) return;
+  _revealSkipWired = true;
+  document.addEventListener('keydown', _wsSkipReveal, true);
+  document.addEventListener('pointerdown', _wsSkipReveal, true);   // a tap or click anywhere, the Stop button included
+  document.addEventListener('visibilitychange', () => { if (document.hidden) _wsSkipReveal(); });
+}
+
 export function _onWsChatFrame(frame) {
   const d = (frame && frame.d) || {};
   if (Array.isArray(d.announcements)) { _dispatchAnnouncements(d.announcements); return; }
@@ -370,6 +442,9 @@ export function _onWsChatFrame(frame) {
   if (typeof d.delta === 'string') {
     const round = _wsEnsureRound();
     if (!round) return;
+    // ORW-1385: only a reply somebody WAITED for is revealed; a replay (history, reload, reconnect) arrives with no waiting spinner and is shown at once.
+    if (round._spinner) round._waited = true;
+    if (!d.thinking && round._revealOk === undefined) round._revealOk = !!round._waited;
     if (round._spinner) { try { round._spinner.destroy(); } catch (_) {} round._spinner = null; }
     // The reasoning CHANNEL SPLIT is sacred (§3.4): thinking → the accordion, the
     // clean reply → the body. `_renderLiveStream` places reasoning in a default-
@@ -377,6 +452,11 @@ export function _onWsChatFrame(frame) {
     // can NEVER paint in the public reply container, by construction.
     if (d.thinking) round.reasoning += d.delta;
     else            round.reply += d.delta;
+    if (!d.thinking && (round._revealOk || (round._reveal && round._reveal.active()))) {
+      _wireRevealSkip();
+      _revealFor(round).update(round.reply, !!round._revealOk);   // paints (paced, or at once when it is real streaming)
+      return;
+    }
     _renderLiveStream(round.contentDiv, round.reply, round.reasoning, _wsLiveRender, round.state, round.holder);
     return;
   }
@@ -416,6 +496,11 @@ export function _onWsChatFrame(frame) {
   if (d.done) {
     // ORW-1379: a late end-of-run signal for an older run must not clear this round's spinner or settle it.
     if (d.runId != null && _wsRound && ((_wsRound.runId != null && d.runId !== _wsRound.runId) || d.runId === _wsRound.priorRunId)) return;
+    // ORW-1385: the end-of-run signal follows the held reply within milliseconds; the settle waits until the reveal has shown the whole reply (or was skipped).
+    if (_wsRound && _wsRound._reveal && _wsRound._reveal.active()) {
+      if (!_wsRound._settleQueued) { _wsRound._settleQueued = true; const r = _wsRound; r._reveal.whenEnded(() => { if (_wsRound === r) _onWsChatFrame(frame); }); }
+      return;
+    }
     // Terminal sentinel (maps `[DONE]`, §3.2). Release the live holder and run the
     // settle reconcile from history — the SAME idempotent, seq-aware softReloadHistory
     // the SSE path settles through; it adopts the streamed bubble by {id, seq}.

@@ -115,7 +115,7 @@ def is_strict() -> bool:
 
 
 def record_failure(user: Optional[str], call_class: str, reason: str,
-                   detail: Optional[str] = None) -> None:
+                   detail: Optional[str] = None, *, log_level: str = "error") -> None:
     """Record one LOUD enrichment failure: an ERROR log line + a bounded, admin-visible ledger
     entry (surfaced on /api/admin/status beside ``castAuthoring``). Never raises. Recording is
     unconditional — callers gate on ``is_strict()`` where soft must stay byte-identical."""
@@ -125,7 +125,7 @@ def record_failure(user: Optional[str], call_class: str, reason: str,
         lst = _FAILURES.setdefault(_key(user), [])
         lst.append(entry)
         del lst[:-_MAX_FAILURES_PER_USER]
-        logger.error(
+        getattr(logger, "info" if log_level == "info" else "error")(
             f"[enrichment:{call_class}] {reason}"
             + (f" — {str(detail)[:500]}" if detail else "")
             + " (strict enrichment policy: this failure is LOUD, never a silent floor)")
@@ -159,7 +159,7 @@ def record_failure(user: Optional[str], call_class: str, reason: str,
 
 
 def record_runtime_failure(user: Optional[str], call_class: str, reason: str,
-                           detail: Optional[str] = None) -> None:
+                           detail: Optional[str] = None, *, log_level: str = "error") -> None:
     """S6c: record a PROVIDER/RUNTIME failure (search-provider outage, narrator HTTP 4xx, reasoning
     misroute) into the SAME admin-visible loud ledger + a RED-eligible health event. These were
     happening live but recorded nowhere — a search-provider ``Connection refused`` fell through
@@ -169,7 +169,7 @@ def record_runtime_failure(user: Optional[str], call_class: str, reason: str,
     Reuses :func:`record_failure` so a runtime failure shows up on the same ``enrichment.failures``
     surface and under the same rollup guard (``enrichment:<class>``) — the RED alarm keys on the
     provider classes (see the admin alarm route). ``call_class`` is a short RUNTIME_CLASSES token."""
-    record_failure(user, call_class, reason, detail)
+    record_failure(user, call_class, reason, detail, log_level=log_level)
 
 
 def failures(user: Optional[str]) -> list:

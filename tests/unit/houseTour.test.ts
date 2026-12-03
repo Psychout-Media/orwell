@@ -167,3 +167,61 @@ describe("the tour: flag off is the old premiere", () => {
     expect(liveOf(s).champagneCircle).toBe("gathered");
   });
 });
+
+describe("ORW-1140: the circle is not called while an arrival has never been shown", () => {
+  const nameOfId = (s: GameSessionAdapter, id: string) => (s as unknown as { nameOf(i: string): string }).nameOf(id);
+  const echo = (s: GameSessionAdapter, text: string) => s.recordNarrationUse({ text });
+  /** Every arrival named by a reply, except those in `skip`. */
+  function showEveryone(s: GameSessionAdapter, skip: string[] = []): void {
+    const p = pe(s);
+    const names = p.order.slice(0, p.arrived).filter((id) => !skip.includes(id)).map((id) => nameOfId(s, id));
+    echo(s, `The room turns. ${names.join(", ")} look on.`);
+  }
+  it("a narrator that left the last arrival unnamed holds the call until it is shown; the stage and the clock do not move", () => {
+    const s = start(7);
+    echo(s, "A quiet moment before anyone is named.");
+    toEveryoneIn(s);
+    const last = pe(s).order[pe(s).order.length - 1]!;
+    showEveryone(s, [last]);
+    const v = step(s);
+    expect(pe(s).stage, "held").toBe("entrances");
+    expect(JSON.stringify(v.event)).toContain("held");
+    expect(s.premiereIntros()?.entrance?.owedNames).toEqual([nameOfId(s, last)]);
+    echo(s, `${nameOfId(s, last)} stands in the doorway.`);
+    expect(s.premiereIntros()?.entrance?.owedNames).toBeUndefined();
+    step(s);
+    expect(pe(s).stage, "called once shown").toBe("toast");
+  });
+  it("the hold is bounded: a narrator that never names the arrival cannot stall the premiere", () => {
+    const s = start(7);
+    echo(s, "A quiet moment.");
+    toEveryoneIn(s);
+    for (let i = 0; i < 2; i++) { step(s); expect(pe(s).stage).toBe("entrances"); }
+    step(s);
+    expect(pe(s).stage).toBe("toast");
+  });
+  it("a drive with no narrator echo is untouched: the next advance after the last arrival calls the circle", () => {
+    const s = start(7);
+    toEveryoneIn(s);
+    step(s);
+    expect(pe(s).stage).toBe("toast");
+  });
+});
+
+const spokeOf = (s: GameSessionAdapter): string[] => (pe(s) as unknown as { spoke: string[] }).spoke;
+describe("ORW-1364: no toast is released to a houseguest who is not in the room", () => {
+  it("a houseguest called away has no toast; the next speaker in the room is released and the away one is never introduced here", () => {
+    const s = start(7);
+    toEveryoneIn(s);
+    step(s); // the circle is called
+    expect(pe(s).stage).toBe("toast");
+    const me = (s as unknown as { house: { player: { id: string } } }).house.player.id;
+    step(s); // the host opens with the first speaker
+    const nextId = pe(s).order.find((id) => id !== me && !spokeOf(s).includes(id))!;
+    (s as unknown as { diaryAwayIds: () => Set<string> }).diaryAwayIds = () => new Set([nextId]);
+    const v = step(s);
+    const released = JSON.stringify((v.event as { detail?: { speakers?: unknown } }).detail?.speakers ?? []);
+    expect(released).not.toContain(nextId);
+    expect(spokeOf(s), "their slot passed").toContain(nextId);
+  });
+});
