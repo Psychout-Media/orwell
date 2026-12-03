@@ -51,29 +51,35 @@ function parked(seed: number, user: string) {
 afterEach(() => GameSessionAdapter.setTimeOfDayEnabled(false));
 
 describe("hangOut on a live session", () => {
-  it("every stop returns a stopLine; approach/pulled/bedtime each add exactly one public, player-witnessed event equal to it", { timeout: 120_000 }, () => { // ORW-985: a search over up to 120 played games: an explicit budget, not the 30 s default
-    const recorded = new Set<string>();
-    const lined = new Set<string>();
-    for (let seed = 1; seed <= 120 && recorded.size < 3; seed++) {
-      const g = parked(seed, `sl${seed}`); if (!g) continue;
-      for (let i = 0; i < 14; i++) {
-        const before = g.sb.engine.events.queryAll().length;
-        const r = g.s.hangOut();
-        if (!r.ok) break;
-        expect(r.stopLine, `stopLine for ${r.stopReason}`).toBeTruthy();
-        lined.add(r.stopReason!);
-        if (r.stopReason === "npc-approach" || r.stopReason === "pulled" || r.stopReason === "bedtime") {
-          const added = g.sb.engine.events.queryAll().slice(before);
-          expect(added.filter((e) => e.content === r.stopLine).length, `one event for ${r.stopReason}`).toBe(1);
-          const ev = added.find((e) => e.content === r.stopLine)!;
-          expect(ev.witnessSet).toEqual([PLAYER]);
-          expect(ev.hidden).toBe(false);
-          expect(ev.content).not.toMatch(/npc:\d|\d\.\d/);
-          recorded.add(r.stopReason);
+  // ORW-985: the search over up to 120 played games runs in chunks of 10 seeds, one test each (same seeds, same order, same early exit once three recorded kinds are seen); the tallies are shared and the bounds asserted once at the end.
+  const recorded = new Set<string>();
+  const lined = new Set<string>();
+  const CHUNK = 10;
+  for (let lo = 1; lo <= 120; lo += CHUNK) {
+    it(`seeds ${lo}-${lo + CHUNK - 1}: every stop returns a stopLine; approach/pulled/bedtime each add exactly one public, player-witnessed event equal to it`, { timeout: 60_000 }, () => {
+      for (let seed = lo; seed < lo + CHUNK && recorded.size < 3; seed++) {
+        const g = parked(seed, `sl${seed}`); if (!g) continue;
+        for (let i = 0; i < 14; i++) {
+          const before = g.sb.engine.events.queryAll().length;
+          const r = g.s.hangOut();
+          if (!r.ok) break;
+          expect(r.stopLine, `stopLine for ${r.stopReason}`).toBeTruthy();
+          lined.add(r.stopReason!);
+          if (r.stopReason === "npc-approach" || r.stopReason === "pulled" || r.stopReason === "bedtime") {
+            const added = g.sb.engine.events.queryAll().slice(before);
+            expect(added.filter((e) => e.content === r.stopLine).length, `one event for ${r.stopReason}`).toBe(1);
+            const ev = added.find((e) => e.content === r.stopLine)!;
+            expect(ev.witnessSet).toEqual([PLAYER]);
+            expect(ev.hidden).toBe(false);
+            expect(ev.content).not.toMatch(/npc:\d|\d\.\d/);
+            recorded.add(r.stopReason);
+          }
+          if (r.stopReason === "event-due" || r.stopReason === "bedtime") break;
         }
-        if (r.stopReason === "event-due" || r.stopReason === "bedtime") break;
       }
-    }
+    });
+  }
+  it("over the whole search several stop kinds were reached", () => {
     expect(lined.size, "several stop kinds were reached").toBeGreaterThanOrEqual(2);
     expect(recorded.size, "at least one recorded kind was reached").toBeGreaterThanOrEqual(1);
   });
