@@ -1,5 +1,5 @@
 {
- "_about": "ORW-508 ratchet. Over 200 seeded casts (seeds 1000 + 7919 i) of 15: the measured value is today's; a field that gets worse than its ceiling fails. A fix lowers the ceiling in the same PR. distinguishingMark counts named marks only (none notable is the plain majority by design). Shot cards and portrait prompts: PR 2821. ORW-995: hometown and hometown.state were re-pinned on purpose to the census frequency (a fifth of all residents live in the 37 biggest cities and 15.7% in California, so those repeat more than the old flattened draw: hometown top share 2.1% to 3.1%, top state 11.0% to 15.4%); phys.style moved by 2 distinct and 0.1 shared-consecutive because the style deal reads the hometown. ORW-480 re-pinned four ceilings on purpose: the job deal now caps the casting-director sector and job head noun per cast, so the most common job (cashier, the most common US job) is in 22.5% of casts (vocation castPresenceMax 0.195 to 0.23, inside its 25% target) and phys.style lost 2 distinct (the style deal reads the job); voice energy and humor are now spread inside a cast (at most 4 of 15 on one value, where warm energy reached 10 of 15), so with only five values nearly every cast holds all five and consecutive casts share more (energy 3.98 to 4.75, humor 4.67 to 4.85). ORW-533 re-pinned three ceilings on purpose: jobs are dealt at the labour market's own frequency (JOB_FLATTEN 0.4 to 1; rare jobs under 50,000 workers fall from 18.4% to 3.2% of draws, the real share is 3.0%), and the recent-seasons memory, not a flattened weight, keeps a job from coming back (tests/unit/jobRealism533.test.ts holds seasons played in a row to no shared job between consecutive casts and the top job in at most 16% of casts). These seeded casts have no memory, like a first season, so the common jobs repeat as they do in life: vocation 418 to 316 distinct, top job in 61.5% of casts (fast-food cook and retail salesperson are about 4% of draws each). hometown.state moved by 0.24 points of top share because the hometown acceptance reads the job.",
+ "_about": "ORW-508 ratchet. Over 200 seeded casts (seeds 1000 + 7919 i) of 15: the measured value is today's; a field that gets worse than its ceiling fails. A fix lowers the ceiling in the same PR. distinguishingMark counts named marks only (none notable is the plain majority by design). Shot cards and portrait prompts: PR 2821. ORW-995: hometown and hometown.state were re-pinned on purpose to the census frequency (a fifth of all residents live in the 37 biggest cities and 15.7% in California, so those repeat more than the old flattened draw: hometown top share 2.1% to 3.1%, top state 11.0% to 15.4%); phys.style moved by 2 distinct and 0.1 shared-consecutive because the style deal reads the hometown. ORW-480 re-pinned four ceilings on purpose: the job deal now caps the casting-director sector and job head noun per cast, so the most common job (cashier, the most common US job) is in 22.5% of casts (vocation castPresenceMax 0.195 to 0.23, inside its 25% target) and phys.style lost 2 distinct (the style deal reads the job); voice energy and humor are now spread inside a cast (at most 4 of 15 on one value, where warm energy reached 10 of 15), so with only five values nearly every cast holds all five and consecutive casts share more (energy 3.98 to 4.75, humor 4.67 to 4.85). ORW-533 re-pinned three ceilings on purpose: jobs are dealt at the labour market's own frequency (JOB_FLATTEN 0.4 to 1; rare jobs under 50,000 workers fall from 18.4% to 3.2% of draws, the real share is 3.0%), and the recent-seasons memory, not a flattened weight, keeps a job from coming back (tests/unit/jobRealism533.test.ts holds seasons played in a row to no shared job between consecutive casts and the top job in at most 16% of casts). These seeded casts have no memory, like a first season, so the common jobs repeat as they do in life: vocation 418 to 316 distinct, top job in 61.5% of casts (fast-food cook and retail salesperson are about 4% of draws each). hometown.state moved by 0.24 points of top share because the hometown acceptance reads the job. ORW-1423: bornAbroad.place is new (its before is its first measurement); like vocation, its target is its ceiling, because the mix follows the sourced ACS birth places (Mexico leads, as it does among US immigrants).",
  "casts": 200,
  "fields": {
   "name.given": {
@@ -788,6 +788,30 @@
     "topShare": 0.02,
     "castPresenceMax": 0.25,
     "sharedConsecutive": 1.0
+   }
+  },
+  "bornAbroad.place": {
+   "measured": {
+    "distinct": 34,
+    "topShare": 0.1863,
+    "castPresenceMax": 0.39,
+    "sharedConsecutive": 0.4
+   },
+   "before": {
+    "distinct": 34,
+    "topShare": 0.1863,
+    "castPresenceMax": 0.39,
+    "sharedConsecutive": 0.4
+   },
+   "floorDistinct": 34,
+   "maxTopShare": 0.1873,
+   "maxCastPresence": 0.395,
+   "maxSharedConsecutive": 0.45,
+   "target": {
+    "distinct": 34,
+    "topShare": 0.1873,
+    "castPresenceMax": 0.395,
+    "sharedConsecutive": 0.45
    }
   }
  },

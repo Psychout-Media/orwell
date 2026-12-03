@@ -42,7 +42,7 @@ ALLOWED = {
                "portraitLastRun.attempted", "portraitLastRun.failing", "imagesAvailable", "playerAwaitingUpload", "portraitsPresent", "portraitsTotal", "generation.total", "generation.done",
                "generation.active", "stale"},
     "health": {"engine", "reconnecting", "busy", "lastError.error", "integrityRefusal"},
-    "dossier": {"found", "id", "name", "status", "isPlayer", "portrait", "met", "persona.background", "persona.vocation", "persona.hometown", "persona.age", "persona.demeanor", "persona.biography",
+    "dossier": {"found", "id", "name", "status", "isPlayer", "portrait", "met", "persona.background", "persona.vocation", "persona.hometown", "persona.bornAbroad", "persona.age", "persona.demeanor", "persona.biography",
                 "history[].id", "history[].ts", "history[].type", "history[].content", "deals[].id", "deals[].parties[].id", "deals[].parties[].name", "deals[].kind", "deals[].terms", "deals[].status",
                 "alliances[].id", "alliances[].name", "alliances[].members[].id", "alliances[].members[].name", "alliances[].youAreFounder"},
     "season": {"season"},

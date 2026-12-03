@@ -1,3 +1,4 @@
+import { dealBornAbroad } from "../../src/engine/bornAbroad";
 import { describe, it, expect } from "vitest";
 import { SeededRandom } from "../../src/adapters/random/SeededRandom";
 import { generateHouse } from "../../src/engine/characterFactory";
@@ -38,6 +39,7 @@ export function castOf(seed: number): Cast {
     push("hidden.dayOnePerception", hid.dayOnePerception?.read);
     for (const h of ch.hiddenElements ?? []) push("hiddenElement.detail", h.detail);
     const d = div.public[n.id]; if (d) push("ethnicity", (d as unknown as { ethnicity?: unknown }).ethnicity);
+    if (d) push("bornAbroad.place", dealBornAbroad(seed, n.id, d.ethnicity, d.age)?.place); // ORW-1423: dealt from the final heritage and age, as the adapter does
   }
   return c;
 }
