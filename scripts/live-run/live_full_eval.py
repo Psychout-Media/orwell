@@ -25,9 +25,10 @@ MIN_SCENE_CHARS = 40          # under this a reply is a header or a one-liner, n
 THIN_SCENE_CHARS = 200        # under this it is only a NOTE
 COMP_PHASES = ("hoh-competition", "veto-competition", "final-hoh", "final-competition")
 BAR = {"B1": "T3", "B2": "T3", "B3": "T3", "B5": "T3", "B4": "T7", "B6": "T6"}
-BAR_CATEGORY = {"T2": "contradictions", "T3": "contradictions", "T4": "contradictions", "T7": "wall-leaks", "T9": "contradictions", "T13": "contradictions", "T14": "contradictions", "T16": "contradictions", "T19": "contradictions",
+BAR_CATEGORY = {"T8": "contradictions", "T2": "contradictions", "T3": "contradictions", "T4": "contradictions", "T7": "wall-leaks", "T9": "contradictions", "T13": "contradictions", "T14": "contradictions", "T16": "contradictions", "T19": "contradictions",
                 "T1": "stand-in", "T5": "unanswered", "T6": "wall-leaks", "T11": "wall-leaks", "R1": "missing-results", "S1": "stalls", "L1": "stalls"}
-NOT_COVERED = ["T8 choices go through the card (the driver answers every card itself; a choice taken without one is not observable from the chat)",
+NOT_COVERED = ["T8 choices go through the card: judged for the cards whose result a screen shows (nominations, a replacement nominee, an eviction vote, a juror's vote); a veto use left "
+               "unused or a houseguest's-choice pick taken in the chat changes nothing a screen shows, so it is not judged",
                "T10 invented confession (needs the engine's disclosure log, which the player channel never shows)",
                "T14 early-morning label: judged only when the run logs the HUD's day-part label (the played-transcript judge, judge_transcript.py, does; this driver does not)",
                "T19 the engine moves first: judged only when the run logs the presence strip's room (the played-transcript judge does); the narrator voicing the exit and the arrival is not judged (a reader's call)",
@@ -164,6 +165,28 @@ def engine_moves_first_findings(turns):
     return out
 
 
+# T8 (Ryne 2026-11-03: an irreversible choice binds only through its card). The player's open card, and the result it decides as a screen shows it (live_truth.committed_events).
+CARD_RESULT = {"nominations": "nominations", "replacement": "nominations", "secret-veto-replacement": "nominations", "eviction-vote": "eviction", "final-eviction": "eviction",
+               "final-hoh-eviction": "eviction", "tie-break": "eviction", "juror-vote": "winner"}
+
+
+def card_bypass_findings(turns):
+    """T8: a chat turn that closed the player's own decision card AND committed the result that card decides. A card answer is never a turn (the driver's decide step and the
+    played-transcript judge both move the 'before' screen past it), so a card that closes inside a chat turn with its result committed was decided without the card. A card
+    still open after the turn, or one that closed with nothing committed (expired, withdrawn, or a result no screen shows), is not judged."""
+    out = []
+    for t in turns:
+        kind = t.get("pending_kind_before")
+        want = CARD_RESULT.get(kind or "")
+        if not want or t.get("pending_kind") == kind:
+            continue
+        hit = [e for e in (t.get("events") or []) if e.get("kind") == want]
+        if hit:
+            out.append(_f(t, "T8", "fail", f"the player's {kind} card closed during a chat message and the {want} result was committed in the same turn: the choice was made "
+                                           f"without the card", "T8-choice-without-card"))
+    return out
+
+
 def phase_known(phase):
     return bool(phase) and phase not in ("setup", "premiere")
 
@@ -175,6 +198,7 @@ def judge_run(turns, table=None):
         findings.append({"id": c["id"], "turn": c["id"].split("[")[1].rstrip("]"), "check": "S1", "category": "stalls", "severity": "fail", "detail": c["detail"]})
     for c in lc.detect_livelock(turns):
         findings.append({"id": c["id"], "turn": c["id"].split("[")[1].rstrip("]"), "check": "L1", "category": "stalls", "severity": "fail", "detail": c["detail"]})
+    findings += card_bypass_findings(turns)
     findings += early_morning_findings(turns)
     findings += engine_moves_first_findings(turns)
     for c in lt.missing_results(turns) + lt.retcons(turns) + lt.time_findings(turns):
