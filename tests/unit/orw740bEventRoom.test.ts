@@ -29,6 +29,9 @@ function harness(seed: number, user: string) {
   return sb;
 }
 
+/** The session's live state without serialising the whole game (a snapshot() per step is what made this walk take ~29 s). */
+const liveOf = (s: unknown): { hoh?: unknown; finished?: boolean; pending?: unknown } | undefined => (s as { live?: { hoh?: unknown; finished?: boolean; pending?: unknown } }).live;
+
 function resolveLegally(s: Pick<GameSession, "submitDecision">, p: NonNullable<AdvanceView["pending"]>): void {
   if (p.kind === "nominations") s.submitDecision({ kind: "nominations", choice: [p.options[0]!.id, p.options[1]!.id] });
   else if (p.kind === "veto-decision") s.submitDecision({ kind: "veto-decision", use: false });
@@ -56,14 +59,14 @@ describe("ORW-740b - the event room is ONE engine read", () => {
     const seen: Array<{ next: string; stage: string | undefined; said: string; named: string; seated: string | undefined }> = [];
     // the opening beats (premiere, the first HOH) run through the plain advance path, as in the 0118 tests
     for (let i = 0; i < 120; i++) {
-      if (s.perConversationClockLive() && s.snapshot().live?.hoh !== undefined) break;
+      if (s.perConversationClockLive() && liveOf(s)?.hoh !== undefined) break;
       const a = s.advanceGame();
       if (a.pending) resolveLegally(s, a.pending);
       if (a.finished) break;
     }
     let steps = 0;
     while (seen.length < 5 && steps++ < 1500) {
-      const live = s.snapshot().live;
+      const live = liveOf(s); // ORW-985: the adapter's own live state, not a full snapshot() copy per step
       if (!live || live.finished) break;
       const pend = live.pending as AdvanceView["pending"] | undefined | null;
       if (pend) { resolveLegally(s, pend); continue; }
