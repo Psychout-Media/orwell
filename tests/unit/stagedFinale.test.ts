@@ -48,8 +48,8 @@ const memo = new Map<string, { d: string; seed: number }>();
 function seatedAt(hoh: "player" | "npc", played = true): { s: Any; live: LiveSeasonState; d: string; seed: number } {
   const key = String(played);
   if (!memo.has(key)) {
-    // ORW-1088 / ORW-1100: the first seed whose Final 3 keeps the player for an NPC Final HOH is tried first (10 played, 17 headless, re-scanned after the gameplay merges moved the old 16/21; the scan walked up to ten full seasons, about 130 s); the range stays as it was and still decides.
-    const hint = played ? 10 : 17;
+    // ORW-1088 / ORW-1100: the first seed whose Final 3 keeps the player for an NPC Final HOH is tried first (10 played, 11 headless (ORW-985: 17 no longer keeps the player, so the scan walked 11 full seasons, ~150 s; 11 is the seed that scan settled on), re-scanned after the gameplay merges moved the old 16/21; the scan walked up to ten full seasons, about 130 s); the range stays as it was and still decides.
+    const hint = played ? 10 : 11;
     for (const seed of [hint, ...Array.from({ length: 25 }, (_, i) => i + 1).filter((x) => x !== hint)]) {
       if (memo.has(key)) break;
       const d = freshTmpDir("orwell-fin-");   // shared by every test of the file: removed at the end of the file

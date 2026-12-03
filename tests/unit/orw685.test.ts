@@ -144,5 +144,5 @@ describe("the disclosure spin through the session (played game)", () => {
       } else expect(voice).not.toContain("slants");
     }
     expect(slanted).toBeGreaterThan(0); // positive control: the path is reachable
-  });
+  }, 120_000); // ORW-985: a played game to a slanted confidence (~6 s alone, past the 30 s default under a loaded CI runner)
 });
