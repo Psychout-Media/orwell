@@ -136,6 +136,12 @@ IMAGE_BEAT_SPACING_S = 0.25
 # the fix only stops the front-end over-firing INTO it.
 IMAGE_BEAT_PER_TURN_CAP = 3  # == IMAGE_BUDGET.perTurnCap (src/engine/imageConstants.ts)
 
+# ORW-1216: shown-beats the engine's per-turn image budget refused. A refused beat is PENDING, not lost: the portrait is
+# on disk and shown, only its player-witnessed beat has not been recorded. The refused beat and the rest of that burst
+# wait here (memory-only; the reconcile sweep drains at most the per-turn cap each pass, and a drain the engine refuses
+# again simply waits for the next turn). Keyed by safe user, insertion-ordered, de-duplicated by houseguest id.
+_PENDING_BEATS: dict = {}
+
 # ORW-1386: before the first competition the engine does not meter a houseguest's FIRST re-shoot; the ones already sent, per (user, cast epoch, houseguest).
 _FIRST_RESHOOT_SENT: set = set()
 
@@ -3438,6 +3444,43 @@ async def cast_look_pass(prompts: list, user: Optional[str]) -> dict:
     return out
 
 
+def _defer_image_beats(user: Optional[str], beats: list) -> None:
+    """ORW-1216: park shown-beats the engine's per-turn budget refused; they are recorded by a later drain. De-duplicated by houseguest id."""
+    queue = _PENDING_BEATS.setdefault(_safe_user(user), [])
+    have = {h for h, _ in queue}
+    for hid, ref in beats:
+        if str(hid) not in have:
+            queue.append((str(hid), ref))
+            have.add(str(hid))
+
+
+def pending_image_beats(user: Optional[str]) -> list:
+    """The houseguest ids whose shown-beat is waiting for budget (a read for tests and the admin view)."""
+    return [h for h, _ in _PENDING_BEATS.get(_safe_user(user), [])]
+
+
+async def drain_pending_image_beats(user: Optional[str]) -> int:
+    """ORW-1216: record the parked shown-beats, at most the engine's per-turn cap per pass, oldest first. A beat the engine refuses again goes back
+    to waiting (`_record_image_beats` re-parks it and the rest), so a drain inside the same turn costs one refused call, never a lost beat.
+    Returns how many were attempted. Never raises."""
+    safe = _safe_user(user)
+    queue = _PENDING_BEATS.get(safe)
+    if not queue:
+        return 0
+    batch, rest = queue[:IMAGE_BEAT_PER_TURN_CAP], queue[IMAGE_BEAT_PER_TURN_CAP:]
+    _PENDING_BEATS[safe] = []
+    try:
+        await _record_image_beats(batch, user)
+    except Exception as e:  # failsoft-ok: best-effort-enrichment (a drain failure re-parks the batch; the portraits themselves are already shown)
+        logger.info("[portraits] pending image-beat drain for %s failed: %s", safe, e)
+        _defer_image_beats(user, batch)
+    # whatever the engine refused again was re-parked (oldest first); the beats this pass never reached follow it
+    reparked = _PENDING_BEATS.get(safe, [])
+    _PENDING_BEATS[safe] = []
+    _defer_image_beats(user, reparked + rest)
+    return len(batch)
+
+
 async def _record_image_beats(shown: list, user: Optional[str],
                               metered_ids: Optional[set] = None) -> None:
     """Record each shown portrait as a player-witnessed beat (best-effort).
@@ -3467,7 +3510,7 @@ async def _record_image_beats(shown: list, user: Optional[str],
     seen: set = set()
     ordered = [(h, r) for h, r in shown if not (h in seen or seen.add(h))]
     fired = 0
-    for hid, ref in ordered:
+    for idx, (hid, ref) in enumerate(ordered):
         is_metered = _safe_id(str(hid)) in metered
         first_key = (str(user), epoch, _safe_id(str(hid)))
         free_first = is_metered and early and first_key not in _FIRST_RESHOOT_SENT  # ORW-1386
@@ -3490,12 +3533,18 @@ async def _record_image_beats(shown: list, user: Optional[str],
             # a genuine engine/transport fault — the portrait shows but its player-witnessed beat was lost.
             # Surface it RED (not the raw IO tap's generic row — a classified beat-loss anomaly).
             logger.info("[portraits] record_image_beat(%s) failed: %s", hid, e)
+            budget_refused = "image budget exhausted" in str(e)
             try:
                 from src import log_rings
-                _cls = "portraits:image-budget-refused" if "image budget exhausted" in str(e) else "portraits:image-beat-record-failed"  # ORW-1022: a budget refusal is its own counted class
-                log_rings.record_soft_failure(_cls, e, corrected="portrait-shown-beat-skipped", user=user)
+                _cls = "portraits:image-budget-refused" if budget_refused else "portraits:image-beat-record-failed"  # ORW-1022: a budget refusal is its own counted class
+                log_rings.record_soft_failure(_cls, e, corrected=("portrait-shown-beat-pending" if budget_refused else "portrait-shown-beat-skipped"), user=user)
             except Exception:  # pragma: no cover — failsoft-ok: recorder-self
                 pass
+            if budget_refused:
+                # ORW-1216: the engine's cap holds for the rest of this turn, so every later beat of the burst would be refused too
+                # (24 refusals in 9 minutes in production). Keep this beat and the rest PENDING (the sweep records them on later turns) and stop firing.
+                _defer_image_beats(user, ordered[idx:])
+                return
         else:
             if free_first:
                 _FIRST_RESHOOT_SENT.add(first_key)
@@ -4243,6 +4292,7 @@ async def reconcile_once() -> dict:
     for safe, raw in list(_SEEN_USERS.items()):
         try:
             results[safe] = await _reconcile_user(raw)
+            await drain_pending_image_beats(raw)  # ORW-1216: shown-beats the per-turn budget deferred
         except Exception as e:  # failsoft-ok: best-effort-enrichment (per-user reconcile isolation — a user's sweep crash retries next interval; its engine reads are IO-tapped RED and the on-disk portraits stand)
             logger.info("[portraits] reconcile for %s failed: %s", safe, e)
             results[safe] = None
@@ -4331,6 +4381,7 @@ def scrub_user(user: Optional[str]) -> None:
 
     # M1-9: a new season is a fresh verdict — never carry a "failing" flag across resets.
     _LAST_RUN_OUTCOME.pop(_safe_user(user), None)
+    _PENDING_BEATS.pop(_safe_user(user), None)  # ORW-1216: a new season's cast has its own beats
     d = user_portrait_dir(user)
     try:
         if d.exists():
