@@ -1,25 +1,32 @@
 import { describe, it, expect } from "vitest";
-import { playSeason } from "../support/whatFired/player";
-import { playerOutReason } from "../../src/engine/inHouse";
+import { playedGame } from "../support/playedGame";
+import { PLAYER } from "../../src/domain/ids";
 
 /**
- * ORW-1120 REAL PATH: a season played by the scripted talking player who is evicted (seed 5, survive off; nothing set by hand). While the player is in the house,
- * houseguests do want to approach them; once the player is out (the spectator's watch) and after the crown, socialInitiatives returns no one. Roles only.
+ * ORW-1120 REAL PATH, rebuilt on a constructed state (ORW-1401; it played a whole 2500-message season to seed 5 to see the player evicted, about 500 s). The claim: while the player is in the house,
+ * houseguests do want to approach them; once the player is out (evicted: the spectator's watch) and after the crown, `socialInitiatives` returns no one. A played game is driven to a moment where
+ * approaches exist; then the player's departure is planted in the engine's own state (the player in the eviction order; then the season finished) and the same read is repeated, with the control that
+ * undoing the plant brings the approaches back, so the zero is the departure's doing and not an empty house. Roles only.
  */
 describe("nobody wants to approach a player who has left the house (played)", () => {
-  it("approaches while in the house; none while out, none after the crown", async () => {
-    let inHouse = 0, outReads = 0, outApproaches = 0, afterCrown = -1;
-    const rec = await playSeason({ seed: 5, user: "wf-1120", maxMessages: 2500,
-      watch: ({ sess }) => {
-        const s = sess as any;
-        const n = (s.socialInitiatives() as unknown[]).length;
-        if (s.live && (playerOutReason(s.live) !== undefined || s.live.finished)) { outReads++; outApproaches += n; } else inHouse += n;
-        return false;
-      },
-      after: ({ sess }) => { afterCrown = ((sess as any).socialInitiatives() as unknown[]).length; } });
-    expect(outReads, "the player was out of the house for part of the season").toBeGreaterThan(0);
-    expect(inHouse, "positive control: houseguests approached the player while they were in the house").toBeGreaterThan(0);
-    expect(outApproaches, "no approach while the player is out").toBe(0);
-    if (rec.finished) expect(afterCrown, "no approach after the crown").toBe(0);
-  }, 1_200_000);
+  it("approaches while in the house; none while out, none after the crown", () => {
+    const g = playedGame({ seed: 5, user: "wf-1120" });
+    const s = g.s as any;
+    const n = (): number => (s.socialInitiatives() as unknown[]).length;
+    g.playUntil(() => n() > 0, 400, "a houseguest wanting to approach the player");
+    const inHouse = n();
+    expect(inHouse, "positive control: houseguests approach the player while they are in the house").toBeGreaterThan(0);
+
+    const live = s.live as { evictionOrder: string[]; finished?: boolean };
+    const order = live.evictionOrder;
+    live.evictionOrder = [...order, PLAYER];
+    expect(n(), "no approach while the player is out (evicted)").toBe(0);
+    live.evictionOrder = order;
+    expect(n(), "control: with the player back in the house the same read approaches again").toBe(inHouse);
+
+    live.finished = true;
+    expect(n(), "no approach after the crown").toBe(0);
+    live.finished = false;
+    expect(n(), "control: unfinished again, approaches return").toBe(inHouse);
+  }, 300_000);
 });
