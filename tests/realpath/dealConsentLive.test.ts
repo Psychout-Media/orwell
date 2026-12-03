@@ -69,8 +69,6 @@ describe("NPC deal consent REAL PATH: the engine decides from each houseguest's 
       expect(JSON.stringify(r)).not.toMatch(/\d\.\d/);
     }
     for (const n of no) expect(["distrust", "threat", "grudge", "targeted", "opposed", "cost"]).toContain(n.real);
-    const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
-    expect(mean(yes.map((n) => warmth(g, n))), "the ones who agreed read the player warmer than the ones who refused").toBeGreaterThan(mean(no.map((n) => warmth(g, n.npc))));
     // the tool boundary: one more refusal, asked the way the front end asks
     const refuser = no[0]!.npc;
     const viaTool = (await g.sb.mcp.player.callTool("makeDeal", { with: refuser, kind: "safety", terms: "t" })) as DealRefusal;
@@ -78,6 +76,19 @@ describe("NPC deal consent REAL PATH: the engine decides from each houseguest's 
     expect(viaTool.reason).not.toMatch(/^(distrust|threat|targeted|grudge|opposed|cost)$/);
     expect(g.s.makeDeal(req("nobody-here"))).toBeNull();
     expect(g.s.makeDeal(req(PLAYER))).toBeNull();
+  }, 300_000);
+
+  it("the warmer the read, the likelier yes: houseguests who read the player warm all agree and ones who read them cold all refuse (constructed reads, ORW-1428)", () => {
+    // A played week-2 house, then each houseguest's read of the player is SET to the extremes (the edge the engine itself writes), so no seed has to land a house with both answers.
+    const g = weekTwo(5, "dcl-warm-cold");
+    const npcs = g.s.livingIds().filter((id) => id !== PLAYER);
+    const warm = npcs.filter((_, i) => i % 2 === 0), cold = npcs.filter((_, i) => i % 2 === 1);
+    for (const n of warm) { const e = g.sb.engine.relationships.edge(n, PLAYER); e.trust = 1; e.affinity = 1; e.threat = 0; }
+    for (const n of cold) { const e = g.sb.engine.relationships.edge(n, PLAYER); e.trust = 0; e.affinity = 0; e.threat = 1; }
+    const { yes } = askEveryone(g);
+    expect(warm.length).toBeGreaterThan(0); expect(cold.length).toBeGreaterThan(0);
+    expect(yes.filter((n) => warm.includes(n)).length, "warm houseguests agree").toBe(warm.length);
+    expect(yes.filter((n) => cold.includes(n)).length, "cold houseguests refuse").toBe(0);
   }, 300_000);
 
   it("ORW-1095 regression seeds 1, 2 and 6: a refusal folds nothing even where a tracked sighting is about to decay (the read, not the refusal, prunes it)", () => {

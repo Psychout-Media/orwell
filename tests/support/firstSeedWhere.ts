@@ -148,7 +148,7 @@ function logMiss(scan: SeedScan, n: number): void {
   let testPath = "", testName = "";
   try { const st = expect.getState(); testPath = st.testPath ? relative(process.cwd(), st.testPath) : ""; testName = st.currentTestName ?? ""; } catch { /* outside a test */ }
   if (!testPath) return;
-  appendFileSync(file, JSON.stringify({ file: testPath, test: testName, key: catalogKey(scan), what: scan.what, n, from: scan.from, to: indexTo(scan) }) + "\n");
+  appendFileSync(file, "\n" + JSON.stringify({ file: testPath, test: testName, key: catalogKey(scan), what: scan.what, n, from: scan.from, to: indexTo(scan) }) + "\n"); // ORW-1445: every record starts with a newline, so a torn tail left by a killed process cannot glue onto it
 }
 const recordDir = (): string | undefined => process.env.ORWELL_SEED_CATALOG_RECORD || undefined;
 /** Nightly: append what this scan found (`<dir>/catalog-<pid>.jsonl`, one line per scan); the job merges the lines into the catalog. */
@@ -156,7 +156,7 @@ function recordFound(scan: SeedScan, seeds: number[], all = false): void {
   const dir = recordDir();
   if (!dir || !scan.what) return;
   mkdirSync(dir, { recursive: true });
-  appendFileSync(join(dir, `catalog-${process.pid}.jsonl`), JSON.stringify({ key: catalogKey(scan), seeds: all ? seeds : seeds.slice(0, RECORD_SEEDS) }) + "\n");
+  appendFileSync(join(dir, `catalog-${process.pid}.jsonl`), "\n" + JSON.stringify({ key: catalogKey(scan), seeds: all ? seeds : seeds.slice(0, RECORD_SEEDS) }) + "\n");
 }
 
 export function seedOrder(scan: Pick<SeedScan, "from" | "to" | "hint"> & Partial<Pick<SeedScan, "what" | "sandbox">>): number[] {

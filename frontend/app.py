@@ -426,6 +426,10 @@ if AUTH_ENABLED:
 else:
     logger.info("Auth middleware disabled (set AUTH_ENABLED=true to enable)")
 
+# ORW-1050: outermost, so the duration covers auth + every inner middleware.
+from core.middleware import AccessTimingMiddleware
+app.add_middleware(AccessTimingMiddleware)
+
 # ========= STATIC FILES =========
 os.makedirs(STATIC_DIR, exist_ok=True)
 

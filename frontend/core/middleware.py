@@ -455,3 +455,46 @@ def tls_mode_from_env(env=None) -> str:
     env = os.environ if env is None else env
     mode = (env.get("ORWELL_TLS_MODE") or "off").strip().lower()
     return mode if mode in ("off", "local") else "off"
+
+
+# ORW-1050: per-request timing + unhandled-500 traceback.
+# uvicorn's access line carries no duration and a route that raised left no cause in the
+# journal. Pure ASGI (not BaseHTTPMiddleware) so streaming responses are not buffered.
+# Logs ONLY method, path (no query string), status and elapsed ms: no bodies, headers,
+# tokens or user identifiers.
+import logging as _logging
+import time as _time
+
+_access_log = _logging.getLogger("orwell.access")
+SLOW_REQUEST_SECONDS = 2.0
+
+
+class AccessTimingMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        start = _time.perf_counter()
+        status = {"code": 0}
+
+        async def _send(message):
+            if message.get("type") == "http.response.start":
+                status["code"] = message.get("status", 0)
+            await send(message)
+
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+        try:
+            await self.app(scope, receive, _send)
+        except Exception:
+            ms = (_time.perf_counter() - start) * 1000.0
+            _access_log.error(
+                "%s %s -> 500 unhandled exception in %.0f ms", method, path, ms, exc_info=True
+            )
+            raise
+        ms = (_time.perf_counter() - start) * 1000.0
+        level = _logging.WARNING if ms >= SLOW_REQUEST_SECONDS * 1000 else _logging.INFO
+        _access_log.log(level, "%s %s -> %s in %.0f ms", method, path, status["code"], ms)

@@ -287,6 +287,7 @@ import { buildPortraitPrompt, buildCastPortraitPrompts, physicalFacetToAppearanc
 import { STYLE_ANCHOR_VARIANTS } from "../../engine/imageConstants";
 import { planEntrances, toastSpeakers, nextToastRelease, TOAST_BATCH, PREMIERE_FIRST_READ, MEET_FIRST_IMPRESSION, firstImpressionLean, meetMannerOf } from "../../engine/premiereEntrances";
 import type { Houseguest } from "../../engine/characterFactory";
+import { dealBornAbroad } from "../../engine/bornAbroad";
 import { startNewGame, resolveStrategyStyle, repairPlayerStrategyStyle, hashSeed, isPlausibleArchetype, strengthTier, dispositionOf, archetypeMenace, ARCHETYPES, VOL_OF, articleFor } from "../../engine/characterFactory";
 import type { Disposition } from "../../engine/characterFactory";
 import type { GameHouse, StrategyStyle, Soul, HiddenElement, Character } from "../../engine/characterFactory";
@@ -380,12 +381,17 @@ import {
   type FinaleProgress, type EvictionProgress, type DailyRecapHook,
 } from "../../engine/liveSeason";
 import { buildBeatAnnouncements, announcementHeadline, type BeatAnnouncement } from "../../engine/beatAnnouncement";
-import { genCompetitionsEnvDefault } from "../../engine/genCompetitionConstants";
 import { themeForWeek, applyTheme } from "../../engine/competitionThemes";
 import { sideStream, type WorldAvoid } from "../../engine/data/composedFloor";
 import type { HouseTheme } from "../../engine/data/houseThemes";
 import { ANCHOR_WORDS } from "../../engine/data/anchorWords";
 import { HOUSE_ROOMS as HOUSE_ROOM_IDS } from "../../domain/house";
+/** ORW-1423: (re)deal a houseguest's birth place from their current heritage and age; absent when born in the 50 states. */
+function setBornAbroad(n: Houseguest, seed: number): void {
+  const b = dealBornAbroad(seed, n.id, n.character.ethnicity, n.character.age);
+  if (b) n.character.bornAbroad = b;
+  else delete n.character.bornAbroad;
+}
 const normTitle = (t: string): string => t.toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
 import type { CompetitionDef } from "../../engine/competitionLibrary";
 import { formatClockLabel, formatClockBandLabel, restStatusFor, TIME_OF_DAY_LABEL, DAY_START, WAKE_HOUR, isEarlyMorning, dozesBackToBed, phaseForHour, DAY_END_HOUR, awakeSet, bedtimeDepthFor, socialSwayScale, soreSwayScale, CONFLICT_BEDTIME_DRAIN, BEDTIME_DEPTH_FLOOR, accrueFatigue, combinedRestDeficit, eventSpanHours, CLOCK, SCENE, type ConversationKind } from "../../engine/timeOfDay";
@@ -3656,12 +3662,12 @@ export class GameSessionAdapter implements GameSession {
   private dayBreakFatigueEnabled = flagDefaultOn("ORWELL_DAYBREAK_FATIGUE"); // ORW-856
   setDayBreakFatigueEnabled(on: boolean): void { this.dayBreakFatigueEnabled = on; }
   /**
-   * Feature #1400 — generative competition design. default OFF: on only with `ORWELL_GEN_COMPETITIONS=1` (its env
-   * default, read by `genCompetitionsEnvDefault`; ORW-748 corrected this line, which said ON): when off, `competitionStagingView` returns null and `recordCompetitionFiction` refuses, so
+   * Feature #1400 — generative competition design. default ON (ORW-748; `ORWELL_GEN_COMPETITIONS=0` turns it off; its env
+   * default is `flagDefaultOn`): when off, `competitionStagingView` returns null and `recordCompetitionFiction` refuses, so
    * NO fiction is ever authored/stored ⇒ the deterministic 0042 library floor stands, byte-identical to
    * the pre-feature model (the `genCompetitionNeutral` proof pins it). Flipped by a test's setter (below).
    */
-  private genCompetitionsEnabled = genCompetitionsEnvDefault();
+  private genCompetitionsEnabled = flagDefaultOn("ORWELL_GEN_COMPETITIONS");
   /** The DEDICATED jury-house rng tick counter — jury-house draws fork off the game seed + this, NEVER the
    * orchestrator's shared society/competition/vote stream, so even with the layer ON the main house's seeded
    * outcomes stay in phase (only the hidden finale lean changes). Persisted so the stream is restart-stable. */
@@ -6184,6 +6190,8 @@ export class GameSessionAdapter implements GameSession {
       if (pub.name !== undefined && !this.introducedNames.has(n.id)) this.renameHouseguest(n, pub.name);
       if (proposed[n.id]) applied++;
     }
+    // ORW-1423: the birth place follows the final heritage and age, so re-deal it after the fold (its own per-houseguest stream).
+    for (const n of ctx.npcs) setBornAbroad(n, ctx.seed);
 
     // HIDDEN — rebuild the AUTHORITATIVE private-orientation map (engine-only; the in-memory map drives
     // 0059 showmance eligibility + persists in the snapshot, never the Vault audit copy). The private-
@@ -8908,6 +8916,12 @@ export class GameSessionAdapter implements GameSession {
     }
     for (const [id, k] of Object.entries(live.approachAsked ?? {})) {
       if (k.answered !== true && this.absHour() - k.shownAt < DESIRE.cooldownHours * (1 + k.n)) out.add(id as EntityId);
+    }
+    // ORW-1006: a houseguest whose step AIMED AT the player has surfaced (a `shown` record) and is still waiting for the player's answer is held the same way (one approach cooldown, never longer), so the
+    // answer reaches them in the room it was addressed in. Without the hold the engine's own movement could take them elsewhere before the reply: the answer then names someone placed in another room (a phantom
+    // witness, BL-014, refused on purpose), the record closed as ignored and the fight folded days after a kind answer.
+    for (const r of live.aimedAtPlayer ?? []) {
+      if (r.status === "shown" && this.absHour() - r.hour < DESIRE.cooldownHours) out.add(r.actor);
     }
     return out;
   }
@@ -12825,6 +12839,7 @@ export class GameSessionAdapter implements GameSession {
       presentation: n.character.presentation,
       ...(n.character.vocation !== undefined ? { vocation: n.character.vocation } : {}),
       ...(n.character.hometown !== undefined ? { hometown: n.character.hometown } : {}),
+      ...(n.character.bornAbroad !== undefined ? { bornAbroad: { ...n.character.bornAbroad } } : {}), // ORW-1423
       ...(n.character.demeanor !== undefined ? { demeanor: n.character.demeanor } : {}),
       ...(n.character.identityConcept !== undefined ? { identityConcept: n.character.identityConcept } : {}),
       ...(n.character.biography !== undefined ? { biography: n.character.biography } : {}),
@@ -13192,6 +13207,8 @@ export class GameSessionAdapter implements GameSession {
       // name-keyed deep layer (and the outcome stream it feeds) stays byte-identical. (See pendingRenames.)
       if (pub.name !== undefined) this.pendingRenames[n.id] = pub.name;
     }
+    // ORW-1423: dealt once the heritage and age are final, on its own per-houseguest side stream.
+    for (const n of this.house.npcs) setBornAbroad(n, seed);
     // HIDDEN — engine-only, sealed off the player AND admin (a private orientation is a secret).
     this.privateOrientations = { ...layer.privateOrientations };
     // Full-fidelity recall + persistence (L27b): record each private orientation into the NPC's
@@ -26269,6 +26286,7 @@ export class GameSessionAdapter implements GameSession {
         // vocation/hometown instead of inventing (and mirroring the player's). Public, Vault-free.
         ...(n.character.vocation !== undefined ? { vocation: n.character.vocation } : {}),
         ...(n.character.hometown !== undefined ? { hometown: n.character.hometown } : {}),
+        ...(n.character.bornAbroad !== undefined ? { bornAbroad: { ...n.character.bornAbroad } } : {}), // ORW-1423: where they were born, a public fact
         // L28 (voice register): the STORED observable demeanor — the narrator voices THIS so the cast
         // is not a room of identical warm professionals. Public, Vault-free.
         ...(n.character.demeanor !== undefined ? { demeanor: n.character.demeanor } : {}),

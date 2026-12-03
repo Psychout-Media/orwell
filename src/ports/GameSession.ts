@@ -1,3 +1,4 @@
+import type { BornAbroad } from "../engine/bornAbroad";
 import type { EntityId } from "../domain/ids";
 import type { Room } from "../domain/house";
 import type { PhysicalCharacteristics } from "../domain/physicalCharacteristics";
@@ -132,6 +133,8 @@ export interface HouseguestCard {
    */
   vocation?: string;
   hometown?: string;
+  /** ORW-1423: born outside the 50 states and DC: the place and the age they came (Puerto Rico: `island`, moved to the mainland). Absent when born in the 50 states. Public. */
+  bornAbroad?: BornAbroad;
   /**
    * The observable public DEMEANOR / voice register (L28) — how this houseguest comes across in the
    * room (blunt, deadpan, anxious, grandiose…). Public, Vault-free: the narrator voices THIS stored
