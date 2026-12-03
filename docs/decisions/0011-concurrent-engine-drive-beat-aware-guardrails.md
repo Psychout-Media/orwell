@@ -154,10 +154,7 @@ engine change. Any tab may still SEND anytime and turns still serialize (0064 un
 
 **Verification 2026-12-03 (ORW-748), per item above:**
 
-- *Guardrail-cascade total cap:* **not built (ORW-1433).** The nudge families each carry a per-turn cap of 1
-  (`frontend/src/agent_loop.py:1642`, `:3683`, `:4244`, `:4695`, `:9623`, `:9624`), the loop-breaker only counts
-  repeated identical calls with no text (`agent_loop.py:15001`), and the only aggregate bound is the hard
-  `MAX_AGENT_ROUNDS = 50` (`frontend/src/agent_tools.py:25`). There is no single cap on total guardrail re-prompts.
+- *Guardrail-cascade total cap:* **built (ORW-1433).** One per-turn counter, `_guardrail_reprompts`, against `_MAX_GUARDRAIL_REPROMPTS_PER_TURN = 6` (`frontend/src/agent_loop.py`), spent by the soft re-prompts: the intent-without-action, blank-turn, question-cut, scene-cut, advance stall text, NPC-approach, post-season re-approach and premiere-opener nudges. Once spent, further soft nudges are skipped and the turn finishes on what it has (the blank-turn path still ends on its double-blank fallback, so a reply is always delivered); a skipped nudge is not counted or noted as a belt fire. The engine-progress forces (forced advance, forced `createCharacter`, the anti-stale release, the loop-breaker) and the casting-finalize ladder stay exempt, each already bounded on its own. Gate: `frontend/tests/test_orw1433_guardrail_total_cap.py`. Per-family caps of 1 and `MAX_AGENT_ROUNDS = 50` are unchanged.
   Left open (roadmap R3).
 - *Unmount suppressed round bubbles:* **true, by a different route.** #829 turn-coalescing no longer mints a per-round
   bubble; an empty round drops its segment (`frontend/static/js/chat.js:2119`). Pinned by
