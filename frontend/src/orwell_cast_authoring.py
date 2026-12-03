@@ -167,6 +167,15 @@ _SYSTEM = R.render(
 _RESPONSE_FORMAT = {"type": "json_object"}
 
 
+
+def born_abroad_line(b) -> str:
+    """ORW-1423: the engine's public born-abroad facet as a plain line ("born in Mexico, came to the US at 9"); "" when absent."""
+    if not isinstance(b, dict) or not isinstance(b.get("place"), str) or not isinstance(b.get("arrivedAge"), int):
+        return ""
+    if b.get("island"):
+        return f"born in {b['place']}, moved to the mainland at {b['arrivedAge']}"
+    return f"born in {b['place']}, came to the US at {b['arrivedAge']}"
+
 def _response_format_for(messages) -> Optional[dict]:
     """ORW-391: JSON mode only for a prompt that asks for JSON. DeepSeek (the OOB utility model) answers 400 "Prompt must contain the word 'json'" to a json_object request whose prompt does not, and the shared utility fn
     is also used for PROSE calls (the ORW-271 day condense): that call failed after every bedtime and the day was never condensed. Any message mentioning "json" (any case) keeps the format exactly as before."""
@@ -2487,6 +2496,11 @@ def build_authoring_messages(npc: dict, taken: Optional[dict] = None,
         for k in ("name", "age", "vocation", "hometown", "archetype", "demeanor", "presentation", "appearance", "ethnicity", "genderPresentation", "voice", "physicalCharacteristics", "background", "identityConcept")  # ORW-431: the earlier writer's text is shown as fact to keep
         if npc.get(k) is not None
     }
+    # ORW-1423: where the houseguest was born when it was outside the 50 states, and the age they came; the engine deals it from
+    # the heritage, so the biography must not have them grow up somewhere else.
+    born = born_abroad_line(npc.get("bornAbroad"))
+    if born:
+        skeleton["bornAbroad"] = born
     gp = npc.get("genderPresentation")
     pronoun_rule = (
         f" This houseguest's PINNED gender presentation is '{gp}' — every self-reference in the biography, "

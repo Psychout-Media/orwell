@@ -1,3 +1,4 @@
+import { bornAbroadLine } from "./bornAbroad";
 import type { GameStateView } from "../ports/GameSession";
 import { WALKABLE_ROOMS, roomDisplayName } from "../domain/house";
 import { ARCHETYPES, ALL_STRATEGY_STYLES } from "./characterFactory";
@@ -1372,7 +1373,7 @@ export function renderGameContext(view: GameStateView): string {
       h.voice,
       // L28: the STORED concrete backstory facets — voice THESE (a real, diverse cast), never invent
       // or mirror the player's job/hometown. Origin colors who they ARE; the game still happens in LA.
-      [h.vocation, h.hometown && `from ${h.hometown}`].filter(Boolean).join(", "),
+      [h.vocation, h.hometown && `from ${h.hometown}`, h.bornAbroad && bornAbroadLine(h.bornAbroad)].filter(Boolean).join(", "), // ORW-1423: where they were born
       h.background,
       // 0058: the STORED public biography — voice THIS established backstory, never invent (and drift)
       // one. It is the presentable §3 backstory; the hidden secrets/goals never appear here (the wall).

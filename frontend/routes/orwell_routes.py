@@ -728,7 +728,7 @@ _BROWSER_HEALTH_SHAPE = {"integrityRefusal": _T, "engine": _T, "reconnecting": _
 #   /dossier (orwellDossier): already built field by field (`_public_persona`, `_public_deal`, `_public_alliance`, `_public_beat`); the shape holds the whole payload to it.
 _BROWSER_DOSSIER_SHAPE = {
     "found": _T, "id": _T, "name": _T, "status": _T, "isPlayer": _T, "portrait": _T, "met": _T,
-    "persona": {"background": _T, "vocation": _T, "hometown": _T, "age": _T, "demeanor": _T, "biography": _T},
+    "persona": {"background": _T, "vocation": _T, "hometown": _T, "bornAbroad": _T, "age": _T, "demeanor": _T, "biography": _T},
     "history": [{"id": _T, "ts": _T, "type": _T, "content": _T}],
     "deals": [{"id": _T, "parties": [_NAMED], "kind": _T, "terms": _T, "status": _T}],
     "alliances": [{"id": _T, "name": _T, "members": [_NAMED], "youAreFounder": _T}],
@@ -1094,6 +1094,10 @@ _PERSONA_FIELDS = (
 
 def _public_persona(card: dict) -> dict:
     out = {k: card.get(k) for k in _PERSONA_FIELDS if card.get(k) not in (None, "")}
+    # ORW-1423: the born-abroad facet, as its plain line (absent for someone born in the 50 states).
+    born = orwell_cast_authoring.born_abroad_line(card.get("bornAbroad"))
+    if born:
+        out["bornAbroad"] = born.removeprefix("born in ")  # under the label "Born": "Mexico, came to the US at 9"
     # Review of #2788: a card saved before ORW-458 can carry the generated suffix "a nurse who plays as a villain" in its background; the dossier never shows the label.
     bg = out.get("background")
     if isinstance(bg, str):
