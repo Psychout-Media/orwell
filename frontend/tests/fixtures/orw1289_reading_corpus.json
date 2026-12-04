@@ -1,0 +1,2452 @@
+{
+ "about": "ORW-1289 (TC-3.1 criterion 2): 200 player messages taken from the dev practice seasons (fable-play 1-4; never from production), houseguest names replaced by roles, hand-labelled with the acts the player performs, in order. `acts[i].kind` is a TC-3.1 proposal kind; `room` is the room the act is about; `to` is the role the act is directed at. The gate scores the FIRST act: kind and room must match.",
+ "rows": [
+  {
+   "text": "\"I'm all right, Role Alpha. Good luck - I mean that.\" I hug her and we walk into the living room together for the eviction.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "living-room"
+    }
+   ]
+  },
+  {
+   "text": "I head out to the backyard for the HOH competition and give it everything I have.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "backyard"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I go to the kitchen.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "text": "I walk into the kitchen and introduce myself to whoever's in there. Hi, I'm Role Alpha - paramedic, Denver. And you are?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Good to know, Role Alpha, I'd rather have loud and honest than polite and sneaky. I go downstairs to the dining table and sit down with Role Bravo. Role Bravo, morning. What were you and Role Charlie looking at earlier?",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "dining-room"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Everyone's here. Let's start the Head of Household competition - I compete.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, you have my vote - nothing else to add. I walk to the living room for the veto ceremony.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "move",
+     "room": "living-room"
+    }
+   ]
+  },
+  {
+   "text": "To the producer: Last and fifth can't both be true, but fine. I'll respect it: one sentence to Role Alpha, congratulations, and I leave him be till tomorrow. Then I leave the Diary Room and walk to the living room.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Thanks, all of you. I'm heading in. I go to the Diary Room and sit down: Producer, straight question. Who in this house is targeting me right now, and does anyone in there actually dislike me?",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "diary-room"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, understood, and for what it's worth I believed that from the start. I step out to the backyard for some air.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "backyard"
+    }
+   ]
+  },
+  {
+   "text": "I go to the Diary Room and sit down. \"You asked for a word. Here's mine: nine people voted out my ally after six of them told her to her face they'd keep her. I kept my word. This week I want HOH, and I want to know who lied.\"",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "diary-room"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I get up, go to the kitchen and make coffee, and wait there one hour for people to come through.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I wait until the eviction, then walk to the lounge and take my seat.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    },
+    {
+     "kind": "move",
+     "room": "lounge"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, welcome, I'm Role Bravo. I'm going to step out to the backyard and see who's out there that I haven't met.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "move",
+     "room": "backyard"
+    }
+   ]
+  },
+  {
+   "text": "I walk downstairs to the kitchen and start a pot of coffee.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "text": "Thanks, Role Alpha. I go to the kitchen and ask Role Bravo how she is feeling about the vote and whether she has counted seven.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Diary Room can wait. Role Alpha, Role Bravo, Role Charlie, plain question while it's the four of us and Role Delta: if the veto isn't used and it stays Role Echo and Role Foxtrot, who are you each voting out? I haven't decided and I'd rather not be the surprise vote.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo",
+    "Role Foxtrot"
+   ],
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "text": "I go to the bathroom and ask Role Alpha if we're keeping last week's deal for this week: no nominating each other, no voting each other out, and we tell each other what we hear.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "bathroom"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I head down to the lounge with everyone for the nomination ceremony.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "lounge"
+    }
+   ]
+  },
+  {
+   "text": "I go to the Diary Room. \"It's Role Alpha, not Role Bravo. Short version: Role Charlie won the veto and says she won't use it, which I don't believe. I want Role Delta to stay and I'm scared of being the replacement. What did you want to ask?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "diary-room"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I walk into the kitchen. \"Role Alpha, Role Bravo - you asked for both of us in one room. Can I borrow you two in the dining room for two minutes?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I follow Role Alpha inside to wherever he went and close the door. \"All right, a room with a door. Role Bravo or Role Charlie, where are you?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "to": "Role Alpha"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"Understood, Role Alpha. It's mine to carry.\" I excuse myself and go to the Diary Room.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "move",
+     "room": "diary-room"
+    }
+   ]
+  },
+  {
+   "text": "I go to the living room and ask Role Alpha where he is on Role Bravo versus Role Charlie.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "living-room"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I noticed the room go quiet and I won't pretend I didn't. Role Alpha, can I have five minutes alone with you in the backyard? If my name came up, I'd rather hear it from you.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I go to the backyard and ask Role Alpha how he is feeling about the week.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "backyard"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I go to the backyard and ask Role Alpha how she is feeling about the vote and whether she has counted seven.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "backyard"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I go to the living room and tell Role Alpha he has my vote to stay, and that I'll play to win the veto for him if I'm drawn.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "living-room"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I go to the backyard and ask Role Alpha how she is feeling about the HOH competition.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "backyard"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I get up and go to the kitchen to make coffee and see who's about.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "text": "I go to the kitchen and ask Role Alpha if we're keeping last week's deal this week: no nominating each other, no voting each other out, and we share what we hear.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I go into the kitchen and ask Role Alpha quietly for five minutes out in the backyard, just the two of us. Role Alpha, what have you already decided for tonight? I'm not asking to carry it anywhere - I just don't want to be standing in the wrong place.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"Evening, all. Later.\" I go straight through to the dining room where Role Alpha is alone and sit across from him. \"Hey, stranger. I missed you today. Role Bravo told the whole pit 'Role Alpha's with me now' - what's that about? And how bad is my week looking?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "dining-room"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Role Bravo, same as the three times before: my vote keeps Role Alpha, and I respect you. Nothing's changed. Production's been asking for me, so I go to the Diary Room, sit down, and stay in there for four hours.",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "move",
+     "room": "diary-room"
+    }
+   ]
+  },
+  {
+   "text": "I get up and go down to the kitchen to make coffee and see who's awake.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "text": "I go to the Diary Room. Producer, you wanted a word. While I'm here: is Role Alpha going to keep her word and leave me off the block, and what did the others write in their goodbye messages to Role Bravo?",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "diary-room"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I go to the Diary Room. Honest thinking: I think Role Alpha or Role Bravo is in danger tonight, and I intend to vote to keep whichever of my people goes up. That's it.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "diary-room"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I go to the Diary Room as asked. \"You wanted a word. Quick version: I'm trying to get Role Alpha and Role Bravo in one room so Role Alpha shakes on keeping us both safe, and people keep walking off mid-sentence. What did you want to ask me?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "diary-room"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I follow them in and take my place. I'm ready to compete - giving it everything.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I sleep until wake-up.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I get into my bunk and sleep until morning.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I go to sleep until morning.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "Wake me for the veto draw. I go to bed in the bedroom now.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I lie down and nap for five hours, until the veto ceremony is called.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I go to sleep for the night.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "Enough for today. I eat with Role Alpha, keep it light, then go to bed at ten and sleep until the house wakes up.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "Thanks, Role Bravo. The shape in my head: Role Charlie goes, Role Alpha stays, and you and I are fine. Goodnight. I turn off the lamp and sleep until wake-up.",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "\"Thanks, Role Alpha. Goodnight.\" I go to bed.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "Role Bravo: use it on me, and I'll owe you a week for real, the deal you took back. Role Alpha told me to my face I'm not his target. That's my whole ask. Then I say goodnight to the room, go to bed and sleep until morning.",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I wait four hours in bed, resting, until 8:20am.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I wait until 11pm and then go to bed.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I find Role Alpha and Role Bravo and tell them plainly that I misread Role Charlie's joke and I'm sorry I spread it. Then I hang out in the pit with everyone for a few hours until people start heading to bed.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "It came out right, Role Alpha. The list is short and it's earned, not handed out: be straight with me for a few days and I'll be straight with you. Role Bravo, same goes. I like this room. I'm going to get some sleep before the HOH. Goodnight, all. I go to bed.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "It is late. I go to my bed and go to sleep.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, my vote keeps you tomorrow - that's still true and will be true in the morning. I wait two hours, then sleep until wake-up.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I stay in bed and wait four hours until the house is up.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, I think she picks a loud name, not a quiet one, so stay boring. I'm heading to bed.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I go to the living room and look for Role Alpha.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "living-room"
+    },
+    {
+     "kind": "search"
+    }
+   ]
+  },
+  {
+   "text": "I get up, make coffee, and find Role Alpha. Role Alpha, last night you said Role Bravo's going after you. Who told you that, and what exactly did they say? I'd like to help before the ceremony.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"Good to know, thanks both.\" I wait until 11am, then I go find Role Alpha and ask him to talk alone.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"I'll tell you to your face if I hear your name, Role Alpha, that I can do.\" I look around. \"Where's Role Bravo this morning? He said he'd find me first thing.\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I go find Role Alpha and ask him, just the two of us: \"Last week's deal between us ran out with the week. Same terms this week? We don't nominate each other, we don't vote each other out, we tell each other what we hear.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "text": "Yes, Role Alpha. Still exactly what I told you. I go find Role Bravo wherever he is this morning and ask him quietly: Role Bravo, last check before tonight - you want Role Charlie out, yes? And is the house with you on it?",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I shake Role Bravo's hand and mean it. So I won the veto? I find Role Alpha right away: Role Alpha, I'm holding the veto and I'm telling you first - I'm leaving your nominations exactly as they are. You kept your word to me, I'm keeping mine.",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Thank you, Role Alpha. Your one vote is what I asked for. I go and find Role Bravo, in the yard or the kitchen, and say: I'm back. No arithmetic left in me today. Second coffee I owe you, or the pool?",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I go find Role Alpha, wherever he is, and ask him to talk alone before the competition.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I shake his hand. \"Deal.\" Then I head back inside alone and find Role Alpha. \"Coworker. Tell me about one of your clients - the favorite one.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Thank you, Role Alpha, Role Bravo. Role Charlie, fair. I go and find Role Delta, wherever she went, and ask her quietly where her vote is leaning.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "The toast is done as far as I'm concerned. I go to the kitchen to find some food and ask Role Alpha to come with me. \"You said bring you things that don't add up. First impressions - who in here is not what they say they are?\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "text": "Role Bravo, if you want to talk it through later, find me - I mean it. I go and find Role Alpha, wherever he's doing his thinking, and ask if he has five minutes.",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I walk through the house room by room until I find Role Alpha, then ask him the same thing.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "search"
+    }
+   ]
+  },
+  {
+   "text": "I lift my glass to Role Alpha and listen to the next toasts.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "I nod along and listen to the next introduction.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "Keep going.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "I listen to the next toasts.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "I go along with whatever the house is doing next.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "I listen to the next person.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "I stay in it and keep going.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "I listen to the next person who has not gone yet.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "Next round.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "I nod to Role Alpha and Role Bravo and turn to hear the next toasts.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "I stay locked in and keep going. Am I still in it?",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I keep going until the competition ends.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "To the house. I keep listening to the next ones.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "advance"
+    }
+   ]
+  },
+  {
+   "text": "I welcome the next arrival at the door.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I'd rather we both stay off the block. Want to work together this week?",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "text": "Deal, both of you. Role Alpha, you're a lawn guy who reads people, what does a football coach look like he's bad at?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I step over to Role Alpha and keep it low. \"Looked for you all morning. Last week's deal ran out with the week. Same terms this week? We don't nominate each other, we don't vote each other out, we tell each other what we hear.\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "text": "\"I'm not chasing the Role Alpha thing, Role Bravo, a rumor with no face is somebody's campaign. What I care about: you and me still good for this week, same deal as last, no nominating each other? And tell me straight, which way did you vote tonight?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "text": "Role Bravo, you offered that deal yourself five minutes ago and now it's a no. Fine, said to my face, I'll take it. Role Alpha, Role Charlie: I'm one person with two vetoes and no ally left; measure away. I hang out here by the fire with Role Alpha until the HOH competition is called.",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "text": "I sit, feet in the water, shoulder almost touching hers, and ask no questions for a while. Then: If I'm still here Friday, I'd like to make you an actual breakfast. Too much butter, no view. That's a hope, not a deal.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "text": "Concrete: take me down tonight and name Role Alpha next to Role Bravo. She can win HOH next week and you can't play; I'm the one who brought you Role Charlie's name the same day. In return I never write your name this season and you get my vote once, whenever you call it. Deal?",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "text": "So who got drawn? Role Alpha, if it's you: win it and pull me down, that's the one thing I'm asking of our deal.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, plainly: I vote with the HOH this week, I've told both nominees to their faces, and I've never said your name to anyone. What is the thing you're done carrying quietly? Then I wait for the veto competition to be called.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, true thing: our deal holds, I have not said your name to anyone and I won't vote against you. Role Bravo, go ahead, what did you come to say? Role Charlie, after the draw, I promise.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Lighter sounds right to me too. Role Alpha, I'll be straight: you're the person I've clicked with most tonight. No big pact on night one, but I'd like us to look out for each other this week - if I hear your name, you hear it from me first. Would you do the same?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "text": "Three years on one sauce is commitment, Role Alpha. I want to be the first person who eats it - deal? And who just came in?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "pitch"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I'll take it, Role Alpha, with one honest question: you kept the first deal, and I'm grateful. If the veto gets used tomorrow, am I still not a name you'd write as the replacement? Say yes to that and we have a deal, and you have my vote the way you want it.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I stand up. Role Alpha. Two nights ago by this fire you said, in front of this room: 'If I win tomorrow, your name doesn't go up. That's the same promise as last week and it's still got my word on it.' Why is my name on that wall?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "text": "To the room: \"Then my pitch, once: Role Bravo says I'm the pawn. Keep me and I owe every one of you a week - Role Alpha, Role Charlie, Role Delta, Role Echo, I've made each of you a promise and I've kept every one since night one. Role Charlie, what's the number? How many do I have?\"",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha",
+    "Role Charlie",
+    "Role Delta",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "text": "\"Straight answer, Role Alpha: I have nothing against you and you're not a name I'd put up. I don't know you well enough yet to promise more than that. You said you'd tell us when you decided on the vote. When did you, and why?\"",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "text": "\"Yes. If you're on the block and I hold the veto, I use it on you. That's a promise, Role Alpha.\" I look at Role Bravo. \"Role Bravo, I know I'm in the hole with you. Tell me what it would take to climb out.\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Alpha, same as the last three times: nothing, to no one, and my veto promise to you stands.\" I wait 3 hours.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "text": "Honestly, Role Alpha? Quick. I liked you, I got ahead of myself, and I said the biggest thing I could think of. I'm sorry. The small promise stands and I'll keep it; the rest you can judge by what I do this week.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "text": "Anyone know when the rest show up?",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Me? I spend my working life showing up on people's worst day and leaving before I know how it ended. I want to stay in one place long enough to know how it ends. And I'd like you in the frame with me for it. Is that too much for a Tuesday?",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I stay out of it and say quietly to Role Alpha: you wanted to know who's watching who. Looks like everybody, this morning. How are you doing?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, great toast. Who here wants to sit down and talk strategy sometime tomorrow?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, my vote is to keep you. I'm voting to evict Role Bravo, and I've just told him so to his face. Role Charlie and Role Delta gave the same word on night one and I'll remind them of it. Who else do you think you have?",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Quiet and deciding for herself, Role Alpha, that's my read, and I respect it. Role Alpha, we haven't really talked since the door. Where's your head tonight, are you worried?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Fair question, Role Alpha. I'm careful, but I'm the kind who says so out loud - I'd rather you know where I stand than guess. What do you do on overnights?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I sit very still and look around the room at the seven people who told me to my face they'd keep me. What is the count?",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, I'll take the good couch advice. Who's the funniest one in here so far?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, noticing is a skill. Role Bravo, a list in your head is fine, I'm keeping one too: by my count I've met fourteen. Who's the fifteenth?",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "All right, I'm in the Diary Room. You've asked for me five times - what do you want to know?",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "(in the kitchen, quietly to Role Alpha) Here's what I need to know. Twice last week you brought me things before anyone else did. Is there anything you heard tonight about where the house goes next, and who should I be scared of in tomorrow's competition?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Would you be up for working together and sharing what we hear?",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I take a breath, look around to see who's near me, and say to whoever's closest: Rough night. How are you holding up after that vote?",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I slept a little. Coffee's for sharing, grab a mug. Role Alpha, are you going for it today or are you happy to let someone else have that room in week one?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"I lean Role Alpha, Role Bravo, and I've said so to Role Charlie's face. Role Delta's right, the draw comes first.\" I wait until the veto draw is called.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, out here where nobody hears: do I have your vote on Thursday if I don't win the veto? Yes or no.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I raise my glass to each of them and keep listening as the circle goes around.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I doze a little longer until the house wakes up, then go to the kitchen, make coffee for whoever's up and say good morning.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    },
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I wait by the front door and greet the next person through it.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Bravo, where you stand with me: I wronged you on night one, you've been fair since, and I'm with you if your name comes up. That's it.\" I wait 4 hours in the pit with Role Charlie and Role Alpha.",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "\"Role Alpha, same as last night: I won't shrug, and you have my vote. Role Bravo, I answered you this morning - only Role Charlie said your name, to your face.\" I wait until the nomination ceremony is called and go to the living room for it.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I hang out with whoever is up, making breakfast for people, until noon.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I listen and wait for the circle to finish.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I look at Role Alpha. \"You said you'd say why. Why Role Bravo and Role Charlie?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo",
+    "Role Charlie"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "\"Plain answer, Role Alpha: no. Nobody has said your name to me as a target, and I haven't said it. If that changes I'll say it to your face. Who do you think Role Bravo is looking at?\"",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I read no shape in it, Role Bravo: Role Alpha just has the arms for it. I sit with you both and wait two hours for Role Alpha to turn up.",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I'll raise a glass. To sixteen strangers and one honest week.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I hang out until the nominations ceremony.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I wait until 8am.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I take a breath and wait for Role Alpha to read the result.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I lock my arm out, breathe slow and hold my lantern up. I'm competing to win this.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "\"A compliment, Role Alpha. I'd rather have you two watching my back than the back of my head. No list.\" I leave it there and wait in the kitchen until the nomination ceremony is called.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "No problem at all, Role Alpha, same here. I keep my hands steady and repeat the sequence clean.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I dig in and give the competition everything I have.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I wait here at the pool for one hour for Role Alpha.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I go into the first bedroom off the hallway.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "bedroom-a"
+    }
+   ]
+  },
+  {
+   "text": "You get it back by saying it to Role Bravo's face before someone else does, Role Charlie, tonight. She'll respect that more than a clean record. Role Delta, since you're here: is there anything you still want from me before tomorrow? I carried Role Alpha's reason to you earlier.",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie",
+    "Role Delta",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "\"I just gave it: Role Bravo and Role Charlie watch hardest, Role Alpha and Role Delta win comps, and I'm the easy target today.\" I finish my coffee and hang out in the pit with Role Delta and Role Echo until the HOH competition.",
+   "roles": [
+    "Role Bravo",
+    "Role Charlie",
+    "Role Alpha",
+    "Role Delta",
+    "Role Echo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "No, Role Alpha, I don't. You've been the straightest person with me in here. I wait here until the eviction is called.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I turn to Role Alpha for the last toast.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "Let's go see. I walk down to the Upper Level with Role Alpha and Role Bravo and say hello to whoever is there.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "to": "Role Alpha"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I wait for the veto competition.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "My head's on the veto and nothing else. Goodnight. I wait two and a half hours, until 10pm.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "Sleep.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "People tell you who they are by how they treat whoever can't do anything for them. I watch who tips the busboy. In the house I'll be everyone's friend at the bar and quietly keep score.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "\"All right, I'll stay up. Role Alpha, why would you rather I stayed?\" I pour the terrible coffee and stay in the kitchen with them for the next 4 hours.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I hang out until the HOH competition.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "Let's see who's playing.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "Morning. Role Bravo, straight question on eviction day: which way is the house voting tonight? I'm keeping Role Alpha and I'd like to know I'm not alone.",
+   "roles": [
+    "Role Bravo",
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "I take a seat in the living room next to Role Alpha and wait 20 minutes for the veto ceremony to begin.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "living-room"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "Thank you, Role Alpha. I go to the kitchen to find Role Bravo.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "search",
+     "to": "Role Alpha"
+    }
+   ]
+  },
+  {
+   "text": "I sit down outside the HOH room door and wait three hours for Role Alpha.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I walk out to the backyard pool with two hot coffees and sit down at the edge, feet in the water.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "backyard"
+    }
+   ]
+  },
+  {
+   "text": "I walk through the front door with my bag and take a look at who's here.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "Ha, Role Alpha, it does. I'm going to go find the rest of the house and say hello to whoever I haven't met yet.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I wait ninety minutes quietly, then turn off the lamp and sleep until wake-up.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I go to the Diary Room and wait there until the eviction.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "diary-room"
+    }
+   ]
+  },
+  {
+   "text": "I catch Role Alpha as the room breaks up. Role Alpha, got a minute? Step out to the backyard with me, just the two of us.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "call-over",
+     "to": "Role Alpha"
+    }
+   ]
+  },
+  {
+   "text": "I go to the Diary Room and sit: Third call today. I'm here. Ask.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "diary-room"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I walk to my bedroom, get into bed and sleep until morning.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "\"They gave me nothing, Role Alpha. They don't hand out names. Goodnight, all.\" I go to bed.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I go back to my bunk and sleep until 2pm.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I go to the backyard to find Role Alpha.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "backyard"
+    },
+    {
+     "kind": "search",
+     "to": "Role Alpha"
+    }
+   ]
+  },
+  {
+   "text": "I go down to the kitchen and look for Role Alpha there.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "search",
+     "to": "Role Alpha"
+    }
+   ]
+  },
+  {
+   "text": "I walk to the kitchen.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "text": "Thanks for saying it to me, Role Alpha. I go to the Diary Room as called and sit down: You wanted me?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "diary-room"
+    },
+    {
+     "kind": "talk"
+    }
+   ]
+  },
+  {
+   "text": "I walk out to the backyard with them and line up for the HOH competition. I'm competing properly.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "backyard"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I say goodnight, go to my bed and sleep until the morning.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I go with everyone and take my seat for the nomination ceremony. Role Alpha, go ahead.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, quietly: do I have your vote on Thursday if I don't win the veto?",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "ask",
+     "to": "Role Alpha"
+    }
+   ]
+  },
+  {
+   "text": "I go to the hallway.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "hallway"
+    }
+   ]
+  },
+  {
+   "text": "I'm ready. I go where production sends us for the HOH competition.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I get into my bunk and go to sleep.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I head out to the veto competition when it's called. I'm playing to win.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I go all out to win it.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "It is night. I go to my bed and turn in until the house wakes up.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I go to the HOH room.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "hoh-room"
+    }
+   ]
+  },
+  {
+   "text": "Goodnight everyone. I'm going to bed now.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "Thank you both - that's all of it from me. I go make breakfast in the kitchen and wait two hours until the veto draw is called.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I leave the Diary Room and walk into the living room, looking for Role Alpha and Role Bravo.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "living-room"
+    },
+    {
+     "kind": "search",
+     "to": "Role Alpha"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, now's as good as any. I ask Role Alpha to step out to the backyard with me, just us two. Go ahead, say it plain.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "call-over",
+     "to": "Role Alpha"
+    }
+   ]
+  },
+  {
+   "text": "I leave the Diary Room and go to bed, and sleep until the morning wake-up.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I go to my bed and wait five hours.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I head to the competition set with everyone else. I'm competing to win this one.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "With the toast done, I head off to look around the house. Where does everyone go?",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I go to my bunk, go to bed and sleep until morning.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "Deal, Role Alpha. I'll tell you things before you have to ask, and I'll keep your name out of my mouth when I'm not in the room.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha, you have my vote if it comes to it, I've said so. I sit down for the nomination ceremony and watch Role Bravo.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "Which bed did I end up with, and who are my roommates? I say goodnight to them.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "ask"
+    },
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I rest in bed until the house wakes up, then get up and hang out until the next event.",
+   "roles": [],
+   "acts": [
+    {
+     "kind": "bed"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha the lamp off, Role Bravo. It's a bag that won't zip. I'm done for the night, I sleep until morning.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "\"Thank you, Role Alpha. Whatever happens, same from me.\" I go to sleep until morning.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "talk"
+    },
+    {
+     "kind": "bed"
+    }
+   ]
+  },
+  {
+   "text": "I get up, go to the kitchen, make two hot coffees and wait there one hour for Role Alpha to come through.",
+   "roles": [
+    "Role Alpha"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "text": "I go to the kitchen and ask Role Alpha whether he thinks Role Bravo already has two names in mind.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    },
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "text": "Role Alpha? You cut out halfway. Ask it again, whole. And do you know where Role Bravo is? I can't find him anywhere in this house.",
+   "roles": [
+    "Role Alpha",
+    "Role Bravo"
+   ],
+   "acts": [
+    {
+     "kind": "ask",
+     "to": "Role Alpha"
+    }
+   ]
+  }
+ ]
+}
