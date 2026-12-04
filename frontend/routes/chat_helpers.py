@@ -865,6 +865,51 @@ def _reconcile_hang_out_steer(steer: str, game_state, briefing=None) -> str:
     return steer
 
 
+def _event_kind(text) -> Optional[str]:
+    """ORW-1450: which scheduled event a phrase names ("the veto ceremony", "Power of Veto competition", "nominations", "eviction", "HOH"), or None. Used only to compare the event
+    the player's wait NAMED with the one the engine's schedule stopped it at; both sides come through here, so labels cannot drift apart."""
+    t = str(text or "").lower()
+    if re.search(r"\bveto\b[^.?!\n]{0,30}\bceremon", t) or "veto ceremony" in t:
+        return "veto-ceremony"
+    if re.search(r"\bveto\b[^.?!\n]{0,30}\bdraw\b|\bdraw\b[^.?!\n]{0,30}\bveto\b", t):
+        return "veto-draw"
+    if re.search(r"\bveto\b", t) and re.search(r"\bcomp(?:etition)?\b", t):
+        return "veto-competition"
+    if re.search(r"\bnominat", t):
+        return "nominations"
+    if re.search(r"\bevict", t):
+        return "eviction"
+    if re.search(r"\bhoh\b|head\s+of\s+household", t):
+        return "hoh-competition"
+    return None
+
+
+def _wait_stopped_short_line(player_msg, ds) -> str:
+    """ORW-1450: when a "wait until <event>" ends at the NEXT scheduled event and that is not the event the player named ("wait until the veto ceremony" while the veto competition comes
+    first), one engine-fact sentence saying so, so the reply never lets the player think the named event fired or was skipped. Public board fields only (`daySchedule.next`). Empty
+    when no event is named, the names match, or the board does not say."""
+    if not isinstance(ds, dict):
+        return ""
+    text = str(player_msg or "")
+    m = _wait_intent_match(text)
+    if not m:
+        return ""
+    tail = text[m.start():]
+    end = re.search(r"[.?!\n]", tail)
+    tail = tail[:end.start()] if end else tail
+    named = _event_kind(tail)
+    nxt_label = str(ds.get("next") or "").strip()
+    stopped = _event_kind(nxt_label)
+    if not named or not stopped or named == stopped:
+        return ""
+    return (" The wait ended at the %s, NOT at the %s the player named: the %s comes after it, not yet. Say plainly that the wait stopped at the %s." % (nxt_label, text_label(named), text_label(named), nxt_label))
+
+
+def text_label(kind: str) -> str:
+    return {"veto-ceremony": "veto ceremony", "veto-draw": "veto player draw", "veto-competition": "veto competition", "nominations": "nomination ceremony",
+            "eviction": "eviction", "hoh-competition": "HOH competition"}.get(kind, kind)
+
+
 @_counted_steer
 def _hang_out_steer(res: dict, asked_minutes=None) -> str:
     """The one-turn narrator steer for an engine-decided hang-out: the elapsed time and the STOP, both engine facts (invent nothing beyond them).
@@ -942,7 +987,10 @@ async def maybe_hang_out(user, game_state: dict, player_msg) -> bool:
         _refresh_beat_seq(user, res)
         if not isinstance(res, dict) or not res.get("ok"):
             return False
-        _HANGOUT_STEER[_runway_key(user)] = _hang_out_steer(res, _mins)
+        _steer = _hang_out_steer(res, _mins)
+        if res.get("stopReason") == "event-due":  # ORW-1450: the named event is not the one the schedule stopped at (the board read BEFORE the wait names the stopping event)
+            _steer += _wait_stopped_short_line(player_msg, (game_state or {}).get("daySchedule"))
+        _HANGOUT_STEER[_runway_key(user)] = _steer
         return True
     except Exception as e:  # never blocks a turn
         logger.warning("[orwell] hang-out skipped for user=%s: %s", user, e)
