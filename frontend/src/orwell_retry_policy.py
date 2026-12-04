@@ -72,13 +72,19 @@ RETRY_LIST_PATH = Path(DATA_DIR) / "orwell_retry_list.json"
 # drains an item a previous process left behind.
 HANDLER_MODULES: tuple = (
     "src.orwell_cast_gate",
-    "src.orwell_cast_genesis",
-    "src.orwell_photo_brief",
 )
 
 _LOCK = threading.Lock()
 _ACTIVE: set = set()          # (kind, owner, item) the worker is redoing in THIS process
 _HANDLERS: dict = {}          # kind -> async fn(owner, item, payload)
+
+
+class RetryFailure(Exception):
+    """A handler raises this to fail with a machine reason (``RetryFailure("still-unauthored")``): the worker backs off and keeps the reason."""
+
+    def __init__(self, reason: str = "failed"):
+        super().__init__(reason)
+        self.reason = reason
 
 
 class Obsolete(Exception):
@@ -144,12 +150,22 @@ def _record(step: str, reason: str, *, corrected: Optional[str], outcome: str, o
         logger.debug("[retry-policy] record failed: %s", e)
 
 
+def defer_now(step: str, why: str, *, kind: str, owner: Optional[str], item: str, payload: Optional[dict] = None,
+              substitute: str = "substitute-in-place", reason: Optional[str] = None) -> bool:
+    """A stage that already put its substitute in place: list the item for the worker and record ``substitute-in-place-retry-pending``
+    (an OPEN fault until the real step succeeds). Returns True when the item is on the list. Never raises."""
+    ok = enqueue(kind, owner, item, payload=payload, reason=reason or why)
+    _record(step, why, corrected=substitute, outcome=log_rings.OUTCOME_PENDING, owner=owner, item=item)
+    return ok
+
+
 async def run_with_retry(call: Callable[[Optional[str]], Awaitable[Any]], *, step: str,
                          check: Optional[Callable[[Any], Optional[str]]] = None,
                          owner: Optional[str] = None, item: Optional[str] = None,
                          defer: Optional[Defer] = None,
                          immediate_retries: Optional[int] = None, backoff_retries: Optional[int] = None,
-                         budget_s: Optional[float] = None,
+                         budget_s: Optional[float] = None, none_is_failure: bool = True,
+                         give_up_if: Optional[Callable[[], bool]] = None,
                          sleep: Optional[Callable[[float], Awaitable[Any]]] = None,
                          clock: Optional[Callable[[], float]] = None,
                          rng: Optional[Callable[[], float]] = None) -> RetryOutcome:
@@ -162,8 +178,9 @@ async def run_with_retry(call: Callable[[Optional[str]], Awaitable[Any]], *, ste
 
     The record: right after a failure => ``retried-and-fixed``. Still failing => with ``defer`` the item is put on the persisted retry
     list and the record says ``substitute-in-place-retry-pending`` (the caller then puts its substitute in place); without ``defer``
-    nothing will try again, and the record says ``gave-up-at-cap``. A first-try success records nothing. Never raises (but a
-    cancellation propagates)."""
+    nothing will try again, and the record is an "uncorrected" soft failure. A first-try success records nothing. Never raises (but a
+    cancellation propagates). ``give_up_if()`` is asked before every retry: when it is true (a provider known to be out of credit, say) the
+    inline phase ends at once instead of spending waits on a call that cannot succeed. ``none_is_failure=False`` treats a ``None`` return as an answer (only a raise or a failed check retries)."""
     n_imm = IMMEDIATE_RETRIES if immediate_retries is None else max(0, int(immediate_retries))
     n_back = BACKOFF_RETRIES if backoff_retries is None else max(0, int(backoff_retries))
     budget = INLINE_BUDGET_S if budget_s is None else float(budget_s)
@@ -174,6 +191,8 @@ async def run_with_retry(call: Callable[[Optional[str]], Awaitable[Any]], *, ste
     note: Optional[str] = None
     total = 1 + n_imm + n_back
     for i in range(total):
+        if i > 0 and give_up_if is not None and give_up_if():
+            break
         if i > n_imm:  # a backoff retry: wait first, unless the wait would pass the budget
             wait = backoff_wait_s(i - n_imm, rng)
             if (_clock() - t0) + wait > budget:
@@ -185,7 +204,7 @@ async def run_with_retry(call: Callable[[Optional[str]], Awaitable[Any]], *, ste
         res.attempts += 1
         try:
             value = await call(note)
-            why = "no-answer" if value is None else (check(value) if check is not None else None)
+            why = "no-answer" if (value is None and none_is_failure) else (check(value) if (check is not None and value is not None) else None)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # failsoft-ok: a failed attempt is retried below and recorded at the end; the reason is kept
@@ -204,15 +223,15 @@ async def run_with_retry(call: Callable[[Optional[str]], Awaitable[Any]], *, ste
                     corrected="retried-until-right", outcome=res.outcome, owner=owner, item=item)
         return res
     if defer is not None:
-        res.deferred = enqueue(defer.kind, defer.owner if defer.owner is not None else owner, defer.item or item or "?",
-                               payload=defer.payload, reason=res.reason)
+        res.deferred = defer_now(step, "still failing after %d attempt(s): %s; on the retry list" % (res.attempts, res.reason),
+                                 kind=defer.kind, owner=defer.owner if defer.owner is not None else owner, item=defer.item or item or "?",
+                                 payload=defer.payload, substitute=defer.substitute, reason=res.reason)
         res.outcome = log_rings.OUTCOME_PENDING
-        _record(step, "still failing after %d attempt(s): %s; on the retry list" % (res.attempts, res.reason),
-                corrected=defer.substitute, outcome=res.outcome, owner=owner, item=item)
     else:
-        res.outcome = log_rings.OUTCOME_GAVE_UP
+        # No retry list behind this step: the inline phase was all there is. It is recorded as what it is (nothing corrected it), never as
+        # "auto-corrected": the caller decides what stands in and, if the step matters, passes a Defer next time.
         _record(step, "still failing after %d attempt(s): %s; nothing will try again" % (res.attempts, res.reason),
-                corrected=None, outcome=res.outcome, owner=owner, item=item)
+                corrected=None, outcome=None, owner=owner, item=item)
     return res
 
 

@@ -1330,11 +1330,14 @@ _WRITEBACK_TOOLS = frozenset({
 })
 # The soft-failure class namespaces record_soft_failure emits (log_rings) — the rollup buckets
 # OVERSEER-ring failures under these, distinct from ordinary 0079 overseer report entries.
-_SOFT_FAIL_PREFIXES = ("overseer:", "faith:", "enrichment:", "sync:", "cast-authoring:", "cast-gate:", "season-start:")
+# ORW-1470: the casting classes that recorded but never reached the guards table (a record under any other prefix is on the overseer ring only): cast-believability,
+# cast-genesis, photo-brief, portraits and portrait-check. They are routine counts like cast-authoring (see _CAST_SOFT_FAIL_PREFIXES); a step still open raises the cast-open-faults alarm.
+_SOFT_FAIL_PREFIXES = ("overseer:", "faith:", "enrichment:", "sync:", "cast-authoring:", "cast-gate:", "season-start:",
+                       "cast-believability:", "cast-genesis:", "photo-brief:", "portraits:", "portrait-check:")
 # ORW-500: cast-authoring / cast-gate corrections are ROUTINE (several per ~15-houseguest cast), so they
 # are COUNTED in the rollup's guards totals (visible in the admin health table) but never raise an
 # alarm: no storm class reads them and the auto-corrected alarm skips them.
-_CAST_SOFT_FAIL_PREFIXES = ("cast-authoring:", "cast-gate:")
+_CAST_SOFT_FAIL_PREFIXES = ("cast-authoring:", "cast-gate:", "cast-believability:", "cast-genesis:", "photo-brief:", "portraits:", "portrait-check:")
 _STORM_THRESHOLD = 3  # N failures in the window ⇒ a RED "storm/burst" alarm
 
 
