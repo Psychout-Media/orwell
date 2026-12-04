@@ -60,7 +60,7 @@ def test_a_deferral_alone_holds_and_the_pre_reply_release_clears_it(monkeypatch)
 
 
 def test_the_loop_consults_the_hold_at_the_nudge_the_deferral_the_arm_and_the_force():
-    assert "and not _premiere_held_now(owner)" in SRC  # the stall nudge never counts for a held arrival
+    assert "if _want_advance and _premiere_held_now(owner):" in SRC  # the stall nudge never counts for a held arrival (it clears _want_advance, so the pinned advance gate stays as it was)
     i = SRC.index('_note_belt(owner, "premiere-arrival-postreply-deferred")')
     assert "_turn_advance_nudges = max(0, _turn_advance_nudges - 1)" in SRC[i - 700:i]  # the deferral un-counts the trigger
     assert "_ADVANCE_STALL_LEVEL[_sl_key] = _level" in SRC[i - 700:i]

@@ -13949,7 +13949,9 @@ async def _stream_agent_loop_impl(
                             if _side:  # a belt that raised still waits for the side records, exactly as when they ran first
                                 await asyncio.gather(*_side, return_exceptions=True)
 
-                    if _want_advance and _phase in _ADVANCE_PHASES and not _peer_advanced and not _pre_resolved and not _premiere_held_now(owner):  # ORW-1281: a held premiere arrival is the schedule's pace, not a stall
+                    if _want_advance and _premiere_held_now(owner):  # ORW-1281: a held premiere arrival is the schedule's pace, not a stall
+                        _want_advance = False
+                    if _want_advance and _phase in _ADVANCE_PHASES and not _peer_advanced and not _pre_resolved:
                         # NAR-1: _belt_key on both the read and the write (was `owner or ""` read
                         # vs a raw-`owner`-gated write — L39b's forced-advance escalation could
                         # never climb single-tenant: every read saw the empty-key default).
