@@ -135,6 +135,7 @@ import { CUNNING, LEAKY, SEEK, SPIN } from "../../engine/copresenceSpread";
 import { tieScenes, discretionCall, type PrivateTie, type DiscretionView } from "../../engine/discretion";
 import { desireFor, mostUrgent, urgency as desireUrgency, wantScale, desireForAction, goalDriven, streakHolds, nextStreak, DESIRE, type Candidate, type Desire } from "../../engine/desireClock";
 import { decideDealConsent } from "../../engine/dealConsent";
+import { allianceOfferLine } from "../../engine/allianceOffer";
 import { offerStandsAfterRefusedCounter } from "../../engine/dealCounterStands";
 import { sumVals, whyOption, type WhySink } from "../../engine/decisionWhy";
 import { weighDealBreak, decideDealBreak, isWeighableKind, renegotiatedKind } from "../../engine/dealTemptation";
@@ -197,7 +198,7 @@ function oneLine(s: string): string {
  * Is `s` a reasonable, real-sounding two-token human name? The structural gate on an LLM-authored
  * replacement display name (`recordCastProfile.name`): exactly two whitespace-separated tokens, each a
  * plausible capitalized name part (optional hyphen/apostrophe compound, e.g. "O'Neil"), 2–12 chars, with at least one
- * vowel and no run of 4+ consecutive consonants. Rejects fantasy/gibberish ("Nerighrengeinen
+ * vowel and no run of 6+ consecutive consonants. Rejects fantasy/gibberish ("Nerighrengeinen
  * Herneingenenin"); accepts "Marcus Webb", "Priya Anand", "Mary-Kate O'Neil". Vault-free, pure.
  */
 export function isReasonableName(s: string): boolean {
@@ -205,7 +206,7 @@ export function isReasonableName(s: string): boolean {
   if (tokens.length !== 2) return false;
   const tokenRe = /^[A-Z][a-z]*([-'][A-Z]?[a-z]+)?$/;
   const vowelRe = /[aeiouy]/i;
-  const consonantRunRe = /[bcdfghjklmnpqrstvwxz]{4,}/i;
+  const consonantRunRe = /[bcdfghjklmnpqrstvwxz]{6,}/i; // ORW-1458: real surnames reach 5 (Schmitt, Lindstrom, Hirschfeld)
   for (const token of tokens) {
     if (token.length < 2 || token.length > 12) return false;
     if (!tokenRe.test(token)) return false;
@@ -16776,7 +16777,7 @@ export class GameSessionAdapter implements GameSession {
         this.alliances.stamp(beat, this.live!.dayNumber ?? week);
         this.alliances.reveal(open.id, PLAYER, open.members);
         this.alliances.annotate(open.id, "pitched", { who: PLAYER });
-        this.onPlayerEvent?.(`${this.nameOf(holder)} lets ${this.nameOf(PLAYER)} in on the alliance "${open.name}"`, [holder, PLAYER], "alliance-pitch");
+        this.onPlayerEvent?.(allianceOfferLine(this.nameOf(holder), this.nameOf(PLAYER), open.name), [holder, PLAYER], "alliance-pitch"); // ORW-1474: an offer, never worded as taken
         this.flushAllianceEvents();
         this.persist();
         return; // one change per tick (bounded)

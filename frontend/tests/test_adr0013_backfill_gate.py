@@ -165,9 +165,12 @@ def test_backfill_missing_routes_through_the_filter(tmp_portraits, monkeypatch):
 
 def _kick_reshoot(hid, user):
     async def _inner():
+        before = asyncio.all_tasks()
         kicked = orwell_portraits.kickoff_authored_reshoot(hid, user)
-        for _ in range(25):  # drain the fire-and-forget heal (all awaits are stubbed-immediate)
-            await asyncio.sleep(0)
+        # drain the fire-and-forget heal: ORW-1461 runs the provider check in a worker thread, so wait for the tasks it started
+        mine = asyncio.all_tasks() - before
+        if mine:
+            await asyncio.wait(mine, timeout=5)
         return kicked
     return _run(_inner())
 
