@@ -651,6 +651,17 @@ def reading_call_enabled() -> bool:
     return str(os.getenv("ORWELL_READING_CALL", "")).strip().lower() in ("1", "true", "yes", "on")
 
 
+def prose_toolless_enabled() -> bool:
+    """ORW-1298 (TC-3.10): the storyteller's prose request carries no state-changing tool, and a state-changing call it returns anyway is ignored and logged. Its OWN setting, OFF by default: it goes live only in its own change,
+    after the reading call passes Kevin's gate (98 percent, 1 wrong commit in 200) over a dev season. ``ORWELL_PROSE_TOOLLESS=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off.
+    It also needs the reading call (`reading_call.enabled`): with no reading, nothing else would move the game."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    if str(os.getenv("ORWELL_PROSE_TOOLLESS", "")).strip().lower() not in ("1", "true", "yes", "on"):
+        return False
+    return world_first_enabled() and reading_call_enabled()
+
+
 _FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
 _FELT_MINUTES_SENTENCE = re.compile(r"Always set `feltMinutes` [^.]*\. ")  # the one prose sentence that asks for it
 

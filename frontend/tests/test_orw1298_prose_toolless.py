@@ -1,0 +1,62 @@
+"""ORW-1298 (TC-3.10) acceptance 1 and 2: with the prose-toolless setting on, the narrator's tool set has no state-changing tool and a state-changing call it returns is ignored and logged. Off by default. Roles only."""
+import importlib
+import logging
+
+import pytest
+
+at = importlib.import_module("src.agent_tools")
+al = importlib.import_module("src.agent_loop")
+
+
+def _on(monkeypatch):
+    for k in ("ORWELL_WORLD_FIRST", "ORWELL_READING_CALL", "ORWELL_PROSE_TOOLLESS"):
+        monkeypatch.setenv(k, "1")
+    monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
+
+
+def test_the_prose_request_carries_no_state_changing_tool(monkeypatch):
+    _on(monkeypatch)
+    out = al._narrator_game_allowed(at.GAME_TOOL_KEEP)
+    assert not (set(out) & at.NARRATOR_STATE_CHANGING_TOOLS)
+    assert "getGameState" in out and "whereabouts" in out, "the reads stay"
+
+
+def test_off_by_default_the_set_is_what_it_was(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")
+    monkeypatch.delenv("ORWELL_PROSE_TOOLLESS", raising=False)
+    assert al._narrator_game_allowed(at.GAME_TOOL_KEEP) is at.GAME_TOOL_KEEP
+
+
+@pytest.mark.parametrize("missing", ["ORWELL_READING_CALL", "ORWELL_WORLD_FIRST", "ORWELL_PROSE_TOOLLESS"])
+def test_it_needs_world_first_and_the_reading_call(monkeypatch, missing):
+    _on(monkeypatch)
+    monkeypatch.setenv(missing, "0")
+    assert "recordInteraction" in al._narrator_game_allowed(at.GAME_TOOL_KEEP)
+
+
+def test_the_diagnostic_off_profile_wins(monkeypatch):
+    _on(monkeypatch)
+    monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
+    assert "recordInteraction" in al._narrator_game_allowed(at.GAME_TOOL_KEEP)
+
+
+def test_a_state_changing_call_is_ignored_and_logged_by_name_only(monkeypatch, caplog):
+    _on(monkeypatch)
+    calls = [{"name": "recordInteraction", "arguments": {"content": "secret words"}}, {"name": "getGameState", "arguments": {}}]
+    with caplog.at_level(logging.WARNING):
+        kept, _ = al._drop_state_changing_calls(calls)
+    assert [c["name"] for c in kept] == ["getGameState"]
+    assert "recordInteraction" in caplog.text and "secret words" not in caplog.text
+
+
+def test_a_fenced_block_is_ignored_too_and_off_it_is_untouched(monkeypatch):
+    blk = al.ToolBlock("advanceGame", "{}")
+    _on(monkeypatch)
+    assert al._drop_state_changing_calls(None, [blk])[1] == []
+    monkeypatch.setenv("ORWELL_PROSE_TOOLLESS", "0")
+    assert al._drop_state_changing_calls(None, [blk])[1] == [blk]
+
+
+def test_the_set_is_inside_the_keep_set_and_leaves_casting_alone():
+    assert at.NARRATOR_STATE_CHANGING_TOOLS <= at.GAME_TOOL_KEEP
+    assert not ({"createCharacter", "updateCasting"} & at.NARRATOR_STATE_CHANGING_TOOLS)

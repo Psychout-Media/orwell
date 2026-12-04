@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 
 from src.llm_core import stream_llm, stream_llm_with_fallback, _is_ollama_native_url
 from src.model_context import estimate_tokens
-from src.settings import get_setting, world_first_enabled, without_felt_minutes_text
+from src.settings import get_setting, prose_toolless_enabled, world_first_enabled, without_felt_minutes_text
 from src import guard_cuts as _guard_cuts  # ORW-1208: every guard cut is recorded and counted
 from src.failsoft_counter import note as _failsoft_note  # ORW-1026: a swallowed failure is counted, not silent
 from src import agent_gates as _gates  # A60: the nudge gates as pure functions (verbatim extraction)
@@ -1734,7 +1734,24 @@ def _pitch_disposed(owner) -> bool:
 
 def _narrator_game_allowed(allowed):
     """ORW-1297 slice 3 (TC-3.9 acceptance 1): under world first the game's schedule and the player's own cards advance the game, so the narrator is not offered `advanceGame` (the FE and the pre-resolve still call the engine's advance themselves). Otherwise the set is returned as it was."""
-    return frozenset(set(allowed) - {"advanceGame"}) if _schedule_owns_advance() else allowed
+    out = frozenset(set(allowed) - {"advanceGame"}) if _schedule_owns_advance() else allowed
+    if prose_toolless_enabled():  # ORW-1298 (TC-3.10): no state-changing tool on the prose request
+        from src.agent_tools import NARRATOR_STATE_CHANGING_TOOLS
+        out = frozenset(set(out) - NARRATOR_STATE_CHANGING_TOOLS)
+    return out
+
+
+def _drop_state_changing_calls(native_tool_calls, tool_blocks=None):
+    """ORW-1298 (TC-3.10 acceptance 2): with the prose-toolless setting on, a state-changing tool call the prose call returns anyway is ignored and logged (name only). Returns the lists with those removed; with the setting off, the lists as they were."""
+    if not prose_toolless_enabled():
+        return native_tool_calls, tool_blocks
+    from src.agent_tools import NARRATOR_STATE_CHANGING_TOOLS as _SC
+    ignored = [c.get("name") for c in (native_tool_calls or []) if c.get("name") in _SC] + [b.tool_type for b in (tool_blocks or []) if b.tool_type in _SC]
+    if not ignored:
+        return native_tool_calls, tool_blocks
+    logger.warning(f"[orwell] ORW-1298 prose call returned state-changing tool call(s), ignored: {sorted(set(ignored))}")
+    return ([c for c in native_tool_calls if c.get("name") not in _SC] if native_tool_calls else native_tool_calls,
+            [b for b in tool_blocks if b.tool_type not in _SC] if tool_blocks else tool_blocks)
 
 
 def _schedule_owns_advance() -> bool:
@@ -12364,7 +12381,7 @@ async def _stream_agent_loop_impl(
                                     _doc_last_len = len(decoded)
                                     yield f'data: {json.dumps({"type": "doc_stream_delta", "content": decoded})}\n\n'
                     elif data.get("type") == "tool_calls":
-                        native_tool_calls = data.get("calls", [])
+                        native_tool_calls = _drop_state_changing_calls(data.get("calls", []))[0]
                         logger.info(f"Agent round {round_num}: received {len(native_tool_calls)} native tool call(s)")
                     elif data.get("type") == "finish":
                         # F-S4-D: the round's terminal finish_reason (from llm_core). Recorded, not
@@ -12969,6 +12986,7 @@ async def _stream_agent_loop_impl(
                 yield f'data: {json.dumps({"delta": _halt_close})}\n\n'
 
         tool_blocks, used_native = _resolve_tool_blocks(round_response, native_tool_calls, round_num)
+        tool_blocks = _drop_state_changing_calls(None, tool_blocks)[1]  # ORW-1298: a fenced state-changing block is ignored too
 
         # CodeRabbit MAJOR (PR #1821): resolve a forced-tool_choice attempt's outcome HERE,
         # immediately after the round's tool_blocks are parsed — the exact F2 case this
