@@ -20,7 +20,8 @@ def _fn(name):
     return re.search(rf"^{name}\(\) \{{.*?^\}}\n", UPDATE, re.S | re.M).group(0)
 
 
-FUNCS = "\n".join(_fn(n) for n in ("ci_gate_api", "ci_gate_repo", "ci_gate_state", "ci_gate_pick", "fetch_target"))
+FUNCS = "\n".join(_fn(n) for n in ("ci_gate_api", "ci_gate_repo", "ci_gate_state", "ci_gate_refuse", "ci_gate_pick", "fetch_target"))
+_EARLY = re.search(r"^# ORW-1459: the CI gate runs BEFORE.*?^fi\n", UPDATE, re.S | re.M).group(0)
 
 
 def _git(cwd, *a):
@@ -32,6 +33,7 @@ class _Api:
 
     def __init__(self):
         self.runs, self.order, self.status, self.calls = {}, [], 200, []
+        self.reject_token, self.message = False, ""
         api = self
 
         class H(BaseHTTPRequestHandler):
@@ -40,8 +42,10 @@ class _Api:
 
             def do_GET(self):
                 api.calls.append((self.path, self.headers.get("Authorization")))
+                if api.reject_token and self.headers.get("Authorization"):
+                    self.send_response(401); self.end_headers(); self.wfile.write(b'{"message":"Bad credentials"}'); return
                 if api.status != 200:
-                    self.send_response(api.status); self.end_headers(); return
+                    self.send_response(api.status); self.end_headers(); self.wfile.write(json.dumps({"message": api.message}).encode()); return
                 if "/check-runs" in self.path:
                     sha = self.path.split("/commits/")[1].split("/")[0]
                     st = api.runs.get(sha, "none")
@@ -81,13 +85,13 @@ def box(tmp_path):
     api.srv.shutdown()
 
 
-def _run(box, ref="", skip=0, api_url=None):
+def _run(box, ref="", skip=0, api_url=None, token="secret-token-value"):
     script = f'''set -uo pipefail
 APP_DIR="{box["co"]}"; BRANCH=main; REF="{ref}"; SKIP_CI_GATE={skip}; TARGET=""
 {FUNCS}
 fetch_target; rc=$?
 echo "RC=$rc TARGET=$TARGET"'''
-    env = {**os.environ, "ORWELL_CI_API": api_url or box["api"].url, "ORWELL_CI_REPO": "o/r", "GIT_TOKEN": "secret-token-value"}
+    env = {**os.environ, "ORWELL_CI_API": api_url or box["api"].url, "ORWELL_CI_REPO": "o/r", "GIT_TOKEN": token}
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
     m = re.search(r"RC=(\d+) TARGET=(\S*)", p.stdout)
     return int(m.group(1)), m.group(2), p.stdout + p.stderr
@@ -149,3 +153,71 @@ def test_the_override_flag_and_env_are_wired_and_forwarded():
     assert "--skip-ci-gate) SKIP_CI_GATE=1" in UPDATE
     assert 'ORWELL_UPDATE_SKIP_CI_GATE:-}" == "1"' in UPDATE
     assert "ORWELL_UPDATE_SKIP_CI_GATE='1'" in UPDATE   # forwarded over the host bridge
+
+
+def test_a_rejected_token_is_retried_anonymously_and_a_green_commit_deploys(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "success"}; box["api"].reject_token = True
+    rc, target, out = _run(box)
+    assert rc == 0 and target == s[2]
+    assert "secret-token-value" not in out
+    assert any(h for _, h in box["api"].calls) and any(h is None for _, h in box["api"].calls)   # tried with, then without
+
+
+def test_no_token_goes_anonymous_at_once(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "success"}
+    rc, target, out = _run(box, token="")
+    assert rc == 0 and target == s[2]
+    assert box["api"].calls and all(h is None for _, h in box["api"].calls)
+
+
+def test_walks_newest_first_and_stops_at_the_first_green(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "failure", s[1]: "success", s[0]: "success"}
+    rc, target, _ = _run(box, token="")
+    assert rc == 0 and target == s[1]
+    assert not any(s[0] in path for path, _ in box["api"].calls)
+
+
+def test_rate_limited_never_counts_as_green_and_the_message_says_so(box):
+    box["api"].status = 403; box["api"].message = "API rate limit exceeded for 1.2.3.4."
+    rc, target, out = _run(box, token="")
+    assert rc != 0 and target == "" and "rate limit" in out and "60 an hour" in out and "never treated as green" in out
+
+
+def _early(box, restarted):
+    head = _git(box["co"], "rev-parse", "HEAD")
+    script = f'''set -uo pipefail
+APP_DIR="{box["co"]}"; BRANCH=main; REF=""; SKIP_CI_GATE=0; TARGET=""; CI_GATE_PICKED=""; UPDATE_REFUSED=""; ROLLBACK=0; SET_TOKEN=0; PHASE=""
+update_restarted_sha_read() {{ echo "{restarted or head}"; }}
+ops_progress_done() {{ echo "PROGRESS-DONE: $1"; }}
+{FUNCS}
+{_EARLY}
+echo "FELL-THROUGH picked=$CI_GATE_PICKED"'''
+    env = {**os.environ, "ORWELL_CI_API": box["api"].url, "ORWELL_CI_REPO": "o/r", "GIT_TOKEN": ""}
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
+    return p.returncode, p.stdout + p.stderr
+
+
+def test_already_on_the_newest_green_commit_exits_early_without_a_redeploy(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "success"}   # the clone is at the tip = s[2]
+    rc, out = _early(box, None)
+    assert rc == 0 and "already on the newest green commit" in out and "FELL-THROUGH" not in out
+
+
+def test_tip_not_green_but_live_is_the_newest_green_also_exits_early(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "running", s[1]: "success"}
+    _git(box["co"], "fetch", "-q", "--depth", "1", "origin", s[1]); _git(box["co"], "reset", "-q", "--hard", s[1])
+    rc, out = _early(box, None)
+    assert rc == 0 and "already on the newest green commit" in out
+
+
+def test_a_newer_green_commit_than_the_live_one_goes_on_to_deploy(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "success"}
+    _git(box["co"], "fetch", "-q", "--depth", "2", "origin", "main"); _git(box["co"], "reset", "-q", "--hard", s[1])
+    rc, out = _early(box, None)
+    assert rc == 0 and "FELL-THROUGH" in out and f"picked={s[2]}" in out
+
+
+def test_the_early_check_records_a_refusal_for_the_status_file(box):
+    box["api"].status = 403; box["api"].message = "nope"
+    rc, out = _early(box, None)
+    assert rc == 1 and "refusing to update" in out

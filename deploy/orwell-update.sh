@@ -49,6 +49,7 @@ REF="${REF:-}"
 # which state, and falls back to the newest green commit among the last ORWELL_CI_GATE_DEPTH (default 15). An unknown state is never
 # green. A deliberate override: `--skip-ci-gate` or ORWELL_UPDATE_SKIP_CI_GATE=1 (operator at the box; logged). REF=<sha|tag> pins as before.
 SKIP_CI_GATE=0; [[ "${ORWELL_UPDATE_SKIP_CI_GATE:-}" == "1" ]] && SKIP_CI_GATE=1
+CI_GATE_PICKED=""; UPDATE_REFUSED=""
 ROLLBACK=0; SET_TOKEN=0; NO_RESTART=0
 # ORW-206 — live-game guard: before the build/restart the updater DEFERS while a player has chatted in the
 # last ORWELL_UPDATE_IDLE_MINUTES (default 30), polling until idle, then runs by itself. ORW-1074: it NEVER gives up and
@@ -505,21 +506,33 @@ install_frontend_deps() {   # cwd = frontend/
 # `ci-gate` check run on that commit completed with conclusion success) lets a commit deploy; every other word, including an API error or
 # a token that may not read checks (HTTP 403/404), means NOT green. The token goes to curl on stdin (never argv, never printed).
 ci_gate_api() {   # <path> -> the body on stdout; on any HTTP/network failure returns 1 and prints "ERR <what>" instead
-  local tok="${GIT_TOKEN:-}" body rc code
+  local tok="${GIT_TOKEN:-}" out rc code body anon=0
   [[ -n "$tok" ]] || tok="$(sed -n 's/^GIT_TOKEN=//p' "${APP_DIR}/data/.env" 2>/dev/null | tail -1)"
-  body="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -sS -K - --max-time 20 \
-      -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -w '\n%{http_code}' \
-      "${ORWELL_CI_API:-https://api.github.com}$1" 2>/dev/null)"; rc=$?
-  code="${body##*$'\n'}"; body="${body%$'\n'*}"
-  if [[ $rc -ne 0 || "$code" != "200" ]]; then printf 'ERR HTTP %s (curl rc %s)' "${code:-none}" "$rc"; return 1; fi
-  printf '%s' "$body"
+  [[ -n "$tok" ]] || anon=1          # no token: go anonymous at once (the repo is public)
+  while :; do
+    if [[ $anon -eq 1 ]]; then tok=""; fi
+    out="$( { [[ -z "$tok" ]] || printf 'header = "Authorization: Bearer %s"\n' "$tok"; } | curl -sS -K - --max-time 20 \
+        -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -w '\n%{http_code}' \
+        "${ORWELL_CI_API:-https://api.github.com}$1" 2>/dev/null)"; rc=$?
+    code="${out##*$'\n'}"; body="${out%$'\n'*}"
+    # A rejected token (401 Bad credentials, or 403) says nothing about the commit: ask again with no token; the public repo answers.
+    if [[ $anon -eq 0 && ( "$code" == "401" || "$code" == "403" ) ]]; then anon=1; continue; fi
+    break
+  done
+  if [[ $rc -eq 0 && "$code" == "200" ]]; then printf '%s' "$body"; return 0; fi
+  if [[ "$code" == "429" || ( "$code" == "403" && "$body" == *[Rr]ate\ limit* ) ]]; then
+    printf 'ERR HTTP %s: the GitHub API rate limit is exhausted (anonymous calls are limited to 60 an hour per address); retry later' "$code"
+  else
+    printf 'ERR HTTP %s (curl rc %s)' "${code:-none}" "$rc"
+  fi
+  return 1
 }
 ci_gate_repo() { printf '%s' "${ORWELL_CI_REPO:-$(git -C "$APP_DIR" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"; }
 ci_gate_state() {
   local repo body; repo="$(ci_gate_repo)"
   [[ -n "$repo" ]] || { echo "unknown:no repository"; return 0; }
   body="$(ci_gate_api "/repos/${repo}/commits/$1/check-runs?check_name=ci-gate&filter=latest&per_page=10")" \
-    || { echo "unknown:${body#ERR } reading checks (the deploy token may lack Checks: read)"; return 0; }
+    || { echo "unknown:${body#ERR } reading the ci-gate check"; return 0; }
   printf '%s' "$body" | python3 -c '
 import json, sys
 try:
@@ -539,15 +552,20 @@ else:
 ' 2>/dev/null || echo "unknown:parser failed"
 }
 # Sets TARGET to the newest green commit on BRANCH, or returns 1 with a plain message naming the tip and its CI state.
+ci_gate_refuse() { UPDATE_REFUSED="refusing to update: $1"; echo "ERROR: ${UPDATE_REFUSED}" >&2; }
 ci_gate_pick() {
   local repo list sha st tip="" tip_st="" depth="${ORWELL_CI_GATE_DEPTH:-15}" seen=0
+  if [[ -n "${CI_GATE_PICKED:-}" ]]; then   # the early already-live check picked it; do not spend more API calls
+    git -C "$APP_DIR" fetch --depth 1 origin "$CI_GATE_PICKED" || { echo "ERROR: cannot fetch the green commit ${CI_GATE_PICKED}" >&2; return 1; }
+    TARGET="$(git -C "$APP_DIR" rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)"; [[ -n "$TARGET" ]]; return
+  fi
   repo="$(ci_gate_repo)"
   if list="$(ci_gate_api "/repos/${repo}/commits?sha=${BRANCH}&per_page=${depth}")"; then
     list="$(printf '%s' "$list" | python3 -c 'import json,sys
 for c in json.load(sys.stdin): print(c["sha"])' 2>/dev/null)" || list="ERR unreadable reply"
   fi
   if [[ -z "$list" || "$list" == ERR* ]]; then
-    echo "ERROR: refusing to update: cannot list the recent ${BRANCH} commits to check their CI (${list#ERR }). An unknown CI state is never treated as green. Run with --skip-ci-gate (or ORWELL_UPDATE_SKIP_CI_GATE=1) to override on purpose, or REF=<sha> to pin." >&2
+    ci_gate_refuse "cannot list the recent ${BRANCH} commits to check their CI (${list#ERR }). An unknown CI state is never treated as green. Run with --skip-ci-gate (or ORWELL_UPDATE_SKIP_CI_GATE=1) to override on purpose, or REF=<sha> to pin."
     return 1
   fi
   for sha in $list; do
@@ -562,12 +580,13 @@ for c in json.load(sys.stdin): print(c["sha"])' 2>/dev/null)" || list="ERR unrea
         git -C "$APP_DIR" fetch --depth 1 origin "$sha" || { echo "ERROR: cannot fetch the green commit ${sha}" >&2; return 1; }
         TARGET="$(git -C "$APP_DIR" rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)"
         [[ -n "$TARGET" ]] || return 1
+        CI_GATE_PICKED="$TARGET"
         return 0 ;;
-      unknown:*) echo "ERROR: refusing to update: cannot verify the CI state of ${sha} (${st#unknown:}). An unknown CI state is never treated as green. Override on purpose with --skip-ci-gate or ORWELL_UPDATE_SKIP_CI_GATE=1, or pin REF=<sha>." >&2
+      unknown:*) ci_gate_refuse "cannot verify the CI state of ${sha:0:12} (${st#unknown:}). An unknown CI state is never treated as green. Override on purpose with --skip-ci-gate or ORWELL_UPDATE_SKIP_CI_GATE=1, or pin REF=<sha>."
                  return 1 ;;
     esac
   done
-  echo "ERROR: refusing to update: no green ci-gate among the last ${depth} ${BRANCH} commits. The tip ${tip:0:12} has ci-gate state: ${tip_st}. Wait for CI, or override on purpose with --skip-ci-gate / ORWELL_UPDATE_SKIP_CI_GATE=1, or pin REF=<sha>." >&2
+  ci_gate_refuse "no green ci-gate among the last ${depth} ${BRANCH} commits. The tip ${tip:0:12} has ci-gate state: ${tip_st}. Wait for CI, or override on purpose with --skip-ci-gate / ORWELL_UPDATE_SKIP_CI_GATE=1, or pin REF=<sha>."
   return 1
 }
 
@@ -1153,7 +1172,7 @@ on_update_exit() {
     ops_run_record "$rrc"   # ORW-1048: written after the revert, so from/to/revert tell what really happened
     exit "$rrc"
   fi
-  ops_progress_fail "update exited with code $rc — see ops-update.log"
+  ops_progress_fail "${UPDATE_REFUSED:-update exited with code $rc — see ops-update.log}"
   ops_run_record "$rc"
 }
 
@@ -1224,6 +1243,19 @@ if [[ "${__UD_WAITED:-0}" == 1 && $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && $NO_RES
      && [[ "$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" == "$(type update_restarted_sha_read >/dev/null 2>&1 && update_restarted_sha_read)" ]]; then
     echo "==> the code is already at the requested ref ($(git -C "$APP_DIR" rev-parse --short HEAD)) — a deferred run has nothing to do; not restarting"
     [[ -z "${__UD_PROGRESS:-}" ]] || ops_progress_done "already up to date"
+    exit 0
+  fi
+fi
+
+# ORW-1459: the CI gate runs BEFORE anything is touched. If the newest green commit is the one already running (and the services run it), there is
+# nothing to deploy and nothing to restart (a restart would cut a live game): exit 0. A refusal is recorded plainly in the status file.
+if [[ $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && -z "${REF:-}" && $SKIP_CI_GATE -eq 0 ]]; then
+  PHASE="checking the CI state of ${BRANCH}"
+  ci_gate_pick || exit 1
+  if [[ "$CI_GATE_PICKED" == "$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" ]] \
+     && { ! type update_restarted_sha_read >/dev/null 2>&1 || [[ "$CI_GATE_PICKED" == "$(update_restarted_sha_read)" ]]; }; then
+    echo "==> already on the newest green commit (${CI_GATE_PICKED:0:12}); nothing to deploy, not restarting"
+    [[ -z "${__UD_PROGRESS:-}" ]] || ops_progress_done "already on the newest green commit"
     exit 0
   fi
 fi
