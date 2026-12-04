@@ -5534,7 +5534,10 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
                 return False
             if _gate.trimmed:
                 ids, consequence = _gate.ids, _gate.consequence
-                content = (_gate.content or "").strip() or "The player and a houseguest had a private exchange."
+                content = (_gate.content or "").strip()
+                if not content:
+                    _note_validator_drop("scene", "content-defaulted")  # ORW-1072: the gate stripped every sentence; the stand-in line is counted, never silent
+                    content = "The player and a houseguest had a private exchange."
                 _gate_trimmed = True  # counted below, only once the trimmed record was actually recorded/staged
                 logger.info(f"[orwell] scene-check: trimmed the record, codes={_gate.codes}")
         assurance = _validate_assurance(obj.get("assurance"), ids)
