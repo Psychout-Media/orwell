@@ -64,9 +64,17 @@ def test_game_turn_schema_omits_backstage_meta_tools(monkeypatch):
     for meta in GAME_NARRATOR_TOOL_DROP:
         assert meta not in names, meta
     # the game surface still rides along — the drop is surgical, not a blanket ban.
-    assert "advanceGame" in names and "recordInteraction" in names
+    # ORW-1297 slice 3: world first is on by default, and under it the narrator is not offered advanceGame (the schedule moves the beats).
+    assert "advanceGame" not in names and "recordInteraction" in names
     # a genuinely gameplay-adjacent KEEP tool survives the drop.
     assert "ask_user" in names
+
+
+def test_game_turn_schema_still_carries_advancegame_with_world_first_off(monkeypatch):
+    """ORW-1297 slice 3: off, the narrator's set is exactly as before."""
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")
+    names = _captured_game_turn_schema_names(monkeypatch)
+    assert "advanceGame" in names and "recordInteraction" in names
 
 
 def test_narrator_drop_is_a_subset_of_keep():

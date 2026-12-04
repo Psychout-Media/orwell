@@ -49,6 +49,10 @@ def tmp_portraits(tmp_path, monkeypatch):
     monkeypatch.setattr(orwell_portraits, "_STALE_AUTHORED_SEEN", {})
     monkeypatch.setattr(orwell_portraits, "_INFLIGHT", {})
     monkeypatch.setattr(orwell_portraits, "IMAGE_BEAT_SPACING_S", 0)
+    # ORW-1510: the authored shot briefs read the setting `portrait_brief_enabled`, which is on in some environments; on, every generation
+    # first read the roster from the REAL engine (ConnectError, then the retry list) inside the work _kick_reshoot waits for. These tests
+    # are about the engine's own prompt, so briefs are off here; a test about briefs turns them on itself (test_orw480 does).
+    monkeypatch.setattr(importlib.import_module("src.orwell_photo_brief"), "brief_enabled", lambda user: False)
     return d
 
 
@@ -163,11 +167,27 @@ def test_backfill_missing_routes_through_the_filter(tmp_portraits, monkeypatch):
 
 # ── kickoff_authored_reshoot: the per-NPC "authoring just landed" (re)shoot ─────────────────
 
+KICK_DRAIN_S = 30.0
+
+
 def _kick_reshoot(hid, user):
     async def _inner():
+        loop = asyncio.get_running_loop()
+        before = asyncio.all_tasks()
         kicked = orwell_portraits.kickoff_authored_reshoot(hid, user)
-        for _ in range(25):  # drain the fire-and-forget heal (all awaits are stubbed-immediate)
-            await asyncio.sleep(0)
+        # drain the fire-and-forget heal: ORW-1461 runs the provider check in a worker thread, so wait for the tasks it started, and the tasks
+        # THEY start. ORW-1510: it used to wait 5 s and return silently, so on a loaded runner the next assert read a reshoot that had not run yet.
+        deadline = loop.time() + KICK_DRAIN_S
+        me = asyncio.current_task()
+        while True:
+            pending = {t for t in asyncio.all_tasks() - before if t is not me and not t.done()}
+            if not pending:
+                break
+            left = deadline - loop.time()
+            if left <= 0:
+                pytest.fail(f"the reshoot kicked for {hid} still had {len(pending)} task(s) running after {KICK_DRAIN_S:.0f} s: "
+                            + ", ".join(sorted(t.get_coro().__qualname__ for t in pending)))
+            await asyncio.wait(pending, timeout=left)
         return kicked
     return _run(_inner())
 

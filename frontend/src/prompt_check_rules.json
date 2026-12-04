@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "note": "ORW-1476: the one growing table of rules for the prompt check (frontend/src/orwell_prompt_check.py is the Python half, src/domain/promptCheck.ts the TypeScript half; frontend/src/prompt_check_rules.json is a byte-identical mirror). A rule is a pair of clauses of ONE assembled prompt that cannot both be followed: `ban` (the general never / no / not / at most clause) and `ask` (what the same prompt asks for). A hit needs `ban` and `ask` both present and `unless` absent. `winner` says which side wins and `fix` narrows the ban (a replace of the ban's own words, or one inserted sentence) so the specific request stands. Regexes are case-insensitive and use only features both JavaScript and Python share. A new pair is a new entry here, not new code.",
+  "rules": [
+    {
+      "code": "photo-gear-ban-vs-work-clothes",
+      "scope": "photo prompt",
+      "why": "the clothes line says never work gear while the card's own pieces are named work shirt, work pants, work boots (12-04, npc_12: wrong-clothes twice)",
+      "winner": "the card's named clothes",
+      "ban": "never a uniform, scrubs, apron, badge or work gear",
+      "ask": "Wearing (?:(?!never a uniform)[^.])*\\bwork\\b",
+      "fix": { "replace": [ { "find": "or work gear", "with": "or safety gear; the work clothes named are their own and show exactly as named, nothing worn over them" } ] }
+    },
+    {
+      "code": "photo-no-text-vs-signage",
+      "scope": "photo prompt",
+      "why": "the prompt bans text while the dealt place has signs, menus, boards or shopfronts behind the person (12-04, npc_9: text-or-logo)",
+      "winner": "the dealt place",
+      "ban": "no text or logos|no readable (?:words|text|signs)",
+      "ask": "(?:Setting|In the frame, theirs): [^.]*\\b(?:signs?|menus?|boards?|flyers?|posters?|shopfronts?|storefronts?|stores?|shop window|bank|scoreboard|marker)\\b",
+      "unless": "plain or turned away, with no readable words or numbers",
+      "fix": { "insert_before": { "find": " (?:Light:|The moment:|Framing, the same for)", "text": " Every sign, menu, board and shopfront behind them is plain or turned away, with no readable words or numbers." } }
+    },
+    {
+      "code": "identity-no-quota-vs-share",
+      "scope": "identity prompt",
+      "why": "the prompt says do not make a quota cast and also asks for about 40% BIPOC",
+      "winner": "the stated share",
+      "ban": "Do NOT make a monochrome or quota cast",
+      "ask": "about \\d+% BIPOC",
+      "fix": { "replace": [ { "find": "monochrome or quota cast", "with": "monochrome cast" } ] }
+    },
+    {
+      "code": "identity-cap-vs-match-rates",
+      "scope": "identity prompt",
+      "why": "the prompt asks to match real rates and allows at most one nonbinary houseguest; the model reads the allowance as a target (ORW-1471: 10 of 11 casts)",
+      "winner": "the real rates",
+      "ban": "at most one nonbinary houseguest",
+      "ask": "MATCH REAL U\\.S\\. POPULATION RATES",
+      "fix": { "replace": [ { "find": "at most one nonbinary houseguest", "with": "usually no nonbinary houseguest (most casts have none; never more than one)" } ] }
+    },
+    {
+      "code": "genesis-identity-name-vs-no-first-name",
+      "scope": "genesis prompt",
+      "why": "the identity line says use the name or the role while the coherence rule says no first name for the houseguest",
+      "winner": "no first name",
+      "ban": "NO first name for them",
+      "ask": "use the name or the role",
+      "fix": { "replace": [ { "find": "use the name or the role", "with": "use the role" } ] }
+    },
+    {
+      "code": "brief-signature-exact-vs-worn-not-object",
+      "scope": "photo brief prompt",
+      "why": "the brief says write the sheet's lookSignature exactly and also that anything worn is part of wear, not an object",
+      "winner": "the sheet's lookSignature, copied exactly",
+      "ban": "Anything worn \\(jewellery, painted nails, a chain, a patch on a sleeve\\) is part of wear, not an object\\.",
+      "ask": "when the sheet has a lookSignature, write exactly that",
+      "fix": { "replace": [ { "find": "Anything worn (jewellery, painted nails, a chain, a patch on a sleeve) is part of wear, not an object.", "with": "A signature you choose yourself that is worn (jewellery, painted nails, a chain, a patch on a sleeve) is part of wear, not an object; a lookSignature from the sheet is still written exactly, and then it counts as part of wear." } ] }
+    },
+    {
+      "code": "oncamera-room-ask-vs-no-room",
+      "scope": "card writer prompt",
+      "why": "the on-camera rule says it names where they are in the house and also that it names no room of the house",
+      "winner": "no room (the room is dealt separately)",
+      "ban": "It names no room of the house",
+      "ask": "It says where they are in the house",
+      "fix": { "replace": [ { "find": "It says where they are in the house, how they hold themselves", "with": "It says how they hold themselves" } ] }
+    },
+    {
+      "code": "identity-concept-naming-vs-no-name",
+      "scope": "card writer prompt",
+      "why": "the identityConcept rule asks for a sentence naming who the person is and also says not to put the person's name in it",
+      "winner": "no name in the sentence",
+      "ban": "do not put the person's name in it",
+      "ask": "naming who this exact person is",
+      "fix": { "replace": [ { "find": "naming who this exact person is", "with": "saying who this exact person is" } ] }
+    }
+  ]
+}

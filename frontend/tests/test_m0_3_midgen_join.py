@@ -62,6 +62,7 @@ class _StubState:
     def __init__(self):
         self.lock = threading.Lock()
         self.script: list[dict] = []  # {"text": str, "delay": float}
+        self.reading_script: list[dict] = []  # ORW-1290: scripted answers to the reading call: {"proposals": [...]}
         self.forced_script: list[dict] = []  # ORW-1144: scripted answers to a NON-streaming forced tool-call round (act-first): {"tool_calls": [{"name": ..., "args": {...}}]}; empty = no tool call
         self.requests: list[dict] = []  # B13: every parsed request the stub saw (for pins that read what the narrator was handed)
 
@@ -103,7 +104,12 @@ class _StubHandler(BaseHTTPRequestHandler):
         if not stream:
             msg = {"role": "assistant", "content": "ok"}
             offered = {((t or {}).get("function") or {}).get("name") for t in (req.get("tools") or [])}
-            if "noAction" in offered:  # ORW-1144: the act-first round (closed toolset with noAction); a scripted answer, else no tool call
+            if "readPlayerMessage" in offered:  # ORW-1290: the reading call (world first): a scripted proposal list, else no tool call (the reading falls back)
+                with STUB.lock:
+                    rs = STUB.reading_script.pop(0) if STUB.reading_script else None
+                if rs:
+                    msg = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_read_0", "type": "function", "function": {"name": "readPlayerMessage", "arguments": json.dumps(rs)}}]}
+            elif "noAction" in offered:  # ORW-1144: the act-first round (closed toolset with noAction); a scripted answer, else no tool call
                 with STUB.lock:
                     fs = STUB.forced_script.pop(0) if STUB.forced_script else None
                 if fs and fs.get("tool_calls"):

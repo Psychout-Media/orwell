@@ -10,7 +10,7 @@ import {
   MIN_BIPOC, MIN_QUEER, MIN_PER_BINARY_GENDER, MIN_PER_AGE_BAND, MAX_PER_AGE_BAND,
   AGE_BANDS, AGE_ELIGIBILITY_FLOOR, ageBandOf,
   BIPOC_ETHNICITIES, NON_BIPOC_ETHNICITIES, ALL_ETHNICITIES, MAX_PER_ETHNICITY,
-  GENDER_PRESENTATIONS, MAX_NONBINARY,
+  GENDER_PRESENTATIONS, MAX_NONBINARY, nonbinaryRateForAge,
   ORIENTATIONS, QUEER_ORIENTATIONS, PUBLICLY_OUT_PROB,
 } from "./diversityConstants";
 import type { EthnicityIdentity, GenderPresentation, Orientation } from "./diversityConstants";
@@ -68,6 +68,13 @@ export interface PublicDiversityFacets {
    * standing invariant the tests assert: `nameGenderOf(name)` agrees with `genderPresentation` for everyone.
    */
   nameCoheres: boolean;
+  /**
+   * ORW-1471 — PRESENT (true) only for a NONBINARY houseguest whose given name reads as a man's or a woman's
+   * (not a unisex one). Allowed on purpose (owner ruling 2026-12-04: a nonbinary houseguest with a traditionally
+   * gendered name is fine and is not "corrected"), so it is a RECORDED, deliberate outcome, never an accident of
+   * a skipped rename. Engine-internal provenance; never folded onto the Character.
+   */
+  nonbinaryKeepsGenderedName?: true;
   /** A PUBLICLY-OUT orientation (the house knows it) — a public facet; ABSENT when held privately. */
   outOrientation?: Orientation;
 }
@@ -121,6 +128,8 @@ interface Draft {
   orientation: Orientation;
   /** ORW-893: the orientation was a recognized model proposal (kept as proposed; only the seeded deal is fitted to gender). */
   orientationProposed?: boolean;
+  /** ORW-1471: the engine's own nonbinary roll (real age-specific rate) allows THIS houseguest to be nonbinary. */
+  nbAllowed: boolean;
   /** True when the orientation is public (out); false when held privately (Vault-sealed). */
   out: boolean;
   /** True when the balance repair had to flip a clearly-gendered name (a bounded, documented exception). */
@@ -221,8 +230,8 @@ export function generateDiversityLayer(
     const want = proposed?.[n.id];
     const nameGender = nameGenderOf(n.name);
     // Gender presentation defaults to the name's typical gender; unisex names get a seeded pick (man/
-    // woman here — nonbinary is assigned later, only among unisex names, capped). Keeps name+presentation
-    // coherent: a clearly-gendered name always presents that way at the deal. A PROPOSED presentation (when
+    // woman here — nonbinary is decided later by the engine's own real-rate roll, step 2.5/4). A clearly-gendered
+    // name presents that way at the deal. A PROPOSED presentation (when
     // recognized) overrides the deal; the seeded pick is still consumed off the sub-stream above it.
     const dealtGender: GenderPresentation =
       nameGender === "man" ? "man"
@@ -257,7 +266,7 @@ export function generateDiversityLayer(
     // still guarantees the spread). Below the floor / absent ⇒ the seed-stable Character age stands.
     const age = want && typeof want.age === "number" && want.age >= AGE_ELIGIBILITY_FLOOR
       ? Math.floor(want.age) : n.character.age;
-    return { id: n.id, name: n.name, nameGender, age, ethnicity, genderPresentation, orientation, out: true, ...(want && isKnownOrientation(want.orientation) ? { orientationProposed: true } : {}) };
+    return { id: n.id, name: n.name, nameGender, age, ethnicity, genderPresentation, orientation, nbAllowed: false, out: true, ...(want && isKnownOrientation(want.orientation) ? { orientationProposed: true } : {}) };
   });
 
   // ── 2. Repair — BIPOC floor (swap non-BIPOC drafts up to BIPOC heritages, respecting the cap) ────
@@ -272,18 +281,47 @@ export function generateDiversityLayer(
     }
   }
 
-  // ── 2.5. Repair — nonbinary CAP DOWN (issue #544): a proposal can over-supply nonbinary, which the deal
-  //     never does on its own (nonbinary is assigned ONLY by step 4 below, capped). Convert the surplus
-  //     beyond MAX_NONBINARY back to a coherent binary BEFORE the gender-balance repair, so the cap holds
-  //     and the converted drafts can satisfy the binary floors. Deterministic + RNG-free (resolve to the
-  //     name-gender when clear, else to the currently under-represented binary) — so the no-proposal path,
-  //     where no draft is nonbinary yet, runs this as a pure no-op and stays byte-identical.
+  // ── 2.4. Repair — age-band spread (ORW-1471: moved up from the old step 5, code unchanged, so the nonbinary roll
+  //     below reads each houseguest's FINAL age; it touches only ages and `ageRng`, so no other output changes).
+  //     The AGES are byte-stable; the floor only VALIDATES and, when a band is short, BUMPS a surplus-band draft's
+  //     age into the short band on the DEDICATED sub-stream — age is NOT a competition input, so this never
+  //     perturbs outcomes. ────────────────────────────────────────────────────────────────────────────
+  const ageRng = new SeededRandom(hashSeed(`${seed}:diversity:age`));
+  const bandCount = (id: string) => drafts.filter((d) => ageBandOf(d.age) === id).length;
+  for (const band of AGE_BANDS) {
+    let guard = 0;
+    while (bandCount(band.id) < MIN_PER_AGE_BAND && guard++ < 100) {
+      // Pull from the most-overfull band (one with > MIN_PER_AGE_BAND), so the spread evens out.
+      const donorBand = [...AGE_BANDS]
+        .filter((b) => b.id !== band.id && bandCount(b.id) > MIN_PER_AGE_BAND)
+        .sort((a, b) => bandCount(b.id) - bandCount(a.id))[0];
+      if (!donorBand) break;
+      const donor = drafts.find((d) => ageBandOf(d.age) === donorBand.id);
+      if (!donor) break;
+      // A concrete in-band age (deterministic): the band floor + a seeded offset within the band.
+      const span = Math.min(band.maxExclusive, 70) - band.min;
+      donor.age = Math.max(AGE_ELIGIBILITY_FLOOR, band.min + ageRng.int(Math.max(1, span)));
+    }
+  }
+
+  // ── 2.5. Nonbinary — the ENGINE rolls who MAY be nonbinary (ORW-1471) ─────────────────────────────────
+  // Real U.S. rates, by age (`nonbinaryRateForAge`, Pew 2022 — see diversityConstants.ts), not a coin flip and
+  // not whatever a model proposes. Every houseguest is rolled exactly ONCE, in cast order, on a DEDICATED
+  // `${seed}:diversity:nonbinary` sub-stream (no other stream's consumption changes), so the roll is the same with
+  // or without a proposal. A houseguest the roll does not allow can never be nonbinary: a model's proposal of
+  // nonbinary is accepted only where the roll allows it (and at most MAX_NONBINARY). A refused or surplus
+  // proposal is converted back to a coherent binary BEFORE the gender-balance repair (the name's gender when
+  // clear, else the currently under-represented binary) — RNG-free, so the no-proposal path (no draft is
+  // nonbinary yet) runs this as a pure no-op apart from the roll.
+  const nbRng = new SeededRandom(hashSeed(`${seed}:diversity:nonbinary`));
+  for (const d of drafts) d.nbAllowed = nbRng.next() < nonbinaryRateForAge(d.age);
   const nbCountNow = (): number => drafts.filter((d) => d.genderPresentation === "nonbinary").length;
-  if (nbCountNow() > MAX_NONBINARY) {
+  {
     const countBinary = (g: GenderPresentation): number => drafts.filter((d) => d.genderPresentation === g).length;
+    let kept = 0;
     for (const d of drafts) {
-      if (nbCountNow() <= MAX_NONBINARY) break;
       if (d.genderPresentation !== "nonbinary") continue;
+      if (d.nbAllowed && kept < MAX_NONBINARY) { kept++; continue; }
       d.genderPresentation = d.nameGender === "man" ? "man"
         : d.nameGender === "woman" ? "woman"
         : countBinary("man") <= countBinary("woman") ? "man" : "woman";
@@ -314,39 +352,29 @@ export function generateDiversityLayer(
     }
   }
 
-  // ── 4. Nonbinary — assign a sparse few among UNISEX names (counts toward MIN_QUEER), capped ───────
-  // Done after the binary floor so it never undercuts it: only flip a unisex draft to nonbinary while
-  // BOTH binaries stay at/above their floor.
-  let nb = drafts.filter((d) => d.genderPresentation === "nonbinary").length;
-  for (const d of drafts) {
-    if (nb >= MAX_NONBINARY) break;
-    if (d.nameGender !== "unisex" || d.genderPresentation === "nonbinary") continue;
-    if (discRng.next() >= 0.5) continue; // sparse + seeded — often not
-    const from = d.genderPresentation;
-    if (countGender(from) <= MIN_PER_BINARY_GENDER) continue; // never drop a binary below its floor
-    d.genderPresentation = "nonbinary";
-    nb++;
-  }
-
-  // ── 5. Repair — age-band spread (the AGES are byte-stable; the floor only VALIDATES + repairs the
-  //     stored ages would re-baseline the stream, so instead we ASSERT via the report and, when a band
-  //     is short, BUMP a surplus-band draft's age into the short band on the DEDICATED sub-stream — the
-  //     age is NOT a competition input, so this never perturbs outcomes). ────────────────────────────
-  const ageRng = new SeededRandom(hashSeed(`${seed}:diversity:age`));
-  const bandCount = (id: string) => drafts.filter((d) => ageBandOf(d.age) === id).length;
-  for (const band of AGE_BANDS) {
-    let guard = 0;
-    while (bandCount(band.id) < MIN_PER_AGE_BAND && guard++ < 100) {
-      // Pull from the most-overfull band (one with > MIN_PER_AGE_BAND), so the spread evens out.
-      const donorBand = [...AGE_BANDS]
-        .filter((b) => b.id !== band.id && bandCount(b.id) > MIN_PER_AGE_BAND)
-        .sort((a, b) => bandCount(b.id) - bandCount(a.id))[0];
-      if (!donorBand) break;
-      const donor = drafts.find((d) => ageBandOf(d.age) === donorBand.id);
-      if (!donor) break;
-      // A concrete in-band age (deterministic): the band floor + a seeded offset within the band.
-      const span = Math.min(band.maxExclusive, 70) - band.min;
-      donor.age = Math.max(AGE_ELIGIBILITY_FLOOR, band.min + ageRng.int(Math.max(1, span)));
+  // ── 4. Nonbinary — when the roll allows one and a model has not already placed one, the engine does ────
+  // ORW-1471: the houseguest is the first in cast order whom the step-2.5 roll allowed, on ANY given name (the
+  // owner's ruling 2026-12-04: a nonbinary houseguest with a traditionally gendered name is fine and is not
+  // "corrected"; the old rule gave nonbinary only to a unisex name). Done after the binary floor so it never
+  // undercuts it: a draft converts only while its binary stays above its floor.
+  //
+  // LEGACY DISCLOSURE BURN: the old step 4 drew from the DISCLOSURE stream (`discRng`) to decide who was
+  // nonbinary. The disclosure roll in step 7 reads that same stream later, so dropping those draws would shift
+  // every out/private flag of every seed. To keep each houseguest's out/private roll exactly where it was, the old
+  // loop's consumption is replayed here WITHOUT applying its result (it mutates nothing until its first success,
+  // and the draft state it read is the one the new step reads), only when it would have run (no nonbinary yet).
+  if (nbCountNow() < MAX_NONBINARY) {
+    for (const d of drafts) {
+      if (d.nameGender !== "unisex" || d.genderPresentation === "nonbinary") continue;
+      if (discRng.next() >= 0.5) continue;
+      if (countGender(d.genderPresentation) <= MIN_PER_BINARY_GENDER) continue;
+      break;
+    }
+    for (const d of drafts) {
+      if (nbCountNow() >= MAX_NONBINARY) break;
+      if (!d.nbAllowed || d.genderPresentation === "nonbinary") continue;
+      if (countGender(d.genderPresentation) <= MIN_PER_BINARY_GENDER) continue; // never drop a binary below its floor
+      d.genderPresentation = "nonbinary";
     }
   }
 
@@ -413,7 +441,9 @@ export function generateDiversityLayer(
   const usedGiven = new Set(drafts.map((d) => d.name.split(" ")[0]!));
   for (const d of drafts) {
     const g = d.genderPresentation;
-    if (g !== "man" && g !== "woman") continue; // nonbinary keeps its (unisex-coherent) name
+    // A nonbinary houseguest keeps the drawn given name, WHATEVER it reads as (ORW-1471: the owner's ruling is that a
+    // gendered name on a nonbinary houseguest is fine, so it is not re-picked). Step 8 records the case.
+    if (g !== "man" && g !== "woman") continue;
     if (nameGenderOf(d.name) === g) continue; // name already reads UNAMBIGUOUSLY as the final gender
     const parts = d.name.split(" ");
     const oldGiven = parts[0]!;
@@ -430,14 +460,14 @@ export function generateDiversityLayer(
   for (const d of drafts) {
     // #1140 — the FINAL name (the re-pick when one happened, else the drawn name). Coherence is now a
     // GUARANTEE the step-7.5 pass establishes, so we compute `nameCoheres` against the FINAL name as a
-    // standing self-check: a gendered presentation reads its own name-gender, and nonbinary keeps a unisex
-    // name. (The `coherenceFlipped` provenance is retained on the draft but no longer makes a name incohere.)
+    // standing self-check: a gendered presentation reads its own name-gender. A nonbinary houseguest coheres with
+    // ANY given name (owner ruling 2026-12-04); one whose name reads as a man's or a woman's is RECORDED as
+    // `nonbinaryKeepsGenderedName`, a deliberate outcome rather than a skipped step.
+    // (The `coherenceFlipped` provenance is retained on the draft but no longer makes a name incohere.)
     const finalName = d.renamed ?? d.name;
     const finalNameGender = nameGenderOf(finalName);
-    const nameCoheres =
-      d.genderPresentation === "nonbinary"
-        ? finalNameGender === "unisex"
-        : finalNameGender === d.genderPresentation;
+    const nameCoheres = d.genderPresentation === "nonbinary" ? true : finalNameGender === d.genderPresentation;
+    const keepsGenderedName = d.genderPresentation === "nonbinary" && finalNameGender !== "unisex";
     pub[d.id] = {
       ethnicity: d.ethnicity.heritage,
       bipoc: d.ethnicity.bipoc,
@@ -448,6 +478,7 @@ export function generateDiversityLayer(
       ...(d.renamed !== undefined ? { name: d.renamed } : {}),
       age: d.age,
       nameCoheres,
+      ...(keepsGenderedName ? { nonbinaryKeepsGenderedName: true as const } : {}),
       ...(d.out && isQueer(d.orientation) ? { outOrientation: d.orientation } : {}),
     };
     if (isQueer(d.orientation) && !d.out) privateOrientations[d.id] = d.orientation;

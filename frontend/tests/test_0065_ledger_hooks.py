@@ -144,10 +144,11 @@ def test_loop_calls_the_ledger_hook_once_after_the_desync_check():
     with open(os.path.join(base, "src", "agent_loop.py"), encoding="utf-8") as fh:
         src = fh.read()
     # Exactly one call site in the loop tail.
-    assert src.count("_record_sync_ledger_turn(") == 2  # the def + the single call
+    assert src.count("_record_sync_ledger_turn(") == 1  # the def; ORW-1497: the single call is a partial handed to a worker thread (`_record_sync_ledger_turn,`)
+    assert src.count("_record_sync_ledger_turn,\n") == 1
     # The call sits AFTER the post-turn desync check (so _DESYNC_REGROUND reflects this turn).
     i_desync = src.index("record_post_turn_desync_check(owner")
-    i_ledger = src.index("_record_sync_ledger_turn(\n")
+    i_ledger = src.index("_record_sync_ledger_turn,\n")
     assert i_desync < i_ledger
     # The turn-start baselines are captured (before→after + the stale-rejection delta).
     assert "_ledger_beat_seq_before" in src and "_ledger_stale_before" in src

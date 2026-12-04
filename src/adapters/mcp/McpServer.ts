@@ -7,7 +7,7 @@ import type { AdminPort } from "../../surfaces/admin/AdminPort";
 import type { SummaryService } from "../../services/SummaryService";
 import type { EngineCommands, RecordInteractionReq, SurfaceReq, DiaryRoomReq, RecordImageBeatReq } from "../../ports/EngineCommands";
 import type { EntityId } from "../../domain/ids";
-import type { GameSession, ConfideResult, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
+import type { GameSession, ConfideResult, DisposePromiseReq, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
 
 
 /** Tools that are deliberately NOT in the advertised player channel allowlist (out-of-band
@@ -186,6 +186,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["entranceVoiced"] !== undefined && typeof args["entranceVoiced"] !== "boolean") refuse("entranceVoiced", "a boolean when present"); // ORW-997
       if (args["worldFirst"] !== undefined && typeof args["worldFirst"] !== "boolean") refuse("worldFirst", "a boolean when present"); // ORW-1247
       if (args["snapshotId"] !== undefined && (typeof args["snapshotId"] !== "string" || (args["snapshotId"] as string).length > 200)) refuse("snapshotId", "a short string when present"); // ORW-1247
+      if (args["dealPitch"] !== undefined && typeof args["dealPitch"] !== "boolean") refuse("dealPitch", "a boolean when present"); // ORW-1291
       if (args["playerLine"] !== undefined && (typeof args["playerLine"] !== "string" || (args["playerLine"] as string).length > 4000)) refuse("playerLine", "a string of at most 4000 characters when present"); // ORW-1336
       if (args["previousReply"] !== undefined && (typeof args["previousReply"] !== "string" || (args["previousReply"] as string).length > 20000)) refuse("previousReply", "a string of at most 20000 characters when present"); // ORW-1336
       const b = args["brief"];
@@ -348,6 +349,14 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       guardSyncFields(false); // 0065 Part A — optional expectedBeatSeq
       if (!isStr(args["npcId"])) refuse("npcId", "a houseguest id (string)");
       if (!isStr(args["factId"])) refuse("factId", "a learned fact id (string)");
+      return;
+    case "disposePromise": // ORW-1294
+      guardSyncFields(true); // CAS + at-most-once: a re-driven promise must not be written twice
+      if (!isStr(args["what"])) refuse("what", "a promise kind (string)");
+      if (!Array.isArray(args["to"]) || args["to"].length === 0 || !(args["to"] as unknown[]).every(isStr)) refuse("to", "a non-empty list of houseguest ids");
+      if (args["subject"] !== undefined && !isStr(args["subject"])) refuse("subject", "a houseguest id (string) when present");
+      if (args["text"] !== undefined && typeof args["text"] !== "string") refuse("text", "a string when present");
+      if (args["conditional"] !== undefined && typeof args["conditional"] !== "boolean") refuse("conditional", "a boolean when present");
       return;
     case "askToTalkAlone": // ORW-727b
       guardSyncFields(true); // CAS + at-most-once: it moves two people, so a re-drive of the same ask must not move them twice
@@ -876,6 +885,9 @@ export class McpServer {
         return this.deps.session.confront(
           args["npcId"] as EntityId, args["factId"] as string, args["expectedBeatSeq"] as number | undefined,
         );
+      case "disposePromise":
+        // ORW-1294 - the player's promise, disposed by the engine at once (witnesses from the earshot read there; a conditional is refused).
+        return this.deps.session.disposePromise(args as unknown as DisposePromiseReq);
       case "askToTalkAlone":
         // ORW-727b - the closed-set private word: the engine picks the room, asks the houseguest's own consent and places both; the model only voices the typed result.
         return this.deps.session.askToTalkAlone(args as unknown as AskToTalkAloneReq);

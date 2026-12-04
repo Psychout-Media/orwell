@@ -1,0 +1,49 @@
+"""ORW-1331 B1 (for /play): under the hold, `{"type":"held"}` goes out once when the first piece of prose is taken into the hold, and `{"type":"held_end","redo":N,"fallback":bool}`
+goes out just before the one delivered delta. Additive: the chat route relays them like keepalive, and the classic page ignores them (the WS splice returns early; the SSE loop only
+counts them as stream activity). With the hold off, neither is sent. Stubbed model, invented names."""
+from pathlib import Path
+
+from test_orw1235_whole_reply import _BOARD, _PHANTOM, _REDO, _frames, _hold_off, _run
+from test_orw408_sentence_rewrite import CLEAN_A, TAIL, _drive
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _types(extra):
+    return [(i, d) for i, d in _frames(extra["chunks"]) if d.get("type") in ("held", "held_end") or ("delta" in d and not d.get("thinking"))]
+
+
+def test_held_once_held_end_once_and_in_order(monkeypatch):
+    extra = {}
+    _run(monkeypatch, [CLEAN_A, "Rain taps the glass. ", TAIL], "", extra=extra)
+    seq = _types(extra)
+    kinds = [d.get("type") or "delta" for _, d in seq]
+    assert kinds == ["held", "held_end", "delta"], kinds
+    end = seq[1][1]
+    assert end == {"type": "held_end", "redo": 0, "fallback": False}
+    i_metrics = next(i for i, d in _frames(extra["chunks"]) if d.get("type") == "metrics")
+    assert seq[2][0] < i_metrics
+
+
+def test_a_rewritten_turn_reports_its_redo(monkeypatch):
+    extra = {}
+    _run(monkeypatch, [CLEAN_A, _PHANTOM, TAIL], _REDO, extra=extra)
+    ends = [d for _, d in _frames(extra["chunks"]) if d.get("type") == "held_end"]
+    assert len(ends) == 1 and ends[0]["redo"] >= 1 and isinstance(ends[0]["fallback"], bool)
+
+
+def test_the_hold_off_sends_neither(monkeypatch):
+    _hold_off(monkeypatch)
+    extra = {}
+    _drive(monkeypatch, rounds_scripts=[{"deltas": [CLEAN_A, TAIL]}], redo="", state=_BOARD, extra=extra)
+    assert not [d for _, d in _frames(extra["chunks"]) if d.get("type") in ("held", "held_end")]
+
+
+def test_the_route_relays_them_and_the_classic_page_ignores_them():
+    routes = ROOT.joinpath("routes", "chat_routes.py").read_text(encoding="utf-8")
+    assert 'data.get("type") in ("keepalive", "held", "held_end")' in routes
+    splice = ROOT.joinpath("static", "js", "chatWsSplice.js").read_text(encoding="utf-8")
+    assert "if (d.type === 'held' || d.type === 'held_end') return;" in splice
+    assert splice.index("if (d.type === 'held' || d.type === 'held_end') return;") < splice.index("if (typeof d.delta === 'string')")
+    chat = ROOT.joinpath("static", "js", "chat.js").read_text(encoding="utf-8")
+    assert "json.type === 'keepalive' || json.type === 'held' || json.type === 'held_end')" in chat  # stream activity only: resets the idle timer, renders nothing

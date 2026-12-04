@@ -251,7 +251,7 @@ describe("the adapter hands the block over only for an opted-in request with a k
     expect(opted.worldBlock).toBeUndefined();
     expect(JSON.stringify(sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: "0:nope" }))).toBe(JSON.stringify(opted));
   });
-  it("with the snapshot, the block adds exactly worldBlock and worldBlockItems and leaves the prompt and the engine state alone", async () => {
+  it("with the snapshot, the block adds exactly worldBlock and worldBlockItems, the prompt points at it (S7), and the engine state is left alone", async () => {
     const { sess, v } = await turn("s6-on");
     const before = JSON.stringify(sess.snapshot());
     const optedNoSnapshot = sess.getMomentPrompt({ moment: "social", worldFirst: true }); // S2's opted-in prompt of this run: the block adds to it and changes nothing else
@@ -259,7 +259,10 @@ describe("the adapter hands the block over only for an opted-in request with a k
     const { worldBlock, worldBlockItems, ...rest } = on;
     expect(worldBlock).toContain(WORLD_BLOCK_HEADING);
     expect(worldBlockItems).toBeDefined();
-    expect(JSON.stringify(rest)).toBe(JSON.stringify(optedNoSnapshot));
+    // S7 (ORW-1285, TC-2.8): the same fields; the prompt and the hard constraints point at the block instead of listing who is here (tests/unit/worldBlockOneList1285.test.ts pins the wording)
+    expect(Object.keys(rest).sort()).toEqual(Object.keys(optedNoSnapshot).sort());
+    expect(rest.moment).toBe(optedNoSnapshot.moment);
+    expect(rest.producerName).toBe(optedNoSnapshot.producerName);
     expect(JSON.stringify(sess.snapshot())).toBe(before);
     // the block reads the frozen snapshot: the people it lists as here are the snapshot's
     const facts = sess.turnFacts({ snapshotId: v.snapshotId });
@@ -296,5 +299,44 @@ describe("the cue comes from slice S3's room event log (review Q)", () => {
   it("a group voices with the plural of the recorded cue", () => {
     const t = renderWorldBlock(buildWorldBlock(base({ moves: [0, 1, 2].map((i) => ({ id: `npc:${i}`, name: NAMES[i]!, kind: "arrival" as const, groupId: "arrival:pantry", cueText: "comes over to you" })) })));
     expect(t).toContain("Wren Alder, Bo Kestrel and Juno Pike come over to you");
+  });
+});
+
+
+// ORW-1492: a public footing word for a pair here, from public records only; no record, no word.
+import { pairFooting } from "../../src/engine/pairFooting";
+describe("ORW-1492 a public footing word for a pair of houseguests here", () => {
+  it("the HOH and a nominee are tense, the two nominees are guarded, anyone else gets no word", () => {
+    const ps = pairFooting(["h", "n1", "n2", "x"], { hoh: "h", nominees: ["n1", "n2"] });
+    expect(ps).toEqual([{ a: "h", b: "n1", word: "tense" }, { a: "h", b: "n2", word: "tense" }, { a: "n1", b: "n2", word: "guarded" }]);
+    expect(pairFooting(["x", "y"], { hoh: "h", nominees: ["n1", "n2"] })).toEqual([]);
+    expect(pairFooting(["h", "x"], { hoh: "h", nominees: ["n1", "n2"] })).toEqual([]);
+  });
+  it("two members of an alliance the player is in are easy, never overriding a public tense or guarded word", () => {
+    expect(pairFooting(["a", "b", "c"], { alliances: [["a", "b", "z"]] })).toEqual([{ a: "a", b: "b", word: "easy" }]);
+    expect(pairFooting(["n1", "n2"], { nominees: ["n1", "n2"], alliances: [["n1", "n2"]] })).toEqual([{ a: "n1", b: "n2", word: "guarded" }]);
+  });
+  it("is one world-block line naming the pair, and nothing when there is no pair", () => {
+    const withPair = renderWorldBlock(buildWorldBlock(base({ here: [person(0), person(1)], pairs: [{ a: "Wren Alder", b: "Bo Kestrel", word: "tense" }] })));
+    expect(withPair).toContain("How two here get on (public record): Wren Alder and Bo Kestrel: tense.");
+    expect(renderWorldBlock(buildWorldBlock(base({ here: [person(0), person(1)] })))).not.toContain("get on");
+  });
+  it("takes no hidden input: the facts type carries only public ids (a sentinel edge cannot reach it)", () => {
+    const keys = Object.keys({ hoh: "h", nominees: [] } as Parameters<typeof pairFooting>[1]);
+    expect(keys.sort()).toEqual(["hoh", "nominees"]);
+  });
+});
+
+// ORW-1487: the must-voice lines are ranked (production, then who left, then who arrived) and, when two kinds stand, the narrator is told to lead with the first.
+describe("ORW-1487 the must-voice lines are ranked and the narrator leads with the first", () => {
+  it("orders production, then a departure, then an arrival, and adds the lead line only with two kinds", () => {
+    const one = renderWorldBlock(buildWorldBlock(base({ moves: [{ id: "npc:0", name: "Wren Alder", kind: "arrival" }] })));
+    expect(one).not.toContain("Lead with the first");
+    const two = renderWorldBlock(buildWorldBlock(base({ moves: [{ id: "npc:0", name: "Wren Alder", kind: "arrival" }, { id: "npc:1", name: "Bo Kestrel", kind: "departure" }, { id: "npc:2", name: "Juno Pike", kind: "production" }] })));
+    const p = two.indexOf("Production this turn"), d = two.indexOf("Left this turn"), a = two.indexOf("Arrived this turn"), r = two.indexOf("Lead with the first");
+    expect(p).toBeGreaterThan(-1);
+    expect(p).toBeLessThan(d);
+    expect(d).toBeLessThan(a);
+    expect(a).toBeLessThan(r);
   });
 });

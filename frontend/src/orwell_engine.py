@@ -662,6 +662,20 @@ def _note_ledger_write(user: str | None, name: str, res) -> None:
         pass
 
 
+# ORW-1461: on 12-04, when cast authoring finished, every engine-backed GET (state, roster, status, health) waited ~1.4 s
+# and all were released together, while routes that do not call the engine answered in 3-9 ms: the event loop was free,
+# the wait was on the engine. Nothing named which engine call was slow, so a call slower than ENGINE_SLOW_MS now logs one
+# warning with the tool name, its time and how many engine calls were in flight when it started (names and counts only).
+ENGINE_SLOW_MS = 1000
+_ENGINE_INFLIGHT = {"n": 0}
+
+
+def _note_engine_time(name: str, started_with: int, ms: int, ok: bool) -> None:
+    if ms >= ENGINE_SLOW_MS:
+        logger.warning("[engine] slow call: %s took %d ms (%s; %d other engine call(s) in flight when it started)",
+                       name, ms, "ok" if ok else "failed", started_with)
+
+
 async def _call(name: str, args: dict | None = None, user: str | None = None, timeout: float | None = None, *, quiet: bool = False) -> dict:
     """G1b: every engine call flows through the I/O tap — what was written and
     what came back (or the failure) — feeding the /admin/status viewer.
@@ -684,10 +698,14 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
         engine_read_cache.invalidate(user)  # ORW-166: a possible mutation starts - nothing cached for this user may be served or joined
     if name in _DISCLOSURE_TOOLS:
         _DISCLOSURE_TURN[_disclosure_key(user)] = True  # N-17: an engine disclosure was attempted this turn (set before the call so a mid-turn stream sees it)
+    _started_with = _ENGINE_INFLIGHT["n"]
+    _ENGINE_INFLIGHT["n"] += 1
+    _ok = False
     try:
         try:
             res = await (_call_inner(name, args, user=user, timeout=timeout, quiet=True) if quiet
                          else _call_inner(name, args, user=user, timeout=timeout))
+            _ok = True
             if name not in engine_read_cache.PURE_READS:
                 # Deliberate trade-off (review of #2743): a write that TIMED OUT or failed client-side is NOT counted, although the engine may have applied it. Counting it would hide a real
                 # dropped fold behind a write that never landed; not counting errs toward the louder alarm (a false `sync:dropped-fold` that the ORW-439 beatLog explanation then classifies).
@@ -712,6 +730,9 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
             _rings.record_io(name, args, False, int((_t.monotonic() - t0) * 1000),
                              f"{type(e).__name__}: {e}", user=user)
         raise
+    finally:
+        _ENGINE_INFLIGHT["n"] -= 1
+        _note_engine_time(name, _started_with, int((_t.monotonic() - t0) * 1000), _ok)
 
 
 async def _call_inner(name: str, args: dict | None = None, user: str | None = None, timeout: float | None = None, *, quiet: bool = False) -> dict:
@@ -1211,6 +1232,18 @@ def set_entrance_voiced(user, voiced: bool) -> None:
 
 # ORW-1336 / ORW-1335: the player's own line this turn (and the story's previous reply), per user, so the moment prompt can say who the
 # line is aimed at and who it asks about. Set once per player message before the framing; cleared on a turn with no player line.
+_DEAL_PITCH: dict = {}
+
+
+def set_deal_pitch(user, value: bool | None) -> None:
+    """ORW-1291 (TC-3.3, behind ORWELL_READING_CALL): whether the reading found a deal pitch this turn. Only an explicit False is ever sent (`dealPitch`); None/True send nothing, so the request is today's. Never raises."""
+    k = str(user or "")
+    if value is False:
+        _DEAL_PITCH[k] = False
+    else:
+        _DEAL_PITCH.pop(k, None)
+
+
 _PLAYER_LINE: dict = {}
 _PLAYER_LINE_MAX = 4000
 _PREV_REPLY_MAX = 4000
@@ -1247,6 +1280,8 @@ async def get_moment_prompt(moment: str | None = None, user: str | None = None, 
         args["brief"] = brief
     if _ENTRANCE_VOICED.get(str(user or "")):
         args["entranceVoiced"] = True  # ORW-997
+    if _DEAL_PITCH.get(str(user or "")) is False:
+        args["dealPitch"] = False  # ORW-1291
     _pl = _PLAYER_LINE.get(str(user or ""))
     if _pl:
         args.update(_pl)  # ORW-1336 / ORW-1335: who the player's line is aimed at, read by the engine
@@ -1819,6 +1854,24 @@ async def ask_to_talk_alone(npc_id: str, room: str | None = None, private: bool 
     if expected_beat_seq is not None:
         args["expectedBeatSeq"] = expected_beat_seq
     return await _call("askToTalkAlone", args, user=user)
+
+
+async def dispose_promise(what: str, to: list, subject: str | None = None, text: str | None = None, conditional: bool = False,
+                          expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None) -> dict:
+    """ORW-1294 (TC-3.6): the player's promise, disposed by the engine at once. The engine takes who heard it from its own earshot read and refuses a conditional;
+    returns the Vault-free `{outcome: recorded|refused, reason?, what, to, heardBy}` (names only); null pre-game."""
+    args: dict = {"what": what, "to": list(to)}
+    if subject:
+        args["subject"] = subject
+    if text:
+        args["text"] = text[:400]
+    if conditional:
+        args["conditional"] = True
+    if expected_beat_seq is not None:
+        args["expectedBeatSeq"] = expected_beat_seq
+    if idempotency_key:
+        args["idempotencyKey"] = idempotency_key
+    return await _call("disposePromise", args, user=user)
 
 
 async def accuse_tie(a_id: str, b_id: str, expected_beat_seq: int | None = None,

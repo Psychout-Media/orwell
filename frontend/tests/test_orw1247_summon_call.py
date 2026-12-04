@@ -60,7 +60,7 @@ def test_only_a_houseguest_in_another_room_can_be_summoned():
 
 
 def test_with_the_setting_off_nothing_is_read_and_no_engine_call_is_made(monkeypatch):
-    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: unset is ON now; these cases test the setting off
     eng = FakeEngine()
     assert run(sc.summon_before_narrator("Wren, come here", "u", "m1", engine=eng)) is None
     assert eng.summons == [] and eng.reads == 0
