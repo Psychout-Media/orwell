@@ -861,12 +861,13 @@ async def _redo_unauthored_card(owner, hid, payload) -> None:
     raises ``RetryFailure`` while it is still on the floor (the worker backs off, up to its named cap). No game running: the item no longer applies."""
     from src import orwell_cast_authoring as A, orwell_engine
     from routes.orwell_routes import roster_cards  # the one roster-card derivation, as the authoring backfill uses it
-    state = await A.pipeline_cast_for(owner)
-    if state is None:
-        state = await orwell_engine.get_game_state(user=owner)
+    # The met-only read (ORW-710): enough to tell whether a houseguest who has walked in is still on the floor. The full-cast read is walled off to the authoring module
+    # and the engine client (ORW-969), and `backfill_unauthored` below makes that read itself.
+    state = await orwell_engine.get_game_state(user=owner)
     if not isinstance(state, dict) or state.get("started") is False:
-        raise RP.Obsolete()
-    if hid not in A.unauthored_ids(owner, roster_cards(state, owner), include_look=True):
+        raise RP.Obsolete()  # no game running any more: the item no longer applies
+    cards = roster_cards(state, owner)
+    if any(isinstance(c, dict) and c.get("id") == hid for c in cards) and hid not in A.unauthored_ids(owner, cards, include_look=True):
         return  # authored by another route (the lazy backfill, a manual lever): nothing left to do
     if await A.backfill_unauthored([hid], owner) < 1:
         raise RP.RetryFailure("still-unauthored")
