@@ -662,6 +662,20 @@ def _note_ledger_write(user: str | None, name: str, res) -> None:
         pass
 
 
+# ORW-1461: on 12-04, when cast authoring finished, every engine-backed GET (state, roster, status, health) waited ~1.4 s
+# and all were released together, while routes that do not call the engine answered in 3-9 ms: the event loop was free,
+# the wait was on the engine. Nothing named which engine call was slow, so a call slower than ENGINE_SLOW_MS now logs one
+# warning with the tool name, its time and how many engine calls were in flight when it started (names and counts only).
+ENGINE_SLOW_MS = 1000
+_ENGINE_INFLIGHT = {"n": 0}
+
+
+def _note_engine_time(name: str, started_with: int, ms: int, ok: bool) -> None:
+    if ms >= ENGINE_SLOW_MS:
+        logger.warning("[engine] slow call: %s took %d ms (%s; %d other engine call(s) in flight when it started)",
+                       name, ms, "ok" if ok else "failed", started_with)
+
+
 async def _call(name: str, args: dict | None = None, user: str | None = None, timeout: float | None = None, *, quiet: bool = False) -> dict:
     """G1b: every engine call flows through the I/O tap — what was written and
     what came back (or the failure) — feeding the /admin/status viewer.
@@ -684,10 +698,14 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
         engine_read_cache.invalidate(user)  # ORW-166: a possible mutation starts - nothing cached for this user may be served or joined
     if name in _DISCLOSURE_TOOLS:
         _DISCLOSURE_TURN[_disclosure_key(user)] = True  # N-17: an engine disclosure was attempted this turn (set before the call so a mid-turn stream sees it)
+    _started_with = _ENGINE_INFLIGHT["n"]
+    _ENGINE_INFLIGHT["n"] += 1
+    _ok = False
     try:
         try:
             res = await (_call_inner(name, args, user=user, timeout=timeout, quiet=True) if quiet
                          else _call_inner(name, args, user=user, timeout=timeout))
+            _ok = True
             if name not in engine_read_cache.PURE_READS:
                 # Deliberate trade-off (review of #2743): a write that TIMED OUT or failed client-side is NOT counted, although the engine may have applied it. Counting it would hide a real
                 # dropped fold behind a write that never landed; not counting errs toward the louder alarm (a false `sync:dropped-fold` that the ORW-439 beatLog explanation then classifies).
@@ -712,6 +730,9 @@ async def _call(name: str, args: dict | None = None, user: str | None = None, ti
             _rings.record_io(name, args, False, int((_t.monotonic() - t0) * 1000),
                              f"{type(e).__name__}: {e}", user=user)
         raise
+    finally:
+        _ENGINE_INFLIGHT["n"] -= 1
+        _note_engine_time(name, _started_with, int((_t.monotonic() - t0) * 1000), _ok)
 
 
 async def _call_inner(name: str, args: dict | None = None, user: str | None = None, timeout: float | None = None, *, quiet: bool = False) -> dict:
