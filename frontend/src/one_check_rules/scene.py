@@ -32,6 +32,11 @@ def _hits(claims):
 
 def scene_hits(text, snap, ctx):
     v = _claims(text, snap, ctx)
+    if not isinstance(v, str):
+        n = sum(1 for c in v if c.kind == "roster")
+        if n:  # ORW-1382: every roster-form finding is counted by rule name in the cut ledger's would-cut tally (never the text)
+            from src import guard_cuts
+            guard_cuts.record_would_cut("scene-roster-claim", n, getattr(ctx, "owner", None))
     return [] if isinstance(v, str) else _hits((i, c) for i, c in enumerate(v, 1) if c.answered and not c.in_speech)
 
 

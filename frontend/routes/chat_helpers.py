@@ -7490,8 +7490,10 @@ def scene_break_verdict(text: str, before, live):
     houseguest of the board; a claim only inside quoted speech has `in_speech`. Pure: no read, no cut, no ledger line, no re-ground."""
     if not isinstance(live, dict) or not live or not live.get("phase"):
         return SCENE_UNANSWERED
-    if not text or not text.strip() or not _scene_break_gate(text):
+    if not text or not text.strip():
         return []
+    if not _scene_break_gate(text):
+        return _roster_scene_claims(text, live, [])  # ORW-1382: a roster claim form the old word gate does not know ("the house voted X out") still counts, with the setting on
     from src.predisplay_check import _outside_quotes, quote_open_after
     names = [n for n in ([live.get("hohName"), live.get("playerName")] + list(live.get("nomNames") or []) + list(live.get("activeNames") or []) + list(live.get("evictedNames") or [])) if n]
     out = []
@@ -7507,7 +7509,20 @@ def scene_break_verdict(text: str, before, live):
         kind, label = v
         named = kind != "absent" or any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", unit) for n in names)
         out.append(SceneClaim(unit.strip(), (m.start() + lead, m.start() + len(unit.rstrip())), kind, _scene_fact_key(label), named, not (narr.strip() and _scene_unit_verdict(narr, before, live))))
-    return out
+    return out + _roster_scene_claims(text, live, out)
+
+
+def _roster_scene_claims(text: str, live: dict, found) -> list:
+    """ORW-1382: the roster-and-claim-form contradictions (`src/scene_claims.py`) as `SceneClaim`s (kind "roster"), for sentences the old verifiers did not already report. Only with the setting on (dark by default)."""
+    try:
+        from src import settings, scene_claims
+        if not settings.scene_roster_claims_enabled():
+            return []
+        seen = {c.span for c in found}
+        return [SceneClaim(c.sentence, c.span, "roster", scene_claims.KIND_FACT_KEY.get(c.kind, ""), True, False) for c in scene_claims.contradictions(text, live) if c.span not in seen]
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_roster_scene_claims:1", _fs_exc)
+        return []
 
 
 async def screen_streamed_scene_break(user, text: str) -> Optional[str]:

@@ -643,6 +643,14 @@ def world_first_startup_line() -> str:
     return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
 
 
+def scene_roster_claims_enabled() -> bool:
+    """ORW-1382: the scene breaker also reports the roster-and-claim-form contradictions (`src/scene_claims.py`). OFF by default (ships dark, behind the ORW-1366 ruling); ``ORWELL_SCENE_ROSTER_CLAIMS=1|true|yes|on``
+    turns it on, read per call; the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_SCENE_ROSTER_CLAIMS", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
 def reading_call_enabled() -> bool:
     """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, OFF by default and separate from world first: it goes live only in its own change, after the corpus run on dev
     passes the 98 percent gate. ``ORWELL_READING_CALL=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
