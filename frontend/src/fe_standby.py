@@ -46,17 +46,19 @@ class State:
         self.standby = False
         self.promoted = False
         self.promoted_at: Optional[float] = None
+        self.activated = False       # the start-up work has run (a standby is ready to take the public socket)
+        self.failed: Optional[str] = None
+        self.took_public = False     # set by the launcher once this process accepts on the public socket
 
     def as_dict(self) -> Dict[str, object]:
-        return {"standby": self.standby, "promoted": self.promoted, "promotedAt": self.promoted_at}
+        return {"standby": self.standby, "promoted": self.promoted, "promotedAt": self.promoted_at, "activated": self.activated, "failed": self.failed, "tookPublic": self.took_public}
 
 
 STATE = State()
 
 
 async def watch_promote(activate: Callable[[], Awaitable[None]], *, flag: Optional[str] = None, poll_s: float = PROMOTE_POLL_S) -> bool:
-    """Wait for the promote flag, then run `activate` once. Returns True when it promoted. A failure in `activate` is logged and re-raised after the state is marked promoted
-    (the process is live either way; the slot manager sees the failure in the state route and rolls back)."""
+    """Wait for the promote flag, then run `activate` once. Returns True when it promoted. A failure in `activate` is logged, recorded in STATE.failed and re-raised (the slot manager sees it in the state route and rolls back)."""
     path = flag or promote_flag_path()
     while not STATE.promoted:
         if os.path.exists(path):
@@ -64,7 +66,13 @@ async def watch_promote(activate: Callable[[], Awaitable[None]], *, flag: Option
             STATE.promoted = True
             STATE.promoted_at = time.time()
             logger.info("[fe-standby] promote flag %s seen: starting the work a normal boot starts", path)
-            await activate()
+            try:
+                await activate()
+            except Exception as exc:  # the slot manager reads `failed` from the state route and rolls back
+                STATE.failed = f"{type(exc).__name__}: {exc}"[:200]
+                logger.exception("[fe-standby] start-up work failed")
+                raise
+            STATE.activated = True
             return True
         await asyncio.sleep(poll_s)
     return False
