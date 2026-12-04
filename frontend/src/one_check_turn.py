@@ -28,6 +28,21 @@ class Verdict(NamedTuple):
     tail_dropped: int = 0  # 2 when the replacement asks its own question; 1 when the ask_user question did not pass the check with the replacement and was left out
 
 
+def _note_rule_counts(owner: Any, res) -> None:
+    """ORW-1249 dev season: the first check's results by rule, as counters on the turn's ledger row ("one-check-counted:<rule>" for a rule in count mode, "one-check-found:<rule>"
+    for a promoted one). Rule names and numbers only. Never raises."""
+    try:
+        from src.orwell_sync_ledger import note_counter
+        by: dict = {}
+        for prefix, items in (("one-check-counted:", res.counted), ("one-check-found:", res.findings)):
+            for f in items:
+                by[prefix + f.rule] = by.get(prefix + f.rule, 0) + 1
+        for name, n in by.items():
+            note_counter(owner, name, n)
+    except Exception:  # failsoft-ok: accounting only
+        pass
+
+
 def journal_line(v: Verdict) -> str:
     return "[one-check] findings=%d rules=%s rewrite=%d result=%s check_ms=%d rewrite_ms=%d" % (v.findings, ",".join(v.rules) or "-", v.rewrite, v.result, v.check_ms, v.rewrite_ms)
 
@@ -92,6 +107,7 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
     ctx.tool_outcomes = tuple(outs)
     res = await one_check.run_check(ctx, draft)
     check_ms = int((time.monotonic() - t0) * 1000)
+    _note_rule_counts(owner, res)
     if res.result == one_check.RESULT_UNREADABLE:
         return Verdict("pause", None, 0, (), 0, check_ms, 0, 0)
     if not res.findings:

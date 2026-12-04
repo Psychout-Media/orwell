@@ -97,6 +97,30 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
     rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
     med = median_ttfw_ms(ttfw_path) if ttfw_path else None
+    # ORW-1249 dev season: the one check's results by rule (from the turn rows' counters), the turns that had any, and samples by row id (the row's ts, never text)
+    counted_by: dict[str, int] = {}
+    found_by: dict[str, int] = {}
+    samples: list = []
+    turns_counted = 0
+    for e in rows:
+        cs = e.get("counters") if isinstance(e.get("counters"), dict) else {}
+        hit = []
+        for k, v in cs.items():
+            c = strict_count(v)
+            if not c:
+                continue
+            for prefix, into in (("one-check-counted:", counted_by), ("one-check-found:", found_by)):
+                if str(k).startswith(prefix):
+                    rule = str(k)[len(prefix):]
+                    into[rule] = into.get(rule, 0) + c
+                    hit.append(rule)
+        if hit:
+            turns_counted += 1
+            if len(samples) < SAMPLE_MAX:
+                samples.append({"turnId": e.get("turnId"), "ts": e.get("ts"), "rules": sorted(set(hit))})
+    # the first-word times over this season's own window (the rows' first to last stamp), when the rows carry stamps
+    stamps = [e["ts"] for e in rows if strict_count(e.get("ts")) is not None]
+    win = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60) if (ttfw_path and stamps) else {}
     counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_COUNTED) + len(REMOVAL_SITES_NOT_COUNTED)
     return {"turns": n, "unreadableRows": unreadable,
             "sentencesCut": cuts, "repliesWithCuts": cut_replies, "cutsByGuard": by_guard,
@@ -110,10 +134,35 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
             "readingCalls": rcalls, "readingFallbacks": rfb, "readingFallbackRate": round(rfb / rcalls, 3) if rcalls else None,
             "readingP95Ms": rms[min(len(rms) - 1, int(len(rms) * 0.95))] if rms else None,
-            "ttfwMedianMs": med}
+            "ttfwMedianMs": med,
+            "ttfwSeasonP50Ms": win.get("p50"), "ttfwSeasonP95Ms": win.get("p95"), "ttfwSeasonN": win.get("n", 0),
+            "oneCheckCountedByRule": dict(sorted(counted_by.items())), "oneCheckFoundByRule": dict(sorted(found_by.items())),
+            "oneCheckTurnsWithResults": turns_counted, "oneCheckPauseTurns": _sum("one-check-pause"),
+            "oneCheckSamples": samples}
 
 
 _TAIL_BYTES_PER_LINE = 128
+SAMPLE_MAX = 40  # ORW-1249: at most this many sample row ids in a report
+
+
+def ttfw_percentiles(path: str, since_s: float, until_s: float, max_lines: int = 20000) -> dict:
+    """{"n", "p50", "p95"} of ``ttfw_ms`` over the timing lines stamped inside [since_s, until_s] (epoch seconds). {} when none. Never raises."""
+    try:
+        vals = []
+        for ln in tail_lines(path, max_lines):
+            try:
+                d = json.loads(ln)
+            except Exception:  # failsoft-ok: a torn line is skipped
+                continue
+            v, ts = d.get("ttfw_ms"), d.get("ts")
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and isinstance(ts, (int, float)) and since_s <= ts <= until_s:
+                vals.append(int(v))
+        if not vals:
+            return {}
+        vals.sort()
+        return {"n": len(vals), "p50": vals[len(vals) // 2], "p95": vals[min(len(vals) - 1, int(len(vals) * 0.95))]}
+    except Exception:  # failsoft-ok: no timing file yet
+        return {}
 
 
 def tail_lines(path: str, max_lines: int) -> "list[bytes]":
@@ -180,18 +229,63 @@ def format_line(user: str, season: str, r: dict) -> str:
                ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"]))
 
 
+def rows_since(data: Any, since_ms: int = 0) -> list:
+    """ORW-1249 dev season: the ledger keeps the last 200 rows per user, so a long season is read in blocks. Every row stamped after ``since_ms``, each tagged with its user
+    key. The rows are the ledger's own bounded, Vault-free shape (numbers, ids and rule names; no text)."""
+    out = []
+    for user, bucket in (data.items() if isinstance(data, dict) else ()):
+        for e in bucket if isinstance(bucket, list) else ():
+            if isinstance(e, dict) and (strict_count(e.get("ts")) or 0) > since_ms:
+                out.append(dict(e, _user=str(user)))
+    return out
+
+
+def merge_blocks(blocks: list, ttfw_path: str | None = None) -> list[tuple[str, str, dict]]:
+    """The season reports over several ``rows_since`` blocks: rows de-duplicated by (user, ts, turnId), then the ONE report per user and season."""
+    seen, by_user = set(), {}
+    for b in blocks:
+        for e in b if isinstance(b, list) else ():
+            if not isinstance(e, dict):
+                continue
+            k = (e.get("_user"), e.get("ts"), e.get("turnId"))
+            if k in seen:
+                continue
+            seen.add(k)
+            by_user.setdefault(str(e.get("_user")), []).append({x: y for x, y in e.items() if x != "_user"})
+    for rows in by_user.values():
+        rows.sort(key=lambda e: strict_count(e.get("ts")) or 0)
+    return reports_all(by_user, ttfw_path)
+
+
 def main(argv: list[str]) -> int:
     """``<ledger.json> [<ttfw.jsonl>]``: print one line per user and season. Reads only. Exit 1 when the ledger cannot be read as a map or is empty."""
     if len(argv) < 2:
         return 2
+    if len(argv) > 2 and argv[1] == "--merge":  # ORW-1249: --merge <block.json>... [--ttfw <ttfw.jsonl>]: the season report over saved blocks
+        files = [a for a in argv[2:] if not a.startswith("--")]
+        tt = argv[argv.index("--ttfw") + 1] if "--ttfw" in argv and len(argv) > argv.index("--ttfw") + 1 else None
+        files = [f for f in files if f != tt]
+        blocks = []
+        for f in files:
+            with open(f, "r", encoding="utf-8") as fh:
+                blocks.append(json.load(fh))
+        print(json.dumps([{"user": u, "season": s, "report": r} for u, s, r in merge_blocks(blocks, tt)], indent=1))
+        return 0
     ledger = argv[1]
-    ttfw = argv[2] if len(argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(ledger)), "ttfw.jsonl")
+    ttfw = argv[2] if len(argv) > 2 and not argv[2].startswith("--") else os.path.join(os.path.dirname(os.path.abspath(ledger)), "ttfw.jsonl")
     try:
         with open(ledger, "r", encoding="utf-8") as f:
             data = json.load(f)
     except Exception:  # failsoft-ok: the caller prints "unavailable"
         return 1
+    if "--rows-since" in argv:  # ORW-1249: one block of rows (numbers, ids, rule names) for merge_blocks
+        i = argv.index("--rows-since")
+        print(json.dumps(rows_since(data, int(argv[i + 1]) if len(argv) > i + 1 else 0)))
+        return 0
     rows = reports_all(data, ttfw)
+    if "--json" in argv:  # ORW-1249: the whole report per user and season, numbers and row ids only
+        print(json.dumps([{"user": u, "season": s, "report": r} for u, s, r in rows], indent=1))
+        return 0 if rows else 1
     for user, season, r in rows:
         print(format_line(user, season, r))
     return 0 if rows else 1
