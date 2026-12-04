@@ -183,8 +183,9 @@ def test_soft_record_names_the_unusable_reply_and_is_corrected_by_the_engine_dea
     assert ep.failures("sam") == []  # the soft policy still writes no enrichment-ledger row
     assert len(seen) == 1
     cls, _exc, kw = seen[0]
-    assert cls == "cast-identity:model-reply-unusable"
-    assert kw["corrected"] == "engine-deal-stands" and kw["attempts"] == 3 and kw["user"] == "sam"
+    # ORW-1477: the soft record is the shared policy's: an OPEN fault (retry pending, on the persisted list), the engine's floor stands meanwhile; "engine-deal-stands" is retired
+    assert cls == "cast-identity:run" and "model-reply-unusable" in str(_exc)
+    assert kw["corrected"] == "engine-identity-floor" and kw["outcome"] == "substitute-in-place-retry-pending" and kw["user"] == "sam"
 
 
 def test_a_success_after_a_retry_records_no_failure(monkeypatch):
