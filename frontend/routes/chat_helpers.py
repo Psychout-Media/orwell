@@ -12757,7 +12757,8 @@ async def build_chat_context(
                 _rd = await read_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply)
                 # ORW-1291 (TC-3.3): the engine hands `dealConsent` to the narrator only on a turn the reading says had a pitch (None = no reading = today's behaviour)
                 from src.reading_turn import deal_pitch_of
-                orwell_engine.set_deal_pitch(user, deal_pitch_of(_rd))
+                from src import orwell_engine as _oe_dp  # (the module name is not bound in this function: the bare name was a NameError that failed every world-first turn)
+                _oe_dp.set_deal_pitch(user, deal_pitch_of(_rd))
 
     # Game build (feature 0032): under the game build the front-end's own memory / RAG /
     # skills / web are off, so the engine's moment prompt is the only injected framing — no
