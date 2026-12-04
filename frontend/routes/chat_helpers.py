@@ -4445,8 +4445,22 @@ def note_ceremony_beat_for_voicing(user, label: str, names) -> None:
 _COUNT_WORDS = {0: "zero", 1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen", 15: "fifteen", 16: "sixteen"}
 
 
+# ORW-1449: what makes a sentence an announcement that someone left the house (the eviction result), as opposed to the evictee's name merely appearing (a houseguest addressing them, a nominee list).
+_EVICTED_CUE_RE = re.compile(r"\b(?:evict\w*|voted\s+out|vote[sd]?\s+(?:her|him|them)\s+out|sent\s+home|go(?:es)?\s+home|going\s+home|leav\w+\s+the\s+house|eliminat\w+)\b", re.IGNORECASE)
+
+
 def _ceremony_beat_unvoiced(narration: str, note: dict) -> bool:
     text = (narration or "").lower()
+    if note.get("counts"):
+        # ORW-1449 (dev practice season, turn 132): the eviction RESULT is voiced only when a sentence (or the one after it) names the evictee AND says they were evicted. A reply that read "nine for one, four
+        # for the other" and had a houseguest say "Megan. I'm sorry." named her without ever announcing the result, and the plain name check passed it.
+        sents = [x for x in re.split(r"(?<=[.!?])\s+|\n+", narration or "") if x.strip()]
+        for n in note.get("names", []):
+            parts = [n.lower()] + [p for p in re.split(r"\s+", n.lower()) if len(p) >= 3]
+            for i, sent in enumerate(sents):
+                if any(p in sent.lower() for p in parts) and _EVICTED_CUE_RE.search(sent + " " + (sents[i + 1] if i + 1 < len(sents) else "")):
+                    return False
+        return True
     for n in note.get("names", []):
         parts = [p for p in re.split(r"\s+", n.lower()) if len(p) >= 3]
         if n.lower() in text or any(p in text for p in parts):
@@ -9905,7 +9919,13 @@ def _format_game_moment(game_state: dict) -> Optional[str]:
     if isinstance(_ds, dict) and isinstance(_ds.get("headerPhase"), str) and _ds.get("headerPhase"):
         phase = _ds["headerPhase"]
     if phase:
-        parts.append(_MOMENT_PHASE_LABELS.get(phase) or phase.replace("-", " "))
+        _label = _MOMENT_PHASE_LABELS.get(phase) or phase.replace("-", " ")
+        # ORW-1448: today's event is over and the next waits behind its night: say so, and name what is next (the same words as the status panel, orwellStatusPanel.js).
+        if (isinstance(_ds, dict) and _ds.get("tomorrow") is True and _ds.get("todaysEvent") == _ds.get("headerPhase") and isinstance(_ds.get("todaysEvent"), str)
+                and isinstance(_ds.get("next"), str) and _ds.get("next")):
+            _next = _ds["next"]
+            _label = f"{_label} done \u00b7 {(_MOMENT_PHASE_LABELS.get(_next) or _next.replace('-', ' ')).lower()} tomorrow"
+        parts.append(_label)
     tod = (game_state.get("timeOfDay") or "").strip()
     if tod:
         # ORW-479 (ORW-392/441 gap): past 2am and before the house's wake-up call the status carries `earlyMorning`, which turns "Late night" / "Morning" into "Early morning" everywhere else

@@ -43,6 +43,15 @@
     return eng;
   }
 
+  // ORW-1448: once today's event is over and the next one waits behind its night, the header says so and names what is next ("Veto competition done · veto ceremony tomorrow"). The engine already
+  // sends the facts (`daySchedule.todaysEvent` = the event that closed today, `tomorrow` = the next one is due tomorrow, `next` = which). Returns the next event's beat, or null when the header is not in that state.
+  function headerNextTomorrow(st) {
+    const ds = st && st._state && st._state.daySchedule;
+    if (!ds || typeof ds.todaysEvent !== "string" || !ds.todaysEvent || ds.tomorrow !== true) return null;
+    if (ds.headerPhase !== ds.todaysEvent) return null;
+    return typeof ds.next === "string" && ds.next ? ds.next : null;
+  }
+
   // The premiere block's title follows the day: "Move-in night" only on the move-in night.
   function premiereTitle(st) {
     const day = dayOf(st);
@@ -65,7 +74,7 @@
     return !(allMet && (closed || (day !== null && day >= 2)));
   }
 
-  const api = { band, dayOf, isNight, inPremiere, headerPhase, premiereTitle, showCastStrip };
+  const api = { band, dayOf, isNight, inPremiere, headerPhase, headerNextTomorrow, premiereTitle, showCastStrip };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (root) root.OrwellWhen = api;
 })(typeof window !== "undefined" ? window : null);
