@@ -474,3 +474,63 @@ def test_the_shared_status_line_names_the_readiness_stage():
                        "readiness": {"stage": "photos", "done": 9, "total": 15, "pending": ["photos"]}})
     assert (ev["stage"], ev["n"], ev["of"]) == ("faces", 9, 15)
     assert S.cast_stage({"phase": "retrying", "total": 15, "readiness": {"stage": "profiles", "done": 3, "total": 15}})["stage"] == "retrying"
+
+
+# ── ORW-1454: the cue counts each card as it is written, not only after the whole-cast passes ───────────────────────
+
+def test_cast_progress_counts_written_cards_before_the_portrait_gates_open(world):
+    """Prod 2026-12-04: "Building your cast 0/15" for ~100 s while the cards were being written, because the per-NPC gate
+    (on_authored) fires only after the whole-cast passes. The written count moves per card; then "checking"; then photos."""
+    eng, calls = world
+
+    class _Writing(_Authoring):
+        written = set()
+
+        def kickoff_authoring(self, cast, user, then=None, on_authored=None, write=None, seed=None):
+            self.then, self.on_authored, self.cast = then, on_authored, cast
+
+        def cards_written(self, user):
+            return set(self.written)
+
+    w = _Writing(eng)
+    _run(P.prewarm_cast(USER, engine=eng, authoring=w, server_portraits=False))
+    ids = [c["id"] for c in w.cast]
+    w.written = {ids[0], ids[1]}
+    r = P.cast_progress(USER)["readiness"]
+    assert (r["stage"], r["done"], r["total"]) == ("profiles", 2, 4)
+    from src import stage_events as S
+    ev = S.cast_stage(P.cast_progress(USER))
+    assert (ev["stage"], ev["n"], ev["of"]) == ("authoring", 2, 4)
+    w.written = set(ids)
+    r = P.cast_progress(USER)["readiness"]
+    assert r["stage"] == "checking"
+    ev = S.cast_stage(P.cast_progress(USER))
+    assert ev["label"] == "Checking the cast together" and "n" not in ev
+    for h in ids:
+        w.on_authored(h)
+    w.then()
+    assert P.cast_progress(USER)["readiness"]["stage"] in ("photos", "ready")  # past the writing stages (the fixture may hold photos)
+
+
+def test_author_cast_counts_a_card_the_moment_it_is_written():
+    import json as _json
+    from src import orwell_cast_authoring as ca
+    npc = {"biography": "A seeded floor biography that the engine keeps when the writer omits its own.", "id": "npc:9", "age": 22,
+           "presentation": "western ranch",
+           "physicalCharacteristics": {"hair": "short brown hair", "heightBuild": "tall and lean", "style": "x", "distinguishingMark": "none notable"}}
+    pc = {"heightBuild": "tall and lean", "skinTone": "tan", "hair": "short brown hair", "facialFeatures": "a square jaw",
+          "distinguishingMark": "none notable", "ageLook": "youthful", "style": "a pearl-snap shirt and boots",
+          "wardrobe": ["pearl-snap shirt", "worn boots"], "onCamera": "leans in with a half smile; at the kitchen counter."}
+    reply = _json.dumps({"biography": "A blunt rancher from Texas who came up the hard way. Friends call him loyal.",
+                         "vocation": "rancher", "physicalCharacteristics": pc})
+    seen_at_gate = []
+
+    async def llm_fn(messages):
+        return reply
+
+    async def write_fn(p):
+        return {"accepted": True}
+
+    _run(ca.author_cast([dict(npc)], llm_fn, write_fn, lambda h: seen_at_gate.append(ca.cards_written("u1454")), user="u1454"))
+    assert ca.cards_written("u1454") == {"npc:9"}
+    assert seen_at_gate == [{"npc:9"}]  # written was already counted when the portrait gate opened
