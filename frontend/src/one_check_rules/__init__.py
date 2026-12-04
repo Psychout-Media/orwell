@@ -3,7 +3,7 @@ reads the engine value for the correction from the snapshot. To add a rule: writ
 `one_check.RULE_MODES` (unlisted = count)."""
 from __future__ import annotations
 
-_MODULES = ("predisplay", "presence", "scene", "outcome", "time", "roles", "counts", "fact_judge", "must_voice")
+_MODULES = ("predisplay", "presence", "scene", "outcome", "time", "roles", "counts", "fact_judge", "overclaim", "knowledge", "player_voice", "out_of_character", "must_voice")
 
 
 def register_all() -> None:

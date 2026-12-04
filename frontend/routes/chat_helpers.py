@@ -6282,7 +6282,7 @@ def _line_is_only_a_quoted_confession(ln: str) -> bool:
     return len(re.findall(r"[A-Za-z]{2,}", outside)) <= 2
 
 
-def screen_invented_confession(user, text: str, player_msg=None) -> "tuple[str, list]":
+def screen_invented_confession(user, text: str, player_msg=None, report: bool = False) -> "tuple[str, list]":
     """N-17 - replace each SENTENCE that voices an invented first-person confession (no engine disclosure this turn) with a short in-voice deflection; the rest of its line (other speakers, actions, the quote
     that follows) stays (ORW-1059; the unit used to be the whole line). Returns (new_text, [(old, new)]) so the caller can mirror the same replacement into the raw round buffer. The player's own quoted words
     are never judged. No-op (text, []) when an engine disclosure lever ran this turn, nothing matches, or anything hiccups."""
@@ -6329,6 +6329,8 @@ def screen_invented_confession(user, text: str, player_msg=None) -> "tuple[str, 
             out_lines.append("".join(new_pieces))
         if not ops:
             return text, []
+        if report:  # ORW-1249 S10: the one check asks what would be replaced; nothing is counted or logged
+            return "\n".join(out_lines), ops
         try:
             from src import orwell_sync_ledger as _led
             _led.note_belt_fire(user, "invented-confession", len(ops))  # ORW-1061: counted on an APPLIED replacement
@@ -6398,7 +6400,7 @@ def _narration_only(piece: str, quote_open: bool):
 _tell_line_violation = _tell_sentence_violation  # the unit is one SENTENCE now (ORW-1060); the old name stays for callers and tests
 
 
-def screen_tell_faithfulness(user, text: str) -> "tuple[str, list]":
+def screen_tell_faithfulness(user, text: str, report: bool = False) -> "tuple[str, list]":
     """A50 - replace each SENTENCE that contradicts the engine's tell for the single houseguest it names with a neutral in-voice line (ORW-1060: not the whole line; cues inside quotes or about a thing are ignored).
     (new_text, [(old, new)]) so the caller mirrors it into the raw buffer. Counts the belt only on an APPLIED replacement. Fail-open."""
     if not text or not text.strip():
@@ -6425,6 +6427,8 @@ def screen_tell_faithfulness(user, text: str) -> "tuple[str, list]":
             out.append("".join(new_pieces) if pieces else ln)
         if not ops:
             return text, []
+        if report:  # ORW-1249 S10: the one check asks what would be replaced; nothing is counted or logged
+            return "\n".join(out), ops
         try:
             from src import orwell_sync_ledger as _led
             _led.note_belt_fire(user, "tell_faithfulness", len(ops))
@@ -12771,12 +12775,22 @@ async def build_chat_context(
             # ORW-1168: an invitation along ("come with me", "invite her outside") commits the houseguest's walk as well as the player's, before the narrator speaks.
             from src.orwell_player_move import escort_before_narrator, apply_escort
             _recent_user = [m.content for m in reversed(_current_season_rows(getattr(sess, "history", None))) if getattr(m, "role", None) == "user" and isinstance(m.content, str)][:3]
-            _escort = await escort_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user)
+            # ORW-1290 (TC-3.2, world first + the reading call only): the ONE reading of this message comes first; when it holds a plain move / search / bed the engine commits it here and the old move slots below stand down (one path).
+            _reading_ran = False
+            _reading_owned = False
+            if _wf_on():
+                from src.reading_dispose import dispose_before_narrator
+                from src import reading_call as _rc_own
+                _reading_ran = _rc_own.enabled()
+                _reading_owned = await dispose_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply)
+            _escort = None if _reading_owned else await escort_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user)
             # ORW-1014: with ORWELL_ACT_FIRST on, act-first owns this message (ONE owner, one idempotency key); the parser runs only when it is off or its round failed.
             # ORW-1174: a plain yes to an invitation that stands (an open talk ask, or a houseguest here whose last line invited the player) commits BOTH walks; the player's own move parse must not then walk them away from the inviter.
             from src.orwell_player_move import follow_before_narrator, private_talk_before_narrator
             # ORW-1168 x ORW-1174: an escort that already committed this message's walks (the player's own invitation along) owns it; the follow slot never commits a second pair of walks over it.
-            if _escort is None and await follow_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply):
+            if _reading_owned:
+                pass
+            elif _escort is None and await follow_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply):
                 pass
             # ORW-1201: a plain request for a private talk ("start my one on one with Kai") commits askToTalkAlone (private) before the narrator; the houseguest may decline.
             elif _escort is None and await private_talk_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user):
@@ -12797,12 +12811,13 @@ async def build_chat_context(
                 from src.summon_call import summon_before_narrator
                 await summon_before_narrator(message, user, client_msg_id)
                 # ORW-1289 (TC-3.1 slice 2, world first only): the ONE reading call, once per message, before the narrator's prompt. Observation only for now: nothing consumes its proposals yet.
-                from src.reading_turn import read_before_narrator
-                _rd = await read_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply)
+                if not _reading_ran:  # ORW-1290: the reading is made once, before the move slots; this is only for a setting that turned on in between
+                    from src.reading_turn import read_before_narrator
+                    await read_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply)
                 # ORW-1291 (TC-3.3): the engine hands `dealConsent` to the narrator only on a turn the reading says had a pitch (None = no reading = today's behaviour)
-                from src.reading_turn import deal_pitch_of
+                from src.reading_turn import deal_pitch_of, take as _take_reading
                 from src import orwell_engine as _oe_dp  # (the module name is not bound in this function: the bare name was a NameError that failed every world-first turn)
-                _oe_dp.set_deal_pitch(user, deal_pitch_of(_rd))
+                _oe_dp.set_deal_pitch(user, deal_pitch_of(_take_reading(user, client_msg_id)))
 
     # Game build (feature 0032): under the game build the front-end's own memory / RAG /
     # skills / web are off, so the engine's moment prompt is the only injected framing — no
