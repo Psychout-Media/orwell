@@ -50,5 +50,5 @@ def test_unverified_photo_is_counted(monkeypatch, seen):
 
     monkeypatch.setattr(C, "check_portrait", none)
     png, meta = _run(P._portrait_check_pass(b"png", "prompt", "u", None))
-    assert meta == {"unverified": True}
+    assert meta["unverified"] is True and "ok" not in meta  # ORW-1456: plus the facts for the later re-check
     assert [c for c, _, _ in seen] == ["portraits:photo-unverified"]
