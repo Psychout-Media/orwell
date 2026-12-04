@@ -1,4 +1,4 @@
-import { composeRuntime, createShutdown, DEFAULT_HARD_EXIT_MS, DEFAULT_DRAIN_MS, DEFAULT_FLUSH_MS } from "./composition/runtime";
+import { composeRuntime, createShutdown, createEngineSwitchOps, DEFAULT_HARD_EXIT_MS, DEFAULT_DRAIN_MS, DEFAULT_FLUSH_MS } from "./composition/runtime";
 import { startHttpMcp } from "./adapters/mcp/HttpMcpServer";
 import { createEmbeddingsStatusTracker } from "./adapters/embedding/embeddingsStatus";
 
@@ -74,7 +74,11 @@ const requireUser = /^(1|true|yes|on)$/i.test(process.env["ORWELL_ENGINE_MULTIUS
 // spray ids to mint unlimited sandboxes (only createCharacter may start a fresh one).
 const knownUser = (user: string): boolean => runtime.knownUser(user);
 
-const httpServer = startHttpMcp({ resolve: runtime.registry.resolver() }, port, { token, adminToken, requireUser, knownUser, embeddingsStatus, timeOfDayStatus: runtime.timeOfDayStatus, warmStatus: runtime.warmStatus, saveStatus: runtime.saveDurability, shuttingDown: runtime.isShuttingDown }, host);
+// ORW-1475: an engine started in a slot (ORWELL_ENGINE_SLOT) shares its data dir with the engine it replaces; only the recorded owner serves games, and
+// the update switch moves ownership at /ops/* (admin secret). A plain engine has none of this: no gate, no /ops.
+const ownership = runtime.ownership;
+const switchOps = ownership ? createEngineSwitchOps({ runtime, drain: (ms) => httpServer.drainInflight(ms) }) : undefined;
+const httpServer = startHttpMcp({ resolve: runtime.registry.resolver() }, port, { token, adminToken, requireUser, knownUser, embeddingsStatus, timeOfDayStatus: runtime.timeOfDayStatus, warmStatus: runtime.warmStatus, saveStatus: runtime.saveDurability, shuttingDown: runtime.isShuttingDown, ...(ownership ? { engineOwner: ownership, ops: switchOps } : {}) }, host);
 // Clean shutdown (no background timers to tear down — the runtime is purely turn-driven). ORW-404: the
 // per-save fsync runs in the background, so flush the newest un-synced save of every user (async,
 // bounded to 6 s) before exiting. A hard-exit timer (12 s) is armed BEFORE the flush, so a stalled

@@ -97,6 +97,7 @@ def _belts(house, raws=None, narration="n", last_user="u", npc_narration=None):
 # ── the prompt is built from the same blocks ─────────────────────────────────────────────────────────────────────────────────
 
 def test_merged_prompt_reuses_the_three_blocks_verbatim_and_keeps_the_fence(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: felt minutes exist only with world first off (on, messages run the clock); this pins the off path
     sent = {}
 
     async def spy(*a, **k):
@@ -112,6 +113,7 @@ def test_merged_prompt_reuses_the_three_blocks_verbatim_and_keeps_the_fence(monk
 
 
 def test_separate_prompts_are_built_from_the_shared_blocks(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: felt minutes exist only with world first off (on, messages run the clock); this pins the off path
     seen = {}
     Env(monkeypatch, {}, HOUSE)
 

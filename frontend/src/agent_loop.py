@@ -8852,7 +8852,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     # role cue is untouched. Fail-open. The stripped units are mirrored into the raw round buffer whole (`role_drops`).
     screened, role_drops = clean, ()
     try:
-        if chat_helpers is not None:
+        if chat_helpers is not None and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("role-claim")):  # ORW-1249 S8: a promoted rule judges role claims in the check
             screened, role_drops = await chat_helpers.screen_role_claims_ex(owner, clean)
     except Exception:
         screened, role_drops = clean, ()
@@ -8868,7 +8868,9 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     try:
         from src import orwell_comp_repeat as _cr
         await _cr.ensure(owner)  # ORW-1189: a restart mid-competition re-seeds the told exits from the engine
-        screened, _cr_drops = _cr.screen(owner, screened)
+        _oc_judging = bool(oc_report or _OC_REWRITE_PASS.get())  # ORW-1249 S8: each promoted half of the comp-repeat screen is left to the check
+        _cr_skip = tuple(k for k, r in (("fact", "comp-repeat-fact"), ("verbatim", "comp-repeat-verbatim")) if _oc_judging and _oc_defers(r))
+        screened, _cr_drops = _cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}))  # passed only when set: the setting-off call is unchanged
         if _cr_drops:
             for _cr_r, _cr_s in _cr_drops:  # ORW-1259: each repeated competition sentence cut leaves a ledger line
                 _guard_cuts.record_cut("comp-repeat", _cr_s, owner)
@@ -15866,19 +15868,23 @@ async def _stream_agent_loop_impl(
         # hurt a turn. Counters that aren't cheaply available (idempotencyHits) pass 0 by design.
         _ledger_gap_explanation = await _explain_ledger_gap(  # ORW-439: only does anything when the ledger would raise the dropped-fold alarm
             owner, beat_seq_before=_ledger_beat_seq_before, stale_before=_ledger_stale_before)
-        _record_sync_ledger_turn(
-            owner,
-            session_id=session_id,
-            tool_events=tool_events,
-            beat_seq_before=_ledger_beat_seq_before,
-            stale_before=_ledger_stale_before,
-            turn_token=_ledger_turn_token,
-            gap_explanation=_ledger_gap_explanation,
-            nudges_fired=(_turn_advance_nudges + _turn_approach_nudges
-                          + _turn_narrate_nudges + _turn_reapproach_nudges + _intent_nudge_count),
-            auto_backfills=(_turn_record_nudges + _turn_deal_nudges + _turn_move_nudges
-                            + _turn_npc_move_nudges),
-        )
+        # ORW-1497: the ledger write is atomic_write_json with an fsync (~440 ms on the dev box's disk). It runs on a worker thread so the event loop (every connected socket) is never held; the turn
+        # still AWAITS it, so entries stay in turn order, and `atomic_write_json` still writes a sibling tmp file then `os.replace`s, so a kill leaves the previous complete file.
+        await asyncio.to_thread(
+            functools.partial(
+                _record_sync_ledger_turn,
+                owner,
+                session_id=session_id,
+                tool_events=tool_events,
+                beat_seq_before=_ledger_beat_seq_before,
+                stale_before=_ledger_stale_before,
+                turn_token=_ledger_turn_token,
+                gap_explanation=_ledger_gap_explanation,
+                nudges_fired=(_turn_advance_nudges + _turn_approach_nudges
+                              + _turn_narrate_nudges + _turn_reapproach_nudges + _intent_nudge_count),
+                auto_backfills=(_turn_record_nudges + _turn_deal_nudges + _turn_move_nudges
+                                + _turn_npc_move_nudges),
+            ))
 
         # VERBOSE OVERSEER/CORRECTOR DEBUG TELEMETRY (opt-in, default OFF — byte-identical when off).
         # One Vault-free entry per live-game turn: which engine tools the MODEL called itself, and
