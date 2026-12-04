@@ -26,7 +26,7 @@ export function Transcript() {
         {rows.map((r) => (
           <MessageView key={r.key} row={r} />
         ))}
-        {stream ? <LiveMessage reply={stream.reply} reasoning={stream.reasoning} working={stream.working} /> : null}
+        {stream ? <LiveMessage stream={stream} /> : null}
       </div>
     </div>
   );

@@ -31,12 +31,14 @@ export function rowsFromHistory(history: HistoryRow[]): ChatRow[] {
     const text = raw.trim();
     if (!text) return; // never render an empty bubble
     const meta = h.metadata ?? {};
-    const id = meta._db_id ?? null;
+    // ADR 0008: the authoritative {id, seq} ride at the top level (history_routes) and in metadata.
+    const id = (typeof h.id === 'string' ? h.id : null) ?? meta._db_id ?? null;
     const cmid = meta.client_msg_id ?? null;
+    const seq = typeof h.seq === 'number' ? h.seq : typeof meta._seq === 'number' ? meta._seq : null;
     out.push({
       key: id ?? cmid ?? `h${i}`,
       id,
-      seq: typeof meta._seq === 'number' ? meta._seq : null,
+      seq,
       role: h.role,
       text,
       reasoning: typeof meta.thinking === 'string' ? meta.thinking : '',
@@ -60,4 +62,29 @@ export function mergeHistory(local: ChatRow[], server: ChatRow[]): ChatRow[] {
     (r) => r.state !== 'sent' && !(r.clientMsgId && serverCmids.has(r.clientMsgId)) && !(r.id && serverIds.has(r.id)),
   );
   return server.concat(waiting);
+}
+
+const isWaiting = (r: ChatRow) => r.state !== 'sent';
+
+/** The highest server seq held: the `after_seq` cursor for the next reconcile. */
+export function highestSeq(rows: ChatRow[]): number | null {
+  let m: number | null = null;
+  for (const r of rows) if (typeof r.seq === 'number' && (m === null || r.seq > m)) m = r.seq;
+  return m;
+}
+
+/**
+ * Merge rows read with `after_seq` (all newer than the rows held). A held row is replaced when the server now has it
+ * (same id, or a waiting row whose clientMsgId the server stored); nothing is doubled, and text already shown is
+ * never edited except by its own server row. Waiting rows stay last.
+ */
+export function mergeDelta(local: ChatRow[], fresh: ChatRow[]): ChatRow[] {
+  if (!fresh.length) return local;
+  const ids = new Set(fresh.map((r) => r.id).filter((x): x is string => !!x));
+  const cmids = new Set(fresh.map((r) => r.clientMsgId).filter((x): x is string => !!x));
+  const kept = local.filter((r) => !(r.id && ids.has(r.id)) && !(isWaiting(r) && r.clientMsgId && cmids.has(r.clientMsgId)));
+  const settled = kept.filter((r) => !isWaiting(r));
+  const waiting = kept.filter(isWaiting);
+  // A user row adopted live (state sent, server id known) whose server copy is in `fresh` was dropped above by id.
+  return settled.concat(fresh).concat(waiting);
 }
