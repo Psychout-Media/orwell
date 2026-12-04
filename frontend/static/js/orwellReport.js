@@ -53,8 +53,18 @@
   // no later failure is treated as a startup race (a mid-game outage stays at INFO).
   function markConnected() { connected = true; }
 
+  // ORW-1460: a 401 means the tab is signed out (reset, expiry, sign-out elsewhere); sessionGuard.js sends it to /login. It is not a
+  // feature failure, so it is never reported, and once signed out nothing else is either (the page is leaving).
+  function isSignedOut(detail) {
+    try {
+      if (window.__orwellSignedOut) return true;
+      return /\bHTTP 401\b/.test(String(detail && detail.message ? detail.message : detail == null ? "" : detail));
+    } catch (_) { return false; }
+  }
+
   function fail(surface, errorClass, detail, opts) {
     try {
+      if (isSignedOut(detail)) return;
       const now = Date.now();
       stamps = stamps.filter((t) => now - t < 60000);
       if (stamps.length >= MAX_PER_MIN) return;

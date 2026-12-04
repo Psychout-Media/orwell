@@ -14,7 +14,7 @@ import { diffuseGossip, makeSocialGraph, rumorFrom, rumorSubjectOf, gossipEdgeAf
 import { confessionalFor, recordConfessional, selectRecentForConfessional } from "../engine/confessionals";
 import { nextHouseEvent, dayOfWeek } from "../engine/houseEvents";
 import { SOCIETY_TICK_HOURS } from "../engine/sleepConstants";
-import { loopFingerprint } from "./chatProgress";
+import { loopMoved } from "./chatProgress";
 import { patternsFoundIn } from "./multiSubstring";
 import { SeededRandom } from "../adapters/random/SeededRandom";
 import { hashSeed } from "../engine/characterFactory";
@@ -140,9 +140,6 @@ export interface OrchestratorConfig {
    */
   auxTicksNever?: boolean;
 }
-
-/** ORW-832: the loop fingerprint of a snapshot's `live` capture, by object (see `maybeTurnDrivenTick`). */
-const fingerprints = new WeakMap<object, { mode: boolean; fp: string }>();
 
 export class Orchestrator {
   /** Consecutive STATE-INTEGRITY faults that OPEN the circuit (off-screen ticks skip the sandbox).
@@ -608,18 +605,11 @@ export class Orchestrator {
     // beat commit (which would earn an un-debounced society tick every message). Strip ONLY the clock fields from the comparison in that mode.
     // ORW-323: see chatProgress.ts. ORW-832: a snapshot's `live` is an immutable capture and last commit's candidate is this commit's baseline, so its fingerprint (a stringify of the whole live loop) is kept per object and per mode instead of redone.
     const mode = session.messageModeNow();
-    const clockFree = (l: SessionSnapshot["live"] | undefined): string => {
-      if (!l) return loopFingerprint(l, mode);
-      const hit = fingerprints.get(l);
-      if (hit && hit.mode === mode) return hit.fp;
-      const fp = loopFingerprint(l, mode);
-      fingerprints.set(l, { mode, fp });
-      return fp;
-    };
+    // ORW-1464: compared side by side with an early exit (`loopMoved`), not as two whole-loop strings per commit; the answer is the same as comparing the fingerprints.
     const progressed = !baseline || !baseline.started
       || baseline.week !== candidate.week
       || baseline.phase !== candidate.phase
-      || clockFree(baseline.live) !== clockFree(candidate.live);
+      || loopMoved(baseline.live, candidate.live, mode);
 
     if (!progressed) {
       // A social (aux) turn — the live loop didn't move. Whether the house lives now turns on the clock.
