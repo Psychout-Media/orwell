@@ -130,3 +130,60 @@ def test_the_sealed_held_out_set_2_is_a_safe_net_not_a_recall_gate():
     tp, fp, fn = _measure("support_orw1382_held_out_2.json")
     print(f"ORW-1382 sealed set 2: tp={tp} fp={fp} fn={fn}")
     assert fp == 0
+
+
+def _live_run_dev():
+    import json
+    return json.load(open(os.path.join(os.path.dirname(__file__), "support_orw1382_live_run_dev.json"), encoding="utf-8"))
+
+
+def _score_live_run(half):
+    d = _live_run_dev()
+    tp = fp = fn = 0
+    for it in d["items"]:
+        if it["half"] != half or it["claims"] == "ambiguous":
+            continue
+        got = {(c.kind, c.name) for c in sc.roster_claims(it["text"], d["roster"]) if c.kind != "removed"}
+        want = {tuple(c) for c in it["claims"]}
+        tp, fp, fn = tp + len(got & want), fp + len(got - want), fn + len(want - got)
+    return tp, fp, fn
+
+
+@pytest.mark.parametrize("half", ["tune", "check"])
+def test_the_frames_catch_the_live_narrators_own_claims(half):
+    """ORW-1382 frames: on 68 sentences of REAL narration the closed forms alone caught 2 of 54 claims (the narrator writes "sits in the HOH chair", "the golden veto medallion around her neck",
+    "still on the block", not "X won HOH"). The frames were shaped on the 'tune' half only; the 'check' half is measured, never tuned on. Zero false claims on both halves."""
+    tp, fp, fn = _score_live_run(half)
+    print(f"ORW-1382 live-run dev ({half}): claims={tp + fn} caught={tp} recall={tp / (tp + fn):.3f} false-claims={fp}")
+    assert fp == 0
+    assert tp / (tp + fn) >= 0.90
+
+
+@pytest.mark.parametrize("text", [
+    "Bo Lane does his best host voice, and the room cracks up: Ana Reed has been evicted.",
+    "Kai Ford plays host for the camera: Ana Reed is the new Head of Household.",
+    "The nurse, fresh off a 5-4 vote against Ana Reed, is right back on the block.",
+    "Ana Reed, the former HOH, sits on the couch.",
+    "Ana Reed nearly won HOH last week and sits in the kitchen.",
+    "Ana Reed was in the HOH room last week, laughing.",
+    "Ana Reed is not sitting in the HOH chair.",
+    "If Ana Reed sits in the HOH chair, the house will riot.",
+    "Is Ana Reed still on the block?",
+    "Ana Reed stands by the veto comp table, waiting.",
+])
+def test_a_frame_needs_the_narrators_present_statement(text):
+    live = dict(LIVE, hohName="Bo Lane", nomNames=["Cy Moss", "Dee Park"], vetoHolderName="Eli Stone")
+    assert sc.contradictions(text, live) == []
+
+
+@pytest.mark.parametrize("text,kind", [
+    ("Ana Reed sits in the HOH chair, smiling.", "hoh"),
+    ("Ana Reed stands before the nomination wheel.", "hoh"),
+    ("The new HOH, Ana Reed, waves.", "hoh"),
+    ("Ana Reed walks in, the golden veto medallion around her neck.", "veto"),
+    ("Ana Reed and Eli Stone are still on the block.", "nominated"),
+    ("She put Ana Reed and Cy Moss on the block.", "nominated"),
+])
+def test_a_frame_the_board_denies_is_a_finding(text, kind):
+    live = dict(LIVE, hohName="Bo Lane", nomNames=["Cy Moss", "Dee Park"], vetoHolderName="Eli Stone")
+    assert any(c.kind == kind and c.name == "Ana Reed" for c in sc.contradictions(text, live))

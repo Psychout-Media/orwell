@@ -7,6 +7,7 @@ out yet"), a condition, a question, a plan or fear, a memory of another week, a 
 module only DESCRIBES claims. Pure: no read, no ledger, no cut. Invented names in tests; roles only in the engine."""
 from __future__ import annotations
 
+import functools
 import re
 from typing import NamedTuple, Optional
 
@@ -66,6 +67,11 @@ def _name_re(aliases) -> str:
 
 
 def _forms(aliases):
+    return _forms_cached(tuple(sorted(set(aliases))))
+
+
+@functools.lru_cache(maxsize=512)  # one roster's patterns compile once, not on every narration (the re module's own cache is too small for 30 names x 18 forms)
+def _forms_cached(aliases):
     n = _name_re(aliases)
     appos = r"(?:,[^,.;:!?\n]{1,40},)?"  # an appositive: "Ana Reed, quiet as ever, was voted out"
     pre = r"(?<![\w'’])"
@@ -124,7 +130,7 @@ def _is_assertion(sent: str, m: "re.Match[str]", masked: Optional[str] = None) -
     clause = _clause_of(sent, m.start(), m.end())
     if "?" in sent:
         return False
-    if _FICTION.search(clause) or _WHOLE_SENTENCE.search(sent):
+    if _FICTION.search(clause) or _WHOLE_SENTENCE.search(sent) or _PLAYING_HOST.search(sent):
         return False
     upto = sent[max(0, sent.find(clause)):m.end()]  # negation, a condition or another week count BEFORE the result verb ends; "evicted with no votes" / "evicted before anyone could say goodbye" are still a result
     if _NEG.search(upto) or _MODAL.search(upto) or _PAST_WEEK.search(upto):
@@ -137,6 +143,131 @@ def _is_assertion(sent: str, m: "re.Match[str]", masked: Optional[str] = None) -
     if "," not in sent[:m.start()] and re.match(r"\s*(?:if|when|once|after|before|unless|suppose|imagine|whenever|should|what\s+if)\b", sent, re.IGNORECASE):
         return False
     return True
+
+
+# ── ORW-1382 frames: the narrator's own ways of stating the board, measured on real narration ──────────────────────────────────────────────────────────────
+# The closed forms above are textbook phrasings ("X won HOH", "X was voted out"); the live narrator rarely writes them. On 68 sentences of real narration (the
+# 2026-06-23 live run) they caught 2 of 54 claims, and the sealed held-out set 2 gave 3 of 18. The narrator states the board through the props and the
+# seats of the game: "sits in the HOH chair", "the golden veto medallion around her neck", "still on the block", "on the nomination couch", "stands before
+# the nomination wheel", "Name, the new HOH". A FRAME is a rostered name as the subject of a clause whose predicate holds one of those cues, or a name as
+# the object of a nominating act. The same exclusions as the closed forms apply (quotes, questions, negation, conditions, another week, a report or
+# fiction), plus a FORMER role ("former HOH", "outgoing HOH", "nearly won HOH", "HOH contender"). Precision first: a cue needs the prop or the seat, never
+# the bare word ("veto comp", "veto winner" as a career line, "the HOH competition" are not claims).
+_HOH_W = r"(?:head\s+of\s+household|hoh)"
+_CUES = [
+    ("hoh", re.compile(r"\b(?:sits?|sitting|seated|is|was|perched|crying|curled|lounging|sprawled)\b[^.;:]{0,25}?\bin\s+the\s+" + _HOH_W + r"\s+(?:chair|room|suite|bed)\b", re.I)),
+    ("hoh", re.compile(r"\b(?:wearing|wears|holds|holding|clutching|clutches|with)\s+(?:the|her|his|their)\s+" + _HOH_W + r"\s+key\b", re.I)),
+    ("hoh", re.compile(r"(?:^|[\s,—–-])(?:is\s+|as\s+|the\s+)(?:the\s+)?(?:new\s+)?" + _HOH_W + r"\b(?!\s+(?:comp\w*|competition|race|battle|contest|contender|hopeful|challenge|ceremony|chair|room|suite|bed|key|reign|title|endurance))", re.I)),
+    ("hoh", re.compile(r"(?:['’]s|\b(?:her|his|their))\s+(?:new\s+)?" + _HOH_W + r"\s+(?:reign|week|room|suite|title|win|key)\b", re.I)),
+    ("hoh", re.compile(r"\b(?:stands?|standing|steps?\s+up|stepping\s+up)\s+(?:before|in\s+front\s+of|at|to)\s+the\s+nomination\s+wheel\b", re.I)),
+    ("hoh", re.compile(r"\b(?:rose|rises|rising|stood|stands)\s+from\s+the\s+" + _HOH_W + r"\s+chair\b", re.I)),
+    ("veto", re.compile(r"\b(?:the\s+)?(?:golden\s+)?(?:veto|pov)\s+(?:medallion|necklace|pendant)\b|\bgolden\s+medallion\b", re.I)),
+    ("veto", re.compile(r"\b(?:the\s+)?power\s+of\s+veto\s+is\s+(?:hers|his|theirs)\b", re.I)),
+    ("nominated", re.compile(r"\b(?:still\s+|now\s+|right\s+back\s+|back\s+)?on\s+the\s+(?:block|nomination\s+(?:couch|chairs?|seats?|bench))\b(?!\s+(?:of|for)\b)", re.I)),
+    ("nominated", re.compile(r"\b(?:rises|rose|rising|sits|sat|sitting)\s+(?:from|in|on)\s+the\s+(?:eviction|nomination|nominee['’]?s?)\s+(?:chair|seat|couch)\b", re.I)),
+    ("evicted", re.compile(r"\b(?:has|have|had)\s+(?:just\s+)?been\s+(?:officially\s+)?evicted\b(?!\s+(?:from|out\s+of)\s+(?!the\s+(?:big\s+brother\s+)?(?:house|game|show)\b))", re.I)),
+]
+# a houseguest doing the host ("does his best host voice — Ana Reed, you have been evicted —", "plays host for the camera") is a performance, not the narrator's statement
+_PLAYING_HOST = re.compile(r"\b(?:host\s+voice|plays?\s+(?:the\s+)?host|playing\s+(?:the\s+)?host|impression\s+of|impersonat\w*|does\s+(?:his|her|their)\s+best)\b", re.I)
+_LEAD_COND = re.compile(r"\s*(?:if|when|once|after|before|unless|suppose|imagine|whenever|should|what\s+if)\b", re.I)
+_FORMER = re.compile(r"\b(?:former|outgoing|ex-|nearly|almost|wannabe|would-be|contender|hopeful|previous|last\s+week['’]?s?)\b", re.I)
+_CLAUSE_END = re.compile(r"[;:]|\.(?=\s)|$")
+_PAST_WEEK_F = re.compile(r"\b(?:last\s+(?:week|season|year|time)|earlier\s+(?:this\s+)?(?:week|season|game)|previously|used\s+to|in\s+week\s+\w+|weeks?\s+ago|the\s+week\s+before|back\s+then)\b", re.IGNORECASE)
+_OBJ_LEAD = re.compile(r"\b(?:against|to|with|for|by|of|from|at|beside|alongside|over|than|about|like)\s+$", re.IGNORECASE)
+
+
+def _subject_names(sent: str, start: int, rx_any) -> "list[tuple[int, int, str]]":
+    """The names that open a subject run at `start`: "A", "A and B", "A, B and C" (each as (start, end, alias))."""
+    out = []
+    pos = start
+    while True:
+        m = rx_any.match(sent, pos)
+        if not m:
+            break
+        out.append((m.start(), m.end(), m.group(0)))
+        j = re.match(r"(?:\s*,\s*|\s+and\s+|\s*,\s*and\s+)", sent[m.end():])
+        if not j:
+            break
+        pos = m.end() + j.end()
+    return out
+
+
+@functools.lru_cache(maxsize=64)
+def _any_name(aliases):
+    return re.compile(r"(?<![\w'’])(?-i:(?:" + "|".join(re.escape(a) for a in aliases) + r"))(?![\w'’])")
+
+
+def _frame_claims(sent: str, masked: str, amap: dict) -> "set[tuple[str, str]]":
+    """(kind, full name) for every frame in one narrator sentence (quotes already blanked, pronouns resolved)."""
+    found: "set[tuple[str, str]]" = set()
+    if "?" in sent or _FICTION.search(sent) or _WHOLE_SENTENCE.search(sent) or _PLAYING_HOST.search(sent):
+        return found
+    owner = {a: n for n, al in amap.items() for a in al}
+    aliases = sorted(owner, key=len, reverse=True)
+    if not aliases:
+        return found
+    any_name = _any_name(tuple(aliases))
+    used = set()
+    for m in any_name.finditer(sent):
+        if m.start() in used:
+            continue
+        subj = _subject_names(sent, m.start(), any_name)
+        for a in subj:
+            used.add(a[0])
+        tail_from = subj[-1][1]
+        end = _CLAUSE_END.search(sent, tail_from)
+        window = sent[tail_from:end.start() if end else len(sent)][:160]
+        mwin = masked[tail_from:tail_from + len(window)] if len(masked) == len(sent) else window
+        nxt = any_name.search(sent, tail_from)
+        if nxt and nxt.start() - tail_from < len(window):
+            cut = nxt.start() - tail_from
+            window, mwin = window[:cut], mwin[:cut]   # another person starts their own clause: the cue after them is theirs
+        before = sent[:m.start()]
+        if _REPORT.search(before) or _OBJ_LEAD.search(before):
+            continue
+        if "," not in before and _LEAD_COND.match(sent):
+            continue
+        for kind, rx in _CUES:
+            c = rx.search(window)
+            if not c:
+                continue
+            lo = max([b.end() for b in re.finditer(r"[,;:—–]", masked[:m.start()])], default=0) if len(masked) == len(sent) else 0
+            lead = (masked if len(masked) == len(sent) else sent)[lo:m.start()]
+            upto = lead + " " + mwin[:c.end()]
+            cue_text = window[max(0, c.start() - 12):c.end() + 12]
+            if _NEG.search(upto) or _MODAL.search(upto) or _PAST_WEEK_F.search(upto) or _FORMER.search(upto) or _FORMER.search(cue_text) or _PAST_WEEK_F.search(window[c.end():c.end() + 30]):
+                continue
+            for a in subj:
+                found.add((kind, owner[a[2]]))
+    # the object of a nominating act: "put A and B on the block", "put up A and B", "named her replacement: A", "beside A on the block"
+    for rx in (re.compile(r"\b(?:put|puts|putting|placed|places)\s+(?:up\s+)?(?=[A-Z])", re.I),
+               re.compile(r"\bnamed\s+(?:her|his|their|the)\s+replacement(?:\s+nominee)?\s*[:,—–-]?\s*", re.I),
+               re.compile(r"\b(?:beside|alongside|next\s+to)\s+(?=[A-Z][^.;:]{0,40}\bon\s+the\s+block\b)", re.I)):
+        for c in rx.finditer(sent):
+            upto = masked[:c.start()] if len(masked) == len(sent) else sent[:c.start()]
+            if _NEG.search(upto[-60:]) or _MODAL.search(upto[-60:]):
+                continue
+            subj = _subject_names(sent, c.end(), any_name)
+            if not subj:
+                continue
+            rest = sent[subj[-1][1]:subj[-1][1] + 40]
+            if rx.pattern.startswith(r"\b(?:put") and not re.match(r"\s+on\s+the\s+block\b|\s+for\s+eviction\b|[\s,:.;—–-]|$", rest):
+                continue
+            if rx.pattern.startswith(r"\b(?:put") and "up" not in sent[c.start():c.end()].lower() and not re.match(r"\s+on\s+the\s+block\b|\s+for\s+eviction\b", rest):
+                continue
+            if _PAST_WEEK.search(sent[c.start():subj[-1][1] + 40]):
+                continue
+            for a in subj:
+                found.add(("nominated", owner[a[2]]))
+    # a title before the name: "the new HOH, Sierra Hughes", "...that now belongs to Alondra Eaton" (the nomination wheel / the key / the veto)
+    for c in re.finditer(r"\bthe\s+new\s+" + _HOH_W + r"\s*,\s*", sent, re.I):
+        subj = _subject_names(sent, c.end(), any_name)
+        for a in subj:
+            found.add(("hoh", owner[a[2]]))
+    for c in re.finditer(r"\b(?:nomination\s+wheel|" + _HOH_W + r"\s+key)\b[^.;:]{0,80}?\b(?:now\s+)?belongs\s+to\s+", sent, re.I):
+        for a in _subject_names(sent, c.end(), any_name):
+            found.add(("hoh", owner[a[2]]))
+    return found
 
 
 _PRONOUN_LEAD = re.compile(r"^\s*(?:she|he|they)\b", re.IGNORECASE)
@@ -202,6 +333,10 @@ def roster_claims(text: str, roster: "list[str]", live: Optional[dict] = None) -
                 if m and (kind, name) not in seen and _is_assertion(sent, m, masked):
                     seen.add((kind, name))
                     out.append(RosterClaim(shown, span, kind, name))
+        for kind, name in sorted(_frame_claims(sent, masked, amap)):   # ORW-1382 frames (the narrator's props and seats)
+            if (kind, name) not in seen:
+                seen.add((kind, name))
+                out.append(RosterClaim(shown, span, kind, name))
         if isinstance(live, dict):
             for key, label, rx in _ROLE_EVICTED:
                 m = rx.search(sent)
