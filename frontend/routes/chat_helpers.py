@@ -12718,6 +12718,9 @@ async def build_chat_context(
             if _wf_summon():
                 from src.summon_call import summon_before_narrator
                 await summon_before_narrator(message, user, client_msg_id)
+                # ORW-1289 (TC-3.1 slice 2, world first only): the ONE reading call, once per message, before the narrator's prompt. Observation only for now: nothing consumes its proposals yet.
+                from src.reading_turn import read_before_narrator
+                await read_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply)
 
     # Game build (feature 0032): under the game build the front-end's own memory / RAG /
     # skills / web are off, so the engine's moment prompt is the only injected framing — no
