@@ -1741,7 +1741,7 @@ def _narrator_game_allowed(allowed):
     return out
 
 
-def _drop_state_changing_calls(native_tool_calls, tool_blocks=None):
+def _ignore_state_changing_calls(native_tool_calls, tool_blocks=None):
     """ORW-1298 (TC-3.10 acceptance 2): with the prose-toolless setting on, a state-changing tool call the prose call returns anyway is ignored and logged (name only). Returns the lists with those removed; with the setting off, the lists as they were."""
     if not prose_toolless_enabled():
         return native_tool_calls, tool_blocks
@@ -12381,7 +12381,7 @@ async def _stream_agent_loop_impl(
                                     _doc_last_len = len(decoded)
                                     yield f'data: {json.dumps({"type": "doc_stream_delta", "content": decoded})}\n\n'
                     elif data.get("type") == "tool_calls":
-                        native_tool_calls = _drop_state_changing_calls(data.get("calls", []))[0]
+                        native_tool_calls = _ignore_state_changing_calls(data.get("calls", []))[0]
                         logger.info(f"Agent round {round_num}: received {len(native_tool_calls)} native tool call(s)")
                     elif data.get("type") == "finish":
                         # F-S4-D: the round's terminal finish_reason (from llm_core). Recorded, not
@@ -12986,7 +12986,7 @@ async def _stream_agent_loop_impl(
                 yield f'data: {json.dumps({"delta": _halt_close})}\n\n'
 
         tool_blocks, used_native = _resolve_tool_blocks(round_response, native_tool_calls, round_num)
-        tool_blocks = _drop_state_changing_calls(None, tool_blocks)[1]  # ORW-1298: a fenced state-changing block is ignored too
+        tool_blocks = _ignore_state_changing_calls(None, tool_blocks)[1]  # ORW-1298: a fenced state-changing block is ignored too
 
         # CodeRabbit MAJOR (PR #1821): resolve a forced-tool_choice attempt's outcome HERE,
         # immediately after the round's tool_blocks are parsed — the exact F2 case this

@@ -44,7 +44,7 @@ def test_a_state_changing_call_is_ignored_and_logged_by_name_only(monkeypatch, c
     _on(monkeypatch)
     calls = [{"name": "recordInteraction", "arguments": {"content": "secret words"}}, {"name": "getGameState", "arguments": {}}]
     with caplog.at_level(logging.WARNING):
-        kept, _ = al._drop_state_changing_calls(calls)
+        kept, _ = al._ignore_state_changing_calls(calls)
     assert [c["name"] for c in kept] == ["getGameState"]
     assert "recordInteraction" in caplog.text and "secret words" not in caplog.text
 
@@ -52,9 +52,9 @@ def test_a_state_changing_call_is_ignored_and_logged_by_name_only(monkeypatch, c
 def test_a_fenced_block_is_ignored_too_and_off_it_is_untouched(monkeypatch):
     blk = al.ToolBlock("advanceGame", "{}")
     _on(monkeypatch)
-    assert al._drop_state_changing_calls(None, [blk])[1] == []
+    assert al._ignore_state_changing_calls(None, [blk])[1] == []
     monkeypatch.setenv("ORWELL_PROSE_TOOLLESS", "0")
-    assert al._drop_state_changing_calls(None, [blk])[1] == [blk]
+    assert al._ignore_state_changing_calls(None, [blk])[1] == [blk]
 
 
 def test_the_set_is_inside_the_keep_set_and_leaves_casting_alone():
