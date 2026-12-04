@@ -874,6 +874,7 @@ async def _redo_unauthored_card(owner, hid, payload) -> None:
     cards = roster_cards(state, owner)
     if any(isinstance(c, dict) and c.get("id") == hid for c in cards) and hid not in A.unauthored_ids(owner, cards, include_look=True):
         return  # authored by another route (the lazy backfill, a manual lever): nothing left to do
+    A.reset_attempts_for(owner, hid)  # ORW-1483: the persisted list owns the cap now: a spent in-memory per-season budget must not end the retries
     if await A.backfill_unauthored([hid], owner) < 1:
         raise RP.RetryFailure("still-unauthored")
 

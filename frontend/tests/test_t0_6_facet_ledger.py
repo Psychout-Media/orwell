@@ -269,7 +269,7 @@ def test_transactional_adopt_or_regenerate_never_grafts_a_closed_facet_conflict(
     assert calls["n"] == 2 + 1 + RP.IMMEDIATE_RETRIES + A.FIELD_REASK_BACKOFF_RETRIES
     assert "biography" not in written_profiles[0], (
         "a biography that still conflicts after the regenerate must be DROPPED, never committed")
-    assert [(f["kind"], f["item"]) for f in RP.open_faults()] == [(A.AUTHORING_FIELDS_KIND, "npc:1")]
+    assert [(f["kind"], f["item"]) for f in RP.open_faults() if f["reason"] != "look-missing"] == [(A.AUTHORING_FIELDS_KIND, "npc:1")]  # (ORW-1483: a look-missing item is its own, tested there)
     # physicalCharacteristics still committed — the engine's per-field guard is the backstop for it.
     assert "physicalCharacteristics" in written_profiles[0]
 

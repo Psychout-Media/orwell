@@ -28,7 +28,6 @@ RETRY_HANDLERS = frozenset({"strict-retry", "doubled-cap-retry", "billing-breake
 BASELINE = {
     "kept-best-photo": 1,                                      # portraits: photo still failing after its one re-shoot (ORW-1456)
     "kept-marked-unverified": 1,                               # portraits: photo check gave no verdict (ORW-1456)
-    "left-for-backfill": 1,                                    # authoring (ORW-1483)
     "photo-kept-unchecked": 1,                                 # portrait check timeout / exception (ORW-1456)
 }
 

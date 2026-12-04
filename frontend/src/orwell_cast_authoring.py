@@ -442,6 +442,14 @@ def giveups(user) -> list:
     return sorted(h for h, n in _attempt_ledger.get(key, {}).items() if n >= _ATTEMPT_CAP)
 
 
+def reset_attempts_for(user, hid: str) -> None:
+    """ORW-1483: the persisted retry list now owns the cap for one houseguest (a named attempt cap with growing waits). Before each of ITS attempts the in-memory per-season call budget
+    for that card is cleared, so a spent in-memory cap no longer ends the retries for good."""
+    key = _safe_user(user)
+    _attempt_ledger.get(key, {}).pop(str(hid), None)
+    _gaveup_logged.discard((key, str(hid)))
+
+
 def reset_attempts(user) -> None:
     """New-season scrub: clear the give-up ledger so the fresh cast authors from zero."""
     key = _safe_user(user)
@@ -3499,6 +3507,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                             f"authoring gave up for houseguest {hid} after {_ATTEMPT_CAP} provider calls")
                 except Exception:
                     pass
+                _list_for_retry(hid, f"the in-memory cap of {_ATTEMPT_CAP} provider calls was spent", "attempt-cap")  # ORW-1483 (AU8): the persisted list owns the retries now
             return 0
         async with sem:
             profile, text, call_error = await _call_with_retries(npc, hid)
@@ -3988,12 +3997,10 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
         _miss = look_fields_missing(_card.get("physicalCharacteristics"))
         if _miss:
             logger.warning(f"[cast-authoring] {_hid} finished authoring without {', '.join(_miss)} — look-fields-missing")
-            try:
-                from src import log_rings
-                log_rings.record_soft_failure(
-                    "cast-authoring:look-fields-missing",
-                    f"{_hid} finished authoring without {', '.join(_miss)}; the roster backfill takes the card again",
-                    corrected="left-for-backfill", user=user, houseguest=_hid)
+            try:  # ORW-1483 (AU35): the required look fields are owed: on the persisted retry list (the handler runs the look-filling backfill), recorded as retry-pending
+                from src import orwell_retry_policy as _RPl
+                _RPl.defer_now("cast-authoring:look-fields-missing", f"{_hid} finished authoring without {', '.join(_miss)}; the retry list asks the backfill again",
+                               kind="unauthored-card", owner=user, item=str(_hid), reason="look-missing", substitute="left-for-backfill")
             except Exception:  # pragma: no cover - the health record must never break authoring
                 pass
     if on_authored is not None:
@@ -4833,7 +4840,10 @@ async def backfill_unauthored(missing_ids: list, user: Optional[str]) -> int:
     if not subset:
         return 0
 
+    _authored_now: set = set()
+
     def _reshoot(hid):
+        _authored_now.add(str(hid))
         # ADR 0013 (2026-07-13): this NPC's authoring JUST landed — (re)shoot its face from the now-
         # authored prompt. This is the LATE-authoring seam (the game-start seams wire their own
         # per-NPC shoots): without it, an NPC authored hours late kept whatever face was shot from
@@ -4856,6 +4866,16 @@ async def backfill_unauthored(missing_ids: list, user: Optional[str]) -> int:
         _release_authoring(user, claimed)
     logger.info("[cast-authoring] backfill for %s: authored %d/%d requested",
                 _safe_user(user), written, len(subset))
+    if written < len(subset):  # ORW-1483 (AU36): the debounce stamp is in memory and lost on a restart; the cards this run did not author go on the PERSISTED list, a timer drives it
+        try:
+            from src import orwell_retry_policy as _RPb
+            for hg in subset:
+                hid_ = str(hg.get("id") or hg.get("name"))
+                if hid_ not in _authored_now:
+                    _RPb.defer_now("cast-authoring:backfill", f"card {hid_} was not authored by the backfill run; the retry list asks again", kind="unauthored-card", owner=user,
+                                   item=hid_, reason="backfill-incomplete", substitute="left-unauthored")
+        except Exception as e:  # failsoft-ok: the list is recovery bookkeeping
+            logger.info("[cast-authoring] could not list the unfinished backfill: %s", type(e).__name__)
     return written
 
 
