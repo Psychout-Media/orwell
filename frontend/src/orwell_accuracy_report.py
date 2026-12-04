@@ -91,6 +91,11 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     redo = sum(1 for e in rows if any(b.startswith(REDO_BELTS) for b in _counters(e)))
     fb = sum(1 for e in rows if any(b.startswith(FALLBACK_LINE_BELT_PREFIXES) for b in _counters(e) + _belts(e)))
     unv = sum(1 for e in rows if any(UNVOICED_BELT_MARKER in b for b in _belts(e)))
+    def _sum(name: str) -> int:
+        return sum(strict_count((e.get("counters") or {}).get(name)) or 0 for e in rows if isinstance(e.get("counters"), dict))
+
+    # ORW-1252 (Ryne 12-03): exits from the player's room the engine handed the narrator, and how many the reply voiced; mid-talk ones (the houseguest was in an active talk) separately, target 100%
+    ex, exu, mt, mtu = _sum("exits-handed"), _sum("exits-unvoiced"), _sum("exits-midtalk"), _sum("exits-midtalk-unvoiced")
     med = median_ttfw_ms(ttfw_path) if ttfw_path else None
     counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_COUNTED) + len(REMOVAL_SITES_NOT_COUNTED)
     return {"turns": n, "unreadableRows": unreadable,
@@ -101,6 +106,8 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),
             "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None,
             "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": "not measured",
+            "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
+            "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
             "ttfwMedianMs": med}
 
 
@@ -157,12 +164,17 @@ def reports_all(data: Any, ttfw_path: str | None = None) -> list[tuple[str, str,
     return out
 
 
+def _pct(v: Any) -> str:
+    return "%d%%" % round(v * 100) if isinstance(v, (int, float)) and not isinstance(v, bool) else "n/a"
+
+
 def format_line(user: str, season: str, r: dict) -> str:
     med = "%dms" % r["ttfwMedianMs"] if r["ttfwMedianMs"] is not None else "n/a"
     return ("accuracy %s season %s (%d turns): sentences cut %d (in %d replies; %s), out of sync %d, replies written twice %d, plain-line fallbacks %d, "
-            "engine events not voiced %d (share voiced: not measured), median time to first word %s (all users), unreadable rows %d"
+            "engine events not voiced %d (share voiced: not measured), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), unreadable rows %d"
             % (user, season or "-", r["turns"], r["sentencesCut"], r["repliesWithCuts"], r["sentencesCutNote"], r["desyncTurns"], r["redoTurns"],
-               r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], med, r["unreadableRows"]))
+               r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], _pct(r.get("exitsVoicedRate")), r.get("midTalkDepartures", 0),
+               _pct(r.get("midTalkVoicedRate")), med, r["unreadableRows"]))
 
 
 def main(argv: list[str]) -> int:

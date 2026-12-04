@@ -83,23 +83,40 @@ function play(opts: { clockOn: boolean; extensionOn: boolean }): Outcome {
 const hash = (o: Outcome): string =>
   createHash("sha256").update(JSON.stringify({ c: o.ceremonies, e: o.evictionOrder, w: o.winner })).digest("hex");
 
+/**
+ * Each full game is played at most once per label and each `it` plays ONE game, so no test is over the per-test limit under load (ORW-1445: the two-game tests ran 27.9 s alone and timed out
+ * in merge-group shard 1/10, 3 of 3). The label keeps the "fixed point" pair two genuinely separate games (a memo on the options alone would compare a game with itself).
+ */
+const played = new Map<string, Outcome>();
+const game = (label: string, opts: { clockOn: boolean; extensionOn: boolean }): Outcome => {
+  let o = played.get(label);
+  if (!o) { o = play(opts); played.set(label, o); }
+  return o;
+};
+
 describe("0066 Phase-2 Ext 3 — the multi-night fatigue meter is calibration-neutral", () => {
-  it("CALIBRATION SPINE (master clock OFF): the extension flag ON-vs-OFF is byte-identical", () => {
-    const off = play({ clockOn: false, extensionOn: false });
-    const on = play({ clockOn: false, extensionOn: true });
+  it("CALIBRATION SPINE (master clock OFF): the game with the extension OFF reaches a real ending", () => {
+    const off = game("clock-off/ext-off", { clockOn: false, extensionOn: false });
     expect(off.winner, "the game reaches a real ending").toBeDefined();
     expect(off.evictionOrder.length, "a real multi-eviction game was played").toBeGreaterThan(3);
+  });
+
+  it("CALIBRATION SPINE (master clock OFF): the extension flag ON-vs-OFF is byte-identical", () => {
+    const off = game("clock-off/ext-off", { clockOn: false, extensionOn: false });
+    const on = game("clock-off/ext-on", { clockOn: false, extensionOn: true });
     expect(hash(on), "master clock OFF ⇒ the meter is never accrued ⇒ byte-identical outcomes").toBe(hash(off));
   });
 
+  // NB: with the master clock ON the Phase-1 single-night comp rest term is legitimately active and the
+  // run differs from the clock-off baseline — that is NOT Extension 3. The Extension-3 claim is that with
+  // ITS flag off the meter is never accrued, so `restDeficitOf` returns exactly the Phase-1 single-night
+  // value and the outcome stream is a deterministic fixed point (the meter adds nothing when off).
+  it("master clock ON, extension OFF: the game reaches a real ending", () => {
+    expect(game("clock-on/ext-off/a", { clockOn: true, extensionOn: false }).winner).toBeDefined();
+  });
   it("master clock ON, extension OFF: a deterministic fixed point (byte-identical when off)", () => {
-    // NB: with the master clock ON the Phase-1 single-night comp rest term is legitimately active and the
-    // run differs from the clock-off baseline — that is NOT Extension 3. The Extension-3 claim is that with
-    // ITS flag off the meter is never accrued, so `restDeficitOf` returns exactly the Phase-1 single-night
-    // value and the outcome stream is a deterministic fixed point (the meter adds nothing when off).
-    const a = play({ clockOn: true, extensionOn: false });
-    const b = play({ clockOn: true, extensionOn: false });
-    expect(a.winner).toBeDefined();
+    const a = game("clock-on/ext-off/a", { clockOn: true, extensionOn: false });
+    const b = game("clock-on/ext-off/b", { clockOn: true, extensionOn: false });
     expect(hash(a), "extension OFF is a deterministic fixed point").toBe(hash(b));
   });
 });
