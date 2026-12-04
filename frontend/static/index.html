@@ -350,6 +350,8 @@
     } catch(e){}
   })();
   </script>
+  <!-- ORW-1472: follows a 202 "still working" answer to the real result (the 45 s limit no longer turns finished work into a 504); loaded first so every later fetch wrapper sits on top of it -->
+  <script src="/static/js/orwellPendingResult.js"></script>
   <!-- ORW-160: highlight.js loads on demand (first code block), not at boot -->
   <script defer src="/static/js/hljsLazy.js"></script>
   <!-- Inter font — self-hosted, no Google dependencies -->

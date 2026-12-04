@@ -12477,13 +12477,13 @@ async def _stream_agent_loop_impl(
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
                                             _pd_wall_case = False
-                                            from src.predisplay_check import split_at_first_conflict as _pd_split_fn
-                                            _pd_split = _pd_split_fn(_guarded_text, owner, in_quote=_pd_qopen(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
+                                            from src.predisplay_check import split_at_first_conflict_async as _pd_split_fn
+                                            _pd_split = await _pd_split_fn(_guarded_text, owner, in_quote=_pd_qopen(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))  # ORW-1493: off the loop
                                             if _pd_split is not None:
                                                 _pd_whole = bool(_hold_prose)  # ORW-1352: a hard-fact conflict under the hold redoes the WHOLE reply too: a kept prefix plus a continuation is two generations glued without a seam
                                             if _pd_split is None and _pw_in != _guarded_text:  # ORW-408: the presence wall cut a sentence: redo it once rather than show the hole
-                                                from src.predisplay_check import split_at_wall_drop as _pd_wall_fn
-                                                _pd_split = _pd_wall_fn(_pw_in, _guarded_text, owner)
+                                                from src.predisplay_check import split_at_wall_drop_async as _pd_wall_fn
+                                                _pd_split = await _pd_wall_fn(_pw_in, _guarded_text, owner)  # ORW-1493: off the loop
                                                 _pd_wall_case = _pd_split is not None
                                                 if _pd_split is not None:
                                                     _pw_carry.clear()  # the cut lines are never shown, so no quote or drop carries on from them
@@ -12836,9 +12836,9 @@ async def _stream_agent_loop_impl(
                     pass
                 if not (_oc_on and not _oc_done) and (_pd_rw_cont or (not _pd_rw_round and not _visible_halted)):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
                     try:  # ORW-408: the redo (or the trailing unterminated sentence) still states a hard-fact conflict -> drop that WHOLE sentence (never part of one), from the stream AND the stored text
-                        from src.predisplay_check import drop_conflicting_sentences as _pd_drop_fn
+                        from src.predisplay_check import drop_conflicting_sentences_async as _pd_drop_fn
                         from src.predisplay_check import quote_open_after as _pd_qopen2
-                        _pd_kept, _pd_dropped = _pd_drop_fn(_guarded_text, owner, in_quote=_pd_qopen2(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
+                        _pd_kept, _pd_dropped = await _pd_drop_fn(_guarded_text, owner, in_quote=_pd_qopen2(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
                     except Exception:  # failsoft-ok: orw408-drop-call
                         _pd_kept, _pd_dropped = _guarded_text, []
                     if _pd_dropped:  # ORW-1259: the whole sentence(s) the flush dropped: one ledger line

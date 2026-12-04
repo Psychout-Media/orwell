@@ -163,9 +163,39 @@ export const GENDER_PRESENTATIONS: readonly GenderPresentation[] = ["man", "woma
 /**
  * Nonbinary is sparse + realistic — at most this many across the 15-cast (still counts toward MIN_QUEER).
  * Owner amendment 2026-06-23: capped at 1 (≈7% of a 15-cast already exceeds the U.S. nonbinary rate; the
- * realistic figure for a young-skewing cast is 0–1).
+ * realistic figure for a young-skewing cast is 0–1). WHETHER a cast has one is rolled from the real age-specific
+ * rates below (ORW-1471), not dealt on a coin flip.
  */
 export const MAX_NONBINARY = 1;
+
+/**
+ * ORW-1471 — the REAL U.S. rates the engine's own nonbinary roll uses, by age band. The engine decides, on its
+ * own seeded sub-stream (`${seed}:diversity:nonbinary`), whether a cast has a nonbinary houseguest and who:
+ * each houseguest is rolled once against the rate for their age, and only a houseguest the roll allows can be
+ * nonbinary (a model's proposal of nonbinary is accepted only for such a houseguest).
+ *
+ * SOURCE: Pew Research Center, "About 5% of young adults in the U.S. say their gender is different from their
+ * sex assigned at birth" (survey of 10,188 U.S. adults, May 2022; published 2022-06-07):
+ * https://www.pewresearch.org/short-reads/2022/06/07/about-5-of-young-adults-in-the-u-s-say-their-gender-is-different-from-their-sex-assigned-at-birth/
+ *  - under 30: 3.0% are nonbinary (a nonbinary-only figure; a further share are trans men or trans women).
+ *  - 30 to 49: 1.6% are trans OR nonbinary together.
+ *  - 50 and older: 0.3% are trans OR nonbinary together.
+ * The last two are NOT nonbinary-only figures: they count trans and nonbinary adults together, so they are UPPER
+ * BOUNDS on the nonbinary rate for those ages. They are used as the rate anyway (the cast is a reality-show
+ * sample, and the bias is toward more nonbinary houseguests, not fewer).
+ * With the engine's own age mix the three rates give about 0.3 nonbinary houseguests per 15-person cast, so
+ * roughly 1 cast in 4 has one (the deal is capped at MAX_NONBINARY), against 10 in 11 before this roll.
+ */
+export const NONBINARY_RATE_UNDER_30 = 0.03;
+export const NONBINARY_OR_TRANS_RATE_30_TO_49_UPPER_BOUND = 0.016;
+export const NONBINARY_OR_TRANS_RATE_50_PLUS_UPPER_BOUND = 0.003;
+
+/** The age bands for the nonbinary rate (Pew's own bands, which differ from AGE_BANDS above): the rate for an age. */
+export function nonbinaryRateForAge(age: number): number {
+  if (age < 30) return NONBINARY_RATE_UNDER_30;
+  if (age < 50) return NONBINARY_OR_TRANS_RATE_30_TO_49_UPPER_BOUND;
+  return NONBINARY_OR_TRANS_RATE_50_PLUS_UPPER_BOUND;
+}
 
 // ── §4 — the orientation model (organic, character-driven, Vault-walled) ───────────────────────────
 // Every houseguest has a seeded orientation. `queer` marks which count toward the LGBTQ+ floor. Plain

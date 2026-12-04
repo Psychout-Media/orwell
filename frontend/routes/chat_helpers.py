@@ -1690,7 +1690,7 @@ def _where_is_everyone_directive(player_msg, whereabouts) -> Optional[str]:
         return None
 
 
-def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None, entrance_stage=None) -> Optional[str]:
+def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None, entrance_stage=None, world_block_on=False) -> Optional[str]:
     """ADR 0009 (D3 Part A) — surface the engine's `whereabouts` as an ENFORCEABLE location fact, the
     way `_pending_barrier_directive` clamps the comp-round still-in set.
 
@@ -1791,10 +1791,20 @@ def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None, e
         move_line = f"\nTHE PLAYER DID NOT MOVE (engine truth): {player_move['reason']}. Voice that in the scene; the player stays where they are."
     # ORW-478: a houseguest the earlier narration put in the player's room who is NOT on this roster must not just vanish or be described as inside the player's head. Said only on a move or when the engine reports someone left the room since
     # the player's last message (`sinceSend.departed`), not on every turn the player is alone; a houseguest on the asleep list is only mentioned, as the turned-in rule above says.
+    if world_block_on:
+        # ORW-1285 (world first S7, TC-2.8): the THIS TURN block (the last message, from the engine's snapshot) is the one list of who is here, arriving, leaving, asleep and in view. This barrier keeps
+        # its rules, the player's own move, the private talk and the counts, and names nobody itself, so no two lists can disagree.
+        here = "the people the THIS TURN block (the last message) lists with the player"
+        nearby_line = ""
+        asleep_line = ("\nTURNED IN FOR THE NIGHT (engine truth): whoever the THIS TURN block lists as asleep is in bed. They do NOT speak, act, walk, laugh, overhear or appear in any room this turn; "
+                       "they may only be MENTIONED.")
+        roster_line = (count_line + "HARD ROSTER (this turn): the ONLY people in the room with the player are the ones the THIS TURN block lists with the player, and anyone it lists as arriving. "
+                       "Nobody else speaks, acts, reacts, laughs, overhears or is described as present this turn - a name that is not on that list may be MENTIONED in conversation, never seen or heard in the room. ")
+        move_line = move_line.replace("with exactly the people listed above", "with exactly the people the THIS TURN block lists")
     since = whereabouts.get("sinceSend") if isinstance(whereabouts.get("sinceSend"), dict) else {}
     left = bool(since.get("departed"))
     absent_line = ("\nIf the last scene had someone in this room who is not on the list above, do not write them as still here and do not make them vanish: show them stepping out in a line, or let them be only mentioned (unless they are on the asleep list: then only mentioned)." if (not present and (moved_now or left)) else "")
-    return (
+    _barrier = (
         "LOCATION IS GROUNDED BY THE ENGINE (the source of truth - do not contradict it). Right now "
         f"the player is in {room_ref(room, names, plain=room)}, with: {here}.{move_line}{private_line}{nearby_line}{asleep_line}{absent_line}\n"
         + roster_line +
@@ -1805,6 +1815,7 @@ def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None, e
         "A houseguest who is neither on the list above nor in an adjacent room is somewhere the game has not told you: place none of them in a named room, say nothing of where they have been or sat, and keep them off the page until the game brings them in. "
         "A houseguest may say where another houseguest is or was only as what that speaker saw for themselves (first person, possibly out of date); never name a third houseguest as the one who saw them, and never give a sighting the game did not hand you."
     )
+    return _barrier.replace("the list above", "the THIS TURN block's list") if world_block_on else _barrier
 
 
 # ORW-1160 (Ryne 2026-11-28: "I only knew she walked off because of the where-you-are tool ... there was no transition out"): the engine hands the narrator every departure from the player's room since the last reply
@@ -4900,6 +4911,13 @@ def _presence_facts(state: dict, user=None) -> Optional[dict]:
         exempt_left.update(_ho.get("left") or [])  # handed over as LEAVING: excused only in a sentence that shows the exit (`_exempt_in`)
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:_presence_facts:handed", _fs_exc)
+    try:  # ORW-1285 (S7): the world block's must-voice arrivals and departures are handed over the same way
+        from src import world_first_turn as _wft_s7d
+        _wb_in, _wb_out = _wft_s7d.must_voice_names(user)
+        exempt.update(_wb_in)
+        exempt_left.update(_wb_out)
+    except Exception as _s7d_exc:
+        _failsoft_note("chat_helpers:_presence_facts:world-block", _s7d_exc)
     evicted: set = set()
     active_offscene: set = set()
     for h in (state.get("house") or []):
@@ -11252,6 +11270,11 @@ async def apply_game_framing(
                 pass
             _stash_producer_name(user, mp)  # #1626: the season's producer byline for the client
             _stash_hard_constraints(session_id, mp)  # #1735 (A4) / #1752: this turn's terminal HARD-CONSTRAINTS block, keyed by session
+            try:  # ORW-1285 (world first S7, TC-2.8): this turn's world block, the one list of who is where, goes to the narrator as the last message
+                from src import world_first_turn as _wft_s7
+                _wft_s7.stash_block(session_id, user, mp)
+            except Exception as _s7_exc:
+                _failsoft_note("chat_helpers:apply_game_framing:world-block", _s7_exc)
             if _brief_on:
                 _show_brief.stash(session_id, mp)
         except Exception as e:
@@ -11260,6 +11283,11 @@ async def apply_game_framing(
             logger.warning("[orwell] moment-prompt fetch failed (game live) for user=%s: %s", _gkey, e)
             gm_prompt = FALLBACK_GM_PROMPT
             _LAST_FRAMED_HARD_CONSTRAINTS.pop(session_id or "default", None)  # #1735/#1752: never replay a stale pin
+            try:  # ORW-1285: nor a stale world block
+                from src import world_first_turn as _wft_s7x
+                _wft_s7x.stash_block(session_id, user, None)
+            except Exception as _s7x_exc:
+                _failsoft_note("chat_helpers:apply_game_framing:world-block-clear", _s7x_exc)
             if _brief_on:
                 _show_brief.clear(session_id)  # never replay a stale brief either
         if session_id is not None:
@@ -11300,7 +11328,13 @@ async def apply_game_framing(
         # and the model's grounding + the gadget reflect one snapshot (supports D1). Permits narrated
         # movement (D2 records it); forbids only the impossible. Best-effort / fail-open.
         try:
-            _loc = _whereabouts_barrier_directive(game_state.get("whereabouts"), game_state.get("asleep"), game_state.get("playerMove"), entrance_stage=_entrance_stage_of(game_state))
+            try:  # ORW-1285 (S7): with this turn's world block in hand, the barrier keeps its rules and points at the block for who is where
+                from src import world_first_turn as _wft_s7b
+                _wb_on = _wft_s7b.has_block(session_id)
+            except Exception as _s7b_exc:
+                _failsoft_note("chat_helpers:apply_game_framing:world-block-flag", _s7b_exc)
+                _wb_on = False
+            _loc = _whereabouts_barrier_directive(game_state.get("whereabouts"), game_state.get("asleep"), game_state.get("playerMove"), entrance_stage=_entrance_stage_of(game_state), world_block_on=_wb_on)
             if _loc:
                 gm_prompt = gm_prompt + "\n\n" + _loc
             # ADR 0009 (D1): pin this same in-memory snapshot as the per-turn occupancy freeze (below).
@@ -12885,6 +12919,16 @@ async def build_chat_context(
             messages = messages + [{"role": "system", "content": _brief_text}]
     if _hard_constraints:
         messages = messages + [{"role": "system", "content": _hard_constraints}]
+    # ORW-1285 (world first S7, TC-2.8): this turn's world block, built by the engine from the frozen snapshot, is the LAST message: the one list of who is here, arriving, leaving, asleep and in view.
+    # Only a world-first turn whose prompt carried a block has one (one-shot pop); otherwise nothing is appended.
+    try:
+        from src import world_first_turn as _wft_s7c
+        _world_block = _wft_s7c.pop_block(session_id)
+    except Exception as _s7c_exc:
+        _failsoft_note("chat_helpers:build_chat_context:world-block", _s7c_exc)
+        _world_block = None
+    if _world_block:
+        messages = messages + [{"role": "system", "content": _world_block}]
 
     return ChatContext(
         preface=preface,
