@@ -503,3 +503,9 @@ def test_continue_never_reopen_constant_is_explicit_about_the_contract():
     assert "re-narrate" in al._CONTINUE_NEVER_REOPEN.lower()
     assert "CONTINUE" in al._CONTINUE_NEVER_REOPEN
     assert "DO NOT REOPEN" in al._CONTINUE_NEVER_REOPEN
+
+
+@pytest.fixture(autouse=True)
+def _orw1297_world_first_off(monkeypatch):
+    """ORW-1297 slice 2: under world first the schedule moves the weekly beats and these narrator-advance belts stand down (pinned in test_orw1297_s2_belts_stand_down.py). This file pins the belt itself, so it runs with world first off."""
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")
