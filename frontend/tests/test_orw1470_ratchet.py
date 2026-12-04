@@ -48,7 +48,6 @@ BASELINE = {
     "placeholder-floor": 4,                                    # portraits whole-run crashes (ORW-1485)
     "placeholder-fallback": 1,                                 # portraits: the default `corrected` of the generation-failure recorder (ORW-1485)
     "portrait-shown-beat-pending|portrait-shown-beat-skipped": 1,  # portraits shown-beat (ORW-1485)
-    "seeded-brief": 1,                                         # authoring look fallback (ORW-1389, ORW-1457, ORW-1469)
     "seeded-identity-floor": 1,                                # identity (ORW-1477, ORW-1471)
     "seeded-voice-dial": 1,                                    # authoring (ORW-1481)
 }
