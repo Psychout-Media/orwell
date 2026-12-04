@@ -4159,6 +4159,11 @@ def kickoff_generation(prompts: list, user: Optional[str]) -> None:
                 # per-houseguest failure, but a raise OUT of the task is a whole-run crash that would
                 # otherwise only log. Surface it RED (same reason as the sync path; mutually exclusive).
                 logger.info("[portraits] background generation error: %s", e)
+                try:
+                    from src import log_rings
+                    log_rings.record_soft_failure("portraits:generation-run-failed", e, outcome=log_rings.OUTCOME_PENDING, user=user)  # the whole run is RED-recorded (#1599); the faces below carry the retry
+                except Exception:  # pragma: no cover — failsoft-ok: recorder-self
+                    pass
                 _run_failed(user, "portraits:generation-run-failed", e, [(q or {}).get('houseguestId') for q in (prompts or [])])  # ORW-1485 (PG11): the faces of the failed run go on the persisted retry list
 
         task.add_done_callback(_done)
@@ -4169,6 +4174,11 @@ def kickoff_generation(prompts: list, user: Optional[str]) -> None:
             # #1599: generate_and_store records each per-houseguest failure itself; a raise OUT of it is
             # a whole-run crash that would otherwise leave the cast on placeholders silently — RED.
             logger.info("[portraits] sync generation error: %s", e)
+            try:
+                from src import log_rings
+                log_rings.record_soft_failure("portraits:generation-run-failed", e, outcome=log_rings.OUTCOME_PENDING, user=user)  # the whole run is RED-recorded (#1599); the faces below carry the retry
+            except Exception:  # pragma: no cover — failsoft-ok: recorder-self
+                pass
             _run_failed(user, "portraits:generation-run-failed", e, [(q or {}).get('houseguestId') for q in (prompts or [])])  # ORW-1485 (PG11): the faces of the failed run go on the persisted retry list
 
 
@@ -4485,6 +4495,11 @@ def kickoff_backfill(missing_ids: list, user: Optional[str], force: bool = False
                 # failures, but a raise OUT of the task is a whole-run crash that would otherwise only
                 # log. Surface it RED (same reason as the sync path; mutually exclusive).
                 logger.info("[portraits] background backfill error: %s", e)
+                try:
+                    from src import log_rings
+                    log_rings.record_soft_failure("portraits:backfill-run-failed", e, outcome=log_rings.OUTCOME_PENDING, user=user)  # the whole run is RED-recorded (#1599); the faces below carry the retry
+                except Exception:  # pragma: no cover — failsoft-ok: recorder-self
+                    pass
                 _run_failed(user, "portraits:backfill-run-failed", e, list(missing_ids or []))  # ORW-1485 (PG11): the faces of the failed run go on the persisted retry list
 
         task.add_done_callback(_done)
@@ -4495,6 +4510,11 @@ def kickoff_backfill(missing_ids: list, user: Optional[str], force: bool = False
             # #1599: backfill_missing records per-houseguest failures itself; a raise OUT of it is a
             # whole-run crash that would silently leave portraits missing — surface it RED.
             logger.info("[portraits] sync backfill error: %s", e)
+            try:
+                from src import log_rings
+                log_rings.record_soft_failure("portraits:backfill-run-failed", e, outcome=log_rings.OUTCOME_PENDING, user=user)  # the whole run is RED-recorded (#1599); the faces below carry the retry
+            except Exception:  # pragma: no cover — failsoft-ok: recorder-self
+                pass
             _run_failed(user, "portraits:backfill-run-failed", e, list(missing_ids or []))  # ORW-1485 (PG11): the faces of the failed run go on the persisted retry list
     return True
 
