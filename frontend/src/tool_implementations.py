@@ -4919,10 +4919,13 @@ async def do_create_character(
             _cast_seed = _warm.get("seed")
             # #1713: bounded by _GENESIS_WALL_CLOCK_BACKSTOP_S (see comment above) — never let this
             # inline grind hold the player's turn anywhere near the old multi-minute worst case.
-            await asyncio.wait_for(
-                _genesis_kick.run_genesis(_warm.get("house") or [], _cast_seed, owner),
-                timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S,
-            )
+            try:
+                await asyncio.wait_for(
+                    _genesis_kick.run_genesis(_warm.get("house") or [], _cast_seed, owner),
+                    timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S,
+                )
+            except asyncio.TimeoutError:  # ORW-1478 (GN11): released onto the floor, and RECORDED + listed until the run commits (it keeps going, shielded)
+                _genesis_kick.note_wall_clock(owner, _cast_seed)
         # ORW-480: the same belt for the identity step. When the interview-time warm failed (an outage), genesis is re-run just above but nothing re-ran identity, so the
         # engine's dealt genders, heritages and ages stood beside names the writer chose later (a man named Beth, a "Greek American" Marisol Vega).
         if isinstance(_warm, dict) and _warm.get("warmed") and _warm.get("house"):
