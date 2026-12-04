@@ -197,7 +197,7 @@ function oneLine(s: string): string {
  * Is `s` a reasonable, real-sounding two-token human name? The structural gate on an LLM-authored
  * replacement display name (`recordCastProfile.name`): exactly two whitespace-separated tokens, each a
  * plausible capitalized name part (optional hyphen/apostrophe compound, e.g. "O'Neil"), 2–12 chars, with at least one
- * vowel and no run of 4+ consecutive consonants. Rejects fantasy/gibberish ("Nerighrengeinen
+ * vowel and no run of 6+ consecutive consonants. Rejects fantasy/gibberish ("Nerighrengeinen
  * Herneingenenin"); accepts "Marcus Webb", "Priya Anand", "Mary-Kate O'Neil". Vault-free, pure.
  */
 export function isReasonableName(s: string): boolean {
@@ -205,7 +205,7 @@ export function isReasonableName(s: string): boolean {
   if (tokens.length !== 2) return false;
   const tokenRe = /^[A-Z][a-z]*([-'][A-Z]?[a-z]+)?$/;
   const vowelRe = /[aeiouy]/i;
-  const consonantRunRe = /[bcdfghjklmnpqrstvwxz]{4,}/i;
+  const consonantRunRe = /[bcdfghjklmnpqrstvwxz]{6,}/i; // ORW-1458: real surnames reach 5 (Schmitt, Lindstrom, Hirschfeld)
   for (const token of tokens) {
     if (token.length < 2 || token.length > 12) return false;
     if (!tokenRe.test(token)) return false;
@@ -1481,6 +1481,8 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-1357 (version 2, rule H): the zone-aware view is opted in by the live web tier PER PLAYER MESSAGE (its `joinConversation` call; the turn counter moves on at the next message, so the opt-in lapses by itself); anything else (headless, played-season runs, the setting off) reads exactly as before. Memory-only. */
   private zoneOptTurn: number | undefined = undefined;
   private zoneAware(): boolean { return this.zoneOptTurn !== undefined && this.zoneOptTurn === this.playerTurnNo; }
+  /** ORW-1316: who HEARD a scene the player is in: the awake houseguests in the player's room, minus any seated in another zone of a zoned room (seen, not heard: the rule `recordInteraction` applies to its witness set). The open ledger lists exactly these as hearers. */
+  private hearersOf(wa: { present: ReadonlyArray<{ id: unknown; outOfEarshot?: boolean }> }): string[] { return wa.present.filter((x) => !x.outOfEarshot).map((x) => x.id as string); }
   /** The join this turn did, for the narrator's one fixed item (rule F). Memory-only. */
   private zoneJoinSeen: { turn: number; moved: "player" | "houseguest" | "none"; zone: string; how?: "group" | "one" | "drift"; who?: EntityId; refused?: "asleep" | "private-talk" } | null = null;
   joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string }): JoinAnswer {
@@ -3626,7 +3628,7 @@ export class GameSessionAdapter implements GameSession {
     const what = kind === "safe" ? "to keep them safe" : kind === "vote" ? "to keep them in the house and not vote them out" : "to stay loyal to them";
     const p = openLedgerProposal({ text: `You promised ${this.nameOf(to)} ${what}`, speaker: OPEN_LEDGER_PLAYER, addressedTo: [to as string], kind: "promise" }, new Set<string>(this.house.npcs.map((n) => n.id as string)));
     if (typeof p === "string") return;
-    const out = recordOpenEntry(this.openLedger, p, { turn: this.beatSeq, beatSeq: this.beatSeq, room: wa.room, witnesses: wa.present.map((x) => x.id as string), ...(day !== undefined ? { day } : {}) });
+    const out = recordOpenEntry(this.openLedger, p, { turn: this.beatSeq, beatSeq: this.beatSeq, room: wa.room, witnesses: this.hearersOf(wa), ...(day !== undefined ? { day } : {}) });
     if (out.outcome === "recorded") this.openLedger = out.ledger;
   }
   /** The DEDICATED campaign rng tick counter — campaign draws fork off the game seed + this, never the
@@ -9678,8 +9680,8 @@ export class GameSessionAdapter implements GameSession {
       return finish({ outcome: reason, ...(resolved.kind === "ambiguous" ? { candidates: [...resolved.candidates] } : {}) });
     }
     const named: Room | null = resolved === null ? null : resolved.room;
-    const priv = req.private !== false;
     const hoh = this.ceremony.hoh;
+    const priv = req.private !== false;
     const dest: Room | null = priv
       ? talkAloneRoom({ from: here, named, hohInvolved: hoh === npc, occupiedByOthers: (r) => [...this.presence!].some(([id, where]) => where === r && id !== PLAYER && id !== npc) })
       : named !== null && WALKABLE_ROOMS.includes(named) ? named : here !== "diary-room" ? here : null;
@@ -9793,6 +9795,12 @@ export class GameSessionAdapter implements GameSession {
   private roomOfSightedHouseguest(text: string, here: Room | null): Room | null {
     const phrase = parsePlayerPersonIntent(text, here, this.themedAliases());
     if (phrase === null) return null;
+    // ORW-1290 (dev practice season, turn 115: "I go to Maya's room" did nothing): the Head of Household's room is public, the keys go with the crown. "<the HOH>'s room" is the HOH room; any other houseguest's room is not a place the player can name.
+    const owner = /^(.+?)'s\s+(?:room|bedroom)$/.exec(phrase);
+    if (owner) {
+      const hohId = this.ceremony.hoh;
+      return hohId && this.house && matchHouseguestName(owner[1]!, [{ id: hohId, name: this.nameOf(hohId) }]) !== null ? "hoh-room" : null;
+    }
     const w = this.whereaboutsBase();
     if (!w || w.houseEvent) return null;
     if (matchHouseguestName(phrase, w.present) !== null) return null; // already with them: no move
@@ -25612,7 +25620,7 @@ export class GameSessionAdapter implements GameSession {
       if (line) return { accepted: true, duplicate: true, entryId: line.id };
     }
     const out = recordOpenEntry(this.openLedger, p, {
-      turn: this.beatSeq, beatSeq: this.beatSeq, room: wa.room, witnesses: wa.present.map((x) => x.id as string),
+      turn: this.beatSeq, beatSeq: this.beatSeq, room: wa.room, witnesses: this.hearersOf(wa),
       ...(day !== undefined ? { day } : {}), ...(linked ? { dealId: linked.id } : {}),
     });
     if (out.outcome === "duplicate") {
@@ -25623,7 +25631,7 @@ export class GameSessionAdapter implements GameSession {
     this.openLedger = out.ledger;
     // 0155 / ORW-330 slice 6: a claim the narrator wrote on its own becomes an engine claim (a re-statement above never re-tells it).
     if (claim) {
-      const told = this.tellNarratedClaim(claim, p.speaker, p.addressedTo, wa.present.map((x) => x.id as string), p.speaker === OPEN_LEDGER_PLAYER && p.kind.toLowerCase() === "statement" ? "player" : "narrated");
+      const told = this.tellNarratedClaim(claim, p.speaker, p.addressedTo, this.hearersOf(wa), p.speaker === OPEN_LEDGER_PLAYER && p.kind.toLowerCase() === "statement" ? "player" : "narrated");
       if (p.speaker === OPEN_LEDGER_PLAYER && p.kind.toLowerCase() === "statement") this.maybeAskSource(told, p.addressedTo); // ORW-687: the houseguest it was said to may ask where the player got it
     }
     this.backgroundPersist(); // durable, but NOT a board beat: no beatSeq bump
@@ -25705,7 +25713,7 @@ export class GameSessionAdapter implements GameSession {
     const wa = this.whereabouts();
     if (!wa) return { accepted: false, reason: "no-game" };
     const day = this.ledgerDay();
-    const witnesses = wa.present.map((x) => x.id as string);
+    const witnesses = this.hearersOf(wa);
     const out = recordOpenEntry(this.openLedger, p, { turn: this.beatSeq, beatSeq: this.beatSeq, room: wa.room, witnesses, ...(day !== undefined ? { day } : {}), term });
     if (out.outcome === "duplicate") return { accepted: true, duplicate: true, ...(out.id ? { entryId: out.id } : {}) };
     if (out.outcome !== "recorded") return { accepted: false, reason: out.outcome };
@@ -25766,7 +25774,7 @@ export class GameSessionAdapter implements GameSession {
     const wa = this.whereabouts();
     const open = { ...this.openLedger, entries: this.openLedger.entries.filter((e) => e.status === "open") };
     const due = openLedgerDueEntries(open);
-    const here = wa ? openLedgerRelevant(open, wa.present.map((x) => x.id as string), Math.min(OPEN_LEDGER_BRIEF_MAX, 6 - due.length)) : [];
+    const here = wa ? openLedgerRelevant(open, wa.present.map((x) => x.id as string),Math.min(OPEN_LEDGER_BRIEF_MAX, 6 - due.length)) : [];
     const dueIds = new Set(due.map(({ e }) => e.id));
     const view = (e: (typeof open.entries)[number], line?: string): OpenLedgerItemView => ({
       id: e.id, text: e.text, speaker: e.speaker, parties: partiesOf(e), ...(e.about ? { about: e.about } : {}), kind: e.kind, ...(line ? { due: line } : {}),

@@ -49,6 +49,7 @@ def test_overlapping_calls_share_one_run(tmp, monkeypatch):
 
 
 def test_second_run_keeps_first_files_until_it_writes(tmp, monkeypatch):
+    import os
     op._intake_dir("u").mkdir(parents=True, exist_ok=True)
     old = op._candidate_path("u", 0)
     old.write_bytes(b"old")
@@ -58,9 +59,17 @@ def test_second_run_keeps_first_files_until_it_writes(tmp, monkeypatch):
         seen.append(old.exists())  # still there while the new run is generating
         return b"new"
     monkeypatch.setattr(op, "_generate_one", gen)
+    # ORW-1463: a run for the SAME photo adds its option beside the old one (never discards it)
     asyncio.run(op.generate_studio_candidates("u", 1))
     assert seen == [True]
-    assert old.read_bytes() == b"new"
+    assert old.read_bytes() == b"old" and op._candidate_path("u", 1).read_bytes() == b"new"
+    # a run for a NEW photo replaces the old photo's options, but only once its first image exists
+    src = op._intake_dir("u") / "source.png"
+    t = old.stat().st_mtime + 10
+    os.utime(src, (t, t))
+    asyncio.run(op.generate_studio_candidates("u", 1))
+    assert seen == [True, True]
+    assert old.read_bytes() == b"new" and op.candidate_count("u") == 1
 
 
 def test_failed_run_keeps_earlier_candidates_and_later_run_works(tmp, monkeypatch):
@@ -137,7 +146,7 @@ def test_reuse_ignores_options_made_from_an_older_photo(tmp, monkeypatch):
 def test_front_end_never_blames_the_service_for_a_lost_generate():
     import pathlib, re
     js = (pathlib.Path(__file__).resolve().parents[1] / "static/js/orwellHeadshot.js").read_text()
-    body = js[js.index("async function studioGenerate()"):js.index("async function finalizeSelected()")]
+    body = js[js.index("async function studioGenerate("):js.index("async function finalizeSelected()")]
     assert "photo service is offline" not in body
     assert "resumeAfterLostRequest" in body and "Still working on your options" in js
     assert "studio/generate" in body and "reuse=1" in body

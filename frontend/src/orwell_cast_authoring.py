@@ -526,7 +526,9 @@ _VOCATION_MAX_CHARS = 60
 # "Marcus Webb", "Priya Anand", "Mary-Kate O'Neil".
 _NAME_TOKEN = re.compile(r"^[A-Z][a-z]*([-'][A-Z]?[a-z]+)?$")
 _NAME_VOWEL = re.compile(r"[aeiouy]", re.I)
-_NAME_CONSONANT_RUN = re.compile(r"[bcdfghjklmnpqrstvwxz]{4,}", re.I)
+# ORW-1458 (prod 12-04: "Greg Schmitt" was dropped): real surnames carry up to 5 consonants in a row (Schmitt, Lindstrom, Hirschfeld);
+# gibberish is a run of 6 or more. Same number in the engine (castGenesis.ts, GameSessionAdapter.isReasonableName).
+_NAME_CONSONANT_RUN = re.compile(r"[bcdfghjklmnpqrstvwxz]{6,}", re.I)
 
 
 def _is_reasonable_name(s: str) -> bool:
@@ -3427,19 +3429,22 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                         if _fixed["fixed"]:
                             problems = look_problems(profile, npc) + story_problems(profile, npc, cast) + _no_bio(profile)
                         _dropped = {}
-                    applied = apply_look_fallbacks(profile, npc, problems)
-                    look_fell_back += 1
-                    logger.warning(
-                        f"[cast-authoring] look fell back to the seeded brief for {hid} after the retry "
-                        f"({', '.join(applied)}) — look-fallback")
-                    try:  # ORW-1025: a counted, visible degrade (the photo may not match the written face)
-                        from src import log_rings
-                        log_rings.record_soft_failure(
-                            "cast-authoring:look-fallback",
-                            f"look for {hid} fell back to the seeded brief after the retry ({', '.join(applied)})",
-                            corrected="seeded-brief", user=user, houseguest=hid)
-                    except Exception:  # pragma: no cover - the health record must never break authoring
-                        pass
+                    # Kevin 12-04: when the repair cleared every problem there is nothing to fall back on: no count, no
+                    # warning, no soft-fail (prod logged "fell back ... after the retry ()" with an empty reason list).
+                    if problems:
+                        applied = apply_look_fallbacks(profile, npc, problems)
+                        look_fell_back += 1
+                        logger.warning(
+                            f"[cast-authoring] look fell back to the seeded brief for {hid} after the retry "
+                            f"({', '.join(applied)}) — look-fallback")
+                        try:  # ORW-1025: a counted, visible degrade (the photo may not match the written face)
+                            from src import log_rings
+                            log_rings.record_soft_failure(
+                                "cast-authoring:look-fallback",
+                                f"look for {hid} fell back to the seeded brief after the retry ({', '.join(applied)})",
+                                corrected="seeded-brief", user=user, houseguest=hid)
+                        except Exception:  # pragma: no cover - the health record must never break authoring
+                            pass
             elif _dropped and not _given_up(ukey, hid):
                 # ORW-956: nothing failed a look check, but a parse floor deleted the biography or identity line: ask for it once
                 _spend_attempt(ukey, hid)
@@ -3541,6 +3546,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                                **({"voice": profile["voice"]} if isinstance(profile.get("voice"), dict) else {}),
                                **({"biography": profile["biography"]} if isinstance(profile.get("biography"), str) and profile["biography"].strip() else {})}
         authored_ids.append(hid)
+        _WRITTEN.setdefault(_skey(user), set()).add(hid)  # ORW-1454: the casting cue counts this card now, not after the season passes
         return 1
 
     async def _author_and_land(npc) -> int:
@@ -3551,6 +3557,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             if _dedupe_walk is not None and hid_:
                 await _dedupe_walk.land(hid_)
 
+    _WRITTEN[_skey(user)] = set()  # ORW-1454: a fresh run counts its own written cards
     results = await asyncio.gather(*[_author_and_land(npc) for npc in (cast or [])])
     written = sum(results)
     _trial_authored_s = time.monotonic() - _trial_t0
@@ -4575,6 +4582,17 @@ def mark_strict_failed(user: Optional[str]) -> None:
 def clear_strict_failed(user: Optional[str]) -> None:
     _STRICT_FAILED.discard(_skey(user))
     _RUN_SEQ[_skey(user)] = _RUN_SEQ.get(_skey(user), 0) + 1  # any run still in flight is now superseded
+
+
+# ORW-1454: the cards this user's current authoring run has written (engine-accepted), counted the moment each lands. The
+# per-NPC `on_authored` signal (the portrait gate) fires only after the whole-cast passes, so the casting cue read
+# "0/15" for the whole writing stage; the cue reads this instead. Ids only, never card content.
+_WRITTEN: dict = {}
+
+
+def cards_written(user: Optional[str]) -> set:
+    """The houseguest ids the current authoring run has written so far (a copy; empty when none ran)."""
+    return set(_WRITTEN.get(_skey(user)) or ())
 
 
 def begin_authoring_run(user: Optional[str]) -> None:

@@ -1390,7 +1390,7 @@ BILLING_BREAKER_OPEN_REASON = "billing-breaker-open"
 _BILLING_STATUSES = frozenset({401, 402, 403})
 _BILLING_BREAKER: dict = {}  # host -> {"opened_at": monotonic, "recorded": bool}
 _PROVIDER_PROVEN = {"ok": False}  # a call has succeeded since the last trip; until then calls go one at a time
-_FIRST_CONTACT_LOCK: dict = {}  # event loop -> asyncio.Lock
+_FIRST_CONTACT_LOCK: dict = {}  # (event loop, image lane) -> asyncio.Lock
 
 
 INFLIGHT_RETRY_WAITS = (10.0, 25.0, 50.0)   # seconds before each re-ask of a refusal that only says other requests are in flight
@@ -1767,18 +1767,30 @@ def effective_image_parallel() -> int:
     return 1 if time.monotonic() < _BACKPRESSURE["until"] else portrait_parallel()
 
 
+# ORW-1455: the player's own studio photos have their OWN lane. They never wait in the cast queue above: on 12-04 the player's
+# three options queued behind fifteen screen-test photos (2 min 39 s from upload to options). The lane is chosen by the
+# `_IMAGE_LANE` context of the caller (the studio sets "studio" in each option's task); every other path stays "cast".
+STUDIO_PARALLEL = 3
+_IMAGE_LANE: contextvars.ContextVar = contextvars.ContextVar("orwell_image_lane", default="cast")
+
+
+def effective_studio_parallel() -> int:
+    return 1 if time.monotonic() < _BACKPRESSURE["until"] else STUDIO_PARALLEL
+
+
 class _ImageGate:
     """The process-wide image queue: a counting gate whose limit is read at each grant (so the `portrait_parallel`
     setting stays live) and whose waiters are served opening-scene faces first, then in arrival order."""
 
-    def __init__(self) -> None:
+    def __init__(self, limit=None) -> None:
         self.live = 0
         self.max_live = 0
         self._waiters: list = []
         self._seq = 0
+        self._limit = limit or effective_image_parallel
 
     def _grant(self) -> None:
-        while self._waiters and self.live < effective_image_parallel():
+        while self._waiters and self.live < self._limit():
             best = min(self._waiters, key=lambda w: (_face_priority(w[1], w[2]), w[0]))
             self._waiters.remove(best)
             if best[3].done():
@@ -1820,16 +1832,26 @@ class _GateSlot:
 
 
 _IMAGE_GATES: dict = {}  # event loop -> gate (a gate is bound to the loop that created it)
+_STUDIO_GATES: dict = {}  # event loop -> the studio lane's gate (ORW-1455)
+
+
+def _gate_for(table: dict, limit) -> _ImageGate:
+    loop = asyncio.get_running_loop()
+    g = table.get(loop)
+    if g is None:
+        for dead in [k for k in table if k.is_closed()]:
+            table.pop(dead, None)
+        g = table[loop] = _ImageGate(limit)
+    return g
 
 
 def image_gate() -> _ImageGate:
-    loop = asyncio.get_running_loop()
-    g = _IMAGE_GATES.get(loop)
-    if g is None:
-        for dead in [k for k in _IMAGE_GATES if k.is_closed()]:
-            _IMAGE_GATES.pop(dead, None)
-        g = _IMAGE_GATES[loop] = _ImageGate()
-    return g
+    return _gate_for(_IMAGE_GATES, effective_image_parallel)
+
+
+def studio_gate() -> _ImageGate:
+    """ORW-1455: the player's own studio lane (at most STUDIO_PARALLEL at once, one under provider back-pressure)."""
+    return _gate_for(_STUDIO_GATES, effective_studio_parallel)
 
 
 async def _generate_one(prompt: str, user: Optional[str],
@@ -1840,8 +1862,9 @@ async def _generate_one(prompt: str, user: Optional[str],
     if image_gen_disabled():
         return None
     attempt = 0
+    gate = studio_gate() if _IMAGE_LANE.get() == "studio" else image_gate()  # ORW-1455: the player's photos never queue behind the cast
     while True:
-        async with image_gate().slot(user):
+        async with gate.slot(user):
             _set_gen_state(None, None)  # ORW-1108: only THIS attempt's error decides a requeue; a stale in-flight 402 made a silent None sleep through the whole retry schedule
             png = await _generate_one_gated(prompt, user, reference_png, keep_identity)
         if png:
@@ -1856,6 +1879,25 @@ async def _generate_one(prompt: str, user: Optional[str],
                     _hid_tag(), attempt + 1, INFLIGHT_RETRY_WAITS_S[attempt])
         await asyncio.sleep(INFLIGHT_RETRY_WAITS_S[attempt])
         attempt += 1
+
+
+FIRST_CONTACT_POLL_S = 0.05
+
+
+async def _first_contact_turn() -> Optional[asyncio.Lock]:
+    """None when the provider is proven (go now, in parallel); else the lane's first-contact lock, held, for ONE call.
+    A waiter re-checks every FIRST_CONTACT_POLL_S and leaves the line as soon as another call proves the provider."""
+    lock = _FIRST_CONTACT_LOCK.setdefault((asyncio.get_running_loop(), _IMAGE_LANE.get()), asyncio.Lock())
+    while not _PROVIDER_PROVEN["ok"]:
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=FIRST_CONTACT_POLL_S)
+        except asyncio.TimeoutError:
+            continue
+        if _PROVIDER_PROVEN["ok"]:
+            lock.release()
+            return None
+        return lock
+    return None
 
 
 async def _generate_one_gated(prompt: str, user: Optional[str],
@@ -1876,14 +1918,18 @@ async def _generate_one_gated(prompt: str, user: Optional[str],
     cost_before = _peek_gen_cost() or 0.0
     for attempt in range(len(INFLIGHT_RETRY_WAITS) + 1):
         ctx = {}
-        if _PROVIDER_PROVEN["ok"]:
-            png = await _generate_one_inner(prompt, user, reference_png, keep_identity, _ctx=ctx)
-        else:
-            # No success seen since start/the last trip: go one at a time, so a refused provider sees ONE
-            # call (the breaker then blocks the callers queued behind it).
-            lock = _FIRST_CONTACT_LOCK.setdefault(asyncio.get_running_loop(), asyncio.Lock())
-            async with lock:
+        # No success seen since start/the last trip: go one at a time, so a refused provider sees ONE call (the breaker
+        # then blocks the callers queued behind it). ORW-1455: one lock per lane, so the player's photo never waits for a
+        # cast photo's first contact; and a caller waiting for the lock goes on in parallel the moment any call proves
+        # the provider (it used to keep the line single-file, each queued call holding the lock through its own shot).
+        lock = await _first_contact_turn()
+        if lock is not None:
+            try:
                 png = await _generate_one_inner(prompt, user, reference_png, keep_identity, _ctx=ctx)
+            finally:
+                lock.release()
+        else:
+            png = await _generate_one_inner(prompt, user, reference_png, keep_identity, _ctx=ctx)
         # ORW-480: "would exceed your available credits given your current in-flight requests" is a busy
         # account, not an empty one (fifteen photos asked at once on a small balance): wait for the other
         # requests to settle and ask again, never an hour-long breaker for the whole cast.
@@ -2559,7 +2605,11 @@ def intake_status(user: Optional[str]) -> dict:
         "mode": (meta or {}).get("mode"),
         "finalized": _intake_final_path(user).exists(),
         "candidates": candidate_count(user),
-        "generating": studio_generating(user),  # ORW-950: a run in flight; the page shows "generating", not a half picker
+        "generating": studio_generating(user),  # ORW-950: a run in flight
+        # ORW-1455: the page polls this while the studio job runs; each option shows the moment it is written
+        # (atomically, so a listed option is always whole), with a version token in its ref.
+        "options": studio_options(user),
+        "job": studio_job(user),
     }
 
 
@@ -2733,13 +2783,36 @@ _STUDIO_VARIANTS = (
 )
 
 
-# ORW-950: one studio run per player at a time; a reload's second request joins it, not re-runs it.
-_STUDIO_RUNS: dict = {}
+# ── ORW-1455 / ORW-1463: the studio is a job the page starts and then watches ──────────────────────────────────────
+# Third time this class came back (ORW-950 single-flight, ORW-1213 reuse=1, then 12-04): each fix patched one symptom of
+# ONE long request that held open while three images were made one after another in the cast's queue. On 12-04 that
+# request ran 157 s; the 45 s request-timeout middleware cannot interrupt a handler (it only swaps the finished answer
+# for a 504), a phone browser dropped the fetch, and a second POST bought a fresh set while the first options were on
+# screen. The design now:
+#   * POST /portrait/studio/generate starts (or joins) a job and answers in at most STUDIO_HOLD_S; the page then polls
+#     GET /portrait/intake, which reports the job and every finished option. No request outlives a phone's patience.
+#   * the options are made in parallel in the player's own image lane (`studio_gate`), never behind the cast.
+#   * each option is written the moment it lands (atomically), so the first one shows while the others finish.
+#   * an image is bought only by `start` with no options for the current photo, or by `more` (the player's explicit
+#     "Generate 3 more") when the page proves it has shown every option already made (`seen`). A retry, a reload, a lost
+#     or 504 response, a second tab or a repeated request id never buys.
+#   * "Generate 3 more" ADDS options; nothing the player has not discarded is ever deleted (a new photo starts over).
+_STUDIO_RUNS: dict = {}   # user -> the asyncio task making the current set
+_STUDIO_JOBS: dict = {}   # user -> {id, rid, state, made, total, reason, started, ended}
+STUDIO_OPTIONS = 3
+STUDIO_HOLD_S = 2.0       # the start request waits this long for a fast run, then answers "running"
 
 
 def studio_generating(user: Optional[str]) -> bool:
     t = _STUDIO_RUNS.get(_safe_user(user))
     return bool(t is not None and not t.done())
+
+
+def _candidate_files(user: Optional[str]) -> list:
+    try:
+        return sorted(_intake_dir(user).glob("cand-*.png"), key=lambda p: int(p.stem.split("-", 1)[1]))
+    except (OSError, ValueError):
+        return []
 
 
 def _fresh_candidates(user: Optional[str]) -> int:
@@ -2753,57 +2826,181 @@ def _fresh_candidates(user: Optional[str]) -> int:
         return 0
 
 
+def _candidate_version(p: Path) -> str:
+    try:
+        st = p.stat()
+        return f"{st.st_mtime_ns:x}{st.st_size:x}"
+    except OSError:
+        return ""
+
+
+def candidate_version(user: Optional[str], index: int) -> str:
+    return _candidate_version(_candidate_path(user, index))
+
+
+def studio_options(user: Optional[str]) -> list:
+    """Every option on disk, in order, each with a version token so a replaced file is never served from a stale cache
+    and a pick names exactly the image the player saw."""
+    out = []
+    for p in _candidate_files(user):
+        i = int(p.stem.split("-", 1)[1])
+        v = _candidate_version(p)
+        out.append({"index": i, "v": v, "ref": f"/api/orwell/portrait/studio/candidate/{i}?v={v}"})
+    return out
+
+
+def studio_job(user: Optional[str]) -> Optional[dict]:
+    j = _STUDIO_JOBS.get(_safe_user(user))
+    if not j:
+        return None
+    return {k: j.get(k) for k in ("id", "state", "made", "failed", "total", "reason")}
+
+
+def studio_snapshot(user: Optional[str]) -> dict:
+    """What the page renders: the job (if any), whether it runs, and every option made so far."""
+    opts = studio_options(user)
+    job = studio_job(user)
+    running = studio_generating(user)
+    snap = {"generating": running, "generated": len(opts), "candidates": opts, "job": job,
+            "state": "running" if running else ((job or {}).get("state") or ("done" if opts else "idle"))}
+    if not running and not opts and job and job.get("reason"):
+        snap["reason"] = job["reason"]
+    return snap
+
+
+def _start_studio_run(user: Optional[str], n: int, rid: str = "") -> asyncio.Task:
+    k = _safe_user(user)
+    job = {"id": secrets.token_hex(6), "rid": rid or "", "state": "running", "made": 0, "failed": 0,
+           "total": max(1, min(int(n), 4)), "reason": None, "started": time.time(), "ended": None}
+    _STUDIO_JOBS[k] = job
+    task = asyncio.ensure_future(_generate_studio_candidates(user, n, job=job))
+    _STUDIO_RUNS[k] = task
+
+    def _done(t, k=k, job=job):
+        if _STUDIO_RUNS.get(k) is t:
+            del _STUDIO_RUNS[k]
+        job["ended"] = time.time()
+        if t.cancelled() or t.exception() is not None:
+            job["state"] = "failed" if not job["made"] else "done"
+            job["reason"] = job["reason"] or "generation failed — see the portrait log"
+    task.add_done_callback(_done)
+    return task
+
+
+def start_studio_job(user: Optional[str], n: int = STUDIO_OPTIONS, *, more: bool = False,
+                     seen: Optional[int] = None, rid: str = "") -> dict:
+    """Start (or join) the player's studio job and return at once: {"started": bool, "why": str}. Images are bought
+    only when the rule in the block above allows it; every other call is a read."""
+    k = _safe_user(user)
+    if studio_generating(user):
+        return {"started": False, "why": "joined"}
+    job = _STUDIO_JOBS.get(k)
+    if rid and job and job.get("rid") == rid:
+        return {"started": False, "why": "same-request"}
+    have = _fresh_candidates(user)
+    if have and not more:
+        return {"started": False, "why": "options-exist"}
+    if have and (seen is None or int(seen) < have):
+        return {"started": False, "why": "unseen-options"}
+    if not _read_intake_source(user):
+        _STUDIO_JOBS[k] = {"id": secrets.token_hex(6), "rid": rid or "", "state": "failed", "made": 0, "failed": 0,
+                           "total": 0, "reason": "upload a photo first", "started": time.time(), "ended": time.time()}
+        return {"started": False, "why": "no-photo"}
+    _start_studio_run(user, n, rid)
+    return {"started": True, "why": "more" if have else "first"}
+
+
+async def wait_studio_job(user: Optional[str], timeout: Optional[float] = None) -> None:
+    """Wait up to `timeout` (default STUDIO_HOLD_S) for the job in flight, never cancelling it (a fast run answers in
+    one round trip)."""
+    t = _STUDIO_RUNS.get(_safe_user(user))
+    if t is not None and not t.done():
+        await asyncio.wait({t}, timeout=STUDIO_HOLD_S if timeout is None else timeout)
+
+
 async def generate_studio_candidates(user: Optional[str], n: int = 3, reuse: bool = False) -> dict:
-    """Single-flight wrapper (ORW-950): a second call for the same player awaits the run in flight.
-    ORW-1213: with `reuse`, a call that finds finished options for the current photo returns them and
-    spends no image (a lost response, a reload or a second tab must never buy a second set)."""
+    """Run the studio to the end (tests, scripts). Single-flight (ORW-950): a second call joins the run in flight.
+    ORW-1213: with `reuse`, finished options for the current photo are returned and no image is spent. Without it the
+    call is an explicit "more": options are ADDED (ORW-1463)."""
     k = _safe_user(user)
     task = _STUDIO_RUNS.get(k)
-    if reuse and (task is None or task.done()):
-        have = _fresh_candidates(user)
-        if have:
-            return {"generated": have}
     if task is None or task.done():
-        task = asyncio.ensure_future(_generate_studio_candidates(user, n))
-        _STUDIO_RUNS[k] = task
-
-        def _done(t, k=k):
-            if _STUDIO_RUNS.get(k) is t:
-                del _STUDIO_RUNS[k]
-        task.add_done_callback(_done)
+        have = _fresh_candidates(user)
+        if reuse and have:
+            return {"generated": have}
+        task = _start_studio_run(user, n)
     # shield: an aborted request (page reload) must not cancel the shared run.
     return await asyncio.shield(task)
 
 
-async def _generate_studio_candidates(user: Optional[str], n: int = 3) -> dict:
-    """Generate up to `n` studio portrait OPTIONS off the player's uploaded photo (image-to-
-    image, likeness-preserving). Writes cand-0…N-1; returns {generated, reason?}. The player
-    picks one via finalize, or calls this again for a fresh set (back-and-forth, indefinitely)."""
+def _write_candidate(user: Optional[str], png: bytes, state: dict) -> Optional[int]:
+    """Write one finished option atomically at the next free index. The first option made from a NEW photo clears the
+    options made from the old one (the player chose a different photo); options for the same photo are kept."""
+    d = _intake_dir(user)
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / f".cand-{secrets.token_hex(4)}.tmp"
+    tmp.write_bytes(png)
+    if not state.get("cleared"):
+        state["cleared"] = True
+        if not _fresh_candidates(user):
+            _clear_candidates(user)
+    idx = len(_candidate_files(user))
+    os.replace(tmp, _candidate_path(user, idx))
+    return idx
+
+
+async def _generate_studio_candidates(user: Optional[str], n: int = 3, job: Optional[dict] = None) -> dict:
+    """Make up to `n` studio portrait OPTIONS off the player's uploaded photo (image-to-image, likeness-preserving),
+    all at once in the player's own lane. Each lands as cand-<next> the moment it is made; returns {generated, reason?}
+    for THIS run."""
+    job = job if job is not None else {"made": 0, "failed": 0}
     src = _read_intake_source(user)
     if not src:
+        job.update(state="failed", reason="upload a photo first")
         return {"generated": 0, "reason": "upload a photo first"}
     if not image_generation_available(user):
+        job.update(state="failed", reason="no image model is configured")
         return {"generated": 0, "reason": "no image model is configured"}
-    made = 0
-    for i in range(max(1, min(int(n), 4))):
+    wstate: dict = {}
+
+    async def one(i: int) -> bool:
+        _IMAGE_LANE.set("studio")
+        _CURRENT_HID.set(PLAYER_PORTRAIT_ID)
+        _consume_gen_error(); _consume_gen_detail()
         # _generate_one prepends the identity-keep instruction when a reference is set.
         prompt = _STUDIO_BASE + ". " + _STUDIO_VARIANTS[i % len(_STUDIO_VARIANTS)]
-        _consume_gen_error(); _consume_gen_detail()
-        _CURRENT_HID.set(PLAYER_PORTRAIT_ID)
-        png = await _generate_one(prompt, user, reference_png=src)
+        try:
+            png = await _generate_one(prompt, user, reference_png=src)
+        except Exception:
+            job["failed"] = job.get("failed", 0) + 1
+            raise
         if png:
             try:
-                if made == 0:
-                    _clear_candidates(user)  # ORW-950: clear only once a new image exists, so a run that makes nothing keeps the old set
-                _candidate_path(user, made).write_bytes(png)
-                made += 1
+                _write_candidate(user, png, wstate)
+                job["made"] = job.get("made", 0) + 1
                 log_attempt("player:candidate", True, None, 0)
+                return True
             except OSError as e:
                 logger.info("[portraits] candidate write failed: %s", e)
         else:
             log_attempt("player:candidate", False, _consume_gen_error() or "generation-failed",
                         0, detail=_consume_gen_detail())
-    return {"generated": made} if made else {"generated": 0, "reason": "generation failed — see the portrait log"}
+        job["failed"] = job.get("failed", 0) + 1
+        return False
+
+    count = max(1, min(int(n), 4))
+    # each option is its own task (gather), so the per-task generation reason and cost never mix between options
+    results = await asyncio.gather(*(one(i) for i in range(count)), return_exceptions=True)
+    made = sum(1 for r in results if r is True)
+    errors = [r for r in results if isinstance(r, BaseException)]
+    if not made and errors:
+        job.update(state="failed", reason="generation failed — see the portrait log")
+        raise errors[0]
+    if made:
+        job.update(state="done")
+        return {"generated": made}
+    job.update(state="failed", reason="generation failed — see the portrait log")
+    return {"generated": 0, "reason": "generation failed — see the portrait log"}
 
 
 async def generate_and_store(prompts: list, user: Optional[str], *, record_beats: bool = True,

@@ -287,6 +287,9 @@ def _reset_portrait_billing_breaker() -> None:
             orwell_portraits.cancel_face_retries(_u)
         orwell_portraits._OPENING_IDS.clear()
         orwell_portraits._IMAGE_GATES.clear()
+        orwell_portraits._STUDIO_GATES.clear()
+        orwell_portraits._STUDIO_RUNS.clear()
+        orwell_portraits._STUDIO_JOBS.clear()
         for _st in list(orwell_prewarm._STATE.values()):
             orwell_prewarm._cancel_retry(_st)
         from src import orwell_pregame_buffer
