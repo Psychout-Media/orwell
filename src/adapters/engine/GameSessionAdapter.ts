@@ -289,6 +289,7 @@ import { STYLE_ANCHOR_VARIANTS } from "../../engine/imageConstants";
 import { planEntrances, toastSpeakers, nextToastRelease, TOAST_BATCH, PREMIERE_FIRST_READ, MEET_FIRST_IMPRESSION, firstImpressionLean, meetMannerOf } from "../../engine/premiereEntrances";
 import type { Houseguest } from "../../engine/characterFactory";
 import { dealBornAbroad } from "../../engine/bornAbroad";
+import { drawBirthCountryName } from "../../engine/data/birthCountryNames";
 import { startNewGame, resolveStrategyStyle, repairPlayerStrategyStyle, hashSeed, isPlausibleArchetype, strengthTier, dispositionOf, archetypeMenace, ARCHETYPES, VOL_OF, articleFor } from "../../engine/characterFactory";
 import type { Disposition } from "../../engine/characterFactory";
 import type { GameHouse, StrategyStyle, Soul, HiddenElement, Character } from "../../engine/characterFactory";
@@ -13269,6 +13270,12 @@ export class GameSessionAdapter implements GameSession {
     );
     const family = dealSurnames(new SeededRandom(hashSeed(`${seed}:era-surnames`)), npcs.length, new Set([this.house.player.name.split(" ").slice(1).join(" ")].filter(Boolean)), avoid,
       npcs.map((n) => censusGroupOfHeritage(n.character.ethnicity)));
+    // ORW-1437: a houseguest born abroad who came at 13 or older takes a given name from their birth country (own sub-stream; the SSA draw above is unchanged).
+    const bc = new SeededRandom(hashSeed(`${seed}:birth-country-names`));
+    npcs.forEach((n, i) => {
+      const pick = drawBirthCountryName(bc, n.character.bornAbroad, n.character.genderPresentation, new Set([...taken, ...given.filter((_, j) => j !== i)]), avoid);
+      if (pick !== undefined) given[i] = pick;
+    });
     npcs.forEach((n, i) => {
       const next = [given[i]!, family[i]!].join(" ");
       if (n.name === next) return;
@@ -13296,7 +13303,8 @@ export class GameSessionAdapter implements GameSession {
       const others = npcs.filter((m) => m !== n);
       let nextGiven = given, nextFamily = family;
       if (clashGiven) {
-        nextGiven = dealEraGivenNames(rng, [{ age: n.character.age, ...(n.character.genderPresentation ? { gender: n.character.genderPresentation } : {}) }],
+        const othersGiven = new Set([pGiven, ...others.map((m) => m.name.split(" ")[0]!)]);
+        nextGiven = drawBirthCountryName(rng, n.character.bornAbroad, n.character.genderPresentation, othersGiven, avoid) ?? dealEraGivenNames(rng, [{ age: n.character.age, ...(n.character.genderPresentation ? { gender: n.character.genderPresentation } : {}) }],
           new Set([pGiven, ...others.map((m) => m.name.split(" ")[0]!)]), avoid)[0]!;
       }
       if (clashFamily) {

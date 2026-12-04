@@ -1,0 +1,992 @@
+{
+ "_source": "sigpwned/popular-names-by-country-dataset v1.2, common-forenames-by-country.csv (CC0-1.0), compiled from Wikipedia's lists of most popular given names. Built by scripts/orw1437-build-birth-country-names.py.",
+ "_about": "ORW-1437: popular given names by birth country and sex, for a houseguest born abroad who came to the US at 13 or older. These are names of RECENT births (mostly 2010-2022), not names by birth decade. A place in `uncovered` keeps the SSA name.",
+ "countries": {
+  "Australia": {
+   "F": [
+    "Charlotte",
+    "Amelia",
+    "Isla",
+    "Olivia",
+    "Mia",
+    "Ava",
+    "Matilda",
+    "Ella",
+    "Grace",
+    "Willow"
+   ],
+   "M": [
+    "Oliver",
+    "Noah",
+    "Leo",
+    "William",
+    "Henry",
+    "Jack",
+    "Theodore",
+    "Hudson",
+    "Charlie",
+    "Luca"
+   ]
+  },
+  "Brazil": {
+   "F": [
+    "Maria",
+    "Ana",
+    "Francisca",
+    "Antônia",
+    "Adriana",
+    "Juliana",
+    "Marcia",
+    "Fernanda",
+    "Patrícia",
+    "Aline",
+    "Helena",
+    "Alice",
+    "Laura",
+    "Sophia",
+    "Manuela",
+    "Maitê",
+    "Liz",
+    "Cecília",
+    "Isabella"
+   ],
+   "M": [
+    "José",
+    "João",
+    "Antônio",
+    "Francisco",
+    "Carlos",
+    "Paulo",
+    "Pedro",
+    "Lucas",
+    "Luiz",
+    "Marcos",
+    "Miguel",
+    "Arthur",
+    "Gael",
+    "Théo",
+    "Heitor",
+    "Ravi",
+    "Davi",
+    "Berrdo",
+    "Noah",
+    "Gabriel"
+   ]
+  },
+  "Canada": {
+   "F": [
+    "Olivia",
+    "Emma",
+    "Charlotte",
+    "Amelia",
+    "Ava",
+    "Sophia",
+    "Chloe",
+    "Mia",
+    "Mila",
+    "Isla",
+    "Alice",
+    "Charlie",
+    "Florence",
+    "Léa",
+    "Livia",
+    "Rose",
+    "Juliette"
+   ],
+   "M": [
+    "Noah",
+    "Liam",
+    "William",
+    "Leo",
+    "Benjamin",
+    "Theodore",
+    "Jack",
+    "Thomas",
+    "Logan",
+    "Oliver",
+    "Édouard",
+    "Jacob",
+    "Arthur",
+    "Louis",
+    "Nathan"
+   ]
+  },
+  "China": {
+   "F": [
+    "Ruoxi",
+    "Yinuo",
+    "Yihan",
+    "Zihan",
+    "Yimo",
+    "Yutong",
+    "Xinyi",
+    "Yuxi"
+   ],
+   "M": [
+    "Muchen",
+    "Haoyu",
+    "Mingze",
+    "Yichen",
+    "Yuze",
+    "Haoran",
+    "Yize",
+    "Yuxuan",
+    "Muyang"
+   ]
+  },
+  "Denmark": {
+   "F": [
+    "Ella",
+    "Alma",
+    "Nora",
+    "Ida",
+    "Freja",
+    "Sofia",
+    "Luna",
+    "Olivia",
+    "Agnes",
+    "Asta",
+    "Clara",
+    "Emma",
+    "Frida",
+    "Alberte"
+   ],
+   "M": [
+    "William",
+    "Oscar",
+    "Carl",
+    "Malthe",
+    "Emil",
+    "Valdemar",
+    "Noah",
+    "Aksel",
+    "August",
+    "Theo"
+   ]
+  },
+  "Egypt": {
+   "F": [
+    "Mary",
+    "Marie",
+    "Mariam",
+    "Marina",
+    "Irene",
+    "Malak",
+    "Habiba",
+    "Hana",
+    "Farah",
+    "Marwa",
+    "Nada",
+    "Salma",
+    "Shaimaa",
+    "Fatma",
+    "Maha",
+    "Reem",
+    "Farida",
+    "Aya",
+    "Shahd",
+    "Ashraqat",
+    "Sahar",
+    "Fatin",
+    "Dalal",
+    "Doha",
+    "Fajr",
+    "Suha",
+    "Rowan",
+    "Hosniya",
+    "Hasnaa",
+    "Hosna",
+    "Gamila",
+    "Gamalat"
+   ],
+   "M": [
+    "Peter",
+    "Pierre",
+    "George",
+    "John",
+    "Mina",
+    "Beshoi",
+    "Kirollos",
+    "Mark",
+    "Fadi",
+    "Habib",
+    "Mohamed",
+    "Youssef",
+    "Ahmed",
+    "Mahmoud",
+    "Mustafa",
+    "Yassin",
+    "Taha",
+    "Khaled",
+    "Hamza",
+    "Bilal",
+    "Ibrahim",
+    "Hassan",
+    "Hussein",
+    "Karim",
+    "Tareq",
+    "Abdel-Rahman",
+    "Ali",
+    "Omar",
+    "Halim",
+    "Murad",
+    "Selim",
+    "Abdallah"
+   ]
+  },
+  "England": {
+   "F": [
+    "Olivia",
+    "Amelia",
+    "Isla",
+    "Ava",
+    "Ivy",
+    "Florence",
+    "Lily",
+    "Freya",
+    "Mia",
+    "Willow"
+   ],
+   "M": [
+    "Noah",
+    "George",
+    "Oliver",
+    "Muhammad",
+    "Arthur",
+    "Leo",
+    "Harry",
+    "Oscar",
+    "Henry",
+    "Theodore"
+   ]
+  },
+  "Germany": {
+   "F": [
+    "Emilia",
+    "Mia",
+    "Sophia",
+    "Emma",
+    "Hannah",
+    "Lina",
+    "Mila",
+    "Ella",
+    "Leni",
+    "Clara"
+   ],
+   "M": [
+    "Noah",
+    "Matteo",
+    "Elias",
+    "Finn",
+    "Leon",
+    "Theo",
+    "Paul",
+    "Emil",
+    "Henry",
+    "Ben"
+   ]
+  },
+  "Greece": {
+   "F": [
+    "Maria",
+    "Eleni",
+    "Aikaterini",
+    "Vasiliki",
+    "Sophia",
+    "Angeliki",
+    "Georgia",
+    "Gogo",
+    "Dimitra",
+    "Konstantina",
+    "Paraskevi"
+   ],
+   "M": [
+    "Georgios",
+    "Ioannis",
+    "Konstantinos",
+    "Dimitrios",
+    "Nikolaos",
+    "Panagiotis",
+    "Vasileios",
+    "Christos",
+    "Athanasios",
+    "Michail"
+   ]
+  },
+  "Haiti": {
+   "F": [
+    "Widelene",
+    "Mirlande",
+    "Myrlande",
+    "Islande",
+    "Lovelie",
+    "Lovely",
+    "Judeline",
+    "Angeline",
+    "Esther",
+    "Chedeline",
+    "Jessica",
+    "Rose-Merline"
+   ],
+   "M": [
+    "Stevenson",
+    "Stanley",
+    "Samuel",
+    "Peterson",
+    "Daniel",
+    "Wilson",
+    "Jameson",
+    "Evens",
+    "Ricardo",
+    "Emmanuel"
+   ]
+  },
+  "Iceland": {
+   "F": [
+    "Embla",
+    "Emilía",
+    "Sara",
+    "Sóley",
+    "Aþena",
+    "Matthildur",
+    "Katla",
+    "Guðrún",
+    "Eva",
+    "Saga",
+    "Viktoría"
+   ],
+   "M": [
+    "Aron",
+    "Jökull",
+    "Alexander",
+    "Kári",
+    "Emil",
+    "Jón",
+    "Óliver",
+    "Matthías",
+    "Mikael",
+    "Atlas",
+    "Elmar"
+   ]
+  },
+  "India": {
+   "F": [
+    "Aditi",
+    "Inaya",
+    "Aarya",
+    "Kiara",
+    "Aadhya",
+    "Vamika",
+    "Pari",
+    "Jiya",
+    "Mehar",
+    "Amayra"
+   ],
+   "M": [
+    "Muhammad",
+    "Shivansh",
+    "Dhruv",
+    "Kabir",
+    "Vedant",
+    "Kiaan",
+    "Aarav",
+    "Arjun",
+    "Viraj",
+    "Krishna"
+   ]
+  },
+  "Iran": {
+   "F": [
+    "Fatemeh",
+    "Zahra",
+    "Helma",
+    "Zeinab",
+    "Yasna",
+    "Ava",
+    "Mersana",
+    "Nazanin-Zahra",
+    "Baran",
+    "Fatemeh-Zahra",
+    "Maryam",
+    "Ma'soumeh",
+    "Sakineh",
+    "Roghayyeh",
+    "Khadije",
+    "Leyla",
+    "Somayyeh"
+   ],
+   "M": [
+    "Amir-Ali",
+    "Mohammad",
+    "Ali",
+    "Amir-Hossein",
+    "Hossein",
+    "AbulFazl",
+    "Amir-Abbas",
+    "Samyar",
+    "Mohammad-Taha",
+    "Aria",
+    "Mahdi",
+    "Hassan",
+    "Reza",
+    "Ahmad",
+    "Mohammad-Reza",
+    "Abbas",
+    "Ali-Reza"
+   ]
+  },
+  "Ireland": {
+   "F": [
+    "Emily",
+    "Grace",
+    "Fiadh",
+    "Sophie",
+    "Lily",
+    "Éabha",
+    "Ava",
+    "Mia",
+    "Ellie",
+    "Olivia"
+   ],
+   "M": [
+    "Jack",
+    "Noah",
+    "James",
+    "Rían",
+    "Charlie",
+    "Oisín",
+    "Tadhg",
+    "Liam",
+    "Cillian",
+    "Daniel"
+   ]
+  },
+  "Italy": {
+   "F": [
+    "Sofia",
+    "Aurora",
+    "Giulia",
+    "Ginevra",
+    "Beatrice",
+    "Alice",
+    "Vittoria",
+    "Emma",
+    "Ludovica",
+    "Matilde"
+   ],
+   "M": [
+    "Leonardo",
+    "Alessandro",
+    "Tommaso",
+    "Francesco",
+    "Lorenzo",
+    "Edoardo",
+    "Mattia",
+    "Riccardo",
+    "Gabriele",
+    "Andrea"
+   ]
+  },
+  "Jamaica": {
+   "F": [
+    "Amelia",
+    "Arianna",
+    "Gianna",
+    "Kyra",
+    "Azariah",
+    "Aria",
+    "Ariana",
+    "Azaria"
+   ],
+   "M": [
+    "Aiden",
+    "Liam",
+    "Malachi",
+    "Amir",
+    "thaniel",
+    "Joshua",
+    "Josiah",
+    "Zahir",
+    "than"
+   ]
+  },
+  "Jordan": {
+   "F": [
+    "Jouri",
+    "Salma",
+    "Naya",
+    "Mira",
+    "Lianne",
+    "Leen",
+    "Zina",
+    "Mariam",
+    "Wateen",
+    "Tuleen"
+   ],
+   "M": [
+    "Mohammad",
+    "Adam",
+    "Ahmed",
+    "Youssef",
+    "Omar",
+    "Karam",
+    "Shahem",
+    "Jad",
+    "Ali",
+    "Hashem"
+   ]
+  },
+  "Korea": {
+   "F": [
+    "Ji-an",
+    "Ha-yoon",
+    "Seo-ah",
+    "Ha-eun",
+    "Seo-yun",
+    "Ha-rin",
+    "Ji-yoo",
+    "Ji-woo",
+    "Soo-ah",
+    "Ji-a"
+   ],
+   "M": [
+    "Seo-jun",
+    "Ha-joon",
+    "Do-yun",
+    "Eun-woo",
+    "Si-woo",
+    "Ji-ho",
+    "Ye-jun",
+    "Yu-jun",
+    "Ju-won",
+    "Min-jun"
+   ]
+  },
+  "Lebanon": {
+   "F": [
+    "Marie",
+    "Fatima",
+    "Jessica",
+    "Zeinab",
+    "Mariam",
+    "Sarah",
+    "Maya",
+    "Layla",
+    "Christina",
+    "Amal"
+   ],
+   "M": [
+    "Elie",
+    "Mohammad",
+    "Charbel",
+    "Ali",
+    "Hassan",
+    "Hussein",
+    "George",
+    "Ahmad",
+    "Christian",
+    "Joe"
+   ]
+  },
+  "Mexico": {
+   "F": [
+    "Sofía",
+    "Valentina",
+    "Regina",
+    "Ximena",
+    "Camila",
+    "Valeria",
+    "Victoria",
+    "Renata"
+   ],
+   "M": [
+    "Santiago",
+    "Mateo",
+    "Sebastián",
+    "Leonardo",
+    "Matías",
+    "Emiliano",
+    "Diego",
+    "Daniel",
+    "Alexander"
+   ]
+  },
+  "Morocco": {
+   "F": [
+    "Inès",
+    "Noûr",
+    "Aya",
+    "Yasmine",
+    "Assia",
+    "Maryam",
+    "Aïcha",
+    "Nora",
+    "Amira",
+    "Amina"
+   ],
+   "M": [
+    "Mohamed",
+    "Amir",
+    "Ibrahim",
+    "Naïm",
+    "Ayoub",
+    "Youssef",
+    "Younès",
+    "Wassim",
+    "Ali",
+    "Amine"
+   ]
+  },
+  "Nepal": {
+   "F": [
+    "Shristi",
+    "Sunita",
+    "Rabina",
+    "Asmita",
+    "Niharika",
+    "Binita",
+    "Aasha",
+    "Kabita",
+    "Sita",
+    "Gita"
+   ],
+   "M": [
+    "Krishna",
+    "Kiran",
+    "Bishal",
+    "Bibek",
+    "Siddhartha",
+    "Manish",
+    "Mahesh",
+    "Kamal",
+    "Prem",
+    "Prakash"
+   ]
+  },
+  "Northern Ireland": {
+   "F": [
+    "Grace",
+    "Emily",
+    "Fiadh",
+    "Olivia",
+    "Isla",
+    "Aoife",
+    "Lily",
+    "Annie",
+    "Evie",
+    "Freya",
+    "Amelia"
+   ],
+   "M": [
+    "James",
+    "Jack",
+    "Noah",
+    "Theo",
+    "Charlie",
+    "Oliver",
+    "Oisin",
+    "Harry",
+    "Cillian",
+    "Thomas"
+   ]
+  },
+  "Norway": {
+   "F": [
+    "Nora",
+    "Emma",
+    "Olivia",
+    "Ella",
+    "Sofie",
+    "Leah",
+    "Frida",
+    "Iben",
+    "Sofia",
+    "Sara"
+   ],
+   "M": [
+    "Jakob",
+    "Noah",
+    "Emil",
+    "Lucas",
+    "Oliver",
+    "Isak",
+    "William",
+    "Filip",
+    "Aksel",
+    "Theodor"
+   ]
+  },
+  "Pakistan": {
+   "F": [
+    "Fatima",
+    "Fozia",
+    "Bismah",
+    "Sobia",
+    "Farrah",
+    "Maryam",
+    "Farzana",
+    "Ayesha",
+    "Sakeena",
+    "Zainab"
+   ],
+   "M": [
+    "Mohammad",
+    "Ali",
+    "Hussain",
+    "Omar",
+    "Bilal",
+    "Usman",
+    "Zahid",
+    "Shahid",
+    "Saqib",
+    "Nomaan"
+   ]
+  },
+  "Philippines": {
+   "F": [
+    "Althea",
+    "Angel",
+    "Samantha",
+    "Sophia",
+    "Sofia",
+    "Andrea",
+    "Nathalie",
+    "Princess",
+    "Angela",
+    "Chloe"
+   ],
+   "M": [
+    "Jacob",
+    "Nathaniel",
+    "Gabriel",
+    "Ezekiel",
+    "Nathan",
+    "Ethan",
+    "Angelo",
+    "James",
+    "Matthew",
+    "Zion"
+   ]
+  },
+  "Poland": {
+   "F": [
+    "Zofia",
+    "Zuzanna",
+    "Hanna",
+    "Maja",
+    "Laura",
+    "Julia",
+    "Oliwia",
+    "Alicja",
+    "Lena",
+    "Pola"
+   ],
+   "M": [
+    "Antoni",
+    "Jan",
+    "Aleksander",
+    "Franciszek",
+    "Nikodem",
+    "Jakub",
+    "Leon",
+    "Stanisław",
+    "Mikołaj",
+    "Szymon"
+   ]
+  },
+  "Puerto Rico": {
+   "F": [
+    "Valentina",
+    "Emma",
+    "Victoria",
+    "Luna",
+    "Aurora",
+    "Amaia",
+    "Catalina",
+    "Mía",
+    "Milena",
+    "Gianna"
+   ],
+   "M": [
+    "Liam",
+    "Thiago",
+    "Noah",
+    "Mateo",
+    "Sebastián",
+    "Lucas",
+    "Dylan",
+    "Ian",
+    "Nicolás",
+    "Ethan"
+   ]
+  },
+  "South Africa": {
+   "F": [
+    "Melokuhle",
+    "Omphile",
+    "Iminathi",
+    "Lisakhanya",
+    "Lethabo",
+    "Amahle",
+    "Lesedi",
+    "Rethabile",
+    "Lethokuhle",
+    "Asemahle"
+   ],
+   "M": [
+    "Lethabo",
+    "Lubanzi",
+    "Melokuhle",
+    "Junior",
+    "Lethokuhle",
+    "Siphosethu",
+    "Omphile",
+    "Lwandle",
+    "Banele",
+    "Ofentse"
+   ]
+  },
+  "Taiwan": {
+   "F": [
+    "Shu-fen",
+    "Shu-hui",
+    "Mei-ling",
+    "Ya-ting",
+    "Mei-hui",
+    "Li-hua",
+    "Shu-chuan",
+    "Shu-chen",
+    "I-chun",
+    "Shu-hua"
+   ],
+   "M": [
+    "Chia-hao",
+    "Chih-ming",
+    "Chun-chieh",
+    "Chien-hung",
+    "Chun-hung",
+    "Chih-hao",
+    "Chih-wei",
+    "Wen-Hsiung",
+    "Chin-lung",
+    "Chih-chiang"
+   ]
+  },
+  "Turkey": {
+   "F": [
+    "Fatma",
+    "Ayşe",
+    "Emine",
+    "Hatice",
+    "Zeynep",
+    "Elif",
+    "Meryem",
+    "Şerife",
+    "Zehra",
+    "Sultan",
+    "Asel",
+    "Asya",
+    "Defne",
+    "Nehir",
+    "Azra",
+    "Zümra",
+    "Eylül",
+    "Ecrin"
+   ],
+   "M": [
+    "Mehmet",
+    "Mustafa",
+    "Ahmet",
+    "Ali",
+    "Hüseyin",
+    "Hasan",
+    "Ibrahim",
+    "İsmail",
+    "Osman",
+    "Yusuf",
+    "Alparslan",
+    "Miraç",
+    "Eymen",
+    "Göktug",
+    "Ömer",
+    "Aras"
+   ]
+  },
+  "United Kingdom": {
+   "F": [
+    "Olivia",
+    "Amelia",
+    "Isla",
+    "Ava",
+    "Ivy",
+    "Florence",
+    "Lily",
+    "Freya",
+    "Mia",
+    "Willow",
+    "Rosie",
+    "Grace",
+    "Evie",
+    "Emily",
+    "Fiadh",
+    "Aoife",
+    "Annie",
+    "Millie",
+    "Sophie",
+    "Ella",
+    "Charlotte"
+   ],
+   "M": [
+    "Noah",
+    "George",
+    "Oliver",
+    "Muhammad",
+    "Arthur",
+    "Leo",
+    "Harry",
+    "Oscar",
+    "Henry",
+    "Theodore",
+    "Theo",
+    "Charlie",
+    "Archie",
+    "Jack",
+    "James",
+    "Oisin",
+    "Cillian",
+    "Thomas",
+    "Harris",
+    "Luca",
+    "Rory",
+    "Alfie",
+    "Finlay",
+    "Lewis"
+   ]
+  }
+ },
+ "uncovered": [
+  "Afghanistan",
+  "Bangladesh",
+  "Belize",
+  "Cabo Verde",
+  "Cameroon",
+  "Democratic Republic of the Congo",
+  "Dominican Republic",
+  "Ethiopia",
+  "Ghana",
+  "Guatemala",
+  "Guyana",
+  "Hong Kong",
+  "Iraq",
+  "Kenya",
+  "Liberia",
+  "Nigeria",
+  "Somalia",
+  "Sudan",
+  "Sweden",
+  "Syria",
+  "Trinidad and Tobago",
+  "Vietnam",
+  "Yemen"
+ ]
+}
