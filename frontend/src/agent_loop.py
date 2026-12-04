@@ -8014,6 +8014,10 @@ def _oc_time_in_narration(part: str) -> bool:
         return False
 
 
+class _OcBeltDeferred(Exception):
+    """ORW-1249 S9: the round-end overclaim belt stands down because the one check judges every family it covers (the belt's own fail-open `except` takes it)."""
+
+
 def _oc_defers(rule: str) -> bool:
     """ORW-1249 S5: the one check judges this family (the rule is promoted to a finding), so the pre-emission guard keeps the sentence. False on any error: today's cut stands."""
     try:
@@ -8883,7 +8887,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_emit_guarded_scene:comp-repeat", _fs_exc)
         screened = _pre_repeat
-    counted = await _headcount_wall_guard(screened, owner) if screened.strip() else screened
+    counted = await _headcount_wall_guard(screened, owner) if (screened.strip() and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("headcount-wall"))) else screened  # ORW-1249 S7: a promoted count rule judges the count in the check
     emptied_by_count = (bool(screened.strip()) and not counted.strip()) or emptied_by_repeat
     guarded = await _pre_emission_outcome_guard(counted, owner, **({"oc_defer": True} if (oc_report or _OC_REWRITE_PASS.get()) else {})) if counted.strip() else counted  # ORW-1249 S5
     if not guarded.strip() and clean.strip() and not emitted_visible and not cutaway_emitted and not emptied_by_count:
@@ -8938,7 +8942,7 @@ def _ooc_segments(chunk: str, in_aside: bool) -> "tuple[list[tuple[str, bool]], 
     return segs, in_aside
 
 
-async def _screen_aside_text(text: str, owner) -> str:
+async def _screen_aside_text(text: str, owner, oc_defer: bool = False) -> str:
     """N-6: truth-check the sentences of one `((...))` aside segment against the LIVE board STATE (`chat_helpers._aside_claim_contradicts_board`).
     A sentence that makes a closed-set claim the board contradicts is DROPPED (never replaced by the cutaway line); a true restatement passes.
     If the engine is unreadable, a sentence carrying a closed-set claim is dropped (an unverifiable outcome must not stream); claim-free
@@ -8950,8 +8954,8 @@ async def _screen_aside_text(text: str, owner) -> str:
     try:
         from routes import chat_helpers
         parts = re.split(r"(?<=[.!?\n])", text)
-        board = any(chat_helpers._aside_sentence_makes_board_claim(p) for p in parts)
-        count = any(chat_helpers._sentence_has_headcount_claim(p) for p in parts)  # ORW-205
+        board = any(chat_helpers._aside_sentence_makes_board_claim(p) for p in parts) and not (oc_defer and _oc_defers("aside-board-claim"))  # ORW-1249 S7: a promoted rule judges it in the check
+        count = any(chat_helpers._sentence_has_headcount_claim(p) for p in parts) and not (oc_defer and _oc_defers("headcount-wall"))  # ORW-205; ORW-1249 S7 (the count rule reads the asides too)
         if not board and not count:
             return text
         live = await chat_helpers._capture_beat_signature(owner) if board else None
@@ -9058,7 +9062,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
             else:
                 raw_seg = seg
             consumed.append(seg)
-            kept = await _screen_aside_text(seg, owner)
+            kept = await _screen_aside_text(seg, owner, **({"oc_defer": True} if (oc_report or _OC_REWRITE_PASS.get()) else {}))  # ORW-1249 S7
             if kept == seg:
                 out.append(seg)
                 shown = shown or bool(seg.strip())
@@ -15678,6 +15682,9 @@ async def _stream_agent_loop_impl(
         try:
             from routes.chat_helpers import (enforce_grounded_draft as _enforce_grounded,
                                              strip_ungrounded_closed_set as _strip_cs)
+            from src.one_check_rules import overclaim as _oc_belt
+            if _oc_on and all(_oc_defers(r) for r in _oc_belt.BELT_RULES):  # ORW-1249 S9: every family the belt covers is judged by the check before display
+                raise _OcBeltDeferred()
             _s2a = await _enforce_grounded(owner, _turn_narration_full, _desync_tool_names)
             if _s2a.action == "replaced" and _s2a.text and _s2a.text.strip():
                 logger.warning("[orwell] S2a REALIGNED an ungrounded closed-set draft in-turn "
@@ -15729,6 +15736,8 @@ async def _stream_agent_loop_impl(
                 # The route repairs its OWN persisted buffer under the SAME excision guard; the event
                 # fires regardless (a strip that no-ops there just declines the append too).
                 yield f'data: {json.dumps({"type": "realign_body", "beat": _s2a.text})}\n\n'
+        except _OcBeltDeferred:
+            pass  # ORW-1249 S9: the one check judged this reply before display
         except Exception as _s2a_err:
             logger.warning(f"[orwell] S2a in-turn realignment belt skipped: {_s2a_err}")
         try:
