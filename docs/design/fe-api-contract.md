@@ -141,9 +141,10 @@ already shown except by an explicit `realign_body`.
 The waiting state (Kevin, 2026-12-01: "no indicator of progress or error status on anything"): from the send until
 the first non-thinking delta the bubble shows a visible "checking the scene" state that names how long it has been
 waiting; tool beats update its label. If `[DONE]` or the run's end arrives with no reply and no `narrator_paused`,
-or the socket stays down past the reconnect budget, the turn shows an error with Retry. Proposed backend item for
-Ryne's team (ORW-1331 item B1; not built here): a `{"type":"held"}` event when the hold starts and a `{"type":"held_end","redo":N,"fallback":bool}`
-event before the delta, so the page can say "rewriting" honestly instead of inferring it (ORW-1331 plan, item B1).
+or the socket stays down past the reconnect budget, the turn shows an error with Retry. Backend item B1 (ORW-1331;
+Ryne's team said yes at 06:13Z 2026-12-04 and the BDD Auditor builds it): a `{"type":"held"}` event when the hold
+starts and a `{"type":"held_end","redo":N,"fallback":bool}` event before the delta, so the page can say "rewriting"
+honestly instead of inferring it. `/play` uses them when present and falls back to keepalives without them.
 
 ### 3.5 Decisions
 
@@ -246,7 +247,7 @@ merge to main would put `/play` live on prod. Ryne's team turns it on per box wh
 
 ## 8. Gaps (use what exists; noted for the owning lane)
 
-1. No "held" or "replaced" event (section 3.4): proposed as backend item B1 on ORW-1331 for Ryne's team.
+1. No "held" or "replaced" event yet (section 3.4): backend item B1 on ORW-1331, accepted by Ryne's team; `/play` is ready for it.
 2. State edges carry no body: each edge costs two or three small REST reads. The delta design of the 2026-11-06
    version of this file (versioned `beatSeq` deltas, ring and snapshot resync) stays a proposal; not needed for v1.
 3. `timeOfDay` and `dayNumber` are absent when the engine's time-of-day feature is off; the HUD shows week and phase.

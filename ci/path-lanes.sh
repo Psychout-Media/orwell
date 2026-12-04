@@ -65,7 +65,7 @@ engine_changed="$(grep -vE '^frontend/(integrations/|companion/|ACKNOWLEDGMENTS\
 # ORW-1331: `/play` (the React app in frontend/web/**) has its own lane, `web` (the `fe-web` job), and must not wake the classic lanes: nothing in tests/, features/, src/, ci/ or
 # frontend/tests reads frontend/web (grep, 2026-12-04; test_orw229_update_fast_path builds its own fake frontend/web in a temp dir), and the classic page never loads it.
 # So frontend/web/** is taken out of every classic lane's subject (an unknown-path or shared-file change still runs everything).
-WEB_RE='^(frontend/web/|frontend/static/js/markdown(/|\.js$)|frontend/app\.py$|frontend/routes/(play|chat|orwell|session|auth|ws|history)_routes\.py$|frontend/routes/chat_helpers\.py$|frontend/core/session_manager\.py$|frontend/src/(agent_runs|session_events|orwell_game_session)\.py$|docs/audits/playtest-harness/fake_model_server\.mjs$|\.github/workflows/ci\.yml$|ci/)'
+WEB_RE='^(frontend/web/|frontend/static/js/markdown(/|\.js$)|frontend/app\.py$|frontend/routes/(play|chat|orwell|session|auth|ws|history)_routes\.py$|frontend/routes/chat_helpers\.py$|frontend/core/session_manager\.py$|frontend/src/(agent_runs|session_events|orwell_game_session|orwell_engine)\.py$|docs/audits/playtest-harness/fake_model_server\.mjs$|\.github/workflows/ci\.yml$|ci/)'
 strip_web() { grep -vE '^frontend/web/' || true; }
 engine_changed="$(strip_web <<<"$engine_changed")"
 classic_changed="$(strip_web <<<"$changed")"

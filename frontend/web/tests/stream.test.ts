@@ -1,7 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { FrameBatcher, type Scheduler } from '../src/stream/frameBatcher';
 import { StreamController, type StreamSink } from '../src/stream/controller';
-import { SseParser } from '../src/stream/sse';
 
 function manualScheduler() {
   let cb: (() => void) | null = null;
@@ -18,14 +17,27 @@ function manualScheduler() {
 }
 
 function fakeSink() {
-  const calls = { append: [] as Array<[string, string]>, commit: [] as Array<{ id: string | null; moment: string | null }>, adopt: [] as string[], pending: [] as unknown[], working: [] as Array<string | null> };
+  const calls = {
+    append: [] as Array<[string, string]>,
+    replace: [] as string[],
+    commit: [] as Array<{ id: string | null; moment: string | null }>,
+    adopt: [] as string[],
+    pending: [] as unknown[],
+    working: [] as Array<string | null>,
+    phase: [] as string[],
+    beats: 0,
+    notice: [] as Array<string | null>,
+  };
   const sink: StreamSink = {
-    beginStream: vi.fn(),
     appendStream: (r, t) => calls.append.push([r, t]),
+    replaceStreamReply: (t) => calls.replace.push(t),
     setWorking: (l) => calls.working.push(l),
+    setStreamPhase: (p) => calls.phase.push(p),
+    beat: () => void calls.beats++,
     adoptUserMessage: (c) => calls.adopt.push(c),
     commitStream: (s) => calls.commit.push(s),
     setPending: (p) => calls.pending.push(p),
+    setNotice: (n) => calls.notice.push(n),
   };
   return { sink, calls };
 }
@@ -59,7 +71,7 @@ describe('StreamController', () => {
   it('renders only non-thinking deltas into the reply; reasoning stays on its own channel', () => {
     const m = manualScheduler();
     const { sink, calls } = fakeSink();
-    const c = new StreamController(sink, 'c-1', m.sched);
+    const c = new StreamController(sink, m.sched);
     c.handle({ delta: 'secret plan', thinking: true });
     c.handle({ delta: 'Hello ' });
     c.handle({ delta: 'world' });
@@ -67,61 +79,83 @@ describe('StreamController', () => {
     expect(calls.append).toEqual([['Hello world', 'secret plan']]);
   });
 
-  it('adopts the user row by clientMsgId and commits the saved id on settle', () => {
+  it('hold ON (the default): keepalives keep the wait alive, then ONE whole delta, saved, done', () => {
     const m = manualScheduler();
     const { sink, calls } = fakeSink();
-    const c = new StreamController(sink, 'c-1', m.sched);
-    c.handle({ type: 'user_message', id: 'u1', seq: 0, clientMsgId: 'c-1' });
-    c.handle({ delta: 'Hi' });
+    const c = new StreamController(sink, m.sched);
+    c.handle({ type: 'user_message', id: 'u1', seq: 4, clientMsgId: 'c-1' });
+    c.handle({ type: 'keepalive' });
+    c.handle({ type: 'tool_start', name: 'getGameState' });
+    c.handle({ type: 'keepalive' });
+    c.handle({ delta: 'The kitchen goes quiet. Marcus looks up.' });
+    c.handle({ type: 'metrics' });
     c.handle({ type: 'message_saved', id: 'a1', moment: 'Week 1 · Premiere' });
-    c.handle('DONE');
+    c.handle({ done: true, runId: 'r1' });
     expect(calls.adopt).toEqual(['c-1']);
-    expect(calls.append).toEqual([['Hi', '']]);
+    expect(calls.phase).toEqual(['checking']);
+    expect(calls.beats).toBeGreaterThanOrEqual(2);
+    expect(calls.working).toEqual(['The house is moving']);
+    expect(calls.append).toEqual([['The kitchen goes quiet. Marcus looks up.', '']]);
     expect(calls.commit).toEqual([{ id: 'a1', moment: 'Week 1 · Premiere' }]);
-    expect(c.outcome.sawSaved).toBe(true);
+    expect(c.outcome).toMatchObject({ sawDone: true, sawSaved: true, sawReply: true, failed: false, clientMsgId: 'c-1' });
   });
 
-  it('finish is idempotent (a double [DONE] never commits twice)', () => {
+  it('uses the optional B1 hold events when present', () => {
     const { sink, calls } = fakeSink();
-    const c = new StreamController(sink, null, manualScheduler().sched);
-    c.handle('DONE');
-    c.handle('DONE');
+    const c = new StreamController(sink, manualScheduler().sched);
+    c.handle({ type: 'held' });
+    c.handle({ type: 'held_end', redo: 1 });
+    expect(calls.phase).toEqual(['checking', 'rewriting']);
+  });
+
+  it('hold OFF: streamed pieces, then realign_body replaces the body with the server correction', () => {
+    const m = manualScheduler();
+    const { sink, calls } = fakeSink();
+    const c = new StreamController(sink, m.sched);
+    c.handle({ delta: 'Draft one' });
+    c.handle({ type: 'realign_body', text: 'Checked text' });
+    expect(calls.append).toEqual([['Draft one', '']]);
+    expect(calls.replace).toEqual(['Checked text']);
+  });
+
+  it('a hold that ends with no reply is visible in the outcome (the bubble becomes a Retry)', () => {
+    const { sink } = fakeSink();
+    const c = new StreamController(sink, manualScheduler().sched);
+    c.handle({ type: 'keepalive' });
+    c.handle({ done: true });
+    expect(c.outcome).toMatchObject({ sawDone: true, sawReply: false, failed: false });
+  });
+
+  it('an error event marks the turn failed with the server text', () => {
+    const { sink } = fakeSink();
+    const c = new StreamController(sink, manualScheduler().sched);
+    c.handle({ event: 'error', error: 'The narrator could not answer.' });
+    expect(c.outcome).toMatchObject({ failed: true, error: 'The narrator could not answer.' });
+  });
+
+  it('narrator_paused shows the pause line and is not a failure', () => {
+    const { sink, calls } = fakeSink();
+    const c = new StreamController(sink, manualScheduler().sched);
+    c.handle({ type: 'narrator_paused', reason: 'budget', message: 'The house is resting.' });
+    c.handle({ done: true });
+    expect(calls.notice).toEqual(['The house is resting.']);
+    expect(c.outcome).toMatchObject({ paused: true, failed: false });
+  });
+
+  it('finish is idempotent (a double done never commits twice) and ignores frames after it', () => {
+    const { sink, calls } = fakeSink();
+    const c = new StreamController(sink, manualScheduler().sched);
+    c.handle({ done: true });
+    c.handle({ done: true });
+    c.handle({ delta: 'late' });
     expect(calls.commit).toHaveLength(1);
+    expect(calls.append).toHaveLength(0);
   });
 
   it('surfaces a pending decision pushed by the stream', () => {
     const { sink, calls } = fakeSink();
-    const c = new StreamController(sink, null, manualScheduler().sched);
+    const c = new StreamController(sink, manualScheduler().sched);
     c.handle({ type: 'orwell_pending', pending: { kind: 'nominations', options: [] } });
     expect(calls.pending).toEqual([{ kind: 'nominations', options: [] }]);
-  });
-
-  it('flags an error event and counts events for the resume cursor (run-started excluded)', () => {
-    const { sink } = fakeSink();
-    const c = new StreamController(sink, null, manualScheduler().sched);
-    c.handle({ type: 'run-started', runId: 'r1' });
-    c.handle({ delta: 'a' });
-    c.handle({ delta: 'b' });
-    expect(c.outcome.count).toBe(2);
-    expect(c.outcome.runId).toBe('r1');
-    c.handle({ text: 'boom' }, true);
-    expect(c.outcome.failed).toBe(true);
-  });
-});
-
-describe('SseParser', () => {
-  it('handles payloads split across chunks and [DONE]', () => {
-    const p = new SseParser();
-    expect(p.push('data: {"delta":"He')).toEqual([]);
-    const out = p.push('llo"}\n\ndata: [DONE]\n\n');
-    expect(out).toEqual([
-      { data: { delta: 'Hello' }, error: false },
-      { data: 'DONE', error: false },
-    ]);
-  });
-
-  it('marks the payload after `event: error`', () => {
-    const p = new SseParser();
-    expect(p.push('event: error\ndata: {"text":"x"}\n\n')).toEqual([{ data: { text: 'x' }, error: true }]);
   });
 });
