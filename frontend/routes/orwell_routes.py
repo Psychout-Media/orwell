@@ -1806,18 +1806,24 @@ def setup_orwell_routes() -> APIRouter:
             return JSONResponse(status_code=502, content={"error": f"engine unreachable: {e}"})
 
     @router.post("/portrait/studio/generate")
-    async def orwell_portrait_studio_generate(request: Request, reuse: bool = False):
-        """Generate up to 3 AI studio OPTIONS off the uploaded photo (image-to-image). Call it
-        again for a fresh set (back-and-forth, indefinitely)."""
+    async def orwell_portrait_studio_generate(request: Request, reuse: bool = False, more: bool = False,
+                                              seen: Optional[int] = None, rid: str = ""):
+        """Start (or join) the studio job and answer within STUDIO_HOLD_S (ORW-1455): the page then polls
+        GET /portrait/intake. `more=1&seen=<n>` is the player's explicit "Generate 3 more"; every other call (the first
+        make, a retry, `reuse=1`) buys nothing while options for this photo exist (ORW-1463). `rid` is the page's request
+        id: a repeat of a request already served never starts a second job."""
         user = _current_user(request)
         try:
-            res = await orwell_portraits.generate_studio_candidates(user, 3, reuse=reuse)
+            orwell_portraits.start_studio_job(user, orwell_portraits.STUDIO_OPTIONS, more=more and not reuse,
+                                              seen=seen, rid=(rid or "")[:64])
+            await orwell_portraits.wait_studio_job(user)
+            snap = orwell_portraits.studio_snapshot(user)
         except Exception as e:
             logger.warning(f"[orwell] studio generate failed: {e}")
-            return {"generated": 0, "reason": "the photo service is offline"}
-        cands = [{"index": i, "ref": f"/api/orwell/portrait/studio/candidate/{i}"}
-                 for i in range(res.get("generated", 0))]
-        return {"generated": res.get("generated", 0), "candidates": cands, "reason": res.get("reason")}
+            return {"generated": 0, "state": "failed", "reason": "the photo service is offline"}
+        if snap["state"] != "running" and not snap["generated"] and not snap.get("reason"):
+            snap["reason"] = "generation failed — see the portrait log"
+        return snap
 
     @router.get("/portrait/studio/candidate/{index}")
     async def orwell_portrait_studio_candidate(index: int, request: Request):
@@ -1836,9 +1842,16 @@ def setup_orwell_routes() -> APIRouter:
         except Exception:
             body = {}
         index = body.get("index")
-        p = orwell_portraits._candidate_path(user, int(index)) if index is not None else None
+        try:
+            p = orwell_portraits._candidate_path(user, int(index)) if index is not None else None
+        except (TypeError, ValueError):
+            p = None
         if p is None or not p.exists():
             return JSONResponse(status_code=400, content={"error": "no such candidate — generate options first"})
+        # ORW-1463: the pick names the image the player saw; a different file at that index is never saved in its place.
+        v = body.get("v")
+        if v and str(v) != orwell_portraits.candidate_version(user, int(index)):
+            return JSONResponse(status_code=409, content={"error": "that option changed — pick again"})
         try:
             png = p.read_bytes()
         except OSError:

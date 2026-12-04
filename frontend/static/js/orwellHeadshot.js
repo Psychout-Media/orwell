@@ -123,6 +123,7 @@
       .ow-headshot-studio .hs-live { position: absolute; width: 1px; height: 1px; overflow: hidden;
         clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
       .ow-headshot-studio .hs-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 6px 0 2px; }
+      .ow-headshot-studio .hs-more-row { margin-top: 18px; }
       /* Portrait tiles are real <button>s (keyboard/SR operable — UX audit J1-26); reset native chrome. */
       .ow-headshot-studio .hs-cand { position: relative; aspect-ratio: 1; border-radius: 8px; overflow: hidden; cursor: pointer;
         border: 2px solid transparent;
@@ -340,20 +341,41 @@
       if (ok) { avatarChanged(); st.candidates = []; st.selected = null; await refreshStatus(); }
     }
 
-    async function studioGenerate() {
+    // ORW-1455/ORW-1463: the studio is a job. The POST starts (or joins) it and answers at once; the page then polls
+    // the intake status, showing each option the moment it lands. The page never POSTs generate on its own: only the
+    // "Make AI studio portraits" / "Generate 3 more" buttons and a Retry tap do, and the server buys images only when no
+    // option exists for this photo, or on "Generate 3 more" once every option made is on screen (seen). A lost response,
+    // a 504 or a reload just polls again.
+    let _rid = 0;
+    function newRid() { return _uid + "-" + Date.now().toString(36) + "-" + (++_rid); }
+    function optionsFrom(list) {
+      return (list || []).map((c, i) => ({ index: typeof c.index === "number" ? c.index : i, v: c.v || "",
+        ref: c.ref || c.url || ("/api/orwell/portrait/studio/candidate/" + (typeof c.index === "number" ? c.index : i)) }));
+    }
+    function takeOptions(list) {
+      const next = optionsFrom(list);
+      const same = next.length === st.candidates.length && next.every((c, i) => c.index === st.candidates[i].index && c.v === st.candidates[i].v);
+      if (!same) st.candidates = next;
+      return !same;
+    }
+    function jobPending(job) { return job && job.state === "running" ? Math.max(0, (job.total || 3) - (job.made || 0) - (job.failed || 0)) : 0; }
+    function schedulePoll(ms) { if (!st.pollTimer) st.pollTimer = setTimeout(() => { st.pollTimer = null; refreshStatus(); }, ms || 2000); }
+
+    // more === true only from "Generate 3 more" (a click handler passes an Event, which is not `true`).
+    async function studioGenerate(more) {
+      more = more === true;
       if (st.file) { const ok = await upload("reference"); if (!ok) return; st.file = null; }
-      setBusy(true); msg("Generating 3 studio options…");
-      // ORW-1213: "3 more" (options on screen) asks for a fresh set; every other call reuses finished
-      // options for this photo, so a lost response or a retry never buys a second set.
-      const url = "/api/orwell/portrait/studio/generate" + (st.candidates.length ? "" : "?reuse=1");
+      st.busy = !st.candidates.length; st.pending = 3; msg("Generating 3 studio options…"); render();
+      // ORW-1213: the first make and every retry send reuse=1 (finished options come back, no image is bought);
+      // "Generate 3 more" says how many options this page has shown (ORW-1463).
+      const url = "/api/orwell/portrait/studio/generate?" + (more ? "more=1&seen=" + st.candidates.length : "reuse=1") + "&rid=" + encodeURIComponent(newRid());
       const op = opStart("generate", "Generating 3 studio options...", 60000, studioGenerate);
       try {
         const r = await fetch(url, { method: "POST", credentials: "same-origin", signal: op.signal });
         const d = r.ok ? await r.json() : null;
-        st.busy = false;
-        if (d && d.generated > 0) { st.candidates = d.candidates; st.selected = null; msg("Pick your favorite — or generate 3 more."); ensureOpen(); op.ok(); }
-        else if (d) { msg(d.reason || "Couldn't generate options — the photo service may be offline (check Settings)."); op.fail("The studio couldn't make options right now."); }
-        else { return resumeAfterLostRequest(); } // the status line stays up while refreshStatus polls
+        if (!d) return resumeAfterLostRequest(); // a 504 or an error page: the job (if any) goes on; poll it
+        applyStudio(d, op);
+        if (st.candidates.length) ensureOpen(); // L3: options keep the host card open
       } catch (e) {
         // ORW-1213: a failed or aborted request is NOT proof the photo service is down (a reload, a
         // browser timeout on a long request, a flaky network). The server run goes on: poll for it.
@@ -362,35 +384,59 @@
         if (window.OrwellReport) window.OrwellReport.fail("headshot", "studio", e);
         return resumeAfterLostRequest();
       }
+    }
+
+    // One answer from the server (the start POST): options so far + whether the job still runs.
+    function applyStudio(d, op) {
+      const running = d.state === "running" || !!d.generating;
+      if (d.candidates) takeOptions(d.candidates);
+      st.pending = running ? (jobPending(d.job) || Math.max(0, 3 - (d.job ? d.job.made || 0 : 0))) : 0;
+      if (running) {
+        st.busy = !st.candidates.length; st.pollBusy = true;
+        msg(st.candidates.length ? "Tap the one you want — more are on the way." : "Generating 3 studio options…");
+        schedulePoll(1500);
+        render(); return;
+      }
+      st.busy = false;
+      if (st.candidates.length) { st.selected = null; msg("Tap the one you want — or generate 3 more."); ensureOpen(); if (op) op.ok(); }
+      else { msg(d.reason || "Couldn't generate options — the photo service may be offline (check Settings)."); if (op) op.fail("The studio couldn't make options right now."); }
       render();
     }
 
     // ORW-1213: the generate response was lost; the options are on the server (or coming). Never say
-    // "offline": show "still working" and let refreshStatus poll intake until they appear.
+    // "offline" and never ask for new images: show "still working" and let refreshStatus poll intake until they appear.
     function resumeAfterLostRequest() {
-      st.busy = true; st.pollBusy = true; msg("Still working on your options…");
+      st.busy = !st.candidates.length; st.pollBusy = true; msg("Still working on your options…");
       return refreshStatus();
     }
 
+    // ORW-1463: tapping an option saves THAT option (one tap), whatever happened to the generate request. A lost
+    // finalize answer is checked against the server before anything else is said.
     async function finalizeSelected() {
       if (st.selected === null || st.selected === undefined) return;
-      setBusy(true);
+      const pick = st.candidates.find((c) => c.index === st.selected) || { index: st.selected, v: "" };
+      setBusy(true); msg("Setting your portrait…");
       const op = opStart("finalize", "Setting your portrait...", 25000, finalizeSelected);
       try {
         const r = await fetch("/api/orwell/portrait/studio/finalize", {
           method: "POST", credentials: "same-origin", signal: op.signal,
-          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ index: st.selected }) });
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ index: pick.index, v: pick.v || undefined }) });
         const d = r.ok ? await r.json() : null;
         st.busy = false;
         if (d && d.ok) {
           op.ok();
-          avatarChanged(); st.candidates = []; st.selected = null;
+          avatarChanged(); st.candidates = []; st.selected = null; st.pending = 0;
           if (handoff()) return; // L4: picker dismissed, game taking over — don't repaint
           await refreshStatus();
-        } else { msg("Couldn't set that option — try again."); op.fail("That option couldn't be set."); render(); }
+        } else if (r.status === 409) { msg("That option changed — tap the one you want."); op.ok(); st.selected = null; await refreshStatus(); }
+        else { msg("Couldn't set that option — tap it again."); op.fail("That option couldn't be set."); render(); }
       } catch (e) {
         if (e && e.name === "AbortError") return; // a Retry replaced this attempt
-        st.busy = false; msg("The photo service is offline right now."); op.fail("The photo service didn't answer."); render();
+        // the answer was lost: the pick may have landed. Ask the server instead of guessing.
+        status = (await jget("/api/orwell/portrait/intake")) || status;
+        st.busy = false;
+        if (status.finalized) { op.ok(); avatarChanged(); st.candidates = []; st.selected = null; if (handoff()) return; render(); return; }
+        msg("Couldn't reach the server — tap your option again."); op.fail("Your pick didn't reach the server."); render();
       }
     }
 
@@ -404,19 +450,25 @@
       status = (await jget("/api/orwell/portrait/intake")) || status;
       const lib = await jget("/api/orwell/portrait/library");
       st.library = (lib && lib.headshots) || [];
-      // G32: a generated-but-unpicked photoset must survive a refresh/new session. The
-      // candidate images persist server-side (intake reports the count) — rebuild the picker
-      // from that count so the options reappear, instead of dropping to the upload chooser.
+      // G32: a generated-but-unpicked photoset must survive a refresh/new session. The candidate images persist
+      // server-side; ORW-1455: the status lists each option as it lands, so they show while the rest are made.
+      const running = !!status.generating && !status.finalized;
       let settled = false;
-      if (st.pollBusy && !status.generating) { st.busy = false; st.pollBusy = false;; settled = true; }
-      if (status.generating && !status.finalized) {
-        // ORW-950: a run is still in flight; don't build a picker from its half-written files, re-check shortly.
-        st.busy = true; st.pollBusy = true; msg("Generating 3 studio options…");
-        if (!st.pollTimer) st.pollTimer = setTimeout(() => { st.pollTimer = null; refreshStatus(); }, 4000); // one re-check chain, however many callers
-      } else if (!status.finalized && (status.candidates || 0) > 0 && !st.candidates.length) {
-        st.candidates = Array.from({ length: status.candidates },
-          (_, i) => ({ index: i, ref: "/api/orwell/portrait/studio/candidate/" + i }));
-        ensureOpen(); // L3: restored options reappear expanded, never tucked away
+      if (st.pollBusy && !running) { st.pollBusy = false; settled = true; }
+      if (!status.finalized) {
+        if (Array.isArray(status.options)) { if (status.options.length || !running) takeOptions(status.options); }
+        else if ((status.candidates || 0) > 0 && !st.candidates.length) takeOptions(Array.from({ length: status.candidates }, (_, i) => ({ index: i })));
+      }
+      if (st.candidates.length) ensureOpen(); // L3: restored options reappear expanded, never tucked away
+      st.pending = running ? (jobPending(status.job) || (st.candidates.length ? 0 : 3)) : 0;
+      if (running) {
+        st.busy = !st.candidates.length; st.pollBusy = true;
+        msg(st.candidates.length ? "Tap the one you want — more are on the way." : "Generating 3 studio options…");
+        if (waits.generate && waits.generate.state() !== "idle" && status.job) waits.generate.stage("Making your options " + (status.job.made || 0) + "/" + (status.job.total || 3));
+        schedulePoll(2000); // one re-check chain, however many callers
+      } else {
+        st.busy = false;
+        if (settled || /Generating|Still working|more are on the way/.test(_msg)) msg(st.candidates.length ? "Tap the one you want — or generate 3 more." : "");
       }
       if (settled && waits.generate && waits.generate.state() !== "idle") { // the lost generate response: say how the wait ended
         if (st.candidates.length || status.finalized) waits.generate.done();
@@ -516,19 +568,23 @@
       }
 
       if (st.candidates.length) {
+        // ORW-1463: one tap on an option saves it. "Generate 3 more" sits on its own row below, is off while options are
+        // still being made, and ADDS options (nothing on screen is thrown away).
+        const pending = Math.max(0, st.pending || 0);
         body.innerHTML = lib + `
-          <div>${esc(_msg || "Pick your favorite — or generate 3 more.")}</div>
+          <div class="hs-msg-line">${esc(_msg || "Tap the one you want — or generate 3 more.")}</div>
           <div class="hs-grid">${st.candidates.map((c, _n) =>
-            `<button type="button" class="hs-cand hs-loading is-loading ow-portrait ow-portrait-tile${st.selected === c.index ? " sel is-selected" : ""}" data-i="${c.index}" aria-pressed="${st.selected === c.index ? "true" : "false"}" aria-label="Portrait option ${_n + 1}"><img src="${esc(c.ref)}" alt=""></button>`).join("")}</div>
+            `<button type="button" class="hs-cand hs-loading is-loading ow-portrait ow-portrait-tile${st.selected === c.index ? " sel is-selected" : ""}" data-i="${c.index}" aria-pressed="${st.selected === c.index ? "true" : "false"}" aria-label="Use portrait option ${_n + 1}"><img src="${esc(c.ref)}" alt=""></button>`).join("")}${
+            Array.from({ length: pending }, () => `<div class="hs-cand hs-loading is-loading ow-portrait ow-portrait-tile hs-pending" aria-hidden="true"></div>`).join("")}</div>
           <div class="hs-actions">
-            <button type="button" class="ow-btn ow-btn-prominent" id="hs-use" ${st.selected === null ? "disabled" : ""}>Use this one</button>
-            <button type="button" class="ow-btn ow-btn-secondary" id="hs-more">Generate 3 more</button>
             <button type="button" class="ow-btn ow-btn-secondary" id="hs-new">Upload a different photo</button>
+          </div>
+          <div class="hs-actions hs-more-row">
+            <button type="button" class="ow-btn ow-btn-secondary" id="hs-more" ${pending ? "disabled" : ""}>Generate 3 more</button>
           </div>`;
         wireThumbStates(body);
-        body.querySelectorAll(".hs-cand").forEach((d) => d.addEventListener("click", () => { st.selected = parseInt(d.dataset.i, 10); render(); }));
-        body.querySelector("#hs-use").addEventListener("click", finalizeSelected);
-        body.querySelector("#hs-more").addEventListener("click", studioGenerate);
+        body.querySelectorAll("button.hs-cand").forEach((d) => d.addEventListener("click", () => { st.selected = parseInt(d.dataset.i, 10); finalizeSelected(); }));
+        body.querySelector("#hs-more").addEventListener("click", () => studioGenerate(true));
         body.querySelector("#hs-new").addEventListener("click", () => { st.candidates = []; st.selected = null; st.file = null; render(); });
         wireLibrary();
         return;
