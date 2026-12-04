@@ -17,6 +17,8 @@ from typing import Any, Awaitable, Callable, Optional
 
 logger = logging.getLogger("orwell.reading_call")
 
+DEAL_KINDS = ("safety", "vote", "final-two", "target-other")  # ORW-1291: the closed deal kinds a pitch may name; anything else is left out and the old paths own the pitch
+SOCIAL_KINDS = ("join-alliance", "favour")  # ORW-1292: the closed social acts the engine disposes besides deals (a vote ask is a pitch with dealKind vote)
 KINDS = ("move", "talk", "pitch", "promise", "ask", "search", "call-over", "listen-in", "interrupt", "bed", "advance", "other")
 #: ORW-1294: the closed set of what a player can promise (the engine's own list, `promiseTerms.ts`); the engine re-checks every one.
 PROMISE_WHATS = ("no-nominate", "no-evict-vote", "use-veto-on", "not-use-veto-on", "final-two", "share-info")
@@ -71,6 +73,8 @@ def tool_schema() -> dict:
                 "what": {"type": "string", "enum": list(PROMISE_WHATS), "description": "no-nominate: will not put them up. no-evict-vote: will not vote them out. use-veto-on / not-use-veto-on: will / will not use the veto on them. final-two: will take them to the final two. share-info: will tell them what they learn."},
                 "conditional": {"type": "boolean", "description": "true when the player only says what they would do IF something happens (\"if I win, I'd keep you\"), not a commitment."},
                 "subject": {"type": "string", "description": "The houseguest it concerns when that is not who it was said to."}}, "required": ["what"]},
+            "socialKind": {"type": "string", "enum": list(SOCIAL_KINDS), "description": "For a pitch only: join-alliance when the player says yes to a houseguest who asked them into an alliance; favour when the player asks ONE houseguest to honour a favour they owe. Leave it out otherwise or when unsure."},
+            "dealKind": {"type": "string", "enum": list(DEAL_KINDS), "description": "For a pitch only, when the player clearly proposes one of these: safety (promise not to nominate or target each other), vote (a vote deal), final-two (take each other to the final two), target-other (go after a named third houseguest together). Leave it out when unsure or for any other kind."},
             "pressed": {"type": "array", "maxItems": MAX_PRESSED, "items": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "The addressed houseguest's id."},
                 "question": {"type": "string", "description": "The question they are naturally pressed to answer, in a few words, as the houseguest would hear it."}}, "required": ["id", "question"]}}},
@@ -132,6 +136,10 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
             if p["kind"] == "promise" and pr and pr.get("what") in PROMISE_WHATS:  # ORW-1294: the typed promise; anything else is dropped, never passed on
                 subj = pr.get("subject") if isinstance(pr.get("subject"), str) and pr.get("subject") in roster else None
                 item["promise"] = {"what": pr["what"], "conditional": pr.get("conditional") is True, **({"subject": subj} if subj else {})}
+            if p["kind"] == "pitch" and p.get("socialKind") in SOCIAL_KINDS:
+                item["socialKind"] = p["socialKind"]  # ORW-1292
+            if p["kind"] == "pitch" and p.get("dealKind") in DEAL_KINDS:
+                item["dealKind"] = p["dealKind"]  # ORW-1291: kept only when it is one of the closed kinds
             out.append(item)
             if len(out) >= MAX_PROPOSALS:
                 return out
