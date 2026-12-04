@@ -125,6 +125,6 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         try:
             from src import log_rings
             log_rings.record_soft_failure("reading-dispose:failed", exc, corrected="the ordinary move paths run", user=user)
-        except Exception:
+        except Exception:  # failsoft-ok: the recorder itself is down; the WARN below carries the failure
             logger.warning("[reading-dispose] failed (fail-soft): %s", type(exc).__name__)
         return False
