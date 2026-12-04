@@ -34,11 +34,12 @@ async def run(limit: int = 0, *, call=None) -> dict:
     try:
         ep = db.query(ModelEndpoint).filter(ModelEndpoint.id == ep_id).first() if ep_id else None
         url = str(getattr(ep, "base_url", "") or "")
+        ep_owner = getattr(ep, "owner", None) or None  # the endpoint's own owner: with none given the resolver looks only at shared rows and finds no key for an owned endpoint
     finally:
         db.close()
     if not (model and url):
         return {"error": "no default model and endpoint configured"}
-    headers = resolve_session_headers(SimpleNamespace(endpoint_url=url, model=model, headers=None, owner=None), None)  # the app's own auth resolution; never inspected here
+    headers = resolve_session_headers(SimpleNamespace(endpoint_url=url, model=model, headers=None, owner=ep_owner, endpoint_id=ep_id), ep_owner)  # the app's own auth resolution; never inspected here
     roster = {f"npc:{i + 1}": f"Role {g}" for i, g in enumerate(GREEK)}
     rows = corpus.rows()[: limit or None]
     sem = asyncio.Semaphore(4)
@@ -52,12 +53,17 @@ async def run(limit: int = 0, *, call=None) -> dict:
 
     await asyncio.gather(*(one(i, r) for i, r in enumerate(rows)))
     correct = wrong = fb = 0
+    errors: dict = {}  # why the calls failed: class, status and a short detail, counted (never a key, never message text)
+    first_error = None
     misses: list = []
     outcomes: dict = {}
     for i, (row, (r, _ms)) in enumerate(zip(rows, results)):
         props = r["proposals"]
         outcomes[r["outcome"]] = outcomes.get(r["outcome"], 0) + 1
         fb += r["outcome"] != "read"
+        if r.get("error"):
+            first_error = first_error or r["error"]
+            errors[r["error"]] = errors.get(r["error"], 0) + 1
         ok = corpus.first_matches(props, row)
         correct += ok
         if not ok:
@@ -67,7 +73,7 @@ async def run(limit: int = 0, *, call=None) -> dict:
     n = len(rows)
     p95 = lat[min(n - 1, int(n * 0.95))] if n else 0.0
     rate = correct / n if n else 0.0
-    return {"model": model, "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "p50Ms": round(lat[n // 2]) if n else 0,
+    return {"model": model, "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
             "p95Ms": round(p95), "misses": misses, "gatePass": bool(n and rate >= 0.98 and wrong <= 1 and p95 <= 2000)}
 
 

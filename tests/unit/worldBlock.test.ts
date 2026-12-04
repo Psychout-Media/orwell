@@ -251,7 +251,7 @@ describe("the adapter hands the block over only for an opted-in request with a k
     expect(opted.worldBlock).toBeUndefined();
     expect(JSON.stringify(sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: "0:nope" }))).toBe(JSON.stringify(opted));
   });
-  it("with the snapshot, the block adds exactly worldBlock and worldBlockItems and leaves the prompt and the engine state alone", async () => {
+  it("with the snapshot, the block adds exactly worldBlock and worldBlockItems, the prompt points at it (S7), and the engine state is left alone", async () => {
     const { sess, v } = await turn("s6-on");
     const before = JSON.stringify(sess.snapshot());
     const optedNoSnapshot = sess.getMomentPrompt({ moment: "social", worldFirst: true }); // S2's opted-in prompt of this run: the block adds to it and changes nothing else
@@ -259,7 +259,10 @@ describe("the adapter hands the block over only for an opted-in request with a k
     const { worldBlock, worldBlockItems, ...rest } = on;
     expect(worldBlock).toContain(WORLD_BLOCK_HEADING);
     expect(worldBlockItems).toBeDefined();
-    expect(JSON.stringify(rest)).toBe(JSON.stringify(optedNoSnapshot));
+    // S7 (ORW-1285, TC-2.8): the same fields; the prompt and the hard constraints point at the block instead of listing who is here (tests/unit/worldBlockOneList1285.test.ts pins the wording)
+    expect(Object.keys(rest).sort()).toEqual(Object.keys(optedNoSnapshot).sort());
+    expect(rest.moment).toBe(optedNoSnapshot.moment);
+    expect(rest.producerName).toBe(optedNoSnapshot.producerName);
     expect(JSON.stringify(sess.snapshot())).toBe(before);
     // the block reads the frozen snapshot: the people it lists as here are the snapshot's
     const facts = sess.turnFacts({ snapshotId: v.snapshotId });
