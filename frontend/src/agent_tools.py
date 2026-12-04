@@ -170,6 +170,14 @@ GAME_TOOL_KEEP = frozenset({
     "manage_settings", "manage_endpoints", "manage_tokens", "manage_mcp", "list_models",
 })
 
+# ORW-1298 (TC-3.10): the levers that change the game. With the prose-toolless setting on, the narrator's request carries none of these and a call to one is ignored and logged. The reads (getGameState, whereabouts,
+# socialRead, the recaps, npcVoice and the rest) stay until a test shows the narrator does not need them. Casting tools (createCharacter, updateCasting) are TC-3.13 and are not in this set.
+NARRATOR_STATE_CHANGING_TOOLS = frozenset({
+    "advanceGame", "submitDecision", "runCompetition", "recordInteraction", "surfaceInformationTo", "moveTo", "searchForHouseguest", "markHouseguestMet",
+    "makeDeal", "confide", "formAlliance", "joinAlliance", "exposeSecret", "tradeSecret", "askToTalkAlone", "callInFavor", "confront", "accuseTie",
+    "turnIn", "nap", "diaryRoom", "askJuror", "requestSelfEviction",
+})
+
 GAME_TOOL_OPTIONAL = frozenset({
     # General "power" tools — still functional, but off by default for security.
     "bash", "python", "read_file", "write_file", "edit_file",
