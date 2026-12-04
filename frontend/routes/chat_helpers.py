@@ -10531,6 +10531,11 @@ async def _pre_resolve_npc_ceremony(user, game_state: dict, *, retry: bool, play
             # pending also means the night is genuinely theirs, so drop any held runway: the next
             # turn after they decide should drive the result, not linger.
             clear_social_runway(user)
+            if isinstance(status, dict) and _is_watch_step(status.get("pending")):
+                # ORW-1297 (TC-3.9, ORW-281 4a, ORW-846): an open ceremony WATCH step is the player's to move (Continue, or a typed 'next' above). A message that is neither is talk, and talk moves
+                # nothing: hold the event this turn exactly as a paused competition is held (ORW-281 slice 5), so neither the end-of-turn stall belt nor a narrator advanceGame reads a ballot or
+                # closes a step on a social message. Measured: a talk turn at an eviction ballot step had a ballot read by "committed advanceGame silently (stall L0, phase=eviction)".
+                event_pause_begin(user, "ceremony-step")
             return game_state
 
         sig = _runway_sig(game_state)

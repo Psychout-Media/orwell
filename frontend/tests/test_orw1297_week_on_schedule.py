@@ -12,12 +12,15 @@ The real-loop test below is the measurement the card asks for before the narrato
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import re
 
 import pytest
 
 from routes import chat_helpers as ch
+from src import orwell_engine as oe
 from test_m0_3_midgen_join import _stack  # noqa: F401  (the shared real-stack fixture)
 
 
@@ -41,6 +44,74 @@ def test_a_named_owner_keeps_its_own_mark():
     assert ch.consume_pre_resolved_advance("p2") is False, "another owner's turn is not marked"
     assert ch.consume_pre_resolved_advance("p1") is True
     assert ch.consume_pre_resolved_advance("p1") is False
+
+
+def _run(c):
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(c)
+    finally:
+        loop.close()
+        asyncio.set_event_loop(asyncio.new_event_loop())
+
+
+_BALLOT = {"kind": "ceremony-step", "prompt": "A ballot is read", "options": [], "binding": False, "ceremony": {"kind": "eviction", "step": 3, "of": 16, "stepId": "ballot"}}
+
+
+def _at(monkeypatch, pending):
+    calls = []
+
+    async def status(user=None):
+        return {"phase": "eviction", "pending": pending}
+
+    async def advance(**kw):
+        calls.append(kw)
+        return {"beatSeq": 2}
+
+    monkeypatch.setattr(oe, "game_status", status)
+    monkeypatch.setattr(oe, "advance_game", advance)
+    return calls
+
+
+@pytest.mark.parametrize("talk", ["That was a hard one to cast.", "I look over at the HOH and shrug."])
+def test_talk_at_an_open_watch_step_holds_the_event_for_the_turn(monkeypatch, talk):
+    """ORW-281 4a / ORW-846: an open ceremony watch step is the player's to move. Talk moves nothing, so the pre-resolve holds the event (the hold the stall belt, the drain and the narrator's
+    advanceGame all read) and calls no advance. Red on main: no hold was set, and on an auth-on stack the end-of-turn stall belt read a ballot on the talk turn."""
+    calls = _at(monkeypatch, _BALLOT)
+    ch.event_pause_clear("u")
+    _run(ch._pre_resolve_npc_ceremony("u", {"phase": "eviction", "moment": "eviction", "week": 1, "started": True, "pending": _BALLOT}, retry=False, player_msg=talk))
+    assert calls == [], "talk never advances the engine"
+    assert ch.event_pause_holds("u") and ch.production_is_holding("u"), "the stall belt and the drain must stand down this turn"
+    assert ch.event_pause_kind("u") == "ceremony-step"
+    ch.event_pause_clear("u")
+
+
+def test_a_binding_card_sets_no_watch_hold(monkeypatch):
+    """The player's own binding card (a vote) is not a watch step: nothing new is held (that path is unchanged)."""
+    card = {"kind": "eviction-vote", "options": [{"id": "npc:1"}, {"id": "npc:2"}], "binding": True}
+    calls = _at(monkeypatch, card)
+    ch.event_pause_clear("u")
+    _run(ch._pre_resolve_npc_ceremony("u", {"phase": "eviction", "moment": "eviction", "week": 1, "started": True, "pending": card}, retry=False, player_msg="Hmm, who do I trust?"))
+    assert calls == [] and not ch.event_pause_holds("u")
+
+
+def test_the_narrators_advance_during_a_watch_hold_is_answered_without_calling_the_engine(monkeypatch):
+    from src import tool_implementations as ti
+    called = []
+
+    async def advance(**kw):
+        called.append(kw)
+        return {"beatSeq": 9}
+
+    monkeypatch.setattr(oe, "advance_game", advance)
+    ch.event_pause_begin("u", "ceremony-step")
+    try:
+        out = _run(ti.do_advance_game("{}", owner="u"))
+    finally:
+        ch.event_pause_clear("u")
+    note = json.loads(out["output"])
+    assert note["held"] is True and "ceremony" in note["note"] and "competition" not in note["note"], note
+    assert called == []
 
 
 _SILENT = re.compile(r"committed advanceGame silently \((?P<why>[^,]*), phase=(?P<phase>[^)]*)\)")

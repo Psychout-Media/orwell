@@ -82,7 +82,11 @@ def test_the_reply_stamp_and_the_panel_header_match_the_engine_after_every_cerem
     assert rows, "the walk sent no messages"
     # the walk must really have crossed the ceremonies: a row where the engine's phase moved ahead of today's event (the HOH, nominations, veto and eviction hand-offs)
     ahead = {(r[0], r[1]) for r in rows if r[1]}
-    assert {("nominations", "hoh-competition"), ("veto-competition", "nominations"), ("veto-ceremony", "veto-competition")} <= ahead, ahead
+    # ORW-1297: ("veto-competition", "nominations") is gone: the board read veto-competition on nominations day only because the end-of-turn backstop committed a second beat after the pre-resolve's
+    # (the auth-off #670 mark never matched). The nominations -> veto hand-off is still crossed: the walk reaches the veto competition (its own day) and the veto ceremony after it.
+    assert {("nominations", "hoh-competition"), ("veto-ceremony", "veto-competition")} <= ahead, ahead
+    assert ("veto-competition", "nominations") not in ahead, f"the board moved past nominations on nominations day (a second beat in one turn): {ahead}"
+    assert any(r[0] == "veto-competition" for r in rows), "the walk must reach the veto competition"
     assert any(r[0] == "eviction" for r in rows), "the walk never reached eviction night"
     assert "Eviction night" in rows[-1][3] and rows[-1][5].split("|")[1].strip().startswith("Eviction night"), rows[-1]  # the reply after the eviction still reads Eviction night (ORW-258/713) in the stamp AND the panel
     for phase, today, nxt, expect, stamp, panel, observed in rows:
