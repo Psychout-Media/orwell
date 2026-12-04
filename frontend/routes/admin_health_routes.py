@@ -1612,7 +1612,7 @@ def _cast_faults_section() -> dict:
 
 def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_totals=None,
                     sandbox=None, faithfulness=None, capability=None, season=None, backup=None, credit=None,
-                    cast_faults=None) -> list:
+                    cast_faults=None, overseer_escalations: int = 0) -> list:
     """WI3 — derive the RED alarms for game-breaking signals from the rollup + the snapshot reads.
     Pure over its inputs (unit-testable): returns a list of ``{code, severity:'red', label, count,
     detail, autoCorrected}``. Vault-free — every input is a count / flag / class token."""
@@ -1793,6 +1793,11 @@ def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_tot
             f"{len(open_cast) - len(gave_up)} retrying behind a substitute, {len(gave_up)} gave up at the retry cap: "
             + ", ".join(f"{f.get('kind')}:{f.get('item')} ({f.get('status')}, {f.get('attempts')} retr{'y' if f.get('attempts') == 1 else 'ies'})" for f in open_cast)))  # every open fault is named; a cut-off list would hide one (the short-list guard)
 
+    # 4i) ORW-1310 (TC-4.10): an overseer `escalate` verdict (the fix is outside its levers) is a RED alarm. The caller passes 0 unless `overseer_escalate_alarm_enabled()`.
+    if int(overseer_escalations or 0) > 0:
+        alarms.append(_alarm("overseer-escalate", "Overseer escalated", overseer_escalations,
+                             "the overseer chose `escalate`: the right fix is outside its levers and needs an operator"))
+
     # 5) Embeddings degraded (semantic recall fell back).
     if isinstance(embeddings, dict) and embeddings.get("degraded"):
         alarms.append(_alarm(
@@ -1864,6 +1869,20 @@ def _faithfulness_section(user: str | None) -> dict | None:
         return None
 
 
+def _overseer_escalations(user, window_s: int = _ROLLUP_WINDOW_S, now_ms=None) -> int:
+    """ORW-1310 (TC-4.10): this user's overseer `escalate` entries in the window; 0 while `overseer_escalate_alarm_enabled()` is off. Reads the OVERSEER ring only; never raises."""
+    try:
+        from src.settings import overseer_escalate_alarm_enabled
+        if not overseer_escalate_alarm_enabled():
+            return 0
+        now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+        _, lines = log_rings.OVERSEER.since(0, limit=_BUNDLE_RING_LIMIT)
+        return sum(1 for e in lines if isinstance(e, dict) and e.get("lever") == "escalate"
+                   and _norm_user(e.get("user")) == _norm_user(user) and _within_window(e.get("ts"), now_ms, window_s))
+    except Exception:
+        return 0
+
+
 async def _rollup_and_alarms(user: str | None, engine: dict,
                              faithfulness: dict | None = None,
                              capability: dict | None = None) -> tuple[dict, list]:
@@ -1895,7 +1914,8 @@ async def _rollup_and_alarms(user: str | None, engine: dict,
         alarms = _compute_alarms(rollup, embeddings=engine.get("embeddings"),
                                  sync_recent=sync_recent, belt_totals=belt_totals, sandbox=sandbox,
                                  faithfulness=faithfulness, capability=capability, season=_season_section(),
-                                 backup=_backup_section(), credit=_credit_section(), cast_faults=_cast_faults_section())
+                                 backup=_backup_section(), credit=_credit_section(), cast_faults=_cast_faults_section(),
+                                 overseer_escalations=_overseer_escalations(user))
     except Exception:
         alarms = []
     return rollup, alarms

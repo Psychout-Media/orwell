@@ -651,6 +651,14 @@ def reading_call_enabled() -> bool:
     return str(os.getenv("ORWELL_READING_CALL", "")).strip().lower() in ("1", "true", "yes", "on")
 
 
+def overseer_escalate_alarm_enabled() -> bool:
+    """ORW-1310 (TC-4.10): an overseer ``escalate`` verdict raises a RED health alarm (``overseer-escalate``). Its OWN setting, OFF by default (dark). ``ORWELL_OVERSEER_ESCALATE_ALARM=1|true|yes|on`` turns it on (read per
+    call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It changes no overseer behavior: it only reads the OVERSEER ring."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_OVERSEER_ESCALATE_ALARM", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
 _FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
 _FELT_MINUTES_SENTENCE = re.compile(r"Always set `feltMinutes` [^.]*\. ")  # the one prose sentence that asks for it
 
