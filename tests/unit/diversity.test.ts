@@ -82,13 +82,18 @@ describe("0063 — the four floors hold across seeds", () => {
       expect(incoherent, `seed ${seed}`).toBe(0);
       // And the standing invariant the fix exists to hold: the FINAL name (the re-pick when present, else
       // the drawn name) reads the SAME gender the facet encodes (the portrait + narration both anchor on
-      // the facet, so the name must agree). A nonbinary presentation keeps a unisex (any-presentation) name;
-      // a gendered one reads its own gender.
+      // the facet, so the name must agree). A gendered presentation reads its own gender. A nonbinary
+      // presentation keeps the drawn name WHATEVER it reads as (ORW-1471, owner ruling 2026-12-04: a nonbinary
+      // houseguest with a traditionally gendered name is fine and is not "corrected"; this assertion used to
+      // require a unisex name). A gendered name on a nonbinary houseguest is a recorded, deliberate outcome.
       const drawnName = (id: string): string => house.npcs.find((n) => n.id === id)?.name ?? "";
       for (const [id, pub] of Object.entries(layer.public)) {
         const finalName = pub.name ?? drawnName(id);
         const ng = nameGenderOf(finalName);
-        if (pub.genderPresentation === "nonbinary") expect(ng, `seed ${seed} ${id}`).toBe("unisex");
+        if (pub.genderPresentation === "nonbinary") {
+          expect(pub.name, `seed ${seed} ${id}: a nonbinary houseguest is never re-named`).toBeUndefined();
+          expect(pub.nonbinaryKeepsGenderedName === true, `seed ${seed} ${id}: a gendered name is recorded`).toBe(ng !== "unisex");
+        }
         else expect(ng, `seed ${seed} ${id}`).toBe(pub.genderPresentation);
       }
     }
