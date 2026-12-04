@@ -360,7 +360,7 @@ describe("a dropped approach clears everything it set up (through noteMessage th
   it("the houseguest fell asleep: no interruption, no question, no arrival", async () => {
     const { sess, w, v } = await approachTurn("drop1", true);
     expect(sess.live.interruption).toBeUndefined();
-    expect(sess.live.approachAsked?.[w]).toBeUndefined();
+    expect(sess.live.approachAsked?.[w]?.withdrawn).toBe(true); // ORW-1488: kept (never un-asked) and marked withdrawn, not answered
     expect(sess.turnFacts({ snapshotId: v.snapshotId }).mustVoice.filter((m: any) => m.id === w)).toEqual([]);
   });
   it("applied: the interruption and the question stay and the arrival is reported", async () => {

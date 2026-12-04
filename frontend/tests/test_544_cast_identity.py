@@ -21,6 +21,11 @@ def _run(coro):
     return asyncio.get_event_loop().run_until_complete(coro)
 
 
+async def _no_wait(_seconds):
+    """ORW-1471: a failed or unusable model call is now retried with backoff; these tests need the retries, not the waiting."""
+    return None
+
+
 _CAST = [
     {"id": "npc:1", "name": "Houseguest One", "age": 27, "vocation": "nurse", "hometown": "Phoenix, AZ"},
     {"id": "npc:2", "name": "Houseguest Two", "age": 41, "vocation": "contractor", "hometown": "Tampa, FL"},
@@ -164,7 +169,7 @@ def test_seed_is_a_noop_when_nothing_usable_is_proposed():
         wrote["called"] = True
         return {"accepted": True, "applied": 0}
 
-    n = _run(I.seed_cast_identity(_CAST, llm, write))
+    n = _run(I.seed_cast_identity(_CAST, llm, write, sleep=_no_wait))
     assert n == 0
     assert wrote["called"] is False  # never writes an empty proposal — the floor stands
 
@@ -176,7 +181,7 @@ def test_seed_is_fail_soft_when_the_model_or_write_back_raises():
     async def write(_facets):
         return {"accepted": True, "applied": 1}
 
-    assert _run(I.seed_cast_identity(_CAST, llm_boom, write)) == 0
+    assert _run(I.seed_cast_identity(_CAST, llm_boom, write, sleep=_no_wait)) == 0
 
     async def llm_ok(_messages):
         return '{"npc:1": {"age": 33}}'

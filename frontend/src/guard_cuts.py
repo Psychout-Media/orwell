@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import logging
+import re
 import threading
 import time
 from typing import Dict, Optional
@@ -209,6 +210,12 @@ def record_cut(guard_id: str, text: str, owner=None, *, corrected: Optional[str]
                 if len(_last_guard) >= _MAX_HASHES:
                     _last_guard.clear()
                 _last_guard[sentence_hash(text)] = gid
+                # ORW-1277: the speaker-turn seam reads a cut by the hash of the SENTENCE it sees (split at . ! ? and newlines, a closing quote riding with the next part), which can differ from the text a guard
+                # recorded (a whole unit, or a sentence with its closing quote). Register the pieces under both splits so the cause of a cut is known to the seam.
+                _t = str(text or "")
+                _units = [u for u in re.findall(r"[^.!?\n]*(?:[.!?]+[\"\u201d\u2019')\]*_]*[ \t]*\n?|\n)|[^.!?\n]+$", _t) + re.split(r"(?<=[.!?\n])", _t) if u.strip()]
+                for _u in _units[:16]:
+                    _last_guard[sentence_hash(_u)] = gid
                 if "?" in str(text or ""):
                     _question_cut[_key(owner)] = time.monotonic()
         if turn and not rewrite and gid not in _SENTENCES_COUNTED_AT_SITE:
