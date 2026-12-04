@@ -74,6 +74,7 @@ HANDLER_MODULES: tuple = (
     "src.orwell_cast_gate",
     "src.orwell_prewarm",  # ORW-1486: cast-warm, warm-stage, world-capture, pregame-buffer, next-season-warm, portrait-start
     "src.orwell_season_checklist",  # ORW-1486: season-step, season-resume
+    "src.orwell_cast_genesis",
 )
 
 _LOCK = threading.Lock()
