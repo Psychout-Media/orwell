@@ -24,6 +24,7 @@ import json
 
 from conftest import _run
 from src import orwell_cast_authoring as A
+from src import orwell_retry_policy as RP
 
 
 class _LogSink:
@@ -159,7 +160,7 @@ def test_persistently_empty_logs_the_distinct_empty_no_op():
         n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
 
     assert n == 0
-    assert calls["n"] == 1 + A._EMPTY_TRUNCATED_RETRIES, "expected bounded empty/truncated retries"
+    assert calls["n"] == 1 + RP.IMMEDIATE_RETRIES + RP.BACKOFF_RETRIES, "expected the bounded ladder (ORW-1480)"
     if sink.available:
         text = sink.text.lower()
         assert "empty model reply" in text
@@ -180,7 +181,7 @@ def test_persistently_truncated_logs_the_distinct_truncated_no_op():
         n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
 
     assert n == 0
-    assert calls["n"] == 1 + A._EMPTY_TRUNCATED_RETRIES
+    assert calls["n"] == 1 + RP.IMMEDIATE_RETRIES + RP.BACKOFF_RETRIES
     if sink.available:
         text = sink.text.lower()
         assert "truncated model reply" in text
@@ -366,7 +367,7 @@ def test_prose_reply_still_triggers_the_no_json_reparse_then_logs_no_json():
         n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
 
     assert n == 0
-    assert calls["n"] == 2, "prose body ⇒ exactly one reparse retry (no empty/truncated retries)"
+    assert calls["n"] == 1 + RP.IMMEDIATE_RETRIES + RP.BACKOFF_RETRIES, "prose body ⇒ the bounded ladder, each retry the strict-JSON ask (ORW-1480)"
     if sink.available:
         text = sink.text.lower()
         assert "no json found" in text
