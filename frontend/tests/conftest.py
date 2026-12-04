@@ -452,11 +452,17 @@ def _retry_policy_waits_cost_nothing(request):
     # The list's home is <frontend>/data, which every xdist worker shares: one worker's item showed up in another worker's test (an `authoring-fields` item where an
     # `unauthored-card` was expected). Each process gets its own file under its own run folder; the per-test unlink below keeps each test's list empty.
     rp.RETRY_LIST_PATH = type(saved_path)(os.path.join(_RUN_TMP, "orwell_retry_list.json"))
+    # ORW-1508: a save made on the loop is written by a writer thread; drop any snapshot a previous test left unwritten (and wait out a
+    # write in flight) before the list is emptied, so it can never land in this test.
+    with contextlib.suppress(Exception):
+        rp._discard_pending()
     with contextlib.suppress(Exception):
         rp.RETRY_LIST_PATH.unlink()
     try:
         yield
     finally:
+        with contextlib.suppress(Exception):
+            rp._discard_pending()
         rp._default_sleep, rp.RETRY_LIST_PATH = saved, saved_path
 
 
