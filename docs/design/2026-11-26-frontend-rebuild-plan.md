@@ -147,6 +147,24 @@ Phone (390x844 and 844x390):
 
 Budgets apply to the new app only. Classic is left as is and is measured for comparison.
 
+Measured 2026-12-04 on `/play` M1 (WebSocket turns, held reply) against classic, one stack, 4x CPU throttle, 1280x800,
+`scripts/perf-compare.mjs --idle-seconds=30`, fake model (one reply), no real game data:
+
+| | classic `/` | `/play` |
+|---|---|---|
+| Requests to load | 185 | 18 (budget 15: over) |
+| Bytes on the wire | 2.29 MB | 177 KB |
+| JS / CSS bytes on the wire | 1.42 MB / 90 KB | 111 KB / 3.2 KB |
+| Load to a usable composer | 9.0 s | 0.55 s |
+| Requests per minute while idle | 12 | 0 |
+| Send to reply landed (wall) | 9.5 s | 4.5 s |
+| Script / all tasks in that window | 691 ms / 5082 ms | 105 ms / 379 ms |
+| Style recalculation / layout | 3324 ms / 217 ms | 15 ms / 14 ms |
+| Long tasks (count, total, longest) | 19, 4090 ms, 774 ms | 0 |
+
+The load request count is over its budget of 15: the boot reads (game session, history, status, whereabouts, state,
+roster) and the socket add up. Trimming it is M4 work (ORW-1331).
+
 ## 8. Order, size and risks
 
 Sizes are rough, in working days for one focused agent lane with Kevin's review cycle. They are a guide for ordering, not a promise, and Kevin's rule is milestones without dates.
