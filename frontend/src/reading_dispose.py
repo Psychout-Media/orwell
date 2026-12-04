@@ -19,6 +19,52 @@ logger = logging.getLogger("orwell.reading_dispose")
 _NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "listen-in", "interrupt", "advance", "other"})
 
 
+#: ORW-1294: owners whose CURRENT message had a promise the reading proposed and the engine disposed (recorded or refused). While set, the promise belts and the plan-commit pledge stand down for that message,
+#: so one promise is never decided twice. Cleared at the start of each message's reading.
+_PROMISE_TOOK: set = set()
+
+
+def promise_took(user: Optional[str]) -> bool:
+    return (user or "default") in _PROMISE_TOOK
+
+
+async def dispose_promises(proposals: Any, *, user: Optional[str], text: str, roster: dict, client_msg_id: Optional[str] = None, engine: Any = None) -> int:
+    """ORW-1294 (TC-3.6): each typed promise the reading proposed goes to the engine's `disposePromise` at once (witnesses = the engine's earshot; a conditional is refused there). Returns how many the engine
+    RECORDED. A proposal with no typed `what`, or no one named, is left to the old paths (nothing is marked). Never raises."""
+    n = 0
+    try:
+        if engine is None:
+            from src import orwell_engine as engine  # type: ignore[no-redef]
+        key = user or "default"
+        for i, p in enumerate(proposals if isinstance(proposals, list) else []):
+            if not isinstance(p, dict) or p.get("kind") != "promise" or not isinstance(p.get("promise"), dict):
+                continue
+            ids = [x for x in ((p.get("targets") or {}).get("ids") or []) if x in roster]
+            if not ids:
+                continue
+            pr = p["promise"]
+            res = await engine.dispose_promise(pr["what"], ids, subject=pr.get("subject"), text=str(p.get("words") or text)[:400], conditional=bool(pr.get("conditional")), user=user,
+                                               idempotency_key=(f"promise:{client_msg_id}:{i}" if client_msg_id else None))
+            if not isinstance(res, dict):
+                continue
+            _PROMISE_TOOK.add(key)  # the engine answered: its verdict (recorded or refused) stands for this message
+            if res.get("outcome") == "recorded":
+                n += 1
+        if n:
+            try:
+                from src import orwell_sync_ledger as _led
+                _led.note_counter(user, "reading-promise-recorded", n)
+            except Exception:  # failsoft-ok: telemetry only
+                pass
+    except Exception as exc:  # failsoft-ok: the old promise paths run (nothing was marked unless the engine answered)
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("reading-dispose:promise-failed", exc, corrected="the ordinary promise belts run", user=user)
+        except Exception:  # failsoft-ok: the recorder itself is down
+            logger.warning("[reading-dispose] promise failed (fail-soft): %s", type(exc).__name__)
+    return n
+
+
 #: The acts that change where the player is / who they are with. One message commits at most one of them.
 MOVEMENT_ACTS = frozenset({"moveTo", "escort", "search", "turnIn"})
 
@@ -71,6 +117,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         if engine is None:
             from src import orwell_engine as engine  # type: ignore[no-redef]
         key = user or "default"
+        _PROMISE_TOOK.discard(key)  # a new message: last message's promise verdict is over
         from src import act_first as af
         memo = af.take_retry_memo(key, text, client_msg_id)
         if memo is not None:
@@ -83,6 +130,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"}
         wa = await engine.whereabouts(user=user)
         here = (wa or {}).get("room") if isinstance(wa, dict) else None
+        await dispose_promises(res.get("proposals") or [], user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1294: a promise needs no move; it never blocks one
         acts = acts_from(res.get("proposals") or [], roster=roster, here=here)
         if not acts:
             return False

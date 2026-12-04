@@ -1856,6 +1856,24 @@ async def ask_to_talk_alone(npc_id: str, room: str | None = None, private: bool 
     return await _call("askToTalkAlone", args, user=user)
 
 
+async def dispose_promise(what: str, to: list, subject: str | None = None, text: str | None = None, conditional: bool = False,
+                          expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None) -> dict:
+    """ORW-1294 (TC-3.6): the player's promise, disposed by the engine at once. The engine takes who heard it from its own earshot read and refuses a conditional;
+    returns the Vault-free `{outcome: recorded|refused, reason?, what, to, heardBy}` (names only); null pre-game."""
+    args: dict = {"what": what, "to": list(to)}
+    if subject:
+        args["subject"] = subject
+    if text:
+        args["text"] = text[:400]
+    if conditional:
+        args["conditional"] = True
+    if expected_beat_seq is not None:
+        args["expectedBeatSeq"] = expected_beat_seq
+    if idempotency_key:
+        args["idempotencyKey"] = idempotency_key
+    return await _call("disposePromise", args, user=user)
+
+
 async def accuse_tie(a_id: str, b_id: str, expected_beat_seq: int | None = None,
                      user: str | None = None) -> dict:
     """Feature 0095 — the player accuses two houseguests of a PRE-SHOW tie. The engine checks whether

@@ -5620,6 +5620,15 @@ _PROMISE_EXTRACT_INSTRUCTIONS = (
     'When the player made no such promise, or you cannot tell who it was made to, reply {"withIds":[]}.')
 
 
+def _reading_promised(owner) -> bool:
+    """ORW-1294: the turn reading proposed a promise this message and the engine disposed it: the promise belts stand down (one promise, decided once). False when the reading is off or failed."""
+    try:
+        from src import reading_dispose as _rd
+        return _rd.promise_took(owner)
+    except Exception:  # failsoft-ok: the belts run as before
+        return False
+
+
 async def _auto_record_promise(last_user, house, endpoint_url, model, headers, owner, session_id=None) -> bool:
     """ORW-860: the promise back-fill for a model-recorded turn (see the block comment above). Success-gated: True only when a promise was actually staged or written. Fail-closed on any hiccup."""
     try:
@@ -13459,7 +13468,7 @@ async def _stream_agent_loop_impl(
                                   and bool(_ALLIANCE_SIGNAL_RE.search(_last_user_for_confide) or _OFFER_ANSWER_RE.search(_last_user_for_confide)))
                 # ORW-750: a promise the narrator voiced (a vote, or not putting someone up) that the model never recorded. The pre-filter is a cheap signal over the turn's narration;
                 # the helper reads the engine's own open ledger and the constrained extraction names who/about/kind, the engine validates.
-                _want_promise = (_turn_promise_nudges < 1 and bool(_PROMISE_SIGNAL_RE.search(_turn_narration_visible or "")))
+                _want_promise = (_turn_promise_nudges < 1 and bool(_PROMISE_SIGNAL_RE.search(_turn_narration_visible or "")) and not _reading_promised(owner))  # ORW-1294
                 _want_talk = (_turn_talk_nudges < 1 and bool(_TALK_ALONE_RE.search(_extract_last_user_message(messages) or "")))
                 # L21/L24 auto-move belt: the player walked somewhere this turn but the model never
                 # called moveTo, so the engine still has them in the OLD room and next turn's
@@ -13930,7 +13939,7 @@ async def _stream_agent_loop_impl(
                                 for _ in (_applied_promises or [None]):
                                     _note_belt(owner, "auto-promise")
                         # ORW-860: the model recorded the scene itself but its call carried no promise, and the player's own words commit to one: bank it (success-gated telemetry).
-                        if _gates.want_promise_backfill(recorded=_recorded, model_carried_promise=_model_recorded_a_promise(tool_events), turn_promise_nudges=_turn_promise_backfills,
+                        if not _reading_promised(owner) and _gates.want_promise_backfill(recorded=_recorded, model_carried_promise=_model_recorded_a_promise(tool_events), turn_promise_nudges=_turn_promise_backfills,
                                                         max_promise_nudges=_MAX_PROMISE_NUDGES_PER_TURN,
                                                         player_message_commits=lambda: _player_message_commits(_extract_last_user_message(messages))):
                             _turn_promise_backfills += 1  # once per turn

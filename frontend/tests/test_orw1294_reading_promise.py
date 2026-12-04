@@ -1,0 +1,85 @@
+"""ORW-1294 (TC-3.6) slice B: a promise the reading proposes is disposed by the engine at once, and the old promise paths stand down for that message."""
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
+from src import reading_call as rc  # noqa: E402
+from src import reading_dispose as rd  # noqa: E402
+
+ROSTER = {"npc:1": "Role One", "npc:2": "Role Two", "npc:3": "Role Three"}
+ROOMS = ["kitchen", "living-room"]
+
+
+def _raw(proposals):
+    return [{"name": rc.TOOL_NAME, "arguments": {"proposals": proposals}}]
+
+
+class _Engine:
+    def __init__(self, outcome="recorded"):
+        self.calls, self.outcome = [], outcome
+
+    async def dispose_promise(self, what, to, subject=None, text=None, conditional=False, expected_beat_seq=None, idempotency_key=None, user=None):
+        self.calls.append(dict(what=what, to=list(to), subject=subject, text=text, conditional=conditional, key=idempotency_key))
+        return {"outcome": self.outcome, "what": what, "to": list(to), "heardBy": []}
+
+
+def test_the_reading_keeps_a_typed_promise_and_drops_a_bad_one():
+    ok = {"kind": "promise", "targets": {"ids": ["npc:1"]}, "words": "I'll keep you safe", "promise": {"what": "no-nominate", "conditional": False}}
+    bad = {"kind": "promise", "targets": {"ids": ["npc:1"]}, "words": "x", "promise": {"what": "make-it-rain"}}
+    out = rc.validate(_raw([ok, bad]), roster=ROSTER, rooms=ROOMS)
+    assert out[0]["promise"] == {"what": "no-nominate", "conditional": False}
+    assert "promise" not in out[1]
+
+
+def test_a_conditional_flag_and_a_known_subject_survive_an_unknown_subject_does_not():
+    p = {"kind": "promise", "targets": {"ids": ["npc:1"]}, "words": "w", "promise": {"what": "no-evict-vote", "conditional": True, "subject": "npc:9"}}
+    out = rc.validate(_raw([p]), roster=ROSTER, rooms=ROOMS)
+    assert out[0]["promise"] == {"what": "no-evict-vote", "conditional": True}
+
+
+def test_a_promise_proposal_goes_to_the_engine_and_marks_the_message():
+    eng = _Engine()
+    props = [{"kind": "promise", "targets": {"ids": ["npc:1", "npc:7"]}, "words": "I won't put you up", "pressed": [], "promise": {"what": "no-nominate", "conditional": False}}]
+    n = asyncio.run(rd.dispose_promises(props, user="u1", text="I won't put you up", roster=ROSTER, client_msg_id="m1", engine=eng))
+    assert n == 1 and eng.calls == [dict(what="no-nominate", to=["npc:1"], subject=None, text="I won't put you up", conditional=False, key="promise:m1:0")]
+    assert rd.promise_took("u1") and not rd.promise_took("u2")
+
+
+def test_a_conditional_is_sent_with_its_flag_and_the_engines_refusal_still_stands_for_the_message():
+    eng = _Engine("refused")
+    props = [{"kind": "promise", "targets": {"ids": ["npc:1"]}, "words": "if you win I'd keep you", "pressed": [], "promise": {"what": "no-nominate", "conditional": True}}]
+    rd._PROMISE_TOOK.discard("u3")
+    n = asyncio.run(rd.dispose_promises(props, user="u3", text="t", roster=ROSTER, engine=eng))
+    assert n == 0 and eng.calls[0]["conditional"] is True
+    assert rd.promise_took("u3")  # a refusal is the engine's verdict: the belts do not write it anyway
+
+
+def test_no_typed_promise_or_no_one_named_marks_nothing_so_the_old_paths_run():
+    eng = _Engine()
+    rd._PROMISE_TOOK.discard("u4")
+    for props in ([{"kind": "promise", "targets": {"ids": ["npc:1"]}, "words": "w"}],
+                  [{"kind": "promise", "targets": {"ids": []}, "words": "w", "promise": {"what": "final-two", "conditional": False}}],
+                  [{"kind": "talk", "targets": {"ids": ["npc:1"]}, "words": "w"}]):
+        assert asyncio.run(rd.dispose_promises(props, user="u4", text="t", roster=ROSTER, engine=eng)) == 0
+    assert not eng.calls and not rd.promise_took("u4")
+
+
+def test_an_engine_failure_is_fail_soft_and_marks_nothing():
+    class _Down:
+        async def dispose_promise(self, *a, **k):
+            raise RuntimeError("engine down")
+    rd._PROMISE_TOOK.discard("u5")
+    props = [{"kind": "promise", "targets": {"ids": ["npc:1"]}, "words": "w", "promise": {"what": "final-two", "conditional": False}}]
+    assert asyncio.run(rd.dispose_promises(props, user="u5", text="t", roster=ROSTER, engine=_Down())) == 0
+    assert not rd.promise_took("u5")
+
+
+def test_the_belts_and_the_plan_commit_pledge_stand_down_when_the_reading_took_the_promise():
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = open(os.path.join(here, "src", "agent_loop.py")).read()
+    assert "and not _reading_promised(owner))  # ORW-1294" in src            # the voiced-promise belt
+    assert "if not _reading_promised(owner) and _gates.want_promise_backfill(" in src  # the ORW-860 back-fill
+    pc = open(os.path.join(here, "src", "plan_commit.py")).read()
+    assert "_rd.promise_took(owner)" in pc
