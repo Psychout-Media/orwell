@@ -15,7 +15,7 @@ def test_the_snapshot_carries_the_house_the_phase_and_the_ceremony():
     assert s["phase"] == "veto-ceremony" and s["week"] == 2
     assert {h["name"]: h["status"] for h in s["house"]}["Player Eta"] == "evicted"
     assert s["ceremony"]["hoh"]["name"] == "Player Alpha" and [n["name"] for n in s["ceremony"]["nominees"]] == ["Player Beta", "Player Gamma"]
-    assert s["ceremony"]["veto"] == {"holder": {"id": "hg:player-delta", "name": "Player Delta"}, "used": False}
+    assert s["ceremony"]["veto"] == {"holder": {"id": "hg:player-delta", "name": "Player Delta", "announced": True}, "used": False}
 
 
 def test_rows_are_scored_by_label_and_ids_stay_out_unless_asked(tmp_path, capsys):

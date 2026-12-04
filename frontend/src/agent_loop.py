@@ -10359,6 +10359,7 @@ class _HeldReply:
         self.ttft = None
         self.logged = self.sent = self.paused = False
         self.tools: list = []
+        self.prejudger = None  # ORW-1249 C.2
 
     def _flush(self) -> list:
         if not self.sent and not self.text.strip() and not self.paused:  # never an empty game reply
@@ -10427,6 +10428,14 @@ class _HeldReply:
                 return []
             if "type" not in d and isinstance(d.get("delta"), str) and not d.get("thinking"):
                 self.text += d["delta"]
+                if "\n\n" in d["delta"] or self.text.endswith("\n"):  # ORW-1249 C.2: a finished paragraph gets its fact-judge head start
+                    try:
+                        if self.prejudger is None:
+                            from src.one_check_rules.fact_judge import Prejudger
+                            self.prejudger = Prejudger(self.owner)
+                        self.prejudger.feed(self.text)
+                    except Exception:  # failsoft-ok: only a head start
+                        pass
                 now = time.monotonic()
                 if now - self.t_beat >= _PD_BEAT_S:
                     self.t_beat = now

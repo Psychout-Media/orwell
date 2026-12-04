@@ -1269,6 +1269,11 @@ async def _startup_event():
         _startup_tasks.append(asyncio.create_task(reading_corpus_run.watch_ops_flag()))
     except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
         logger.warning("Failed to start the reading-corpus ops watcher: %s", _e)
+    try:  # ORW-1249 C.2: the ops-file trigger for the fact judge's measurement (no admin login; the app runs it with its own config)
+        from src import one_check_judge_run
+        _startup_tasks.append(asyncio.create_task(one_check_judge_run.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the fact-judge ops watcher: %s", _e)
     try:  # ORW-1019: the hourly read-only provider balance check (warns under the configured line)
         from src import orwell_provider_balance
         _startup_tasks.append(asyncio.create_task(orwell_provider_balance.run_forever()))

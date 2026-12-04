@@ -26,6 +26,7 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import Optional
 
 FE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(FE))
@@ -42,7 +43,7 @@ def _hid(name: str) -> str:
 
 
 def _node(name):
-    return {"id": _hid(name), "name": str(name)} if name else None
+    return {"id": _hid(name), "name": str(name), "announced": True} if name else None
 
 
 def snapshot(board: dict) -> dict:
@@ -55,7 +56,7 @@ def snapshot(board: dict) -> dict:
     veto = {"holder": _node(board.get("veto_holder"))}
     if board.get("veto_used") is not None:
         veto["used"] = bool(board.get("veto_used"))
-    cer = {"hoh": _node(board.get("hoh")), "nominees": [_node(n) for n in (board.get("nominees") or []) if n], "veto": veto}
+    cer = {"hoh": _node(board.get("hoh")), "nominees": [_node(n) for n in (board.get("nominees") or []) if n], "veto": veto, "announced": True}
     snap = {"phase": PHASES.get(phase, phase), "week": board.get("week") or 1, "house": house, "ceremony": cer, "beatSeq": 1}
     if isinstance(board.get("last_vote"), dict):
         snap["lastVote"] = dict(board["last_vote"])
@@ -65,29 +66,37 @@ def snapshot(board: dict) -> dict:
 BASELINE = "same"  # "same": the turn started on the row's board; "none": no starting board is known (the outcome rules fail open)
 
 
-def judge(text: str, board: dict) -> "list[str]":
+async def judge_async(text: str, board: dict, baseline: Optional[str] = None) -> "list[str]":
     """The rules that flag this sentence on this board (sorted, unique)."""
     from routes import chat_helpers as ch
     from src import one_check
     from src.one_check_rules.scene import live_signature
     snap = snapshot(board)
-    if BASELINE == "same":
+    if (baseline or BASELINE) == "same":
         ch._LAST_BEAT_SIG[ch._desync_key(OWNER)] = live_signature(snap)  # the turn started on this same board
     else:
         ch._LAST_BEAT_SIG.pop(ch._desync_key(OWNER), None)
     ctx = one_check.CheckContext(OWNER, "game", reader=lambda o: snap)
-    res = asyncio.run(one_check.run_check(ctx, text))
+    res = await one_check.run_check(ctx, text)
     return sorted({f.rule for f in tuple(res.findings) + tuple(res.counted)})
 
 
+def judge(text: str, board: dict) -> "list[str]":
+    return asyncio.run(judge_async(text, board))
+
+
 def measure(path: Path) -> dict:
+    return asyncio.run(measure_async(path))
+
+
+async def measure_async(path: Path, baseline: Optional[str] = None) -> dict:
     doc = json.loads(path.read_text(encoding="utf-8"))
     boards = {b["id"]: b for b in doc["boards"]}
     out = {"set": path.name, "must_catch": 0, "caught": 0, "keep": 0, "false_positives": 0,
            "by_rule": {}, "missed_ids": [], "flagged_keep_ids": []}
     by_rule: "dict[str, Counter]" = {}
     for s in doc["sentences"]:
-        rules = judge(s["text"], boards[s["board"]])
+        rules = await judge_async(s["text"], boards[s["board"]], baseline)
         must = s["label"] == "must_catch"
         out["must_catch" if must else "keep"] += 1
         if must:
