@@ -102,7 +102,7 @@ def _repair_example_pronouns(text: str, gender: str) -> str:
 
 
 _BAN_LIST_RE = re.compile(r"Never use (?:these words|the words?): ([^.]+)\.", re.I)
-_EXAMPLE_INTRO_RE = re.compile(r"(?:for example|e\.g\.|Example:)", re.I)
+_EXAMPLE_INTRO_RE = re.compile(r"(?:\bfor\s+example\b|\be\.\s?g\.|\bExample:)", re.I)
 EXAMPLE_BANNED_CODE = "example-uses-banned-word"
 _EXAMPLE_BANNED = Hit(EXAMPLE_BANNED_CODE, "a quoted example uses a word the same prompt bans", "the example")
 
