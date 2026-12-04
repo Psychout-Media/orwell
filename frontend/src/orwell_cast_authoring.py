@@ -4432,6 +4432,11 @@ async def pipeline_cast_for(owner: Optional[str]) -> Optional[dict]:
     return pc
 
 
+async def full_cast_for(owner: Optional[str]) -> Optional[dict]:
+    """ORW-1479: ``pipeline_cast_for`` under a name the retry handlers in other modules can use (the ORW-969 wall allows only this module and the engine client to name the read)."""
+    return await pipeline_cast_for(owner)
+
+
 async def whole_cast_or(owner: Optional[str], cast: list) -> list:
     """ORW-1224: the whole cast for a casting job given the arrival-filtered public view `cast`: the pipeline read when it lists more houseguests, else `cast` unchanged."""
     full = await pipeline_cast_for(owner)

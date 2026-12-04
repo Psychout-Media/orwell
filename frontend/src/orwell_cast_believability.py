@@ -253,7 +253,7 @@ async def _redo_pass(owner, item, payload) -> None:
     listed with the reason). Returns when the pass ran through; raises RetryFailure while the judge or a write still fails; Obsolete when no game is running."""
     from src import orwell_cast_authoring as A, orwell_engine
     from routes.orwell_routes import roster_cards  # the one roster-card derivation, as the authoring backfill uses it
-    state = await A.pipeline_cast_for(owner)
+    state = await A.full_cast_for(owner)
     if state is None:
         state = await orwell_engine.get_game_state(user=owner)
     if not isinstance(state, dict) or state.get("started") is False:

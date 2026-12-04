@@ -884,7 +884,7 @@ async def _redo_soft_codes(owner, hid, payload) -> None:
     named cap, then records gave-up-at-cap). It loosens nothing: the code list is the one the gate raised."""
     from src import orwell_cast_authoring as A, orwell_engine
     from routes.orwell_routes import roster_cards
-    state = await A.pipeline_cast_for(owner)
+    state = await A.full_cast_for(owner)
     if state is None:
         state = await orwell_engine.get_game_state(user=owner)
     if not isinstance(state, dict) or state.get("started") is False:
