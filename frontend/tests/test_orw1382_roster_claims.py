@@ -1,0 +1,56 @@
+"""ORW-1382: the scene breaker's predicate rebuilt on the engine's roster + a closed set of claim forms (`src/scene_claims.py`). Precision and recall are MEASURED on the labelled set
+(`support_orw1382_labels.py`: invented sentences; the reviews' own AB/AC labels are added there when they arrive). Pure: no model, no engine."""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest
+
+from src import scene_claims as sc
+from support_orw1382_labels import KEEP, LIVE, MUST_CATCH
+
+
+@pytest.mark.parametrize("text,kind", MUST_CATCH)
+def test_every_must_catch_contradiction_is_caught(text, kind):
+    got = sc.contradictions(text, LIVE)
+    assert [c.kind for c in got] == [kind], text
+
+
+@pytest.mark.parametrize("text", KEEP)
+def test_no_honest_sentence_is_a_finding(text):
+    assert sc.contradictions(text, LIVE) == [], text
+
+
+def test_precision_and_recall_on_the_labelled_set_are_reported_and_perfect():
+    tp = sum(1 for t, _ in MUST_CATCH if sc.contradictions(t, LIVE))
+    fp = sum(1 for t in KEEP if sc.contradictions(t, LIVE))
+    fn = len(MUST_CATCH) - tp
+    precision = tp / (tp + fp) if tp + fp else 1.0
+    recall = tp / (tp + fn) if tp + fn else 1.0
+    print(f"ORW-1382 labelled set: must-catch={len(MUST_CATCH)} keep={len(KEEP)} tp={tp} fp={fp} fn={fn} precision={precision:.3f} recall={recall:.3f}")
+    assert precision >= 0.90 and recall >= 0.90  # the card's bar (>= 90% labelled precision); the set has no false positive today
+    assert fp == 0 and fn == 0
+
+
+def test_a_claim_the_board_holds_is_not_a_finding():
+    live = dict(LIVE, evictedNames=["Ana Reed"], evicted=1, vetoHolderName="Cy Moss")
+    for t in ("Ana Reed was voted out.", "The house voted Ana Reed out.", "Cy Moss won the veto.", "Bo Lane won HOH.", "Cy Moss was nominated."):
+        assert sc.contradictions(t, live) == [], t
+
+
+def test_an_unreadable_board_judges_nothing():
+    assert sc.contradictions("Ana Reed was voted out.", {}) == []
+    assert sc.contradictions("Ana Reed was voted out.", None) == []  # type: ignore[arg-type]
+
+
+def test_a_true_negation_is_never_a_finding_in_any_phase():
+    for phase in ("premiere", "nominations", "veto", "eviction", "finale"):
+        live = dict(LIVE, phase=phase)
+        for t in ("Nobody has been voted out yet.", "No one has been evicted.", "Ana Reed has not been voted out.", "Not a single houseguest has been voted out."):
+            assert sc.contradictions(t, live) == [], (phase, t)
+
+
+def test_only_the_narrators_voice_counts():
+    assert sc.contradictions('"Ana Reed was voted out," Eli Stone says.', LIVE) == []
+    assert [c.kind for c in sc.contradictions('Eli Stone nods. "Fine." Ana Reed was voted out.', LIVE)] == ["evicted"]
