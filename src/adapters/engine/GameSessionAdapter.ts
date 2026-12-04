@@ -308,7 +308,7 @@ import { ToldLedger } from "../../engine/heldFacts";
 import { producerReadPrompt, type ExchangeAccounting } from "../../engine/producerRead";
 import { buildShowBrief, upcomingLine } from "../../engine/showBrief";
 import { buildWorldBlock, renderWorldBlock } from "../../engine/worldBlock";
-import { doingNowSection } from "../../engine/routineNow";
+import { doingNowSection, doingNowOf, DOING_NOW_MAX_LINES } from "../../engine/routineNow";
 import { roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
 import { brokenPromiseClaimId, isPromiseWhat, judgePromise, ledgerPlanRetroRows, PROMISE_VETO_LEAN, promiseNote, termAssuranceKind, termIdsKnown, termPlanDealKind, termSubject, uncoveredPlayerAssurances,type PromiseBoardFact, type PromiseTerm, type PromiseWhat, type PromiseWindow } from "../../engine/promiseTerms";
@@ -321,7 +321,7 @@ import {
   type Trajectory, type FoldSignal,
 } from "../../engine/trajectory";
 import { TRAJECTORY_CONSTANTS } from "../../engine/trajectoryConstants";
-import { buildSystemPrompt, momentForPhase, requiredLeverForPhase, renderStoryFacts, renderSurfacedFacts, renderHardConstraints, dedupeKeepNewest } from "../../engine/momentPrompts";
+import { buildSystemPrompt, momentForPhase, requiredLeverForPhase, renderStoryFacts, renderSurfacedFacts, renderHardConstraints, dedupeKeepNewest, playerOutsideNow } from "../../engine/momentPrompts";
 import {
   producerForSeed, renderProducerVoice, mergeProducer, validateProducerProfile,
   type Producer, type ProducerProfileOverlay,
@@ -25032,7 +25032,10 @@ export class GameSessionAdapter implements GameSession {
     const narrView1 = req.entranceVoiced === true && narrView0.premiere?.entrance && narrView0.premiere.entrance.stage !== "done"
       ? { ...narrView0, premiere: { ...narrView0.premiere, entrance: { ...narrView0.premiere.entrance, voiced: true as const } } }
       : narrView0;
-    const narrView = this.withPlayerAddress(narrView1, req); // ORW-1336 / ORW-1335: who the player's line is aimed at, and who it asks about
+    const narrView2 = this.withPlayerAddress(narrView1, req); // ORW-1336 / ORW-1335: who the player's line is aimed at, and who it asks about
+    // ORW-1285 (world first S7, TC-2.8): the world block is built first, from the frozen snapshot; when it goes out, the rest of the prompt points at it instead of listing who is here (one list, no two can disagree).
+    const worldBlock = req.worldFirst === true && typeof req.snapshotId === "string" && req.snapshotId !== "" ? this.worldBlockFor(req.snapshotId, narrView2) : undefined;
+    const narrView: GameStateView = worldBlock ? { ...narrView2, worldBlockOn: true } : narrView2;
     const moment = req.moment ?? view.moment;
     // #1735 (A4) — the terminal HARD-CONSTRAINTS block, a SEPARATE field from `systemPrompt` so the
     // caller (the front-end) can append it as the LAST message before generation instead of folding it
@@ -25057,7 +25060,6 @@ export class GameSessionAdapter implements GameSession {
         if (played) this.noteBriefFailure("threw");
       }
     }
-    const worldBlock = req.worldFirst === true && typeof req.snapshotId === "string" && req.snapshotId !== "" ? this.worldBlockFor(req.snapshotId, narrView) : undefined;
     // ORW-1349: the upcoming-event line lives in the brief; when this turn has no brief (not asked for, empty, or failed) the game context states it instead, so the narrator never hears nothing of a scheduled event.
     const upcomingFb = !showBrief && view.started && view.player ? upcomingLine(narrView.daySchedule) : undefined;
     const promptView = upcomingFb ? { ...narrView, upcomingFallback: upcomingFb } : narrView;
@@ -25095,9 +25097,14 @@ export class GameSessionAdapter implements GameSession {
       band: facts.partOfDay || undefined,
       room: facts.room,
       roomName: roomRef(room, this.live?.houseTheme),
+      ...(playerOutsideNow(view) ? { playerInside: false } : {}), // S7 (ORW-1285): before the player's own entrance the block says they are outside and who is already inside, never "with you"
       zoned,
       ...(zoned ? { playerZone: this.seatedZone(this.house.player.id, room) } : {}),
-      here: facts.here.map((id) => ({ id, name: named(id), ...(zoned ? { zone: this.seatedZone(id as EntityId, room) } : {}) })),
+      here: facts.here.map((id, i) => {
+        // S7 (ORW-1285): what each one is doing now, by the Show Brief's own routine rule (played games only, at most DOING_NOW_MAX_LINES people); the brief then leaves its own list out
+        const doing = this.live?.playedGame === true && i < DOING_NOW_MAX_LINES ? doingNowOf((x) => this.routinePicks.get(x), id as EntityId, room, this.live?.timeOfDay) : undefined;
+        return { id, name: named(id), ...(zoned ? { zone: this.seatedZone(id as EntityId, room) } : {}), ...(doing ? { doingNow: doing } : {}) };
+      }),
       asleep: facts.asleep.map((id) => ({ id, name: named(id), here: this.presence?.get(id as EntityId) === room, inView: inViewIds.has(id) })),
       moves: facts.mustVoice.map((m) => {
         // S3's room event log: the cue (a render of the fixed table) and, for an arrival, where from when the player could see that room, for the SAME move.
@@ -25112,6 +25119,8 @@ export class GameSessionAdapter implements GameSession {
       inView: (wa?.nearby ?? []).filter((n) => n.present.length > 0).map((n) => ({ roomName: roomRef(n.room as Room, this.live?.houseTheme), people: n.present.filter((p) => !facts.asleep.includes(p.id)).map((p) => ({ name: p.name })) })),
       ...(view.beds ? { beds: view.beds } : {}),
       ...(wa?.privateTalk ? { privateTalk: { with: wa.privateTalk.with.name } } : {}),
+      // S7 (ORW-1285): the engine's answer to the player's call for a houseguest in this message (slice S9), in the block's own shape
+      ...((): { summon?: NonNullable<ReturnType<GameSessionAdapter["summonAnswerFor"]>> } => { const s = this.summonAnswerFor(snapshotId.slice(snapshotId.indexOf(":") + 1)); return s ? { summon: s } : {}; })(),
     });
     return {
       worldBlock: renderWorldBlock(block),
