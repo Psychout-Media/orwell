@@ -135,6 +135,7 @@ import { CUNNING, LEAKY, SEEK, SPIN } from "../../engine/copresenceSpread";
 import { tieScenes, discretionCall, type PrivateTie, type DiscretionView } from "../../engine/discretion";
 import { desireFor, mostUrgent, urgency as desireUrgency, wantScale, desireForAction, goalDriven, streakHolds, nextStreak, DESIRE, type Candidate, type Desire } from "../../engine/desireClock";
 import { decideDealConsent } from "../../engine/dealConsent";
+import { withoutDealConsent } from "../../engine/dealPitch";
 import { offerStandsAfterRefusedCounter } from "../../engine/dealCounterStands";
 import { sumVals, whyOption, type WhySink } from "../../engine/decisionWhy";
 import { weighDealBreak, decideDealBreak, isWeighableKind, renegotiatedKind } from "../../engine/dealTemptation";
@@ -25031,7 +25032,9 @@ export class GameSessionAdapter implements GameSession {
     const narrView1 = req.entranceVoiced === true && narrView0.premiere?.entrance && narrView0.premiere.entrance.stage !== "done"
       ? { ...narrView0, premiere: { ...narrView0.premiere, entrance: { ...narrView0.premiere.entrance, voiced: true as const } } }
       : narrView0;
-    const narrView = this.withPlayerAddress(narrView1, req); // ORW-1336 / ORW-1335: who the player's line is aimed at, and who it asks about
+    // ORW-1291 (TC-3.3): a turn the reading call says had no pitch carries no `dealConsent` (a presentation-only strip on the NARRATION view; the engine's consent roll itself is untouched). Absent/true => byte-identical.
+    const narrView2 = req.dealPitch === false ? withoutDealConsent(narrView1) : narrView1;
+    const narrView = this.withPlayerAddress(narrView2, req); // ORW-1336 / ORW-1335: who the player's line is aimed at, and who it asks about
     const moment = req.moment ?? view.moment;
     // #1735 (A4) — the terminal HARD-CONSTRAINTS block, a SEPARATE field from `systemPrompt` so the
     // caller (the front-end) can append it as the LAST message before generation instead of folding it

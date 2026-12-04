@@ -1211,6 +1211,18 @@ def set_entrance_voiced(user, voiced: bool) -> None:
 
 # ORW-1336 / ORW-1335: the player's own line this turn (and the story's previous reply), per user, so the moment prompt can say who the
 # line is aimed at and who it asks about. Set once per player message before the framing; cleared on a turn with no player line.
+_DEAL_PITCH: dict = {}
+
+
+def set_deal_pitch(user, value: bool | None) -> None:
+    """ORW-1291 (TC-3.3, behind ORWELL_READING_CALL): whether the reading found a deal pitch this turn. Only an explicit False is ever sent (`dealPitch`); None/True send nothing, so the request is today's. Never raises."""
+    k = str(user or "")
+    if value is False:
+        _DEAL_PITCH[k] = False
+    else:
+        _DEAL_PITCH.pop(k, None)
+
+
 _PLAYER_LINE: dict = {}
 _PLAYER_LINE_MAX = 4000
 _PREV_REPLY_MAX = 4000
@@ -1247,6 +1259,8 @@ async def get_moment_prompt(moment: str | None = None, user: str | None = None, 
         args["brief"] = brief
     if _ENTRANCE_VOICED.get(str(user or "")):
         args["entranceVoiced"] = True  # ORW-997
+    if _DEAL_PITCH.get(str(user or "")) is False:
+        args["dealPitch"] = False  # ORW-1291
     _pl = _PLAYER_LINE.get(str(user or ""))
     if _pl:
         args.update(_pl)  # ORW-1336 / ORW-1335: who the player's line is aimed at, read by the engine
