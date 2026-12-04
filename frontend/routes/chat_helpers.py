@@ -2641,15 +2641,15 @@ def veto_draw_holds_force(user) -> bool:
 
 
 def mark_pre_resolved_advance(user) -> None:
-    """Record that the pre-resolve walked a real beat for `user` this turn (#670 double-advance guard)."""
-    if user is not None:
-        _PRE_RESOLVED_ADVANCE[user] = True
+    """Record that the pre-resolve walked a real beat for `user` this turn (#670 double-advance guard). ORW-1297: keyed exactly as the agent loop consumes it (`owner or ""`), so an auth-off
+    owner (None) is marked too: before, a None owner was never marked, and the end-of-turn backstop walked a SECOND beat right after the reply, which the narrator never told."""
+    _PRE_RESOLVED_ADVANCE[user or ""] = True
 
 
 def consume_pre_resolved_advance(user) -> bool:
     """Read-and-clear the pre-resolve-advanced flag for `user` (one-shot per turn). Returns True iff the
     pre-resolve already walked a beat this turn, so the agent loop must not double-advance (#670)."""
-    return bool(_PRE_RESOLVED_ADVANCE.pop(user, False))
+    return bool(_PRE_RESOLVED_ADVANCE.pop(user or "", False))
 
 
 # Count of 409 `stale-beat` rejections the FE reconciled this process-run — a sync-spine diagnostic
