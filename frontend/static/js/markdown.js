@@ -439,7 +439,7 @@ const _REAL_NETWORKS = ['CBS', 'NBC', 'MTV', 'Netflix', 'Hulu'];
 // ORW-1305 (TC-4.6): "Fox", "ABC" and "Bravo" are ordinary words and names; they are the real network only in a network context, capitalised. PARITY-LOCKED with the Python _REAL_NETWORKS_AMBIGUOUS_RE.
 const _REAL_NETWORK_CONTEXT_RE = new RegExp(
   '\\b(?:[Oo]n|[Ww]atch(?:ed|ing)?|[Aa]ired?|[Aa]irs|[Vv]ia|[Nn]etwork|[Cc]hannel)\\s+(?:[Tt]he\\s+)?(?:Fox|ABC|Bravo)\\b'
-  + '|\\b(?:Fox|ABC|Bravo)\\s+(?:[Nn]etwork|[Nn]ews|[Cc]hannel|[Ss]tudios?|[Bb]roadcast|TV|[Tt]elevision|[Rr]eality)\\b'
+  + '|\\b(?:Fox|ABC|Bravo)\\s+(?:[Aa]s\\s+(?:[Tt]he|[Oo]ur|[Aa])\\s+(?:[Nn]etwork|[Cc]hannel|[Bb]roadcaster)|[Nn]etwork|[Nn]ews|[Cc]hannel|[Ss]tudios?|[Bb]roadcast|TV|[Tt]elevision|[Rr]eality)\\b'
 );
 const _REAL_WORLD_DENY_RE = new RegExp(
   '\\b(?:' + _REAL_HOST_SURNAMES.join('|') + ')\\b'
