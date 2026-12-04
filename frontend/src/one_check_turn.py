@@ -81,7 +81,7 @@ def _plain(snap_facts: dict, outcomes=()) -> Optional[str]:
     return one_check.plain_line(facts, "game")
 
 
-async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="") -> Verdict:
+async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="", player_msg="") -> Verdict:
     """The verdict for the whole held `draft`. `rewrite(messages) -> text` is the caller's model call (no tools, temperature 0, non-streaming; "" when it failed or asked for a tool); it is
     bounded here by REWRITE_TIMEOUT_S. The caller's `rewrite` also runs the text through the still-deleting per-chunk rules. `commit(relevant)` (ORW-1156, decision L2) is awaited BEFORE the
     check when the draft claims a bed or a room: the engine runs the player's own request, and the state is read after it (the claim facts are never findings). A Stop (cancellation) is never swallowed. pause = the game state could not be read (decision O3) or no plain line can be composed: the caller gives the
@@ -93,6 +93,7 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
     def new_ctx():
         c = one_check.CheckContext(owner, "game", reader=reader, tools_called=tools_called)
         c.alt_state, c.skip_facts = alt_state, tuple(skip_facts or ())
+        c.player_msg = str(player_msg or "")  # ORW-1249 S11: the player's own message, for the player-voice rule
         return c
     ctx = new_ctx()
     t0 = time.monotonic()
@@ -110,6 +111,10 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
     _note_rule_counts(owner, res)
     if res.result == one_check.RESULT_UNREADABLE:
         return Verdict("pause", None, 0, (), 0, check_ms, 0, 0)
+    if not res.findings and one_check.fail_closed_error(res):  # ORW-1249 S10: a promoted fail-closed rule could not judge: the draft is not shown
+        line = _plain(one_check.snapshot_facts(await ctx.snapshot(), ctx), tool_outcomes(tool_events))
+        rules = tuple(r for r in res.errors if r in one_check.FAIL_CLOSED_RULES)
+        return Verdict("plain", line, 0, rules, 0, check_ms, 0, 0) if line else Verdict("pause", None, 0, rules, 0, check_ms, 0, 0)
     if not res.findings:
         return Verdict("pass", None, 0, (), 0, check_ms, 0, 0)
     found = res.findings[:MAX_FINDINGS]
@@ -122,7 +127,7 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
         from src.tool_parsing import tool_call_opener_index
         if raw and tool_call_opener_index(raw) < 0:  # a rewrite that tries to call a tool is no rewrite
             again = await one_check.run_check(ctx, raw, attempt=1)  # same context: no second state read
-            if again.result == one_check.RESULT_PASS and not again.findings:
+            if again.result == one_check.RESULT_PASS and not again.findings and not one_check.fail_closed_error(again):
                 good = raw
     except asyncio.CancelledError:
         raise
@@ -139,7 +144,7 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
             return text, 2  # the replacement asks its own question: the ask_user one is left out (counted apart from a question that failed the check)
         cand = (text + "\n\n" + t).strip()
         again = await one_check.run_check(ctx, cand, attempt=1)
-        return (cand, 0) if again.result == one_check.RESULT_PASS and not again.findings else (text, 1)
+        return (cand, 0) if again.result == one_check.RESULT_PASS and not again.findings and not one_check.fail_closed_error(again) else (text, 1)
     if good:
         text, dropped = await with_tail(good)
         return Verdict("rewritten", text, *base, dropped)

@@ -61,6 +61,11 @@ DEFAULT_SETTINGS = {
     # (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule stays count-only and is reported beside the score. This names the
     # set; it promotes nothing by itself (promotion follows the verdict, in its own change). `role-claim` is never promoted while the judge is on.
     "game_one_check_go_live_rules": ["fact-judge", "scene-breaker"],
+
+    # ORW-1306 (TC-4.7, one check S13, DARK): with the one check active, switch OFF the stitching and continuation machinery (orphan-continuation cut, replay guard, announcement tail, the
+    # scene-cut re-voice, the quiet notools continuation) so the check's rewrite and plain line are the only remedy. OFF by default; meaningful only when
+    # `one_check_active` is true. The removal gate: one dev season with it on shows no stitched reply (TC-0.12 = 0) and rewrites under 5% (TC-0.16), then the paths are deleted.
+    "game_one_check_no_stitch": False,
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
     # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
     "act_first_enabled": True,

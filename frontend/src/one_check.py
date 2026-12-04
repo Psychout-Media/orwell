@@ -141,6 +141,25 @@ def ledger_id(rule: str) -> str:
     return "check-rewrite:" + str(rule)
 
 
+# ORW-1249 S10 (the knowledge wall's manifest joins the check's one read): a rule module may register a SIDE read, fetched once per check context alongside the state read and never again. Only
+# a context built with the default reader runs them (tests pass their own `side_readers`). A side read that fails or times out is None in `ctx.side`: the rule decides what that means.
+_SIDE_READERS: "dict[str, Callable[[Any], Any]]" = {}
+SIDE_READ_TIMEOUT_S = 2.0
+# A promoted rule in this set FAILS CLOSED: when it raises, the check cannot pass (the caller shows the plain line or the pause line, never the unjudged draft). The knowledge wall guards the
+# Vault Wall: once it defers to the check, an unjudged reply must not reach the player.
+FAIL_CLOSED_RULES = frozenset({"knowledge-wall"})
+
+
+def register_side_reader(name: str, fn: "Callable[[Any], Any]") -> None:
+    with _lock:
+        _SIDE_READERS[str(name)] = fn
+
+
+def fail_closed_error(res: "CheckResult") -> bool:
+    """True when a promoted fail-closed rule raised in this check: its verdict cannot be a pass."""
+    return any(r in FAIL_CLOSED_RULES and rule_mode(r) == MODE_FINDING for r in getattr(res, "errors", ()) or ())
+
+
 READ_TIMEOUT_S = 1.0  # one bounded read, and the one retry of up to as long again (decision O3)
 # Every top-level state field the two converted predicates read: the pre-display facts (`conflict_details` and what it calls, claim_commit) read the _STATE_FIELDS; the presence wall's
 # `_presence_facts` also reads `walkedIn` (the walk-out exemption, ORW-1077); claim_commit reads `playerBed`. `beatSeq` is for the source line. A test derives this list from the predicates' source.
@@ -167,10 +186,14 @@ class CheckContext:
     after a success or after both attempts no further read ever happens, so the second check of a turn reuses the snapshot and performs NO read. `reader(owner)` returns the state dict or None
     (sync or async); the default fetches. `tool_outcomes`: plain public results of this turn's committed tool calls (supplied by the caller, read by the frame for `result` corrections)."""
 
-    def __init__(self, owner: Any, game_mode: Any = "game", reader: Optional[Callable[[Any], Any]] = None, tools_called: Iterable[str] = (), tool_outcomes: Iterable[str] = ()):
+    def __init__(self, owner: Any, game_mode: Any = "game", reader: Optional[Callable[[Any], Any]] = None, tools_called: Iterable[str] = (), tool_outcomes: Iterable[str] = (),
+                 side_readers: "Optional[dict]" = None):
         self.owner, self.game_mode, self.tools_called = owner, game_mode, tuple(tools_called or ())
         self.tool_outcomes = tuple(str(o) for o in (tool_outcomes or ()))
         self._reader = reader or _default_reader
+        self._side_readers = side_readers if side_readers is not None else (None if reader is None else {})
+        self.side: dict = {}
+        self._side_done = False
         self._state: Any = None
         self._first = self._retried = False
         self.reads = 0
@@ -188,10 +211,34 @@ class CheckContext:
             return None
         return st if isinstance(st, dict) else None
 
+    async def _side(self) -> None:
+        if self._side_done:
+            return
+        self._side_done = True
+        import asyncio
+        if self._side_readers is None:
+            with _lock:
+                readers = dict(_SIDE_READERS)
+        else:
+            readers = dict(self._side_readers)
+
+        async def one(name, fn):
+            try:
+                v = fn(self.owner)
+                if hasattr(v, "__await__"):
+                    v = await asyncio.wait_for(v, SIDE_READ_TIMEOUT_S)
+                self.side[name] = v
+            except BaseException as e:  # failsoft-ok: a failed side read is None; the rule that needs it decides
+                if isinstance(e, (KeyboardInterrupt, SystemExit)) or type(e).__name__ == "CancelledError":
+                    raise
+                self.side[name] = None
+        await asyncio.gather(*(one(n, f) for n, f in readers.items()))
+
     async def snapshot(self) -> Optional[dict]:
         if not self._first:
             self._first = True
-            self._state = await self._try()
+            import asyncio
+            self._state, _ = await asyncio.gather(self._try(), self._side())
         return self._state
 
     async def read_again(self) -> Optional[dict]:
