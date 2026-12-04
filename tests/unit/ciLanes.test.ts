@@ -70,6 +70,7 @@ const TABLE: Array<{ name: string; paths: string[]; pr: Lane[]; push?: Lane[] }>
   { name: "/play only (frontend/web): the web lane alone", paths: ["frontend/web/src/App.tsx", "frontend/web/package-lock.json"], pr: ["web"] },
   { name: "the WebSocket route /play uses: classic lanes and web", paths: ["frontend/routes/ws_routes.py"], pr: ["engine", "frontend", "fe_render", "deploy", "web"] },
   { name: "the classic markdown module /play imports: classic lanes and web", paths: ["frontend/static/js/markdown.js"], pr: ["engine", "frontend", "fe_render", "deploy", "web"] },
+  { name: "the engine decision kinds /play's card test reads (DECISION_KINDS)", paths: ["frontend/src/orwell_engine.py"], pr: ["engine", "frontend", "fe_render", "deploy", "web"] },
   { name: "the fake model the /play smoke uses", paths: ["docs/audits/playtest-harness/fake_model_server.mjs"], pr: ["frontend", "fe_render", "web"] },
   { name: "mixed: /play + docs", paths: ["frontend/web/src/x.ts", "docs/design/fe-api-contract.md"], pr: ["web"] },
 ];
