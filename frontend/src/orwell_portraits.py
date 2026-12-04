@@ -1246,6 +1246,30 @@ def image_generation_available(user: Optional[str]) -> bool:
         return False
 
 
+# ORW-1461: `image_generation_available` is synchronous: a DB read, and per candidate model a `/models` catalog probe
+# over HTTPS (up to 5 s each, plus a fresh TLS context). Called on the event loop it froze every request: measured, the
+# fifteen authored re-shoots that fire together when cast authoring ends blocked the loop for 42.7 s with an image model
+# that needs the catalog probe. Async callers use this instead: the check runs in a worker thread, and concurrent
+# callers for the same user share ONE check (no cache across calls: the next call checks again).
+_AVAIL_INFLIGHT: dict = {}  # (event loop, user) -> the shared future
+
+
+async def image_generation_available_async(user: Optional[str]) -> bool:
+    if image_gen_disabled():
+        return False
+    key = (asyncio.get_running_loop(), _safe_user(user))
+    fut = _AVAIL_INFLIGHT.get(key)
+    if fut is None or fut.done():
+        fut = asyncio.ensure_future(asyncio.to_thread(image_generation_available, user))
+        _AVAIL_INFLIGHT[key] = fut
+
+        def _done(f, key=key):
+            if _AVAIL_INFLIGHT.get(key) is f:
+                del _AVAIL_INFLIGHT[key]
+        fut.add_done_callback(_done)
+    return bool(await asyncio.shield(fut))
+
+
 def _extract_chat_image_url(data: dict) -> Optional[str]:
     """Pull a generated image's URL (a data: URL or an https: URL) out of a chat-completions
     response — OpenRouter returns images on the assistant message: as `message.images[]`
@@ -2782,7 +2806,7 @@ async def _generate_studio_candidates(user: Optional[str], n: int = 3) -> dict:
     src = _read_intake_source(user)
     if not src:
         return {"generated": 0, "reason": "upload a photo first"}
-    if not image_generation_available(user):
+    if not await image_generation_available_async(user):
         return {"generated": 0, "reason": "no image model is configured"}
     made = 0
     for i in range(max(1, min(int(n), 4))):
@@ -2913,7 +2937,7 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
 
     # Graceful absence: don't even probe the API per houseguest if generation is off (the exact
     # player photo, if any, already landed above).
-    if not image_generation_available(user):
+    if not await image_generation_available_async(user):  # ORW-1461: off the event loop
         logger.info("[portraits] image generation unavailable — skipping cast portraits")
         if record_beats and newly_shown:
             await _record_image_beats(newly_shown, user)
@@ -3306,7 +3330,7 @@ async def dedupe_lookalikes(prompts: list, user: Optional[str],
     not the prompt, so a second pass would re-flag the same pair only if the model ignored the
     variety directive (the retry cap bounds that)."""
     offenders = find_lookalikes(prompts, LOOKALIKE_THRESHOLD)
-    if not offenders or not image_generation_available(user):
+    if not offenders or not await image_generation_available_async(user):
         return {"regenerated": 0, "regeneratedIds": [], "offenders": offenders}
 
     by_id = {}
@@ -4084,7 +4108,7 @@ async def _reconcile_user(user: Optional[str]) -> Optional[dict]:
 
     # (b) the provider gate — absence idles WITHOUT consuming the budget.
     try:
-        available = bool(image_generation_available(user))
+        available = bool(await image_generation_available_async(user))
     except Exception:  # failsoft-ok: expected-empty (an image-provider CAPABILITY probe; a probe hiccup ⇒ treat as unavailable and idle this cycle, never burning the retry budget)
         available = False
     was_available = _PROVIDER_SEEN.get(safe)
