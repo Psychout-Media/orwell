@@ -1096,6 +1096,17 @@ def main() -> int:
             # floats it back. A regression that drops the dock wiring (an in-place collapse, a
             # stranded/invisible docked window, or a re-split into two destinations) fails here,
             # not at a source grep.
+            # ORW-1506: with no game, the finale's own poll (its timer, or any orwell:gamechanged) reads /state, finds no started game and HIDES the
+            # panel; a poll that landed after the minimize click below hid the docked finale and emptied the rail (#3866's queue run: docked but
+            # visible False / railShown False, then the undock click timed out on the invisible window). For T20 and F2 the finale's two reads
+            # answer a started game with a staged finale (no finalists, so no decision card), so a poll re-renders the panel instead of hiding it.
+            _fin_state = json.dumps({"started": True})
+            _fin_body = json.dumps({"finale": {"stage": "statements", "finalists": [], "reveals": [], "asking": None}})
+
+            def _fin_json(body):
+                return lambda route: route.fulfill(status=200, content_type="application/json", body=body)
+            page.route("**/api/orwell/state", _fin_json(_fin_state))
+            page.route("**/api/orwell/finale", _fin_json(_fin_body))
             page.evaluate("window._orwellFinaleEnsure && window._orwellFinaleEnsure()")
             page.wait_for_selector("#orwell-finale", timeout=3000)
             check(page.evaluate("getComputedStyle(document.getElementById('orwell-finale')).display !== 'none'") is True,
@@ -1113,7 +1124,15 @@ def main() -> int:
             # #573: these are TRUSTED clicks on purpose — the old evaluate() clicks worked on an
             # invisible dock and masked the stranded-window trap.
             page.click("#orwell-finale .ow-min")
-            page.wait_for_timeout(400)  # the dock re-home is synchronous; a short settle for the onDock render
+            # ORW-1506: wait for the docked state itself (re-homed into the rail body, shown, rail shown), not a fixed settle; on a timeout
+            # the checks below report what the page showed.
+            try:
+                page.wait_for_function('''() => { const el = document.getElementById('orwell-finale'); const rail = document.getElementById('gadget-rail');
+                  const body = document.getElementById('gadget-rail-body');
+                  return !!el && el.classList.contains('ow-docked') && !!body && body.contains(el) && getComputedStyle(el).display !== 'none'
+                    && !!rail && !rail.hasAttribute('hidden'); }''', timeout=5000)
+            except Exception:
+                pass
             min_state = page.evaluate("""() => {
               const el = document.getElementById('orwell-finale');
               const rail = document.getElementById('gadget-rail');
@@ -1142,7 +1161,11 @@ def main() -> int:
             # Undock (⇱ float) — the single gesture back OUT — floats it; re-ensure re-shows it.
             page.click("#orwell-finale .ow-dock")
             page.evaluate("window._orwellFinaleEnsure && window._orwellFinaleEnsure()")
-            page.wait_for_timeout(250)
+            try:  # ORW-1506: wait for the floated state, not a fixed settle; the check below reports what the page showed
+                page.wait_for_function('''() => { const el = document.getElementById('orwell-finale');
+                  return !!el && getComputedStyle(el).display !== 'none' && !el.classList.contains('ow-docked'); }''', timeout=5000)
+            except Exception:
+                pass
             restored = page.evaluate("""() => {
               const el = document.getElementById('orwell-finale');
               // R5/#1416b: read the float flag via the shared helper (the key the app writes).
@@ -1216,6 +1239,8 @@ def main() -> int:
             r2 = page.evaluate("document.getElementById('orwell-finale').getBoundingClientRect().toJSON()")
             check(abs(r2["x"] - r1["x"]) < 20 and abs(r2["y"] - r1["y"]) < 20,
                   f"F2: the dragged position survives an unrelated restack ({r1['x']:.0f},{r1['y']:.0f} -> {r2['x']:.0f},{r2['y']:.0f})")
+            page.unroute("**/api/orwell/state")   # ORW-1506: the finale's reads go back to the real (no-game) app
+            page.unroute("**/api/orwell/finale")
 
             # The window KIT (Lane F / F-1): one class + one .ow-* family. Exercise a real
             # kit window end-to-end: chrome, trusted drag, Escape-parks, dock restore,
