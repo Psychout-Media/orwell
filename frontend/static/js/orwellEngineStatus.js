@@ -89,6 +89,9 @@
   const _OUTAGE_BODY = "We've lost the live feeds — the show comes back the moment the connection does.";
   const _DEGRADED_TITLE = "Big Brother's having a technical moment.";
   const _DEGRADED_BODY = "Production's on it — hang tight.";
+  // ORW-1083: a paid model provider is out of credit or running low. One plain line for whoever runs the game; the provider and amounts stay on the admin page.
+  const _PROVIDER_TITLE = "Production's running low on credit.";
+  const _PROVIDER_BODY = "A model provider is out of credit or nearly so, so replies may pause until the account is topped up.";
   // AXE-6: a browser-offline event is NOT a production-side outage — reusing the
   // _OUTAGE_* copy told the player "the show is down" when the real, actionable fact is
   // "your own connection dropped." Distinct, correctly-scoped copy for that case.
@@ -170,6 +173,8 @@
         // tool name + backend error string (MICRO-15) never reach the player banner (they remain on the
         // engine health payload / /admin/status for the operator).
         show("degraded", _DEGRADED_TITLE, _DEGRADED_BODY);
+      } else if (d.providerAlert) {
+        show("degraded", _PROVIDER_TITLE, _PROVIDER_BODY);
       } else {
         hide();
       }
