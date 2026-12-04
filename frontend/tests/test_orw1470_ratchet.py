@@ -26,11 +26,9 @@ RETRY_HANDLERS = frozenset({"strict-retry", "doubled-cap-retry", "billing-breake
 
 # handler name (or "dynamic:<file>" when the name is a variable) -> number of call sites that keep a substitute with no later retry. May only shrink.
 BASELINE = {
-    "accepted-backfill-later": 1,                              # cast-gate: non-blocking codes other than look-missing (ORW-1479)
     "committed-roster-identity": 1,                            # authoring (ORW-1481)
     "committed-roster-vocation": 1,                            # authoring (ORW-1481)
     "dealt-closed-facet": 1,                                   # authoring (ORW-1481)
-    "deterministic-check": 1,                                  # believability judge and rewrite (ORW-1479; both calls now retried inline first)
     "dynamic:src/orwell_portraits.py": 1,                      # _note_generation_failure's `corrected` argument (ORW-1485)
     "engine-version-stands": 1,                                # season checklist, after 4 persisted attempts (ORW-1486)
     "image-budget-precheck": 1,                                # portraits (ORW-1485)
