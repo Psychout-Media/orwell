@@ -529,6 +529,15 @@ def begin_turn(user: str | None) -> int:
         return 0
 
 
+def turn_open(user: str | None) -> bool:
+    """ORW-1490 - is a ledgered live-game turn open for this user right now (between `begin_turn` and `end_turn`)? Never raises."""
+    try:
+        with _LOCK:
+            return bool(_IN_TURN.get(_key(user)))
+    except Exception:  # pragma: no cover - defence in depth
+        return False
+
+
 def end_turn(user: str | None, token: int | None = None) -> None:
     """ORW-435 - close a turn window. Idempotent: closing a token twice (record_turn, then the loop's `finally`) is a no-op, and closing
     one token leaves any overlapping turn of the same user open. `token=None` closes every open window for the user. Never raises."""
