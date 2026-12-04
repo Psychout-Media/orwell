@@ -268,6 +268,8 @@ async def upgrade_tick(user, *, now: Optional[float] = None) -> str:
     if st["sig"] != sig:  # first sight, or a different season was loaded: restart the quiet window
         st.update(sig=sig, armed_at=now, next_ok_at=0.0, fails={}, retry_at={}, started_at=None,
                   done=0, failed=0, rate_limited=False, sheets={})
+    # ORW-1490: unverified photos dealt before the re-check existed get their check facts from the card, then join the re-check
+    await P.seed_legacy_rechecks(user, state.get("house") if isinstance(state.get("house"), list) else [])
     cands = stale_candidates(user, state, P.load_manifest(user))
     if not cands:
         if st["started_at"] is not None:  # this season's upgrade just finished: one line with its cost
