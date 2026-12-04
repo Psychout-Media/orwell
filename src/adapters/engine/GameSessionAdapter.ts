@@ -13343,8 +13343,12 @@ export class GameSessionAdapter implements GameSession {
       // always present after seedDiversity; the `nameGenderOf` fallback only covers a legacy missing facet
       // (and a unisex/legacy read maps to a nonbinary-coherent unisex pick — never a wrong-gender name).
       const facet = n.character.genderPresentation;
+      // ORW-1471: a nonbinary houseguest whose drawn given name reads as a man's or a woman's (allowed on purpose, owner
+      // ruling 2026-12-04) keeps that READ through the re-pick: a collision forces a new name, not a "correction" to a unisex one.
+      const readGender = nameGenderOf(given);
       const g: "man" | "woman" | "nonbinary" =
-        facet ?? (nameGenderOf(given) === "man" ? "man" : nameGenderOf(given) === "woman" ? "woman" : "nonbinary");
+        facet === "nonbinary" && readGender !== "unisex" ? readGender
+        : facet ?? (readGender === "man" ? "man" : readGender === "woman" ? "woman" : "nonbinary");
       used.delete(given); // free the colliding given before picking the replacement
       const next = pickGivenNameFor(g, rng, used);
       used.add(next);
