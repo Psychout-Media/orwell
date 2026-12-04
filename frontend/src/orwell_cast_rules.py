@@ -184,6 +184,7 @@ RULES = (
     Rule("oncamera-taken", ("onCamera",), "oncamera", "sheet", _look, repair=True),
     Rule("signature-shape", ("lookSignature",), "signature", "sheet", _look, repair=True),
     Rule("signature-hair", ("lookSignature",), "signature", "sheet", _look, repair=True),
+    Rule("signature-not-worn", ("lookSignature",), "signature", "sheet", _look, repair=True),  # ORW-1469
     # ── the look-fit family of the realism table (counted, never blocking) ──
     Rule("family", ("wardrobe", "style"), "wardrobe-real", "sheet", _P + "look_fits_life"),
     Rule("family-worn", ("wardrobe", "style"), "wardrobe-real", "sheet", _P + "look_fits_life"),
