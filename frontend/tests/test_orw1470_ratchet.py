@@ -26,11 +26,9 @@ RETRY_HANDLERS = frozenset({"strict-retry", "doubled-cap-retry", "billing-breake
 
 # handler name (or "dynamic:<file>" when the name is a variable) -> number of call sites that keep a substitute with no later retry. May only shrink.
 BASELINE = {
-    "accepted-backfill-later": 1,                              # cast-gate: non-blocking codes other than look-missing (ORW-1479)
     "committed-roster-identity": 1,                            # authoring (ORW-1481)
     "committed-roster-vocation": 1,                            # authoring (ORW-1481)
     "dealt-closed-facet": 1,                                   # authoring (ORW-1481)
-    "deterministic-check": 1,                                  # believability judge and rewrite (ORW-1479; both calls now retried inline first)
     "kept-best-photo": 1,                                      # portraits: photo still failing after its one re-shoot (ORW-1456)
     "kept-marked-unverified": 1,                               # portraits: photo check gave no verdict (ORW-1456)
     "left-for-backfill": 1,                                    # authoring (ORW-1483)

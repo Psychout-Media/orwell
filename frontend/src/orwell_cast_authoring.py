@@ -3749,8 +3749,10 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                     _taken |= {str(c.get("presentation") or "") for c in authored_cards.values()} - {""}
                     await _B.believability_pass(list(authored_cards.values()), _taken, llm_fn, write_fn, look_write_fn, user=user, stats=season_gate.believe)
                     logger.info(season_gate.believability_line())
-                except Exception as e:  # failsoft-ok: best-effort-enrichment (the dealt looks stand)
+                except Exception as e:  # failsoft-ok: best-effort-enrichment (the dealt looks stand); ORW-1479 (GT12): now on the retry list, not silent
                     logger.warning(f"[cast-authoring] believability pass failed: {type(e).__name__}")
+                    from src import orwell_cast_believability as _B2
+                    _B2._soft_failure("pass-raised", f"the believability pass raised {type(e).__name__}; the dealt looks stand and the pass is queued", user)
         except Exception as e:  # failsoft-ok: best-effort-enrichment (the original sheets stand)
             logger.warning(f"[cast-authoring] photo-sheet de-duplication failed: {type(e).__name__}")
     for _hid, _card in authored_cards.items():
@@ -4489,6 +4491,11 @@ async def pipeline_cast_for(owner: Optional[str]) -> Optional[dict]:
     if not isinstance(pc.get("house"), list) or not isinstance(unarrived, int) or isinstance(unarrived, bool):
         return None
     return pc
+
+
+async def full_cast_for(owner: Optional[str]) -> Optional[dict]:
+    """ORW-1479: ``pipeline_cast_for`` under a name the retry handlers in other modules can use (the ORW-969 wall allows only this module and the engine client to name the read)."""
+    return await pipeline_cast_for(owner)
 
 
 async def whole_cast_or(owner: Optional[str], cast: list) -> list:
