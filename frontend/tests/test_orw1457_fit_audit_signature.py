@@ -60,3 +60,15 @@ def test_a_re_ask_that_still_picks_a_full_kind_leaves_the_card_as_it_was():
     still_hair = json.dumps({"lookSignature": "a short buzz cut"})
     done, writes, asks = _run_audit([json.dumps({"misfits": []}), still_hair, still_hair])
     assert done == 0 and "npc:3" not in writes and len(asks) == 3  # bounded: one ask, one re-ask
+
+
+def test_a_refused_rewrite_logs_the_exact_rule():
+    lines = []
+    lid = ca.logger.add(lambda m: lines.append(str(m)), level="INFO")
+    try:
+        still_hair = json.dumps({"wardrobe": ["navy work jacket", "grey tee", "dark jeans"], "lookSignature": "a short buzz cut"})
+        _run_audit([json.dumps({"misfits": []}), still_hair, still_hair])
+    finally:
+        ca.logger.remove(lid)
+    hit = [ln for ln in lines if "carried nothing usable" in ln]
+    assert hit and "refused-by=wardrobe-not-asked+signature-kind-full:hair" in hit[0], hit

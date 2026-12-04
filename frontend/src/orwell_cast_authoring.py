@@ -2374,10 +2374,24 @@ async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int =
             if not any(len([h for h in held.get(c, []) if h != hid]) >= cap for c in cats):
                 new["lookSignature"] = " ".join(sig.split())[:R.SIGNATURE_MAX_CHARS]
         new = {k: ([_R.scrub_labels(x) for x in v] if isinstance(v, list) else _R.scrub_labels(v)) for k, v in new.items()}
+
+        def _why_unusable(fr, wd_):
+            """ORW-1457: the exact rule that refused each part of the reply (codes only)."""
+            why = []
+            if not (2 <= len(wd_) <= 3):
+                why.append("wardrobe-count")
+            elif _wd(card) and "wardrobe" not in reason.lower() and "fit" not in reason.lower():
+                why.append("wardrobe-not-asked")
+            sg = fr.get("lookSignature")
+            if not (isinstance(sg, str) and sg.strip()):
+                why.append("signature-missing")
+            elif _full_kinds(sg):
+                why.append("signature-kind-full:" + ",".join(_full_kinds(sg)))
+            return "+".join(why) or "none"
         if not new:
             logger.info(f"[fit-audit] rewrite for {hid} carried nothing usable (reply keys={sorted(str(k) for k in fresh)[:6]}, wardrobe pieces={len(wd)}, "
                         f"signature kinds={[c for c in _R.tag_card({'physicalCharacteristics': {'lookSignature': str(fresh.get('lookSignature') or '')}}).get('signature', []) if c != 'other']}, "
-                        f"reason={reason.split(',')[0][:40]})")
+                        f"reason={reason.split(',')[0][:40]}, refused-by={_why_unusable(fresh, wd)})")
             return None
         cand = {**card, "physicalCharacteristics": {**phys, **new}}
         bad = [c for c in look_problems(cand, card) if c != "style-wrong-family"]
