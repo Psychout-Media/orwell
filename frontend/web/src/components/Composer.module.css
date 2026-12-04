@@ -3,3 +3,5 @@
 .input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .btn { font: inherit; color: var(--on-accent); background: var(--accent); border: 0; border-radius: var(--radius-2); padding: var(--space-2) var(--space-4); cursor: pointer; min-height: 2.75rem; }
 .btn:disabled { opacity: 0.5; cursor: default; }
+.notice { display: flex; gap: var(--space-2); align-items: center; justify-content: space-between; padding: var(--space-2) var(--space-4); font-size: var(--text-sm); color: var(--text); background: var(--surface-2); border-top: 1px solid var(--border); }
+.noticeX { font: inherit; background: none; border: 0; color: var(--text-dim); cursor: pointer; min-width: 2.25rem; min-height: 2.25rem; }

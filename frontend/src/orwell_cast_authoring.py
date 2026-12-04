@@ -2346,31 +2346,50 @@ def fit_audit_messages(cards: list) -> list[dict]:
     return [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(people, ensure_ascii=False)}]
 
 
-async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int = 6) -> int:
+FIT_KIND = "fit-audit"  # ORW-1470 / ORW-1457: the retry-list kind for a cast whose fit audit did not finish (handler: `_redo_fit_audit`)
+FIT_ITEM = "cast"
+
+
+async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int = 6, *, owner: Optional[str] = None,
+                         defer: bool = True, report: Optional[dict] = None) -> int:
     """The cast-level look pass (ORW-480). ONE model call over the finished cast applies the fit rule to every person and names the cards with a
     piece that does not fit the life. Those cards, plus cards left with NO wardrobe, NO signature, or a signature whose category is full, get ONE
     field-only rewrite each (at most `limit`, in that order of importance) that must pass the look checks and the table's look-fit check. A
     rewritten wardrobe also rewrites the style line (so no style names a garment that is gone), and the rewrites are re-audited ONCE together (one
     more call): a rewrite the audit flags again gets one more attempt with that reason, then whatever passes the checks is stored with
-    `write_look_fn`. A failure at any step leaves the original look. The audit is advisory: it can miss a misfit. Returns how many cards changed.
-    Logs counts only."""
+    `write_look_fn`. The audit is advisory: it can miss a misfit. Returns how many cards changed. Logs counts only.
+
+    ORW-1470 (Kevin 12-04: "If something fails it doesn't fail and avoid. It must fail and retry."): the audit call is retried through the shared
+    policy (a raise or an unparseable reply), and whatever the pass could not finish (the audit call still failing, a planned rewrite that did not
+    land, cards past `limit`) leaves the looks as written only IN PLACE: the cast goes on the persisted retry list (FIT_KIND), whose handler runs the
+    pass again over the live cast until it finishes. `report`, when given, is filled with audit_ok / owed / overflow / rewritten (ids only)."""
     by_id = {str(c["id"]): c for c in (cards or []) if isinstance(c, dict) and c.get("id")}
     if len(by_id) < 2:
         return 0
     from src import orwell_cast_realism as _R
     flagged: list = []
-    try:
-        got = _extract_json(await llm_fn(fit_audit_messages(list(by_id.values())))) or {}
-        flagged = got.get("misfits") if isinstance(got.get("misfits"), list) else []
-    except Exception as e:  # failsoft-ok: best-effort-enrichment (the looks stand; the missing-field rewrites below still run)
-        logger.info(f"[fit-audit] audit call failed: {type(e).__name__}")
+
+    async def _audit_call(note):
+        msgs = fit_audit_messages(list(by_id.values()))
+        return _extract_json(await llm_fn(msgs + ([{"role": "user", "content": note}] if note else [])))
+    _defer = RP.Defer(FIT_KIND, owner, FIT_ITEM, substitute="looks-as-written") if defer else None
+    _ar = await RP.run_with_retry(_audit_call, step="cast-authoring:fit-audit-call", check=lambda g: None if isinstance(g, dict) else "unparseable",
+                                  owner=owner, item=FIT_ITEM, defer=_defer)
+    if _ar.ok:
+        flagged = _ar.value.get("misfits") if isinstance(_ar.value.get("misfits"), list) else []
+    else:
+        logger.info(f"[fit-audit] audit call failed after {_ar.attempts} attempt(s): {_ar.reason}")  # the missing-field rewrites below still run
     jobs: list = []  # (hid, reason)
     seen: set = set()
+    overflow: list = []  # ORW-1470: cards that needed a rewrite past `limit`; the retry list runs the pass again for them
 
     def add(hid, reason):
-        if hid in by_id and hid not in seen and len(jobs) < limit:
+        if hid in by_id and hid not in seen:
             seen.add(hid)
-            jobs.append((hid, reason))
+            if len(jobs) < limit:
+                jobs.append((hid, reason))
+            else:
+                overflow.append(hid)
 
     def _pc(c):
         return c.get("physicalCharacteristics") if isinstance(c.get("physicalCharacteristics"), dict) else {}
@@ -2502,7 +2521,7 @@ async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int =
     for hid, reason in jobs:
         try:
             new = await propose(hid, reason)
-        except Exception as e:  # failsoft-ok: best-effort-enrichment (the original look stands)
+        except Exception as e:  # failsoft-ok: the look as written stands in place; the card is owed and the retry list runs the pass again
             logger.info(f"[fit-audit] rewrite skipped for {hid}: {type(e).__name__}")
             continue
         if new:
@@ -2523,22 +2542,31 @@ async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int =
                         cands[hid] = (cands[hid][0], retry)
                     else:
                         del cands[hid]  # the original look stands rather than a second misfit
-        except Exception as e:  # failsoft-ok: best-effort-enrichment (the first rewrites stand)
+        except Exception as e:  # failsoft-ok: the first rewrites stand (each passed the look checks); the retry list audits the cast again
             logger.info(f"[fit-audit] re-audit skipped: {type(e).__name__}")
     done = 0
+    rewritten: list = []
     for hid, (_, new) in cands.items():
         try:
             res = await write_look_fn(hid, new)
-        except Exception as e:  # failsoft-ok: best-effort-enrichment (the original look stands)
+        except Exception as e:  # failsoft-ok: the look as written stands in place; the card is owed and the retry list runs the pass again
             logger.info(f"[fit-audit] write skipped for {hid}: {type(e).__name__}")
             continue
         if isinstance(res, dict) and res.get("accepted"):
             by_id[hid]["physicalCharacteristics"] = {**_pc(by_id[hid]), **new}
             done += 1
+            rewritten.append(hid)
             logger.info(f"[fit-audit] look rewritten for {hid} ({','.join(new)})")
         else:
             logger.info(f"[fit-audit] write for {hid} not accepted: {(res or {}).get('reason') if isinstance(res, dict) else type(res).__name__}")
-    logger.info(f"[fit-audit] rewritten={done} of {len(jobs)}")
+    owed = [hid for hid, _ in jobs if hid not in rewritten]
+    logger.info(f"[fit-audit] rewritten={done} of {len(jobs)}" + (f" owed={len(owed)}" if owed else "") + (f" over-limit={len(overflow)}" if overflow else ""))
+    if report is not None:
+        report.update(audit_ok=_ar.ok, owed=list(owed), overflow=list(overflow), rewritten=list(rewritten))
+    if defer and (owed or overflow) and not _ar.deferred:
+        RP.defer_now("cast-authoring:fit-audit", f"{len(owed)} planned rewrite(s) did not land and {len(overflow)} card(s) were past the limit; "
+                     "the looks as written stand in place; on the retry list", kind=FIT_KIND, owner=owner, item=FIT_ITEM,
+                     payload={"cards": (owed + overflow)[:30]}, substitute="looks-as-written", reason="rewrites-owed")
     return done
 
 
@@ -2806,9 +2834,11 @@ def parse_authored_profile(text: str, houseguest_id: str) -> Optional[dict]:
         if _is_reasonable_name(name):
             out["name"] = name
         else:
+            # ORW-1458 / ORW-1470 (audit AU10): not a substitute. Every rostered houseguest already carries its committed name and the writer is
+            # told to KEEP it, so a refused name loses nothing: the committed name is the right answer, not a floor.
             logger.warning(
-                f"[cast-authoring] unreasonable name for {houseguest_id} ({name!r}) — "
-                "dropping so the corpus name stands")
+                f"[cast-authoring] name refused by the name check for {houseguest_id} ({name!r}) — "
+                "not forwarded; the committed name stands (the writer is told to keep it)")
 
     if isinstance(obj.get("biography"), str) and obj["biography"].strip():
         bio = obj["biography"].strip()
@@ -3712,7 +3742,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             # is the next-season holding store (`live_look_sink=False`, no `look_write_fn`) skips the pass: there is no
             # holding-store look write, and a live write would put next-season sheets on the running season's cards.
             if look_write_fn is not None:
-                await fit_audit_pass(list(authored_cards.values()), llm_fn, look_write_fn)  # ORW-480: the cast-level look-fits-life audit
+                await fit_audit_pass(list(authored_cards.values()), llm_fn, look_write_fn, owner=user)  # ORW-480: the cast-level look-fits-life audit
                 try:  # ORW-563: ONE batched believability judgement per cast (a far outlier is re-picked and its clothes rewritten)
                     from src import orwell_cast_believability as _B
                     _taken = {str(c.get("presentation") or "") for c in (cast or []) if isinstance(c, dict)} - {""}
@@ -5084,3 +5114,41 @@ async def _redo_look_card(owner, hid, payload) -> None:
 
 
 RP.register_handler(LOOK_KIND, _redo_look_card)
+
+
+async def _redo_fit_audit(owner, item, payload) -> None:
+    """ORW-1470 / ORW-1457: the retry-list handler for a cast whose fit audit did not finish (the audit call kept failing, a planned rewrite did
+    not land, or cards were past the job limit). It runs the same pass again over the live cast, storing through the engine's look-only write, and
+    asks for a new photo of every card it rewrote. It returns when the pass finished (the audit answered and every planned rewrite landed) and
+    raises ``RetryFailure`` otherwise, so the worker backs off up to its named cap."""
+    state = await pipeline_cast_for(owner)
+    if state is None:
+        raise RP.RetryFailure("no-cast")
+    if not isinstance(state, dict) or state.get("started") is False:
+        raise RP.Obsolete()
+    cards = [h for h in (state.get("house") if isinstance(state.get("house"), list) else [])
+             if isinstance(h, dict) and h.get("id") and h.get("id") != "player"]
+    if len(cards) < 2:
+        raise RP.Obsolete()
+    llm_fn = await resolve_authoring_llm_fn(owner)
+    if llm_fn is None:
+        raise RP.RetryFailure("no-model")
+    from src import orwell_engine
+
+    async def _write(h: str, fields: dict) -> dict:
+        return await orwell_engine.record_look_extras(h, fields, user=owner)
+    rep: dict = {}
+    await fit_audit_pass(cards, llm_fn, _write, owner=owner, defer=False, report=rep)
+    for hid in rep.get("rewritten") or []:
+        try:  # the photo was shot from the look before this rewrite: shoot it again from the new one
+            from src import orwell_portraits
+            orwell_portraits.kickoff_authored_reshoot(str(hid), owner)
+        except Exception as e:  # failsoft-ok: the look is stored; the kick is logged and the portrait reconciler checks faces again
+            logger.info(f"[fit-audit] re-shoot kick for {hid} failed: {type(e).__name__}")
+    if not rep.get("audit_ok"):
+        raise RP.RetryFailure("audit-call")
+    if rep.get("owed") or rep.get("overflow"):
+        raise RP.RetryFailure("rewrites-owed")
+
+
+RP.register_handler(FIT_KIND, _redo_fit_audit)
