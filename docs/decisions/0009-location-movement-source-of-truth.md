@@ -180,6 +180,7 @@ snapshot skew:
    **engine records it** and keeps only the seeded baseline for calibration. The acceptance test is
    simply *consistent and dynamic* (PO: *"ultimately doesn't matter as long as it's consistent and
    dynamic"*). Confirms the ADR-0003/0005 lean.
+   *(ORW-1260, TC-0.1: owner ruling 1 is replaced by ADR 0023 principle 4: who places houseguests is one rule: the engine decides, the narrator voices. The narrated-arrivals-dropped-unless-summoned reversal in `agent_loop` (`_auto_move_npc`) had no decision record before 0023.)*
 2. **Enforcement strength (D3)?** → **Hard-fold, under an overriding "no visible historic conflicts"
    constraint** (PO: *"Hard-fold… we can't have visible historic conflicts"*). A legal narrated move
    is recorded into `presence` immediately, so the board agrees by the time the player reads the
