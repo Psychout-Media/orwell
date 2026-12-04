@@ -4,8 +4,11 @@
 wall's own per-game manifest as it last read it (`_KW_SEALED_CACHE`, Vault-free: the player's own knowledge and the holder names); the speakers are the active roster from the board built from the
 check's snapshot. No read of its own: with no manifest in memory there is nothing to count.
 
-The wall itself does NOT defer to the check in this slice, even once the rule is promoted: it reads the manifest fresh each turn and a missed leak is a Vault-Wall failure, so it keeps cutting until the
-manifest is part of the check's one read. Retiring the cut is S13 (ORW-1306, TC-4.7).
+The manifest is part of the check's one read: a side read (`one_check.register_side_reader`) fetches it once per check, alongside the state read, through the wall's own fetch (TTL-cached, fail-closed,
+keep-last-good). The speakers are the union of the snapshot's roster and the wall's own (`_kw_active_names`), so the rule never sees fewer houseguests than the wall would.
+Once the rule is promoted, the wall defers to the check while the check judges the reply (a leak is then a finding: one rewrite, re-checked, else the plain line), and the rule FAILS CLOSED
+(`one_check.FAIL_CLOSED_RULES`): with no manifest at all (the read failed and nothing was ever read) it raises, and a check in which it raised cannot pass. In count mode the wall still cuts.
+Retiring the cut entirely is S13 (ORW-1306, TC-4.7).
 
 The other two S10 rules (count mode, same content-free kind) call the replacing screens in report mode, so nothing is counted, logged or replaced:
 - `invented-confession`: a houseguest voicing a first-person confession with no engine disclosure this turn (N-17, `screen_invented_confession`).
@@ -21,19 +24,45 @@ TELL = "tell-faithfulness"
 RULES = (RULE, CONFESSION, TELL)
 
 
+SIDE = "sealed"
+
+
+class ManifestUnreadable(RuntimeError):
+    """The sealed manifest could not be read this check and nothing was ever read before: the rule cannot judge, and fails closed."""
+
+
+def _manifest(ctx) -> list:
+    """The sealed manifest for this check: the side read's answer; on a failed side read the wall's last good manifest; with neither, ManifestUnreadable. A context that ran no side read
+    (a test reader) uses the wall's cache as it stands, empty when there is none."""
+    from routes import chat_helpers as ch
+    side = getattr(ctx, "side", None) or {}
+    if SIDE in side and side[SIDE] is not None:
+        return list(side[SIDE] or [])
+    cached = ch._KW_SEALED_CACHE.get(ch._kw_key(ctx.owner))
+    if cached:
+        return list(cached[1] or [])
+    if SIDE in side:
+        raise ManifestUnreadable()
+    return []
+
+
+async def _read_manifest(owner):
+    from routes import chat_helpers as ch
+    return await ch.fetch_sealed_from_house(owner)
+
+
 def knowledge_hits(text, snap, ctx):
     from routes import chat_helpers as ch
     from src.one_check_rules.outcome import _sentences
     from src.one_check_rules.scene import live_signature
-    cached = ch._KW_SEALED_CACHE.get(ch._kw_key(ctx.owner))
-    facts = cached[1] if cached else []
+    facts = _manifest(ctx)
     if not facts:
         return []
     norm = ch._kw_content_norm(text or "")
     if not any(sig and sig in norm for f in facts for sig in f.get("signatures") or []):
         return []
     live = live_signature(snap) or {}
-    names = [str(n).strip() for n in (live.get("activeNames") or []) if str(n).strip()]
+    names = list(dict.fromkeys([str(n).strip() for n in (live.get("activeNames") or []) if str(n).strip()] + list(ch._kw_active_names(ctx.owner) or [])))
     if not names:
         return []
     out = []
@@ -75,6 +104,7 @@ def tell_hits(text, snap, ctx):
 
 
 def register() -> None:
+    one_check.register_side_reader(SIDE, _read_manifest)
     one_check.register_rule(RULE, "knowledge", knowledge_hits, mode=one_check.MODE_COUNT)
     one_check.register_rule(CONFESSION, "knowledge", confession_hits, mode=one_check.MODE_COUNT)
     one_check.register_rule(TELL, "knowledge", tell_hits, mode=one_check.MODE_COUNT)

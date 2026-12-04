@@ -1,5 +1,6 @@
-"""ORW-1249 one check S10: the knowledge wall is a rule of the one check, in COUNT mode with a content-free correction. It reads the wall's own manifest from memory and the speakers from the
-snapshot's board; it makes no read of its own. The wall keeps cutting even when the rule is promoted (a missed leak is a Vault-Wall failure). Invented names and an invented sealed phrase."""
+"""ORW-1249 one check S10: the knowledge wall is a rule of the one check, in COUNT mode with a content-free correction (speakers from the snapshot's board and the wall's own roster). In count
+mode the wall keeps cutting; the deferral to a promoted rule lives in the agent loop's guard wrapper, never in the wall's screen (see test_orw1249_one_check_s10_wall_in_check.py). Invented names and
+an invented sealed phrase."""
 import asyncio
 
 import pytest
@@ -62,7 +63,7 @@ def test_no_manifest_in_memory_or_no_roster_counts_nothing(monkeypatch):
     assert not _check(LEAK, monkeypatch, board=None)
 
 
-def test_the_wall_has_no_deferral_to_the_check():
+def test_the_wall_screen_itself_has_no_deferral_the_guard_wrapper_holds_it():
     import inspect
     from routes import chat_helpers as ch
     assert "_oc_defers" not in inspect.getsource(ch.screen_knowledge_wall)

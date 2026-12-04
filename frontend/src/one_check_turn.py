@@ -95,6 +95,10 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
     check_ms = int((time.monotonic() - t0) * 1000)
     if res.result == one_check.RESULT_UNREADABLE:
         return Verdict("pause", None, 0, (), 0, check_ms, 0, 0)
+    if not res.findings and one_check.fail_closed_error(res):  # ORW-1249 S10: a promoted fail-closed rule could not judge: the draft is not shown
+        line = _plain(one_check.snapshot_facts(await ctx.snapshot(), ctx), tool_outcomes(tool_events))
+        rules = tuple(r for r in res.errors if r in one_check.FAIL_CLOSED_RULES)
+        return Verdict("plain", line, 0, rules, 0, check_ms, 0, 0) if line else Verdict("pause", None, 0, rules, 0, check_ms, 0, 0)
     if not res.findings:
         return Verdict("pass", None, 0, (), 0, check_ms, 0, 0)
     found = res.findings[:MAX_FINDINGS]
@@ -107,7 +111,7 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
         from src.tool_parsing import tool_call_opener_index
         if raw and tool_call_opener_index(raw) < 0:  # a rewrite that tries to call a tool is no rewrite
             again = await one_check.run_check(ctx, raw, attempt=1)  # same context: no second state read
-            if again.result == one_check.RESULT_PASS and not again.findings:
+            if again.result == one_check.RESULT_PASS and not again.findings and not one_check.fail_closed_error(again):
                 good = raw
     except asyncio.CancelledError:
         raise
@@ -124,7 +128,7 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
             return text, 2  # the replacement asks its own question: the ask_user one is left out (counted apart from a question that failed the check)
         cand = (text + "\n\n" + t).strip()
         again = await one_check.run_check(ctx, cand, attempt=1)
-        return (cand, 0) if again.result == one_check.RESULT_PASS and not again.findings else (text, 1)
+        return (cand, 0) if again.result == one_check.RESULT_PASS and not again.findings and not one_check.fail_closed_error(again) else (text, 1)
     if good:
         text, dropped = await with_tail(good)
         return Verdict("rewritten", text, *base, dropped)

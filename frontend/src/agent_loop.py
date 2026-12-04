@@ -8242,7 +8242,7 @@ def _mirror_confession_replace(round_response: str, ops) -> str:
     return round_response
 
 
-async def _knowledge_wall_guard(text: str, owner) -> str:
+async def _knowledge_wall_guard(text: str, owner, oc_defer: bool = False) -> str:
     """A0 — the PRE-EMISSION knowledge-wall scan, applied to already-leak-scrubbed + outcome-guarded
     text just before it streams. Drops any sentence that puts the player's SEALED content (the always-
     walled Diary-Room class) in a houseguest's mouth — a structural Vault-Wall leak with no in-game
@@ -8251,6 +8251,8 @@ async def _knowledge_wall_guard(text: str, owner) -> str:
     fail-open by construction. Fires single-tenant too (`owner` None ⇒ the desync key falls back to the
     canonical game-session id, NAR-1-safe). Any hiccup returns the text unchanged."""
     if not text:
+        return text
+    if oc_defer and _oc_defers("knowledge-wall"):  # ORW-1249 S10: the one check judges this reply with the manifest in its one read; a leak is a finding (rewrite, else the plain line), and the check fails closed
         return text
     try:
         from routes import chat_helpers
@@ -11205,7 +11207,7 @@ async def _stream_agent_loop_impl(
         cf_text, _ops = await _confession_guard(guarded.text, owner, _pv_msg)
         from src.player_voice_guard import PlayerVoiceState as _PVS2
         pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, (_PVS2() if _pv_state is not None else None), False)  # a FRESH carry: the draft's open quote and recent words are not the rewrite's
-        shown = await _knowledge_wall_guard(pv_text, owner)
+        shown = await _knowledge_wall_guard(pv_text, owner, oc_defer=True)  # the rewrite is re-checked
         seam = _speaker_turns.TurnSeam()
         shown, rr = _turn_seam_apply(seam, clean, shown or "", rr, owner)
         held, rr = _turn_seam_release(seam, rr, owner)
@@ -12442,7 +12444,7 @@ async def _stream_agent_loop_impl(
                                     _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
                                     round_response = _mirror_confession_replace(round_response, _pv_ops)
                                     _guarded = _guarded._replace(text=_pv_text)
-                                    _guarded_text = await _knowledge_wall_guard(_guarded.text, owner)
+                                    _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
                                     _pw_in = _guarded_text
                                     if not (_oc_on and not _oc_done):  # ORW-1249: before the check the wall only REPORTS (the check runs it over the whole reply); after it, prose of the same turn is cut as today
                                         _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
@@ -12795,7 +12797,7 @@ async def _stream_agent_loop_impl(
                 _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
                 round_response = _mirror_confession_replace(round_response, _pv_ops)
                 _guarded = _guarded._replace(text=_pv_text)
-                _guarded_text = await _knowledge_wall_guard(_guarded.text, owner)
+                _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
                 _pw_in_f = _guarded_text
                 if not (_oc_on and not _oc_done):  # ORW-1249
                     _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
