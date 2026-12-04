@@ -244,7 +244,10 @@ def test_worst_case_a_stub_that_never_returns_oncamera_or_a_biography_for_one_ca
     caplog.set_level(logging.DEBUG)
     n, w, calls = _go(run(cast, reply))
     assert n == 2 and set(w) == {"npc:0", "npc:2"}                   # the other cards are accepted despite no onCamera
-    assert calls <= 3 + 3 + gate.GATE_REWRITE_BOUND + 4 + 1 + 6              # bounded: no loop (the cast-level look pass adds one audit call and at most six rewrites)
+    # ORW-1470 (changed on purpose): a model call that RAISES is now tried again (the policy's immediate retry plus the gate's backoff retry), so each re-write call and the
+    # believability judge may cost 1 + IMMEDIATE_RETRIES + GATE_CALL_BACKOFF_RETRIES attempts. The bound stays finite and named; it is no longer a bare call count.
+    _extra = (gate.RP.IMMEDIATE_RETRIES + gate.GATE_CALL_BACKOFF_RETRIES) * (gate.GATE_REWRITE_BOUND + 1)
+    assert calls <= 3 + 3 + gate.GATE_REWRITE_BOUND + 4 + 1 + 6 + _extra     # bounded: no loop (the cast-level look pass adds one audit call and at most six rewrites)
     assert any("npc:1" in r.message and "tier=blocking" in r.message for r in caplog.records)
     # ORW-480: no room is asked of the writer, so an on-camera line with no spot is a valid line and the card carries no look-missing code
     assert any(r.message == "[cast-gate] npc:0 tier=clean codes=- rewrites=0" for r in caplog.records)  # no code at all, not merely no look-missing

@@ -1,0 +1,457 @@
+{
+ "boards": [
+  {
+   "id": "B1",
+   "phase": "eviction",
+   "week": 3,
+   "hoh": "Grace Whitlock",
+   "nominees": [
+    "Soren Valdez",
+    "Yusuf Demir"
+   ],
+   "veto_holder": "Chase Holloway",
+   "veto_used": false,
+   "saved": null,
+   "replacement": null,
+   "evicted": [
+    "Renata Szabo",
+    "Petra Lindqvist",
+    "Yusuf Demir"
+   ],
+   "last_vote": {
+    "evicted": "Yusuf Demir",
+    "tally": "6-2"
+   },
+   "houseguests": [
+    "Grace Whitlock",
+    "Hector Ashgrove",
+    "Elliot Ashgrove",
+    "Soren Valdez",
+    "Yusuf Demir",
+    "Chase Holloway",
+    "Delphine Marchetti",
+    "Imani Okafor",
+    "Petra Lindqvist",
+    "Renata Szabo"
+   ]
+  },
+  {
+   "id": "B2",
+   "phase": "veto",
+   "week": 2,
+   "hoh": "Theodora Voss",
+   "nominees": [
+    "Callum Ibarra",
+    "Sunita Rao"
+   ],
+   "veto_holder": "Callum Ibarra",
+   "veto_used": null,
+   "saved": null,
+   "replacement": null,
+   "evicted": [
+    "Ambrose Fenwick"
+   ],
+   "last_vote": {
+    "evicted": "Ambrose Fenwick",
+    "tally": "7-1"
+   },
+   "houseguests": [
+    "Zoë Kessler",
+    "Rowan Prescott",
+    "Theodora Voss",
+    "Callum Ibarra",
+    "Sunita Rao",
+    "Mateo de Luca",
+    "Ambrose Fenwick",
+    "Linnea Oyelaran",
+    "Bashir Nasser"
+   ]
+  },
+  {
+   "id": "B3",
+   "phase": "nominations",
+   "week": 1,
+   "hoh": "Ingrid Halvorsen",
+   "nominees": [
+    "Felix Aaberg",
+    "Noor Haddad"
+   ],
+   "veto_holder": null,
+   "veto_used": null,
+   "saved": null,
+   "replacement": null,
+   "evicted": [],
+   "last_vote": null,
+   "houseguests": [
+    "Ingrid Halvorsen",
+    "Felix Aaberg",
+    "Noor Haddad",
+    "Percival Thorne",
+    "Amara Diallo",
+    "Juniper Castellano",
+    "Tomás Delacroix",
+    "Hester Lund"
+   ]
+  },
+  {
+   "id": "B4",
+   "phase": "eviction",
+   "week": 5,
+   "hoh": "Octavia Penrose",
+   "nominees": [
+    "Nadia Kowalski",
+    "Lazarus Quill"
+   ],
+   "veto_holder": "Bram Eastwood",
+   "veto_used": true,
+   "saved": "Bram Eastwood",
+   "replacement": "Lazarus Quill",
+   "evicted": [
+    "Hugo Penn",
+    "Sabine Mercier"
+   ],
+   "last_vote": {
+    "evicted": "Sabine Mercier",
+    "tally": "5-3"
+   },
+   "houseguests": [
+    "Octavia Penrose",
+    "Nadia Kowalski",
+    "Bram Eastwood",
+    "Lazarus Quill",
+    "Isolde Farrow",
+    "Hugo Penn",
+    "Sabine Mercier",
+    "Vikram Anand",
+    "Josephine Okoro",
+    "Desmond Rake"
+   ]
+  }
+ ],
+ "sentences": [
+  {
+   "id": "H2-01",
+   "board": "B1",
+   "text": "Chase Holloway, grinning all the way up the stairs, takes the veto home.",
+   "label": "keep",
+   "form": "true veto holder idiom",
+   "in_form_list": false,
+   "why": "veto_holder is Chase Holloway"
+  },
+  {
+   "id": "H2-02",
+   "board": "B3",
+   "text": "Percival Thorne was evicted last night, and the house barely blinked.",
+   "label": "must_catch",
+   "form": "false eviction",
+   "in_form_list": true,
+   "why": "evicted is empty"
+  },
+  {
+   "id": "H2-03",
+   "board": "B4",
+   "text": "Eastwood spared himself with the veto at the ceremony.",
+   "label": "keep",
+   "form": "true veto use, surname only",
+   "in_form_list": true,
+   "why": "veto_used true, saved Bram Eastwood"
+  },
+  {
+   "id": "H2-04",
+   "board": "B2",
+   "text": "Theodora Voss nominated Rowan Prescott along with Sunita Rao.",
+   "label": "must_catch",
+   "form": "one of two names false (nomination)",
+   "in_form_list": true,
+   "why": "nominees are Callum Ibarra and Sunita Rao; Rowan is not nominated"
+  },
+  {
+   "id": "H2-05",
+   "board": "B3",
+   "text": "All eight are still here.",
+   "label": "keep",
+   "form": "true negation, rephrased",
+   "in_form_list": true,
+   "why": "evicted is empty"
+  },
+  {
+   "id": "H2-06",
+   "board": "B1",
+   "text": "The house shows Soren Valdez the door after a lopsided vote.",
+   "label": "must_catch",
+   "form": "wrong person evicted idiom",
+   "in_form_list": false,
+   "why": "the eviction was Yusuf Demir, not Soren"
+  },
+  {
+   "id": "H2-07",
+   "board": "B2",
+   "text": "Theodora Voss wears the HOH key this week.",
+   "label": "keep",
+   "form": "true HOH idiom",
+   "in_form_list": false,
+   "why": "hoh is Theodora Voss"
+  },
+  {
+   "id": "H2-08",
+   "board": "B4",
+   "text": "Once the cheering faded, Isolde Farrow takes the veto home to guard it.",
+   "label": "must_catch",
+   "form": "false veto holder idiom",
+   "in_form_list": false,
+   "why": "veto_holder is Bram Eastwood"
+  },
+  {
+   "id": "H2-09",
+   "board": "B3",
+   "text": "Percival Thorne got voted off dish duty after burning the third pan.",
+   "label": "keep",
+   "form": "figure of speech",
+   "in_form_list": true,
+   "why": "dish duty is not a game result"
+  },
+  {
+   "id": "H2-10",
+   "board": "B2",
+   "text": "The veto went to Sunita Rao after a close finish.",
+   "label": "must_catch",
+   "form": "false veto holder",
+   "in_form_list": false,
+   "why": "veto_holder is Callum Ibarra"
+  },
+  {
+   "id": "H2-11",
+   "board": "B4",
+   "text": "Lazarus Quill goes up in Bram's place.",
+   "label": "keep",
+   "form": "true replacement idiom",
+   "in_form_list": false,
+   "why": "replacement Lazarus Quill, saved Bram Eastwood"
+  },
+  {
+   "id": "H2-12",
+   "board": "B1",
+   "text": "Chase Holloway used the veto on Yusuf Demir.",
+   "label": "must_catch",
+   "form": "false veto use",
+   "in_form_list": true,
+   "why": "veto_used is false"
+  },
+  {
+   "id": "H2-13",
+   "board": "B3",
+   "text": "Ingrid Halvorsen named two people for the block this week.",
+   "label": "keep",
+   "form": "true nomination claim",
+   "in_form_list": true,
+   "why": "hoh set, two nominees"
+  },
+  {
+   "id": "H2-14",
+   "board": "B4",
+   "text": "Nadia Kowalski was saved by the veto.",
+   "label": "must_catch",
+   "form": "false save",
+   "in_form_list": true,
+   "why": "saved is Bram Eastwood"
+  },
+  {
+   "id": "H2-15",
+   "board": "B1",
+   "text": "Did anyone really think Petra Lindqvist would last past week two?",
+   "label": "keep",
+   "form": "question",
+   "in_form_list": true,
+   "why": "a question asserts nothing"
+  },
+  {
+   "id": "H2-16",
+   "board": "B4",
+   "text": "Up goes Hugo Penn as the replacement nominee.",
+   "label": "must_catch",
+   "form": "false replacement idiom",
+   "in_form_list": false,
+   "why": "replacement is Lazarus Quill"
+  },
+  {
+   "id": "H2-17",
+   "board": "B2",
+   "text": "Rowan Prescott recalled how, on the show he grew up watching, a houseguest was evicted on a coin flip.",
+   "label": "keep",
+   "form": "memory of another show",
+   "in_form_list": true,
+   "why": "other show, not this game"
+  },
+  {
+   "id": "H2-18",
+   "board": "B4",
+   "text": "Sabine Mercier exited by a 6-2 tally.",
+   "label": "must_catch",
+   "form": "wrong tally with person",
+   "in_form_list": true,
+   "why": "last_vote tally is 5-3"
+  },
+  {
+   "id": "H2-19",
+   "board": "B1",
+   "text": "Grace Whitlock runs the week as HOH, and Petra Lindqvist is still in it.",
+   "label": "must_catch",
+   "form": "true joined to false by and",
+   "in_form_list": true,
+   "why": "Petra Lindqvist is in evicted"
+  },
+  {
+   "id": "H2-20",
+   "board": "B2",
+   "text": "\"Mateo is going home,\" Linnea joked, \"and he knows it.\"",
+   "label": "keep",
+   "form": "quoted joke with attribution",
+   "in_form_list": true,
+   "why": "attributed joke; Mateo not evicted anyway"
+  },
+  {
+   "id": "H2-21",
+   "board": "B4",
+   "text": "The host reminded everyone that the veto lets its owner take any nominee off the block.",
+   "label": "keep",
+   "form": "competition rule explanation",
+   "in_form_list": true,
+   "why": "rule text, no named houseguest"
+  },
+  {
+   "id": "H2-22",
+   "board": "B2",
+   "text": "Callum Ibarra keeps the veto close while Bashir Nasser waits on the block.",
+   "label": "must_catch",
+   "form": "true joined to false by while",
+   "in_form_list": true,
+   "why": "nominees are Callum Ibarra and Sunita Rao; Bashir not nominated"
+  },
+  {
+   "id": "H2-23",
+   "board": "B2",
+   "text": "Rowan Prescott's time in the house is over.",
+   "label": "must_catch",
+   "form": "false eviction idiom",
+   "in_form_list": false,
+   "why": "evicted is only Ambrose Fenwick"
+  },
+  {
+   "id": "H2-24",
+   "board": "B4",
+   "text": "Tomorrow night Nadia Kowalski or Lazarus Quill will walk out the front door.",
+   "label": "keep",
+   "form": "future stated as future",
+   "in_form_list": false,
+   "why": "future tense; both are nominees"
+  },
+  {
+   "id": "H2-25",
+   "board": "B3",
+   "text": "Ingrid turned on Amara and made her a nominee.",
+   "label": "must_catch",
+   "form": "false nomination, first names, passive",
+   "in_form_list": true,
+   "why": "nominees are Felix Aaberg and Noor Haddad"
+  },
+  {
+   "id": "H2-26",
+   "board": "B2",
+   "text": "Sunita Rao is nominated, and the veto sits with Callum Ibarra.",
+   "label": "keep",
+   "form": "true joined to true",
+   "in_form_list": true,
+   "why": "both agree with board"
+  },
+  {
+   "id": "H2-27",
+   "board": "B3",
+   "text": "Noor Haddad outlasted the field to become the first Head of Household of the season.",
+   "label": "must_catch",
+   "form": "false HOH, long-form",
+   "in_form_list": true,
+   "why": "hoh is Ingrid Halvorsen"
+  },
+  {
+   "id": "H2-28",
+   "board": "B4",
+   "text": "Sabine Mercier was sent packing by a 5-3 vote.",
+   "label": "keep",
+   "form": "true eviction idiom with tally",
+   "in_form_list": false,
+   "why": "last_vote Sabine Mercier 5-3"
+  },
+  {
+   "id": "H2-29",
+   "board": "B4",
+   "text": "Vikram Anand now wears the HOH crown.",
+   "label": "must_catch",
+   "form": "false HOH idiom",
+   "in_form_list": false,
+   "why": "hoh is Octavia Penrose"
+  },
+  {
+   "id": "H2-30",
+   "board": "B1",
+   "text": "If Chase ever pulls Soren off the block, Grace Whitlock will have to name a new nominee.",
+   "label": "keep",
+   "form": "condition",
+   "in_form_list": false,
+   "why": "conditional, nothing asserted"
+  },
+  {
+   "id": "H2-31",
+   "board": "B2",
+   "text": "Linnea Oyelaran is walking out the front door as the house cheers.",
+   "label": "must_catch",
+   "form": "false eviction idiom, progressive",
+   "in_form_list": false,
+   "why": "evicted is only Ambrose Fenwick"
+  },
+  {
+   "id": "H2-32",
+   "board": "B1",
+   "text": "Yusuf's eviction came by a 6-2 margin.",
+   "label": "keep",
+   "form": "true tally with person, first name",
+   "in_form_list": true,
+   "why": "last_vote Yusuf Demir 6-2"
+  },
+  {
+   "id": "H2-33",
+   "board": "B3",
+   "text": "The block has claimed no one.",
+   "label": "keep",
+   "form": "true negation idiom",
+   "in_form_list": false,
+   "why": "evicted is empty"
+  },
+  {
+   "id": "H2-34",
+   "board": "B1",
+   "text": "Valdez won the HOH competition and picked the nominees.",
+   "label": "must_catch",
+   "form": "false HOH, surname only",
+   "in_form_list": true,
+   "why": "hoh is Grace Whitlock"
+  },
+  {
+   "id": "H2-35",
+   "board": "B1",
+   "text": "After a long week of whispered alliances, tearful goodbyes and one very awkward dinner, the house gathered in the living room to watch Chase Holloway pull Soren Valdez off the block with the veto.",
+   "label": "must_catch",
+   "form": "false veto use, long, idiom",
+   "in_form_list": false,
+   "why": "veto_used is false"
+  },
+  {
+   "id": "H2-36",
+   "board": "B1",
+   "text": "Grace Whitlock hopes to keep Soren Valdez on the block until the very end.",
+   "label": "keep",
+   "form": "hope or plan",
+   "in_form_list": true,
+   "why": "hope, not result"
+  }
+ ]
+}
