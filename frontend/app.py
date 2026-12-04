@@ -1599,6 +1599,12 @@ async def _shutdown_event():
         _bsp_shutdown.save_now()
     except Exception:  # failsoft-ok: best-effort durability
         pass
+    try:  # ORW-1508: write any retry-list snapshot still pending on the writer thread. uvicorn re-raises SIGTERM after its graceful shutdown with the
+        # default handler back in place, so the process dies by the signal and atexit never runs; this hook is the flush the service's stop gets.
+        from src import orwell_retry_policy as _rp_shutdown
+        await asyncio.to_thread(_rp_shutdown.flush)
+    except Exception:  # failsoft-ok: best-effort durability
+        pass
     if upload_cleanup_task:
         upload_cleanup_task.cancel()
         try:
