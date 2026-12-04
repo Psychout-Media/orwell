@@ -8,6 +8,9 @@
    ],
    "acts": [
     {
+     "kind": "talk"
+    },
+    {
      "kind": "move",
      "room": "living-room"
     }
@@ -60,11 +63,11 @@
    ],
    "acts": [
     {
-     "kind": "move",
-     "room": "dining-room"
+     "kind": "talk"
     },
     {
-     "kind": "talk"
+     "kind": "move",
+     "room": "dining-room"
     }
    ]
   },
@@ -634,10 +637,10 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "bed"
     },
     {
-     "kind": "bed"
+     "kind": "talk"
     }
    ]
   },
@@ -727,7 +730,7 @@
    "roles": [],
    "acts": [
     {
-     "kind": "other"
+     "kind": "bed"
     }
    ]
   },
@@ -1536,7 +1539,7 @@
    "roles": [],
    "acts": [
     {
-     "kind": "other"
+     "kind": "bed"
     },
     {
      "kind": "move",
