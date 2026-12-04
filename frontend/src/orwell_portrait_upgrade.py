@@ -279,7 +279,7 @@ async def upgrade_tick(user, *, now: Optional[float] = None) -> str:
         return "done" if st["done"] else "idle"
     if now < st["armed_at"] + START_DELAY_S or now < st["next_ok_at"]:
         return "waiting"
-    if _full_generation_running(user) or not P.image_generation_available(user):
+    if _full_generation_running(user) or not await P.image_generation_available_async(user):
         return "waiting"
     host = await P.image_provider_host(user)  # ORW-437: only THIS user's provider host gates this user's upgrades
     if P.billing_breaker_open(host=host):  # ORW-397: the provider refused billing/auth; wait for the hourly re-probe
