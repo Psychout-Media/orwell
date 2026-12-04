@@ -1,7 +1,6 @@
-import { composeRuntime, createShutdown, DEFAULT_HARD_EXIT_MS, DEFAULT_DRAIN_MS, DEFAULT_FLUSH_MS } from "./composition/runtime";
+import { composeRuntime, createShutdown, createEngineSwitchOps, DEFAULT_HARD_EXIT_MS, DEFAULT_DRAIN_MS, DEFAULT_FLUSH_MS } from "./composition/runtime";
 import { startHttpMcp } from "./adapters/mcp/HttpMcpServer";
 import { createEmbeddingsStatusTracker } from "./adapters/embedding/embeddingsStatus";
-import { createEngineSwitchOps } from "./composition/handover";
 
 /**
  * target). Brings up the permissioned MCP server over HTTP; the Orwell

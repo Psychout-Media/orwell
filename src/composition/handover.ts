@@ -1,4 +1,4 @@
-import type { Runtime } from "./runtime";
+import type { EngineOwnership } from "../adapters/engine/EngineOwnership";
 import type { EngineSwitchOps } from "../adapters/mcp/HttpMcpServer";
 
 /**
@@ -11,8 +11,16 @@ import type { EngineSwitchOps } from "../adapters/mcp/HttpMcpServer";
  * Exactly one engine writes a game at a time: the owner record names it (EngineOwnership), every save checks the record first, and the
  * HTTP layer refuses game calls from a process that is not the recorded owner. This module only orders the steps; it holds no game logic.
  */
+/** The slice of the runtime the hand-over needs (structural, so this module never imports the runtime it is re-exported from). */
+export interface HandoverRuntime {
+  ownership: EngineOwnership | undefined;
+  registry: { usernames(): string[]; loadedVersionOf(user: string): number | undefined };
+  catchUp(): { reloaded: string[]; warmed: string[]; dropped: string[] };
+  flushSavesAsync(timeoutMs?: number): Promise<void>;
+}
+
 export interface HandoverDeps {
-  runtime: Runtime;
+  runtime: HandoverRuntime;
   /** Resolve when no request or queued job is running, or after `ms` (the HTTP server's drainInflight). */
   drain: (ms: number) => Promise<void>;
   /** How long the old engine waits for running calls (ms). A call is milliseconds of engine work; a model call is the FE's, not the engine's. */

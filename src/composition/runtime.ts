@@ -278,3 +278,6 @@ export function composeRuntime(opts: RuntimeOptions = {}): Runtime {
 
 // ORW-404: the entrypoint composes the runtime only (audit E18), so the shutdown helper is re-exported here.
 export { createShutdown, DEFAULT_HARD_EXIT_MS, DEFAULT_DRAIN_MS, DEFAULT_FLUSH_MS } from "./shutdown";
+
+// ORW-1475: the entrypoint composes the runtime only (audit E18), so the update hand-over helper is re-exported here.
+export { createEngineSwitchOps } from "./handover";
