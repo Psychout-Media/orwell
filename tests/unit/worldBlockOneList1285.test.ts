@@ -54,3 +54,58 @@ describe("TC-2.8 crit 1: one list of who is here", () => {
     expect((sess.getGameState() as { worldBlockOn?: unknown }).worldBlockOn).toBeUndefined();
   });
 });
+
+describe("S7 wires the block's remaining fields", () => {
+  /** The summon test's turn: the player in the living room, a houseguest next door in the lounge, everyone awake, no whole-house event open. Roles only. */
+  async function summonTurn(seed: number, user: string) {
+    const reg = composeRuntime({ clock: new FakeClock(), seed }).registry as GameSessionRegistry;
+    const mcp = reg.resolver()("player", user);
+    await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
+    const sess = reg.sandboxFor(user).session as any;
+    await mcp.callTool("noteMessage", { messageId: "warm" });
+    await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
+    sess.live.pending = undefined; sess.live.competition = undefined; sess.live.ceremony = undefined; sess.live.champagneCircle = undefined; sess.live.finished = false; sess.ceremonyBeat = null;
+    const me = sess.house.player.id as string;
+    const near = sess.house.npcs[0].id as string;
+    const put = (id: string, room: string) => { sess.presence.set(id, room); sess.presenceBase?.set(id, room); };
+    put(me, "living-room"); put(near, "lounge");
+    sess.awakeNow = () => new Set(sess.house.npcs.map((n: any) => n.id));
+    sess.talkAloneConsent = () => true;
+    return { sess, near };
+  }
+
+  it("the answer to the player's call in this message rides the block (slice S9's answer, in the block's shape)", async () => {
+    const { sess, near } = await summonTurn(52, "s7-summon");
+    const r = sess.summonHouseguest({ id: near, messageId: "m1" });
+    expect(r.outcome).toBe("comes");
+    const v = sess.settleWorld({ messageId: "m1", worldFirst: true });
+    const on = sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: v.snapshotId });
+    const line = on.worldBlock.split("\n").find((l: string) => l.startsWith("Your call:"));
+    expect(line, "the block says the call's outcome").toBeDefined();
+    expect(line).toContain(`${sess.nameOf(near)} comes`);
+    expect(line).toContain(r.cue);
+  });
+
+  it("no call in this message: no call line", async () => {
+    const { sess } = await summonTurn(53, "s7-nosummon");
+    const v = sess.settleWorld({ messageId: "m1", worldFirst: true });
+    const on = sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: v.snapshotId });
+    expect(on.worldBlock).not.toMatch(/^Your call:/m);
+  });
+
+  it("each present houseguest's doing-now (the brief's routine rule) rides the block, and the brief then leaves its own list out", async () => {
+    const { sess, v } = await turn("s7-doing", 23);
+    const facts = sess.turnFacts({ snapshotId: v.snapshotId });
+    expect(facts.here.length).toBeGreaterThan(0);
+    const id = facts.here[0];
+    const room = facts.room;
+    sess.live.playedGame = true;
+    const part = sess.live.timeOfDay;
+    sess.routinePicks.set(id, { source: "authored", slot: part, place: room, action: "folding laundry" });
+    const on = sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: v.snapshotId, brief: {} });
+    expect(on.worldBlock).toContain("folding laundry");
+    if (on.showBrief) expect(on.showBrief.text).not.toContain("RIGHT NOW, what they are doing");
+    const off = sess.getMomentPrompt({ moment: "social", worldFirst: true, brief: {} });
+    if (off.showBrief) expect(off.showBrief.text).toContain("folding laundry"); // without the block the brief still says it
+  });
+});

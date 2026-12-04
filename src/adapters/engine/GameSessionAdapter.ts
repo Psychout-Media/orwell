@@ -307,7 +307,7 @@ import { ToldLedger } from "../../engine/heldFacts";
 import { producerReadPrompt, type ExchangeAccounting } from "../../engine/producerRead";
 import { buildShowBrief, upcomingLine } from "../../engine/showBrief";
 import { buildWorldBlock, renderWorldBlock } from "../../engine/worldBlock";
-import { doingNowSection } from "../../engine/routineNow";
+import { doingNowSection, doingNowOf, DOING_NOW_MAX_LINES } from "../../engine/routineNow";
 import { roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
 import { brokenPromiseClaimId, isPromiseWhat, judgePromise, ledgerPlanRetroRows, PROMISE_VETO_LEAN, promiseNote, termAssuranceKind, termIdsKnown, termPlanDealKind, termSubject, uncoveredPlayerAssurances,type PromiseBoardFact, type PromiseTerm, type PromiseWhat, type PromiseWindow } from "../../engine/promiseTerms";
@@ -25090,7 +25090,11 @@ export class GameSessionAdapter implements GameSession {
       roomName: roomRef(room, this.live?.houseTheme),
       zoned,
       ...(zoned ? { playerZone: this.seatedZone(this.house.player.id, room) } : {}),
-      here: facts.here.map((id) => ({ id, name: named(id), ...(zoned ? { zone: this.seatedZone(id as EntityId, room) } : {}) })),
+      here: facts.here.map((id, i) => {
+        // S7 (ORW-1285): what each one is doing now, by the Show Brief's own routine rule (played games only, at most DOING_NOW_MAX_LINES people); the brief then leaves its own list out
+        const doing = this.live?.playedGame === true && i < DOING_NOW_MAX_LINES ? doingNowOf((x) => this.routinePicks.get(x), id as EntityId, room, this.live?.timeOfDay) : undefined;
+        return { id, name: named(id), ...(zoned ? { zone: this.seatedZone(id as EntityId, room) } : {}), ...(doing ? { doingNow: doing } : {}) };
+      }),
       asleep: facts.asleep.map((id) => ({ id, name: named(id), here: this.presence?.get(id as EntityId) === room, inView: inViewIds.has(id) })),
       moves: facts.mustVoice.map((m) => {
         // S3's room event log: the cue (a render of the fixed table) and, for an arrival, where from when the player could see that room, for the SAME move.
@@ -25105,6 +25109,8 @@ export class GameSessionAdapter implements GameSession {
       inView: (wa?.nearby ?? []).filter((n) => n.present.length > 0).map((n) => ({ roomName: roomRef(n.room as Room, this.live?.houseTheme), people: n.present.filter((p) => !facts.asleep.includes(p.id)).map((p) => ({ name: p.name })) })),
       ...(view.beds ? { beds: view.beds } : {}),
       ...(wa?.privateTalk ? { privateTalk: { with: wa.privateTalk.with.name } } : {}),
+      // S7 (ORW-1285): the engine's answer to the player's call for a houseguest in this message (slice S9), in the block's own shape
+      ...((): { summon?: NonNullable<ReturnType<GameSessionAdapter["summonAnswerFor"]>> } => { const s = this.summonAnswerFor(snapshotId.slice(snapshotId.indexOf(":") + 1)); return s ? { summon: s } : {}; })(),
     });
     return {
       worldBlock: renderWorldBlock(block),

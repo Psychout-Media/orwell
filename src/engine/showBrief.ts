@@ -200,7 +200,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
     ? `HERE with you: ${hereIds.map((id) => (wa.houseEvent ? name(id) : `${name(id)} (${tenure(tenureOf.get(id) ?? 0)})`)).join(", ")}.`
     : "Nobody else is here.");
   // ORW-1251: what the houseguests with the player are doing now (their public, authored routines), when the engine supplies it.
-  const doing = !outside && hereIds.length ? doingNow?.(hereIds, wa.room) : undefined;
+  const doing = !outside && !wbOn && hereIds.length ? doingNow?.(hereIds, wa.room) : undefined; // S7: with the block, each person's doing-now rides the block
   if (doing) now.push(doing);
   if (wbOn) { /* the block lists who is in view */ } else if (inView.length) {
     now.push(`In view: ${inView.map((v) => `${room(v.room)}: ${v.ids.length ? nameList(v.ids.map(name), false) : "nobody"}`).join("; ")}.`);
