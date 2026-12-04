@@ -559,9 +559,10 @@ async def do_search_chats(query: str, limit: int = 20, owner: str | None = None)
     will only see legacy/null-owner rows.
     """
     try:
-        from src.session_search import search_session_messages
+        from src.session_search import current_season_only, search_session_messages
 
-        results = search_session_messages(query, limit=limit, owner=owner)
+        # ORW-1051: the narrator's chat search never returns a line from an earlier season of the same chat.
+        results = current_season_only(search_session_messages(query, limit=limit, owner=owner))
         if not results:
             return {"results": f"No chats found matching \"{query}\"."}
 
@@ -4482,10 +4483,22 @@ async def do_vault_unlock(content: str, owner: Optional[str] = None) -> Dict:
 # engine decides outcomes and enforces the Vault Wall; we only relay Vault-free
 # results back to the model so it can narrate as the game master.
 
+def _note_narrator_view(owner, res) -> None:
+    """Showrunner memory (ORWELL_SHOW_BRIEF, default OFF ⇒ a no-op): the whereabouts in a tool result the NARRATOR
+    reads moves the Show Brief's "last seen" marker (K6 §5.1), so the next brief does not report it again. Only the
+    narrator's own tools call this, never the front end's internal engine reads. Fail-open."""
+    try:
+        from src import orwell_show_brief
+        orwell_show_brief.note_tool_result(owner, res)
+    except Exception as e:  # pragma: no cover - the marker must never break a tool call
+        logger.debug(f"[show-brief] last-seen marker not moved for {owner}: {e}")
+
+
 async def do_get_game_state(content: str, owner: Optional[str] = None) -> Dict:
     from src import orwell_engine
     try:
         st = await orwell_engine.get_game_state(user=owner)
+        _note_narrator_view(owner, st)
         return {"output": json.dumps(st, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine unreachable: {e}", "exit_code": 1}
@@ -4500,6 +4513,14 @@ async def do_run_competition(content: str, owner: Optional[str] = None) -> Dict:
     # ORW-220: PRODUCTION OWNS THE SCHEDULE on this lever too. The engine's runCompetition PREVIEWS the current competition (type, name, winner); while the pre-resolve is
     # holding a not-yet-due scheduled event the narrator must not learn it early (live 11-06 07:29:58 it got the first HOH comp's name and winner in the same batch where advanceGame
     # returned held). Same `held` shape as do_advance_game; the engine is not called and no outcome is returned.
+    try:
+        from routes import chat_helpers as _ch_pause
+        if _ch_pause.event_pause_holds(owner):
+            return {"output": json.dumps({"held": True, "note": "The competition is PAUSED for the player to speak. It is the player's turn inside the scene: do not advance or resolve it this turn, "
+                                          "do not narrate further rounds or the winner. End on a moment they can answer; their next message continues it."}),
+                    "exit_code": 0}
+    except Exception:
+        pass
     try:
         from routes import chat_helpers as _ch_gate
         if _ch_gate.scheduled_event_is_held(owner):
@@ -4516,6 +4537,40 @@ async def do_run_competition(content: str, owner: Optional[str] = None) -> Dict:
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
+
+
+_CANON_ENTITY_ID_RE = re.compile(r"(?:player|npc:\d+)")
+
+
+def _resolve_with_ids(raw, house) -> tuple:
+    """ORW-786: bring a model-written `withIds` to the engine's canonical ids (`player` / `npc:<n>`). The model sometimes writes a name-shaped id (`npc:<name>`, a bare name, a bare number); the engine's shape guard refuses the whole call, and the model retries the same ids. Canonical ids pass through untouched (the engine still owns liveness); a bare number or a name that matches exactly one roster entry (full name, first or last name, case/punctuation-insensitive) is resolved; anything else is dropped and returned as rejected, never guessed. Returns (resolved, rejected)."""
+    def key(t):
+        return re.sub(r"[^a-z0-9]+", "", str(t).lower())
+    out, rejected = [], []
+    for entry in raw if isinstance(raw, list) else []:
+        s = str(entry).strip() if isinstance(entry, (str, int)) and not isinstance(entry, bool) else ""
+        if _CANON_ENTITY_ID_RE.fullmatch(s):
+            cand = s
+        else:
+            cand = None
+            body = s[4:] if s.lower().startswith("npc:") else s
+            by_id = [h for h in house if h.get("id") == f"npc:{body}"] if re.fullmatch(r"\d+", body) else []
+            if by_id:
+                cand = by_id[0]["id"]
+            elif key(body):
+                k = key(body)
+                hits = []
+                for h in house:
+                    parts = str(h.get("name") or "").split()
+                    if k in {key(h.get("name")), *(key(x) for x in (parts[:1] + parts[-1:]))}:
+                        hits.append(h["id"])
+                if len(set(hits)) == 1:
+                    cand = hits[0]
+        if cand is None:
+            rejected.append(entry)
+        elif cand not in out:
+            out.append(cand)
+    return out, rejected
 
 
 async def do_record_interaction(content: str, owner: Optional[str] = None) -> Dict:
@@ -4537,9 +4592,27 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     # Forward only a positive number; the engine clamps it and advances the day clock (pacing-only).
     _felt = args.get("feltMinutes")
     _felt = _felt if isinstance(_felt, (int, float)) and _felt > 0 else None
+    from src.settings import world_first_enabled as _wf_enabled
+    if _wf_enabled():
+        _felt = None  # ORW-1247 (world first): the clock is the engine's alone; a length the model sends anyway is dropped
     # ORW-104: the model-driven path carries the same closed-set casual assurance / heard-about-me descriptors as the belt (validated against the scene's own withIds; no number crosses).
-    from src.agent_loop import _validate_assurance, _validate_heard_about_me
-    _with = [w for w in (args.get("withIds") or []) if isinstance(w, str)] if isinstance(args.get("withIds"), list) else []
+    from src.agent_loop import _validate_actor, _validate_assurance, _validate_heard_about_me, _validate_pact
+    if isinstance(args.get("withIds"), (str, int)) and not isinstance(args.get("withIds"), bool):
+        args = {**args, "withIds": [args["withIds"]]}  # ORW-1022: a lone id is a one-entry list (a string iterated per character)
+    _raw_with = args.get("withIds") if isinstance(args.get("withIds"), list) else []
+    _rejected_with: list = []
+    if any(not (isinstance(w, str) and _CANON_ENTITY_ID_RE.fullmatch(w)) for w in _raw_with):
+        try:
+            _gs = await orwell_engine.get_game_state(user=owner)
+            _house = [h for h in ((_gs or {}).get("house") or []) if isinstance(h, dict) and h.get("id")]
+        except Exception:
+            _house = []
+        _resolved, _rejected_with = _resolve_with_ids(_raw_with, _house)
+        args = {**args, "withIds": _resolved}
+        _raw_with = _resolved
+        if _rejected_with:
+            logger.info(f"[orwell] recordInteraction withIds: dropped {len(_rejected_with)} unresolvable entr(ies) (ORW-786) user={owner}")
+    _with = [w for w in _raw_with if isinstance(w, str)]
     _assure_raw = args.get("assurance")
     if isinstance(_assure_raw, dict) and "by" not in _assure_raw and isinstance(_assure_raw.get("from"), str):
         _assure_raw = {**_assure_raw, "by": _assure_raw["from"]}
@@ -4548,16 +4621,22 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
         _hear_raw = {**_hear_raw, "by": _hear_raw["from"]}
     _assurance = _validate_assurance(_assure_raw, _with)
     _heard = _validate_heard_about_me(_hear_raw, _with)
+    _pact = _validate_pact(args.get("pact"), _with)  # 0212 / ORW-1340: a vote pact put to the room (the engine decides who agrees)
+    _actor = _validate_actor(args.get("actor"), _with)  # ORW-609: who acted (a houseguest in the scene), else the player
     try:
         res = await orwell_engine.record_interaction(
             text, with_ids=args.get("withIds"), kind=args.get("kind"),
+            **({"initiator": _actor} if _actor else {}),
             consequence=_consequence, felt_minutes=_felt, user=owner,
             **({"assurance": _assurance} if _assurance else {}),
             **({"heard_about_me": _heard} if _heard else {}),
+            **({"pact": _pact} if _pact else {}),
         )
         # ORW-188: a recorded scene commits (bumps beatSeq) and the engine echoes the post-commit token. Adopt it (the belt path already does) so a later mutating
         # call this turn (advanceGame) does not carry a stale token and 409.
         await _refresh_after_model_progression(owner, res)
+        if _rejected_with and isinstance(res, dict):
+            res = {**res, "note": "Recorded. Some withIds named no houseguest in the house and were left out; name houseguests by their roster id."}
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
@@ -4663,6 +4742,70 @@ async def do_end_of_session_summary(content: str, owner: Optional[str] = None) -
 _GENESIS_WALL_CLOCK_BACKSTOP_S = 90.0
 
 
+_RECORD_FAILURE_DETAIL_CAP = 500  # enrichment_policy.record_failure keeps this much of a detail string
+
+
+def _cast_coherence_detail(repaired: int, floored: int, corrected: list, limit: int = _RECORD_FAILURE_DETAIL_CAP) -> str:
+    """The cast-coherence failure detail as COMPLETE, valid JSON within the ledger's size cap (review of ORW-145: a cut mid-record lost later ids and was not valid JSON).
+    Full records first (id, action, field names); when they do not fit, ids and actions only; then ids only; finally the counts with how many houseguests were omitted."""
+    def dump(rows):
+        return json.dumps({"repaired": repaired, "floored": floored, "houseguests": rows}, separators=(",", ":"))
+    for rows in (corrected,
+                 [{"id": h["id"], "action": h["action"]} for h in corrected],
+                 [{"id": h["id"]} for h in corrected]):
+        d = dump(rows)
+        if len(d) <= limit:
+            return d
+    kept = []
+    for h in corrected:
+        if len(json.dumps({"repaired": repaired, "floored": floored, "omitted": len(corrected) - len(kept) - 1, "houseguests": kept + [h["id"]]}, separators=(",", ":"))) > limit:
+            break
+        kept.append(h["id"])
+    return json.dumps({"repaired": repaired, "floored": floored, "omitted": len(corrected) - len(kept), "houseguests": kept}, separators=(",", ":"))
+
+
+async def _set_opening_scene_faces(owner) -> None:
+    """Order the image queue so the houseguests in the opening scene (everyone already inside when the player walks in,
+    plus whoever is walking in) are shot first. Reads only the existing public premiere view (names), maps them to
+    ids through the roster; any trouble leaves the queue in arrival order. Never raises."""
+    try:
+        from src import orwell_engine, orwell_portraits
+        view = await orwell_engine.premiere_intros(user=owner)
+        ent = view.get("entrance") if isinstance(view, dict) else None
+        if not isinstance(ent, dict):
+            return
+        names = {str(n).strip().casefold() for n in (ent.get("arrivedNames") or []) if n}
+        just = ent.get("justArrived")
+        if isinstance(just, dict) and just.get("name"):
+            names.add(str(just["name"]).strip().casefold())
+        if not names:
+            return
+        state = await orwell_engine.get_game_state(user=owner)
+        ids = [str(c["id"]) for c in (state.get("house") or []) if isinstance(c, dict) and c.get("id")
+               and str(c.get("name") or "").strip().casefold() in names]
+        if ids:
+            orwell_portraits.set_opening_ids(owner, ids)
+    except Exception as e:  # failsoft-ok: best-effort (the queue stays in arrival order)
+        logger.info("[cast] opening-scene faces not ordered: %s", e)
+
+
+async def _refusal_with_warm(owner, base_message: str) -> str:
+    """A strict casting-finalize refusal must never leave the cast idle: start the cast warm now (it retries with
+    backoff until it lands) and tell the producer the truth, so it keeps talking instead of announcing a cast that
+    is not ready. When no warm could be started the plain refusal text stands."""
+    try:
+        from src import orwell_prewarm
+        res = await orwell_prewarm.restart_warm(owner)
+        if res.get("restarted") or res.get("reason") == "still-running":
+            return (base_message + " Production has restarted the cast preparation and it is still finishing. "
+                    "The player is NOT cast yet: do not say they are cast and do not go quiet. Keep talking with "
+                    "them in character as the producer, tell them the screen tests are still being finished, and "
+                    "call createCharacter again in about twenty seconds.")
+    except Exception as e:  # failsoft-ok: best-effort (the plain refusal text stands)
+        logger.info("[cast] could not restart the cast warm at the finalize refusal: %s", e)
+    return base_message
+
+
 async def do_create_character(
     content: str, owner: Optional[str] = None,
     progress_cb: Optional[Callable[[Dict], Awaitable[None]]] = None,
@@ -4677,6 +4820,11 @@ async def do_create_character(
     player_name = (args.get("playerName") or "").strip() or None
     confirm_restart = bool(args.get("confirmRestart"))
     keep_character = bool(args.get("keepCharacter"))  # 0056: carry the same houseguest into the next season
+    # ORW-739 (0208 rule 1): the player's own choice at a season's end. `start` is passed through only when it is a value the engine accepts;
+    # `returnAs` (a season number of one of the player's own previous characters) only when it is a real whole number. The engine validates both and refuses the rest, typed.
+    start_choice = args.get("start") if args.get("start") in ("new", "return") else None
+    _ra = args.get("returnAs")
+    return_as = int(_ra) if isinstance(_ra, (int, float)) and not isinstance(_ra, bool) and _ra == int(_ra) and _ra >= 1 else None
     # Restart-door backstop — error-correct the model the way the stall-nudge / auto-record do.
     # The model reliably FAILS to pass confirmRestart when the player asks to "play again" after a
     # season ends: it calls createCharacter repeatedly and every call no-ops (B36 guard), stranding
@@ -4688,8 +4836,10 @@ async def do_create_character(
     # NEXT season exactly like the menu's button — so when it fires we advance the per-user season
     # counter too (0057 parity), keeping the two paths consistent.
     restarting_post_season = False
+    prior_season_started = False
     try:
         state = await orwell_engine.get_game_state(user=owner)
+        prior_season_started = bool(isinstance(state, dict) and state.get("started"))
         if isinstance(state, dict) and state.get("started") and state.get("moment") == "post-season":
             restarting_post_season = True  # a chat "run it back" = a next season → advance the counter
             confirm_restart = True          # post-season createCharacter IS the restart
@@ -4773,6 +4923,15 @@ async def do_create_character(
                 _genesis_kick.run_genesis(_warm.get("house") or [], _cast_seed, owner),
                 timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S,
             )
+        # ORW-480: the same belt for the identity step. When the interview-time warm failed (an outage), genesis is re-run just above but nothing re-ran identity, so the
+        # engine's dealt genders, heritages and ages stood beside names the writer chose later (a man named Beth, a "Greek American" Marisol Vega).
+        if isinstance(_warm, dict) and _warm.get("warmed") and _warm.get("house"):
+            from src import orwell_cast_identity as _identity_belt
+            if not _identity_belt.applied_for(owner, _cast_seed):
+                _roster = await orwell_engine.pre_seed_cast(seed=args.get("seed"), user=owner)
+                if isinstance(_roster, dict) and _roster.get("house"):
+                    await asyncio.wait_for(_identity_belt.ensure_identity(_roster["house"], owner, _cast_seed),
+                                           timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S)
     except Exception as e:
         logger.warning("[cast-genesis] pre-finalize genesis kick failed open for %s: %s", owner, e)
     # 0116 — the model-authored cast-genesis LOUD PRE-FINALIZE GATE (§4 / #1313 precedent). Genesis
@@ -4788,9 +4947,25 @@ async def do_create_character(
             _enrichment_g.record_failure(
                 owner, "cast-genesis",
                 "casting finalize refused — the cast skeleton could not be model-authored (genesis failed)")
-            return {"error": _genesis_gate.refusal_message(), "exit_code": 1}
+            return {"error": await _refusal_with_warm(owner, _genesis_gate.refusal_message()), "exit_code": 1}
+        # ORW-260 (Ryne, card 30 option B): the deeper backstories are required too - a failed authoring run (already finished, e.g. the interview-time pre-warm) refuses the start.
+        from src import orwell_cast_authoring as _authoring_latch
+        if _enrichment_g.is_strict() and _authoring_latch.strict_failed(owner) and not _authoring_latch.floor_start_allowed():
+            _enrichment_g.record_failure(
+                owner, "cast-authoring",
+                "casting finalize refused — the deeper backstories could not be written (authoring failed)")
+            _authoring_latch.clear_strict_failed(owner)  # refuse ONCE, loudly; the retry re-runs authoring (the house-entry gate then holds until it lands) rather than deadlocking on a stale latch
+            return {"error": await _refusal_with_warm(owner, _authoring_latch.refusal_message()), "exit_code": 1}
     except Exception as e:
         logger.warning("[enrichment] strict genesis pre-finalize gate failed open for %s: %s", owner, e)
+    # ORW-1205: the interview's final step checks move-in readiness: anything unfinished is (re)started now and its
+    # named stage is on /cast-progress for the casting status. The house-entry gate below still holds the first
+    # scene until the profiles are written; photos and the move-in snapshot keep finishing in the background.
+    try:
+        from src import orwell_prewarm as _pw_ready
+        await _pw_ready.ensure_ready(owner)
+    except Exception as e:  # failsoft-ok: the check must never block the finalize
+        logger.info("[cast] readiness check skipped for %s: %s", owner, e)
     try:
         res = await orwell_engine.create_character(
             player_name,
@@ -4804,7 +4979,7 @@ async def do_create_character(
             motivation=args.get("motivation"),
             private_strategy=args.get("privateStrategy"),
             interview_notes=args.get("interviewNotes"),
-            gender_presentation=args.get("genderPresentation"),
+            gender_presentation=(lambda g: None if str(g or "").lower() == "unstated" else g)(fill_stated_player_gender(args).get("genderPresentation")),  # a skip is already in the intake; it must not shadow a stated one
             seed=args.get("seed"),
             # The ONE sanctioned player-channel restart door (D1/R1): a confirmed play-again over a
             # finished/abandoned season delegates through the engine's registry.resetUser hinge.
@@ -4812,6 +4987,7 @@ async def do_create_character(
             # player unable to start season 2 from chat — the relay used to drop the confirm.
             confirm_restart=confirm_restart,
             keep_character=keep_character,  # 0056: carry the same houseguest forward when asked
+            start=start_choice, return_as=return_as,  # ORW-739: new person, or return as one of their own previous characters
             user=owner,
         )
         # #1336 residual (1) — the STATUS-POLL race latch. The engine season is live the instant
@@ -4833,6 +5009,12 @@ async def do_create_character(
         # phantom card (e.g. last season's juror-vote, even under the old player's name) armed on
         # GET /api/orwell/status until the first advanceGame of season 2 overwrites it.
         orwell_engine.remember_pending(res, user=owner)
+        if isinstance(res, dict) and res.get("started") and not res.get("createRefused"):
+            try:  # the interview is over: the cast warm's backoff retries stop (the house-entry gate owns the rest)
+                from src import orwell_prewarm as _pw_end
+                _pw_end.interview_ended(owner)
+            except Exception:  # failsoft-ok: best-effort
+                pass
         # #1561 — createCharacter FINALIZE advances the engine beatSeq (season start + the premiere
         # fan-out), exactly like advanceGame/submitDecision/turnIn — but, unlike those, it never flowed
         # its committed result through `_refresh_beat_seq`. So the FE's last-seen token stayed at the
@@ -4873,6 +5055,15 @@ async def do_create_character(
                 orwell_seasons.increment_season(owner)
             except Exception:
                 pass  # the counter is best-effort meta-progression; never fail the restart over it
+        # ORW-1051: a confirmed in-chat restart over a season that had started opens a NEW season in THIS chat; mark where it
+        # begins so the narrator's window and the day summaries never carry the old season (the old rows stay stored).
+        if (confirm_restart and prior_season_started and isinstance(res, dict)
+                and res.get("started") and not res.get("createRefused")):
+            try:
+                from routes import chat_helpers as _ch_boundary
+                _ch_boundary.mark_season_boundary_for_owner(owner)
+            except Exception:
+                logger.warning("[orw-1051] season boundary not stamped for %s", owner, exc_info=True)
         # 2026-07-16 audit item 1 — the FIRST-SEASON session-rename edge (see
         # chat_helpers.rename_canonical_session_for_season_start's docstring). Placed AFTER the
         # restart-path season increment just above so a season-2+ restart reads the FRESH number,
@@ -4907,22 +5098,41 @@ async def do_create_character(
         # cast identity in prod). When OFF (no model, or the escape hatch) authoring can never run,
         # so the deterministic floor IS the cast — floor-shoot immediately and start instantly,
         # byte-identical to before.
+        prewarmed = False  # ORW-1224: read by the house-entry gate below (the warm step may never run)
         try:
             prompts = res.get("portraitPrompts") if isinstance(res, dict) else None
             cast = res.get("house") if isinstance(res, dict) else None
+            # ORW-1224: `res["house"]` is the engine's arrival-filtered public view (11 of 15 while the entrances run). Identity seeding and deep authoring need the WHOLE cast: a pass over the 11 re-deals
+            # the unarrived houseguests' heritage and age from a short table and leaves them for a second run. Read the full cast; the met-only view stands when the engine cannot give it.
+            if cast and isinstance(res, dict) and res.get("started"):
+                try:
+                    from src import orwell_cast_authoring as _full_cast_src
+                    cast = await _full_cast_src.whole_cast_or(owner, cast)
+                except Exception:  # failsoft-ok: the met-only view is the old behaviour
+                    pass
             # #1842: engine-computed cast-identity auto-correction diagnostic → wire to health rollup
             cast_coherence = res.get("castCoherence") if isinstance(res, dict) else None
             if cast_coherence and isinstance(cast_coherence, dict):
-                repaired = cast_coherence.get("repaired", 0)
-                houseguests = cast_coherence.get("houseguests", [])
-                if repaired and repaired > 0:
+                # ORW-145: record WHAT was corrected (each houseguest's action and the public field NAMES the
+                # engine cleared), and never drop a FLOORED houseguest (its prose stripped, the worse
+                # outcome): the 11-06 record carried only the repaired ids, so the cause was unrecoverable.
+                # Vault-free: only the id, the action and the field names are copied, never any other key.
+                repaired = int(cast_coherence.get("repaired") or 0)
+                floored = int(cast_coherence.get("floored") or 0)
+                corrected = [
+                    {"id": str(h.get("id", "?")), "action": str(h.get("action") or ""),
+                     "fields": [str(f) for f in (h.get("fields") or []) if isinstance(f, str)]}
+                    for h in (cast_coherence.get("houseguests") or []) if isinstance(h, dict)
+                ]
+                if repaired > 0 or floored > 0:
                     from src import enrichment_policy
-                    ids = [h.get("id", "?") for h in houseguests if h.get("action") == "repaired"]
                     enrichment_policy.record_runtime_failure(
                         owner, "cast-coherence",
-                        f"engine enforceCastCoherence repaired {repaired} houseguest(s) at game start — "
-                        f"auto-corrected but RED-eligible per #1599",
-                        detail=json.dumps({"repaired": repaired, "houseguests": ids})
+                        f"engine enforceCastCoherence repaired {repaired} and floored {floored} "
+                        f"houseguest(s) at game start — auto-corrected but RED-eligible per #1599",
+                        detail=_cast_coherence_detail(repaired, floored, corrected),
+                        # ORW-1215: a repair that floored nothing worked as designed: it stays in the ledger and RED-eligible (#1842), but its log line is INFO so ERROR is left for a floored (prose-stripped) cast
+                        log_level="error" if floored > 0 else "info",
                     )
             # (the player's name is intentionally NOT read here — cast authoring is player-independent)
 
@@ -4957,6 +5167,7 @@ async def do_create_character(
                 # Idempotent (generate_and_store skips faces already on disk), budget-bounded (routes
                 # through the standard pipeline), fail-soft (no image provider ⇒ silent no-op),
                 # Vault-free (the same public-facet prompts).
+                await _set_opening_scene_faces(owner)  # the faces in the opening scene are shot first
                 portraits_started = False
                 try:
                     from src import orwell_prewarm
@@ -5045,7 +5256,12 @@ async def do_create_character(
                     # #544 — AI-seed the cast's descriptive identity FIRST (engine validates/repairs/folds),
                     # THEN deep-author. Best-effort/fail-soft: no model ⇒ the engine's deterministic floor
                     # stands and `then` still chains authoring (which also degrades gracefully).
-                    orwell_cast_identity.kickoff_identity(cast, owner, then=_author_then_refresh)
+                    # ORW-1224: the ORW-480 belt above may already have seeded the identity for the whole cast; this fallback's `cast` is the engine's arrival-filtered public view
+                    # (11 of 15), so a second seed would re-deal the unarrived houseguests' ethnicity and age. Seeded already: go straight to authoring.
+                    if orwell_cast_identity.applied_for(owner, _cast_seed):
+                        _author_then_refresh()
+                    else:
+                        orwell_cast_identity.kickoff_identity(cast, owner, then=_author_then_refresh, seed=_cast_seed)
         except Exception:
             pass  # authoring + portraits are augmentation — never let them affect game start
         # #1313 — THE HOUSE-ENTRY GATE (P0): the game must NEVER start on the deterministic FLOOR cast.
@@ -5059,6 +5275,9 @@ async def do_create_character(
         # cast is ready. Only the watch's own expiry is the LOUD "house entry refused" failure.
         try:
             _started = isinstance(res, dict) and res.get("started") and not res.get("createRefused")
+            if _started:  # ORW-970: the durable season-start checklist (a fresh record per genuine start; the steps below report into it)
+                from src import orwell_season_checklist
+                orwell_season_checklist.begin_season(owner, hold=bool(_gate_on))
             if _started and _gate_on:
                 from src import orwell_cast_authoring as _authoring_gate
                 # The engine season is already LIVE the instant create_character commits — mark the
@@ -5073,8 +5292,9 @@ async def do_create_character(
                 # the rest (it re-checks authoring, clears the marker, runs the deferred post-start
                 # kicks exactly once, and pushes a game-updated so open pages reconcile the moment the
                 # cast lands).
+                # ORW-1224: with no author warm from the interview, deep authoring only starts in this very turn and takes about a minute: the inline grace (10 s) cannot be met, so the holding card goes back at once.
                 ready = await _authoring_gate.await_house_ready(
-                    owner, timeout=_authoring_gate.house_ready_inline_budget())
+                    owner, timeout=_authoring_gate.house_ready_inline_budget() if prewarmed else 0.0)
                 if ready.get("ready"):
                     _authoring_gate.clear_house_entry_gate_block(owner)
                 else:
@@ -5110,6 +5330,13 @@ async def do_create_character(
                             orwell_producer_authoring.kickoff_producer_authoring(owner)
                         except Exception as e:  # noqa: BLE001 — persona flavor; never block anything
                             logger.warning("[create] deferred producer-authoring kickoff failed: %s", e)
+                        # ORW-319 (ORW-253 slice 5): the model's cast-time words (habits + aim hints, house culture). Best-effort;
+                        # a failure retries once, then skips with an admin alert (Ryne 2026-11-12) - the engine's own version stands.
+                        try:
+                            from src import orwell_npc_minds_words
+                            orwell_npc_minds_words.kickoff_npc_minds_words(owner)
+                        except Exception as e:  # noqa: BLE001 — never block the gate-clear
+                            logger.warning("[create] deferred npc-minds-words kickoff failed: %s", e)
                     _authoring_gate.kickoff_house_ready_watch(
                         owner, on_ready=_deferred_post_start)
                     holding = {
@@ -5124,6 +5351,12 @@ async def do_create_character(
                             "Production is still casting the house — your houseguests are being "
                             "written. Hang tight; the season opens the moment the cast is ready."),
                     }
+                    # ORW-208 (review of #2252): this early return skips the normal result below, so carry a strategy-style
+                    # substitution here too; the later gate-clear refresh does not resend it.
+                    _hold_note = _strategy_style_adjusted_note(owner, res)
+                    if _hold_note:
+                        holding["strategyStyleAdjusted"] = res.get("strategyStyleAdjusted")
+                        holding["strategyStyleNote"] = _hold_note
                     try:
                         orwell_engine.remember_pending(holding, user=owner)
                     except Exception:
@@ -5158,30 +5391,45 @@ async def do_create_character(
                 orwell_producer_authoring.kickoff_producer_authoring(owner)
             except Exception as e:  # noqa: BLE001 — persona flavor; never block game start
                 logger.warning("[create] producer-authoring kickoff failed: %s", e)
-        # ORW-208: the engine substituted a strategy style the chosen archetype does not offer. Make it visible: a RED-eligible health note (an auto-corrected change is not a cloak)
-        # and a plain line for the narrator so the casting card and the player are told the STORED style, never the one asked for.
-        _out = json.dumps(res, indent=2)
-        _adj = res.get("strategyStyleAdjusted") if isinstance(res, dict) else None
-        if isinstance(_adj, dict) and _adj.get("applied"):
+            # ORW-319 (ORW-253 slice 5): the model's cast-time words (habits + aim hints, house culture); retry once, then skip + alert.
             try:
-                from src import enrichment_policy as _ep_style
-                _ep_style.record_runtime_failure(
-                    owner, "casting-strategy-style",
-                    f"engine stored strategy style '{_adj.get('applied')}' instead of the requested '{_adj.get('requested')}' "
-                    f"(not offered by archetype '{_adj.get('archetype')}') - auto-corrected, RED-eligible per #1599",
-                    detail=json.dumps(_adj))
-            except Exception:
-                pass
-            _out += STRATEGY_STYLE_ADJUSTED_NOTE.format(applied=_adj.get("applied"), requested=_adj.get("requested"), archetype=_adj.get("archetype"))
-        return {"output": _out, "exit_code": 0}
+                from src import orwell_npc_minds_words
+                orwell_npc_minds_words.kickoff_npc_minds_words(owner)
+            except Exception as e:  # noqa: BLE001 — never block game start
+                logger.warning("[create] npc-minds-words kickoff failed: %s", e)
+        out_obj = res
+        _note = _strategy_style_adjusted_note(owner, res)
+        if _note:
+            out_obj = {**res, "strategyStyleNote": _note}
+        return {"output": json.dumps(out_obj, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
 
 
 STRATEGY_STYLE_ADJUSTED_NOTE = (
-    "\n\nNOTE (engine truth): the stored strategy style is \"{applied}\" - the \"{archetype}\" archetype does not offer \"{requested}\", so the engine kept \"{applied}\". "
+    "NOTE (engine truth): the stored strategy style is \"{applied}\" - the \"{archetype}\" archetype does not offer \"{requested}\", so the engine kept \"{applied}\". "
     "The casting card shows the stored style; tell the player plainly if they asked for \"{requested}\" and do not describe their strategy as \"{requested}\"."
 )
+
+
+def _strategy_style_adjusted_note(owner: Optional[str], res: Any) -> Optional[str]:
+    """ORW-208: the engine substituted a strategy style the chosen archetype does not offer. Make it visible: a RED-eligible health note (an
+    auto-corrected change is not a cloak) and the narrator line returned here, so the casting card and the player are told the STORED style,
+    never the one asked for. The caller puts the line INSIDE the JSON result (`strategyStyleNote`): the output must stay valid JSON, because
+    the finalize checks in agent_loop and the producer-view redactor parse it (review of #2252). None when nothing was substituted."""
+    _adj = res.get("strategyStyleAdjusted") if isinstance(res, dict) else None
+    if not (isinstance(_adj, dict) and _adj.get("applied")):
+        return None
+    try:
+        from src import enrichment_policy as _ep_style
+        _ep_style.record_runtime_failure(
+            owner, "casting-strategy-style",
+            f"engine stored strategy style '{_adj.get('applied')}' instead of the requested '{_adj.get('requested')}' "
+            f"(not offered by archetype '{_adj.get('archetype')}') - auto-corrected, RED-eligible per #1599",
+            detail=json.dumps(_adj))
+    except Exception:
+        pass
+    return STRATEGY_STYLE_ADJUSTED_NOTE.format(applied=_adj.get("applied"), requested=_adj.get("requested"), archetype=_adj.get("archetype"))
 
 
 async def do_update_casting(content: str, owner: Optional[str] = None) -> Dict:
@@ -5192,7 +5440,7 @@ async def do_update_casting(content: str, owner: Optional[str] = None) -> Dict:
     except ValueError:
         return {"error": "Invalid JSON arguments", "exit_code": 1}
     try:
-        res = await orwell_engine.update_casting(args, user=owner)
+        res = await orwell_engine.update_casting(fill_stated_player_gender(args), user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt a post-commit beatSeq if the engine echoes one (harmless otherwise)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
@@ -5241,6 +5489,13 @@ async def _refresh_after_model_progression(owner, res) -> None:
 
 async def do_advance_game(content: str, owner: Optional[str] = None) -> Dict:
     from src import orwell_engine
+    try:  # ORW-232 slice 2: a paused competition is the player's turn - the model's advanceGame must not run the rest through the pause
+        from routes import chat_helpers as _ch_pause3
+        if _ch_pause3.event_pause_holds(owner):
+            return {"output": json.dumps({"held": True, "note": "The competition is PAUSED for the player to speak. Do not advance or resolve it this turn, and do not narrate further rounds or the winner. "
+                                          "End on a moment the player can answer; their next message continues it."}), "exit_code": 0}
+    except Exception:
+        pass
     # P4b — PRODUCTION OWNS THE SCHEDULE on the MODEL's own lever too: while this turn's pre-resolve is holding a not-yet-due scheduled event (the HOH comp on day-1 morning, a
     # ceremony before its hour), the model's advanceGame must not start it ("run the HOH competition", "let's go to nominations"). Nothing advances; the model gets an
     # in-fiction note. The pre-resolve's logged safety cap pops the hold, so a stuck clock can't freeze the game. The premiere count is NOT a hold here (the champagne-circle
@@ -5288,6 +5543,21 @@ async def do_advance_game(content: str, owner: Optional[str] = None) -> Dict:
                 orwell_engine.remember_pending(_cur, user=owner)
                 return {"output": json.dumps(_cur, indent=2), "exit_code": 0}
             # else: the retry LANDED — fall through to the shared post-advance handling below.
+        if isinstance(res, dict) and res.get("held") and not res.get("event"):
+            from routes import chat_helpers as _ch_held
+            if _ch_held.engine_held_is_schedule(res):
+                # ORW-97 (A65): the ENGINE refused - the schedule says the event is not due. Nothing committed: NOT progress (no refresh, no pending cache); tell the narrator why, from the
+                # Vault-free held payload, and mark the hold so the stall belts do not escalate against it.
+                _ch_held.note_engine_held(owner, res.get("held"))
+                return {"output": json.dumps({"held": True, "note": _ch_held.engine_held_note(res.get("held"))}), "exit_code": 0}
+            # ORW-116 (b), Ryne: the engine will not roll the NIGHT on its own. Nothing committed; tell the narrator in plain words instead of leaving a bare typed `held`.
+            return {"output": json.dumps({"held": True, "note": "The night is the player's. The house is still up and nothing advances overnight: stay in the scene, keep the evening and night social, and let the player turn in (or the house wake at 8am) before the next day begins. Do not narrate a new day or any ceremony."}),
+                    "exit_code": 0}
+        try:
+            from routes import chat_helpers as _ch_clr
+            _ch_clr.clear_engine_held(owner)  # ORW-97: a real advance landed
+        except Exception:
+            pass
         await _refresh_after_model_progression(owner, res)  # CON-3
         try:
             from routes import chat_helpers as _ch_mark
@@ -5328,6 +5598,14 @@ async def do_submit_decision(content: str, owner: Optional[str] = None) -> Dict:
     _DECISION_KINDS = orwell_engine.DECISION_KINDS  # ONE source (orwell_engine.DECISION_KINDS)
     if kind not in _DECISION_KINDS:
         return {"error": f"kind must be one of: {', '.join(sorted(_DECISION_KINDS))}", "exit_code": 1}
+    if kind in ("comp-round", "comp-intent"):
+        try:  # ORW-232 slice 2: a paused competition is the player's turn - the model must not answer its card and chain the rest through the pause
+            from routes import chat_helpers as _ch_pause2
+            if _ch_pause2.event_pause_holds(owner):
+                return {"output": json.dumps({"held": True, "note": "The competition is PAUSED for the player to speak. Do not answer or advance its round this turn; end on a moment the player can answer in "
+                                              "character. Their next message continues it."}), "exit_code": 0}
+        except Exception:
+            pass
     # PO ruling 2026-11-03: a big irreversible choice binds ONLY on the player's own confirm on its card — the
     # model may not commit it from prose. Refused BEFORE any engine call; nothing is submitted or changed.
     if kind in orwell_engine.CARD_ONLY_KINDS:
@@ -5427,6 +5705,42 @@ async def do_turn_in(content: str, owner: Optional[str] = None) -> Dict:
             # else: the retry LANDED — fall through to the shared post-turnIn handling below.
         await _refresh_after_model_progression(owner, res)  # CON-3: keep last-seen beatSeq fresh (turnIn mutates)
         orwell_engine.remember_pending(res, user=owner)     # D3/E66: any pending survives a reload (no-op if none)
+        return {"output": json.dumps(res, indent=2), "exit_code": 0}
+    except Exception as e:
+        return {"error": f"engine error: {e}", "exit_code": 1}
+
+
+async def do_nap(content: str, owner: Optional[str] = None) -> Dict:
+    # 0148: the player's daytime nap. The ENGINE decides everything (the slept span, the event/evening wake, the deficit ease, the house life) - the FE only passes the player's own length
+    # and the sync-spine guard (CAS + at-most-once), exactly like turnIn. A refusal is returned verbatim (`ok:false` + an in-fiction `why`) for the narrator to voice.
+    from src import orwell_engine
+    try:
+        args = _parse_tool_args(content)
+    except ValueError as _e:
+        # review of #2737: unparseable arguments are a failed tool call, never a silent one-hour nap that advances the game
+        return {"error": f"nap arguments are not valid JSON: {_e}", "exit_code": 1}
+    if not isinstance(args, dict):
+        # review of #2751: valid JSON that is not an object (`null`, `[]`, `2`, a string) is as malformed as bad JSON: never a silent one-hour nap
+        return {"error": f"nap arguments must be a JSON object, got {type(args).__name__}", "exit_code": 1}
+    hours = args.get("hours")
+    if not isinstance(hours, (int, float)) or isinstance(hours, bool):
+        hours = None
+    try:
+        _ebs, _ik = _model_progression_cas(owner, "nap")
+        try:
+            res = await orwell_engine.nap(hours=hours, expected_beat_seq=_ebs, idempotency_key=_ik, user=owner)
+        except orwell_engine.EngineToolError as _e:
+            from routes import chat_helpers as _ch
+            if not _ch._is_stale_beat_error(_e):
+                raise
+            async def _retry_nap(_fresh):
+                return await orwell_engine.nap(hours=hours, expected_beat_seq=_fresh, idempotency_key=_ik, user=owner)
+            res = await _ch.retry_progression_after_stale(owner, _e, _retry_nap, action="nap")
+            if res is None:
+                _cur = await orwell_engine.get_game_state(user=owner)
+                orwell_engine.remember_pending(_cur, user=owner)
+                return {"output": json.dumps(_cur, indent=2), "exit_code": 0}
+        await _refresh_after_model_progression(owner, res)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
@@ -5537,6 +5851,13 @@ async def do_season_retrospective(content: str, owner: Optional[str] = None) -> 
         res = await orwell_engine.season_retrospective(user=owner)
         if res is None:
             return {"output": "The Vault stays sealed: the season is still live. It opens only after a winner is crowned.", "exit_code": 0}
+        # ORW-320: "the house you never saw" is the retrospective WINDOW's per-houseguest story (long); it stays off the host model's context.
+        if isinstance(res, dict):
+            res = {k: v for k, v in res.items() if k != "houseYouNeverSaw"}
+            res.pop("rumorMill", None)  # ORW-525: the rumor mill is the retrospective WINDOW's too, off the host model's context
+            res.pop("houseCulture", None)  # ORW-551: the house culture is the retrospective WINDOW's too, off the host model's context
+            res.pop("territory", None)  # ORW-747 (0176): the crowd words are the retrospective WINDOW's too, off the host model's context
+            res.pop("comingClean", None)  # ORW-747 (0203): the coming-clean record is the WINDOW's too (a measured season held ~85 stories, ~100 KB), off the host model's context
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
@@ -5588,6 +5909,7 @@ async def do_whereabouts(content: str, owner: Optional[str] = None) -> Dict:
         res = await orwell_engine.whereabouts(user=owner)
         if res is None:
             return {"output": "No game is running yet — the house is empty until a game starts.", "exit_code": 0}
+        _note_narrator_view(owner, res)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
@@ -5606,6 +5928,32 @@ async def do_move_to(content: str, owner: Optional[str] = None) -> Dict:
         if res is None:
             return {"output": "No game is running yet.", "exit_code": 0}
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
+        _note_narrator_view(owner, res)
+        if isinstance(res, dict) and res.get("room") and isinstance(res.get("present"), list):
+            # ORW-501 (review 4502563245): the HARD ROSTER in the turn's opening instructions was for the room the player just LEFT. The tool result carries the destination's own people; say so in the result itself (no change to the system prompt).
+            res = {**res, "rosterNote": "The player has moved. The HARD ROSTER you were given at the start of this turn was for the room they left; from here on the people in the room are `present` in this result, and `nearby` are the adjacent rooms."}
+        return {"output": json.dumps(res, indent=2), "exit_code": 0}
+    except Exception as e:
+        return {"error": f"engine error: {e}", "exit_code": 1}
+
+
+async def do_search_for_houseguest(content: str, owner: Optional[str] = None) -> Dict:
+    """ORW-934: the player looks for a named houseguest; the engine walks the house leg by leg. `content` is the tool args JSON ({name, maxLegs?})."""
+    from src import orwell_engine
+    try:
+        args = {}
+        try:
+            args = json.loads(content) if content else {}
+        except Exception:
+            args = {"name": (content or "").strip()}
+        if not isinstance(args, dict):
+            args = {}
+        max_legs = args.get("maxLegs")
+        res = await orwell_engine.search_for_houseguest(str(args.get("name", "")), max_legs if isinstance(max_legs, int) and not isinstance(max_legs, bool) and max_legs >= 1 else None, user=owner)
+        if res is None:
+            return {"output": "No game is running, or that name is not a houseguest in the house.", "exit_code": 0}
+        await _refresh_after_model_progression(owner, res)
+        _note_narrator_view(owner, res)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
@@ -5693,6 +6041,8 @@ def _parse_secret_lever(raw) -> Optional[Dict]:
     subject = raw.get("subject")
     if isinstance(subject, str) and subject.strip():
         lever["subject"] = subject.strip()
+    if raw.get("manner") in ("blunt", "sneaky"):  # 0202: the register of a leverage press; the engine decides everything else
+        lever["manner"] = raw["manner"]
     return lever or None
 
 
@@ -5705,6 +6055,45 @@ def _parse_secret_lever(raw) -> Optional[Dict]:
 import contextvars as _cv
 
 PLAYER_TURN_TEXT: "_cv.ContextVar[str]" = _cv.ContextVar("orwell_player_turn_text", default="")
+
+# ORW-476: ALL of the player's own typed words this conversation (not production cues), so a gender the model
+# files with updateCasting / createCharacter can be checked against what the player actually said.
+PLAYER_OWN_WORDS: "_cv.ContextVar[str]" = _cv.ContextVar("orwell_player_own_words", default="")
+
+_GENDER_KEYS = ("genderpresentation", "gender_presentation", "gender", "pronouns")
+
+
+def gate_player_gender(args: dict) -> dict:
+    """ORW-476: a model-filed player gender (genderPresentation, or its aliases gender / pronouns) is kept ONLY when the
+    player's own words state that gender. Anything else (a guess from the name, a default) is dropped here, before it
+    reaches the engine, so the player stays unset and the narrator keeps ORW-444's "unstated" line. Returns a new dict."""
+    out = dict(args or {})
+    from src.orwell_player_gender import player_stated_genders
+    stated = player_stated_genders(PLAYER_OWN_WORDS.get() or PLAYER_TURN_TEXT.get())
+    for k in list(out):
+        if str(k).lower() not in _GENDER_KEYS:
+            continue
+        v = str(out[k] or "").strip().lower().replace(" ", "")
+        v = {"nonbinary": "nonbinary", "non-binary": "nonbinary"}.get(v, v)
+        if v not in ("unset", "unstated") and v not in stated:  # "unset" clears (the heal), "unstated" records a skip; neither sets a gender
+            logger.info("[orwell] ORW-476: dropped a player genderPresentation the player never stated")
+            del out[k]
+    return out
+
+def fill_stated_player_gender(args: dict) -> dict:
+    """The casting pronoun ask's recorder: when the player's OWN typed words state a gender and the model filed none, file what they
+    stated (the closed man / woman / nonbinary set, read by the same detector the gate uses; never a name, never a guess). A model
+    filing "unstated" while the player did state one is overridden by what they said. Returns a new dict; no stated gender, no change."""
+    out = gate_player_gender(args)
+    from src.orwell_player_gender import stated_gender
+    stated = stated_gender(PLAYER_OWN_WORDS.get() or PLAYER_TURN_TEXT.get())
+    filed = [str(args[k] or "").strip().lower() for k in (args or {}) if str(k).lower() in _GENDER_KEYS]
+    # Only when the model filed nothing or a skip: a model-filed gender that disagrees with the player's words stays dropped.
+    if stated and all(v in ("", "unstated") for v in filed):
+        for k in [k for k in out if str(k).lower() in _GENDER_KEYS]:
+            del out[k]
+        out["genderPresentation"] = stated
+    return out
 
 _DEAL_NUM = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|another|the next|next)"
 _DEAL_NUM_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
@@ -5821,13 +6210,22 @@ def is_deal_refusal(res) -> bool:
 
 def deal_refusal_for_narrator(res: dict) -> dict:
     """Shape an engine refusal as a narrator-visible tool result: the NPC declined, why (in fiction), and that no deal exists."""
-    why = str(res.get("narratable") or res.get("reason") or "they are not willing").strip()
-    return {"output": json.dumps({
+    # ORW-608 (Ryne 2026-11-17): the engine hands only the reason the houseguest GIVES (a stated-reason kind: honest, softened or a cover story, the engine
+    # decided); the real reason never leaves the engine, and there are no fixed refusal lines - the narrator voices the given reason in the houseguest's own words.
+    said = str(res.get("reason") or "").strip()
+    out = {
         "declined": True,
         "reason": res.get("reason"),
-        "message": (f"The NPC declined: this houseguest {why}. No deal was made. Voice their refusal in character; "
-                    "do NOT narrate a handshake, an agreement, or a promise - the engine decided, not you."),
-    }, indent=2), "exit_code": 0}
+        "message": ("The NPC declined. No deal was made. "
+                    + (f"The reason they give you (it may be honest or a cover story; voice it in their own words, never as a quote of this label): {said}. " if said else "")
+                    + "Voice their refusal in character; do NOT narrate a handshake, an agreement, or a promise - the engine decided, not you."),
+    }
+    # ORW-481 (review 4539129295): the engine may attach a counteroffer; hand it over so the refusal is voiced WITH its terms (still no deal until the player accepts).
+    counter = res.get("counteroffer")
+    if isinstance(counter, dict) and (counter.get("terms") or counter.get("kind")):
+        out["counteroffer"] = {"kind": counter.get("kind"), "terms": counter.get("terms")}
+        out["message"] += (" The engine attached a COUNTEROFFER: voice its terms exactly as given as what they would accept instead; it is an offer only, no deal exists until the player takes it.")
+    return {"output": json.dumps(out, indent=2), "exit_code": 0}
 
 
 async def do_make_deal(content: str, owner: Optional[str] = None) -> Dict:
@@ -5870,6 +6268,27 @@ async def do_make_deal(content: str, owner: Optional[str] = None) -> Dict:
         _dir = (args.get("direction") or "").strip().lower()
         if _dir in ("offer", "ask") and kind in ("comp-throw", "veto-save"):  # B55: only meaningful for the active kinds
             _extra["direction"] = _dir
+        _third = (args.get("third") or "").strip()
+        if kind == "protect-third":  # 0142: the engine refuses a protect-third without a valid third houseguest
+            if not _third:
+                return {"error": "third (the houseguest to be protected) is required for a protect-third deal", "exit_code": 1}
+            _extra["third"] = _third
+        if kind == "package":  # 0142: two bundled promises; shape-filtered here, gated and consent-checked part by part by the ENGINE
+            _parts = []
+            for _p in (args.get("parts") or []):
+                if isinstance(_p, dict) and isinstance(_p.get("kind"), str):
+                    _row = {"kind": _p["kind"].strip()}
+                    if isinstance(_p.get("third"), str) and _p["third"].strip():
+                        _row["third"] = _p["third"].strip()
+                    if isinstance(_p.get("terms"), str) and _p["terms"].strip():
+                        _row["terms"] = _p["terms"].strip()[:200]
+                    _parts.append(_row)
+            if len(_parts) != 2:
+                return {"error": "parts (exactly two promises, each {kind, third?, terms?}) is required for a package deal", "exit_code": 1}
+            _extra["parts"] = _parts
+        _counters = args.get("countersOffer")
+        if isinstance(_counters, str) and _counters.strip():  # ORW-614 (P-12): the player's own terms answer a standing offer
+            _extra["counters_offer"] = _counters.strip()[:80]
         res = await orwell_engine.make_deal(with_id, kind, terms, leverage=leverage,
                                             traded_secret=traded_secret, user=owner, **_extra)
         if is_deal_refusal(res):  # the engine decided the NPC declines: surface it as a refusal, never as a recorded deal
@@ -5895,9 +6314,17 @@ async def do_confide(content: str, owner: Optional[str] = None) -> Dict:
     try:
         res = await orwell_engine.confide(npc_id, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
+        res = _strip_confide_truth(res)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
+
+
+def _strip_confide_truth(res):
+    """ORW-584 (Vault Wall): whether a confidence was true or a lie must never reach the narrator. The engine already omits it; this drops it again so an older engine cannot leak it through the dump."""
+    if isinstance(res, dict):
+        return {k: v for k, v in res.items() if k != "truthful"}
+    return res
 
 
 async def do_ask_juror(content: str, owner: Optional[str] = None) -> Dict:
@@ -5945,17 +6372,25 @@ async def do_form_alliance(content: str, owner: Optional[str] = None) -> Dict:
 async def do_join_alliance(content: str, owner: Optional[str] = None) -> Dict:
     """Feature 0107 Phase B — the player ACCEPTS an NPC's pitch and joins their named alliance. The
     ENGINE is the single authority: only a live pitch the player is close enough to the founder for
-    takes. We only forward {allianceId}."""
+    takes. We only forward {allianceId} and/or {inviter}, plus the optional name."""
     from src import orwell_engine
     try:
         args = _parse_tool_args(content)
     except ValueError:
         return {"error": "Invalid JSON arguments", "exit_code": 1}
     alliance_id = (args.get("allianceId") or args.get("alliance_id") or "").strip()
-    if not alliance_id:
-        return {"error": "allianceId (from gameStatus.alliancePitches) is required", "exit_code": 1}
+    inviter = str(args.get("inviter") or "").strip()  # ORW-1188: the houseguest who invited the player and heard the yes
+    if not alliance_id and not inviter:
+        return {"error": "allianceId (from gameStatus.alliancePitches) or inviter (the houseguest who invited the player) is required", "exit_code": 1}
     try:
-        res = await orwell_engine.join_alliance(alliance_id, user=owner)
+        name = str(args.get("name") or "").strip()
+        # ORW-509: the narrator may author the group's own name at the moment the player is let in; forwarded only when given (the engine reads it with its naming rules).
+        kw: dict = {"user": owner}
+        if name:
+            kw["name"] = name
+        if inviter:
+            kw["inviter"] = inviter
+        res = await orwell_engine.join_alliance(alliance_id, **kw)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}
@@ -6037,6 +6472,54 @@ async def do_confront(content: str, owner: Optional[str] = None) -> Dict:
     try:
         res = await orwell_engine.confront(npc_id, fact_id, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
+        return {"output": json.dumps(res, indent=2), "exit_code": 0}
+    except Exception as e:
+        return {"error": f"engine error: {e}", "exit_code": 1}
+
+
+async def do_call_in_favor(content: str, owner: Optional[str] = None) -> Dict:
+    """Feature 0142 — the player CALLS IN a favor a houseguest owes them. The ENGINE prices and resolves it
+    (null when none is owed or no game is being played); we only forward {npcId, ask} and return its Vault-free result."""
+    from src import orwell_engine
+    try:
+        args = _parse_tool_args(content)
+    except ValueError:
+        return {"error": "Invalid JSON arguments", "exit_code": 1}
+    npc_id = (args.get("npcId") or args.get("npc_id") or "").strip()
+    ask = (args.get("ask") or "").strip() or None
+    if not npc_id:
+        return {"error": "npcId (the houseguest who owes the favor) is required", "exit_code": 1}
+    try:
+        res = await orwell_engine.call_in_favor(npc_id, ask, user=owner)
+        if res is None:
+            return {"output": json.dumps({"honored": None, "note": "no favor is owed by that houseguest"}), "exit_code": 0}
+        await _refresh_after_model_progression(owner, res)
+        return {"output": json.dumps(res, indent=2), "exit_code": 0}
+    except Exception as e:
+        return {"error": f"engine error: {e}", "exit_code": 1}
+
+
+async def do_ask_to_talk_alone(content: str, owner: Optional[str] = None) -> Dict:
+    """ORW-727b - the player asks a houseguest for a private word, or to come over. The ENGINE picks the room, asks the houseguest's own
+    consent and places both (null when no game is being played or the houseguest is unknown); we only forward {npcId, room, private}
+    and return its Vault-free {outcome, room, roomName}."""
+    from src import orwell_engine
+    try:
+        args = _parse_tool_args(content)
+    except ValueError:
+        return {"error": "Invalid JSON arguments", "exit_code": 1}
+    npc_id = (args.get("npcId") or args.get("npc_id") or "").strip()
+    room = (args.get("room") or "").strip() or None
+    private = args.get("private")
+    if private is not None and not isinstance(private, bool):
+        return {"error": "private must be true or false when given", "exit_code": 1}
+    if not npc_id:
+        return {"error": "npcId (the houseguest being asked) is required", "exit_code": 1}
+    try:
+        res = await orwell_engine.ask_to_talk_alone(npc_id, room, private, user=owner)
+        if res is None:
+            return {"output": json.dumps({"outcome": None, "note": "no such houseguest in the house, or no game is being played"}), "exit_code": 0}
+        await _refresh_after_model_progression(owner, res)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
     except Exception as e:
         return {"error": f"engine error: {e}", "exit_code": 1}

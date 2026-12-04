@@ -83,7 +83,7 @@ These four priorities are non-negotiable and override convenience:
 | Goal | What it means |
 |---|---|
 | **Behavioral fidelity first** | Reproduce the full social texture of the house, including off-screen NPC-to-NPC life. Tests assert *richness*, not just mechanics. |
-| **The Vault Wall** | Secret state can never reach the player — enforced in code, and the admin/God Mode is walled from it too. |
+| **The Vault Wall** | Secret state does not reach the player — enforced in code, and the admin/God Mode is walled from it too — except the four sanctioned exceptions listed in mandate #2 of `CLAUDE.md` (and no others). |
 | **Anti-sycophancy** | The deterministic core + seeded randomness decide outcomes; the LLM only narrates. Ground truth is queried, never "remembered" to appease. |
 | **Non-degradation** | Persisted detail never regresses across saves and should deepen over time. |
 
@@ -369,7 +369,7 @@ The canonical rules the domain core implements:
 
 Orwell runs as **two co-located services in one container** — the TypeScript **engine** (MCP
 server) and the chat **front-end** (Python) — wired over local MCP, on a single Debian LXC on a
-Proxmox host. The repo is **private**, so the first install authenticates **once** with a
+Proxmox host. The repo is public, but the deploy path authenticates **once** with a
 fine-grained PAT (scope: this repo, *Contents: read-only*); the installer persists it under
 `/opt/orwell/data/.env` and **every later command runs the local checkout** — no GitHub fetch, no
 re-prompt.

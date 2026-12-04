@@ -1,0 +1,425 @@
+"""ORW-1249 (contract step 4, slice S1): the frame of "one check before display, with rewrite". Slice S2 wires it (`src/one_check_turn.py`, called from the agent loop only under `one_check_active`).
+
+What exists here: the finding record, the check context (ONE game-state snapshot per turn, read once and reused by the second check), the rule registry with a per-rule mode (`finding` enters the
+rewrite, `count` is only counted), `run_check`, the whitelist correction builder, `rewrite_messages` and `plain_line`. Rules are plain functions registered with `register_rule`; they get the whole
+text and the one snapshot and return `Hit` records. The setting `game_one_check` and its helper `one_check_active` live in `settings.py` and `agent_loop.py` (beside the hold helper).
+
+Hidden engine state never leaves this module: a correction and the plain line are built ONLY from the whitelist below, the draft's sentence goes into the rewrite prompt (the narrator's own text)
+and nowhere else, and a log line carries a rule name or a number, never text. Pure functions apart from the single snapshot read; no model call."""
+from __future__ import annotations
+
+import logging
+import re
+import threading
+from typing import Any, Callable, Iterable, NamedTuple, Optional
+
+logger = logging.getLogger(__name__)
+
+MODE_FINDING, MODE_COUNT = "finding", "count"
+RESULT_PASS, RESULT_FINDINGS, RESULT_UNREADABLE, RESULT_INACTIVE = "pass", "findings", "state_unreadable", "inactive"
+FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character")
+MAX_HITS_PER_RULE = 20  # ORW-1383: the most hits one rule may contribute in one check
+MAX_REWRITE_FINDINGS = 6  # the rewrite note names at most this many sentences (the first ones, in text order)
+_MAX_VALUE_CHARS, _MAX_LIST_ITEMS = 80, 12
+
+# What the player may know, per fact class: the ONLY engine_fact keys a correction or the plain line may use. Votes not yet public, alliances and deals the player is not in, agendas, private
+# reasons and who knows a secret are not here and never will be. Knowledge, player-voice and out-of-character corrections are content-free (no keys).
+WHITELIST: "dict[str, tuple[str, ...]]" = {
+    "presence": ("present",), "asleep": ("asleep_here",), "part-of-day": ("part_of_day",), "clock": ("part_of_day",), "bed": ("beds",), "count": ("present_count",),
+    "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result"), "result": ("tool_outcome",),
+    "knowledge": (), "player-voice": (), "out-of-character": (),
+}
+PLAIN_KEYS = ("present", "part_of_day", "outcomes")  # plain_line reads these facts and no others
+
+
+class Hit(NamedTuple):
+    """What a rule returns for one contradicted sentence. A rule says WHICH fact its sentence contradicts (`key`: a whitelisted key of the rule's fact kind, "" = every whitelisted key of
+    the kind; `subject`: for presence, the name the sentence places wrongly, used only if it appears in the sentence). It never supplies the VALUE: the frame reads that from the snapshot."""
+    sentence_no: int
+    span: "tuple[int, int]"
+    sentence: str
+    key: str = ""
+    subject: str = ""
+    source: "tuple[str, ...]" = ()  # the snapshot field names the rule read
+
+
+class Finding(NamedTuple):
+    """One contradiction, in memory for the turn only. `sentence` is the draft sentence (rewrite prompt only, never logged)."""
+    rule: str
+    fact_kind: str
+    span: "tuple[int, int]"
+    sentence_no: int
+    sentence: str
+    engine_fact: dict
+    source: "tuple[str, ...]"
+    correction: str
+    mode: str
+    attempt: int
+
+
+class CheckResult(NamedTuple):
+    result: str  # RESULT_*
+    findings: "tuple[Finding, ...]"  # mode `finding` only: what enters the rewrite
+    counted: "tuple[Finding, ...]"  # mode `count`: would-have-fired, changes nothing
+    errors: "tuple[str, ...]"  # names of rules that raised (contained)
+    rules: "tuple[str, ...]"  # names of rules that ran
+
+
+class Rule(NamedTuple):
+    name: str
+    fact_kind: str
+    fn: Callable[[str, dict, "CheckContext"], Iterable[Hit]]
+
+
+_lock = threading.Lock()
+_RULES: "dict[str, Rule]" = {}
+RULE_MODES: "dict[str, str]" = {}  # the ONE mode table; a rule not listed runs in `count` mode; promotion is a one-line change here
+_COUNTS: "dict[str, int]" = {}
+_ERRORS: "dict[str, int]" = {}
+
+
+def register_rule(name: str, fact_kind: str, fn: Callable[[str, dict, "CheckContext"], Iterable[Hit]], mode: Optional[str] = None) -> None:
+    """Add a rule (same name again replaces it). `mode` sets its entry in RULE_MODES when given; otherwise the table decides and the default is `count`."""
+    if fact_kind not in FACT_KINDS:
+        raise ValueError("unknown fact kind")
+    if mode is not None:
+        if mode not in (MODE_FINDING, MODE_COUNT):
+            raise ValueError("unknown mode")
+        RULE_MODES[name] = mode
+    with _lock:
+        _RULES[name] = Rule(name, fact_kind, fn)
+
+
+def registered_rules() -> "tuple[str, ...]":
+    with _lock:
+        return tuple(_RULES)
+
+
+def rule_mode(name: str) -> str:
+    return RULE_MODES.get(name, MODE_COUNT)
+
+
+def reset_registry() -> None:
+    """Empty the registry, the mode table and the counters (tests)."""
+    with _lock:
+        _RULES.clear(); _COUNTS.clear(); _ERRORS.clear()
+    RULE_MODES.clear()
+
+
+def stats() -> dict:
+    """Counts since start: {"counted": {rule: n}, "errors": {rule: n}}. Numbers and rule names only."""
+    with _lock:
+        return {"counted": dict(_COUNTS), "errors": dict(_ERRORS)}
+
+
+def ledger_id(rule: str) -> str:
+    """The id a rule's finding takes in the cut ledger (`guard_cuts.record_cut(ledger_id(rule), "", owner, chars=<draft chars>, rewrite=True)`); the caller records it."""
+    return "check-rewrite:" + str(rule)
+
+
+READ_TIMEOUT_S = 1.0  # one bounded read, and the one retry of up to as long again (decision O3)
+# Every top-level state field the two converted predicates read: the pre-display facts (`conflict_details` and what it calls, claim_commit) read the _STATE_FIELDS; the presence wall's
+# `_presence_facts` also reads `walkedIn` (the walk-out exemption, ORW-1077); claim_commit reads `playerBed`. `beatSeq` is for the source line. A test derives this list from the predicates' source.
+_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed", "phase", "finished", "player", "clockLabel", "earlyMorning", "premiere")  # S6: the time rules read the clock label
+
+
+async def _default_reader(owner: Any):
+    """The cached public state when fresh, else ONE fetch of the engine's game state (single-flight through the read cache). None when there is no game."""
+    from src import engine_read_cache
+    from src.predisplay_check import _STATE_FIELDS
+    fields = tuple(dict.fromkeys(tuple(_STATE_FIELDS) + _SNAPSHOT_FIELDS))
+    st = engine_read_cache.peek("getGameState", owner, fields=fields)
+    if st is not None:
+        return st
+    from src import orwell_engine
+    full = await orwell_engine.get_game_state_polled(owner, timeout=READ_TIMEOUT_S)
+    if not isinstance(full, dict) or full.get("started") is False:
+        return None
+    return {f: full[f] for f in set(_STATE_FIELDS) | set(_SNAPSHOT_FIELDS) if f in full}
+
+
+class CheckContext:
+    """One turn's check context. The game-state snapshot is read ONCE (`await snapshot()`) with a bound of READ_TIMEOUT_S; if that fails, `await read_again()` is the ONE retry (also bounded);
+    after a success or after both attempts no further read ever happens, so the second check of a turn reuses the snapshot and performs NO read. `reader(owner)` returns the state dict or None
+    (sync or async); the default fetches. `tool_outcomes`: plain public results of this turn's committed tool calls (supplied by the caller, read by the frame for `result` corrections)."""
+
+    def __init__(self, owner: Any, game_mode: Any = "game", reader: Optional[Callable[[Any], Any]] = None, tools_called: Iterable[str] = (), tool_outcomes: Iterable[str] = ()):
+        self.owner, self.game_mode, self.tools_called = owner, game_mode, tuple(tools_called or ())
+        self.tool_outcomes = tuple(str(o) for o in (tool_outcomes or ()))
+        self._reader = reader or _default_reader
+        self._state: Any = None
+        self._first = self._retried = False
+        self.reads = 0
+
+    async def _try(self) -> Optional[dict]:
+        self.reads += 1
+        try:
+            import asyncio
+            st = self._reader(self.owner)
+            if hasattr(st, "__await__"):
+                st = await asyncio.wait_for(st, READ_TIMEOUT_S)
+        except BaseException as e:  # failsoft-ok: an unreadable state is a distinct result, never a crash
+            if isinstance(e, (KeyboardInterrupt, SystemExit)) or type(e).__name__ == "CancelledError":
+                raise
+            return None
+        return st if isinstance(st, dict) else None
+
+    async def snapshot(self) -> Optional[dict]:
+        if not self._first:
+            self._first = True
+            self._state = await self._try()
+        return self._state
+
+    async def read_again(self) -> Optional[dict]:
+        """The one retry after an unreadable first read. A good snapshot is never replaced and a second retry never happens."""
+        if self._first and self._state is None and not self._retried:
+            self._retried = True
+            self._state = await self._try()
+        return self._state
+
+
+def _public_value(v: Any) -> Any:
+    if isinstance(v, (list, tuple)):
+        return [str(x).strip()[:_MAX_VALUE_CHARS] for x in list(v)[:_MAX_LIST_ITEMS] if isinstance(x, (str, int)) and not isinstance(x, bool) and str(x).strip()]
+    if isinstance(v, (str, int)) and not isinstance(v, bool):
+        return str(v).strip()[:_MAX_VALUE_CHARS]
+    return None
+
+
+def public_fact(fact_kind: str, engine_fact: Optional[dict]) -> dict:
+    """`engine_fact` reduced to the whitelisted keys of its class, with plain string / list-of-string values. Anything else is dropped."""
+    out = {}
+    for k in WHITELIST.get(fact_kind, ()):
+        v = _public_value((engine_fact or {}).get(k))
+        if v not in (None, "", []):
+            out[k] = v
+    return out
+
+
+def _names(v: Any) -> "Optional[list[str]]":
+    """Names from a list of names or of dicts with a `name` (the snapshot's natural shapes), or one name; None when the shape is unusable."""
+    if isinstance(v, str):
+        return [v.strip()] if v.strip() else None
+    if not isinstance(v, (list, tuple)):
+        return None
+    out = []
+    for x in v:
+        n = x.get("name") if isinstance(x, dict) else x
+        if isinstance(n, str) and n.strip():
+            out.append(n.strip())
+    return out if (out or not v) else None
+
+
+def _marked(*nodes: Any) -> bool:
+    """The snapshot marks a node as public: `announced` or `public` is True on it."""
+    return any(isinstance(n, dict) and (n.get("announced") is True or n.get("public") is True) for n in nodes)
+
+
+def snapshot_facts(snap: Optional[dict], ctx: Optional[CheckContext] = None) -> dict:
+    """The player-knowable projection of the snapshot, keyed by whitelist key. A key is present only when the snapshot says it and, for a result that is announced to the house (HOH,
+    nominees, veto decision, evictee), only when the snapshot MARKS it public (`announced` / `public` True; the veto decision counts once `decision.made` is True). Everything else is absent."""
+    s = snap if isinstance(snap, dict) else {}
+    out: dict = {}
+    wh = s.get("whereabouts") if isinstance(s.get("whereabouts"), dict) else {}
+    here = _names(wh.get("present")) if "present" in wh else None
+    if here is not None:
+        out["present"], out["present_count"] = here, len(here)
+    asleep = _names(s.get("asleep")) if "asleep" in s else None
+    if asleep:
+        out["asleep_here"] = asleep
+    pod = s.get("timeOfDay")
+    if isinstance(pod, str) and pod.strip():
+        out["part_of_day"] = pod.strip()
+    beds = wh.get("beds")
+    if _names(beds):
+        out["beds"] = _names(beds)
+    sched = s.get("daySchedule") if isinstance(s.get("daySchedule"), dict) else {}
+    if isinstance(sched.get("next"), str) and sched["next"].strip():
+        out["next_event"] = sched["next"].strip().replace("-", " ")
+    cer = s.get("ceremony") if isinstance(s.get("ceremony"), dict) else {}
+    veto = cer.get("veto") if isinstance(cer.get("veto"), dict) else {}
+    dec = veto.get("decision") if isinstance(veto.get("decision"), dict) else {}
+    if isinstance(cer.get("hoh"), dict) and _marked(cer["hoh"], cer) and _names([cer["hoh"]]):
+        out["hoh"] = _names([cer["hoh"]])
+    if _names(cer.get("nominees")) and _marked(cer, *[n for n in (cer.get("nominees") or [])]):
+        out["nominees"] = _names(cer.get("nominees"))
+    if dec.get("made") is True:
+        used = dec.get("used") is True
+        saved = (dec.get("saved") or {}).get("name") if isinstance(dec.get("saved"), dict) else None
+        out["veto_decision"] = ("used" + (f" on {saved}" if saved else "")) if used else "not used"
+    ev = s.get("eviction") if isinstance(s.get("eviction"), dict) else {}
+    if isinstance(ev.get("evictee"), dict) and _marked(ev, ev["evictee"]) and _names([ev["evictee"]]):
+        out["evicted"] = _names([ev["evictee"]])
+    if ctx is not None and ctx.tool_outcomes:
+        out["tool_outcome"] = list(ctx.tool_outcomes)
+    return public_fact_all(out)
+
+
+def public_fact_all(f: dict) -> dict:
+    """Value hygiene for a whole projection (same rules as `public_fact`, over every whitelisted key of every class)."""
+    allowed = {k for ks in WHITELIST.values() for k in ks}
+    return {k: v for k, v in ((k, _public_value(v)) for k, v in f.items() if k in allowed) if v not in (None, "", [])}
+
+
+def _join(v: Any) -> str:
+    items = v if isinstance(v, list) else [v]
+    items = [str(i) for i in items if not isinstance(i, bool) and str(i)]  # ORW-1383: a boolean in a list is never printed as "True"
+    return items[0] if len(items) == 1 else (", ".join(items[:-1]) + " and " + items[-1] if items else "")
+
+
+def _content_free(n: int, announced: bool = True) -> str:
+    if not announced:
+        return f"sentence ({n}) states a result that has not been announced; leave it out."
+    return f"sentence ({n}) states what the game does not support; leave it out."
+
+
+_ANNOUNCED_KEYS = ("hoh", "nominees", "veto_decision", "evicted", "competition_result")
+
+
+def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: int, subject: str = "") -> str:
+    """ONE plain line built only from the whitelisted keys of `fact_kind` in `engine_fact` (the frame's own projection). A class with no keys (knowledge, player-voice, out-of-character)
+    gets a content-free line; so does a result class whose value is not there (not announced)."""
+    f = public_fact(fact_kind, engine_fact)
+    n = int(sentence_no)
+    if fact_kind in ("knowledge", "player-voice", "out-of-character"):
+        return _content_free(n)
+    if not f:
+        return _content_free(n, announced=fact_kind != "outcome")
+    if fact_kind == "presence" and "present" in f:
+        who = f"{subject} is not here. " if subject else ""
+        return who + f"the only people here with the player are {_join(f['present'])}."
+    if fact_kind == "asleep" and "asleep_here" in f:
+        return f"{_join(f['asleep_here'])} {'is' if len(f['asleep_here']) == 1 else 'are'} asleep here and cannot speak or act."
+    if fact_kind in ("part-of-day", "clock") and "part_of_day" in f:
+        return f"it is {f['part_of_day']}; the house has no clocks, so name the part of the day, never an hour."
+    if fact_kind == "bed" and "beds" in f:
+        return f"the beds in this room are: {_join(f['beds'])}."
+    if fact_kind == "count" and "present_count" in f:
+        return f"there are {f['present_count']} people here with the player."
+    if fact_kind == "schedule" and "next_event" in f:
+        return f"the next event is {f['next_event']}" + (f" ({f['next_event_when']})." if "next_event_when" in f else ".")
+    if fact_kind == "result" and "tool_outcome" in f:
+        return f"what happened: {_join(f['tool_outcome'])}."
+    if fact_kind == "outcome":
+        return "the public facts are " + "; ".join(f"{k.replace('_', ' ')}: {_join(v)}" for k, v in f.items()) + "."
+    return _content_free(n)
+
+
+def _validate_hit(h: Any, text: str) -> Hit:
+    if not isinstance(h, Hit):
+        raise TypeError("hit")
+    n, sp = h.sentence_no, h.span
+    if not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise ValueError("sentence_no")
+    if not (isinstance(sp, tuple) and len(sp) == 2 and all(isinstance(x, int) and not isinstance(x, bool) for x in sp) and 0 <= sp[0] < sp[1] <= len(text)):
+        raise ValueError("span")
+    if not isinstance(h.sentence, str) or not isinstance(h.key, str) or not isinstance(h.subject, str) or not isinstance(h.source, tuple):
+        raise TypeError("hit fields")
+    return h
+
+
+def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, attempt: int) -> Finding:
+    if r.fact_kind not in FACT_KINDS:
+        raise ValueError("fact kind")
+    keys = (h.key,) if h.key in WHITELIST[r.fact_kind] else WHITELIST[r.fact_kind]
+    fact = public_fact(r.fact_kind, {k: facts[k] for k in keys if k in facts})
+    subj = h.subject.strip()[:_MAX_VALUE_CHARS] if (r.fact_kind == "presence" and h.subject.strip() and h.subject.strip() in h.sentence) else ""
+    return Finding(r.name, r.fact_kind, h.span, h.sentence_no, h.sentence, fact, tuple(str(x) for x in h.source) + (beat,),
+                   build_correction(r.fact_kind, fact, h.sentence_no, subj), mode, int(attempt))
+
+
+async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckResult:
+    """Run every registered rule over the whole `text` against the context's ONE snapshot (async: the snapshot may have to be fetched). Results: `inactive` (not a game turn: nothing
+    runs), `pass` (no registered rule found anything in finding mode, including no rules at all), `findings`, `state_unreadable` (rules exist and the bounded read AND its one retry both
+    failed: nothing was judged; the caller decides). Everything done with ONE rule's output (the call, validating each hit, building the finding and its correction) is inside that rule's try:
+    a rule that raises or returns a malformed hit is counted as a rule error by name, contributes nothing, and never raises out of here, in either mode. A rule in `count` mode is counted
+    and changes nothing. Correction values come from the snapshot's player-knowable projection, never from the rule."""
+    if getattr(ctx, "game_mode", None) not in (True, "game"):
+        return CheckResult(RESULT_INACTIVE, (), (), (), ())
+    with _lock:
+        rules = tuple(_RULES.values())
+    if not rules or not (text or "").strip():
+        return CheckResult(RESULT_PASS, (), (), (), ())
+    snap = await ctx.snapshot()
+    if snap is None:
+        snap = await ctx.read_again()
+    if snap is None:
+        return CheckResult(RESULT_UNREADABLE, (), (), (), ())
+    seq = snap.get("beatSeq")
+    beat = f"beatSeq={seq}" if isinstance(seq, int) and not isinstance(seq, bool) else "beatSeq=?"
+    found, counted, errors, ran = [], [], [], []
+    try:
+        facts = snapshot_facts(snap, ctx)
+    except Exception:  # failsoft-ok: no projection means content-free corrections only
+        facts = {}
+    import copy
+    for r in rules:
+        ran.append(r.name)
+        mode = rule_mode(r.name)
+        try:
+            out = r.fn(text, copy.deepcopy(snap), ctx)
+            if hasattr(out, "__await__"):  # S2: a rule may be async (the presence adapter awaits the wall's own predicate)
+                out = await out
+            hits = [_validate_hit(h, text) for h in list(out or ())[:MAX_HITS_PER_RULE]]  # ORW-1383: a rule that returns hundreds of hits cannot flood the note
+            made = [_finding(r, h, facts, text, beat, mode, attempt) for h in hits]
+        except Exception:  # failsoft-ok: a broken rule must not break the turn; the name is all that is logged
+            errors.append(r.name)
+            with _lock:
+                _ERRORS[r.name] = _ERRORS.get(r.name, 0) + 1
+            logger.warning("[one-check] rule raised rule=%s", r.name)
+            continue
+        if mode == MODE_FINDING:
+            found.extend(made)
+        else:
+            counted.extend(made)
+            with _lock:
+                _COUNTS[r.name] = _COUNTS.get(r.name, 0) + len(made)
+    found.sort(key=lambda x: (x.span[0], x.rule))
+    return CheckResult(RESULT_FINDINGS if found else RESULT_PASS, tuple(found), tuple(counted), tuple(errors), tuple(ran))
+
+
+def _one_line(s: str) -> str:
+    """One line, no double quotes, and no "(N)" marker of its own: the note numbers its sentences "(1)", "(2)", so a "(2) " inside narrator text must not read as a second numbering (ORW-1383)."""
+    return re.sub(r"\((\d+)\)", r"[\1]", " ".join(str(s).replace('"', "'").split()))
+
+
+def rewrite_messages(messages: "list[dict]", draft: str, findings: "Iterable[Finding]", limit: Optional[int] = None) -> "list[dict]":
+    """The rewrite call's messages: the turn's own messages with tool turns flattened to plain text (so the call carries no tools), the draft as the assistant message, then ONE user note that
+    names each contradicted sentence with its correction. New list; the caller's is untouched. Only `sentence` and `correction` of a finding are used. Zero findings raises ValueError:
+    nothing to correct means no rewrite is asked for."""
+    from src.predisplay_check import _flatten_tool_history
+    items = list(findings)[:(MAX_REWRITE_FINDINGS if limit is None else max(1, int(limit)))]  # S2 passes its own cap (12); the default stays
+    if not items:
+        raise ValueError("rewrite_messages needs at least one finding")
+    lines = " ".join(f'({i}) "{_one_line(f.sentence)}" - {_one_line(f.correction)}' for i, f in enumerate(items, 1))
+    note = ("Production note, not for the player. These sentences of your reply contradict the game: " + lines +
+            " Write the whole reply again from its first word. Keep everything else that was right. Call no tools. Do not mention this note.")
+    return _flatten_tool_history(messages) + [{"role": "assistant", "content": draft}, {"role": "user", "content": note}]
+
+
+PLAIN_NOTHING = None  # plain_line's answer when no clause can be built: the caller uses the honest pause line
+
+
+def plain_line(facts: Optional[dict], game_mode: Any = "game") -> Optional[str]:
+    """The short plain line from engine facts only. `facts`: `present` (a list of names, a list of dicts with a name, or one name; [] = nobody else; missing or unusable = not said),
+    `part_of_day` (text), `outcomes` (list of strings). Each clause is built only from a usable field; with no clause at all the answer is None (nothing can be said: use the pause line,
+    never an invented "quiet room"). Also None for anything but a game turn. Never any draft text; other keys are ignored."""
+    if game_mode not in (True, "game"):
+        return None
+    f = facts if isinstance(facts, dict) else {}
+    parts = []
+    names = _names(f.get("present")) if "present" in f else None
+    if names is not None:
+        if not names:
+            parts.append("Nobody else is here with you right now.")
+        else:
+            parts.append(f"{_join(names[:_MAX_LIST_ITEMS])} {'is the only one' if len(names) == 1 else 'are the only ones'} here with you right now.")
+    pod = f.get("part_of_day")
+    pod = pod.strip()[:_MAX_VALUE_CHARS] if isinstance(pod, str) else ""
+    if pod:
+        parts.append(f"It is {pod}.")
+    raw = f.get("outcomes")
+    outs = [o.strip()[:_MAX_VALUE_CHARS] for o in (raw if isinstance(raw, (list, tuple)) else [raw]) if isinstance(o, str) and o.strip()][:_MAX_LIST_ITEMS]
+    if outs:
+        parts.append(_join(outs).rstrip(".") + ".")
+    return " ".join(parts) if parts else PLAIN_NOTHING

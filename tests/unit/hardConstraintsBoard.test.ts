@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import type { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
-import { renderBoardRecap } from "../../src/engine/momentPrompts";
+import { renderBoardRecap, renderGameContext, EVICTION_BEFORE_RESULT_LINE } from "../../src/engine/momentPrompts";
+import type { GameStateView } from "../../src/ports/GameSession";
 import { resolvePending } from "../../features/support/answerPending";
 
 /**
@@ -57,6 +58,7 @@ describe("the terminal HARD-CONSTRAINTS block ends with the engine-committed boa
     expect(block).toContain(`BALLOTS (all ${ev.votesRevealed.length}, in the order read`);
     for (const b of ev.votesRevealed) expect(block).toContain(`a vote to evict ${b.votedFor.name}`);
     expect(block).toMatch(/result has not been committed yet/i);
+    expect(block).not.toContain("TALLY (engine-counted"); // a partial reveal is no count
     expect(block).not.toMatch(/\bvoted\b|\bvoter\b:/i);
     s.advanceGame(); // the result beat
     const after = s.getGameState().eviction!;
@@ -64,6 +66,21 @@ describe("the terminal HARD-CONSTRAINTS block ends with the engine-committed boa
     block = hc(s);
     expect(block).toContain(`RESULT (engine-committed): ${after.evictee!.name} is evicted`);
     expect(block).toContain(`BALLOTS (all ${after.votesRevealed.length}`);
+  });
+
+  it("ORW-358: the committed night hands the narrator the engine's own per-nominee COUNT as a fact to voice (it used to invent 'nine to four' over 11-2)", () => {
+    const s = driveTo((_ss, v) => v.pending?.kind === "eviction-vote");
+    s.submitDecision({ kind: "eviction-vote", vote: s.getGameState().pending!.options[0]!.id });
+    s.advanceGame();
+    const ev = s.getGameState().eviction!;
+    const per = new Map<string, number>();
+    for (const b of ev.votesRevealed) per.set(b.votedFor.name, (per.get(b.votedFor.name) ?? 0) + 1);
+    const block = hc(s);
+    const line = block.split("\n").find((l) => l.includes("TALLY (engine-counted"));
+    expect(line).toBeDefined();
+    for (const [name, n] of per) expect(line).toMatch(new RegExp(`(?:^|[\\s,:])${n} to evict ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`)); // delimited, so 1 never matches inside 11
+    expect(line).not.toMatch(/\bvoted\b|\bvoter\b/i); // ballots stay anonymized: counts per nominee only
+    expect(block.indexOf("TALLY (engine-counted")).toBeGreaterThan(block.indexOf("BALLOTS (all"));
   });
 
   it("the HOH competition itself: no winner is decided yet, and the player is never told they won", () => {
@@ -100,5 +117,22 @@ describe("the terminal HARD-CONSTRAINTS block ends with the engine-committed boa
   it("outside the ceremonies the block carries no BOARD section (byte-identical)", () => {
     const s = driveTo((ss) => ss.getGameState().phase === "premiere" || ss.getGameState().phase === "setup" || (ss.getGameState().week ?? 0) === 0);
     expect(hc(s)).not.toContain("BOARD");
+  });
+});
+
+describe("ORW-1021: the narrator is told what the eviction beat and the early-morning band mean", () => {
+  it("before a ballot or the result: no goodbyes, and a nominee's name never stands alone as a line", () => {
+    const s = driveTo((ss) => ss.getGameState().phase.startsWith("eviction") && (ss.getGameState().eviction?.votesRevealed ?? []).length === 0);
+    const board = (renderBoardRecap(s.getGameState()) ?? []).join("\n");
+    expect(board).toContain(EVICTION_BEFORE_RESULT_LINE);
+    expect(board).toMatch(/no goodbyes[^\n]*standing alone as a line reads as a ballot/);
+  });
+
+  it("an early-morning band says it is dark and the house asleep; a daytime band says nothing extra", () => {
+    const s = driveTo((ss) => ss.getGameState().started === true);
+    const base = { ...s.getGameState(), clockLabel: undefined } as GameStateView;
+    const early = renderGameContext({ ...base, clockBand: "early morning, Day 5" } as GameStateView);
+    expect(early).toMatch(/EARLY MORNING means the dark hours BEFORE the house's wake-up call/);
+    expect(renderGameContext({ ...base, clockBand: "afternoon, Day 5" } as GameStateView)).not.toMatch(/EARLY MORNING means/);
   });
 });

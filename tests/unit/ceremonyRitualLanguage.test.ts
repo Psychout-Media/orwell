@@ -19,23 +19,27 @@ describe("ceremony moment-prompt fragments carry the show's ritual-language cues
     const p = MOMENT_PROMPTS.nominations;
     expect(p).toMatch(/turns a key for each safe houseguest|the key turns/i);
     expect(p).toContain("I've nominated you, and you, for eviction");
-    expect(p).toMatch(/purely strategic/i);
-    expect(p).toMatch(/nothing personal/i);
+    // ORW-314: the HOH's reason is the one the game states for THIS decider (their block says it aloud); the narrator never invents a "purely strategic, nothing personal" of its own.
+    expect(p).toMatch(/reason the game gives this HOH to say aloud/i);
+    expect(p).toMatch(/said aloud/);
+    expect(p).toMatch(/no other reason of your own/i);
+    expect(p).not.toMatch(/however brief|nothing personal|purely strategic|soften the/i);
     // Framing, not a script: the model is told to use its OWN words / the game's real names.
-    expect(p).toMatch(/own words|not a copy of anyone else's/i);
+    expect(p).toMatch(/own words/i);
   });
 
-  it("veto-competition: still cues the chip-draw ritual (pre-existing, unchanged)", () => {
-    const p = MOMENT_PROMPTS["veto-competition"];
+  it("veto-draw: still cues the chip-draw ritual (ORW-281 slice 1 moved it here from veto-competition: the draw is its own ceremony beat)", () => {
+    const p = MOMENT_PROMPTS["veto-draw"];
     expect(p).toMatch(/RITUAL BEAT/i);
     expect(p).toMatch(/Houseguest's Choice/);
   });
 
   it("veto-ceremony: cues the veto-meeting ritual grammar (the show's thinnest ceremony, BB-18)", () => {
     const p = MOMENT_PROMPTS["veto-ceremony"];
-    expect(p).toMatch(/do you wish to use the Power of Veto\?/i);
-    expect(p).toMatch(/I have decided to use the Power of Veto/i);
-    expect(p).toMatch(/I have decided NOT to use the Power of Veto/i);
+    // ORW-722: the holder's decision is voiced ONLY once the game reports it made (the per-turn "Veto decision" fact, ORW-715); no decision line to recite.
+    expect(p).toMatch(/ONLY once the game reports the decision as made/);
+    expect(p).toMatch(/only asked whether they wish to use the Power of Veto/i);
+    expect(p).not.toMatch(/I have decided/i);
     expect(p).toMatch(/this veto meeting is adjourned/i);
     // The replacement is grounded in engine truth, never invented.
     expect(p).toMatch(/ONLY from the game's recorded pick|never invent or guess/i);
@@ -52,6 +56,10 @@ describe("ceremony moment-prompt fragments carry the show's ritual-language cues
     expect(p).toMatch(/seconds to say your goodbyes/i);
     // A numeric split may be voiced ONLY when the anonymized ballots add up to it, never invented.
     expect(p).toMatch(/ballots add up to EXACTLY that split/i);
+  });
+
+  it("eviction: the prompt lets the narrator state the engine's TALLY line count after the full reveal, and no other (ORW-504, provisional)", () => {
+    expect(MOMENT_PROMPTS.eviction).toMatch(/TALLY line[^.]*engine-counted[^.]*state exactly that count/i);
   });
 
   it("jury-finale: cues the crowning cadence, grounded in the game's real tally", () => {

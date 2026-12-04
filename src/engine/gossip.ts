@@ -1,4 +1,5 @@
 import type { KnowledgeService } from "../ports/KnowledgeService";
+import type { KnowledgeFact, KnowledgeSnapshot } from "../domain/knowledge";
 import type { RandomnessSource } from "../ports/RandomnessSource";
 import type { EntityId } from "../domain/ids";
 import { PLAYER } from "../domain/ids";
@@ -118,6 +119,29 @@ export function rumorFrom(initiator: EntityId, partner: EntityId, type: string):
 }
 
 /**
+ * ORW-688: who a scene rumor is ABOUT, from the scene's own two names: the one who is not the origin (the teller does not gossip about themselves), else the first. Pure, no rng.
+ * The same derivation backfills an old save's rumor (its `fact:<origin>:<n>` lineage id names the origin; its undrifted `originalContent` names the pair).
+ */
+export function rumorSubjectOf(origin: EntityId, pair: readonly EntityId[]): EntityId | undefined {
+  return pair.find((x) => x !== origin) ?? pair[0];
+}
+const SCENE_RUMOR = /^word around the house is that (\S+) and (\S+) are /;
+/** ORW-688: an old save's scene rumors gain the subject they were always about (append-only: only a missing `subject` is filled, nothing else is touched or removed). */
+export function backfillRumorSubjects(snap: KnowledgeSnapshot): KnowledgeSnapshot {
+  const knowledge: Record<EntityId, KnowledgeFact[]> = {};
+  for (const [holder, facts] of Object.entries(snap.knowledge)) {
+    knowledge[holder] = facts.map((f) => {
+      if (f.subject !== undefined || !f.factId?.startsWith("fact:")) return f;
+      const origin = f.factId.split(":")[1];
+      const m = SCENE_RUMOR.exec(f.originalContent ?? f.content);
+      const subject = origin && m ? rumorSubjectOf(origin, [m[1]!, m[2]!]) : undefined;
+      return subject === undefined ? f : { ...f, subject };
+    });
+  }
+  return { ...snap, knowledge };
+}
+
+/**
  * Feature 0101 — NPC myth-making tunables (the `THREAD`/`GOSSIP` single-tunable-home pattern). A
  * player-subject LEGEND is the outward complement to the NPC↔NPC rumor above: seeded rarely from a
  * genuinely notable player act (`src/engine/legends.ts`'s `notablePlayerActs`), then spread through the
@@ -128,9 +152,16 @@ export const LEGEND = {
   /** Chance per off-screen tick — once at least one unclaimed notable act exists — that the house mints
    *  a legend about the player. Kept low: folklore is rare and earned, not constant chatter. */
   seedProb: 0.35,
-  /** Per-season legend cap (sibling of `THREAD.maxSurfacedPerSeason`) — folklore stays scarce and legible. */
-  maxPerSeason: 4,
+  /** ORW-283 (BDD card 29: no arbitrary hard caps): replaces the old per-season count. Each legend ALREADY minted makes the next one
+   *  rarer (the seed chance is multiplied by this once per legend), so folklore stays scarce and legible because it gets costlier,
+   *  never because a counter says stop. */
+  costDecay: 0.6,
 } as const;
+
+/** The chance a tick mints a legend, given how many the house has already minted: `seedProb * costDecay^count` (a rising cost, not a cap). */
+export function legendSeedProbability(alreadyMinted: number): number {
+  return LEGEND.seedProb * Math.pow(LEGEND.costDecay, Math.max(0, Math.trunc(alreadyMinted)));
+}
 
 /** The vague, PUBLIC-facing gloss a notable player act becomes as a legend — never the verbatim act,
  *  never a hidden cause (the sibling of `RUMOR_GLOSS`, keyed by `NotableActClass` instead of scene type). */
@@ -211,6 +242,28 @@ function swapSubject(
 }
 
 /**
+ * ORW-589 - the SAME-ROOM retelling drift. The co-presence spread (`copresenceSpread.ts`) moves a fact one hop inside a scene; before this the text passed through unchanged, so the
+ * per-retelling drift above lived only on the graph path that the default-ON same-room flag bypasses (and that path's scene rumors are no longer minted while the spread is on: what the spread
+ * actually carries in a played game is the house's observations and overheard scenes, free text with no nature). This applies the graph path's rules to ONE retelling: from the second retelling on
+ * (`CONTENT_DRIFT_MIN_HOPS`) a hedge in the reteller's PUBLIC voice replaces the last teller's, and when the text carries a scene nature (`RUMOR_GLOSS`) that nature may move one rung (the voice biases
+ * which way). The engine holds no structured claim for the free-text facts, so it never rewrites them: the retelling only changes how sure it sounds and its recorded distortion. All draws come from the
+ * caller's FORKED stream (never the shared rng); `originalContent` is never passed in, so the Vault truth cannot move. Returns the new text and whether it changed. Pure; no I/O.
+ */
+export function driftRetelling(content: string, hops: number, rng: RandomnessSource, voice?: VoiceProfile): { content: string; drifted: boolean } {
+  if (hops < CONTENT_DRIFT_MIN_HOPS) return { content, drifted: false };
+  const body = content.replace(/ · .*$/, "");
+  const nature = Object.entries(RUMOR_GLOSS).find(([, gloss]) => body.includes(gloss))?.[0];
+  const escalation = voice ? voiceEscalationBias(voice) : GOSSIP_DRIFT.baseEscalationBias;
+  const hedge = voice ? voiceHedgePool(voice) : HEDGE_POOLS.base;
+  let next = body;
+  if (nature !== undefined && rng.next() < GOSSIP_DRIFT.baseTypeDriftProb) {
+    const moved = driftSeverity(nature, rng, escalation);
+    if (moved !== nature) next = body.replace(RUMOR_GLOSS[nature]!, RUMOR_GLOSS[moved] ?? RUMOR_GLOSS[nature]!);
+  }
+  return { content: distort(next, rng, hedge), drifted: true };
+}
+
+/**
  * Diffuse a hidden fact NPC-to-NPC across the social graph, one hop per round.
  * Every retelling is recorded as its own event (via `transmitGossip`), each
  * recipient holds the fact as a belief with provenance + confidence (decaying
@@ -254,7 +307,8 @@ export function diffuseGossip(deps: {
   graph: SocialGraph;
   rng: RandomnessSource;
   origin: EntityId;
-  fact: { content: string };
+  /** ORW-688: `subject` = who the rumor is ABOUT (engine-only knowledge metadata; every holder's copy carries it, so the secret consumers can key on it). ABSENT => subject-less, byte-identical. */
+  fact: { content: string; subject?: EntityId };
   rounds: number;
   transmitProb?: number;
   decay?: number;
@@ -280,7 +334,7 @@ export function diffuseGossip(deps: {
    * fold actually applied. READ-ONLY (it never touches `rel`, `rng` or any state the diffusion reads), so ABSENT ⇒ byte-identical and PRESENT ⇒ the same
    * edge moves and the same draws; it exists so the belief store can record provenance for what the edge absorbed.
    */
-  onReceipt?: (r: { listener: EntityId; subject: EntityId; type: string; confidence: number; delta: EdgeDelta }) => void;
+  onReceipt?: (r: { listener: EntityId; subject: EntityId; type: string; confidence: number; delta: EdgeDelta; /** ORW-546: who told the listener (the reteller this hop). */ source?: EntityId }) => void;
   /**
    * 0121 R1 — an explicit lineage id to seed the belief under (instead of minting a fresh `fact:<origin>:…`).
    * ABSENT (every existing caller) ⇒ mint as before, drawing `rng.int(1_000_000)` — byte-identical. PRESENT
@@ -308,7 +362,7 @@ export function diffuseGossip(deps: {
   if (!originHolds) {
     knowledge.seedBelief(
       origin,
-      { content: original, originalContent: original, factId, confidence: 1, hops: 0, distortion: 0, source: origin },
+      { content: original, originalContent: original, factId, confidence: 1, hops: 0, distortion: 0, source: origin, ...(fact.subject !== undefined ? { subject: fact.subject } : {}) },
       "origin",
     );
   }
@@ -331,6 +385,7 @@ export function diffuseGossip(deps: {
     confidence: number,
     type: string | undefined,
     subjects: readonly EntityId[] | undefined,
+    from?: EntityId,
   ): void => {
     const heard = type ? GOSSIP_HEARD[type] : undefined;
     if (!rel || !subjects || !heard || listener === PLAYER) return;
@@ -341,7 +396,7 @@ export function diffuseGossip(deps: {
       const e = rel.edge(listener, subject);
       const before = { trust: e.trust, affinity: e.affinity, threat: e.threat };
       rel.applyImpactDirected(listener, subject, scaled, rng);
-      deps.onReceipt({ listener, subject, type: type!, confidence, delta: edgeDelta(before, rel.edge(listener, subject)) });
+      deps.onReceipt({ listener, subject, type: type!, confidence, delta: edgeDelta(before, rel.edge(listener, subject)), ...(from !== undefined ? { source: from } : {}) });
     }
   };
 
@@ -402,6 +457,7 @@ export function diffuseGossip(deps: {
             content: distort(believedContent, driftRng, hedge),
             originalContent: original,
             factId,
+            ...(fact.subject !== undefined ? { subject: fact.subject } : {}),
             confidence,
             source: from,
             hops,
@@ -414,7 +470,7 @@ export function diffuseGossip(deps: {
         if (toType) believedType.set(to, toType);
         if (toSubjects) believedSubjects.set(to, toSubjects);
         // E44: hearing it MOVES the listener's read of the (believed) subjects, hidden.
-        foldReceipt(to, confidence, toType, toSubjects);
+        foldReceipt(to, confidence, toType, toSubjects, from);
       }
     }
   }

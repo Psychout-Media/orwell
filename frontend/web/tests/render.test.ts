@@ -40,17 +40,20 @@ describe('reasoning never reaches the public bubble (whole reply, then blocks)',
   });
 });
 
-describe('engine machinery is scrubbed from the public bubble (classic wall, same code)', () => {
-  it('drops tool-process sentences', () => {
+// ORW-1361 (main, 2026-12-01): the game build's browser renders exactly what the server delivered. The server owns every
+// scrub (and, under ADR 0023's hold, the one check before the reply is sent); the browser only redacts raw npc:<id> tokens.
+describe('the game build renders the reply as delivered (ORW-1361; classic wall, same code)', () => {
+  it('keeps every sentence the server sent: no sentence or line scrub in the browser', () => {
     const t = visible(renderReply('Natalia nods slowly.\n\nThe engine will call updateCasting.\n\nShe smiles.').blocks);
-    expect(t).not.toMatch(/engine|updateCasting/i);
     expect(t).toContain('Natalia nods');
+    expect(t).toContain('updateCasting');
     expect(t).toContain('She smiles');
   });
 
-  it('removes a planning preamble and raw npc ids from the body', () => {
+  it('redacts raw npc ids and nothing else', () => {
     const t = visible(renderReply("Let me check the roster.\nnpc:4 - Cassandra Stout\n\nCassandra laughs at the joke.").blocks);
-    expect(t).not.toMatch(/npc:|roster/i);
+    expect(t).not.toMatch(/npc:/i);
+    expect(t).toContain('Let me check the roster.');
     expect(t).toContain('Cassandra laughs');
   });
 });
@@ -153,6 +156,11 @@ describe('live stream: reasoning never paints, frame by frame (and nothing shown
 
   it('a single-line open <think> shows nothing until it closes', () => {
     check('<think>The user wants the vote count and Natalia will flip on Marcus</think>The house goes quiet.', 'The house goes quiet.');
+  });
+
+  it('ORW-1361: narration that opens "They are" or "I need" is story, shown as it arrives (only an explicit Thinking label is held)', () => {
+    expect(visible(renderLive('They are all in the kitchen when you walk in.').blocks)).toContain('They are all in the kitchen');
+    expect(visible(renderLive('I need a minute, Faith says.').blocks)).toContain('I need a minute');
   });
 
   it('a plain "Thinking Process:" preamble shows nothing until a reply starts', () => {

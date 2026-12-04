@@ -102,7 +102,7 @@ describe("0123 — a houseguest floats the player a deal, resolved accept/declin
     const beforeThreat = sb.engine.relationships.edge(from, PLAYER).threat;
     const beforeDeals = (sb.session.getGameState().deals ?? []).length;
     // A garbled/stale client call with no explicit accept/decline must NOT consume the offer or cool the NPC.
-    sb.session.submitDecision({ kind: "deal-offer" } as never);
+    expect(() => sb.session.submitDecision({ kind: "deal-offer" } as never)).toThrow(/decision refused \(bad-answer\)/); // ORW-1063: refused with its reason
     expect(sb.engine.relationships.edge(from, PLAYER).threat).toBe(beforeThreat); // no hidden cooling
     expect((sb.session.getGameState().deals ?? []).length).toBe(beforeDeals);     // no deal created
     // The offer still stands and can be answered properly afterward.
@@ -155,6 +155,26 @@ describe("0123 (PO ruling 2026-11-01) — a floated offer never blocks the week,
       moved = sb.session.gameStatus().beatSeq > seq0;
     }
     expect(moved, "advanceGame still moves the game with an unanswered offer standing").toBe(true);
+  });
+
+  it("one offer at a time (ORW-86): while an offer stands in its week, no second offer replaces or joins it", () => {
+    for (const seed of [7, 8, 9]) {
+      const sb = newGame(`offer-single-${seed}`, seed, true);
+      const offer = driveToOffer(sb);
+      if (!offer) continue;
+      const week = sb.session.getGameState().week;
+      const floats = () => sb.engine.events.queryAll().filter((e) => e.content.includes("float") && e.content.includes("deal")).length;
+      const before = floats();
+      for (let i = 0; i < 10; i++) {
+        const v = sb.session.advanceGame();
+        if (v.pending) resolveLegally(sb.session, v.pending);
+        const cur = sb.session.getGameState();
+        if (cur.week !== week || !cur.openDealOffer) break;
+        expect(cur.openDealOffer.from.id, "the standing offer is never replaced by another").toBe(offer.from.id);
+        expect(cur.openDealOffer.terms).toBe(offer.terms);
+        expect(floats(), "no second approach was recorded while one stands").toBe(before);
+      }
+    }
   });
 
   it("an unanswered offer lapses when the week rolls — no deal, recorded as player-witnessed", () => {
@@ -214,7 +234,7 @@ describe("0123 — a deal-offer answer after the season ends binds nothing", () 
     snap.live!.finished = true;
     sb.session.restore(snap);
     const before = (sb.session.getGameState().deals ?? []).length;
-    sb.session.submitDecision({ kind: "deal-offer", vote: "accept" });
+    expect(() => sb.session.submitDecision({ kind: "deal-offer", vote: "accept" })).toThrow(/decision refused \(no-pending\)/); // ORW-1063
     expect((sb.session.getGameState().deals ?? []).length).toBe(before);
     expect(offer.from.id).not.toBe(PLAYER);
   });

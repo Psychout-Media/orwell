@@ -17,7 +17,7 @@ import { SEEDED_TIE_SURFACING } from "../engine/seededRelationshipConstants";
 import {
   PRIVATE_ORIENTATION_KIND, privateOrientationVaultId, privateOrientationToVaultContent,
 } from "../engine/diversity";
-import { diffuseGossip, makeSocialGraph, GOSSIP, spreadReliableReputation } from "../engine/gossip";
+import { diffuseGossip, makeSocialGraph, GOSSIP, spreadReliableReputation, backfillRumorSubjects } from "../engine/gossip";
 import { reliableFactId, reliableHonorerFrom } from "../domain/deal";
 import { recallWitnessedMoments } from "../engine/memoryCallback";
 import type { EntityId } from "../domain/ids";
@@ -28,6 +28,11 @@ import type { UserSaveStore } from "../ports/UserSaveStore";
 import type { UserNotorietyStore } from "../ports/UserNotorietyStore";
 import { InMemoryUserNotorietyStore } from "../adapters/engine/FileUserNotorietyStore";
 import { deriveNotoriety } from "../engine/notoriety";
+import type { UserHallOfFameStore } from "../ports/UserHallOfFameStore";
+import { InMemoryUserHallOfFameStore } from "../adapters/engine/FileUserHallOfFameStore";
+import { nextSeasonNumber } from "../engine/returnees";
+import type { UserSeasonArchive } from "../ports/UserSeasonArchive";
+import { InMemoryUserSeasonArchive } from "../adapters/engine/FileUserSeasonArchive";
 import type { BehavioralFlags, PreSeedNextSeasonReq, PreSeedNextSeasonView } from "../ports/GameSession";
 import { SNAPSHOT_VERSION, snapshotCompatible } from "../engine/sessionSnapshot";
 import type { SessionSnapshot } from "../engine/sessionSnapshot";
@@ -74,6 +79,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   session.setHeldFactSeeker((holder, listeners) => seekTargets(holder, listeners, {
     knowledge: engine.knowledge, told: session.copresenceToldLedger(),
     affinity: (a, b) => engine.relationships.edge(a, b).affinity, threat: (a, b) => engine.relationships.edge(a, b).threat,
+    ...((): { network?: ReturnType<typeof session.networkRoles> } => { const n = session.networkRoles(); return n ? { network: n } : {}; })(), // 0179: the shape draws movement too
   }));
   // Name resolution for outward prose (non-Vault: names are public): the player surface uses this
   // so socialRead names the houseguest instead of echoing a raw `npc:N` id into the read.
@@ -94,13 +100,24 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // houseguests witness them; occupants of adjacent rooms may overhear (both directions).
   commands.setPresenceProvider(() => session.sendTimeOccupancy());
   commands.setSceneSink((ids) => session.noteConversationPartners(ids)); // ORW-212: who the player is talking to holds the room (calm presence)
+  commands.setDiaryVisitSink(() => session.noteDiaryVisit(engine.events)); // ORW-668 (0210 C2): the house sees the player go to the Diary Room (no content crosses: the sink takes none)
   // ADR 0006: someone who has turned in for the night neither witnesses nor overhears a player scene.
   commands.setAwakeProvider(() => session.awakeIds());
   // P4g: a recorded betrayal / conflict / kindness scene is remembered (0024 ledger) by the NPCs it touched.
-  commands.setSceneMemorySink((holders, kind) => session.rememberPlayerScene(holders, kind));
-  // B4: a recorded casual assurance ("you're safe with me") is kept on the live state (flag-gated, default OFF).
+  commands.setSceneMemorySink((holders, kind, subject) => session.rememberPlayerScene(holders, kind, subject));
+  // B4: a recorded casual assurance ("you're safe with me") is kept on the live state (flag-gated, default ON; `ORWELL_ASSURANCES=0` turns it off).
   commands.setAssuranceSink((a) => session.recordAssurance(a));
-  // B24: an NPC's tell about the player (a recorded chat scene) is held as a belief by each named listener (flag-gated, default OFF).
+  // 0212 / ORW-1340: a vote pact put to the room (opt-in, `ORWELL_BLOC_PACT=1`; the engine decides who agrees and who keeps it).
+  commands.setPactSink((p) => session.recordBlocPact(p));
+  // ORW-586: a typed promise on a recorded scene becomes a termed open-ledger entry (+ its assurance row), the engine validating everything (flag-gated, `ORWELL_PROMISE_TERMS`, default ON).
+  commands.setPromiseSink((p) => {
+    const before = session.assuranceCount();
+    const r = session.recordPromiseTerm(p);
+    return { accepted: r.accepted && r.duplicate !== true, assuranceWritten: session.assuranceCount() > before };
+  });
+  // ORW-612 part C: the player's own claim about a third person (flag-gated: ORWELL_PROMISE_TERMS + the open ledger).
+  commands.setStatementSink((s) => session.recordPlayerStatement(s));
+  // B24: an NPC's tell about the player (a recorded chat scene) is held as a belief by each named listener (flag-gated, default ON; `ORWELL_HEARD_ABOUT_ME=0` turns it off).
   commands.setHeardAboutMeSink((h) => session.recordHeardAboutMe(h));
   // Phase 2 (duration-based clock): a recorded social scene that proposed how long it FELT hands its
   // bounded duration to the session, which the orchestrator's per-turn clock advance then consumes — so
@@ -109,16 +126,21 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // 0077 Phase 2: the live sub-zone reader, so co-presence witnessing in a big room (the backyard, the
   // lounge) is earshot-scoped — the far end of the yard is not auto-witnessed. Unwired ⇒ pre-0077 behavior.
   commands.setZoneProvider((id) => session.currentZone(id));
+  commands.setLockedRoomProvider(() => session.privateTalkRoom()); // S5 (TC-2.7): nothing is overheard from a private talk the game granted (an opted-in turn only)
+  commands.setGatheredProvider(() => session.houseEventGathered()); // ORW-1167: a whole-house event is one room for earshot
   // Phase 2 of "the player can play offense" (0085 follow-on): a LANDED evict-shaped pitch the player
   // makes (recordInteraction's aboutEdges, Phase 1) folds into the player's OWN persistent campaign,
   // mirroring formCampaigns/advanceCampaign/campaignTilt — self-gated by the session's own campaign flag.
+  commands.setPlayerTalkNote((withIds, kind, named) => session.notePlayerTalk(withIds, kind, named));
   commands.setPlayerCampaignFold((target, holder) => session.foldPlayerCampaignMove(target, holder));
   // #1419 — the player-side social-fatigue fold: a recorded scene's INITIATOR moves the needle
   // ASYMMETRICALLY when sleep-deprived (WARMING folds dampened, SOURING amplified — "harder to scheme
   // if you aren't sleeping"). Reads the session's Vault-free rest-deficit valence; returns {1,1} (a
   // no-op) unless the master clock is running, social fatigue is on, AND the initiator is tired — so a
   // clock-off / rested game is byte-identical, and no number ever crosses to the player.
-  commands.setFatigueValence((id) => session.socialFoldValence(id));
+  commands.setFatigueValence((id, holder, about) => session.socialFoldValence(id, holder, about));
+  // ORW-401: played games meter relationship folds per in-game day + part of day (shrinking, no hard cap).
+  commands.setFoldWindowProvider(() => session.foldWindowKey());
   // #1318 — a recorded player↔NPC scene registers a GENUINE premiere hot read, so the asymmetric first-
   // power gate unlocks on real engagement rather than a name merely name-dropped in the move-in narration
   // (which only the FE regex belt marks, meet-list-only). The session no-ops this outside the premiere.
@@ -142,6 +164,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   session.setNpcKnowledgeProviders({
     known: (id) => engine.knowledge.knownTo(id),
     suspicions: (id) => engine.knowledge.suspicionsOf(id),
+    learn: (id, fact) => { engine.knowledge.seedBelief(id, fact, "overheard"); }, // ORW-1171: a slipped private tie reaches the people in earshot who were not in on it
   });
   // The season record (0048/B56): the recap reads the PUBLIC record; the retrospective reads the
   // hidden side THROUGH the session's finished-state gate (the one sanctioned Vault seam).
@@ -245,15 +268,15 @@ function buildUserSandbox(user = "default"): UserSandbox {
       });
     }
   });
-  // 0059/L40 — a showmance that becomes VISIBLE is a PUBLIC house fact: record it as a player-witnessed
-  // (non-hidden) event so it enters the player's knowledge and the narrator may voice the romance.
+  // 0059/L40 + ORW-733 — a showmance that becomes VISIBLE is a fact of the HOUSE (the pair and the houseguests who noticed), not of the player: the player is NOT in its witness set, so it
+  // never enters their knowledge (visible state, recap, the narrator's showmance list). The player learns of the pair only from a scene they are in or watch (`visibleShowmances` reads that).
   session.setOnShowmanceSurfaced((sm) => engine.events.record({
     id: `showmance:${sm.a}:${sm.b}:${engine.events.count()}`,
     ts: engine.events.count(),
     type: "house-event",
     initiator: sm.a,
-    witnessSet: [PLAYER, sm.a, sm.b],
-    hidden: false,
+    witnessSet: [sm.a, sm.b],
+    hidden: true,
     content: `${sm.aName} and ${sm.bName} have grown close — the house is starting to notice a showmance`,
   }));
   // 0060 — the story-thread scheduler's SURFACING seams. The session holds no events/knowledge handle;
@@ -263,7 +286,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   //  (a) NPC↔NPC (the common case): diffuse the paraphrase along the affinity graph (0038) — most of
   //      the time it stays among the NPCs; the player catches it only if a chain terminates at them.
   session.setOnThreadGossip((origin, rumor, subject) => {
-    const core = session.snapshot();
+    const core = session.snapshotLite(); // ORW-844: only the house, the week and who has left are read here: no full state copy
     if (!core.house) return;
     const evicted = new Set(core.live?.evictionOrder ?? []);
     // Diffuse NPC↔NPC along the affinity graph — NPC nodes ONLY (the player is never a node here; the
@@ -291,7 +314,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
       graph: makeSocialGraph(edges),
       rng: new SeededRandom(hashSeed(`${core.seed ?? user}:thread-gossip:${subject}:${core.week}`)),
       origin,
-      fact: { content: rumor },
+      fact: { content: rumor, ...(session.rumorSubjectsEnabledNow() ? { subject } : {}) },
       rounds: GOSSIP.rounds,
       transmitProb: GOSSIP.transmitProb,
       decay: GOSSIP.decay,
@@ -304,7 +327,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // rng keeps the diffusion's draws off the main season/vote stream (only the intended edge fold lands);
   // the whole seam is unreachable with the flag off ⇒ byte-identical to the calibration spine.
   session.setDealReputationSink((honorer, other) => {
-    const core = session.snapshot();
+    const core = session.snapshotLite(); // ORW-844: only the house, the week and who has left are read here: no full state copy
     if (!core.house) return;
     // Idempotency (seed ONCE): a season-long deal honored at every ceremony must not re-diffuse / re-fold the
     // whisper — if the deal partner already credits the honorer as reliable (a prior honoring, or a diffusion
@@ -323,7 +346,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
         }
       }
     }
-    const rng = new SeededRandom(hashSeed(`${core.seed ?? user}:deal-reputation:${honorer}:${core.week}:${engine.events.count()}`));
+    const rng = new SeededRandom(hashSeed(`${core.seed ?? user}:deal-reputation:${honorer}:${other}:${core.week}`));
     // Diffuse the Vault-free "keeps their word" belief NPC→NPC under a STABLE `reliable:<honorer>` lineage (so
     // a holder's belief resolves back to the honorer for the deal-willingness read), and give every third
     // party who hears it a small AFFINITY-ONLY whisper toward the honorer (`GOSSIP_HEARD.reliable`; single
@@ -356,8 +379,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
   //      so the E9 content-lineage check accepts it as a BELIEF (source + confidence) — never an invented
   //      fact. An unanchored attempt is correctly downgraded to a suspicion by 0002. Returns whether the
   //      player actually came to hold the belief (the scheduler counts it once against the season cap).
-  session.setOnThreadSurfaceToPlayer((subject, rumor) => {
-    const core = session.snapshot();
+  session.setOnThreadSurfaceToPlayer((subject, rumor, confidenceScale) => {
+    const core = session.snapshotLite(); // ORW-844: only the house, the week and who has left are read here: no full state copy
     if (!core.house) return false;
     const evicted = new Set(core.live?.evictionOrder ?? []);
     // A living NPC confidant who is NOT the subject relays it (someone with a real pathway to the player).
@@ -366,8 +389,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
     if (!confidant) return false;
     const factId = `thread-belief:${subject}:${engine.events.count()}`;
     // The confidant first HOLDS the rumor (an origin belief), so the told-by pathway is content-anchored.
-    engine.knowledge.seedBelief(confidant, { content: rumor, originalContent: rumor, factId, confidence: 0.6, hops: 1, distortion: 1, source: confidant }, "origin");
-    const fact = engine.knowledge.surfaceInformationTo(PLAYER, { content: rumor, subject, confidence: 0.5 }, `told-by:${confidant}`);
+    engine.knowledge.seedBelief(confidant, { content: rumor, originalContent: rumor, factId, confidence: 0.6, hops: 1, distortion: 1, source: confidant, ...(session.rumorSubjectsEnabledNow() ? { subject } : {}) }, "origin");
+    const fact = engine.knowledge.surfaceInformationTo(PLAYER, { content: rumor, subject, confidence: 0.5 * (confidenceScale ?? 1) }, `told-by:${confidant}`); // ORW-687: a slanted drip is taken at the spin confidence; absent => 0.5 exactly
     return fact !== null;
   });
   // 0059 §5 — a sealed pre-game TIE surfaces TO THE PLAYER (rare): the SAME anchored-pathway machinery the
@@ -378,14 +401,14 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // player came to hold it (the scheduler counts it once against the season cap). `subject` is the pair's
   // `a` (the cap is keyed on it). Same low confidence as a behavioral read, never a confirmed fact.
   session.setOnTieSurfaceToPlayer((subject, observation) => {
-    const core = session.snapshot();
+    const core = session.snapshotLite(); // ORW-844: only the house, the week and who has left are read here: no full state copy
     if (!core.house) return false;
     const evicted = new Set(core.live?.evictionOrder ?? []);
     // #1913 — the relaying confidant must be AWAKE (ADR 0006); clock off ⇒ `awakeAmong` is the identity.
     const confidant = session.awakeAmong(core.house.npcs.map((n) => n.id)).find((id) => id !== subject && !evicted.has(id));
     if (!confidant) return false;
     const factId = `tie-belief:${subject}:${engine.events.count()}`;
-    engine.knowledge.seedBelief(confidant, { content: observation, originalContent: observation, factId, confidence: 0.6, hops: 1, distortion: 1, source: confidant }, "origin");
+    engine.knowledge.seedBelief(confidant, { content: observation, originalContent: observation, factId, confidence: 0.6, hops: 1, distortion: 1, source: confidant, ...(session.rumorSubjectsEnabledNow() ? { subject } : {}) }, "origin");
     const fact = engine.knowledge.surfaceInformationTo(PLAYER, { content: observation, subject, confidence: SEEDED_TIE_SURFACING.surfacedConfidence }, `told-by:${confidant}`);
     return fact !== null;
   });
@@ -396,9 +419,15 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // believes it); only the engine knows it is false.
   session.setOnConfide((npcId, content, confidence) => {
     const factId = `confide:${npcId}:${engine.events.count()}`;
-    engine.knowledge.seedBelief(npcId, { content, originalContent: content, factId, confidence: 0.9, hops: 0, distortion: 0, source: npcId }, "origin");
+    engine.knowledge.seedBelief(npcId, { content, originalContent: content, factId, confidence: 0.9, hops: 0, distortion: 0, source: npcId, ...(session.rumorSubjectsEnabledNow() ? { subject: npcId } : {}) }, "origin");
     const fact = engine.knowledge.surfaceInformationTo(PLAYER, { content, subject: npcId, confidence }, `told-by:${npcId}`);
     return fact !== null;
+  });
+  // ORW-767 (0207) — a houseguest TELLS the player a pair they believe are a couple. The teller first HOLDS the content (their own belief, already formed by what they saw or were told), then it surfaces
+  // `told-by:<teller>` content-anchored with the pair's lineage id: the player's KNOWLEDGE (a belief with a source and a confidence, never the truth), never Vault content.
+  session.setOnCoupleTold((teller, content, subject, factId, confidence) => {
+    if (!engine.knowledge.knownTo(teller).some((k) => k.factId === factId)) engine.knowledge.seedBelief(teller, { content, originalContent: content, factId, confidence, hops: 0, distortion: 0, source: teller, subject }, "origin");
+    return engine.knowledge.surfaceInformationTo(PLAYER, { content, subject, confidence, factId }, `told-by:${teller}`) !== null;
   });
   // 0129 slice 3 — a JUROR tells the player something they already hold. The telling is content-anchored: the
   // juror's own fact (looked up by lineage id in THEIR knowledge) surfaces to the player `told-by:<juror>`.
@@ -425,10 +454,13 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // pathway (the player is the source). The recipient first HOLDS the content (a seeded origin belief so
   // the told-by/overheard pathway is content-anchored, E9), then it surfaces as their KNOWLEDGE — never a
   // Vault read. Mirrors `setOnConfide`. Returns whether they came to hold it.
-  session.setOnSurfaceToHouseguest((npcId, content, subject, pathway, confidence) => {
-    const factId = `secret-power:${npcId}:${engine.events.count()}`;
-    engine.knowledge.seedBelief(npcId, { content, originalContent: content, factId, confidence: 0.9, hops: 0, distortion: 0, source: PLAYER }, "origin");
-    const fact = engine.knowledge.surfaceInformationTo(npcId, { content, subject, confidence }, pathway);
+  session.setOnSurfaceToHouseguest((npcId, content, subject, pathway, confidence, lineage) => {
+    // ORW-688: with a lineage (the player's own fact id) every recipient of the SAME secret holds ONE lineage (so enough holders can be counted, and an exposed one is known to be out), and the record
+    // carries who it is about. No lineage (a bluff, or the flag off) => the old per-recipient id, subject-less, byte-identical.
+    const factId = lineage ?? `secret-power:${npcId}:${engine.events.count()}`;
+    const holds = lineage !== undefined && engine.knowledge.knownTo(npcId).some((k) => k.factId === lineage);
+    if (!holds) engine.knowledge.seedBelief(npcId, { content, originalContent: content, factId, confidence: 0.9, hops: 0, distortion: 0, source: PLAYER, ...(lineage !== undefined && subject !== undefined ? { subject } : {}) }, "origin");
+    const fact = engine.knowledge.surfaceInformationTo(npcId, { content, subject, confidence, ...(lineage !== undefined ? { factId } : {}) }, pathway);
     return fact !== null;
   });
   // Weekly-loop beats (0011) are player-witnessed events: record them so they enter the
@@ -457,7 +489,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
   // B58/audit E5: the admin's inspectable state mirrors the LIVE session's public facts (week,
   // phase, roles-only roster) — refreshed on every persisted mutation, never a never-updated stub.
   const syncAdmin = (): void => {
-    const core = session.snapshot();
+    const core = session.snapshotLite(); // ORW-844: only the house, the week and who has left are read here: no full state copy
     const prev = adminState.getAdminVisibleState();
     const seat = (id: string): string => (core.live?.evictionOrder ?? []).includes(id) ? "evicted" : "active";
     adminState.setAdminVisibleState({
@@ -485,7 +517,11 @@ function buildUserSandbox(user = "default"): UserSandbox {
 }
 
 /** Export the user's full durable snapshot: session core + engine detail (events + hidden beliefs + knowledge). */
-function exportSnapshot(sb: UserSandbox): SessionSnapshot {
+/** ORW-730: the off-screen tick's engine-only state: the stream position and the cadence anchors. */
+export interface TickResume { draws?: number; hour?: number; abs?: number; clock?: number }
+
+function exportSnapshot(sb: UserSandbox, tick?: TickResume): SessionSnapshot {
+  const commandsPosition = sb.commands.rngPosition();
   return {
     ...sb.session.snapshot(),
     snapshotVersion: SNAPSHOT_VERSION,
@@ -496,6 +532,12 @@ function exportSnapshot(sb: UserSandbox): SessionSnapshot {
     knowledge: sb.engine.knowledge.serialize(),
     // The Vault's hidden records (B53/audit I7) — sealed twists et al. survive a restart too.
     vault: sb.engine.vault.readHidden(),
+    ...(sb.commands.foldMeterState() ? { foldMeter: sb.commands.foldMeterState() } : {}),
+    // ORW-730: where the two stateful seeded streams are, so a restart does not reroll the season (engine-only, never projected).
+    ...(tick?.draws || commandsPosition ? { streamPos: { ...(tick?.draws ? { tick: tick.draws } : {}), ...(commandsPosition ? { commands: commandsPosition } : {}) } } : {}),
+    // ORW-730: the off-screen tick's cadence anchors (the in-game hour and absolute hour of the last society tick), so a restart does not re-fire or skip a tick.
+    // The play-clock reading too: tick seeds and recency windows are keyed on it, so a restart that restarted the clock at its epoch re-keyed every later draw.
+    ...(tick?.hour !== undefined || tick?.abs !== undefined || tick?.clock !== undefined ? { tickAnchors: { ...(tick.hour !== undefined ? { hour: tick.hour } : {}), ...(tick.abs !== undefined ? { abs: tick.abs } : {}), ...(tick.clock !== undefined ? { clock: tick.clock } : {}) } } : {}),
   };
 }
 
@@ -540,12 +582,15 @@ function importSnapshot(sb: UserSandbox, snap: SessionSnapshot): void {
   // no concrete `as InMemory*` cast — a relational adapter (SQLite) satisfies the same resume path.
   for (const e of snap.events) sb.engine.events.restoreRecord(e); // ids/ts/hidden preserved exactly
   sb.engine.relationships.load(snap.relationships);
-  if (snap.knowledge) sb.engine.knowledge.load(snap.knowledge);
+  sb.commands.restoreFoldMeter(snap.foldMeter);
+  sb.commands.restoreRngPosition(snap.streamPos?.commands);
+  if (snap.knowledge) sb.engine.knowledge.load(sb.session.rumorSubjectsBackfillEnabled() ? backfillRumorSubjects(snap.knowledge) : snap.knowledge);
   for (const r of snap.vault ?? []) sb.engine.vault.writeHidden(r); // the producer's secrets resume sealed
   // 0065 Part E — the events are now loaded: seed the delta ring's BASELINE at the resumed beatSeq so the
   // first delta a resumed session serves (keyed on the resumed token) slices its tail instead of looping
   // on full-refresh. (`restore` clears the ring; events arrive only above, after it.)
   sb.session.seedDeltaBaseline();
+  sb.session.armRestoredMeetTheCast(); // ORW-800: an old save in the toast with no introduction record arms now (after the relationship layer is back)
 }
 
 export class GameSessionRegistry {
@@ -553,6 +598,14 @@ export class GameSessionRegistry {
   private static readonly DEFAULT_MAX_RESIDENT = 64;
 
   private readonly sandboxes = new Map<string, UserSandbox>();
+  /**
+   * ORW-1475: the save version each resident sandbox was built from (0 = built fresh, no save). A STANDBY engine (the new build
+   * waiting to take over) compares it with the newest version on disk and reloads a game the owner has saved since.
+   */
+  private readonly loadedVersion = new Map<string, number>();
+  /** ORW-1475: false while this process must not write (a standby engine, or one that has handed its games over). Unset = always allowed. */
+  private writeGate?: () => boolean;
+  setWriteGate(gate: () => boolean): void { this.writeGate = gate; }
   private readonly maxResident: number;
 
   /** R3 — per-user mutation revision; bumped on every commit and every sandbox replacement. */
@@ -569,6 +622,29 @@ export class GameSessionRegistry {
   private readonly liveKnobsByUser = new Map<string, Record<string, unknown>>();
   /** 0016: EVERYTHING the admin submitted (including unsupported / invalid knobs), so a rebuilt sandbox's inspectable config is not silently dropped. */
   private readonly adminConfigByUser = new Map<string, Record<string, unknown>>();
+  /**
+   * ORW-730: the orchestrator's per-user off-screen stream and tick-cadence anchors live in the orchestrator, so the registry asks it
+   * (`tickStateProbe`) for them when it exports a snapshot, and holds what a resume read from disk (`resumedTick`) until the orchestrator
+   * takes it. Engine-only.
+   */
+  private tickStateProbe?: (user: string) => TickResume | undefined;
+  private readonly resumedTick = new Map<string, TickResume>();
+  setTickStateProbe(fn: (user: string) => TickResume | undefined): void { this.tickStateProbe = fn; }
+  /** What the saved season had for the tick (read, not cleared: the anchors and the stream position are taken separately). */
+  resumedTickState(user: string): TickResume | undefined { return this.resumedTick.get(user); }
+  /** The orchestrator's stream was just built for this user: take (and clear) the position the saved season had reached. */
+  takeResumedTickDraws(user: string): number | undefined {
+    const t = this.resumedTick.get(user);
+    if (!t) return undefined;
+    const n = t.draws;
+    delete t.draws;
+    return n;
+  }
+  private tickStateFor(user: string): TickResume | undefined {
+    const live = this.tickStateProbe?.(user);
+    const saved = this.resumedTick.get(user);
+    return live || saved ? { ...saved, ...live } : undefined;
+  }
   /** R3 — per-user last-export cache (`{ rev, snap }`); reused while the rev is unchanged. */
   private readonly snapshotCache = new Map<string, SnapshotCacheEntry>();
 
@@ -596,13 +672,19 @@ export class GameSessionRegistry {
    * cutover by construction, R4).
    */
   private readonly notorietyStore: UserNotorietyStore;
+  /** 0208 B3: the per-user hall of fame (a separate subtree like notoriety; survives `resetUser`). */
+  private readonly hallStore: UserHallOfFameStore;
+  /** 0208 / ORW-663 (B1) - the per-user archive of finished seasons' houseguests (engine-only; survives `resetUser` like the notoriety store). */
+  private readonly seasonArchive: UserSeasonArchive;
 
   constructor(
     private readonly saveStore?: UserSaveStore,
-    opts: { maxResident?: number; notorietyStore?: UserNotorietyStore } = {},
+    opts: { maxResident?: number; notorietyStore?: UserNotorietyStore; hallStore?: UserHallOfFameStore; seasonArchive?: UserSeasonArchive } = {},
   ) {
+    this.seasonArchive = opts.seasonArchive ?? new InMemoryUserSeasonArchive();
     this.maxResident = Math.max(1, opts.maxResident ?? GameSessionRegistry.DEFAULT_MAX_RESIDENT);
     this.notorietyStore = opts.notorietyStore ?? new InMemoryUserNotorietyStore();
+    this.hallStore = opts.hallStore ?? new InMemoryUserHallOfFameStore();
   }
 
   /** R3 — invalidate the user's cached snapshot: advance the rev so the next export recomputes. */
@@ -684,6 +766,12 @@ export class GameSessionRegistry {
       sb.syncAdmin(); // the admin's inspectable state tracks the live game (B58/E5)
       this.commit(user);
     };
+    sb.session.setOwnCharacterSource(() => { // ORW-739: this user's own previous characters only (per-user closure); `current` = the number the season on screen takes when archived
+      const known = this.seasonArchive.read(user);
+      const past = this.seasonArchive.readOwn(user);
+      return { past, current: Math.max(nextSeasonNumber(known), past.reduce((m, c) => Math.max(m, c.season), 0) + 1) };
+    });
+    sb.session.setHallOfFameSource(() => this.hallStore.read(user)); // 0208 B3: this user's hall only (per-user closure; never a cross-user read)
     sb.session.setOnPersist(persist); // save-on-mutation (0030) / checkpoint-then-save (B41)
     sb.commands.setOnPersist(persist);
     // R-BND (#628): fail-soft FE-driven enrichments (0062 zeitgeist, 0070 off-screen texture) persist
@@ -691,6 +779,9 @@ export class GameSessionRegistry {
     // PROSE only, not the board, and a background bump would trip a phantom single-tab stale-409 (the
     // A-S3 fold-drop). So this mirrors the next-season-warm precedent: syncAdmin + invalidate the R3
     // snapshot cache (the durable mirror changed) + a blind save — never `commit`.
+    // ORW-731: a record the player's own turn wrote without committing (a refused deal's why-record) is saved by a PLAIN durable write: no `commit` (no beat, checkpoint, tick or clock step), no snapshot-cache
+    // invalidation and, unlike the background hook below, NO re-seed of the orchestrator's baseline (re-seeding mid-turn made the turn's own commit read as already settled and changed the tick it earns).
+    sb.session.setOnSideSave((): void => { this.saveUser(user); });
     sb.session.setOnBackgroundPersist((): void => {
       sb.syncAdmin();
       this.invalidateSnapshot(user);
@@ -721,6 +812,8 @@ export class GameSessionRegistry {
       // never another user's. `resetUser` (above) already derived + accumulated the DEAD season's
       // notoriety, so a returning player's reputation reflects the season they just finished.
       if (req.carriesNotoriety) fresh.session.setNotoriety(this.notorietyStore.read(user));
+      // 0208 (B1) - a RETURN (the same player coming back) may cast a houseguest from a season this user actually played; a new start carries nothing.
+      if (req.carriesNotoriety) fresh.session.setReturnArchive(this.seasonArchive.read(user));
       return fresh.session.createCharacter(req);
     });
     // 0065 (advance-warm) — the NEXT-season warm routes to the registry-level holding store (the running
@@ -774,13 +867,19 @@ export class GameSessionRegistry {
     let sb = this.sandboxes.get(user);
     if (!sb) {
       sb = buildUserSandbox(user);
+      let resumedFromSave = false;
+      let builtFromVersion = 0;
       if (this.saveStore?.hasSave(user)) {
+        builtFromVersion = this.saveStore.latestVersionOf?.(user) ?? 0; // read BEFORE the load: a save landing meanwhile makes the next catch-up reload, never skip
         const snap = this.saveStore.loadLatest(user);
         // Resume from the durable save — but an incompatible/corrupt snapshot must REJECT into a fresh
         // sandbox (B40/B35), never crash the resume. The bad save is left on disk for inspection.
         if (snap) {
           try {
             importSnapshot(sb, snap); // resume instead of fresh setup (the welcome-overlay fix)
+            // ORW-730: hand the saved off-screen stream position to the orchestrator's stream (built lazily on its first tick). Only a DISK resume does this; an in-process rollback leaves the live stream alone.
+            this.resumedTick.set(user, { ...(snap.streamPos?.tick ? { draws: snap.streamPos.tick } : {}), ...(snap.tickAnchors?.hour !== undefined ? { hour: snap.tickAnchors.hour } : {}), ...(snap.tickAnchors?.abs !== undefined ? { abs: snap.tickAnchors.abs } : {}), ...(snap.tickAnchors?.clock !== undefined ? { clock: snap.tickAnchors.clock } : {}) });
+            resumedFromSave = true;
           } catch {
             // G12: a refused resume may already have flooded the shared soul-index lane
             // (`rebuildSoulIndex` runs before the part that threw) — drop the dead graph's
@@ -798,7 +897,11 @@ export class GameSessionRegistry {
       }
       this.wireHooks(user, sb);
       this.sandboxes.set(user, sb);
+      this.loadedVersion.set(user, resumedFromSave ? builtFromVersion : 0);
       this.bumpRev(user); // R3 — a freshly built/resumed object graph; never reuse a prior life's cache
+      // Review of #2720: a sandbox resumed from disk must have a non-degradation baseline BEFORE its first
+      // player-turn commit, whichever path built it (the boot warm-up, or a request that arrives first).
+      if (resumedFromSave) { try { this.onResume?.(user); } catch { /* a baseline hook never breaks the resume */ } }
     } else {
       // LRU touch (R4): Map iteration is insertion-ordered — re-inserting keeps the oldest first.
       this.sandboxes.delete(user);
@@ -807,6 +910,40 @@ export class GameSessionRegistry {
     this.unloadIdle(user);
     return sb;
   }
+
+  /**
+   * ORW-1475: drop a resident sandbox WITHOUT saving it (the disk copy is the truth). For a standby engine whose copy is older than the
+   * owner's newest save, or whose owner rotated the user's season away.
+   */
+  dropSandbox(user: string): boolean {
+    const sb = this.sandboxes.get(user);
+    if (!sb) return false;
+    sb.engine.soul.discardPending();
+    this.sandboxes.delete(user);
+    this.snapshotCache.delete(user);
+    this.rev.delete(user);
+    this.loadedVersion.delete(user);
+    this.resumedTick.delete(user);
+    try { this.onUnload?.(user); } catch { /* releasing a baseline never breaks the drop */ }
+    return true;
+  }
+
+  /**
+   * ORW-1475: bring a resident sandbox up to the newest save on disk. True when it reloaded. A sandbox that is not resident is not built
+   * here (`sandboxFor` builds it on first use); a store that cannot report versions never reloads.
+   */
+  reloadIfStale(user: string): boolean {
+    if (!this.sandboxes.has(user)) return false;
+    const latest = this.saveStore?.latestVersionOf?.(user);
+    if (latest === undefined) return false;
+    if (latest === (this.loadedVersion.get(user) ?? 0)) return false;
+    this.dropSandbox(user);
+    this.sandboxFor(user);
+    return true;
+  }
+
+  /** ORW-1475: the version a resident sandbox was loaded from (undefined when it is not resident). */
+  loadedVersionOf(user: string): number | undefined { return this.sandboxes.has(user) ? (this.loadedVersion.get(user) ?? 0) : undefined; }
 
   /**
    * Idle-sandbox LRU unload (audit R4): resident sandboxes were never evicted — +1.6MB RSS per
@@ -821,7 +958,7 @@ export class GameSessionRegistry {
     while (this.sandboxes.size > this.maxResident) {
       const next = this.sandboxes.entries().next().value;
       if (next === undefined || next[0] === current) return; // never unload the sandbox being served
-      this.saveUser(next[0]); // park the latest state before dropping the object graph
+      if (!this.writeGate || this.writeGate()) this.saveUser(next[0]); // park the latest state before dropping the object graph (a process that must not write has nothing newer than disk to park)
       // G12: the parked graph's queued soul-index work is derived state for indexes about to be
       // garbage (the resume re-derives them) — drop it from the shared breathing lane.
       next[1].engine.soul.discardPending();
@@ -830,6 +967,8 @@ export class GameSessionRegistry {
       // rev; a later resume rebuilds the sandbox (rev bumps) and re-exports fresh.
       this.snapshotCache.delete(next[0]);
       this.rev.delete(next[0]);
+      this.loadedVersion.delete(next[0]);
+      try { this.onUnload?.(next[0]); } catch { /* releasing a baseline never breaks the unload */ }
     }
   }
 
@@ -865,7 +1004,7 @@ export class GameSessionRegistry {
    *  that already exported the snapshot passes it (R3) — never re-serialize the same state. */
   saveUser(user: string, snap?: SessionSnapshot): void {
     const sb = this.sandboxes.get(user);
-    if (sb && this.saveStore) this.saveStore.saveFor(user, snap ?? exportSnapshot(sb));
+    if (sb && this.saveStore) this.saveStore.saveFor(user, snap ?? exportSnapshot(sb, this.tickStateFor(user)));
   }
 
   /**
@@ -882,7 +1021,7 @@ export class GameSessionRegistry {
     const events = sb.engine.events.count();
     const cached = this.snapshotCache.get(user);
     if (cached && cached.rev === rev && cached.events === events) return cached.snap;
-    const snap = exportSnapshot(sb);
+    const snap = exportSnapshot(sb, this.tickStateFor(user));
     this.snapshotCache.set(user, { rev, events, snap });
     return snap;
   }
@@ -895,9 +1034,12 @@ export class GameSessionRegistry {
   restore(user: string, snap: SessionSnapshot): UserSandbox {
     // G12: the rolled-back graph's queued soul-index work dies with it — the clean rebuild
     // below re-floods the shared lane from the snapshot, breathing (one embed per macrotask).
-    this.sandboxes.get(user)?.engine.soul.discardPending();
+    const priorSession = this.sandboxes.get(user);
+    priorSession?.engine.soul.discardPending();
     const sb = buildUserSandbox(user);
     importSnapshot(sb, snap);
+    // ORW-439 - the diagnostic bump log survives the rebuild, minus any bump above the restored counter (a refused commit's bump was rolled back).
+    if (priorSession) sb.session.adoptBeatLog(priorSession.session.beatLogEntries());
     this.wireHooks(user, sb);
     this.sandboxes.set(user, sb);
     this.bumpRev(user); // R3 — the sandbox object graph was replaced; any cached export is stale
@@ -934,6 +1076,24 @@ export class GameSessionRegistry {
       const outcome = this.sandboxes.get(user)?.session.openSetOutcome();
       if (outcome) this.notorietyStore.accumulate(user, deriveNotoriety(outcome));
     } catch { /* notoriety is a retention nicety — never let it wedge a reset */ }
+    // 0208 B3 — FILE the dead season in the player's hall of fame at the same cutover (the only point the finished season still exists): public ceremony facts + the
+    // unsealed "your edit" only, per user, append-only, fail-soft (a failed filing never blocks the next season). Flag off or a season that did not finish files nothing.
+    try {
+      const draft = this.sandboxes.get(user)?.session.hallRecordDraft(this.hallStore.read(user).length + 1);
+      if (draft) this.hallStore.append(user, draft);
+    } catch { /* the hall is a keepsake: never let it wedge a reset */ }
+
+    // 0208 (B1) - archive the finished, PLAYED season's houseguests beside the notoriety (best-effort; never wedges the cutover). The season number is one past the latest on file.
+    try {
+      const sess = this.sandboxes.get(user)?.session;
+      const known = this.seasonArchive.read(user);
+      const entries = sess?.archiveFinishedSeason(nextSeasonNumber(known));
+      if (entries && entries.length > 0) this.seasonArchive.append(user, entries);
+      // ORW-739: the player's OWN character from the same season, so they may return as them later (their own authored profile; same season number as the houseguests).
+      const own = sess?.archiveOwnCharacter(Math.max(nextSeasonNumber(known), this.seasonArchive.readOwn(user).reduce((m, c) => Math.max(m, c.season), 0) + 1));
+      if (own) this.seasonArchive.appendOwn(user, own);
+    } catch { /* the archive is a retention nicety - never let it wedge a reset */ }
+
     // G12: the dead season's queued (derived) soul-index work must not crowd the shared
     // breathing lane the new season seeds through — discard it with the sandbox it served.
     this.sandboxes.get(user)?.engine.soul.discardPending();
@@ -942,6 +1102,7 @@ export class GameSessionRegistry {
     // the cutover the advance-warm was prepared for. Captured now; injected onto the fresh sandbox below.
     const advanceWarm = this.captureNextSeasonWarm(user);
     this.saveStore?.resetUser?.(user); // rotate the dead season's saves off the live path (R1)
+    this.resumedTick.delete(user);
     this.onReset?.(user); // invalidate the orchestrator's baseline/health/rng for this user (E1)
     const sb = buildUserSandbox(user);
     this.wireHooks(user, sb);
@@ -966,6 +1127,17 @@ export class GameSessionRegistry {
    *  fail-soft background enrichment (e.g. the season-start cast-authoring upgrade) re-seeds the
    *  non-degradation baseline to the freshly-saved state — exactly like a resume-from-disk. */
   private onBackgroundCommit?: (user: string) => void;
+  /** Resume hook (review of #2720): the runtime wires this to seed the non-degradation baseline if none exists. */
+  private onResume?: (user: string) => void;
+  setOnResume(fn: (user: string) => void): void {
+    this.onResume = fn;
+  }
+
+  /** Unload hook (review of #2747): an LRU-unloaded sandbox's non-degradation baseline (a full snapshot) is released with it. */
+  private onUnload?: (user: string) => void;
+  setOnUnload(fn: (user: string) => void): void {
+    this.onUnload = fn;
+  }
 
   setOnBackgroundCommit(fn: (user: string) => void): void {
     this.onBackgroundCommit = fn;

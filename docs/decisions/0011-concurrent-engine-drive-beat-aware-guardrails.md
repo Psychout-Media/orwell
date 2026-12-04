@@ -107,14 +107,14 @@ engine change. Any tab may still SEND anytime and turns still serialize (0064 un
 - **A client turn-lock / spectator / take-over (only one tab drives).** *Rejected — forbidden by a prior
   owner ruling* (feature 0064 chose Messenger; `test_0064_salvage.py` pins the lock design *out* of the tree).
   It would also regress the cross-device promise (any device types anytime).
-- **Lower `MAX_AGENT_ROUNDS` / cap total nudges harder (a blunt round budget).** *Deferred, not the root.*
+- **Lower `MAX_AGENT_ROUNDS` / cap total nudges harder (a blunt round budget).** *Deferred, not the root.* (ORW-884)
   It bounds the *symptom* (round count) without fixing the *cause* (the beat-blind signal), and a too-tight cap
-  risks clipping legitimate multi-step play. Tracked as a follow-up (below).
+  risks clipping legitimate multi-step play. Tracked as a follow-up (below). (ORW-884)
 - **Compare `beatSeq` deltas instead of the beat key.** *Rejected* — `beatSeq` bumps on **any** committed
   mutation (including this turn's own `recordInteraction`), so it cannot cleanly isolate a *progression*. The
   `(week, phase, moment)` key changes only on a real beat advance, which is exactly the signal the stall-nudge
   needs.
-- **An engine-side double-buffer / per-turn snapshot** (ADR 0009 Open-Q #1). *Deferred* — the architecturally
+- **An engine-side double-buffer / per-turn snapshot** (ADR 0009 Open-Q #1). *Deferred* — the architecturally (ORW-883)
   cleaner long-term answer (a turn operates on a frozen snapshot; peer mutations apply at turn boundaries), but
   it is calibration-adjacent engine churn. The FE-side beat-aware fix solves the live defect with zero engine
   risk; revisit if the closed-set spine is reworked.
@@ -137,13 +137,13 @@ engine change. Any tab may still SEND anytime and turns still serialize (0064 un
 
 ## Open / to confirm
 
-- **A guardrail-cascade total cap / loop-breaker enhancement (follow-up).** The beat-aware fix removes the
+- **A guardrail-cascade total cap / loop-breaker enhancement (follow-up).** The beat-aware fix removes the (ORW-884)
   *spurious* nudges; a general per-turn cap on total guardrail re-prompts (independent of `_stuck_rounds`'s
   "same call, no text" condition) would harden the loop against any *future* distinct-call-with-text spin
   cause. Larger, touches the lattice (roadmap **R3**); not forced here.
 - **Unmount (not just hide) suppressed round bubbles + tear down their accordions** (audit TRANS-1/2). After
   the root fix turns no longer spin, so the bubble accumulation is bounded to normal round counts; the
-  hide-not-remove cleanup is a polish follow-up.
+  hide-not-remove cleanup is a polish follow-up. (ORW-884)
 - **The cold-start two-session window** (audit, second-order): before a canonical session is bound, two fresh
   tabs can each open a separate chat (two parallel casting interviews). Bind before the first framed run
   starts.
@@ -151,3 +151,20 @@ engine change. Any tab may still SEND anytime and turns still serialize (0064 un
   not a leak); revisit only if the per-turn reasoning chrome itself is unwanted.
 - **Engine double-buffer (ADR 0009 Open-Q #1).** The cleaner long-term isolation if the closed-set spine is
   ever reworked.
+
+**Verification 2026-12-03 (ORW-748), per item above:**
+
+- *Guardrail-cascade total cap:* **built (ORW-1433).** One per-turn counter, `_guardrail_reprompts`, against `_MAX_GUARDRAIL_REPROMPTS_PER_TURN = 6` (`frontend/src/agent_loop.py`), spent by the soft re-prompts: the intent-without-action, blank-turn, question-cut, scene-cut, advance stall text, NPC-approach, post-season re-approach and premiere-opener nudges. Once spent, further soft nudges are skipped and the turn finishes on what it has (the blank-turn path still ends on its double-blank fallback, so a reply is always delivered); a skipped nudge is not counted or noted as a belt fire. The engine-progress forces (forced advance, forced `createCharacter`, the anti-stale release, the loop-breaker) and the casting-finalize ladder stay exempt, each already bounded on its own. Gate: `frontend/tests/test_orw1433_guardrail_total_cap.py`. Per-family caps of 1 and `MAX_AGENT_ROUNDS = 50` are unchanged.
+  Left open (roadmap R3).
+- *Unmount suppressed round bubbles:* **true, by a different route.** #829 turn-coalescing no longer mints a per-round
+  bubble; an empty round drops its segment (`frontend/static/js/chat.js:2119`). Pinned by
+  `frontend/tests/test_829_coalesce.py` (`test_agent_step_no_longer_mints_a_per_round_bubble`).
+- *Cold-start two-session window:* **true for casting, by design; closed for a started game.** The canonical id is bound
+  first-writer-wins when a framed turn is framed (`frontend/routes/chat_helpers.py:11170`, `:11471`); a started game's
+  turn keys its run on it, while casting stays per-tab. Pinned by `frontend/tests/test_canonical_session_liveness.py`
+  (`test_first_writer_wins_never_silently_rotates_a_live_binding`, `test_started_game_turn_keys_run_on_canonical_session`,
+  `test_casting_turn_keys_run_on_per_tab_session`). Two parallel casting interviews remain possible.
+- *Default-on Thinking accordion (NARR-2):* **true.** `gameBuildShowsThinkingAccordion()` returns true in the game build
+  unless an operator hides it (`frontend/static/js/markdown.js:962`), collapsed by default. Pinned by
+  `frontend/tests/test_thinking_public_split.py`.
+- *Engine double-buffer:* **still deferred (ORW-1247, the turn contract's world-first step)**; see the 2026-12-03 line in ADR 0009 Open-Q #1.

@@ -3,13 +3,19 @@ import type { EntityId } from "../domain/ids";
 import type { PhysicalCharacteristics } from "../domain/physicalCharacteristics";
 import type { RandomnessSource } from "../ports/RandomnessSource";
 import { SeededRandom } from "../adapters/random/SeededRandom";
+import { STYLE_FAMILY_LABELS } from "../domain/styleFamilies";
 import { physicalFacetToAppearance } from "./portraitPrompts";
 import { generateVoice, type VoiceProfile } from "./voice";
 import { generateInfluence, type Influence } from "./campaigns";
 import { GIVEN_NAMES } from "./data/givenNames";
 import { SURNAMES } from "./data/surnames";
 import { VOCATIONS } from "./data/vocations";
-import { HOMETOWNS } from "./data/hometowns";
+import { LEGACY_HOMETOWNS } from "./data/hometowns";
+import { dealWorldHometowns } from "./data/worldHometowns";
+import { newAcceptanceReport, type AcceptanceReport } from "./data/worldPlausibility";
+import { dealWorldVocations } from "./data/worldVocations";
+import type { AvoidSets } from "../domain/recentSeasons";
+import { labelFitWeight } from "../domain/styleFit";
 import type { Hometown } from "./data/hometowns";
 import { TRIGGER, type EruptionKind } from "./triggerConstants";
 
@@ -110,6 +116,16 @@ export interface HiddenElement {
   lastFiredWeek?: number;
 }
 
+/** ORW-1423: where a houseguest born outside the 50 states and DC was born, and the age they came (dealt in bornAbroad.ts). */
+export interface BornAbroad {
+  /** The birth place as the survey names it ("Mexico", "Philippines", "Puerto Rico"). */
+  place: string;
+  /** The age they came to the 50 states (always below their current age). */
+  arrivedAge: number;
+  /** Puerto Rico: born on the island, a US citizen by birth, not an immigrant. */
+  island?: true;
+}
+
 export interface Character {
   archetype: Archetype;
   strategyStyle: StrategyStyle;
@@ -184,6 +200,12 @@ export interface Character {
   biography?: string;
   physicalCharacteristics?: PhysicalCharacteristics;
   /**
+   * ORW-381: how this houseguest is cast and reads on camera ("the charmer"). PRESENTATION ONLY: no mechanic,
+   * outcome or stat reads it and it is dealt independently of stats, secrets and goals. Public, Vault-free,
+   * byte-stable. Optional: a save from before ORW-381 loads without it and re-derives nothing.
+   */
+  castingType?: { id: string; label: string; read: string };
+  /**
    * One-time PROVENANCE flag for the season-start deep-profile authoring write-back (#1067). The seeded
    * deterministic floor (`seedDeepProfiles`) sets `biography`/`physicalCharacteristics`/`vocation` to a
    * PLACEHOLDER; the FE then authors a RICHER replacement via `recordCastProfile`. Replacing those public
@@ -196,6 +218,12 @@ export interface Character {
    * refused. Never projected to the player (it is not part of any outward view); Vault-free.
    */
   deepProfileAuthored?: boolean;
+  /**
+   * ORW-438: PUBLIC, Vault-free provenance. `true` while the stored `biography` is genesis's first, nameless draft (set
+   * when genesis commits one, cleared the moment the authoring writer's biography lands or the floor replaces it).
+   * Absent on every older save, so older seasons are untouched. Lets the player-facing card hide the draft.
+   */
+  biographyDraft?: boolean;
   /**
    * PUBLIC diversity-identity facets (feature 0063) — the cast's engine-guaranteed authentic diversity.
    * `ethnicity` is a FIRST-CLASS heritage/cultural-identity facet (an authentic facet of a full
@@ -210,6 +238,12 @@ export interface Character {
   ethnicity?: string;
   genderPresentation?: "man" | "woman" | "nonbinary";
   outOrientation?: string;
+  /**
+   * ORW-1423: where the houseguest was born when it was outside the 50 states and DC, and the age they came. Dealt from
+   * the FINAL heritage and age on its own side stream (src/engine/bornAbroad.ts), so the place agrees with the heritage.
+   * Absent for someone born in the 50 states. Public, Vault-free, descriptive only. Optional: older saves load without it.
+   */
+  bornAbroad?: BornAbroad;
   /**
    * Seeded, typed HIDDEN elements (B50) — engine-side secrets the public persona may match or wildly
    * diverge from. NEVER projected to the player (the NPC card carries name + status only); they surface
@@ -243,7 +277,7 @@ export interface Soul {
   temperamentDrift?: number;
   settleScale?: number;
   /** B28 (flag ORWELL_NPC_TELLS): the persisted observable tells `{kind, since, band}` (top 2, hysteresis against the previous record). Absent => a pre-change save is byte-identical. Hidden, words only. */
-  tells?: Array<{ kind: import("./tells").TellKind; since: number; band: import("./tells").TellBand }>;
+  tells?: Array<{ kind: import("./tellTypes").TellKind; since: number; band: import("./tellTypes").TellBand }>;
 }
 
 export interface Houseguest {
@@ -405,7 +439,20 @@ export interface BackstoryFacets {
  * 15-cast; if a draw can't satisfy a cap within a guard budget it relaxes that one pick rather than
  * looping forever (never silently re-mirrors — it simply takes the next legal-ish draw).
  */
-export function generateBackstoryFacets(rng: RandomnessSource, count: number): BackstoryFacets[] {
+/** "a" or "an" for a job name (an EMT, an HVAC technician, an electrician, a barista). */
+export function articleFor(job: string): "a" | "an" {
+  return /^([aeiou]|(EMT|ER|IT|HVAC|MRI|FBI|LPN|RN)\b)/.test(job) ? "an" : "a";
+}
+
+export function generateBackstoryFacets(
+  rng: RandomnessSource, count: number,
+  /** ORW-508: a side stream for the world hometown deal and the sets a recent-seasons memory asks to avoid. Absent: the legacy deal, byte for byte. */
+  world?: {
+    hometownRng: RandomnessSource; avoid?: AvoidSets;
+    /** ORW-508 acceptance: a side stream for re-dealing a job the person's age rules out, each cast member's age, and the report that counts rejections. */
+    vocationRng?: RandomnessSource; ages?: readonly number[]; report?: AcceptanceReport;
+  },
+): BackstoryFacets[] {
   const out: BackstoryFacets[] = [];
   const vocationUses = new Map<string, number>();
   const regionUses = new Map<Hometown["region"], number>();
@@ -414,7 +461,7 @@ export function generateBackstoryFacets(rng: RandomnessSource, count: number): B
   const pickVocation = (): string => {
     for (let g = 0; g < 400; g++) {
       const v = rng.pick(VOCATIONS);
-      if ((vocationUses.get(v) ?? 0) < MAX_PER_VOCATION) {
+      if ((vocationUses.get(v) ?? 0) < MAX_PER_VOCATION && !(world?.avoid?.vocations.has(v.toLowerCase()) && g < 300)) {
         vocationUses.set(v, (vocationUses.get(v) ?? 0) + 1);
         return v;
       }
@@ -425,20 +472,34 @@ export function generateBackstoryFacets(rng: RandomnessSource, count: number): B
   };
   const pickHometown = (): string => {
     for (let g = 0; g < 400; g++) {
-      const h = rng.pick(HOMETOWNS);
+      const h = rng.pick(LEGACY_HOMETOWNS);
       if (!usedCities.has(h.city) && (regionUses.get(h.region) ?? 0) < MAX_PER_REGION) {
         usedCities.add(h.city);
         regionUses.set(h.region, (regionUses.get(h.region) ?? 0) + 1);
         return h.city;
       }
     }
-    const h = rng.pick(HOMETOWNS); // budget exhausted — take the draw rather than loop forever
+    const h = rng.pick(LEGACY_HOMETOWNS); // budget exhausted — take the draw rather than loop forever
     usedCities.add(h.city);
     regionUses.set(h.region, (regionUses.get(h.region) ?? 0) + 1);
     return h.city;
   };
 
   for (let i = 0; i < count; i++) out.push({ vocation: pickVocation(), hometown: pickHometown() });
+  // ORW-508: the legacy hometown draws above are kept so the vocation stream does not move; the surfaced
+  // hometown comes from the world place table on its own side stream.
+  if (world) {
+    // Layer 1 + acceptance: the job comes from the world job table (labour-market frequency with a casting lean),
+    // kept only when the person can be that age in it, on its own side stream; the legacy draws above are kept so
+    // no other seeded value moves. Every rejection is counted by rule name.
+    if (world.ages && world.vocationRng) {
+      const jobs = dealWorldVocations(world.vocationRng, world.ages, MAX_PER_VOCATION, world.avoid, world.report);
+      for (let i = 0; i < count; i++) out[i]!.vocation = jobs[i]!;
+    }
+    const people = world.ages ? out.map((f, i) => ({ vocation: f.vocation, age: world.ages![i] ?? 30 })) : undefined;
+    const towns = dealWorldHometowns(world.hometownRng, count, MAX_PER_REGION, world.avoid, people, world.report);
+    for (let i = 0; i < count; i++) out[i]!.hometown = towns[i]!;
+  }
   return out;
 }
 
@@ -541,25 +602,27 @@ const HAIR = [
   "a silver-streaked undercut", "honey-blond beach waves", "jet-black slicked-back hair",
   "dyed teal-tipped hair",
 ];
+// ORW-388: the two gray entries and their dark twins (the same cut, a natural dark colour).
+const GRAY_HAIR_TWIN: Readonly<Record<string, string>> = {
+  "a salt-and-pepper buzzcut": "a dark brown buzzcut",
+  "a silver-streaked undercut": "a dark brown undercut",
+};
+function hairForAge(hair: string, age: number): string {
+  return age >= 40 ? hair : (GRAY_HAIR_TWIN[hair] ?? hair);
+}
 const FEATURES = [
   "freckles across the nose", "a dimpled smile", "wire-rimmed glasses", "a small nose stud",
-  "strong cheekbones", "a gap-toothed grin", "thick expressive eyebrows",
-  "a faint scar above one eyebrow", "laugh lines", "a beauty mark on one cheek",
+  "strong cheekbones", "bright wide-set eyes", "thick expressive eyebrows",
+  "high arched brows", "laugh lines", "a beauty mark on one cheek",
   "a square jawline", "round soft features",
 ];
 const LOOKS = [
   "a warm smile", "a sharp gaze", "an easy grin", "a guarded expression", "bright eyes",
   "a confident stance", "a restless energy", "a calm, unhurried bearing",
 ];
-// 2026-07-21 prompt audit: "tattooed rocker edge" made a CLOTHING-STYLE axis mandate body ink — a
-// second, uncapped ink source beside the distinguishing-mark deal (the cast-uniformity index case).
-// The rocker vibe stays; the ink now lives ONLY in the distinguishing-mark budget (one authority).
-const PRESENTATION = [
-  "casual and laid-back", "polished and camera-ready", "sporty and energetic", "bohemian",
-  "sharp and put-together", "approachable", "athleisure and gym energy",
-  "vintage thrift-store style", "preppy and buttoned-up", "rocker edge — all black and leather",
-  "beachy and sun-faded", "minimalist monochrome",
-];
+// ORW-360: PRESENTATION is the 30 style-family labels (src/domain/styleFamilies.ts, the one authority).
+// The rocker vibe stays ink-free (2026-07-21 audit): visible ink is the distinguishing-mark budget's alone.
+const PRESENTATION: readonly string[] = STYLE_FAMILY_LABELS;
 
 /** The facet pools, exported for the G24 variety tests (same precedent as NAME_CORPORA). */
 export const APPEARANCE_POOLS = { BUILDS, COMPLEXIONS, HAIR, FEATURES, LOOKS, PRESENTATION } as const;
@@ -572,13 +635,42 @@ export const APPEARANCE_POOLS = { BUILDS, COMPLEXIONS, HAIR, FEATURES, LOOKS, PR
 export const MAX_PER_BUILD = 2;
 
 /**
- * No single PRESENTATION style may exceed this many across the 15-cast (2026-07-21 prompt audit — the
- * "tattooed rocker edge ×3" index case). Presentation was the last per-NPC `rng.pick` appearance facet
- * with NO cast-wide spread: measured over 40 seeds, 85% of floor casts dealt some presentation 3+ times
- * (worst: the SAME string on six houseguests). The cast-wide capped deal below forces the spread the
- * same way builds/demeanors already do. 12 presentations / ≤2 each comfortably covers 15.
+ * ORW-360: every houseguest gets a DIFFERENT style family (30 families for at most 15 houseguests), so
+ * the cap is 1. History: 2026-07-21 audit capped at 2 of 12; the 11-14 season still read four rockers
+ * because deepProfile dealt a second, independent style list. `dealPresentationFamilies` is the deal.
  */
-export const MAX_PER_PRESENTATION = 2;
+export const MAX_PER_PRESENTATION = 1;
+
+/**
+ * Deal `count` presentation labels, ONE draw per houseguest mapped onto the families still unused (no
+ * rejection loop): the draw count on the side rng is exactly `count`, and when `count` exceeds the pool
+ * the used set resets so a larger cast still spreads. Deterministic per rng stream.
+ */
+export function dealPresentationFamilies(
+  rng: RandomnessSource, count: number, fit?: (slot: number, label: string) => number,
+): string[] {
+  const out: string[] = [];
+  let remaining = PRESENTATION.slice();
+  for (let i = 0; i < count; i++) {
+    if (remaining.length === 0) remaining = PRESENTATION.slice();
+    let idx: number;
+    if (fit) {
+      // ORW-480: still ONE draw per houseguest, but weighted by how well each unused family fits THIS life (job sector, hometown, age),
+      // so a look is one the person could own; a family never repeats (cap 1) and a poor fit is rare, not impossible.
+      const r = rng.int(1_000_000) / 1_000_000;
+      const ws = remaining.map((l) => Math.max(0.0001, fit(i, l)));
+      const total = ws.reduce((a, b) => a + b, 0);
+      let acc = 0;
+      idx = ws.length - 1;
+      for (let k = 0; k < ws.length; k++) { acc += ws[k]! / total; if (r < acc) { idx = k; break; } }
+    } else {
+      idx = rng.int(remaining.length);
+    }
+    out.push(remaining[idx]!);
+    remaining.splice(idx, 1);
+  }
+  return out;
+}
 
 /**
  * Replace the BUILD slot (the first comma-separated segment) of a generated appearance string with
@@ -598,7 +690,8 @@ function generateAppearance(rng: RandomnessSource): { appearance: string; age: n
   return {
     age,
     presentation: rng.pick(PRESENTATION),
-    appearance: `${rng.pick(BUILDS)}, ${rng.pick(COMPLEXIONS)}, ${rng.pick(HAIR)}, ${rng.pick(FEATURES)}, ${rng.pick(LOOKS)}`,
+    // ORW-388: gray hair only at 40 and over. The draw count is unchanged; a gray pick under 40 is swapped for its dark twin.
+    appearance: `${rng.pick(BUILDS)}, ${rng.pick(COMPLEXIONS)}, ${hairForAge(rng.pick(HAIR), age)}, ${rng.pick(FEATURES)}, ${rng.pick(LOOKS)}`,
   };
 }
 
@@ -765,6 +858,12 @@ export function generateHiddenElements(
  * cap the carried-over given-name exclusion to leave at least `NAME_HEADROOM` fresh given names.
  */
 const NAME_HEADROOM = NPC_COUNT * 4;
+let CASE_LOOKUP: Map<string, string> | undefined;
+/** A remembered name (any case) in the spelling the corpora use, word by word; a word the corpora lack is title-cased. */
+function corpusCase(name: string): string {
+  if (!CASE_LOOKUP) CASE_LOOKUP = new Map([...GIVEN_NAMES, ...SURNAMES].map((w) => [w.toLowerCase(), w]));
+  return name.trim().split(/\s+/).map((w) => CASE_LOOKUP!.get(w.toLowerCase()) ?? w.replace(/(^|[-'])([a-z])/g, (_m, p: string, c: string) => p + c.toUpperCase())).join(" ");
+}
 function seedPriorNames(
   priorNames: readonly string[] | undefined,
   used: Set<string>,
@@ -785,7 +884,9 @@ function seedPriorNames(
 export function generateHouse(
   rng: RandomnessSource,
   priorNames?: readonly string[],
-): { npcs: Houseguest[] } {
+  /** ORW-508: what a recent-seasons memory asks this cast to avoid (hometowns, vocations). Absent in tests and headless runs. */
+  avoid?: AvoidSets,
+): { npcs: Houseguest[]; acceptance: AcceptanceReport } {
   const specs = curatedArchetypes(rng, NPC_COUNT);
   const used = new Set<string>();
   const usedGiven = new Set<string>();
@@ -795,7 +896,10 @@ export function generateHouse(
   // it cross-season the way `used`/`usedGiven` do.
   const usedSurnames = new Set<string>();
   // NAME-1 (#547): avoid names used by prior seasons in the same game (bounded, fail-soft).
-  seedPriorNames(priorNames, used, usedGiven);
+  // ORW-508: the recent-seasons memory adds its names to the same bounded, fail-soft exclusion. The memory compares
+  // lower-cased; each name is mapped back to the corpus's own spelling (McDonald, Mary-Ann) by a case-insensitive lookup.
+  const remembered = avoid ? [...avoid.names].map(corpusCase) : [];
+  seedPriorNames(remembered.length ? [...(priorNames ?? []), ...remembered] : priorNames, used, usedGiven);
   // Draw order on the MAIN stream (name, style, stats, background, volatility) is preserved exactly;
   // appearance is generated off a SIDE rng (hashed off the name) so the cosmetic 0004 amendment
   // never perturbs competition-relevant generation (keeps seeded house composition byte-stable).
@@ -811,7 +915,7 @@ export function generateHouse(
     // CLUSTERS at premiere (F10/#1021 — "3 marketing, 2 firefighters"). The DRAW stays (byte-stability);
     // the surfaced `background` string is RECOMPOSED below in the L28 second pass from the capped,
     // cast-wide `vocation` (≤MAX_PER_VOCATION), so the clustered legacy job never reaches the roster.
-    const background = `a ${rng.pick(OCCUPATIONS)} who plays as a ${spec.archetype}`;
+    const background = `a ${rng.pick(OCCUPATIONS)}`; // ORW-458: no "who plays as a <archetype>": the mechanic label is never player-visible text (the draw stays, byte-stable)
     const volatility = rng.next();
     return {
       id: npc(i + 1),
@@ -843,7 +947,12 @@ export function generateHouse(
   // player's profile is never read here). Cast-wide so the caps (≤2 per vocation, region-spread)
   // apply across everyone. It touches no main-stream draw, so stats/names/volatility stay byte-stable.
   const facetRng = new SeededRandom(hashSeed(`backstory:${npcs.map((n) => n.name).join("|")}`));
-  const facets = generateBackstoryFacets(facetRng, npcs.length);
+  const castKey = npcs.map((n) => n.name).join("|");
+  const acceptance = newAcceptanceReport();
+  const facets = generateBackstoryFacets(facetRng, npcs.length, {
+    hometownRng: new SeededRandom(hashSeed(`world-hometown:${castKey}`)), ...(avoid ? { avoid } : {}),
+    vocationRng: new SeededRandom(hashSeed(`world-vocation:${castKey}`)), ages: npcs.map((n) => n.character.age), report: acceptance,
+  });
   // L28 (the deeper half): deal a SPREAD of observable DEMEANORS/registers the same way — cast-wide off
   // a seed-derived side rng, capped (≤MAX_PER_DEMEANOR each) so the house is NOT all warm bonders. And
   // deal BUILDS cast-wide too (the per-NPC appearance side rng draws builds INDEPENDENTLY, so it can
@@ -858,11 +967,17 @@ export function generateHouse(
   // houseguests at once. Same discipline as builds: a dedicated names-keyed side rng (seed-stable,
   // player-INDEPENDENT, off the main stream), capped ≤MAX_PER_PRESENTATION.
   const presentationRng = new SeededRandom(hashSeed(`presentation:${npcs.map((n) => n.name).join("|")}`));
-  const presentations = spreadFacet(presentationRng, PRESENTATION, npcs.length, MAX_PER_PRESENTATION);
+  const presentations = dealPresentationFamilies(presentationRng, npcs.length,
+    (slot, label) => labelFitWeight(label, { vocation: facets[slot]!.vocation, hometown: facets[slot]!.hometown, age: npcs[slot]!.character.age }));
   // 0084: deal each houseguest a distinct VOICE fingerprint cast-wide off a names-keyed side rng — one
   // advancing stream, archetype-biased per NPC, so the cast sounds like sixteen people. Player-INDEPENDENT
   // and off the main stream (no calibration impact), byte-stable for the season (voice is identity).
   const voiceRng = new SeededRandom(hashSeed(`voice:${npcs.map((n) => n.name).join("|")}`));
+  // ORW-432: re-picks for dials the trait table forbids ride their OWN stream, so the main voice stream (and
+  // so every dial that already coexisted, every signature and lexicon) is byte-identical to before.
+  const voiceFixRng = new SeededRandom(hashSeed(`voice-fix:${npcs.map((n) => n.name).join("|")}`));
+  const stressTellCounts = new Map<string, number>();
+  const voiceDialCounts = new Map<string, number>(); // ORW-480: humor and energy spread across the cast (MAX_PER_SPREAD_DIAL)
   // 0085: deal the static INFLUENCE aptitudes (persuasiveness/susceptibility) cast-wide off a names-keyed
   // side rng — archetype-correlated, byte-stable, off the main stream (no calibration impact). Engine-only.
   const influenceRng = new SeededRandom(hashSeed(`influence:${npcs.map((n) => n.name).join("|")}`));
@@ -872,14 +987,14 @@ export function generateHouse(
     // F10/#1021: recompose the surfaced background from the CAPPED vocation, replacing the clustered
     // legacy OCCUPATIONS job. The OCCUPATIONS draw above is untouched (byte-stability of the main
     // stream); only WHICH job appears in the prose changes — to the diverse, ≤MAX_PER_VOCATION one.
-    n.character.background = `a ${facets[i]!.vocation} who plays as a ${n.character.archetype}`;
+    n.character.background = `${articleFor(facets[i]!.vocation)} ${facets[i]!.vocation}`; // ORW-458: the archetype stays internal (n.character.archetype), never in the public background
     n.character.demeanor = demeanors[i]!;
     n.character.appearance = withBuild(n.character.appearance, builds[i]!);
     n.character.presentation = presentations[i]!;
-    n.character.voice = generateVoice(voiceRng, n.character.archetype);
+    n.character.voice = generateVoice(voiceRng, n.character.archetype, { fixRng: voiceFixRng, tellCounts: stressTellCounts, demeanor: n.character.demeanor, dialCounts: voiceDialCounts });
     n.character.influence = generateInfluence(influenceRng, n.character.archetype);
   });
-  return { npcs };
+  return { npcs, acceptance };
 }
 
 /** The OOBE intake — the only human-authored profile. `name` is required; the rest deepen it. */
@@ -908,6 +1023,10 @@ export interface OobeInput {
    * from the Character entirely (never a fabricated default — mirrors every other OOBE field here).
    */
   genderPresentation?: "man" | "woman" | "nonbinary";
+  /** ORW-1176: the player's age, from the casting interview. Absent ⇒ 0 (the engine invents no canon for a name-only intake). */
+  age?: number;
+  /** ORW-1176: the player's look in their own words, from the casting interview. Absent ⇒ "" (never improvised from a name hash). */
+  appearance?: string;
 }
 
 /** Per-disposition emotional volatility seed (the emotional-modifier baseline, decision 0001). Exported so
@@ -926,12 +1045,17 @@ export const VOL_OF: Record<Disposition, number> = { clash: 0.7, bond: 0.3, neut
 export const DEFAULT_ARCHETYPE: Archetype = "floater";
 
 /**
- * The stat profile for a player who authored NO archetype (#529). Perfectly neutral/unbiased —
- * NOT a fabricated archetype bias. Absence ⇒ empty/neutral, never invented. Sits comfortably inside
- * `NPC_STAT_RANGE`, so it never min-maxes and never grants an edge (anti-sycophancy via fallback).
+ * The stat profile for a player who authored NO archetype (#529). It invents no archetype and no persona: it is the cast's own AVERAGE aptitude, the mean of
+ * every archetype's bias per stat (the expected value of what `generateHouse` deals a houseguest, which draws its archetype from this same pool), so the player is
+ * neither a favourite nor a handicap (ORW-868: the old fixed 0.5 sat below the cast's 0.556 and gave the player about a third of a fair share of HOH wins).
+ * Derived from `ARCHETYPES`, never a literal. A player who DID author an archetype keeps that archetype's bias, the same rule the cast follows.
  */
-export const NEUTRAL_PLAYER_STATS: { physical: number; mental: number; social: number } =
-  { physical: 0.5, mental: 0.5, social: 0.5 };
+function castMeanStats(): { physical: number; mental: number; social: number } {
+  const n = ARCHETYPES.length;
+  const sum = (k: "physical" | "mental" | "social"): number => ARCHETYPES.reduce((a, s) => a + s.bias[k], 0) / n;
+  return { physical: sum("physical"), mental: sum("mental"), social: sum("social") };
+}
+export const NEUTRAL_PLAYER_STATS: { physical: number; mental: number; social: number } = castMeanStats();
 
 /**
  * ORW-208 - resolve the stored strategy style for a chosen archetype. The canonical style must be one of the archetype's own `styles`
@@ -948,6 +1072,24 @@ export function resolveStrategyStyle(
   if (known && requested && (spec.styles as readonly string[]).includes(requested)) return { applied: requested as StrategyStyle };
   const applied = spec.styles[0]!;
   return known && requested ? { applied, adjusted: { requested, applied } } : { applied };
+}
+
+/**
+ * ORW-1075 - a save written before #3247 can hold a canonical player style that is not the one the player chose (the engine replaced a style outside the
+ * archetype's pair with the pair's first entry). The player's own words ride on `persona.strategyStyle`. When those words name one of the archetype's allowed
+ * styles (case, spaces and hyphens ignored) and the stored style differs, the stored style is repaired to the chosen one. Idempotent; a persona that names
+ * no allowed style, an unauthored archetype, or an already-matching style changes nothing. Returns the style it applied, or undefined when nothing changed.
+ */
+export function repairPlayerStrategyStyle(player: { character: { archetype: string; strategyStyle: StrategyStyle }; persona?: { strategyStyle?: string }; archetypeDefaulted?: boolean }): StrategyStyle | undefined {
+  if (player.archetypeDefaulted) return undefined;
+  const spec = SPEC_OF.get(player.character.archetype as Archetype);
+  const words = player.persona?.strategyStyle;
+  if (!spec || typeof words !== "string") return undefined;
+  const key = (t: string): string => t.toLowerCase().replace(/[^a-z]+/g, "-").replace(/^-+|-+$/g, "");
+  const chosen = spec.styles.find((st) => key(st) === key(words));
+  if (!chosen || chosen === player.character.strategyStyle) return undefined;
+  player.character.strategyStyle = chosen;
+  return chosen;
 }
 
 /**
@@ -1004,8 +1146,8 @@ export function runPlayerOOBE(input: OobeInput): PlayerCharacter {
       background: input.backstory?.trim() || "",
       // No name-hash appearance (#529): the human authored no look, so it stays empty — the portrait
       // is never improvised from a name hash.
-      appearance: "",
-      age: 0,
+      appearance: input.appearance?.trim() || "",
+      age: Number.isInteger(input.age) && (input.age as number) > 0 ? (input.age as number) : 0,
       presentation: "",
       // The player authors their own hidden material (`privateStrategy`); the typed hidden-element pool
       // is for generated NPCs only, so the player's stays empty.
@@ -1036,14 +1178,20 @@ export function startNewGame(
     backstory?: string; privateStrategy?: string; motivation?: string; interviewNotes?: string[];
     /** How the player presents (issue #1326) — OPTIONAL, mirrors a houseguest's public facet. */
     genderPresentation?: "man" | "woman" | "nonbinary";
+    /** ORW-1176: the casting interview's age and look answers, as recorded ("unstated" = the player declined). */
+    playerAge?: string; playerAppearance?: string;
     /** NAME-1 (#547): prior seasons' names this game's new cast should avoid (bounded, fail-soft). */
     priorCastNames?: readonly string[];
+    /** ORW-508: recent-seasons avoid sets (hometowns, vocations); absent for seeded headless runs. */
+    avoid?: AvoidSets;
   },
 ): GameHouse {
   const rng = new SeededRandom(opts.seed);
-  const npcs = generateHouse(rng, opts.priorCastNames).npcs;
+  const npcs = generateHouse(rng, opts.priorCastNames, opts.avoid).npcs;
+  const look = resolvePlayerLook(opts.seed, opts.playerAge, opts.playerAppearance);
   const player = runPlayerOOBE({
     name: opts.playerName,
+    ...look,
     ...(opts.archetype ? { archetype: opts.archetype } : {}),
     ...(opts.strategyStyle ? { strategyStyle: opts.strategyStyle } : {}),
     ...(opts.personaArchetype ? { personaArchetype: opts.personaArchetype } : {}),
@@ -1055,6 +1203,28 @@ export function startNewGame(
     ...(opts.genderPresentation ? { genderPresentation: opts.genderPresentation } : {}),
   });
   return { player, npcs };
+}
+
+/**
+ * ORW-1176: turn the casting interview's age and look answers into the player's age and appearance. Only fields the interview
+ * RECORDED are touched (an intake that never asked leaves age 0 / look blank, as before). A stated age (18 to 99) and a stated
+ * look are used as given. A recorded "unstated" (the player declined) or an unreadable age takes the producer's seeded draw from
+ * the same generator the cast uses, on its own side stream, so the season never opens with age 0 or a blank look.
+ */
+export function resolvePlayerLook(seed: number, rawAge?: string, rawLook?: string): { age?: number; appearance?: string } {
+  const out: { age?: number; appearance?: string } = {};
+  const ageText = (rawAge ?? "").trim();
+  const lookText = (rawLook ?? "").trim();
+  if (!ageText && !lookText) return out;
+  let drawn: { appearance: string; age: number } | null = null;
+  const draw = () => (drawn ??= generateAppearance(new SeededRandom(hashSeed(`${seed}:player-look`))));
+  if (ageText) {
+    const m = /\d{1,3}/.exec(ageText);
+    const n = m ? parseInt(m[0], 10) : NaN;
+    out.age = n >= 18 && n <= 99 ? n : draw().age;
+  }
+  if (lookText) out.appearance = lookText.toLowerCase() === "unstated" ? draw().appearance : lookText;
+  return out;
 }
 
 // --- Helpers for the spec's invariants ----------------------------------------

@@ -120,34 +120,64 @@ describe("an eviction night costs exactly its 2 in-game hours, once (not twice)"
   });
 });
 
-describe("a night is counted once, even when an event's later steps sit at 8am", () => {
-  it("an eviction night that rolls past 8am accrues the night's fatigue exactly once", () => {
+describe("ORW-481 (review of ORW-262) — a PLAYED game (messages announced) spreads an eviction night's budget over its steps", () => {
+  it("through the real adapter: several steps share the 2 hours, none takes the whole budget, and the night still totals exactly the budget", () => {
     GameSessionAdapter.setTimeOfDayEnabled(true);
-    const accrue = vi.spyOn(GameSessionAdapter.prototype as never, "accrueNightFatigue" as never);
-    try {
-      const reg = new GameSessionRegistry();
-      const sb = reg.sandboxFor("night-once");
-      const s = sb.session as unknown as GameSession & { live: LiveSeasonState };
-      s.createCharacter({ playerName: "The Player", seed: 108 });
-      // Play to the eviction night (the board is on the eviction beat, before any reveal).
-      // (the night-gate day-break lands the board on the eviction beat at the next morning)
-      for (let i = 0; i < 400; i++) {
-        const v = s.advanceGame();
-        if (v.pending) resolveLegally(s, v.pending);
-        if (v.event?.beat === "day-break" && s.live.beat === "eviction" && !s.live.eviction && !s.live.pending) break;
+    const reg = new GameSessionRegistry();
+    const sb = reg.sandboxFor("event-clock-played");
+    const s = sb.session as GameSession & { snapshot(): { live?: LiveSeasonState }; milestoneDue(): boolean; setPerConversationClockEnabled(on: boolean): void };
+    s.createCharacter({ playerName: "The Player", seed: 108 });
+    s.setPerConversationClockEnabled(true);
+    const perNight = new Map<string, number[]>(); // eviction night -> hours each clock-moving step charged
+    let nights = 0;
+    for (let i = 0; i < 6000 && nights < 2; i++) {
+      s.noteMessage({ messageId: `m-${i}` }); // a person is playing: `messageMode` is what turns the spread on
+      const live0 = s.snapshot().live;
+      const tod = live0?.timeOfDay;
+      if (!s.milestoneDue() && !live0?.pending) { if (tod === "evening" || tod === "late-night") s.turnIn(); continue; }
+      const depthBefore = live0?.nightDepth;
+      const weekBefore = live0?.week ?? 0;
+      const v = s.advanceGame();
+      const beat = v.event?.beat;
+      const after = s.snapshot().live;
+      if (beat && EVICTION.has(beat) && beat !== "final-eviction" && depthBefore !== undefined && after?.nightDepth !== undefined) {
+        let d = after.nightDepth - depthBefore;
+        if (d < 0) d += 24;
+        const key = `eviction:w${weekBefore}`;
+        if (d > 1e-9) perNight.set(key, [...(perNight.get(key) ?? []), d]);
+        if (beat === "eviction-result") nights++;
       }
-      expect(s.live.beat).toBe("eviction");
-      // The house stayed up very late: the eviction's first step crosses the 8am wake.
-      s.live.nightDepth = 31.5;
-      const before = accrue.mock.calls.length;
-      for (let i = 0; i < 60; i++) {
-        const v = s.advanceGame();
-        if (v.pending) resolveLegally(s, v.pending);
-        if (v.event?.beat === "eviction-result") break;
-      }
-      expect(accrue.mock.calls.length - before, "one night, one accrual").toBe(1);
-    } finally {
-      accrue.mockRestore();
+      if (v.pending && v.pending.kind !== "ceremony-step") resolveLegally(s, v.pending);
     }
+    expect(perNight.size, "the run reached an eviction night").toBeGreaterThan(0);
+    let spread = 0;
+    for (const [key, hours] of perNight) {
+      const total = hours.reduce((a, b) => a + b, 0);
+      expect(total, `${key} totals the budget`).toBeCloseTo(BUDGET, 6);
+      if (hours.length > 1) { spread++; expect(Math.max(...hours), `${key}: no step takes the whole budget`).toBeLessThan(BUDGET - 1e-6); }
+    }
+    expect(spread, "at least one eviction night was spread over several steps").toBeGreaterThan(0);
+  });
+});
+
+// ORW-812: "a night is counted once, even when an event's later steps sit at 8am" is played (not set by hand) in tests/realpath/eventClockNightOnce.test.ts.
+
+describe("ORW-262 — a played game spreads the event budget over its steps", () => {
+  it("charges a slice per step, settles the remainder on the closing step, and never exceeds the budget", () => {
+    const s = {} as LiveSeasonState;
+    const steps = ["eviction", "eviction-reveal", "eviction-reveal", "eviction-goodbye"] as const;
+    let total = 0;
+    for (const b of steps) {
+      const h = eventBeatHours(s, b, 3, BUDGET, 5)!;
+      expect(h).toBeGreaterThan(0);
+      expect(h).toBeLessThan(BUDGET);
+      total += h;
+    }
+    total += eventBeatHours(s, "eviction-result", 3, BUDGET, 5)!;
+    expect(total).toBeCloseTo(BUDGET, 6);
+    expect(eventBeatHours(s, "eviction-result", 3, BUDGET, 5)).toBe(0);
+  });
+  it("omitting the spread keeps the front-loaded charge (headless sims unchanged)", () => {
+    expect(eventBeatHours({} as LiveSeasonState, "eviction", 3, BUDGET)).toBe(BUDGET);
   });
 });

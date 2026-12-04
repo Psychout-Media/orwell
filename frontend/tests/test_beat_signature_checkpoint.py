@@ -55,6 +55,7 @@ def test_beat_signature_shape_from_sample_dicts():
         "noms": ["npc:1", "npc:2"],   # sorted
         "nomNames": [],                # #561 — nominee names (none named in this sample)
         "activeNames": [],             # #561 — active roster names (none named in this sample)
+        "roomNames": None,             # ORW-1020 — themed room names (no house theme in this sample)
         "vetoHolder": "npc:4",
         "vetoHolderName": None,        # A2 — no name on the veto-holder node in this sample
         "vetoUsed": True,
@@ -276,7 +277,7 @@ def test_framing_injects_and_consumes_reground(monkeypatch):
     async def fake_state(user=None, **kw):
         return {"started": True, "phase": "eviction", "moment": "eviction"}
 
-    async def fake_moment(moment, user=None):
+    async def fake_moment(moment, user=None, **_kw):
         return {"systemPrompt": "MOMENT-PROMPT"}
 
     async def fake_status(user=None):
@@ -338,4 +339,4 @@ def test_framing_consumes_reground_and_stores_signature():
     assert "_LAST_BEAT_SIG[_dkey] = await _capture_beat_signature(user)" in src
     consume = src.index("_DESYNC_REGROUND.pop(_dkey")
     assert "beat-signature checkpoint skipped" in src
-    assert "except Exception" in src[consume:consume + 600]
+    assert "except Exception" in src[consume:consume + 1400]

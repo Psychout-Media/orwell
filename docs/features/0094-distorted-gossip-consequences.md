@@ -7,10 +7,10 @@
 > hard, calibration-load-bearing invariant out of scope for a bounded build, and is left for a dedicated
 > owner-scoped change. The dramatic-irony reveal and the behavioral-uncertainty texture ride the
 > EXISTING 0002/0038 factId-lineage/hedge-phrase machinery verbatim. `src/engine/beliefReliability.ts`,
-> wired in `cucumber.cjs`, gated by `ORWELL_GOSSIP_CONSEQUENCE` (default OFF).
+> wired in `cucumber.cjs`, gated by `ORWELL_GOSSIP_CONSEQUENCE` (**default ON** since 2026-11-06, ORW-16 follow-up; `defaultOn` in `src/featureFlags.ts`, `=1` in the deploy defaults; corrected 2026-11-12, ORW-286 item 8).
 > **Tracks #865.**
 >
-> **Deploy status (2026-11-03):** only the **distorted-belief consequence** (the misfire/fold on a materially distorted belief) is intentionally OFF in the deployed profile. `ORWELL_GOSSIP_CONSEQUENCE` (GOSSIP_CONSEQUENCE family) is not emitted by `deploy/orwell-env-defaults.sh` and is kept dark for the first playtest by owner direction. The `confront` lever itself stays live: it still validates the cited fact against what the player holds, and with the flag off it always lands with no fold, so a distorted belief cannot misfire.
+> **Deploy status (corrected 2026-11-16):** the **distorted-belief consequence** is ON in the deployed profile: `ORWELL_GOSSIP_CONSEQUENCE=1` is emitted by `deploy/orwell-env-defaults.sh` (ON since 2026-11-06, ORW-16 follow-up; the earlier "kept dark for the first playtest" direction was replaced by "built means on").
 > **Depends on:** 0001 (Vault Wall), 0002 (event visibility & pathway propagation — the gossip
 > belief model `src/engine/gossip.ts` ALREADY carries per-rumor `distortion` / `confidence` /
 > `source` / `factId` / `hops`, and `KnowledgeService.knownTo` is where the player's beliefs live),
@@ -261,7 +261,7 @@ Vault read — it is reading the player's own (mis)belief. The Wall is preserved
    testable), enrich to graded later if it reads too sharp.
 3. **Scope of the divergence.** v1 limited to player **closed-set** moves (nominate / vote /
    confront-fold) so the outcome ownership is unambiguous; a chattier "the player just *says* the
-   wrong thing socially" case is open-set and stays purely narrated (no forced misfire) — deferred.
+   wrong thing socially" case is open-set and stays purely narrated (no forced misfire) — deferred. (ORW-824)
 4. **The loudness of the reveal.** v1 surfaces the correction through the existing passive pathways
    (a later true telling flips the belief). A louder, explicit "you realize the rumor was wrong"
    recognition beat (the 0075 open-Q #4 sibling) is a possible enrichment — but it must still come
@@ -269,6 +269,16 @@ Vault read — it is reading the player's own (mis)belief. The Wall is preserved
 5. **NPCs acting on their own distorted beliefs.** The gossip model already folds NPC receipts
    confidence-scaled (`GOSSIP_HEARD`), so NPCs partly already do this. Whether NPC↔NPC moves should
    *also* visibly misfire on distortion (mutual irony the player witnesses) is a natural sequel —
-   deferred to keep v1 to the player's own beliefs.
+   deferred to keep v1 to the player's own beliefs. (ORW-824)
 
 > **Tracks #865.**
+
+## 2026-11-18 - ORW-589: same-room retelling drift reaches played games
+
+Fable's audit (T2-6) found the per-retelling drift (`ORWELL_GOSSIP_DRIFT`) lived only on the graph diffusion path, which the default-ON same-room spread (`ORWELL_GOSSIP_COPRESENCE`) replaces. So in a played game no retelling drifted, and the spread's audience count was a constant 0 (`composition/orchestrator.ts`).
+
+- The spread (`copresenceSpread.ts`) now takes an optional `drift`. Each transmitted retelling runs `driftRetelling` (`gossip.ts`) on a FORK of the pair's own rng, so no other draw moves: from the second retelling on, a hedge in the teller's public voice replaces the last teller's, and a text that carries a scene nature may move it one rung (voice biases the direction). Free-text facts, which are what the spread carries in a played game, are never reworded: the engine holds no structured claim for them. The fact's distortion rises by `GOSSIP_DRIFT.sameRoomDistortionStep` (0.1, capped at 1). `originalContent` (the Vault truth) never changes.
+- The audience is the other awake houseguests in the pair's room, so a crowded room shares less (the disclosure rule already read it).
+- Gated by `ORWELL_GOSSIP_DRIFT` (default ON) AND a person playing; a headless or calibration game and `=0` are byte-identical. Hidden layer only; the player is never a node, so nothing reaches them except through a later pathway that ends at them.
+- Not done: swapping the subject of a free-text fact (needs a structured claim on the fact). (ORW-824)
+- Tests: `tests/unit/sameRoomDrift.test.ts`.

@@ -1,6 +1,7 @@
 # src/llm_core.py
 import httpx
 import asyncio
+import contextvars
 import os
 import time
 import json
@@ -275,7 +276,118 @@ def seconds_since_model_activity(url: str, model: str) -> Optional[float]:
 def _host_key(url: str) -> str:
     from urllib.parse import urlsplit
     s = urlsplit(url)
-    return f"{s.scheme}://{s.netloc}" if s.scheme and s.netloc else url
+    if not s.netloc:
+        return url
+    host = s.netloc.rsplit("@", 1)[-1]  # never the userinfo: this key is logged, and a URL may carry Basic Auth credentials (also in a scheme-less //user:pw@host)
+    return f"{s.scheme}://{host}" if s.scheme else f"//{host}"
+
+_LOG_REDACT_RES = (
+    re.compile(r"(?i)authorization\s*[:=]\s*(?:bearer\s+)?[^\s,;\"']+"),
+    re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/=-]+"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{6,}"),
+    re.compile(r"(?i)(api[_-]?key|x-api-key)(\"?\s*[:=]\s*\"?)[^\s,;\"']+"),
+)
+
+
+def _redact_for_log(text, limit: int = 300) -> str:
+    """Whitespace-collapse, strip keys/Authorization text, cap length (log-safe)."""
+    t = " ".join(str(text or "").split())
+    t = _LOG_REDACT_RES[0].sub("Authorization: [redacted]", t)
+    t = _LOG_REDACT_RES[1].sub("Bearer [redacted]", t)
+    t = _LOG_REDACT_RES[2].sub("sk-[redacted]", t)
+    t = _LOG_REDACT_RES[3].sub(lambda m: m.group(1) + m.group(2) + "[redacted]", t)
+    return t[:limit]
+
+
+# ORW-1024: the call class of the code asking for this completion (a "module.function" label set by the
+# shared authoring resolver from its caller), so a provider failure names who sent it. Labels only.
+LLM_CALLER: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar("llm_caller", default=None)
+
+JSON_WORD_REMINDER = "Reply with a single JSON object."
+
+
+def _content_texts(content):
+    if isinstance(content, str):
+        yield content
+    elif isinstance(content, list):
+        for b in content:
+            if isinstance(b, dict):
+                yield str(b.get("text") or "")
+
+
+def messages_mention_json(messages) -> bool:
+    """ORW-1024: True when any message text contains the word json (any case). DeepSeek answers 400
+    "Prompt must contain the word 'json'" to a json_object request whose prompt never says it."""
+    try:
+        for m in messages or []:
+            if isinstance(m, dict) and any("json" in t.lower() for t in _content_texts(m.get("content"))):
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def ensure_json_word(messages):
+    """ORW-1024: the ONE shared helper for json_object calls. Returns the messages unchanged when they already
+    carry the word json; otherwise a copy whose last user message ends with a short JSON instruction (a new
+    user message when there is none). Appended at the END so the cached prompt prefix is untouched."""
+    if messages_mention_json(messages):
+        return messages
+    out = [dict(m) if isinstance(m, dict) else m for m in (messages or [])]
+    for i in range(len(out) - 1, -1, -1):
+        m = out[i]
+        if isinstance(m, dict) and m.get("role") == "user":
+            c = m.get("content")
+            if isinstance(c, str):
+                m["content"] = c + "\n\n" + JSON_WORD_REMINDER
+                return out
+            if isinstance(c, list):
+                m["content"] = list(c) + [{"type": "text", "text": JSON_WORD_REMINDER}]
+                return out
+            break
+    out.append({"role": "user", "content": JSON_WORD_REMINDER})
+    return out
+
+
+def _log_stream_failure(what, target_url, model, started, body=None) -> None:
+    """One WARNING per provider-stream failure so a player-visible interlude is attributable.
+    Host only (never the URL/query), never headers/payload/keys."""
+    try:
+        elapsed = time.monotonic() - started
+        msg = (f"[orwell] provider stream failed: {what} host={_host_key(target_url)} "
+               f"model={model} elapsed={elapsed:.1f}s caller={LLM_CALLER.get() or 'unknown'}")
+        if body is not None:
+            msg += f" body={_redact_for_log(body)!r}"
+        logger.warning(msg)
+    except Exception:
+        pass
+    try:  # ORW-1019: a 402 trips the host's credit breaker (one alert, no retry storm)
+        if str(what).startswith("status="):
+            from src import orwell_provider_credit
+            orwell_provider_credit.note(target_url, str(what)[7:], body)
+    except Exception:
+        pass
+
+
+_CREDIT_PAUSED_TEXT = "The provider account is out of credit; calls to it are paused until it is topped up (ORW-1019)."
+
+
+def _credit_blocked(url: str) -> bool:
+    """ORW-1019: True while the host's credit breaker is open (answers 402 locally, no network call)."""
+    try:
+        from src import orwell_provider_credit
+        return orwell_provider_credit.blocked(url)
+    except Exception:
+        return False
+
+
+def _credit_ok(url: str) -> None:
+    try:
+        from src import orwell_provider_credit
+        orwell_provider_credit.clear(url)
+    except Exception:
+        pass
+
 
 def _is_host_dead(url: str) -> bool:
     key = _host_key(url)
@@ -601,6 +713,40 @@ def _host_match(url: str, *domains: str) -> bool:
     return any(host == d or host.endswith("." + d) for d in domains)
 
 
+def _keep_system_order_enabled() -> bool:
+    """ORW-296: ``ORWELL_KEEP_SYSTEM_ORDER=1`` stops the streaming request from hoisting every system message into the first one (default ON since the 2026-11-12 live A/B; =0 turns it off)."""
+    if str(os.environ.get("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.environ.get("ORWELL_KEEP_SYSTEM_ORDER", "")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def _consolidate_system_messages(messages, url: str, provider: str):
+    """Fold the system messages into ONE at the start (some models, e.g. Qwen3.5, reject a system message that is not first).
+
+    ORW-296 (found with a live cache probe, 2026-11-12): hoisting EVERY system message to the top moves the per-turn ones (the Show Brief, production notes, the volatile game-state tail) into the first message, so the
+    request prefix changes every turn at the very top and the provider's prefix cache covers only the first ~18k tokens - the whole chat history after it is re-billed uncached each turn. For a host known to accept
+    system messages anywhere (DeepSeek's own API) and with the flag on (the default), only the LEADING run of system messages is merged; later ones stay exactly where they are, so the history stays a stable cacheable prefix.
+    Every other provider, and the flag off, is byte-identical to the old behaviour."""
+    if _keep_system_order_enabled() and provider == "openai" and _host_match(url, "deepseek.com"):
+        i = 0
+        while i < len(messages) and messages[i].get("role") == "system":
+            i += 1
+        if i == 0:
+            return messages
+        lead = "\n\n".join((m.get("content") or "") for m in messages[:i])
+        return [{"role": "system", "content": lead}] + list(messages[i:])
+    sys_parts = []
+    non_sys = []
+    for m in messages:
+        if m.get("role") == "system":
+            sys_parts.append(m.get("content") or "")
+        else:
+            non_sys.append(m)
+    if sys_parts:
+        return [{"role": "system", "content": "\n\n".join(sys_parts)}] + non_sys
+    return non_sys
+
+
 def _detect_provider(url: str) -> str:
     """Detect the API provider from a configured endpoint URL.
 
@@ -842,6 +988,13 @@ def _deepseek_cost_estimate(model: str, prompt_tokens: int, cached_tokens: int, 
     return round(mult * (hit * price[0] + miss * price[1] + int(output_tokens or 0) * price[2]) / 1_000_000, 8)
 
 
+def deepseek_thinking_disabled(url: str, model: str) -> bool:
+    """ORW-1014: THE one predicate for "this request goes to DeepSeek's own API with thinking disabled" - `_apply_deepseek_thinking_off` sends
+    `thinking: disabled` exactly when it is True, and the agent loop's forced-tool_choice gate asks the same function, so the gate follows the
+    request's real thinking state and cannot drift from it. The thinking-only deepseek-reasoner is never disabled."""
+    return _host_match(url, "deepseek.com") and "reasoner" not in (model or "").lower()
+
+
 def _apply_deepseek_thinking_off(payload: Dict, url: str, model: str) -> None:
     """DeepSeek's OWN API (api.deepseek.com) defaults thinking ON, and with ``tools`` on the wire a
     thinking turn 400s unless ``reasoning_content`` is echoed back on every later request. The agent
@@ -849,9 +1002,7 @@ def _apply_deepseek_thinking_off(payload: Dict, url: str, model: str) -> None:
     the OpenRouter-style ``reasoning`` fields (DeepSeek uses ``thinking``/``reasoning_effort``, not the
     unified map). The legacy ``deepseek-reasoner`` is thinking-only, so it is left untouched. Host-gated
     so every other provider (incl. DeepSeek served via OpenRouter) stays byte-identical."""
-    if not _host_match(url, "deepseek.com"):
-        return
-    if "reasoner" in (model or "").lower():
+    if not deepseek_thinking_disabled(url, model):
         return
     payload.pop("reasoning", None)
     payload.pop("reasoning_effort", None)
@@ -1160,6 +1311,8 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
     """
     allowed = {"role", "content", "name", "tool_call_id", "tool_calls", "function_call"}
     cleaned = []
+    _blank_dropped_since_last_kept = False  # ORW-1359 (row 12): measurement only
+    _merged_by_blank_row = 0
     for msg in messages or []:
         if not isinstance(msg, dict):
             continue
@@ -1177,11 +1330,21 @@ def _sanitize_llm_messages(messages: List[Dict]) -> List[Dict]:
             # A blank-content assistant with no tool_calls is the empty-message leak.
             if item.get("tool_calls") or not _is_blank_content(item.get("content")):
                 cleaned.append(item)
+                _blank_dropped_since_last_kept = False
+            else:
+                _blank_dropped_since_last_kept = True
         elif role == "tool":
             if "content" in item and "tool_call_id" in item:
                 cleaned.append(item)
         elif not _is_blank_content(item.get("content")):
+            if role == "user" and _blank_dropped_since_last_kept and cleaned and cleaned[-1].get("role") == "user":
+                _merged_by_blank_row += 1
             cleaned.append(item)
+            _blank_dropped_since_last_kept = False
+
+    if _merged_by_blank_row:
+        # ORW-1359 (row 12): a measurement for the season report. Counts only, never text.
+        logger.info("[measure] blank_assistant_row_merged_player_turns count=%d", _merged_by_blank_row)
 
     # Repair tool-call adjacency before sending to any OpenAI-compatible
     # provider. Trimming/compaction/retries can leave `role:"tool"` messages
@@ -1440,10 +1603,17 @@ def normalize_model_id(endpoint_url: str, requested: str, timeout: int = LLMConf
             return a
     return None
 
+def _enforce_text_route(url, model, headers):
+    """ORW-287: the game build sends no TEXT call to OpenRouter (see src/text_routing.py). Raises TextRoutingRefused."""
+    from src.text_routing import enforce_text_destination
+    return enforce_text_destination(url, model, headers if isinstance(headers, dict) else None)
+
+
 def llm_call(url: str, model: str, messages: List[Dict], temperature: float = LLMConfig.DEFAULT_TEMPERATURE,
              max_tokens: int = LLMConfig.DEFAULT_MAX_TOKENS, headers: Optional[Dict] = None, 
              timeout: int = LLMConfig.DEFAULT_TIMEOUT, prompt_type: Optional[str] = None) -> str:
     """Synchronous LLM call with optional prompt type enhancement."""
+    url, model, headers = _enforce_text_route(url, model, headers)
     h = _provider_headers(_detect_provider(url))
     # Tolerate headers that arrive as a JSON string (some sessions stored them
     # double-encoded) — otherwise h.update() throws "dictionary update sequence
@@ -1613,6 +1783,43 @@ async def llm_call_async(
         prompt_type=prompt_type, call_class=call_class, user=user, session=session)
 
 
+async def llm_tool_call_async(url: str, model: str, messages: List[Dict], tools: List[Dict], tool_choice: object = "required",
+                              temperature: float = 0.0, max_tokens: int = 300, headers: Optional[Dict] = None,
+                              timeout: float = 15.0) -> List[Dict]:
+    """ORW-1014 - ONE non-streaming OpenAI-style call that returns the model's tool calls as ``[{"name", "arguments": dict}]`` (empty when it
+    made none). For the act-first round: a small closed toolset with a forced ``tool_choice``. No retries (the caller fails soft), thinking is
+    disabled on deepseek.com exactly as on every other call. Raises on a transport error, an HTTP error or an unsupported provider."""
+    url, model, headers = _enforce_text_route(url, model, headers)
+    provider = _detect_provider(url)
+    if provider in ("anthropic", "ollama"):
+        raise ValueError(f"tool-call round unsupported on provider {provider}")
+    target_url = _ensure_openai_chat_path(url)
+    h = _provider_headers(provider, headers)
+    payload: Dict = {"model": model, "messages": _sanitize_llm_messages(messages), "temperature": temperature,
+                     "tools": tools, "tool_choice": tool_choice}
+    if _restricts_temperature(model):
+        payload.pop("temperature", None)
+    _apply_deepseek_thinking_off(payload, url, model)
+    if max_tokens and max_tokens > 0:
+        payload["max_completion_tokens" if _uses_max_completion_tokens(model) else "max_tokens"] = max_tokens
+    if _is_host_dead(target_url):
+        raise HTTPException(503, f"Upstream {_host_key(target_url)} marked unreachable (cooldown active)")
+    r = await _get_http_client().post(target_url, headers=h, json=payload,
+                                      timeout=httpx.Timeout(connect=3.0, read=float(timeout), write=10.0, pool=5.0))
+    if not r.is_success:
+        raise HTTPException(r.status_code, _format_upstream_error(r.status_code, r.text, target_url))
+    msg = ((r.json().get("choices") or [{}])[0] or {}).get("message") or {}
+    out: List[Dict] = []
+    for c in (msg.get("tool_calls") or []):
+        fn = (c or {}).get("function") or {}
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except Exception:
+            args = {}
+        out.append({"name": fn.get("name"), "arguments": args if isinstance(args, dict) else {}})
+    return out
+
+
 async def _bounded_impl_call(*args, timeout: int, **impl_kwargs) -> str:
     """N4 (2026-07-16 live-playthrough forensics) — wrap ``_llm_call_async_impl`` in a genuine
     WALL-CLOCK ceiling of ``timeout`` seconds, enforced over the WHOLE call (every retry attempt
@@ -1679,7 +1886,9 @@ async def _llm_call_async_traced(
             policy = None
     # Only allocate a usage sink when we will actually meter (call_class + user) — otherwise the impl
     # stays byte-identical (no usage-accounting request, no capture).
-    _usage: Optional[Dict] = {} if (call_class and user) else None
+    # ORW-292: ALSO allocate it when the I/O trace is on, so a traced non-stream call's record carries the
+    # provider's usage even when it is not metered (no user). The ledger write stays call_class + user gated.
+    _usage: Optional[Dict] = {} if ((call_class and user) or llm_trace.enabled()) else None
     # The meta sink carries the terminal finish_reason (ADR 0010 #3 ledger field). Defined here so the
     # meter can read it regardless of whether the I/O trace is enabled; populated by both impl calls.
     _meta: Dict = {}
@@ -1705,6 +1914,8 @@ async def _llm_call_async_traced(
                 # ADR 0010 #3: the cap sent on the wire for this utility call + its terminal stop reason.
                 applied_max_tokens=max_tokens, finish_reason=_meta.get("finish_reason"),
                 cost=float(_usage.get("cost") or 0), provider=_usage.get("provider"),
+                cost_estimated=bool(_usage.get("cost_estimated")), model=_usage.get("model") or model,
+                cache_miss_tokens=_usage.get("cache_miss_tokens"),
             )
         except Exception:
             pass
@@ -1787,6 +1998,7 @@ async def _llm_call_async_impl(
     ``obs_metadata`` (optional, feature 0112): a Vault-free correlation object attached as the
     OpenRouter/OpenAI ``metadata`` field so OpenRouter Broadcast forwards correlatable traces.
     ``None`` (observability disabled — the default) ⇒ the key is never added ⇒ byte-identical."""
+    url, model, headers = _enforce_text_route(url, model, headers)  # ORW-287
     provider = _detect_provider(url)
     messages_copy = _sanitize_llm_messages(messages)
 
@@ -1850,6 +2062,8 @@ async def _llm_call_async_impl(
             tok_key = "max_completion_tokens" if _uses_max_completion_tokens(model) else "max_tokens"
             payload[tok_key] = max_tokens
 
+    if _credit_blocked(target_url):
+        raise HTTPException(402, _CREDIT_PAUSED_TEXT)
     if _is_host_dead(target_url):
         raise HTTPException(503, f"Upstream {_host_key(target_url)} marked unreachable (cooldown active)")
 
@@ -1865,6 +2079,11 @@ async def _llm_call_async_impl(
             duration = time.time() - start
             if not r.is_success:
                 friendly = _format_upstream_error(r.status_code, r.text, target_url)
+                try:  # ORW-1019
+                    from src import orwell_provider_credit
+                    orwell_provider_credit.note(target_url, r.status_code, r.text)
+                except Exception:
+                    pass
                 logger.warning(
                     f"LLM async call to {target_url} failed in {duration:.2f}s "
                     f"(attempt {attempt}): HTTP {r.status_code} {friendly}"
@@ -1888,6 +2107,7 @@ async def _llm_call_async_impl(
                     f"200-empty-at-the-edge, not a real completion"
                 )
             _clear_host_dead(target_url)
+            _credit_ok(target_url)
             try:
                 data = r.json()
             except Exception as _je:
@@ -1919,9 +2139,12 @@ async def _llm_call_async_impl(
                         "input_tokens": _u.get("prompt_tokens", 0),
                         "output_tokens": _u.get("completion_tokens", 0),
                         "cached_tokens": _cached or 0,
+                        # ORW-554: DeepSeek reports the uncached share of the prompt itself.
+                        "cache_miss_tokens": _u.get("prompt_cache_miss_tokens"),
                         "reasoning_tokens": _ctd.get("reasoning_tokens", 0) or 0,
                         "cost": _cost,
                         "provider": provider,
+                        "model": model,
                     })
                     if _estimated:
                         usage_sink["cost_estimated"] = True
@@ -2029,22 +2252,16 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
       - event: error                       — errors
       - data: [DONE]                       — end of stream
     """
+    try:
+        url, model, headers = _enforce_text_route(url, model, headers)  # ORW-287
+    except Exception as _refused:  # TextRoutingRefused: surface as the outage UX, never a silent OpenRouter text call
+        yield f'event: error\ndata: {json.dumps({"error": "text-provider-refused", "status": 503, "text": str(_refused), "error_type": "text-routing"})}\n\n'
+        yield "data: [DONE]\n\n"
+        return
     provider = _detect_provider(url)
     messages_copy = _sanitize_llm_messages(messages)
 
-    # Consolidate multiple system messages into one at the start.
-    # Some models (e.g. Qwen3.5) reject system messages that aren't first.
-    sys_parts = []
-    non_sys = []
-    for m in messages_copy:
-        if m.get("role") == "system":
-            sys_parts.append(m.get('content') or '')
-        else:
-            non_sys.append(m)
-    if sys_parts:
-        messages_copy = [{"role": "system", "content": "\n\n".join(sys_parts)}] + non_sys
-    else:
-        messages_copy = non_sys
+    messages_copy = _consolidate_system_messages(messages_copy, url, provider)
 
     if provider == "anthropic":
         target_url = _normalize_anthropic_url(url)
@@ -2106,6 +2323,8 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
         # returns strict JSON for the cast-authoring path. A provider that ignores it is harmless.
         if response_format:
             payload["response_format"] = response_format
+            if isinstance(response_format, dict) and response_format.get("type") == "json_object":
+                payload["messages"] = ensure_json_word(payload["messages"])  # ORW-1024: the provider 400s without the word
         if tools:
             payload["tools"] = tools
             # #1154 / ADR 0016 §D — FORCE the tool call at a catastrophic-miss beat. Only meaningful
@@ -2125,10 +2344,14 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
     # Tailscale. 3s is plenty; 30s let one dead upstream wedge the UI.
     stream_timeout = httpx.Timeout(connect=3.0, read=float(timeout), write=30.0, pool=5.0)
 
+    if _credit_blocked(target_url):
+        yield f'event: error\ndata: {json.dumps({"status": 402, "text": _CREDIT_PAUSED_TEXT, "error": _CREDIT_PAUSED_TEXT})}\n\n'
+        return
     if not _retry_in_flight and _is_host_dead(target_url):
         yield f'event: error\ndata: {json.dumps({"error": f"Upstream {_host_key(target_url)} unreachable (cooldown active)", "status": 503})}\n\n'
         return
     note_model_activity(target_url, model)
+    _stream_t0 = time.monotonic()
 
     # ── Native Ollama streaming ──
     if provider == "ollama":
@@ -2138,8 +2361,11 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             client = _get_http_client()
             async with client.stream('POST', target_url, json=payload, headers=h, timeout=stream_timeout) as r:
                 _clear_host_dead(target_url)
+                if r.status_code == 200:
+                    _credit_ok(target_url)
                 if r.status_code != 200:
                     raw = (await r.aread()).decode(errors="replace")
+                    _log_stream_failure(f"status={r.status_code}", target_url, model, _stream_t0, raw)
                     friendly = _format_upstream_error(r.status_code, raw, target_url)
                     yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly, "raw": raw[:500]})}\n\n'
                     return
@@ -2184,8 +2410,10 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             logger.warning(f"Ollama stream connect to {target_url} failed: {e}{_tail}")
             yield f'event: error\ndata: {json.dumps({"error": f"Cannot reach {_host_key(target_url)}", "status": 503, "error_type": "connect"})}\n\n'
         except httpx.ReadTimeout:
+            _log_stream_failure("read-timeout", target_url, model, _stream_t0)
             yield f'event: error\ndata: {json.dumps({"error": "Read timeout", "status": 504})}\n\n'
         except httpx.NetworkError:
+            _log_stream_failure("network-error", target_url, model, _stream_t0)
             yield f'event: error\ndata: {json.dumps({"error": "Network error", "status": 502})}\n\n'
         except Exception as e:
             logger.error(f"Ollama stream error: {e}")
@@ -2204,8 +2432,11 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             client = _get_http_client()
             async with client.stream('POST', target_url, json=payload, headers=h, timeout=stream_timeout) as r:
                 _clear_host_dead(target_url)
+                if r.status_code == 200:
+                    _credit_ok(target_url)
                 if r.status_code != 200:
                     raw = (await r.aread()).decode(errors="replace")
+                    _log_stream_failure(f"status={r.status_code}", target_url, model, _stream_t0, raw)
                     friendly = _format_upstream_error(r.status_code, raw, target_url)
                     yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly, "raw": raw[:500]})}\n\n'
                     return
@@ -2291,8 +2522,10 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
             logger.warning(f"Anthropic stream connect to {target_url} failed: {e}{_tail}")
             yield f'event: error\ndata: {json.dumps({"error": f"Cannot reach {_host_key(target_url)}", "status": 503, "error_type": "connect"})}\n\n'
         except httpx.ReadTimeout:
+            _log_stream_failure("read-timeout", target_url, model, _stream_t0)
             yield f'event: error\ndata: {json.dumps({"error": "Read timeout", "status": 504})}\n\n'
         except httpx.NetworkError:
+            _log_stream_failure("network-error", target_url, model, _stream_t0)
             yield f'event: error\ndata: {json.dumps({"error": "Network error", "status": 502})}\n\n'
         except Exception as e:
             logger.error(f"Anthropic stream error: {e}")
@@ -2382,8 +2615,11 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
         async with client.stream('POST', target_url, json=payload, headers=h, timeout=stream_timeout) as r:
             _clear_host_dead(target_url)
             _diag["status"] = r.status_code
+            if r.status_code == 200:
+                _credit_ok(target_url)
             if r.status_code != 200:
                 raw = (await r.aread()).decode(errors="replace")
+                _log_stream_failure(f"status={r.status_code}", target_url, model, _stream_t0, raw)
                 friendly = _format_upstream_error(r.status_code, raw, target_url)
                 yield f'event: error\ndata: {json.dumps({"status": r.status_code, "text": friendly, "raw": raw[:500]})}\n\n'
                 return
@@ -2498,6 +2734,8 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
                                         _usage_data["cached_tokens"] = _ptd.get("cached_tokens")
                                     elif u.get("prompt_cache_hit_tokens") is not None:  # DeepSeek's own field
                                         _usage_data["cached_tokens"] = u.get("prompt_cache_hit_tokens")
+                                    if u.get("prompt_cache_miss_tokens") is not None:  # ORW-554: DeepSeek's uncached prompt share
+                                        _usage_data["cache_miss_tokens"] = u.get("prompt_cache_miss_tokens")
                                     if _ctd.get("reasoning_tokens") is not None:
                                         _usage_data["reasoning_tokens"] = _ctd.get("reasoning_tokens")
                                     if u.get("cost") is not None:
@@ -2687,8 +2925,10 @@ async def stream_llm(url: str, model: str, messages: List[Dict], temperature: fl
         logger.warning(f"Stream connect to {target_url} failed: {e}{_tail}")
         yield f'event: error\ndata: {json.dumps({"error": f"Cannot reach {_host_key(target_url)}", "status": 503, "error_type": "connect"})}\n\n'
     except httpx.ReadTimeout:
+        _log_stream_failure("read-timeout", target_url, model, _stream_t0)
         yield f'event: error\ndata: {json.dumps({"error": "Read timeout", "status": 504})}\n\n'
     except httpx.NetworkError:
+        _log_stream_failure("network-error", target_url, model, _stream_t0)
         yield f'event: error\ndata: {json.dumps({"error": "Network error", "status": 502})}\n\n'
     except Exception as e:
         logger.error(f"Stream error: {e}")
@@ -2729,6 +2969,7 @@ async def _stream_llm_with_fallback_traced(candidates, messages, **kwargs):
     trace is disabled this is a near-zero passthrough."""
     from src import llm_trace
     _obs_session = kwargs.get("session_id")
+    _trace_class = kwargs.pop("call_class", None)  # ORW-1225 (a): the record's call class; never forwarded to the provider call
     # 0112: attach the Vault-free correlation metadata to the OpenRouter request (only when
     # observability is enabled; None ⇒ the key is never threaded ⇒ byte-identical). Independent of
     # the I/O-trace gate below, so tagging works even with the I/O trace off.
@@ -2776,7 +3017,7 @@ async def _stream_llm_with_fallback_traced(candidates, messages, **kwargs):
             messages=messages, tools=kwargs.get("tools"),
             temperature=kwargs.get("temperature"), max_tokens=kwargs.get("max_tokens"),
             response=resp, ok=resp.get("error") is None,
-            duration_ms=int((time.time() - started) * 1000),
+            duration_ms=int((time.time() - started) * 1000), call_class=_trace_class,
         )
         await _emit_obs_stream(resp, int((time.time() - started) * 1000))
 

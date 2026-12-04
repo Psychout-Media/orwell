@@ -1,72 +1,182 @@
 # Front-end API contract (the `/play` React app)
 
-Status: POC/MVP, 2026-11-06. Owner: front-end lane. Change by PR only; the back-end lane may not change a
-shape listed here without updating this file in the same PR.
+Status: re-verified against main 835fe0b49 on 2026-12-04 (ORW-1331 M0). Owner: front-end lane. Change by PR only; a
+back-end PR that changes a shape listed here updates this file in the same PR.
 
-The new front end (`frontend/web/`, served at `/play`) uses only the endpoints below. Everything is
-same-origin and rides the existing session cookie (`credentials: 'same-origin'`). No new server
-behaviour is required for the POC or MVP. Gaps are listed at the end.
+The new front end (`frontend/web/`, served at `/play`) uses only the existing routes below and the game WebSocket.
+It adds no server behaviour; the one server file it adds is the static route of section 6. Everything is same-origin
+and rides the session cookie (`credentials: 'same-origin'`).
+
+What changed since the 2026-11-06 version (why M0 re-verified it):
+
+| Then (fe/web-mvp) | Now (main) | Source |
+|---|---|---|
+| turns over `POST /api/chat_stream` (SSE) | the game build refuses it with `426 {"error":"ws-only"}`; turns go over the WebSocket `turn` frame | ADR 0017 amendment 2026-11-12 (ORW-44), `chat_routes.py` `_game_build_ws_only` |
+| resume over `GET /api/chat/resume/{id}` | refused `426` in the game build; the socket's `subscribe{ch:"chat",fromSeq}` replays then tails | same |
+| no mirror (single window, no socket) | the two-window mirror IS the socket: both windows subscribe the same canonical session | ADR 0012, 0017 |
+| reply streams token by token | game turns are held until checked: one whole `delta` just before `metrics` | ADR 0023 principle 9, ORW-1235 `_HeldReply` |
+| browser scrubs machinery sentences and planning preambles | the game build renders exactly what the server delivered; the browser only redacts raw `npc:<id>` and folds an explicit `Thinking:` label | ORW-1361 (#3614) |
+| `/api/orwell/state` carries `whereabouts` and `pending` | `/state` is a closed shape without them; the HUD and decision card read `/api/orwell/status`, the room strip reads `/api/orwell/whereabouts` | ORW-707, ORW-733, ORW-768 (`orwell_routes.py` `_BROWSER_*_SHAPE`) |
+| `/api/history/{id}` unpaginated | pages with `after_seq`, `before_seq`, `limit` | `history_routes.py` `page_history` |
+| `/play` served whenever built | `/play` is dark unless `ORWELL_PLAY_UI=1`; the prod updater already builds `frontend/web` (ORW-229) | section 6 |
 
 ## 1. Auth
 
 | | |
 |---|---|
 | Page | `GET /play` is behind the normal auth middleware. No cookie: `302 /login` (same as `/`). |
-| API | any `/api/*` 401 flips the store to `auth = 'loggedOut'` and the app shows a "Sign in" screen (link to `/login`). The game is saved server-side; nothing is lost. |
+| API | any `/api/*` 401 flips the store to `auth = 'loggedOut'`; the app shows a "Sign in" screen (link to `/login`). The game is saved server-side; nothing is lost. |
+| Socket | `GET /api/ws/session` (upgrade). Cookie-authenticated by the route itself; a foreign `Origin` or no user is closed `1008` before accept. Per-user isolation: `hello` is owner-guarded (`_ws_owns`), a non-owned id gets `error{forbidden}` and the socket closes. |
 
-## 2. REST reads
+## 2. REST reads (Vault-free closed shapes; a key not named in `orwell_routes.py` never reaches the browser)
 
 | Endpoint | Used for | Shape the app reads |
 |---|---|---|
-| `GET /api/orwell/game-session` | canonical game chat id (ADR 0008/0012) | `{ sessionId: string \| null }`. `null` shows "No game in progress" with a link to the classic UI. The app never creates or binds a session. |
-| `GET /api/history/{sessionId}` | the transcript, and every reconcile | `{ history: [{ role, content, metadata }] }`. `metadata` fields used: `_db_id`, `_seq`, `client_msg_id`, `game_moment`, `thinking`. Only `user` and `assistant` rows render. Housekeeping user prompts (`Continue where you left off`, `(Production cue...`, etc.) are skipped, same list as `isSkippableUserPrompt`. Empty assistant rows never render. Order is by `_seq`. |
-| `GET /api/orwell/state` | the single shared poll: week, phase, `timeOfDay`, `dayNumber`, `ceremony` (hoh, nominees, veto), `whereabouts` (room and who is in it), `pending`, `house`, `beatSeq` | `GameState` in `frontend/web/src/api/types.ts`. Missing fields simply hide their chip. |
-| `GET /api/orwell/roster` | names for the bold-name speaker fallback; fetched once, then only when the cast signature (`id:status` of `house`) changes | `{ roster: [{ id, name, status, isPlayer, portrait }] }` |
-| `GET /api/chat/stream_status/{sessionId}` | on load: is a run still going? | `{ status: 'streaming' \| 'idle' }` |
+| `GET /api/orwell/game-session` | the canonical game chat id on load (ADR 0008/0012) | `{ sessionId: string \| null }`. `null` = no started game: the app shows onboarding (M3) or a link to the classic UI. |
+| `GET /api/history/{id}[?after_seq=N&limit=L]` | the transcript, and every reconcile | `{ history: [{ role, content, id?, seq?, metadata }] }`. Fields used: `id`/`metadata._db_id`, `seq`/`metadata._seq`, `metadata.client_msg_id`, `metadata.game_moment`. Only `user` and `assistant` rows render; housekeeping prompts (`isSkippableUserPrompt` list) are skipped; empty assistant rows never render. Order is `seq`. Reconcile reads `after_seq=<highest seq held>`. |
+| `GET /api/orwell/status` | HUD (week, phase, timeOfDay, dayNumber, earlyMorning, hoh, nominees, veto, winner, finished, lastEviction), season bar, the decision card's `pending`, `beatSeq`, `castingHouse` | `_BROWSER_STATUS_SHAPE`; `pending` is `_CARD` (kind, prompt/text, pick, binding, round, options, stillIn, appeals, juror, finalist, jurorBrief, evictee, offer, ceremony). |
+| `GET /api/orwell/whereabouts` | room strip and presence: room, roomNames, zone, present[id,name,tell], nearby, tracked, conspicuous, privateTalk.with | `_BROWSER_WHEREABOUTS_SHAPE`; `unavailable: true` hides the strip. |
+| `GET /api/orwell/state` | cast wall (`house[]`), the player, asleep/awake, the player's own deals | `_BROWSER_STATE_SHAPE` (no whereabouts, no pending). |
+| `GET /api/orwell/roster` | names and portraits for faces and tap-a-name | `{ roster: [{ id, name, status, isPlayer, portrait }] }` |
+| `GET /api/orwell/dossier/{id}`, `/portrait/{id}`, `/recap`, `/finale`, `/retrospective`, `/hall-of-fame`, `/season`, `/knowledge`, `/layout` | dossier, portraits, finale, retrospective, new season, hall of fame, layout (M2/M3) | their closed shapes in `orwell_routes.py`; each screen's PR names the keys it reads here. |
+| `POST /api/orwell/new-game`, `/next-season`, `/conclude-season`, `/diary-room`, `/ceremony-continue`, `/self-eviction/*`, `/spectator/raise`, `/game-session` | onboarding, season flow, diary room (M2/M3) | existing bodies, as the classic screen sends them; each screen's PR copies the classic call and cites it. |
 
-## 3. Sending a turn (SSE, same as the classic client)
+The state edges (section 3.4) replace every timer: on an edge the app re-reads `/status` (always), `/whereabouts`
+(always) and `/state` + `/roster` only when the cast signature (`id:status` of `house`) changed. One read of each in
+flight at a time; a slow 60 s safety-net read stays while the socket is up.
 
-`POST /api/chat_stream`, `multipart/form-data`:
+## 3. The game WebSocket (`/api/ws/session`, protocol 1)
 
-| field | value |
-|---|---|
-| `message` | the player's text |
-| `session` | the canonical game session id. A send is bound to the session it was written for. |
-| `client_msg_id` | `c-<uuid>`, minted once per message and reused on any re-send. The server dedups on it. |
-| `mode` | `agent` |
+Frames are JSON objects `{t, ch?, cid?, seq?, d}`. Up-frames that expect an answer carry a client `cid`; the answer
+(`ack` or `error`) echoes it. Source of truth: `frontend/routes/ws_routes.py` `ws_session`; the classic client is
+`frontend/static/js/orwellWs.js`. `/play` speaks the same protocol, so a classic window and a `/play` window on the same
+game mirror each other (ADR 0012, F5).
 
-Headers: `X-Tz-Offset` (minutes east of UTC), `X-Tz-Name` (IANA zone).
-Response: `text/event-stream`. Each `data:` line is JSON, or `[DONE]`. `event: error` marks the next payload as an error.
+### 3.1 Handshake
 
-Payloads the app handles (everything else is ignored):
+```
+-> {"t":"hello","cid":"c1","d":{"perTabId":"<session id>","protocol":1}}
+<- {"t":"ack","cid":"c1","d":{"canonicalId":"<id>","adopted":false,"beatSeq":118,"live":true,"build":"<sha>"}}
+```
 
-| payload | action |
-|---|---|
-| `{type:'run-started', runId}` | remember the run id; not counted for the resume cursor |
-| `{type:'user_message', id, seq, clientMsgId}` | adopt the optimistic user row: set its server id and seq, state `sent` |
-| `{delta, thinking?}` | `thinking` falsy: public reply buffer. `thinking` truthy: reasoning buffer. **Never mixed.** |
-| `{type:'tool_start' \| 'agent_step' \| 'status'}` | show the quiet "Working" label until the next reply text |
-| `{type:'orwell_pending', pending}` | set the pending decision (the card appears now, not at the next poll) |
-| `{type:'message_saved', id, ts, moment}` | the assistant row's server id and in-world moment |
-| `{type:'canonical_session', id}`, `orwell_narrator`, `metrics`, `model_*`, `doc_*`, `research_*`, `web_sources` | ignored by the POC |
-| `[DONE]` | flush the last frame, convert the live text into a stored row, then reconcile from history |
-| error payload / `status >= 400` | turn marked failed |
+`perTabId` is the session id from `GET /api/orwell/game-session` (or, before a game is started, the casting chat's id).
+The server derives the branch: not started = the per-tab id; started = the first-writer-wins bound live id
+(`adopted:true` when it differs). `live:false` = no live session: show the reconnect state, subscribe nothing.
+`build` changing between two acks means a deploy restart, not a plain drop. Errors: `bad-request` (no perTabId),
+`forbidden` (not yours; the socket closes). No subscribe before this ack (`not-bound`).
 
-Invariants kept from `CLAUDE.md` "Front-end client conventions":
+### 3.2 Subscribe
 
-* **Reasoning never reaches the public bubble.** Two buffers exist from the first byte: the bubble renders only the reply buffer; reasoning has its own "Production notes" box, which is OFF in the game build (shown only behind the classic admin escape hatch `data-show-thinking` on `<body>`; engine ids removed). The live buffer goes through a streaming guard (a port of the classic state machine in `chat.js`): while a `<think>` is unclosed, or a plain "Thinking Process:" preamble has no reply after it, nothing of it is rendered (only text before the opener), and a partial opener such as `<thi` is held back, so nothing shown is ever taken back. Text-level leaks are handled by the classic wall itself: `/play` imports `frontend/static/js/markdown.js` (build alias `@classic`, `ui.js` stubbed) with `<body data-game-build>`, and runs it on the WHOLE reply (inline and unclosed `<think>`, plain reasoning preambles, raw ids, machinery and real-world-denial scrubs, restated-reply collapse, OOC asides, speaker chips) before the result is split into top-level blocks.
-* **Send outbox.** A send is written to `sessionStorage` (per tab) before the POST and removed only when a server row with its `clientMsgId` is observed, or when the server refuses it with a 4xx other than 401/403/409 (then the bubble is taken back and the text is restored to the composer). 401/403/409 keep it in the outbox; a 401 also switches to the sign-in screen. An outbox item drains only into its own session. On load the app (1) reads history, (2) drops outbox items the server already has, (3) if `stream_status` says a run is going, re-attaches with `GET /api/chat/resume/{id}?from_seq=0`, else (4) re-sends the remaining items with the same `client_msg_id`.
-* **Canonical binding.** The app reads the session id from `GET /api/orwell/game-session` on every load and sends only to it. It never selects, creates, or deletes sessions.
-* **Mirror rule (F5, ADR 0012).** Single window in the MVP. The app opens no `/api/chat/events/*` or WebSocket, dispatches no `orwell:*` window events and listens for none, and writes nothing the classic UI reads, so the classic two-window mirror is unaffected. Both UIs can be open on the same game.
+```
+-> {"t":"subscribe","ch":"chat","cid":"c2","d":{"fromSeq":0}}
+<- {"t":"ack","ch":"chat","cid":"c2","d":{"fromSeq":0,"headSeq":41,"hasRun":true,"runId":"r-9","running":true}}
+<- {"t":"event","ch":"chat","seq":0,"d":{...}}   ... replay seq 0..headSeq, then the live tail, contiguous
+-> {"t":"subscribe","ch":"state","cid":"c3","d":{}}     (no ack; edges follow)
+-> {"t":"subscribe","ch":"hud","cid":"c4","d":{}}
+-> {"t":"subscribe","ch":"layout","cid":"c5","d":{}}    (M2; ack {"subscribed":true})
+```
 
-Resume: `GET /api/chat/resume/{sessionId}?from_seq=N` streams the same payloads, replayed from event `N`. `404` means no buffered run.
-Stop: `POST /api/chat/stop/{sessionId}`.
+`hasRun:false` = no buffered run: load history normally. `running:false` with `hasRun:true` = a finished but
+buffered run (180 s grace): it replays straight to its reply. `running:true` = a reply is being written: show the
+waiting state from this flag (with the hold on there is no delta to learn it from; ORW-1235). The frame `seq` is
+the run buffer index; the reconnect cursor is the highest `seq` applied + 1 (ADR 0017 replay-then-tail). Errors:
+`bad-cursor`, `unknown-channel`, `not-bound`, `forbidden`.
 
-## 4. Decision cards
+### 3.3 A turn
 
-The card is driven entirely by `pending` (from `/api/orwell/state` or an `orwell_pending` stream event).
+```
+-> {"t":"turn","ch":"chat","cid":"c6","d":{"message":"I wave hello","clientMsgId":"c-<uuid>","expectedBeatSeq":118,"attachments":[],"mode":"agent"}}
+<- {"t":"ack","ch":"chat","cid":"c6","d":{"accepted":true,"beatSeq":118,"runId":"r-10"}}
+<- {"t":"state","ch":"state","d":{"beatSeq":118,"reason":"run-started","runId":"r-10"}}
+<- {"t":"event","ch":"chat","seq":N,"d":<chat_stream payload>} ...
+```
 
-`POST /api/orwell/decision`, JSON, `idempotency_key` = `dec:<kind>|<option ids>|<prompt>` (stable per card, so a retry or double tap is a replay):
+* `clientMsgId` is minted once per message and reused on every re-send. The server is idempotent on it: a re-send
+  of a running turn is acked `{"accepted":true,"duplicate":true,"runId":...}` (tail the run already going); a
+  re-send of a stored turn is acked `{"duplicate":true,"finished":true,"sessionId","messageId","seq","reply":{id,seq}|null}`
+  and starts nothing (ORW-941, ORW-1223).
+* A turn is never refused for a stale `expectedBeatSeq` (advisory; ORW-941). Refusals: `update-holding`
+  (`retryAfterMs`, `untilMs`: an update holds new turns; nothing was written; re-send the same clientMsgId after
+  `retryAfterMs`, ORW-461), `turn-failed`, `turn-relay-unwired`, `not-bound`, `forbidden`.
+* The sender's own turn and a mirror window's view are the SAME `event` frames on the `chat` channel; the sender
+  gets no inline stream on its `cid`. A window that is not subscribed to `chat` when `run-started` arrives
+  subscribes `{fromSeq:0}` for that run (`runId` tells a replayed edge for a run already rendered from a new one).
+
+### 3.4 What a turn's `event` frames carry (`d` is the unchanged `chat_stream` body)
+
+Common to both hold settings, in order:
+
+| `d` | meaning | `/play` action |
+|---|---|---|
+| `{"type":"user_message","id","seq","clientMsgId"}` | the player's line is stored | adopt the optimistic row: server id + seq, state `sent`; the outbox item is released |
+| `{"type":"tool_start"\|"tool_output"\|"tool_progress"\|"agent_step"\|"status", ...}` | the house is working | the waiting label ("The house is moving", tool-beat label) until the reply text |
+| `{"delta":"...","thinking":true}` | reasoning (streams live even when the reply is held) | reasoning buffer only; never painted in the game build |
+| `{"type":"orwell_pending","pending":{...}}` | a decision is now open | set the card now, not at the next read |
+| `{"type":"narrator_paused","reason":"outage"\|"account","message":"..."}` | the narrator is down or the account is out | render the pause line; no reply follows; the composer stays usable |
+| `{"type":"metrics","data":{...}}` | turn timing | ignored (the held delta comes just before it) |
+| `{"type":"message_saved","id","ts","moment"}` | the reply row is stored | the live reply becomes a stored row with this id |
+| `{"done":true,"runId":"r-10"}` (the server maps `data: [DONE]` to this) | the run is over | settle: commit, then reconcile `history?after_seq=` |
+| `{"event":"error","error","status","terminal"}` (an SSE `event: error`, tagged by `_sse_to_payload`) | the turn failed | the turn shows a visible error with Retry (same clientMsgId) |
+| `{"type":"keepalive"}` | still working | keep the waiting state; reset the stall timer |
+| `canonical_session`, `orwell_narrator`, `model_*`, `doc_*`, `research_*`, `web_sources`, `truncated`, `rounds_exhausted`, `ui_control` | other | ignored |
+
+**Hold on (`game_hold_until_checked`, the default for game turns; casting only from its finalize, ORW-1351):**
+there is no "held" message. While the reply is held the wire carries `{"type":"keepalive"}` about every 2 s plus the
+tool and `agent_step` events above. The whole checked reply arrives as exactly ONE `{"delta":"<whole reply>"}`
+(no `thinking` field), immediately before `metrics` (or before `[DONE]` when a turn has no metrics), then
+`message_saved` and `[DONE]`. A rewrite, a cut or the engine's plain line is applied on the server before that delta;
+nothing on the wire marks it. A game reply is never empty (an empty hold becomes the plain line), except a
+`narrator_paused` turn. Source: `_HeldReply` in `frontend/src/agent_loop.py`; BDD Auditor's answer on ORW-1468,
+2026-12-04T05:57Z.
+
+**Hold off (a supported setting), casting before its finalize, and chat outside a game:** prose streams as many
+`{"delta":"..."}` pieces in the classic way. A correction after the fact comes as
+`{"type":"realign_body","text":"..."}` (or `"beat"`), which replaces the bubble's body (classic `chat.js`
+`realign_body` handler).
+
+`/play` therefore renders prose only from non-thinking deltas, keeps one reply buffer per run, treats the first
+delta of a held turn as the whole reply, handles `realign_body` in both modes, and never rewrites text it has
+already shown except by an explicit `realign_body`.
+
+The waiting state (Kevin, 2026-12-01: "no indicator of progress or error status on anything"): from the send until
+the first non-thinking delta the bubble shows a visible "checking the scene" state that names how long it has been
+waiting; tool beats update its label. If `[DONE]` or the run's end arrives with no reply and no `narrator_paused`,
+or the socket stays down past the reconnect budget, the turn shows an error with Retry. Proposed backend item for
+Ryne's team (ORW-1331 item B1; not built here): a `{"type":"held"}` event when the hold starts and a `{"type":"held_end","redo":N,"fallback":bool}`
+event before the delta, so the page can say "rewriting" honestly instead of inferring it (ORW-1331 plan, item B1).
+
+### 3.5 Decisions
+
+```
+-> {"t":"decision","ch":"chat","cid":"c7","d":{"kind":"nominations","choice":["npc:3","npc:7"],"expectedBeatSeq":119,"idempotencyKey":"dec:nominations|npc:3,npc:7|Nominate two houseguests."}}
+<- {"t":"ack","ch":"chat","cid":"c7","d":{"accepted":true}}
+<- {"t":"state","ch":"state","d":{"beatSeq":120,"reason":"decision"}}
+```
+
+The body is exactly the classic `orwellDecision` payload (section 4) plus `expectedBeatSeq` and `idempotencyKey`.
+A stale beat is reconciled by the server and answered with a state edge `reason:"decision-reconciled"`, not an
+error: the app re-reads `/status` and re-arms the card from the engine's current `pending`. Errors: `unknown-kind`,
+`debounced` (`status`, `error`: the same decision just failed), `engine-error` (`status`), `no-game`,
+`decision-failed`, `stale-beat` (reconcile failed). `POST /api/orwell/decision` stays the HTTP equivalent; `/play`
+uses the socket, like the classic client.
+
+### 3.6 State edges, layout, heartbeat, reconnect
+
+* `{"t":"state"|"hud","ch":...,"d":{"beatSeq","reason","runId?"}}`: ids and beatSeq only, never a state body. On an
+  edge the app re-reads its REST projections (section 2). `reason` values: `game-updated`, `run-started`,
+  `message-added`, `decision`, `decision-reconciled`, `reconnect` (client-synthesised).
+* `{"t":"layout","ch":"layout","d":{"windowId","state","deviceId","origin"}}` both ways; per device, last writer wins;
+  apply only your own `deviceId`, drop your own `origin` echo (ADR 0017 two consistency models). Fire and forget.
+* `{"t":"ping"}` from the server every few seconds: answer `{"t":"pong"}`. The app may send `ping`; the server
+  answers `pong`.
+* Reconnect: exponential backoff (0.5 s to 15 s); on reopen `hello` again, then `subscribe chat {fromSeq: highest+1}`
+  and the edge channels, then one REST re-read. A network that cannot hold the socket cannot play: after the
+  backoff budget the app shows the persistent "this network blocks the live connection" message (ADR 0017
+  amendment), never a silent fallback.
+
+## 4. Decision card payloads (unchanged from the classic `orwellDecision.js`)
+
+`idempotencyKey` = `dec:<kind>|<option ids>|<prompt>` (stable per card, so a retry or double tap is a replay).
 
 | `pending.kind` | options come from | body |
 |---|---|---|
@@ -81,95 +191,63 @@ The card is driven entirely by `pending` (from `/api/orwell/state` or an `orwell
 | `finale-answer` | `appeals[]` | `{kind, appeal}` |
 | `spectator-choice` | `options[]` | `{kind, vote:id}` |
 | `self-evict` | confirm | `{kind, confirmed:true}` |
+| `meeting-answer` (ORW-596) | open state answered in chat, never a card (classic `orwellDecision.js` line 42) | none from the card |
+| `say-it-first` (ORW-743) | open state answered in chat, never a card | none from the card |
+| `ceremony-step` (ORW-281; a watch step, NOT a decision: the engine refuses it) | Continue | `POST /api/orwell/ceremony-continue`, never a `decision` frame |
 
-A 409 (the board moved) refreshes the shared state and re-arms the card from the engine's current `pending`. A kind not in the table shows its prompt and options but cannot confirm (the same as the classic card, whose `buildPayload` returns null for it); the player dismisses it and decides in conversation. Never a guessed payload.
+The server's sanctioned set is `DECISION_KINDS` in `frontend/src/orwell_engine.py` (imported by `ws_routes.py`); M1 adds a test that every kind in this table is
+in it and that every kind in it has a row here or is named as classic-only. A kind not in the table shows its
+prompt and options but cannot confirm (the same as the classic card); never a guessed payload.
 
-## 5. Static serving
+## 5. Store model (one Zustand store, `frontend/web/src/store/gameStore.ts`)
+
+| Slice | Contents | Only writer |
+|---|---|---|
+| `auth` | `unknown \| ok \| loggedOut` | bootstrap; the 401 handler |
+| `boot`, `bootError`, `sessionId` | load state, the canonical id (from the `hello` ack once the socket is up) | bootstrap; the socket's ack handler |
+| `conn` | `connecting \| live \| reconnecting \| blocked` | the socket module |
+| `rows` | settled transcript (`text` public only) | bootstrap (history), send (optimistic row, adopt, fail), run commit, history reconcile |
+| `run` | the live run: `{runId, clientMsgId, reply, reasoning, waiting, label, since}` | the chat-channel handler only, once per animation frame |
+| `status`, `whereabouts`, `house`, `roster`, `pending`, `beatSeq` | the REST projections | the edge reader only |
+
+Components read via selectors; no component fetches. The run handler never touches `status`; the edge reader never
+touches `rows` or `run`. The transcript only appends; reconcile adds server rows by `id`/`seq` and never edits text
+already shown.
+
+## 6. Static serving and the dark switch
 
 | Path | Response | Cache |
 |---|---|---|
-| `GET /play`, `GET /play/` | `frontend/web/dist/index.html`; `503` page with a classic-UI link if not built | `no-cache` |
-| `GET /play/assets/{hashed}` | file from `dist/assets/`, gzip when accepted, containment-checked | `public, max-age=31536000, immutable` |
+| `GET /play`, `GET /play/` | `ORWELL_PLAY_UI` off (default): `503` "not open on this server" page with a classic-UI link. On: `frontend/web/dist/index.html`, or a `503` "no build on this server" page with a classic-UI link if `dist/` is missing | `no-store` (503), `no-cache` (index) |
+| `GET /play/assets/{hashed}` | off: `404`. On: the file from `dist/assets/`, gzip when accepted, containment-checked | `private, max-age=31536000, immutable` |
 
-Defined in `frontend/routes/play_routes.py`; no other route changes. Rollback: remove the include in `app.py`.
+Defined in `frontend/routes/play_routes.py`; included from `frontend/app.py` after the orwell routes. Rollback:
+remove the include. Why the switch: `deploy/orwell-update.sh` `build_play_app` (ORW-229, trust fix ORW-497) already
+builds `frontend/web` on every box whose commit has `frontend/web/package.json` (unprivileged, non-fatal, in the
+update's build phase before the commit point; the turn hold begins only after `swap_play_app`). Without the switch a
+merge to main would put `/play` live on prod. Ryne's team turns it on per box when they say yes on ORW-1331.
 
-## 6. Live updates (design for the next iteration; the MVP uses one shared poll)
+## 7. Invariants (from `CLAUDE.md` "Front-end client conventions" and the ADRs)
 
-Today every HUD panel polls (20 to 30 s), and the server pushes only a "something changed" ping (ORW-167, the
-WS `state`/`hud` frames of `websocket-phase1-protocol.md` section 4). The ping forces each client to re-read
-several endpoints. Proposal: **versioned state deltas keyed on the engine's `beatSeq`**, over the existing
-WebSocket (SSE fallback uses the same payloads).
-
-### 6.1 Frame
-
-```jsonc
-{ "t":"delta", "ch":"state", "d":{
-    "from": 118,            // beatSeq the delta applies on top of
-    "to":   119,            // beatSeq after applying it (monotonic, contiguous per user)
-    "ops": [                // ordered, idempotent, last-write-wins per path
-      { "path": "status",      "set": { "phase": "veto", "timeOfDay": "evening", "dayNumber": 9 } },
-      { "path": "ceremony",    "set": { "hoh": {"id":"npc:4","name":"Cassandra Stout"}, "nominees": [] } },
-      { "path": "whereabouts", "set": { "room": "kitchen", "present": [ {"id":"npc:7","name":"Regina Barber"} ] } },
-      { "path": "roster.npc:7","set": { "status": "evicted" } },
-      { "path": "pending",     "set": null },
-      { "path": "season",      "set": { "number": 1, "week": 3 } }
-    ] } }
-```
-
-Rules:
-
-* Paths are the store slices (section 7): `status`, `ceremony`, `whereabouts`, `roster.<id>`, `pending`, `season`. A `set` replaces that slice or merges the listed fields; `null` clears. Ops are idempotent, so a replayed delta is harmless.
-* Only the Vault-free public projection ever appears in a delta, the same fields `/api/orwell/state|status|whereabouts|roster` return today. No hidden state, no bios.
-* The server computes a delta by diffing its last-sent projection per user against the new projection when `beatSeq` advances (it already tracks `beatSeq` and publishes `game-updated`; this replaces the ping body). Chat text is **not** in a delta: chat has its own `chat` channel with `seq`.
-
-### 6.2 Client apply
-
-```
-on delta d:
-  if d.to <= store.beatSeq            -> ignore (duplicate or old)
-  if d.from == store.beatSeq          -> apply ops, store.beatSeq = d.to
-  else (gap: d.from > store.beatSeq)  -> resync (6.3)
-```
-
-The poller from the MVP becomes the **resync path only**: it stays, at a slow cadence (60 s, with backoff), as a safety net.
-
-### 6.3 Resync after a missed delta
-
-1. Client sends `{ "t":"resync", "ch":"state", "d":{ "have": <store.beatSeq> } }` (SSE: `GET /api/orwell/state` as today).
-2. Server replies with either the missed deltas still in its short ring (last ~64 per user), or one `{ "t":"snapshot", "d":{ "beatSeq": N, "state": <full projection> } }` if `have` is older than the ring.
-3. Client replaces the whole game slice from the snapshot, sets `beatSeq = N`.
-
-Same recovery is used after a socket reconnect, a tab returning from background, and a 401/502 recovery. A decision POST returns the new `beatSeq`, so the client can tell whether its own delta arrived.
-
-### 6.4 Rollout
-
-Phase A: server emits deltas next to the existing pings (additive). Phase B: `/play` consumes them and drops its timer to the 60 s safety net. Phase C: delete the classic panels' pollers as they are replaced. Contract test: replaying any recorded delta sequence on top of a snapshot yields the same state as `GET /api/orwell/state` at the final `beatSeq`.
-
-## 7. Store model (one Zustand store, `frontend/web/src/store/gameStore.ts`)
-
-| Slice | Contents | Written by (the only writer) |
-|---|---|---|
-| `auth` | `unknown \| ok \| loggedOut` | bootstrap; the 401 handler |
-| `boot`, `bootError`, `sessionId` | load state, the canonical session id | bootstrap |
-| `rows` | `ChatRow[]`: settled transcript. `text` is public only; `reasoning` separate | bootstrap (history), send (optimistic row, adopt, fail), stream commit, history reconcile |
-| `stream` | the live reply: `{clientMsgId, reply, reasoning, working}` | the stream controller only, once per animation frame |
-| `game` | `GameState` (status: week, phase, timeOfDay, dayNumber; ceremony; whereabouts; house; `beatSeq`) | the shared poller (later: delta applier) |
-| `roster` | `RosterEntry[]` | the shared poller, only when the cast signature changes |
-| `pending` | the open decision or `null` | the shared poller; the stream's `orwell_pending`; cleared by the next state read after a decision |
-| `season` | (not in the MVP) season number and progress | the delta applier |
-| `pollHealthy` | drives the "Reconnecting..." chip | the shared poller |
-
-Rules: components only read via selectors; no component fetches; writers are the four modules above; the stream
-controller never touches `game`, and the poller never touches `rows` or `stream`. The renderer accepts whole
-paragraphs (`StreamController.appendReply`) through the same per-frame batcher, so the showrunner's checked
-paragraphs can be delivered later with the rule that **nothing already shown is ever rewritten**: the transcript
-only appends, and reconcile adds server rows, it never edits text that has been displayed.
+* Reasoning never reaches the public bubble: two buffers from the first byte; the game build has no reasoning box
+  (only behind the classic admin escape hatch `data-show-thinking`).
+* The game build renders what the server delivered (ORW-1361): `/play` imports `frontend/static/js/markdown.js`
+  (build alias `@classic`, `ui.js` stubbed) with `<body data-game-build>`; the browser redacts raw `npc:<id>` and
+  folds an explicit `Thinking:` label at the server's boundary, and scrubs nothing else.
+* Send outbox (F1): a send is written to `sessionStorage` (per tab, per user key) before the `turn` frame and
+  released only when a server row with its `clientMsgId` is seen (a `user_message` event, a history row, or a
+  `duplicate`+`finished` ack). A refused turn (`turn-failed`, an `event: error` that is terminal) takes the bubble
+  back and restores the text to the composer; `update-holding` and a dropped socket keep it queued and re-send the
+  same `clientMsgId`. An item drains only into its own session.
+* Canonical binding: the app never selects, creates or deletes chat sessions except through the onboarding and
+  new-season calls the classic screens make.
+* Mirror (F5, ADR 0012): `/play` subscribes the same canonical session as any classic window, so a turn sent in one
+  appears live in the other.
 
 ## 8. Gaps (use what exists; noted for the owning lane)
 
-1. No state-delta endpoint (section 6). The MVP polls `/api/orwell/state` (one request) every 20 s, with backoff and a pause when hidden.
-2. `/api/orwell/state` is the only single-request read of status plus room plus pending, but it also carries biographies for the whole cast. A lean `/api/orwell/hud` read (the fields in section 6.1) would cut the payload.
-3. `timeOfDay` and `dayNumber` are absent when the engine's time-of-day feature is off; the status bar then shows week and phase only.
-4. Portraits: `roster[].portrait` is a reference, not a URL the POC resolves; chips use initials until a portrait URL contract exists.
-5. `/api/history/{id}` is unpaginated (planned in the rebuild plan); the POC loads it whole.
-6. The deploy scripts do not build `frontend/web`. Until `npm ci && npm run build` is added to the install/update step, `/play` answers 503 with a link to the classic UI.
+1. No "held" or "replaced" event (section 3.4): proposed as backend item B1 on ORW-1331 for Ryne's team.
+2. State edges carry no body: each edge costs two or three small REST reads. The delta design of the 2026-11-06
+   version of this file (versioned `beatSeq` deltas, ring and snapshot resync) stays a proposal; not needed for v1.
+3. `timeOfDay` and `dayNumber` are absent when the engine's time-of-day feature is off; the HUD shows week and phase.
+4. The deploy builds `/play` but serves it only with `ORWELL_PLAY_UI=1` (section 6).

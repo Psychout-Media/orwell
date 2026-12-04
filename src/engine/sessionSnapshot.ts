@@ -9,11 +9,25 @@ import type { Deal } from "../domain/deal";
 import type { Campaign, Drive } from "./campaigns";
 import type { Trajectory, FoldSignal } from "./trajectory";
 import type { Alliance } from "./alliances";
+import { isAgendaSuperset, isAgendaSupersetOnTrustedPrefix } from "./agenda";
+import { beliefStoreSuperset } from "./beliefStore";
+import { claimLogSuperset } from "./spokenClaims";
+import { sourceAsksSuperset } from "./sourceAsk";
+import { toldLeadsSuperset } from "./toldLeads";
+import { cleanActsSuperset } from "./comingClean";
+import { grudgeBookSuperset } from "./grudges";
+import { bondStoreSuperset } from "./bondRecord";
+import { groupIdentitySuperset } from "./groupIdentity";
+import { houseTourSuperset } from "./houseTour";
 import type { KnowledgeSnapshot } from "../domain/knowledge";
 import type { EdgeRecord, GameState, PersistedCharacter, PersistedSoul } from "../domain/saveState";
 import type { Room, Zone } from "../domain/house";
 import type { HiddenRecord } from "../ports/VaultStore";
-import type { AdvanceView } from "../ports/GameSession";
+import type { AdvanceView, PlayerMoveView } from "../ports/GameSession";
+import type { PersistedCanon } from "../domain/canon";
+import { canonSupersetProblems, restoreCanon } from "./canonLedger";
+import type { NarrationUse } from "./narrationUsage";
+import { openLedgerSuperset, restoreOpenLedger, type OpenLedger } from "./openLedger";
 
 /**
  * The current durable-snapshot schema version (B40/audit C4). Bump when the shape changes; a save
@@ -101,9 +115,13 @@ export interface SessionCore {
   live?: LiveSeasonState | null;
   /** Tracked promises the player is party to (0039), so deals survive a restart (0030). */
   deals?: Deal[];
+  /** 0171 / Theme 3 slice 3 - the append-only favor ledger. ENGINE-ONLY, never projected; absent on a pre-0171 save or when no favor was ever owed. */
+  favors?: import("./favors").FavorEntry[];
   /** Named alliances (feature 0107) — explicit multi-party pacts, persisted so they survive a restart
    *  (0030) and accumulate. ENGINE-ONLY (the cement/favor magnitudes never cross). Absent ⇒ none. */
   alliances?: Alliance[];
+  /** ORW-544 / 0161 - the append-only alliance history (every form / join / leave / betray / fade / dissolve, ended alliances included). ENGINE-ONLY. Absent on a pre-0161 save / when no alliance ever existed. */
+  allianceHistory?: import("./alliances").AllianceHistoryEntry[];
   /**
    * Live NPC CAMPAIGNS (feature 0085) — persistent, adaptive strategic agendas, so a multi-week
    * campaign and its accumulated history survive a restart (0030) and ACCUMULATE, never thin
@@ -168,6 +186,14 @@ export interface SessionCore {
    */
   secretBarterTickCount?: number;
   secretBarterCount?: number;
+  /** ORW-688: each houseguest's recent trading, `{ n: decayed count at tick t }`, so the appetite for trading survives a restart. Absent => none. ENGINE-ONLY, never outward. */
+  secretBarterRecent?: Record<EntityId, { n: number; t: number }>;
+  /** ORW-581 (Fable T1-14): the per-night conflict tally (0066 Phase-2 Extension 2) - a fight tonight sends the people in it to bed earlier. Persisted so a restart mid-night turns the same people in at the same hour. Cleared at each new morning. Absent => none (a pre-ORW-581 save, or no fight tonight). ENGINE-ONLY. */
+  nightConflicts?: Record<EntityId, number>;
+  /** ORW-1426: tonight's conflicts recorded while the turn's picture was frozen; they take effect at the next settle's minute step (absent => none). */
+  heldNightConflicts?: Record<EntityId, number>;
+  /** ORW-581 (Fable T1-14): per houseguest, the in-game day, how many memories of the player they have raised that day (`bringUp`) and which memories they raised lately (ORW-131). Persisted so a restart neither re-raises a memory nor grants an extra mention. Absent => none. ENGINE-ONLY. */
+  bringUp?: Record<EntityId, { day: number; used: number; recent: Array<{ key: string; day: number }> }>;
   /** Every active houseguest's current DRIVE (0086) — sticky motivation+intensity, so an agenda survives a
    * restart instead of re-rolling. ENGINE-ONLY (hidden strategy). Absent on pre-0086 saves / when the
    * campaign layer is off. */
@@ -215,6 +241,18 @@ export interface SessionCore {
   presenceBase?: Record<EntityId, Room>;
   /** Room tenure — ticks each houseguest has held their current room (L21/L24). Absent on older saves (reseeded on the next tick). */
   presenceTenure?: Record<EntityId, number>;
+  /** ORW-419 - the player's own engine-resolved move this turn ({from,to} or {refused,reason}); room ids + words only. Absent when none. Per-turn projection state: exempt from the non-degradation counts. */
+  playerMove?: PlayerMoveView;
+  /** ORW-473: the private talk the player walked in on (stamped with its message). Absent on older saves. Vault-free. */
+  /** ORW-473: ids of the talks already walked in on, so one talk fires once (a bounded ring of the last few). Absent on older saves. */
+  walkInDone?: string[];
+  /** ORW-698 (B2-12): the first-time room card of THIS turn (engine-only, turn-scoped like `walkIn`), so a restart between the step and the narration does not lose a card whose room is already marked seen. Absent on an old save. Replaced each time, so not superset-guarded. */
+  roomCardNow?: { msg?: string; room: Room };
+  /** ORW-698 (B2-12): habit scenes seen from a public spot, waiting for the calm tick's whisper (engine-only queue; consumed and emptied by the whisper, so not superset-guarded). Absent on an old save. */
+  habitSightings?: Array<{ pair: [EntityId, EntityId]; room: Room; onlookers: EntityId[] }>;
+  /** ORW-694 / B1-11: long Diary Room stays the house saw, not yet whispered. */
+  diaryStaySightings?: Array<{ who: EntityId; onlookers: EntityId[] }>;
+  walkIn?: { msg?: string; room: Room; with: EntityId[]; reactions: { id: EntityId; reaction: "goes-quiet" | "carries-on-guarded" | "moves-the-talk" | "pulls-the-player-in" }[] };
   /**
    * The presence-tick COUNTER (L21/L24). Movement randomness rides a DEDICATED stream forked off the
    * game seed + this counter — never the orchestrator's shared per-user stream — so personality-weighted
@@ -226,7 +264,7 @@ export interface SessionCore {
   /** B28: the monotonic count of tell ONSETS (a new tell kind beginning on any houseguest) - persists even after a tell fades, so the checkpoint can prove the tells layer never loses history. */
   tellOnsetCount?: number;
   /** B29 (ORWELL_TELL_REACTIONS): the observer-reaction state - decaying exploit tilts, the per-pair last-reacted week, monotonic counts by kind. Absent when nothing has reacted (byte-identical). */
-  tellReactions?: { exploit: Record<string, number>; reactedWeek: Record<string, number>; counts: Record<string, number>; ticks: number };
+  tellReactions?: { exploit: Record<string, number>; reactedWeek: Record<string, number>; counts: Record<string, number>; ticks: number; avoidUntil?: Record<string, number> };
   /**
    * SEATED sub-zones (issue #792 — the PO ruling: sub-zones SEATED into `assignRooms`, not computed
    * on-read). Each houseguest in a zoned big room (backyard/lounge) holds a per-id sub-zone (the
@@ -244,6 +282,12 @@ export interface SessionCore {
    * saves. Vault-free (position, never the scene's content).
    */
   trackedSightings?: Record<EntityId, TrackedSighting>;
+  /** ORW-475: each houseguest's OWN last-known sighting of each other houseguest (viewer -> subject -> room, tick, day, part, heading). Played games only; absent on older saves. Vault-free. */
+  npcSightings?: Record<EntityId, Record<EntityId, { room: Room; tick: number; day: number; part: string; heading?: boolean }>>;
+  /** ORW-462: the player's last-known sighting of each houseguest in view (room, tick, day, part of day). Played games only; absent on older saves. Vault-free: a room and a time, never what anyone did. */
+  lastSeenAt?: Record<EntityId, { room: Room; tick: number; day: number; part: string }>;
+  /** ORW-343: the mood WORD the player last saw on each active houseguest (a memory, kept beside presence; Vault-free: a word only). Absent on older saves / when the cue is off. */
+  lastSeenMood?: Record<EntityId, string>;
   /** The game's seed (B60/audit E12): the per-moment rng keys off it, so two same-named games diverge. */
   seed?: number;
   /**
@@ -369,7 +413,7 @@ export interface SessionCore {
   showrunnerNoteCount?: number;
   /**
    * Feature 0101 (#1401) Phase-2 (#1455) — the monotonic per-season count of off-screen ticks on which the
-   * OUTCOME-AFFECTING reweight (behind `ORWELL_SHOWRUNNER_REWEIGHT`, default off) actually RE-ORDERED the
+   * OUTCOME-AFFECTING reweight (behind `ORWELL_SHOWRUNNER_REWEIGHT`, default on) actually RE-ORDERED the
    * scheduler (the producer's shortlist jumped a thread ahead of the derive order). A `SessionCoreCounts`
    * dimension (++ only, reset only at a season boundary), so a resumed game keeps the count durable and the
    * ON calibration run can prove the layer is non-vacuous. Absent on a pre-Phase-2 save / when the reweight
@@ -389,6 +433,8 @@ export interface SessionCore {
   confideLieCount?: number;
   /** B49 (ORWELL_NO_HARD_CAPS) - per NPC, how many confide lies it has told this season (the repetition roll). Absent flag-off / pre-B49 saves. */
   confideLiesBy?: Record<string, number>;
+  /** 0196 (ORWELL_DODGING) - the append-only log of presses a houseguest turned aside and how (approach / carriage / pushes back). Absent flag-off / pre-0196 saves. */
+  dodgeLog?: Array<{ npc: string; week: number; phase: string; approach: string; openness: string; pushesBack: boolean; stakes?: number }>;
   /**
    * Features 0093 + 0099 — secrets as power. `secretUsedAs` maps each learned `factId` the player has
    * WIELDED to how (`leverage` | `exposed` | `traded`), so a spent secret can't be re-wielded; the
@@ -493,6 +539,17 @@ export interface SessionCore {
    */
   textureOverrides?: Record<string, string>;
   /**
+   * Showrunner memory (K4 §2.5) — the canon ledger: the small details the narration established on screen (a
+   * nickname, a habit, a prop), each with where it came from. NEVER thinned: `sessionCoreIsSuperset` refuses a
+   * save that drops an entry or rewrites its words. Absent until the first detail is recorded, so a game with no
+   * canon saves byte-identically (and every pre-ledger save loads as an empty ledger).
+   */
+  canon?: PersistedCanon;
+  /** ORW-407 - the open ledger: commitments and claims made to or by the player, free text with provenance. Append-only; absent until one is kept. */
+  openLedger?: OpenLedger;
+  /** ORW-510 - the live narration-use record: recent sentence openings, scene closers, and per-houseguest gestures and lines the narrator already used, plus season counters. ROLLING and bounded (not append-only, so no superset rule); absent until a turn is recorded. Player-visible words only. */
+  narrationUse?: NarrationUse;
+  /**
    * Issue #1322 (P2) — the approach-rotation anti-recency cooldown: per-NPC remaining STRETCHES (a
    * distinct week:phase) before they are eligible to lead `socialInitiatives`'s top-3 again, so the
    * same seeded-affinity NPC can't monopolize every approach. Persisted so the rotation survives a
@@ -534,11 +591,41 @@ export interface SessionCore {
    */
   seenMessageIds?: string[];
   /**
+   * World first (ORW-1247, S4) - the memory the minute step and the owners' room-rate bound read, so a game with the setting on continues identically after a reload: the game minute the map was last stepped to,
+   * the count of opted-in messages, the opted-in message number of each recent entrance or exit of the player's room, the moves waiting for the next settle, the production items waiting, and the move log.
+   * Written ONLY while an opted-in message's memory exists (the last message opted in); absent otherwise, so a setting-off save, and one whose last message was not opted in, is byte-identical to before (a setting-off save is byte-identical to before) and absent on an older save (fresh defaults).
+   */
+  worldFirst?: {
+    /** The step's counters (saved once the session has ever opted in). */
+    lastStepAbsMinute?: number | null;
+    msgNo?: number;
+    touches?: number[];
+    deferredRoomMoves?: Array<{ id: EntityId; to: string; cause: { category: string; source: string; [k: string]: unknown }; queuedAt: string; from?: string; bare?: boolean }>;
+    pendingProduction?: Array<{ id: EntityId; groupId: string }>;
+    roomEvents?: Array<{ id: EntityId; from?: string; to: string; category: string; kind: string; cue: string; atMinute: number; msg: string }>;
+    roomEventsRefused?: number;
+    /**
+     * S5 - who the player is in conversation with and the partner-pull bound, so a reload right after a partner pull continues the same game: the game minute of the last routine pull, the player-message counter the tether
+     * marks are measured against, the tether marks, and the calm-presence hold's partners. Written only when one of them is set.
+     */
+    partner?: { lastPull: number | null; turnNo: number; tether: Array<{ id: EntityId; turn: number; hour?: number }>; convo?: { ids: EntityId[]; tick: number }; away?: EntityId[] };
+    /** The per-turn memory of S0 and S1 (plain data, bounded: the last two facts and settled views, the shown set at most the size of the house): the opted-in message the game stands on, the frozen picture and what the player was shown. */
+    /** The marker: present only while an opted-in turn is in progress (a key without it means none). */
+    turn?: string;
+    frozen?: unknown;
+    shownHere?: EntityId[];
+    shownRoom?: string;
+    facts?: unknown[];
+    settledViews?: unknown[];
+  };
+  /**
    * B20 - the B10/B11 co-presence TOLD ledger (who already decided to share/slip/hold which fact to which listener), so a restart does not re-decide (and re-roll) a telling the house already saw.
    * Ids + a closed outcome only (no Vault content). Absent on a pre-feature save OR when nothing was ever decided => an empty ledger (byte-identical load). Not a monotonic accumulator: a superseded
    * fact can `reopen` (delete) its entries by design, so it is exempt from the superset/count guards.
    */
   toldLedger?: import("./heldFacts").ToldSnapshot;
+  /** ORW-509: the previous seasons' competition themes / alliance names / house themes / event lines this season was told to avoid. Absent on a pre-feature save => nothing avoided (byte-identical load). */
+  worldAvoid?: import("./data/composedFloor").WorldAvoid;
 }
 
 /** The full durable unit: the session core plus the engine detail (for non-degradation). */
@@ -555,6 +642,19 @@ export interface SessionSnapshot extends SessionCore {
    * snapshot itself is ENGINE-ONLY (see above), so carrying Vault content here crosses no wall.
    */
   vault?: HiddenRecord[];
+  /** ORW-401: the per-window relationship-fold counts (played games), so a restart does not refill them. Counts only. */
+  foldMeter?: { key: string; counts: Record<string, number> };
+  /**
+   * ORW-730: the POSITION (draws made) of the engine's two stateful seeded streams, so a restart picks the
+   * season up where it was instead of rerolling it. `tick` is the orchestrator's per-user off-screen stream,
+   * `commands` the command seam's. ENGINE-ONLY like the rest of this snapshot: never projected to any read
+   * (a position could reveal how far the seeded outcomes have been consumed). Optional and additive: a save
+   * without it loads as before (the streams start fresh), so no schema bump. Every other draw in the live
+   * path is a keyed hash of the game seed plus its own key, with nothing to save.
+   */
+  streamPos?: { tick?: number; commands?: number };
+  /** ORW-730: the in-game hour and absolute hour of the last off-screen society tick (the tick's debounce anchors) and the play-clock reading (tick seeds are keyed on it), engine-only like `streamPos`. Optional and additive. */
+  tickAnchors?: { hour?: number; abs?: number; clock?: number };
 }
 
 export function cloneSession<T>(value: T): T {
@@ -590,15 +690,24 @@ function cloneJsonLike(v: unknown): unknown {
   if (Array.isArray(v)) {
     const out = new Array(v.length);
     for (let i = 0; i < v.length; i++) {
-      const c = cloneJsonLike(v[i]);
+      const e = v[i];
+      // ORW-844: strings, booleans and finite numbers (most of a snapshot) are shared without a call
+      const te = typeof e;
+      if (te === "string" || te === "boolean" || (te === "number" && Number.isFinite(e as number))) { out[i] = e; continue; }
+      const c = cloneJsonLike(e);
       out[i] = c === undefined ? null : c; // JSON: undefined/function in an array slot → null
     }
     return out;
   }
   const out: Record<string, unknown> = {};
-  for (const k in v as Record<string, unknown>) {
-    if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
-    const c = cloneJsonLike((v as Record<string, unknown>)[k]);
+  const src = v as Record<string, unknown>;
+  const keys = Object.keys(src); // own enumerable string keys, in the same order `for..in` + hasOwnProperty gives
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]!;
+    const e = src[k];
+    const te = typeof e;
+    if (te === "string" || te === "boolean" || (te === "number" && Number.isFinite(e as number))) { out[k] = e; continue; }
+    const c = cloneJsonLike(e);
     if (c !== undefined) out[k] = c; // JSON: a property whose value is undefined/function is dropped
   }
   return out;
@@ -665,6 +774,7 @@ export function toGameState(snap: SessionSnapshot): GameState {
       // #1067: the season-start authoring provenance flag — drives the ONE sanctioned floor→authored public-
       // facet upgrade the 0031 checkpoint permits. Spread (not nested) so it stays absent on the seeded floor
       // and on pre-#1067 saves (no spurious change to the byte-compare for an un-authored character).
+      ...(hg.character.castingType !== undefined ? { castingType: hg.character.castingType } : {}), // ORW-381
       ...(hg.character.deepProfileAuthored === true ? { deepProfileAuthored: true } : {}),
     };
     souls[hg.id] = {
@@ -738,7 +848,7 @@ export function toGameState(snap: SessionSnapshot): GameState {
  *   - `storyThreads` — an authored profile update REPLACES a source's whole thread set (filter-then-
  *     concat), so thread ids do not persist stably.
  *   - `secretPlayerBluffBelief` — a resolved bluff removes the caught subject from the belief list.
- *   - `presence` / `presenceBase` / `presenceTenure` / `presenceZone` / `trackedSightings` /
+ *   - `presence` / `presenceBase` / `presenceTenure` / `presenceZone` / `trackedSightings` / `walkIn` / `walkInDone` / `lastSeenAt` / `npcSightings` /
  *     `readAnchors` — current-position / per-week snapshot state, overwritten by design every tick/week
  *     (like `ceremony`/`live`, already outside the checkpoint).
  *   - `pacingDripCount` (resets every new week by design; `pacingDripWeek` moves with it).
@@ -827,51 +937,56 @@ export function sessionCoreCountsNonDecreasing(later: SessionCoreCounts, earlier
  * corrected) — only outright loss of an already-persisted key/entry is flagged, exactly like the
  * relationship-edge / Vault-id presence checks above.
  */
-export function sessionCoreIsSuperset(later: SessionSnapshot, earlier: SessionSnapshot): boolean {
+/** ORW-321: the NAME of the first SessionCore dimension that lost something (a field name only, never content), or null when `later` is a superset of `earlier`. The checkpoint reports it so a refusal is diagnosable in one look. */
+export function sessionCoreSupersetViolation(later: SessionSnapshot, earlier: SessionSnapshot, opts: { trustPrefix?: boolean } = {}): string | null {
   // deals (0039): append-only by id — `DealTracker` only ever `.push()`s; `expireWeekScoped` flips
   // `status` in place and never removes an entry (src/engine/deals.ts).
   const laterDealIds = new Set((later.deals ?? []).map((d) => d.id));
-  for (const d of earlier.deals ?? []) if (!laterDealIds.has(d.id)) return false;
+  for (const d of earlier.deals ?? []) if (!laterDealIds.has(d.id)) return "deals";
+
+  // allianceHistory (ORW-544 / 0161): append-only by seq; an entry is never dropped (only its `eventId` is filled in once).
+  const laterAllianceSeqs = new Set((later.allianceHistory ?? []).map((e) => e.seq));
+  for (const e of earlier.allianceHistory ?? []) if (!laterAllianceSeqs.has(e.seq)) return "allianceHistory";
 
   // deepProfiles (0058): the hidden §3 layer never loses a houseguest's entry once generated — an
   // authoring upgrade REPLACES a profile's content in place, never deletes the key.
   const laterProfiles = later.deepProfiles ?? {};
-  for (const id of Object.keys(earlier.deepProfiles ?? {})) if (!(id in laterProfiles)) return false;
+  for (const id of Object.keys(earlier.deepProfiles ?? {})) if (!(id in laterProfiles)) return "deepProfiles";
 
   // confideState (0075): the trust-gated confidence ledger never forgets a houseguest it has already
   // confided in. The {tier,truthful} VALUE may legitimately change (a caught lie flips to the truth,
   // `GameSessionAdapter.confide`), so only presence is guarded — not tier-rank monotonicity.
   const laterConfide = later.confideState ?? {};
-  for (const id of Object.keys(earlier.confideState ?? {})) if (!(id in laterConfide)) return false;
+  for (const id of Object.keys(earlier.confideState ?? {})) if (!(id in laterConfide)) return "confideState";
 
   // jurorTold (0129 slice 4): the contents a juror told the player in the jury house — append-only; a dropped
   // telling would silently erase part of the informed vote card.
   const laterJurorTold = new Set(later.jurorTold ?? []);
-  for (const c of earlier.jurorTold ?? []) if (!laterJurorTold.has(c)) return false;
+  for (const c of earlier.jurorTold ?? []) if (!laterJurorTold.has(c)) return "jurorTold";
 
   // secretUsedAs (0093/0099): once a wielded secret is recorded, the record is never lost. Its value can
   // still transition traded→exposed, so only presence is guarded, not value stability.
   const laterUsedAs = later.secretUsedAs ?? {};
-  for (const id of Object.keys(earlier.secretUsedAs ?? {})) if (!(id in laterUsedAs)) return false;
+  for (const id of Object.keys(earlier.secretUsedAs ?? {})) if (!(id in laterUsedAs)) return "secretUsedAs";
 
   // privateOrientations (0063): a closeted orientation is never silently dropped.
   const laterOrientations = later.privateOrientations ?? {};
-  for (const id of Object.keys(earlier.privateOrientations ?? {})) if (!(id in laterOrientations)) return false;
+  for (const id of Object.keys(earlier.privateOrientations ?? {})) if (!(id in laterOrientations)) return "privateOrientations";
 
   // textureOverrides (0070): once an off-screen event gets model-voiced prose, it is never un-textured.
   const laterTexture = later.textureOverrides ?? {};
-  for (const id of Object.keys(earlier.textureOverrides ?? {})) if (!(id in laterTexture)) return false;
+  for (const id of Object.keys(earlier.textureOverrides ?? {})) if (!(id in laterTexture)) return "textureOverrides";
 
   // nominationWeeks (0060 §3): the distinct weeks a houseguest has been nominated only ever grow
   // (`GameSessionAdapter.recordNominationWeeks`: `??= []` then push-if-absent, never a removal).
   for (const [id, weeks] of Object.entries(earlier.nominationWeeks ?? {})) {
     const laterWeeks = new Set(later.nominationWeeks?.[id] ?? []);
-    for (const w of weeks) if (!laterWeeks.has(w)) return false;
+    for (const w of weeks) if (!laterWeeks.has(w)) return "nominationWeeks";
   }
 
   // surfacedTieSubjects (0059 §5): a discovered pre-game tie subject is never un-surfaced (Set, add-only).
   const laterTieSubjects = new Set(later.surfacedTieSubjects ?? []);
-  for (const s of earlier.surfacedTieSubjects ?? []) if (!laterTieSubjects.has(s)) return false;
+  for (const s of earlier.surfacedTieSubjects ?? []) if (!laterTieSubjects.has(s)) return "surfacedTieSubjects";
 
   // 0095 — a pre-show tie's `exposure` (sealed → surfaced-to-house → public) never regresses to a
   // LESS-exposed state across a save/restore. Matched by unordered pair (a/b order is not guaranteed
@@ -885,7 +1000,7 @@ export function sessionCoreIsSuperset(later: SessionSnapshot, earlier: SessionSn
     const key = [t.a, t.b].sort().join("|");
     const laterRank = laterTieExposure.get(key);
     const earlierRank = exposureRank[t.exposure ?? "sealed"]!;
-    if (laterRank === undefined || laterRank < earlierRank) return false;
+    if (laterRank === undefined || laterRank < earlierRank) return "seededRelationships.ties";
   }
 
   // pacingLastDrippedWeek (0092): once a thread edges toward the player, the week it did so is recorded
@@ -893,14 +1008,119 @@ export function sessionCoreIsSuperset(later: SessionSnapshot, earlier: SessionSn
   const laterDripped = later.pacingLastDrippedWeek ?? {};
   for (const [id, week] of Object.entries(earlier.pacingLastDrippedWeek ?? {})) {
     const laterWeek = laterDripped[id];
-    if (laterWeek === undefined || laterWeek < week) return false;
+    if (laterWeek === undefined || laterWeek < week) return "pacingLastDrippedWeek";
   }
 
   // showrunnerNotes (0101/#1401): the Vault-held production bible is APPEND-ONLY by `seq` — a note is
   // never rewritten or dropped once composed, so every earlier note's seq must still be present. The
   // bible only ever DEEPENS over a season (non-degradation #4).
   const laterNoteSeqs = new Set((later.showrunnerNotes ?? []).map((n) => n.seq));
-  for (const n of earlier.showrunnerNotes ?? []) if (!laterNoteSeqs.has(n.seq)) return false;
+  for (const n of earlier.showrunnerNotes ?? []) if (!laterNoteSeqs.has(n.seq)) return "showrunnerNotes";
 
-  return true;
+  // canon (K4 §2.5): the ledger is never thinned. No entry disappears, its words, category, scope and provenance
+  // never change, its status only moves forward out of `active`, its reference counters never go back, and the
+  // id counter never goes back (`canonSupersetProblems`). Both sides are read the way a load reads them.
+  if (earlier.canon !== undefined || later.canon !== undefined) {
+    if (canonSupersetProblems(restoreCanon(earlier.canon).ledger, restoreCanon(later.canon).ledger).length > 0) return "canon";
+  }
+
+  // openLedger (ORW-407): append-only; no entry disappears or has its words rewritten.
+  if (earlier.openLedger !== undefined || later.openLedger !== undefined) {
+    if (!openLedgerSuperset(restoreOpenLedger(earlier.openLedger).ledger, restoreOpenLedger(later.openLedger).ledger)) return "openLedger";
+  }
+
+  // agendas (ORW-312 / 0145): an NPC's resolved-goal history only ever grows (`isAgendaSuperset`), and an agenda once seeded is never dropped.
+  const laterAgendas = later.live?.agendas ?? {};
+  for (const [id, prev] of Object.entries(earlier.live?.agendas ?? {})) {
+    const next = laterAgendas[id];
+    if (!next || !(opts.trustPrefix === true ? isAgendaSupersetOnTrustedPrefix(prev, next) : isAgendaSuperset(prev, next))) return "agendas"; // ORW-844: the trusted window checks the ends, the full check every R3_FULL_CHECK_EVERY commits the whole history
+  }
+
+  // claims (0149 / ORW-591): the season's claim log is append-only - no claim told is ever lost, and its id counter never goes back.
+  if (!claimLogSuperset(later.live?.claims, earlier.live?.claims)) return "claims";
+
+  // sourceAsks (ORW-687): the questions houseguests put to the player are append-only, and a read once made stays.
+  if (!sourceAsksSuperset(later.live?.sourceAsks, earlier.live?.sourceAsks)) return "sourceAsks";
+
+  // toldLeads (0197 / ORW-631): the leads houseguests gave the player are append-only - none is ever lost.
+  if (!toldLeadsSuperset(later.live?.toldLeads, earlier.live?.toldLeads)) return "toldLeads";
+
+  // cleanActs (0203 / ORW-646): a confession or a loop-in, once made, is never lost.
+  if (!cleanActsSuperset(later.live?.cleanActs, earlier.live?.cleanActs)) return "cleanActs";
+
+  // houseTour (0206 / ORW-654): a room the player has stepped into is never forgotten (its one-time card has been given).
+  if (!houseTourSuperset(later.live?.houseTour, earlier.live?.houseTour)) return "houseTour";
+
+  // premiere introductions (0205 / ORW-653): a houseguest officially introduced at the circle is never un-introduced (append-only while the staged premiere lasts).
+  const introBefore = earlier.live?.premiereEntrance?.introduced, introAfter = later.live?.premiereEntrance;
+  if (introBefore && introAfter && !introBefore.every((id) => (introAfter.introduced ?? []).includes(id))) return "premiereIntroductions";
+
+  // beliefs (#2017 / ORW-591): a belief once held is never lost (nor a telling folded into it), except by the per-holder cap's compaction, which
+  // takes refuted beliefs before live ones (`beliefStoreSuperset`).
+  if (!beliefStoreSuperset(later.live?.beliefs, earlier.live?.beliefs)) return "beliefs";
+
+  // votesTalked (ORW-686): an eviction whose vote talk was had is never un-had (append-only; a restore must not re-roll it).
+  if ((earlier.live?.votesTalked ?? []).some((k) => !(later.live?.votesTalked ?? []).includes(k))) return "votesTalked";
+  // aimedSeq / aimedAtPlayer (ORW-701): the id sequence never goes back and a record once made is never removed (a restore must not re-mint a used id).
+  if ((earlier.live?.aimedSeq ?? 0) > (later.live?.aimedSeq ?? 0)) return "aimedSeq";
+  if ((earlier.live?.aimedAtPlayer ?? []).some((r) => !(later.live?.aimedAtPlayer ?? []).some((x) => x.id === r.id))) return "aimedAtPlayer";
+  // approachAsked (ORW-709): a houseguest's asked question is never un-asked and an answer never reverts (append-only per houseguest; a restore must not let a closed question be asked again).
+  for (const [id, e] of Object.entries(earlier.live?.approachAsked ?? {})) { const l = later.live?.approachAsked?.[id]; if (!l) return "approachAsked"; if (l.q === e.q && e.answered === true && l.answered !== true) return "approachAsked"; if (l.q === e.q && l.n < e.n) return "approachAsked"; }
+  // lobbiesRecorded / meetingCallsDecided (ORW-686): once-per-key decisions are never un-made (append-only; a restore must not re-roll them).
+  if ((earlier.live?.lobbiesRecorded ?? []).some((k) => !(later.live?.lobbiesRecorded ?? []).includes(k))) return "lobbiesRecorded";
+  if ((earlier.live?.meetingCallsDecided ?? []).some((k) => !(later.live?.meetingCallsDecided ?? []).includes(k))) return "meetingCallsDecided";
+
+  // streamPos (ORW-730): a seeded stream's position only moves forward (a restore must not rewind it and reroll draws already made).
+  if ((earlier.streamPos?.tick ?? 0) > (later.streamPos?.tick ?? 0)) return "streamPos.tick";
+  if ((earlier.streamPos?.commands ?? 0) > (later.streamPos?.commands ?? 0)) return "streamPos.commands";
+
+  // bonds, grudges, group identity (ORW-606): the season-long stores of Theme 3 are never thinned. (Room tenure is deliberately outside: it resets whenever a houseguest moves.)
+  if (!bondStoreSuperset(later.live?.bonds, earlier.live?.bonds)) return "bonds";
+  if (!grudgeBookSuperset(later.live?.grudges, earlier.live?.grudges)) return "grudges";
+  if (!groupIdentitySuperset(later.live?.groupIdentity, earlier.live?.groupIdentity)) return "groupIdentity";
+
+  // ORW-698 (B2-11): the engine-only stores below only ever grow, so a save that lost any of it lost detail. Each guard reads only what is monotone;
+  // what is deliberately NOT guarded: `leveragePlays[].status` (an open play closes, so a status compare would fault normal play - only the record's
+  // presence is guarded), `viewOfPlayer` values (the week's sample is overwritten by the latest of the week - only the week's presence is guarded),
+  // `diaryCalls.byDay`/`away`/`playerLast` (per-day counters and the call in progress come and go), `bedRush.plan`/`done` (the plan is decided once
+  // but `done`/`windowEnded` are state, not history), and `together` is guarded as a monotone counter (it only takes a max or adds).
+  const lv = later.live, ev = earlier.live;
+  const keysKept = (a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): boolean => Object.keys(a ?? {}).every((k) => (b ?? {})[k] !== undefined);
+  const numsKept = (a: Record<string, number> | undefined, b: Record<string, number> | undefined): boolean => Object.entries(a ?? {}).every(([k, v]) => (b ?? {})[k] !== undefined && (b ?? {})[k]! >= v);
+  if (!keysKept(ev?.routines, lv?.routines) || Object.entries(ev?.routines ?? {}).some(([k, rs]) => (lv?.routines?.[k]?.length ?? 0) < rs.length)) return "routines";
+  if (Object.entries(ev?.routines ?? {}).some(([k, rs]) => rs.some((r, i) => r.retiredWeek !== undefined && lv?.routines?.[k]?.[i]?.retiredWeek !== r.retiredWeek))) return "routines"; // ORW-980: a set-aside routine is history; never un-set or re-dated
+  const sightKept = Object.entries(ev?.routineSightings ?? {}).every(([who, byKey]) => Object.entries(byKey).every(([key, days]) => days.every((d) => (lv?.routineSightings?.[who]?.[key] ?? []).includes(d))));
+  if (!sightKept) return "routineSightings";
+  const npcSightKept = Object.entries(ev?.npcRoutineSightings ?? {}).every(([o, byHolder]) => Object.entries(byHolder).every(([who, byKey]) => Object.entries(byKey).every(([key, days]) => days.every((d) => (lv?.npcRoutineSightings?.[o]?.[who]?.[key] ?? []).includes(d)))));
+  if (!npcSightKept) return "npcRoutineSightings";
+  const hauntsKept = Object.entries(ev?.playerHaunts ?? {}).every(([o, byKey]) => Object.entries(byKey).every(([key, days]) => days.every((d) => (lv?.playerHaunts?.[o]?.[key] ?? []).includes(d)))); // ORW-981
+  if (!hauntsKept) return "playerHaunts";
+  if (!numsKept(ev?.chemistry, lv?.chemistry)) return "chemistry";
+  if (!numsKept(ev?.together, lv?.together)) return "together";
+  if (!numsKept(ev?.romances, lv?.romances)) return "romances";
+  if (Object.entries(ev?.showmancePace ?? {}).some(([k, r]) => (lv?.showmancePace?.[k]?.steps.length ?? -1) < r.steps.length)) return "showmancePace"; // ORW-736: a pair's pace record and its steps (up and down) are history: never lost
+  if ((ev?.breakups ?? []).some((k) => !(lv?.breakups ?? []).includes(k))) return "breakups";
+  if ((ev?.diaryCalls?.seen?.length ?? 0) > (lv?.diaryCalls?.seen?.length ?? 0)) return "diaryCalls";
+  if ((ev?.leveragePlays ?? []).some((p) => !(lv?.leveragePlays ?? []).some((q) => q.id === p.id))) return "leveragePlays";
+  if (Object.entries(ev?.viewOfPlayer ?? {}).some(([who, pts]) => pts.some((pt) => !(lv?.viewOfPlayer?.[who] ?? []).some((q) => q.week === pt.week)))) return "viewOfPlayer";
+  if (!keysKept(ev?.returners, lv?.returners)) return "returners";
+  // secretBreakDay (ORW-698): the day the nightly break pass last ran only moves forward (a restore must not re-run a night it already ran).
+  if ((ev?.secretBreakDay ?? 0) > (lv?.secretBreakDay ?? 0)) return "secretBreakDay";
+  if (ev?.bedRush && ((lv?.bedRush?.log?.length ?? 0) < ev.bedRush.log.length || (lv?.bedRush?.tick ?? 0) < ev.bedRush.tick)) return "bedRush";
+
+  return null;
+}
+
+export function sessionCoreIsSuperset(later: SessionSnapshot, earlier: SessionSnapshot): boolean {
+  return sessionCoreSupersetViolation(later, earlier) === null;
+}
+
+/**
+ * ORW-800: a save written while the meet-the-cast circle was already running but before it was armed (a game with no house tour, written by code that only armed on the tour's branch) has a toast stage and no `introduced` record.
+ * Loading it must arm the circle and keep what the player already saw: everyone who has already spoken in the toast (never the host) is introduced, in the order they spoke. Superset by construction: nothing a save held is
+ * dropped, and an armed record (even an empty one) is never touched. Returns the ids to introduce, or undefined when there is nothing to arm (already armed, not in the toast, no premiere).
+ */
+export function retroArmedIntroductions(pe: { stage: string; spoke: readonly string[]; introduced?: readonly string[] } | undefined): string[] | undefined {
+  if (!pe || pe.stage !== "toast" || pe.introduced !== undefined) return undefined;
+  return pe.spoke.filter((id, i, all) => id !== "host" && all.indexOf(id) === i);
 }

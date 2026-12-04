@@ -239,7 +239,7 @@ def test_transactional_adopt_or_regenerate_never_grafts_a_closed_facet_conflict(
     """The skeleton (npc dict) grants NO ink; the first authored draft smuggles a tattoo into the
     biography. The regenerate attempt still can't clear it ⇒ the biography is DROPPED (adopt the
     skeleton), never committed beside a clean physicalCharacteristics block (never graft)."""
-    npc = _npc(1)
+    npc = {**_npc(1), "biography": "A seeded floor biography that the engine keeps when the writer omits its own."}
     calls = {"n": 0}
 
     async def llm_fn(messages):
@@ -304,3 +304,68 @@ def test_transactional_guard_adopts_the_regenerate_when_it_lands_clean():
     assert written_profiles[0].get("biography") == (
         "Years on the road built a name for themself long before the house. Every "
         "city taught them something new about performing for a crowd.")
+
+
+# ── ORW-464: a state per slot, distinct across the cast, on its own side stream ──────────────────
+
+def test_every_slot_gets_a_state_inside_its_region_and_a_cast_never_repeats_one():
+    for seed in range(60):
+        ledger = L.mint_facet_ledger(seed, 15)
+        states = [h["state"] for h in ledger]
+        assert all(h["state"] in L.REGION_STATES[h["region"]] for h in ledger), seed
+        assert len(set(states)) == 15, (seed, states)
+
+
+# ORW-1127: skin, hair and face are now dealt as one coherent look (tests/test_orw1127_coherent_look.py), so they are outside this isolation pin
+_LOOK_KEYS = ("state", "jobExamples", "skinToneCue", "hair", "lookGroup", "lookKind", "lookMixedWith", "lookSource", "hairTexture", "hairColour", "eyes", "faceFeature", "facialFeatures")
+
+
+def test_dealing_the_state_moves_no_other_dealt_value():
+    import hashlib
+    import json
+    h = hashlib.sha256()
+    for seed in (1, 2, 3, 77, 2026, 4242):
+        for hand in L.mint_facet_ledger(seed, 15):
+            h.update(json.dumps({k: v for k, v in hand.items() if k not in _LOOK_KEYS}, sort_keys=True).encode())
+    assert h.hexdigest() == "c6787c48c893490e3819292a5ec53b90d7729b41f3528c3fff59283d344aa6d6"  # equal to the hash over the same hands on main, less the look keys ORW-1127 now deals together
+
+
+def test_the_hand_names_the_state_and_the_taken_list_names_the_states_in_play():
+    ledger = L.mint_facet_ledger(5, 15)
+    assert f"in {ledger[0]['state']} ({ledger[0]['region']})" in L.render_hand(ledger[0])
+    taken = L.render_taken(ledger, exclude_index=0)
+    assert "home states taken:" in taken and ledger[0]["state"] not in taken.split("home states taken:")[1].split(".")[0]
+
+
+def test_a_card_that_already_has_a_hometown_gets_no_dealt_hometown_clause():
+    from src import orwell_cast_authoring as ca
+    ledger = L.mint_facet_ledger(5, 15)
+    hand = ledger[0]
+    assert "hometown:" in L.render_hand(hand) and "hometown:" not in L.render_hand(hand, hometown=False)
+    base = {"id": "npc:1", "name": "Namea Surnamea", "genderPresentation": "man", "age": 30, "vocation": "welder"}
+    with_town = ca.build_authoring_messages({**base, "hometown": "Macon, Georgia"}, hand=hand)[-1]["content"]
+    without = ca.build_authoring_messages(base, hand=hand)[-1]["content"]
+    assert "hometown: " + hand["townSize"] not in with_town and "vocation family:" in with_town
+    assert "hometown: " + hand["townSize"] in without
+
+
+
+# ── ORW-480: three ordinary example jobs per slot, inside the family, distinct across the cast, on their own side stream ──
+
+def test_every_slot_gets_three_distinct_example_jobs_inside_its_family_and_no_other_value_moves():
+    import hashlib
+    import json
+    h = hashlib.sha256()
+    for seed in (1, 2, 3, 77, 2026, 4242):
+        ledger = L.mint_facet_ledger(seed, 15)
+        examples = [j for hand in ledger for j in hand["jobExamples"]]
+        assert all(len(hand["jobExamples"]) == 3 for hand in ledger if hand["vocationFamily"] in L.FAMILY_JOBS)  # an outlier family has none
+        assert all(set(hand["jobExamples"]) <= set(L.FAMILY_JOBS[hand["vocationFamily"]]) for hand in ledger if hand["vocationFamily"] in L.FAMILY_JOBS)
+        for hand in ledger:
+            h.update(json.dumps({k: v for k, v in hand.items() if k not in _LOOK_KEYS}, sort_keys=True).encode())
+    assert h.hexdigest() == "c6787c48c893490e3819292a5ec53b90d7729b41f3528c3fff59283d344aa6d6"  # equal to the hash over the same hands on main, less the look keys ORW-1127 now deals together
+
+
+def test_the_hand_offers_the_example_jobs():
+    hand = L.mint_facet_ledger(5, 15)[0]
+    assert "for example " + hand["jobExamples"][0] in L.render_hand(hand)

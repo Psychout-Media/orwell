@@ -216,6 +216,39 @@ def test_the_card_prompt_and_scene_setting_are_not_ballots():
         assert not out, f"must pass: {t!r} -> {out}"
 
 
+# ORW-372: a nominee's name as a VOCATIVE opening a spoken line is not a ballot readout (real rehearsal 2026-11-15 shapes, roles for names)
+VOCATIVE_LINES = [
+    '@[Other Delta] "Nom Alpha. Before you go in \u2014 nothing heavy. I\'m not going to be the person who keeps you up."',   # another HG addressing a nominee
+    '@[Vetoer Gamma] "Nom Beta. Good \u2014 you\'re still up." He glances once at Other Delta, then back.',
+    '@[Other Delta] "Nom Alpha." Other Delta says it sharp and short, and then catches himself. "Nom Alpha, buddy, sit down."',  # closed quote + dialogue tag
+    '"Nom Beta. I\'ve been doing this work a long time."',
+]
+
+
+@pytest.mark.parametrize("line", VOCATIVE_LINES)
+def test_a_vocative_opening_a_longer_line_is_not_a_ballot_readout(line):
+    kept, out, _ = stripped(line + "\n", ev_sig())
+    assert not [o for o in out if "ballot" in o["reason"]], f"must pass: {line!r} -> {out}"
+    assert kept == line + "\n"
+
+
+@pytest.mark.parametrize("line", [
+    '@[Hoh Person] "Nom Alpha."\n\nThe name lands.',                 # standalone, closed, newline
+    '"Nom Beta."\nThe room holds its breath.',
+    '"Nom Alpha." The host turns the next ballot over.',              # closing wrapper + narration that is not a dialogue tag
+    '@[Hoh Person] "Nom Alpha."',
+])
+def test_a_standalone_bare_name_reveal_line_is_still_stripped_before_any_ballot(line):
+    kept, out, _ = stripped(line + "\n", ev_sig())
+    assert [o for o in out if "ballot" in o["reason"]], f"must strip: {line!r}"
+
+
+def test_vocative_lines_behave_as_before_once_ballots_are_revealed():
+    s = sig(phase="eviction", nomNames=["Nom Alpha", "Nom Beta"], evictionBallots=3, pending=None)
+    for line in VOCATIVE_LINES + ['@[Hoh Person] "Nom Alpha."']:
+        assert not [o for o in stripped(line + "\n", s)[1] if "ballot" in o["reason"]]
+
+
 def test_a_bare_name_line_is_not_a_ballot_outside_the_eviction_phase():
     kept, out, _ = stripped('@[Hoh Person] "Nom Alpha."\n', sig(phase="veto-competition", evictionBallots=0))
     assert not out
@@ -509,3 +542,101 @@ def test_a78_the_positive_depends_on_its_own_cue_not_on_a_shadowing_one(monkeypa
     monkeypatch.setattr(rc, "_CUES", [c for i, c in enumerate(rc._CUES) if i != idx])
     _, out_without, _ = stripped(pos, sig(**pos_kw))
     assert not out_without, f"cue #{idx} ({label}) is shadowed by another cue (the sentence is still stripped without it): remove the dead cue"
+
+
+# ORW-437 (review of #2650): dialogue-tag grammar and the physical-line tail
+@pytest.mark.parametrize("line", [
+    '@[Other Delta] "Nom Alpha." Other Delta replies, flat. "Sit down."',          # replies
+    '@[Other Delta] "Nom Alpha." The host answers it sharply. "Sit down."',        # the host + answers
+])
+def test_more_dialogue_tags_keep_the_vocative_exemption(line):
+    kept, out, _ = stripped(line + "\n", ev_sig())
+    assert not [o for o in out if "ballot" in o["reason"]], f"must pass: {line!r} -> {out}"
+
+
+def test_a_readout_without_end_punctuation_is_not_paired_with_the_next_line():
+    # the unit ends its own physical line; the next line's words (a dialogue tag shape) must not turn it into a vocative
+    kept, out, _ = stripped('@[Hoh Person] "Nom Alpha"\nshe sighs and looks away.\n', ev_sig())
+    assert [o for o in out if "ballot" in o["reason"]]
+
+
+def test_a_capitalised_pronoun_after_a_quoted_name_is_not_a_dialogue_tag_in_a_ballot_phase():
+    # a phantom readout must not slip through ("@[Hoh Person] \"Nom Alpha.\" She sets the slip aside."): left for Ryne on ORW-437
+    kept, out, _ = stripped('@[Hoh Person] "Nom Alpha." She sets the slip aside.\n', ev_sig())
+    assert [o for o in out if "ballot" in o["reason"]]
+
+
+# ORW-772 (2): when only a LATER sentence of a multi-sentence quote is stripped, the quote the earlier kept sentence opened still closes, and the raw round buffer (edited from the reported units) equals the emitted text.
+_SIG_772 = {"phase": "nominations", "hohName": "Alex Reed", "vetoHolderName": None, "nomNames": [], "activeNames": ["Alex Reed", "Jordan Lee", "Sam Cole"], "evictedNames": [], "playerName": "Pat Kim"}
+
+
+def _mirror(text, stripped):
+    """What the caller does to the raw round buffer: erase each reported unit once, in order."""
+    out = text
+    for u in stripped:
+        i = out.find(u["unit"])
+        if i >= 0:
+            out = out[:i] + out[i + len(u["unit"]):]
+    return out
+
+
+def _balanced(t):
+    return t.count('"') % 2 == 0 and t.count("“") == t.count("”")
+
+
+def test_a_later_sentence_stripped_from_a_quote_leaves_it_closed_and_the_mirror_equal():
+    from src import role_claims as rc
+    for text in (
+        'Jordan leans in. "We keep this quiet. Sam Cole is the Head of Household this week."',
+        'Jordan leans in. "We keep this quiet. Sam Cole is the Head of Household this week."\n\nThen the room moves on.',
+        'Jordan leans in. “We keep this quiet. Sam Cole is the Head of Household this week.”\n\nThen.',
+    ):
+        kept, stripped, _ = rc.screen_role_units(text, _SIG_772, None)
+        assert stripped, f"positive control: a sentence was stripped from {text!r}"
+        assert "Head of Household" not in kept
+        assert _balanced(kept), f"an unclosed quote mark was left: {kept!r}"
+        assert kept == _mirror(text, stripped), "emitted text and the mirrored raw buffer stay equal"
+
+
+def test_a_stripped_first_sentence_that_opened_the_quote_still_takes_its_closer_with_it():
+    from src import role_claims as rc
+    text = 'Jordan leans in. "Sam Cole is the Head of Household this week." Then the room moves on.'
+    kept, stripped, _ = rc.screen_role_units(text, _SIG_772, None)
+    assert stripped and _balanced(kept) and "Head of Household" not in kept
+    assert kept == _mirror(text, stripped)
+
+
+# ── ORW-1258: a room is a place, not a title (invented sentences) ─────────────────────────────────────────────────
+_ROOM_SIG = dict(phase="nominations", hohName="Hoh Person", nomNames=[])
+_OCCUPANCY = [
+    "The HOH room is yours alone for the moment.",
+    "The HOH room is all yours while she is out.",
+    "The HOH room's yours for now, and the door is open.",
+    "The HOH room is yours to wander, and the bed is made.",
+    "The HOH room is yours alone, and it is very quiet.",
+]
+_FALSE_TITLE = [
+    "The power is yours.",
+    "The crown is yours now.",
+    "You are the Head of Household.",
+    "Your reign as Head of Household begins.",
+    "You won Head of Household.",
+]
+
+
+@pytest.mark.parametrize("text", _OCCUPANCY)
+def test_orw1258_room_occupancy_is_not_a_title_claim(text):
+    kept, out, _ = stripped(text, sig(**_ROOM_SIG))
+    assert out == [] and kept == text
+
+
+@pytest.mark.parametrize("text", _FALSE_TITLE)
+def test_orw1258_false_title_claim_is_still_caught(text):
+    _, out, _ = stripped(text, sig(**_ROOM_SIG))
+    assert out and "HOH is not Player Epsilon" in out[0]["reason"]
+
+
+def test_orw1258_true_title_claim_by_the_holder_passes():
+    for text in ("You are the Head of Household.", "The power is yours."):
+        kept, out, _ = stripped(text, sig(**{**_ROOM_SIG, "hohName": "Player Epsilon"}))
+        assert out == [] and kept == text

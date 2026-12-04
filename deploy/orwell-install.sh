@@ -141,7 +141,7 @@ node22() {
 checkout() {
   step "checkout orwell -> ${APP_DIR}"
   # init+fetch+reset (not clone): ${APP_DIR} may already hold data/.env (the seeded GIT_TOKEN) —
-  # clone refuses a non-empty dir. The credential helper above supplies auth on a private repo.
+  # clone refuses a non-empty dir. The credential helper above supplies the deploy token (the repo is public, ORW-426, but the deploy path still authenticates).
   if [[ ! -d "${APP_DIR}/.git" ]]; then
     mkdir -p "$APP_DIR"
     git -C "$APP_DIR" init -q
@@ -162,6 +162,9 @@ checkout() {
 build_engine() {
   step "build engine"
   cd "$APP_DIR"
+  # ORW-229: skip onnxruntime-node's GPU (CUDA / TensorRT) provider download — the engine's fastembed runs on the
+  # CPU runtime that ships in the package (same as orwell-update.sh; an operator's explicit value still wins).
+  export ONNXRUNTIME_NODE_INSTALL="${ONNXRUNTIME_NODE_INSTALL:-skip}"
   npm ci
   # Engine contract (provided by the implementer): `npm run build` + `npm start`. Verify it's
   # present before building, so a not-yet-runnable checkout fails clearly instead of
@@ -268,6 +271,10 @@ write_config() {
       # (the player token is refused there); the front-end sends it on admin calls only.
       echo "# admin/God-Mode secret: required on /admin/* (the player token is refused there)"
       echo "ORWELL_ENGINE_ADMIN_TOKEN=$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+      # ORW-1173: the ops-script secret (/api/admin/ops/*). Unset, the front-end mints a random per-process
+      # token and no outside script can authenticate. Minted once here; orwell-update.sh backfills older boxes.
+      echo "# ops-script secret: the front-end's internal token for /api/admin/ops/* (never printed)"
+      echo "ORWELL_INTERNAL_TOKEN=$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
       # engine save dir — pin it INSIDE data/ so saves live where docs, update, and the
       # factory-reset script all expect (the engine default is ./.orwell-data, which hid the
       # save outside data/ and made factory-reset miss it). Preserved across updates (data/ is

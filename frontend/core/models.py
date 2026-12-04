@@ -21,6 +21,67 @@ def set_session_manager(manager: "SessionManager"):
     _session_manager = manager
 
 
+# ORW-187 - the persisted transcript keeps the FULL engine result of a few read tools in `tool_events[].engine_result` for ADMIN investigation only. Every non-admin serializer
+# (the history routes, `ChatMessage.to_dict`, the SSE `metrics` event, the provider context) goes through `public_metadata`, which keeps ONLY these tool-event fields (a whitelist,
+# so a new admin-only field is private by default). The admin transcript export reads the stored metadata directly and is the only reader of `engine_result`.
+PUBLIC_TOOL_EVENT_FIELDS = frozenset({
+    "round", "tool", "command", "output", "exit_code", "error",
+    "image_url", "image_id", "image_prompt", "image_model", "image_size", "image_quality",
+    "doc_id", "doc_title", "diff",
+})
+
+
+def public_tool_events(events: Any) -> list:
+    """Whitelist each tool event down to its public fields. Server-written tool events are always a list of dicts, so anything else
+    (a dict, a string, a non-dict entry) can only be client-supplied and is dropped, never passed through (review of #2248: a non-list
+    `tool_events` used to reach storage unchanged and the admin export, carrying a forged `engine_result`)."""
+    if not isinstance(events, list):
+        return []
+    return [{k: v for k, v in e.items() if k in PUBLIC_TOOL_EVENT_FIELDS} for e in events if isinstance(e, dict)]
+
+
+# ORW-482 - metadata keys only the ADMIN transcript export may read: the engine results of calls the front end made itself (the forced casting finalize). Dropped by `public_metadata` and never client-writable.
+ADMIN_ONLY_METADATA_KEYS = frozenset({"admin_engine_results"})
+
+
+def public_metadata(metadata: Any) -> Any:
+    """A copy of message `metadata` that is safe for a non-admin reader: `tool_events` are whitelisted and the admin-only keys are dropped. The stored metadata is never mutated.
+    Also the INBOUND sanitizer: a client-supplied `engine_result` (or `admin_engine_results`) can never be stored (`add_message`)."""
+    if not isinstance(metadata, dict):
+        return metadata
+    if "tool_events" not in metadata and not (ADMIN_ONLY_METADATA_KEYS & metadata.keys()):
+        return metadata
+    out = {k: v for k, v in metadata.items() if k not in ADMIN_ONLY_METADATA_KEYS}
+    if "tool_events" in out:
+        out["tool_events"] = public_tool_events(metadata.get("tool_events"))
+    return out
+
+
+# Server-owned metadata keys a CLIENT may never write (they feed the admin forensic ledger): dropped from any client-supplied metadata merge.
+SERVER_OWNED_METADATA_KEYS = frozenset({"tool_events", "admin_engine_results"})
+
+
+def client_metadata_update(update: Any) -> dict:
+    """The part of a client-supplied metadata UPDATE that may be merged into a stored message: everything except the server-owned keys (`tool_events`, hence `engine_result`).
+    A non-dict update merges nothing."""
+    if not isinstance(update, dict):
+        return {}
+    return {k: v for k, v in update.items() if k not in SERVER_OWNED_METADATA_KEYS}
+
+
+def current_season_rows(history):
+    """ORW-1051: the rows of the NEWEST season in a chat: from the newest row stamped `metadata.season_start` to the end
+    (the whole list when no row carries the stamp). The older rows stay stored and viewable; only prompt-side readers
+    (the narrator's window, the day summaries, the week-chapter check) use this slice. Works on ChatMessage or dict rows."""
+    rows = list(history or [])
+    for i in range(len(rows) - 1, -1, -1):
+        m = rows[i]
+        md = (m.get("metadata") if isinstance(m, dict) else getattr(m, "metadata", None)) or {}
+        if isinstance(md, dict) and md.get("season_start"):
+            return rows[i:]
+    return rows
+
+
 @dataclass
 class ChatMessage:
     """A single chat message."""
@@ -31,10 +92,11 @@ class ChatMessage:
     client_msg_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        """Convert to dict for API responses."""
+        """Convert to dict for API responses AND the provider context (`Session.get_context_messages`).
+        The metadata is the PUBLIC projection: admin-only fields (ORW-187 `engine_result`) never leave through here."""
         result = {"role": self.role, "content": self.content}
         if self.metadata:
-            result["metadata"] = self.metadata
+            result["metadata"] = public_metadata(self.metadata)
         return result
 
     def get(self, key: str, default=None):
@@ -97,6 +159,7 @@ class Session:
     def get_context_messages(
         self, exclude_phases: Optional[set] = None,
         exclude_pre_game: bool = False,
+        current_season_only: bool = True,
     ) -> List[Dict[str, Any]]:
         """Get messages in format for LLM API.
 
@@ -128,19 +191,31 @@ class Session:
         ``"game"``-stamped turn (the boundary, by sequence) that is not itself a
         live turn — so any UNSTAMPED pre-game turn is treated as casting and
         excluded structurally, even if its ``"casting"`` stamp was never written.
+
+        ``current_season_only`` (ORW-718): a game reset keeps the chat, so an earlier season's rows sit above the new
+        season's casting interview. The line that opens the new season carries ``metadata.season_start``; with this
+        flag the context starts at the NEWEST such line, so no earlier season's names reach the model. No marker
+        (the common case) leaves the context exactly as before.
+
+        ORW-1206: ON BY DEFAULT. Every reader that hands this list to a model (the narrator, the memory and skill
+        extractors, the background-job continuation, the session-to-session ask) gets the current season only; a
+        caller that needs every stored row (a fork copies the chat by position) passes ``current_season_only=False``.
         """
         phases = exclude_phases or set()
+        history = self.history
+        if current_season_only:
+            history = current_season_rows(history)
         # #530: the season-start boundary = the first live ("game") turn. Everything in scroll
         # order before it is pre-game (casting / OOC setup), regardless of whether each turn got
         # its per-message stamp. Index-based so it survives a stamp miss AND a DB reload.
         boundary = -1
         if exclude_pre_game:
-            for i, msg in enumerate(self.history):
+            for i, msg in enumerate(history):
                 if (msg.metadata or {}).get("phase") == "game":
                     boundary = i
                     break
         result: List[Dict[str, Any]] = []
-        for i, msg in enumerate(self.history):
+        for i, msg in enumerate(history):
             md = msg.metadata or {}
             if md.get("source") == "slash":
                 continue

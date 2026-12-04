@@ -6,6 +6,7 @@ All modules should import from here instead of accessing files directly.
 """
 
 import os
+import re
 import json
 import time
 import logging
@@ -33,6 +34,9 @@ DEFAULT_SETTINGS = {
     # ADR 0006 - the in-game time-of-day clock + nightly sleep economy (the engine's ORWELL_TIME_OF_DAY).
     # ON by default; the settings switch flips it on the LIVE engine (admin setTimeOfDay) with no restart.
     "time_of_day_enabled": True,
+    # ORW-377 - "zero clocks in the house": the narrator and houseguests say the PART OF THE DAY, never a clock time, and a clock-time sentence is dropped before the player sees it. Presentation only (the engine
+    # keeps its internal clock for the schedule, sleep and bedtime). ON by default; read per call, so flipping it needs no restart. OFF => the clock is shown and nothing is dropped, exactly as before.
+    "zero_clocks": True,
     # #1154 / ADR 0016 §D - FORCE the engine call (tool_choice) at the closed-set, ENGINE-OWNED beats
     # where a missed call is catastrophic: runCompetition (read the comp winner) at a competition phase
     # and advanceGame at a stalled ceremony/eviction advance-phase (incl. the goodbye-message/eviction
@@ -42,6 +46,16 @@ DEFAULT_SETTINGS = {
     # falling back to the spontaneous call + the reactive belts (stall-nudge, forced advanceGame,
     # _auto_record_scene) exactly as before this feature.
     "force_tool_choice_at_beats": True,
+    # ORW-1235 (owner ruling 2026-12-01, "hold until checked"): a game turn's narrator prose is held server-side until the whole reply has passed the pre-display checks, then delivered
+    # whole (nothing the player reads is later cut or swapped). ON by default; OFF streams prose as it is generated (the fallback, one step, read per turn).
+    "game_hold_until_checked": True,
+    # ORW-1249 (contract step 4): ONE check of the whole held reply before display, with a rewrite and the plain line (module `one_check`). OFF by default; it means something only for a game turn with `game_hold_until_checked` on (`one_check_active` in agent_loop).
+    "game_one_check": False,
+    # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
+    # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
+    "act_first_enabled": True,
+    # ORW-1011 C3: commit scene records and planned houseguest moves from a pre-reply plan (the belts stay as the fallback). ON by default (ORW-1242); the env flag ORWELL_COMMIT_FROM_PLAN=0 turns it off.
+    "commit_from_plan_enabled": True,
     # #1782 — the veto-ceremony DECIDE→COMMIT→VOICE micro-call pipeline.
     # OFF by default; this is the runtime KILL-SWITCH so the pipeline can be disabled
     # without a redeploy. OFF ⇒ the veto-ceremony handler runs exactly as today (no
@@ -72,14 +86,34 @@ DEFAULT_SETTINGS = {
     # into a player-visible surface (audit 2026-10-25 Tier 1 #10, option (b)). Presentation-only: no balance
     # or game-state effect either way.
     "offscreen_texture_enrichment": False,
-    # OOB default image model. OpenRouter is the default provider and serves Google's Gemini
-    # flash-image models via /chat/completions; gemini-3.1-flash-image is the out-of-box pick —
+    # OOB default image model (ORW-362, Kevin 2026-11-14): OpenAI GPT Image 2.6 Sunburst via OpenRouter's
+    # Image API (POST /api/v1/images; see orwell_portraits._generate_via_openrouter_images). If that call
+    # fails, the one portrait falls back to google/gemini-3.1-flash-image on /chat/completions. Rollback:
+    # set image_model back to google/gemini-3.1-flash-image. Background on the Gemini pick it replaced:
+    # OpenRouter serves Google's Gemini
+    # flash-image models via /chat/completions; gemini-3.1-flash-image was the out-of-box pick —
     # newest-generation Gemini photorealism at ~current-default cost (~1.2x gemini-2.5-flash-image,
     # ~4x cheaper than gemini-3-pro-image), and it does reference-image identity-carry on the same key.
     # (Overridable in Settings → Image generation; the "Auto-detect" option resolves to the same
     # family — see IMAGE_AUTODETECT_CANDIDATES in src/ai_interaction.py.)
-    "image_model": "google/gemini-3.1-flash-image",
+    "image_model": "openai/gpt-image-2.6-sunburst",
     "image_quality": "medium",
+    # ORW-378: portraits generated at once (new casts, backfills, the background upgrader). Clamped 1-4
+    # where read (orwell_portraits.portrait_parallel); a provider 429 drops a run to one at a time.
+    "portrait_parallel": 3,
+    # ORW-384: deepseek-flash (DeepSeek API only, never another provider) checks every new NPC cast photo; one re-shoot fixes a failure. Fails open.
+    "portrait_check_enabled": True,
+    # Casting in the background: the most check-driven re-shoots one face may get (the in-pass one plus the upgrader's).
+    # ORW-1205 (Kevin 2026-12-01): 1, the in-pass re-shoot only (one retry per NPC per season); 0 turns them off.
+    "portrait_check_reshoot_cap": 1,
+    # ORW-1337: how many cast-authoring model calls run at once (the concurrency trial, 2 toward 5 on the DeepSeek API;
+    # clamped 1..8). 4 halves the 15-card wall measured at 2; each run logs a `[cast-authoring] trial:` line to compare.
+    "cast_author_concurrency": 4,
+    # ORW-1205: the most cast photos one season may generate (all paths; the player's own photo is outside it).
+    "portrait_season_image_budget": 20,
+    "portrait_gemini_fallback": False,  # ORW-480: allow the Gemini chat route when GPT Image fails (off: a fallback image can carry a visible watermark)
+    "portrait_brief_enabled": True,  # ORW-480: per-person authored shot briefs for cast photos (on: the shot cards alone gave the 11-17 cast its costumes and look-alikes)
+    "portrait_check_model": "deepseek-flash",
     "vision_model": "",
     "vision_enabled": True,
     # Ordered fallback chain for the Vision model (image analysis, OCR, tagging).
@@ -275,7 +309,9 @@ DEFAULT_SETTINGS = {
         # alongside even a little reasoning. 3000 = the comfortable floor for the whole JSON object.
         # (background-authoring is non-reasoning structured extraction, not a reasoning-headroom
         # concern, so a literal cap here is safe — unlike narration/casting above.)
-        "background-authoring": 3000,
+        # ORW-1025: 3000 → 6000. A card in the current format hit finish_reason=length at 3000 on every
+        # cast (prod 2, dev 8 in 14 days) and paid a second call at the doubled 6000; start at the size that fits.
+        "background-authoring": 6000,
     },
     # Owner directive 2026-07-11 — the cast-authoring MODEL ROUTING knob (sibling of the per-class
     # budgets above): which model class serves the cast-authoring call class. "narration" (default)
@@ -326,12 +362,12 @@ DEFAULT_SETTINGS = {
     # no fallback, so a large prompt never cold-cache-misses on a fallback; small calls keep
     # fallbacks on for availability. Per-session stickiness (the `user` field) is always on.
     "token_pin_threshold_tokens": 0,
-    # ADR 0010 / feature 0069 slice D — opt-in non-degradation context tiering. False (default) keeps
+    # ADR 0010 / feature 0069 slice D — non-degradation context tiering. ON by default (ORW-266, "built means on"); False keeps
     # the lean budget (auto-derived, capped at agent_input_token_hard_max) => byte-identical. True lets
     # a long game GROW its input budget toward the model window (~0.85x) BEFORE older turns are trimmed
     # away, so history is kept (mandate #4) instead of lost to lossy compaction. Costs more on long
     # games (watch the token-economy meter); only helps on large-context models.
-    "context_tiering_enabled": False,
+    "context_tiering_enabled": True,
     # ADR 0010 / feature 0069 slice C — an OpenRouter `provider` routing object sent on live-game
     # calls (https://openrouter.ai/docs/guides/routing/provider-selection). A free-form dict of the
     # documented fields — e.g. {"sort": "throughput"}, {"order": ["deepinfra/turbo"],
@@ -574,6 +610,44 @@ GAME_UI_CONTROL_SECTION = (
 _GAME_BUILD_FALSEY = {"0", "false", "no", "off", ""}
 
 
+def world_first_enabled() -> bool:
+    """World first (ORW-1247, turn-contract step 2): the turn order where the world settles before the narrator's prompt is built. ON by default for the shipped game (Ryne accepted the
+    turn contract and lifted the feature freeze, 2026-12-03: built means on); ``ORWELL_WORLD_FIRST=0|false|no|off`` turns it off, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read ONLY here: the engine reads no environment for it, the front end passes the per-turn opt-in (`worldFirst`) on the calls that
+    open a turn, so a headless, calibration or seeded driver (which never passes it) takes exactly the paths it always did. Read per call so an operator can flip it without a restart."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    raw = os.getenv("ORWELL_WORLD_FIRST")
+    return raw is None or raw.strip().lower() not in _GAME_BUILD_FALSEY
+
+
+def world_first_startup_line() -> str:
+    """ORW-1247: the one startup log line that says whether world first is on and where that came from, so the deployed state can be read from the journal without
+    reading a box's .env. Booleans and a source word only, never a value: ``world_first=on|off (source: default|env)``. ``env`` means ORWELL_WORLD_FIRST or
+    ORWELL_FLAGS_OFF is set in the environment (either can decide it); ``default`` means neither is, so the shipped default (on) stands."""
+    from_env = os.getenv("ORWELL_WORLD_FIRST") is not None or str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on")
+    return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
+
+
+def reading_call_enabled() -> bool:
+    """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, OFF by default and separate from world first: it goes live only in its own change, after the corpus run on dev
+    passes the 98 percent gate. ``ORWELL_READING_CALL=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_READING_CALL", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+_FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
+_FELT_MINUTES_SENTENCE = re.compile(r"Always set `feltMinutes` [^.]*\. ")  # the one prose sentence that asks for it
+
+
+def without_felt_minutes_text(text: str) -> str:
+    """World first (TC-2.2): the narrator and the extraction models never set or propose the clock. Under ``world_first_enabled()`` return an instruction text with its ``"feltMinutes":<...>`` field
+    description removed (the rest of the JSON shape is untouched); with the setting off return ``text`` itself, byte for byte."""
+    if not world_first_enabled():
+        return text
+    return _FELT_MINUTES_SENTENCE.sub("", _FELT_MINUTES_FIELD.sub("", text))
+
+
 def game_build_enabled() -> bool:
     """The game build is ON by default for this product. ORWELL_GAME_BUILD=0 (or the
     deprecated BBAI_GAME_BUILD fallback) turns it off to expose the full workspace for
@@ -586,24 +660,20 @@ def game_build_enabled() -> bool:
     return raw.strip().lower() not in _GAME_BUILD_FALSEY
 
 
-_WS_TRANSPORT_TRUTHY = {"1", "true", "yes", "on"}
+def zone_follows_player_enabled() -> bool:
+    """ORW-1357: ON by default. In a room with zones (the yard) the player's own zone follows the player: the web tier calls the engine's `joinConversation`
+    once per live player message, before the briefing is built. ORWELL_ZONE_FOLLOWS_PLAYER=0 (or false/no/off) turns it off. Read per call, so flipping it needs no restart."""
+    raw = os.getenv("ORWELL_ZONE_FOLLOWS_PLAYER")
+    if raw is None:
+        return True
+    return raw.strip().lower() not in _GAME_BUILD_FALSEY
 
 
 def ws_transport_enabled() -> bool:
-    """WebSocket Phase-1 transport (ADR 0017/0018) — default ON (turned on 2026-07-10).
-
-    When enabled the page emits body[data-ws-transport="1"], which the client
-    (orwellWs.js) reads to attempt the WS upgrade; a client that cannot upgrade falls
-    back to the existing SSE/poll stack automatically (permanent path). Turn-on gate:
-    the two-window mirror-parity WS leg was verified PASS end to end (#1353 — WS engages
-    with a valid perTabId hello, the peer uses the live incremental renderer; #1349 CSWSH
-    Origin guard in place). ORWELL_WS_TRANSPORT is read from the environment as the
-    operator lever: unset ⇒ ON (default); an explicit off/0/false/no ⇒ OFF (rollback to
-    the SSE/poll stack — just an env edit + restart, no code change)."""
-    raw = os.getenv("ORWELL_WS_TRANSPORT")
-    if raw is None:
-        return True
-    return raw.strip().lower() in _WS_TRANSPORT_TRUTHY
+    """WebSocket transport (ADR 0017/0018). ORW-44 S4b2: the game build is WebSocket-ONLY (Ryne, "Drop it": no long-poll fallback),
+    so this is simply the game build. The ``ORWELL_WS_TRANSPORT`` rollback flag is gone; the non-game build keeps the SSE/poll stack and
+    never attempts the upgrade. When True the page emits body[data-ws-transport="1"], which orwellWs.js reads."""
+    return game_build_enabled()
 
 
 def is_feature_enabled(name: str, *, features: dict | None = None) -> bool:

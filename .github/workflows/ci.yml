@@ -5,9 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    # ORW-218 (two-tier CI): `ready_for_review` starts the full run when a draft is marked ready. (Label events are deliberately NOT triggers: every label
-    # change would cancel and restart the in-flight run. A `full-ci` label is read on the next push, reopen or ready_for_review.)
-    types: [opened, synchronize, reopened, ready_for_review]
+    # ORW-413 (one run per PR): a draft runs the FULL suite too, so marking it ready starts no second run: `ready_for_review` is deliberately NOT a trigger (it would
+    # cancel the in-flight run and start the same one again). Label events are not triggers either: every label change would cancel and restart the in-flight run.
+    types: [opened, synchronize, reopened]
   # The coming merge queue (ORW-226): always the full suite.
   merge_group:
     types: [checks_requested]
@@ -20,10 +20,10 @@ on:
 permissions:
   contents: read
 
-# TWO TIERS (ORW-218). Draft PRs run only the FAST tier: `changes`, typecheck + build (`test`, BDD skipped), `test-unit`, `fe-unit`. Everything else (the HEAVY tier:
-# BDD, coverage*, heavy-sims, smoke, fe-browser-tests, fe-browser, fe-responsive, mirror-parity, a11y-matrix) runs on a non-draft PR, a draft labelled `full-ci`, a push to
-# main and a merge_group. `ci-gate` FAILS CLOSED for a draft without the label (and for any applicable job that was skipped when it should have run), so a
-# fast-tier result can never be merged. Non-draft PRs, main and the merge queue behave exactly as before.
+# ONE RUN PER PR (ORW-413, amending ORW-218's two tiers). ORW-218 ran only a fast tier on a draft and the full suite when the PR was marked ready, so every PR paid
+# two runs (a draft was red at `ci-gate` by design). Now every PR, draft or not, runs the full suite once; marking a draft ready starts nothing. The `full` output of
+# `changes` is therefore always `true` today (it stays as the one switch a later change can use to narrow a PR run), and `ci-gate` keeps its fail-closed rules: a job
+# that applies to the change and was SKIPPED fails the gate, and so would a `full=false` run (it can never be merged on a partial result).
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   # Never cancel on main: each merge was cancelling the previous run (19 of 39 in 24h), so main rarely finished a verdict.
@@ -54,6 +54,7 @@ jobs:
   #   - an engine PR runs `test`/`coverage`/`heavy-sims` (frontend skips); etc.
   #
   # The booleans:
+  #   (the mapping itself is ci/path-lanes.sh, ORW-1044: any path it does not recognise runs EVERY lane; the list below is a summary)
   #   engine   — src/tests/features + the build/test config + this workflow → gates `test`, `coverage`.
   #   frontend — frontend/** + this workflow                                → gates `frontend`.
   #   deploy   — src/** + frontend/** + deploy/** + this workflow           → gates `smoke` (boots both).
@@ -74,6 +75,11 @@ jobs:
       fe_render: ${{ steps.filter.outputs.fe_render }}
       web: ${{ steps.filter.outputs.web }}
       full: ${{ steps.tier.outputs.full }}
+      reuse: ${{ steps.verdict.outputs.reuse }}
+      proved_by: ${{ steps.verdict.outputs.proved_by }}
+      proof_key: ${{ steps.reuse.outputs.key }}
+      tree: ${{ steps.reuse.outputs.tree }}
+      wf: ${{ steps.reuse.outputs.wf }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,19 +87,47 @@ jobs:
           persist-credentials: false
           # Full history: the diff base (ci/resolve-base.sh) is the PR base sha, the merge_group base_sha or the push `before`, all of which must be local.
           fetch-depth: 0
-      - name: CI tier (fast tier for a draft PR without the full-ci label; full otherwise)
+      - name: CI tier (ORW-413, always the full suite, drafts included)
         id: tier
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          IS_DRAFT: ${{ github.event.pull_request.draft }}
-          HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: echo "full=true" >> "$GITHUB_OUTPUT"
+      # ── RESULT REUSE (ORW-413 PR 2) ─────────────────────────────────────────────────
+      # A green `ci-gate` on a pull request leaves a small marker in the Actions cache, keyed by the hash of the TESTED TREE (`git rev-parse HEAD^{tree}` of the merge ref: exactly
+      # the code the jobs ran, so a no-op rebase or a re-run of the same commit has the same key) and by the hash of this workflow file (the tree already contains the file; the
+      # explicit hash makes a workflow edit visibly a new key). A run whose marker exists skips every other job and `ci-gate` passes with a line naming the run that proved the
+      # tree. It can never pass an untested tree: the key is the tree, the marker is written only by `record-proof`, which runs only when `ci-gate` succeeded in a run that reused
+      # nothing (so every applicable job really ran), and reuse is read only on pull requests (a push to main and the merge queue always run everything). A cache entry is scoped to
+      # the PR's own ref, so the reuse is for re-runs and no-op rebases of the same PR.
+      - name: tested-tree key
+        id: reuse
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ] && [ "$IS_DRAFT" = "true" ] && [ "$HAS_LABEL" != "true" ]; then
-            echo "full=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::draft PR: fast tier only (changes, typecheck+build, test-unit, fe-unit). Mark it ready for review, or add the full-ci label and push, for the full suite."
-          else
-            echo "full=true" >> "$GITHUB_OUTPUT"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          wf="$(git hash-object .github/workflows/ci.yml)"
+          { echo "tree=$tree"; echo "wf=$wf"; echo "key=ci-proof-v1-$tree-$wf"; } >> "$GITHUB_OUTPUT"
+      - name: restore the proof marker (pull requests only)
+        id: proof
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: .ci-proof
+          key: ${{ steps.reuse.outputs.key }}
+      - name: reuse verdict
+        id: verdict
+        env:
+          HIT: ${{ steps.proof.outputs.cache-hit }}
+          TREE: ${{ steps.reuse.outputs.tree }}
+          WF: ${{ steps.reuse.outputs.wf }}
+        run: |
+          reuse=false; proved_by=""
+          # Trust nothing in the restored file but an exact match: line 1 a run URL of this repo, line 2 this tree, line 3 this workflow hash.
+          if [ "$HIT" = "true" ] && [ -f .ci-proof/run ] && [ "$(wc -l < .ci-proof/run)" -eq 3 ]; then
+            l1="$(sed -n 1p .ci-proof/run)"; l2="$(sed -n 2p .ci-proof/run)"; l3="$(sed -n 3p .ci-proof/run)"
+            if [[ "$l1" =~ ^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+$ ]] && [ "$l2" = "$TREE" ] && [ "$l3" = "$WF" ]; then
+              reuse=true; proved_by="$l1"
+              echo "::notice title=Result reused::this exact tree ($TREE) already passed the full suite in $proved_by; every job is skipped and ci-gate passes on that proof"
+            fi
           fi
+          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
+          echo "proved_by=$proved_by" >> "$GITHUB_OUTPUT"
       - name: detect changed paths
         id: filter
         env:
@@ -115,59 +149,34 @@ jobs:
           fi
           echo "Changed files:"; echo "$changed" | sed 's/^/  /'
 
-          # Helper: does any changed file match the given ERE?
-          matches() { echo "$changed" | grep -qE "$1"; }
+          # ORW-1044: the path -> lane mapping lives in ONE pure script, ci/path-lanes.sh (every rule, the PR-only narrowing, and the "unknown path runs everything" default are
+          # documented there; table-tested in tests/unit/ciLanes.test.ts). It reads the changed paths on stdin and prints `lane=true|false`, one per line.
+          bash ci/path-lanes.sh <<<"$changed" | tee -a "$GITHUB_OUTPUT" | sed 's/^/==> /'
 
-          # `ci/` (the scripts this workflow runs, e.g. ci/resolve-base.sh) counts like this workflow file in EVERY filter: a change to them must run
-          # everything (ORW-218 review), never skip every lane.
-          # ENGINE: TS sources, all tests, BDD step code (features/) AND the Gherkin itself — the .feature
-          # files live under docs/features/, so a scenario-only edit must still run the BDD gate (BDD PAT-6),
-          # the build/test config, this workflow. (Deliberately matches EVERY .feature, including spec-only ones
-          # cucumber.cjs does not execute: cheap insurance, and a later wiring into cucumber.cjs can't slip through.)
-          ENGINE_RE='^(src/|tests/|features/|docs/features/.*\.feature$|package\.json$|package-lock\.json$|tsconfig.*\.json$|vitest\.config\.ts$|cucumber\.cjs$|\.github/workflows/ci\.yml$|ci/)'
-          # FRONTEND: the vendored Python app + this workflow.
-          FRONTEND_RE='^(frontend/|\.github/workflows/ci\.yml$|ci/)'
-          # DEPLOY: anything the end-to-end deploy smoke boots — engine, FE, deploy scripts, this workflow.
-          DEPLOY_RE='^(src/|frontend/|deploy/|\.github/workflows/ci\.yml$|ci/)'
-          # HEAVY (calibration-relevant): the simulation inputs. A subset of engine — a docs/frontend
-          # change can never move a calibration result, so the heavy lane skips for those. `deploy/orwell-env-defaults.sh` is in the set
-          # because it still writes the gameplay flags to a box's .env (an `=0` there overrides the code default), so a change to it re-plays the game.
-          HEAVY_RE='^(src/|tests/|package\.json$|package-lock\.json$|vitest\.config\.ts$|cucumber\.cjs$|deploy/orwell-env-defaults\.sh$|\.github/workflows/ci\.yml$|ci/)'
-          # ORW-193 PRECISION (pull requests ONLY; a push to main always uses the broad sets above, so main never loses coverage):
-          #   - `heavy`: the heavy sims import only src/ plus their own tests/{uat,property,calibration} files and the tests/support
-          #     setup files, so an edit under tests/{unit,integration,architecture,dev} cannot move a calibration result.
-          #   - `fe_render` / `deploy`: edits to ONLY front-end tests or markdown (frontend/tests/** except the vendored axe-core,
-          #     frontend/**/*.md) cannot change what the render lanes (fe-browser, fe-responsive, mirror-parity, a11y-matrix) and the
-          #     deploy smoke boot. The pytest lanes (fe-unit, fe-browser-tests) still run for any frontend/ change.
-          # `/play` (frontend/web/**) has its own lane (`fe-web`); it must not wake the classic render lanes.
-          changed_nw="$(echo "$changed" | grep -vE '^frontend/web/' || true)"
-          WEB_RE='^(frontend/web/|frontend/static/js/markdown(/|\.js$)|frontend/app\.py$|frontend/routes/(play|chat|orwell|session|auth|ws)_routes\.py$|frontend/routes/(chat_helpers|history_routes)\.py$|frontend/src/llm_core\.py$|frontend/core/session_manager\.py$|ci/|frontend/static/js/emojiShortcodes\.js$|frontend/src/(orwell_|agent_|session_)[a-z_]*\.py$|docs/audits/playtest-harness/fake_model_server\.mjs$|\.github/workflows/ci\.yml$)'
-          fe_changed="$changed_nw"
-          if [ "${EVENT_NAME:-}" = "pull_request" ]; then
-            HEAVY_RE='^(src/|tests/(uat|property|calibration|support)/|package\.json$|package-lock\.json$|vitest\.config\.ts$|cucumber\.cjs$|deploy/orwell-env-defaults\.sh$|\.github/workflows/ci\.yml$|ci/|\.github/actions/)'
-            fe_changed="$(echo "$changed_nw" | grep -vE '^frontend/(tests/|.*\.md$)' || true; echo "$changed_nw" | grep -E '^frontend/tests/vendor/' || true)"
-            DEPLOY_RE='^(src/|frontend/|deploy/|\.github/workflows/ci\.yml$|ci/|\.github/actions/)'
-          fi
-          FRONTEND_RE="$FRONTEND_RE|^\.github/actions/"
-          for name in engine frontend fe_render deploy heavy web; do
-            subject="$changed"
-            case "$name" in
-              engine)    re="$ENGINE_RE" ;;
-              frontend)  re="$FRONTEND_RE"; subject="$changed_nw" ;;
-              web)       re="$WEB_RE" ;;
-              fe_render) re="$FRONTEND_RE"; subject="$fe_changed" ;;
-              deploy)    re="$DEPLOY_RE"; subject="$fe_changed" ;;
-              heavy)     re="$HEAVY_RE" ;;
-            esac
-            # `web` also runs on every push to main, so a server change that slips past the path list is caught after merge.
-            if { [ "$name" = web ] && [ "${EVENT_NAME:-}" != pull_request ]; } || echo "$subject" | grep -qE "$re"; then
-              echo "${name}=true" >> "$GITHUB_OUTPUT"
-              echo "==> ${name}: WILL run"
-            else
-              echo "${name}=false" >> "$GITHUB_OUTPUT"
-              echo "==> ${name}: skipped"
-            fi
-          done
+  # ── Fast checks (ORW-413) ──────────────────────────────────────────────────────
+  # The first signal. One job that finishes in about a minute and that NO other job waits for: typecheck, the source-pinned guard tests (the CI wiring pins, the F-3 window
+  # ratchet, no-new-bespoke-menu, the Vault-Wall dependency test ...), the Vault word scans that fail on a public string (the 0110 "confidence" scan, the 0023 "opinion change
+  # is invisible" scan), py_compile and the ES-module syntax check. All of it is `npm run ci:fast` (ci/fast-checks.sh): run that locally before pushing, because every
+  # failure it can report would otherwise be found by a slow lane minutes later. The guard tests and word scans also still run in their full lanes; the typecheck, py_compile and ES-module syntax check were moved here and run only here.
+  # ORW-1044: runs on EVERY pull request, docs-only included (the repo-wide secrets scan); `ci-gate` requires it.
+  fast-checks:
+    needs: changes
+    # ORW-1044: UNCONDITIONAL (only a proven-identical tree skips it): it carries the repo-wide secrets scan, which reads EVERY tracked file, so no path set can prove it cannot be affected.
+    if: needs.changes.outputs.reuse != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # ORW-413: the duration-table guard compares with HEAD^1 (main, in the PR merge ref)
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (the FE guard tests need the front end's imports)
+      - run: npm run ci:fast
 
   # ── Engine gate ───────────────────────────────────────────────────────────────
   # typecheck -> build -> unit/property/arch (minus the heavy sims) -> BDD.
@@ -183,7 +192,7 @@ jobs:
   # reports green for the skip).
   test:
     needs: changes
-    if: needs.changes.outputs.engine == 'true'
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -195,38 +204,31 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - if: needs.changes.outputs.full == 'true'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
       - run: npm ci
-      # The BDD gate (test:bdd) includes the 0072/0073 scenarios whose step defs delegate to the
-      # vendored front-end's pytest (the authoritative game-build-wall / gateway assertions, which
-      # import the FE app). Those wrappers shell out to `python3 -m pytest`, so the engine test job
-      # needs the FE deps too — without them the BDD gate fails with "No module named pytest".
-      # Only the BDD gate needs them, so a draft (fast tier, BDD skipped) skips setup-python and the install too (ORW-218).
-      - if: needs.changes.outputs.full == 'true'
-        run: pip install -r frontend/requirements.lock.txt
-      # ORW-39: the unit suite runs in the sharded `test-unit` job below; this job keeps the typecheck, the build and the BDD gate (same checks, no unit tests here).
-      - run: npm run typecheck
+      # ORW-39: the unit suite runs in the sharded `test-unit` job below. ORW-229 re-shard: the BDD gate runs in its own parallel `bdd` job below. ORW-413: the typecheck
+      # moved to the `fast-checks` job (it is the first signal there), so this job proves the bundle builds and the dependency rules hold.
       - run: npm run build
-      # Heavy tier (ORW-218): the BDD gate is skipped for a draft PR; ci-gate fails closed for a draft, so this can never be merged unrun.
-      - if: needs.changes.outputs.full == 'true'
-        run: npm run test:bdd
+      # The dependency-cruiser CLI (the whole rule set, including `no-circular`). The vitest architecture test only covers the Vault-Wall edges, so an import cycle (emotionalArc <-> characterFactory <-> tells,
+      # introduced by #2178) sat on main unflagged until this step existed. Seconds.
+      - run: npm run test:arch
 
-  # ── Unit suite, SHARDED (ORW-39) ────────────────────────────────────────────────
-  # `test:unit:fast` (everything but the heavy sims) split four ways with vitest's own --shard; every file still runs exactly once across the legs.
-  # The build runs first because some unit tests exercise dist/. `ci-gate` needs this job, so a failed leg fails the gate.
-  test-unit:
+  # ── BDD gate, its own job (ORW-229 re-shard) ───────────────────────────────────────
+  # `npm run test:bdd` (Cucumber over the implemented .feature files) used to run at the end of `test`, after the typecheck and build, which put
+  # about 7 min on the critical path. It needs neither (tsx runs the TS directly), so it runs in parallel here. The 0072/0073 scenarios
+  # delegate to the vendored front-end's pytest, so this job carries the FE deps. Runs on every PR since ORW-413 (it was skipped for a draft
+  # under ORW-218's two tiers), and ci-gate fails closed if it was skipped when it applies.
+  # ORW-413: three legs (`ci/bdd-shard.mjs`, balanced by measured seconds per feature, ci/bdd-durations.json). One process ran all 845 scenarios in 8-9 minutes, the longest
+  # job of an engine round; every feature still runs in exactly one leg (tests/unit/ciBddShard.test.ts), and each leg prints its features' seconds so the table can be refreshed.
+  bdd:
     needs: changes
-    if: needs.changes.outputs.engine == 'true'
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
+    name: bdd (${{ matrix.shard }}/3)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -235,14 +237,77 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
       - run: npm ci
-      - run: pip install -r frontend/requirements.lock.txt
+      - run: node ci/bdd-shard.mjs ${{ matrix.shard }}/3
+
+  # ── Unit suite, SHARDED (ORW-39) ────────────────────────────────────────────────
+  # `test:unit:fast` (everything but the heavy sims) split ten ways with --shard (balanced by measured duration, vitest.sequencer.ts); every file still runs
+  # exactly once across the legs. ORW-229 re-shard: 5 legs instead of 4 for the 40-slot pool (the balanced 4-leg long pole was 6:29, #2240). ORW-413: 8 legs on a
+  # re-measured table. ORW-410 (merge time): 10 legs on a table refreshed from three green PR runs (it was stale: leg 6/8 ran 301 s of tests next to 115 s for leg 2/8, so the
+  # leg time was the imbalance, not the total). Greedy split of the refreshed table: ten legs about 343 table-seconds each, i.e. about 160 s of tests plus about 30 s of setup.
+  # The build runs first because some unit tests exercise dist/. `ci-gate` needs this job, so a failed leg fails the gate.
+  test-unit:
+    needs: changes
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.engine == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40 # ORW-1198: room for a seed-index rescue (probes + one re-run of the leg) when a gameplay change moved a scan's seeds
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    name: test-unit (${{ matrix.shard }}/10)
+    permissions:
+      contents: read
+      actions: read # ORW-1013: read the nightly seed catalog artifact
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/seed-catalog # ORW-1013: main's current qualifying seeds, tried before each scan's hints (fail-soft)
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
       - run: npm run build
-      - run: npm run test:unit:fast -- --shard=${{ matrix.shard }}/4
+      # ORW-229 flaky-test rule (docs/CI.md): one automatic retry; a test that passes only on the retry is listed in the job summary (vitest.config.ts).
+      # ORW-413 PR 2: coverage is collected HERE, in the one run of the unit suite (the separate `coverage-shard` legs, which ran every test a second time under v8, are gone).
+      # Same flags as `npm run test:cov` on a slice: the shard config zeroes the per-shard floors (a slice cannot meet them), the blob carries the coverage to the `coverage` job,
+      # which merges all ten and is still the ONLY place the floors are enforced. The default and flaky reporters stay on next to the blob so the log and the flake summary are as before.
+      # ORW-1198: a played-season scan that finds no seed logs a miss (ORWELL_SEED_MISS_LOG); ci/seed-scan-rescue.mjs then probes that scan on THIS code (one seed per check, 4 at a
+      # time, seeds 1..60), writes a seed index and re-runs the leg against it (the blob is rewritten, so the coverage merge sees the re-run). No PR edits a seed hint. A failure with no
+      # miss is a real failure and is not re-run; a scan no seed in 1..60 reaches fails naming the moment as gone (a behaviour change).
+      - name: unit suite leg with coverage (duration-balanced slice; writes its file manifest for the union check in `coverage`)
+        env:
+          ORWELL_SHARD_MANIFEST_DIR: .shard-manifests
+          SHARD: ${{ matrix.shard }}
+        run: |
+          leg() {
+            npx vitest run --config vitest.shard.config.ts --coverage --coverage.provider=v8 --coverage.include='src/**' --coverage.exclude='src/ports/**' --coverage.exclude='src/main.ts' \
+              --exclude 'tests/uat/**' --exclude 'tests/property/juryReach.property.test.ts' --exclude 'tests/property/juryReachAggregate.property.test.ts' --exclude 'tests/property/juryReachShowrunnerReweight.property.test.ts' --exclude 'tests/property/calibrationGradient.property.test.ts' --exclude 'tests/property/calibrationGradientAggregate.property.test.ts' --exclude 'tests/property/calibrationGradientShowrunnerReweight.property.test.ts' --exclude 'tests/calibration/**' \
+              --coverage.reporter=json --shard=$SHARD/10 --reporter=default --reporter=./tests/support/flakyReporter.ts --reporter=blob --outputFile.blob=.vitest-reports/blob-$SHARD.json --retry=1
+          }
+          export -f leg
+          export ORWELL_SEED_MISS_LOG="$RUNNER_TEMP/seed-misses.jsonl"
+          leg || SEED_PROBE_PARALLEL=4 ORWELL_SEED_PROBE_TMP="$RUNNER_TEMP" node ci/seed-scan-rescue.mjs --misses "$ORWELL_SEED_MISS_LOG" -- bash -c leg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-blob-${{ matrix.shard }}
+          path: .vitest-reports/
+          # the folder is hidden (leading dot): upload-artifact@v4 skips hidden files unless told otherwise ("Found 0 artifact(s)")
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      # Kept out of .vitest-reports: `vitest --merge-reports` parses every file in that folder as a blob.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shard-manifest-${{ matrix.shard }}
+          path: .shard-manifests/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
 
   # ── Heavy simulation lane (ONE job — consolidated for the single self-hosted runner) ──────────
   #
@@ -251,7 +316,7 @@ jobs:
   # heavy files in ONE vitest process. Vitest fans them out across the runner's cores internally.
   #
   # Topology (ORW-193): a MATRIX of four legs, each running its group of `npm run test:heavy:<script>` scripts back to back
-  # (UAT 12-seed in three shards + 5-seed + decisions + reweight; jury + jury-reweight; gradient + gradient-reweight). juryReach and calibrationGradient run
+  # (UAT 12-seed in three shards + 5-seed + decisions; the difficulty-balance band sims were taken out of CI on 2026-11-11, see the matrix comment). juryReach and calibrationGradient run
   # UNSHARDED inside their own leg and assert the full band inline (see each file's header). The code defaults are the
   # deployed profile, so this lane replaces the old flags-off `heavy-sims` AND the retired advisory `heavy-sims-deployed`.
   #
@@ -259,7 +324,7 @@ jobs:
   # doesn't run — `ci-gate` reports the required green status so a docs/frontend-only PR never deadlocks.
   heavy-sims:
     needs: changes
-    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.heavy == 'true'
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-24.04
     # The code defaults ARE the deployed profile now (the 2026-11 default flip): the heavy lane plays what ships. `ORWELL_FLAGS_OFF=1` is the
     # diagnostic legacy profile and is NOT run here. UAT_TIMEOUT_SCALE widens the one UAT test whose per-test timeout actually fires (the
@@ -268,20 +333,122 @@ jobs:
     # ORW-193: measured on 25 post-ORW-39 runs, each of the ten per-file legs ran 35-140 s of real work behind 20-30 s of runner start-up
     # and (under load) a 4-13 min queue for a slot, so ten slots were spent on about 15 minutes of work. The same ten npm scripts now run in
     # four balanced legs (about 2-4 min each). Every script still runs exactly once; a failing script does not hide the later ones in its leg.
-    timeout-minutes: 25
+    timeout-minutes: 50 # ORW-1198: room for a seed-index rescue
     strategy:
       fail-fast: false
       matrix:
         include:
           - leg: uat-12seed
             scripts: "uat-12seed-a uat-12seed-b uat-12seed-c"
+          # Ryne (2026-11-11): the difficulty-balance BAND checks are not run on every PR (they waste time and block merges); they get run by
+          # hand / in batches later. Not in CI: jury-reach, calibration-gradient and the showrunner-reweight bands. Still runnable anywhere via
+          # `npm run test:heavy:jury`, `:gradient`, `:jury-reweight`, `:gradient-reweight`, `:uat-reweight` (and `npm run test:heavy`).
           - leg: uat-rest
-            scripts: "uat-5seed uat-decisions uat-reweight"
-          - leg: jury
-            scripts: "jury jury-reweight"
-          - leg: gradient
-            scripts: "gradient gradient-reweight"
+            scripts: "uat-5seed uat-decisions"
+          # ORW-551 slice 4: the 12-season house-mix guard (replaces the 2-seed unit guard). About two minutes of play in one process.
+          - leg: house-mix
+            scripts: "house-mix"
+          # ORW-741: the real-path tests (a feature reached in a PLAYED season, no hand-set state, and gone when switched off). A few minutes of play in all.
+          # Three shards (ORW-702 unblocked it with two; ORW-410 made it three): A and B are explicit file lists balanced on measured times; C is every other realPath file, so a new file lands in C.
+          - leg: real-path-a
+            scripts: "real-path-a"
+          - leg: real-path-b
+            scripts: "real-path-b"
+          - leg: real-path-c
+            scripts: "real-path-c"
     name: heavy-sims (${{ matrix.leg }})
+    permissions:
+      contents: read
+      actions: read # ORW-1013: read the nightly seed catalog artifact
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # ORW-413 PR 2: a heavy leg plays FIXED seeds through src/ and its own test files, so its verdict is a function of those inputs. A green leg leaves a marker keyed by the hash of
+      # everything it reads (src/, the uat/property/calibration/support tests, the package files, the dependency patches (npm ci applies them in postinstall), the cucumber support code the UATs import, the vitest config, tsconfig, the env-defaults script) plus the leg name (a changed leg script list or UAT_TIMEOUT_SCALE needs a bumped `heavy-proof-v1`);
+      # a run whose inputs hash the same (a tests/unit-only change on main, a re-run, a CI-only change) skips the sims. The marker is saved by this step's post action only when the
+      # whole job succeeded (never for a failed leg); a changed hash, or a bumped `heavy-proof-v1`, replays them. Entries from main are visible to every PR.
+      - name: heavy-sim proof (a hit means the same inputs already passed)
+        id: heavyproof
+        uses: actions/cache@v4
+        with:
+          path: .heavy-proof
+          key: heavy-proof-v1-${{ matrix.leg }}-${{ hashFiles('src/**', 'tests/uat/**', 'tests/property/**', 'tests/calibration/**', 'tests/support/**', 'features/support/**', 'patches/**', 'package.json', 'package-lock.json', 'vitest.config.ts', 'vitest.sequencer.ts', 'tsconfig*.json', 'deploy/orwell-env-defaults.sh') }}
+      - if: steps.heavyproof.outputs.cache-hit != 'true'
+        run: npm ci
+      - if: steps.heavyproof.outputs.cache-hit != 'true'
+        uses: ./.github/actions/seed-catalog # ORW-1013 (fail-soft)
+      # ORW-229: NO automatic retry here. The heavy sims play fixed seeds, so a retry could only hide a real failure, never fix a flake (docs/CI.md).
+      - name: heavy sims (${{ matrix.scripts }})
+        if: steps.heavyproof.outputs.cache-hit != 'true'
+        env:
+          UAT_TIMEOUT_SCALE: "10"
+          SCRIPTS: ${{ matrix.scripts }}
+        # ORW-1198: a scan that finds no seed logs a miss; the rescue probes it on this code, builds a seed index and re-runs the script against it (see test-unit).
+        run: |
+          rc=0
+          for s in $SCRIPTS; do
+            echo "::group::npm run test:heavy:$s"
+            export ORWELL_SEED_MISS_LOG="$RUNNER_TEMP/seed-misses-$s.jsonl"
+            npm run "test:heavy:$s" || SEED_PROBE_PARALLEL=4 ORWELL_SEED_PROBE_TMP="$RUNNER_TEMP" node ci/seed-scan-rescue.mjs --misses "$ORWELL_SEED_MISS_LOG" -- npm run "test:heavy:$s" || { echo "::error::heavy sim '$s' FAILED"; rc=1; }
+            echo "::endgroup::"
+          done
+          exit $rc
+      - name: record the proof (saved by the cache action's post step, only if every step above passed)
+        if: steps.heavyproof.outputs.cache-hit != 'true'
+        run: mkdir -p .heavy-proof && echo "${{ github.run_id }} ${{ matrix.scripts }}" > .heavy-proof/ok
+
+  # ORW-702 / ORW-410: the whole-season house-mix guard. Four played seasons (one scripted talking player), each in its OWN job (they used to share one 4-core runner, 530-630 s each);
+  # `season-mix` then judges all four TOGETHER, so a phase share is never judged on a partial set. ORW-991: it fails only on a broken mix (tests/support/brokenBounds.ts); the agreed bands print as a report.
+  season-mix-shard:
+    needs: changes
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 6] # SEEDS in tests/uat/wholeSeasonMixGuard.test.ts (pinned by tests/unit/seasonMixShards.test.ts)
+    name: season-mix-shard (${{ matrix.seed }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # A season is a function of the same inputs as a heavy sim, so the played result is cached by their hash and replayed to the judging job.
+      - name: played-season cache (a hit means these inputs were already played)
+        id: played
+        uses: actions/cache@v4
+        with:
+          path: .wsmix
+          key: mix-season-v1-${{ matrix.seed }}-${{ hashFiles('src/**', 'tests/uat/**', 'tests/property/**', 'tests/calibration/**', 'tests/support/**', 'features/support/**', 'patches/**', 'package.json', 'package-lock.json', 'vitest.config.ts', 'vitest.sequencer.ts', 'tsconfig*.json', 'deploy/orwell-env-defaults.sh') }}
+      - if: steps.played.outputs.cache-hit != 'true'
+        run: npm ci
+      - name: play season ${{ matrix.seed }}
+        if: steps.played.outputs.cache-hit != 'true'
+        env:
+          WSMIX_SEEDS: ${{ matrix.seed }}
+          WSMIX_OUT: .wsmix
+        run: npm run test:heavy:season-mix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: season-mix-${{ matrix.seed }}
+          path: .wsmix/seed-${{ matrix.seed }}.json
+          include-hidden-files: true
+          if-no-files-found: error
+
+  season-mix:
+    needs: [changes, season-mix-shard]
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.heavy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -291,18 +458,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: heavy sims (${{ matrix.scripts }})
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: season-mix-*
+          path: .wsmix
+          merge-multiple: true
+      - name: judge the four seasons together
         env:
-          UAT_TIMEOUT_SCALE: "10"
-          SCRIPTS: ${{ matrix.scripts }}
-        run: |
-          rc=0
-          for s in $SCRIPTS; do
-            echo "::group::npm run test:heavy:$s"
-            npm run "test:heavy:$s" || { echo "::error::heavy sim '$s' FAILED"; rc=1; }
-            echo "::endgroup::"
-          done
-          exit $rc
+          WSMIX_FROM: .wsmix
+        run: npm run test:heavy:season-mix
 
   # ── Coverage gate ──────────────────────────────────────────────────────────────
   # Per-directory branch thresholds in vitest.config.ts — coverage can no longer silently regress
@@ -310,8 +474,8 @@ jobs:
   # instrumentation they re-run the whole live loop a second, slower time yet add no BRANCH coverage in
   # the gated dirs the rest of the live-loop suite doesn't already cover). PATH-GATED (`changes.engine`).
   coverage:
-    needs: [changes, coverage-shard]
-    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.engine == 'true'
+    needs: [changes, test-unit]
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.engine == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -328,55 +492,30 @@ jobs:
           pattern: coverage-blob-*
           path: .vitest-reports
           merge-multiple: true
-      - name: all four shard reports must be present
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-manifest-*
+          path: .shard-manifests
+          merge-multiple: true
+      - name: all ten shard reports must be present
         run: |
           ls -l .vitest-reports
-          test "$(ls .vitest-reports/blob-*.json | wc -l)" -eq 4
-      # The ONLY place the per-directory branch floors (vitest.config.ts) are enforced: one merged measurement over all four shards.
+          test "$(ls .vitest-reports/blob-*.json | wc -l)" -eq 10
+      # ORW-218: the duration-balanced split must have run every test file exactly once across the ten legs (nothing unassigned, nothing twice, set == files on disk minus the heavy exclusions).
+      - name: shard union equals the full test set
+        run: >-
+          node ci/check-shard-union.mjs .shard-manifests --count 10 --exclude 'tests/uat/**' --exclude 'tests/property/juryReach.property.test.ts' --exclude 'tests/property/juryReachAggregate.property.test.ts' --exclude 'tests/property/juryReachShowrunnerReweight.property.test.ts' --exclude 'tests/property/calibrationGradient.property.test.ts' --exclude 'tests/property/calibrationGradientAggregate.property.test.ts' --exclude 'tests/property/calibrationGradientShowrunnerReweight.property.test.ts' --exclude 'tests/calibration/**'
+      # The ONLY place the per-directory branch floors (vitest.config.ts) are enforced: one merged measurement over all ten shards.
       - run: >-
-          npx vitest run --merge-reports --coverage.provider=v8 --coverage.include='src/**' --coverage.exclude='src/ports/**' --coverage.exclude='src/main.ts'
+          npx vitest run --merge-reports=.vitest-reports --coverage.provider=v8 --coverage.include='src/**' --coverage.exclude='src/ports/**' --coverage.exclude='src/main.ts'
           --coverage
-
-  # ── Coverage gate, SHARDED (ORW-39) ─────────────────────────────────────────────
-  # Four legs each run a disjoint slice of the coverage suite under v8 and upload a blob (vitest.shard.config.ts zeroes the floors for the legs only);
-  # the `coverage` job below merges the blobs and enforces the ORIGINAL thresholds once on the merged measurement.
-  coverage-shard:
-    needs: changes
-    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.engine == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: >-
-          npx vitest run --config vitest.shard.config.ts --coverage --coverage.provider=v8 --coverage.include='src/**' --coverage.exclude='src/ports/**' --coverage.exclude='src/main.ts'
-          --exclude 'tests/uat/**' --exclude 'tests/property/juryReach.property.test.ts' --exclude 'tests/property/juryReachAggregate.property.test.ts' --exclude 'tests/property/juryReachShowrunnerReweight.property.test.ts' --exclude 'tests/property/calibrationGradient.property.test.ts' --exclude 'tests/property/calibrationGradientAggregate.property.test.ts' --exclude 'tests/property/calibrationGradientShowrunnerReweight.property.test.ts' --exclude 'tests/calibration/**'
-          --coverage.reporter=json --shard=${{ matrix.shard }}/4 --reporter=blob --outputFile=.vitest-reports/blob-${{ matrix.shard }}.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: coverage-blob-${{ matrix.shard }}
-          path: .vitest-reports/
-          # the folder is hidden (leading dot): upload-artifact@v4 skips hidden files unless told otherwise ("Found 0 artifact(s)")
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
 
   # ── Deploy smoke ────────────────────────────────────────────────────────────────
   # Build + start the engine, probe the HTTP MCP surface, boot the real front-end against a
   # token-enforcing engine, drive a full turn. PATH-GATED (`changes.deploy` — engine/FE/deploy scripts).
   smoke:
     needs: changes
-    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.deploy == 'true'
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.deploy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -388,14 +527,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
       - run: npm ci
       # The end-to-end smoke stage (B71/ops A7) boots the REAL front-end against a
       # token-enforcing engine and drives a full turn — it needs the FE deps.
-      - run: pip install -r frontend/requirements.lock.txt
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
       - name: deploy scripts parse
         # Enumerate EVERY tracked deploy shell script recursively (incl. nested dirs like
         # deploy/expose/*.sh) — the old non-recursive `deploy/*.sh` glob silently skipped them (#618).
@@ -419,7 +554,7 @@ jobs:
   # `-n 4`. The serial pytest step was 5.5 min of the ~6 min job. The py_compile and JS syntax checks are cheap and run in both shards.
   fe-unit:
     needs: changes
-    if: needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -430,68 +565,94 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 2  # ORW-413: the duration-table guard compares with HEAD^1 (main, in the PR merge ref)
           # Self-hosted runner: don't leave the job GITHUB_TOKEN in .git/config for later steps.
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-      - name: py_compile the front-end (incl. extensionless CLI scripts)
-        run: |
-          python3 -m py_compile $(git ls-files 'frontend/**/*.py')
-          for s in $(git ls-files 'frontend/scripts/*' 'frontend/integrations/**'); do
-            head -1 "$s" | grep -q python && python3 -m py_compile "$s" || true
-          done
-      - name: install front-end deps
-        run: pip install -r frontend/requirements.lock.txt
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
+      - run: mkdir -p frontend/covdata
       - name: pytest — non-browser suite, parallel (app-admin 0029, game build 0032)
         env:
           ORWELL_SKIP_GUARD: "1"   # A41: fail the lane if the skip count rises above frontend/tests/skip_ceiling.json
           ORWELL_SKIP_LANE: unit
           ORWELL_CI_SHARD: ${{ matrix.shard }}/2
-        run: cd frontend && python3 -m pytest tests/ -m "not browser" -n 4 -q -rs
-      - uses: actions/setup-node@v4
+          # ORW-218: front-end coverage on every shard (pytest-cov, branch; config in frontend/pyproject.toml [tool.coverage]). One data file per shard,
+          # covdata/fe-shard<i>, merged from the xdist workers by pytest-cov; the `fe-coverage` job combines both and enforces frontend/coverage_floor.json.
+          COVERAGE_FILE: covdata/fe-shard${{ matrix.shard }}
+        # ORW-229 flaky-test rule (docs/CI.md): one automatic rerun, like the browser lane; a test that passes only on the rerun is listed in the job
+        # summary (frontend/tests/_flaky_report.py). Quarantined tests are deselected here and run nightly (frontend/tests/_quarantine.py).
+        # --durations=0: every test's time is in the log, so frontend/tests/_ci_refresh_durations.py can refresh the shard table from any green run
+        # ORW-1108: --timeout=120 (pyproject default 300): a hung test must fail itself, with its stack, before the job's 10-minute limit cancels the whole leg without naming it.
+        run: cd frontend && python3 -m pytest tests/ -m "not browser" -n 4 --cov --cov-report= --reruns 1 -q -rs --timeout=120 --durations=0
+      - uses: actions/upload-artifact@v4
         with:
-          node-version: 22
-      # EVERY front-end script, parsed as an ES module (they are loaded as modules). A comment containing
-      # a literal `*/` in chatReconcile.js (#1785) broke the whole module at page load and blanked the send
-      # path; the old two-file check could not see it. Copy to .mjs so node parses module syntax.
-      - name: syntax-check all front-end JS (as ES modules)
-        run: |
-          tmp="$(mktemp -d)"; bad=0
-          for f in $(git ls-files 'frontend/static/js/*.js'); do
-            cp "$f" "$tmp/check.mjs"
-            node --check "$tmp/check.mjs" 2>"$tmp/err" || { echo "::error file=$f::$(head -5 "$tmp/err" | tr '\n' ' ')"; bad=1; }
-          done
-          exit $bad
+          name: fe-coverage-data-${{ matrix.shard }}
+          path: frontend/covdata/
+          retention-days: 7
+          if-no-files-found: error
+      # ORW-413: py_compile of the front end and the ES-module syntax check of every static/js file moved to the `fast-checks` job (ci/fast-checks.sh), where they fail in a minute.
 
-  # The headless-Chromium pytest tests (the `browser` marker). Serial WITHIN a job (they bind fixed ports / drive a
-  # real page) with `--reruns 1` so the known environmental onboarding-scrim flake (#925/#1148/#930)
+  # ── Front-end coverage gate (ORW-218) ───────────────────────────────────────────
+  # Mirrors the engine `coverage` job: the two fe-unit shards each upload their coverage data (`fe-coverage-data-<i>`); this job combines them into ONE
+  # measurement and runs ci/check-fe-coverage.py against the per-directory line + branch floors in frontend/coverage_floor.json. It fails below a floor and
+  # prints "ratchet up: raise ..." when a directory is 2+ points above its floor (raise the floor in the same PR; floors only go up).
+  fe-coverage:
+    needs: [changes, fe-unit]
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-fe-python
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fe-coverage-data-*
+          path: frontend/covdata
+          merge-multiple: true
+      - name: both shards' data must be present
+        run: |
+          ls frontend/covdata | sed 's/^/  /'
+          for i in 1 2; do ls frontend/covdata/fe-shard$i >/dev/null || { echo "::error::no coverage data from fe-unit shard $i"; exit 1; }; done
+      - name: combine the shards and check the floors
+        run: |
+          cd frontend
+          python3 -m coverage combine covdata/fe-shard1 covdata/fe-shard2
+          python3 -m coverage json -o ../fe-coverage.json
+          python3 -m coverage report --skip-covered --format=total
+          python3 ../ci/check-fe-coverage.py ../fe-coverage.json coverage_floor.json | tee ../fe-coverage.txt
+          { echo '### Front-end coverage'; echo '```'; cat ../fe-coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
+  # The headless-Chromium pytest tests (the `browser` marker). Two workers WITHIN a job (`-n 2 --dist loadgroup`; each stack has its own free port and data dir since ORW-414) with `--reruns 1` so the known environmental onboarding-scrim flake (#925/#1148/#930)
   # self-recovers within the job instead of reddening the whole run. Needs the chromium binary, installed
   # by the shared `setup-playwright` composite action (cache + bounded `--with-deps` + fallback).
   fe-browser-tests:
     needs: changes
-    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    # ORW-193: three parallel shards by test file (ORWELL_CI_SHARD); the serial lane was 13 of ~15 min on every FE PR. Still serial WITHIN a
-    # shard (fixed ports, one real page at a time) with the same `--reruns 1`. The A41 guard still demands 0 skips in every shard.
+    # ORW-390: 15 -> 20 min. Shard 5/5 ran 12-14 min on main (0697c631 13, d581fcbf 14, 08734b14 13, 5953710f 12) against 4-9 for shards 1-4, so PR #2647 was
+    # cancelled at the limit twice and #2659 once (its tests had passed in 856 s). A job is ~1-2 min of setup (checkout, python, playwright, npm ci, build) PLUS the tests.
+    # The root cause (21 browser files missing from _ci_durations.json) is fixed too, and test_ci_shard.py now fails on a missing entry; this is the headroom.
+    timeout-minutes: 20
+    # ORW-193: parallel shards by test file (ORWELL_CI_SHARD); the serial lane was 13 of ~15 min on every FE PR. Since ORW-414 a shard runs TWO workers
+    # (`-n 2 --dist loadgroup`: free port and data dir per stack, one stack boot per file) with the same `--reruns 1`. The A41 guard still demands 0 skips in every shard.
+    # ORW-229 re-shard: five legs, files balanced by MEASURED seconds (frontend/tests/_ci_durations.json). Simulated on the 49 browser files:
+    # 3 count-balanced legs were 6.8/3.1/3.4 min of tests (the real 3/3 run: 8.4/4.6/6.0 min jobs); 5 duration-balanced legs are 3.3/2.5/2.5/
+    # 2.5/2.5, and the 3.3 is one file alone (test_a58_golden_render_live_vs_reload, 200 s), so a sixth leg would add a setup and save nothing.
+    # ORW-413: ten legs. With the table re-measured (the unbalanced 5-leg runs were 593 and 558 s for the two longest legs) the browser files total about 2,200 s and the heaviest
+    # single file (test_a64_week1_clock_real_loop, 338 s) now sits alone in a leg, so that file, not the shard count, sets this lane's length.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-    name: fe-browser-tests (${{ matrix.shard }}/3)
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    name: fe-browser-tests (${{ matrix.shard }}/10)
     steps:
       - uses: actions/checkout@v4
         with:
           # Self-hosted runner: don't leave the job GITHUB_TOKEN in .git/config for later steps.
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-      - name: install front-end deps
-        run: pip install -r frontend/requirements.lock.txt
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
       - uses: ./.github/actions/setup-playwright
       # The real-stack browser tests (test_m0_3_midgen_join, test_p0h_day1_clock_e2e, test_b13_interrupt_e2e, test_first_message_double_render, test_f3_drop_after_saved_no_recovery, ...) boot the
       # BUILT engine (`dist/main.js`) and skipped with "engine bundle missing" because this job never built it. The A41 skip guard surfaced that 23 browser tests were silently not running.
@@ -502,16 +663,20 @@ jobs:
       - run: npm ci
       - name: build the engine bundle (dist/main.js) for the real-stack browser tests
         run: npm run build
-      - name: pytest — headless-browser suite, serial + retry-once
+      - name: pytest — headless-browser suite, 2 workers per leg (whole files) + retry-once
         env:
           ORWELL_SKIP_GUARD: "1"   # A41: in this lane NO browser test may skip (a missing chromium must be red, not green)
           ORWELL_SKIP_LANE: browser
-          ORWELL_CI_SHARD: ${{ matrix.shard }}/3
-        run: cd frontend && python3 -m pytest tests/ -m browser --reruns 1 -q -rs --durations=8
+          ORWELL_CI_SHARD: ${{ matrix.shard }}/10
+        # --durations=0 (was 8): every test's time is in the log, so the shard table can be refreshed from any green run (_ci_refresh_durations.py)
+        # ORW-414 (finished by the ORW-437 review round): `-n 2 --dist loadgroup`. ORW-414 (#2714) made every browser stack take a kernel-assigned free port and its own data dir, and
+        # said the lane "needs -n 2 in ci.yml"; ORW-413 never added it, so the lane stayed serial. `loadgroup` plus the xdist_group mark that frontend/tests/conftest.py puts on every browser file keeps a file's tests on ONE worker, so a module-scoped stack boots once
+        # per file, not once per worker. The runner has 4 cores: two Chromium + two stacks.
+        run: cd frontend && python3 -m pytest tests/ -m browser -n 2 --dist loadgroup --reruns 1 -q -rsR --rerun-show-tracebacks --durations=0
 
   fe-browser:
     needs: changes
-    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.fe_render == 'true'
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.fe_render == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -519,21 +684,72 @@ jobs:
         with:
           # Self-hosted runner: don't leave the job GITHUB_TOKEN in .git/config for later steps.
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-      - name: install front-end deps
-        run: pip install -r frontend/requirements.lock.txt
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
       - uses: ./.github/actions/setup-playwright
       - name: boot smoke — real app, game-build gating (feature 0032)
         run: cd frontend && python3 scripts/boot_smoke.py
       - name: browser smoke — keep-set UI loads, no broken modules (feature 0032)
         run: cd frontend && python3 scripts/browser_smoke.py
 
+  # ORW-189-lite + ORW-181: front-end performance job (4x CPU throttle: long tasks while a ~2,000-char reply streams,
+  # idle requests/min, JS+CSS bytes). Prints a table to the job summary and uploads perf-report.json. The CPU/frame timings are
+  # report-only (runner noise); the REQUEST-COUNT budgets (idle requests/min, idle burst, requests to settle) are a GATE: pass 1
+  # runs with --enforce-budget, so a request flood fails the job, and the job is in `ci-gate` needs. A harness that cannot boot
+  # fails too (a gate that cannot measure must not pass silently). No pixel gate: owner directive 2026-07-21 decommissioned those.
+  fe-perf-report:
+    needs: changes
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.fe_render == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
+      - run: npm ci
+      - run: npm run build
+      - uses: ./.github/actions/setup-playwright
+      - name: perf report + request budget gate
+        env:
+          PERF_LABEL: ${{ github.sha }}
+        run: |
+          # pass 1 (glass pinned, the 60 s baseline) ENFORCES the request-count budgets; pass 2 (low-power, short idle window) stays report-only
+          # because a 10 s window is too short for a requests/min budget. Both write JSON for the artifact even when pass 1 breaches a budget.
+          rc=0
+          (cd frontend && PERF_LOW_POWER=0 python3 scripts/perf_report.py --enforce-budget --out "$GITHUB_WORKSPACE/perf-report.json") || rc=$?
+          (cd frontend && PERF_LOW_POWER=1 python3 scripts/perf_report.py --idle-seconds 10 --out "$GITHUB_WORKSPACE/perf-report-lowpower.json") || echo "::warning::low-power perf pass did not run"
+          if [ "$rc" -eq 3 ]; then echo "::error::a front-end request-count budget was exceeded (see the job summary)"; exit 1; fi
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::perf harness did not run (could not boot the stack or crashed); see this step's log"
+            echo "### Front-end performance: perf harness did not run" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      # ORW-1016: page load (cold and warm), time to interactive and interaction lag at 1080p, 4K and a phone viewport; a generous-ceiling
+      # guard (scripts/perf_load.py CEILINGS) fails the job on a real regression. The numbers land in the job summary and perf-load.json.
+      - name: page load + interaction guard (1080p, 4K, phone)
+        run: |
+          rc=0
+          (cd frontend && python3 scripts/perf_load.py --enforce --out "$GITHUB_WORKSPACE/perf-load.json") || rc=$?
+          if [ "$rc" -eq 3 ]; then echo "::error::a page load or interaction ceiling was exceeded (see the job summary)"; exit 1; fi
+          if [ "$rc" -ne 0 ]; then echo "::error::perf-load harness did not run; see this step's log"; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-report
+          path: |
+            perf-report.json
+            perf-report-lowpower.json
+            perf-load.json
+          if-no-files-found: warn
+          retention-days: 30
+
   fe-responsive:
     needs: changes
-    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.fe_render == 'true'
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.fe_render == 'true'
     runs-on: ubuntu-24.04
     # 25 min: the engine-staged run adds npm ci + build (~2 min) and the ORWELL_MATRIX_FINISH
     # season fast-forward (~2 min of Echo-narrator advance calls) to the ~2-min sweep itself.
@@ -547,12 +763,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-      - name: install front-end deps
-        run: pip install -r frontend/requirements.lock.txt
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
       - uses: ./.github/actions/setup-playwright
       # ── #651 gap 1: stage a REAL engine so the game surfaces are actually measured ──────────
       # Without ORWELL_MATRIX_ENGINE the gate runs CHROME-ONLY (no game staged), so the game
@@ -606,16 +817,18 @@ jobs:
   # (a self-hosted-runner boot blip), not the mechanism the gate relies on to be green.
   mirror-parity:
     needs: changes
-    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.fe_render == 'true'
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.fe_render == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20  # one group of gate legs, each with bounded retries (was 40 for all six in one job)
-    # ORW-193: the six gate legs ran back to back in ONE ~9.5 min job (the second-longest FE lane). Split into two parallel jobs of three-ish
-    # legs each; the legs are independent (each boots its own engine + FE on its own ports) and every one still runs, with the same retries.
-    #   live = the F5 live parity gate, SSE + WS (about 4.7 min)   rest = tool-turn + HUD parity, SSE + WS each (about 4.2 min)
+    # ORW-193: the six gate legs ran back to back in ONE ~9.5 min job (the second-longest FE lane), then in two parallel jobs (live, rest; about
+    # 5 min each). ORW-229 re-shard: four parallel jobs; the legs are independent (each boots its own engine + FE on its own ports) and every one
+    # still runs, with the same retries. Measured leg times: live SSE 174 s, live WS 91 s, the tool-turn pair and the HUD pair about 2 min each.
+    #   live-ws = F5 live parity, WebSocket    toolturn = tool-turn parity    hud = HUD parity   (WS only: ORW-44 S4d removed the SSE/poll legs)
+    # ORW-229: a gate that passes only on a later attempt is a flake: it is written to the job summary and raised as a warning (docs/CI.md).
     strategy:
       fail-fast: false
       matrix:
-        group: [live, rest]
+        group: [live-ws, toolturn, hud]
     name: mirror-parity (${{ matrix.group }})
     steps:
       - uses: actions/checkout@v4
@@ -625,40 +838,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
       - name: build the engine (dist/main.js the gate boots)
         run: |
           npm ci
           npm run build
-      - name: front-end venv (the gate runs frontend/.venv/bin/python)
-        run: |
-          python3 -m venv frontend/.venv
-          frontend/.venv/bin/pip install --upgrade pip
-          frontend/.venv/bin/pip install -r frontend/requirements.lock.txt
-      - name: mirror-parity gate — SSE/poll fallback transport (blocking)
-        if: matrix.group == 'live'
-        run: |
-          set -uo pipefail
-          # The blocking F5 gate runs in the SSE/poll FALLBACK transport (MIRROR_WS_TRANSPORT=0 ⇒
-          # ORWELL_WS_TRANSPORT off for this leg). Since 2026-07-10 (#1357) WS-on is the production
-          # default, so this leg proves the permanent fallback still passes F5. Pinned explicitly so the
-          # WS leg below never changes what this required leg proves. `MIRROR_WS_TRANSPORT=0` is a
-          # single-mode run of run_mirror_gate.sh.
-          for attempt in 1 2 3 4; do
-            echo "──── mirror-parity (SSE) attempt $attempt ────"
-            if MIRROR_WS_TRANSPORT=0 bash docs/audits/playtest-harness/run_mirror_gate.sh; then
-              echo "mirror-parity (SSE): PASS on attempt $attempt"
-              exit 0
-            fi
-            echo "mirror-parity (SSE): attempt $attempt did not pass; retrying"
-            sleep 3
-          done
-          echo "::error::mirror-parity gate failed all attempts (two windows diverged during streaming)"
-          exit 1
-      # ── WS Phase-1 turn-on gate — WebSocket transport (case f, protocol spec §6/§7) ──────────────
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
+      - name: front-end venv (the gate runs frontend/.venv/bin/python; it sees the cached deps above, so nothing is installed twice)
+        run: python3 -m venv --system-site-packages frontend/.venv
+      # ── The F5 mirror-parity gate — WebSocket transport (ORW-44 S4d: WS is the only game-build transport; the SSE/poll legs were removed) ──
       # The SAME F5 invariant under the WebSocket transport (`ORWELL_WS_TRANSPORT` forced on via an init
       # script inside mirror_live_parity.mjs). This PROVES the socket path mirrors A→B live and closes the
       # WS false-green hole (the `wsTransportEngaged` check fails a run that silently fell back). Now
@@ -669,13 +856,14 @@ jobs:
       # default-on (settings.py `ws_transport_enabled`); this leg keeps both modes honest (protocol spec §9
       # step 7 — WS default-on only with both legs green).
       - name: mirror-parity gate — WebSocket transport (blocking)
-        if: matrix.group == 'live'
+        if: matrix.group == 'live-ws'
         run: |
           set -uo pipefail
           for attempt in 1 2 3; do
             echo "──── mirror-parity (WS) attempt $attempt ────"
             if MIRROR_WS_TRANSPORT=1 bash docs/audits/playtest-harness/run_mirror_gate.sh; then
               echo "mirror-parity (WS): PASS on attempt $attempt"
+              [ "$attempt" -eq 1 ] || { echo "::warning title=Flaky gate (passed on a retry)::mirror-parity (WS) passed only on attempt $attempt"; echo "- mirror-parity (WS): passed only on attempt $attempt, counted as a flake (docs/CI.md)" >> "$GITHUB_STEP_SUMMARY"; }
               exit 0
             fi
             echo "mirror-parity (WS): attempt $attempt did not pass; retrying"
@@ -689,29 +877,15 @@ jobs:
       # while both live legs stayed green, because the gate wasn't in CI). The toolturn gate also
       # asserts the WS frame-log collapse (one chat subscribe per attached run, no stale run-started
       # edge churn), so a reintroduced replay loop fails loudly here, not in production.
-      - name: mirror-toolturn gate — SSE/poll transport (blocking)
-        if: matrix.group == 'rest'
-        run: |
-          set -uo pipefail
-          for attempt in 1 2; do
-            echo "──── mirror-toolturn (SSE) attempt $attempt ────"
-            if MIRROR_TOOLTURN=1 MIRROR_WS_TRANSPORT=0 bash docs/audits/playtest-harness/run_mirror_gate.sh; then
-              echo "mirror-toolturn (SSE): PASS on attempt $attempt"
-              exit 0
-            fi
-            echo "mirror-toolturn (SSE): attempt $attempt did not pass; retrying"
-            sleep 3
-          done
-          echo "::error::mirror-toolturn SSE leg failed all attempts (dup/orphan bubbles across a tool-rich turn under the fallback transport)."
-          exit 1
       - name: mirror-toolturn gate — WebSocket transport (blocking)
-        if: matrix.group == 'rest'
+        if: matrix.group == 'toolturn'
         run: |
           set -uo pipefail
           for attempt in 1 2; do
             echo "──── mirror-toolturn (WS) attempt $attempt ────"
             if MIRROR_TOOLTURN=1 MIRROR_WS_TRANSPORT=1 bash docs/audits/playtest-harness/run_mirror_gate.sh; then
               echo "mirror-toolturn (WS): PASS on attempt $attempt"
+              [ "$attempt" -eq 1 ] || { echo "::warning title=Flaky gate (passed on a retry)::mirror-toolturn (WS) passed only on attempt $attempt"; echo "- mirror-toolturn (WS): passed only on attempt $attempt, counted as a flake (docs/CI.md)" >> "$GITHUB_STEP_SUMMARY"; }
               exit 0
             fi
             echo "mirror-toolturn (WS): attempt $attempt did not pass; retrying"
@@ -726,29 +900,15 @@ jobs:
       # PUSH (the 0064 `game-updated` SSE or the ws:state bridge) within the budget, not on its own
       # 20-30s poll. Key-free, deterministic fake model, same run_mirror_gate.sh driver as the live
       # and toolturn parity gates. See docs/audits/playtest-harness/README.md §10.
-      - name: mirror-hud gate — SSE/poll transport (blocking)
-        if: matrix.group == 'rest'
-        run: |
-          set -uo pipefail
-          for attempt in 1 2 3; do
-            echo "──── mirror-hud (SSE) attempt $attempt ────"
-            if MIRROR_HUD=1 MIRROR_WS_TRANSPORT=0 bash docs/audits/playtest-harness/run_mirror_gate.sh; then
-              echo "mirror-hud (SSE): PASS on attempt $attempt"
-              exit 0
-            fi
-            echo "mirror-hud (SSE): attempt $attempt did not pass; retrying"
-            sleep 3
-          done
-          echo "::error::mirror-hud SSE leg failed all attempts (B's HUD did not reconcile off the SSE push within budget)."
-          exit 1
       - name: mirror-hud gate — WebSocket transport (blocking)
-        if: matrix.group == 'rest'
+        if: matrix.group == 'hud'
         run: |
           set -uo pipefail
           for attempt in 1 2 3; do
             echo "──── mirror-hud (WS) attempt $attempt ────"
             if MIRROR_HUD=1 MIRROR_WS_TRANSPORT=1 bash docs/audits/playtest-harness/run_mirror_gate.sh; then
               echo "mirror-hud (WS): PASS on attempt $attempt"
+              [ "$attempt" -eq 1 ] || { echo "::warning title=Flaky gate (passed on a retry)::mirror-hud (WS) passed only on attempt $attempt"; echo "- mirror-hud (WS): passed only on attempt $attempt, counted as a flake (docs/CI.md)" >> "$GITHUB_STEP_SUMMARY"; }
               exit 0
             fi
             echo "mirror-hud (WS): attempt $attempt did not pass; retrying"
@@ -770,7 +930,7 @@ jobs:
   # so it never gates a merge. Fold it into ci-gate to flip it blocking once the ratchet is trusted.
   a11y-matrix:
     needs: changes
-    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.fe_render == 'true'
+    if: needs.changes.outputs.reuse != 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.fe_render == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -781,12 +941,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-      - name: install front-end deps
-        run: pip install -r frontend/requirements.lock.txt
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
       - uses: ./.github/actions/setup-playwright
       # Stage a REAL engine (deterministic Echo narrator, key-free — same as fe-responsive) so the
       # game + endgame surfaces are actually rendered + audited.
@@ -816,17 +971,6 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/orwell-a11y-engine.log" || true
 
-  # ── Unified required-check gate (deadlock-free on skip) ──────────────────────────
-  #
-  # THE single required check — point branch protection HERE, not at the individual gated jobs. It
-  # ALWAYS runs (`if: always()`), so its conclusion always resolves even when every upstream job was
-  # path-skipped. It passes when no needed job FAILED or was CANCELLED and every SKIPPED job was skipped
-  # because its path filter is false; it fails otherwise, and always fails for a draft PR's fast tier
-  # (ORW-218, pinned by tests/unit/ciGateLogic.test.ts).
-  #
-  # Why this is genuinely deadlock-free on an all-skip (e.g. a docs-only PR): the gated jobs report
-  # `skipped` with their filters false; `ci-gate` still runs (always()); the loop below accepts each
-  # filter-false skip and exits 0. No required check is ever left "expected / pending".
   # ── /play (the new React front end): typecheck, build + size budget, unit, Playwright smoke ──
   # HEAVY TIER (needs `changes.full`; a draft without `full-ci` skips it) and PATH-GATED (`changes.web`): runs only when frontend/web/**, the /play route, the fake model harness or this file change.
   # The smoke boots the real engine + front end + the deterministic fake model (no API key) via frontend/web/scripts/run-smoke.sh.
@@ -846,10 +990,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             frontend/web/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
       - name: web — install, typecheck, build
         working-directory: frontend/web
         run: |
@@ -866,11 +1007,9 @@ jobs:
         run: |
           npm ci
           npm run build
-      - name: front-end venv + /play route test
+      - name: front-end venv (the smoke runs frontend/.venv/bin/python; it sees the cached deps above, so nothing is installed twice) + /play route test
         run: |
-          python3 -m venv frontend/.venv
-          frontend/.venv/bin/pip install --upgrade pip
-          frontend/.venv/bin/pip install -r frontend/requirements.lock.txt
+          python3 -m venv --system-site-packages frontend/.venv
           cd frontend && .venv/bin/python -m pytest tests/test_play_routes.py -q
       - name: install Chromium for Playwright (bounded)
         working-directory: frontend/web
@@ -882,22 +1021,61 @@ jobs:
       - name: web — Playwright smoke (load, history, send, stream, reload, no dupes)
         run: bash frontend/web/scripts/run-smoke.sh
 
+  # ── Keep the backlog whole (ORW-758) ────────────────────────────────────────────────
+  # Ryne: "if the backlog has holes, then the code that it's built off of also has holes." Every PR, docs-only included, and never reused (the PR body
+  # differs even when the tree does not): a line that says work is left names its ORW card (feature docs and the PR body), a spec-only feature says
+  # why it does not run, and the spec index is complete. Pure file reads, no npm ci (ci/check_backlog_whole.mjs; proven by tests/unit/backlogWhole.test.ts).
+  backlog-whole:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # HEAD^1 is the base (main, in the PR merge ref): the baseline may only shrink against it
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: left-over lines carded, spec-only features explained, spec index complete
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if git show HEAD^1:ci/backlog_baseline.json > "$RUNNER_TEMP/baseline-base.json" 2>/dev/null; then export BASELINE_BASE="$RUNNER_TEMP/baseline-base.json"; fi
+          node ci/check_backlog_whole.mjs
+
+  # ── Unified required-check gate (deadlock-free on skip) ──────────────────────────
+  #
+  # THE single required check — point branch protection HERE, not at the individual gated jobs. It
+  # ALWAYS runs (`if: always()`), so its conclusion always resolves even when every upstream job was
+  # path-skipped. It passes when no needed job FAILED or was CANCELLED and every SKIPPED job was skipped
+  # because its path filter is false; it fails otherwise, and always fails for a run that was not the full suite (full=false)
+  # (ORW-218, pinned by tests/unit/ciGateLogic.test.ts).
+  #
+  # Why this is genuinely deadlock-free on an all-skip (e.g. a docs-only PR): the gated jobs report
+  # `skipped` with their filters false; `ci-gate` still runs (always()); the loop below accepts each
+  # filter-false skip and exits 0. No required check is ever left "expected / pending".
   ci-gate:
     timeout-minutes: 5
     needs:
       - changes
+      - backlog-whole
+      - fast-checks
       - test
+      - bdd
       - test-unit
-      - coverage-shard
       - coverage
       - smoke
       - fe-unit
+      - fe-coverage
       - fe-browser-tests
       - fe-browser
       - fe-responsive
+      - fe-perf-report
       - mirror-parity
       - heavy-sims
       - fe-web
+      - season-mix-shard
+      - season-mix
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -905,18 +1083,24 @@ jobs:
         env:
           RESULTS: >-
             changes=${{ needs.changes.result }}
+            backlog-whole=${{ needs.backlog-whole.result }}
+            fast-checks=${{ needs.fast-checks.result }}
             test=${{ needs.test.result }}
+            bdd=${{ needs.bdd.result }}
             test-unit=${{ needs.test-unit.result }}
-            coverage-shard=${{ needs.coverage-shard.result }}
             coverage=${{ needs.coverage.result }}
             smoke=${{ needs.smoke.result }}
             fe-unit=${{ needs.fe-unit.result }}
+            fe-coverage=${{ needs.fe-coverage.result }}
             fe-browser-tests=${{ needs.fe-browser-tests.result }}
             fe-browser=${{ needs.fe-browser.result }}
             fe-responsive=${{ needs.fe-responsive.result }}
+            fe-perf-report=${{ needs.fe-perf-report.result }}
             mirror-parity=${{ needs.mirror-parity.result }}
             heavy-sims=${{ needs.heavy-sims.result }}
             fe-web=${{ needs.fe-web.result }}
+            season-mix-shard=${{ needs.season-mix-shard.result }}
+            season-mix=${{ needs.season-mix.result }}
           FULL: ${{ needs.changes.outputs.full }}
           ENGINE: ${{ needs.changes.outputs.engine }}
           HEAVY: ${{ needs.changes.outputs.heavy }}
@@ -924,6 +1108,8 @@ jobs:
           FRONTEND: ${{ needs.changes.outputs.frontend }}
           FE_RENDER: ${{ needs.changes.outputs.fe_render }}
           WEB: ${{ needs.changes.outputs.web }}
+          REUSE: ${{ needs.changes.outputs.reuse }}
+          PROVED_BY: ${{ needs.changes.outputs.proved_by }}
         run: |
           set -euo pipefail
           echo "Needed job results: $RESULTS"
@@ -933,21 +1119,22 @@ jobs:
           applicable() {
             case "$1" in
               changes) echo true ;;
-              test|test-unit|coverage-shard|coverage) echo "$ENGINE" ;;
-              heavy-sims) echo "$HEAVY" ;;
+              fast-checks) echo true ;;  # ORW-1044: always applies (the repo-wide secrets scan)
+              test|bdd|test-unit|coverage) echo "$ENGINE" ;;
+              heavy-sims|season-mix-shard|season-mix) echo "$HEAVY" ;;
               smoke) echo "$DEPLOY" ;;
-              fe-unit|fe-browser-tests) echo "$FRONTEND" ;;
-              fe-browser|fe-responsive|mirror-parity) echo "$FE_RENDER" ;;
+              fe-unit|fe-coverage|fe-browser-tests) echo "$FRONTEND" ;;
+              fe-browser|fe-responsive|fe-perf-report|mirror-parity) echo "$FE_RENDER" ;;
               fe-web) echo "$WEB" ;;
               *) echo true ;;
             esac
           }
-          # The fast tier (the only jobs a draft PR runs).
-          is_fast() { case "$1" in changes|test|test-unit|fe-unit) return 0 ;; *) return 1 ;; esac; }
+          # The fast tier (the jobs that always apply first; since ORW-413 a draft runs the full suite too).
+          is_fast() { case "$1" in changes|fast-checks|test|test-unit|fe-unit) return 0 ;; *) return 1 ;; esac; }
           fail=0
           # The tier and filter outputs decide which skips are acceptable, so each must be exactly `true` or `false` (ORW-218 review). An empty or
           # garbled value (e.g. a broken `changes` job) fails the gate instead of silently accepting every skip.
-          for kv in "full=$FULL" "engine=$ENGINE" "heavy=$HEAVY" "deploy=$DEPLOY" "frontend=$FRONTEND" "fe_render=$FE_RENDER" "web=$WEB"; do
+          for kv in "reuse=$REUSE" "full=$FULL" "engine=$ENGINE" "heavy=$HEAVY" "deploy=$DEPLOY" "frontend=$FRONTEND" "fe_render=$FE_RENDER" "web=$WEB"; do
             case "${kv#*=}" in
               true|false) ;;
               *)
@@ -962,8 +1149,11 @@ jobs:
             case "$result" in
               success) ;;
               skipped)
-                # Skipped is fine only if the path filter said the job does not apply, or it is a heavy-tier job on a draft (reported below).
-                if [ "$(applicable "$name")" = "true" ] && { [ "$FULL" = "true" ] || is_fast "$name"; }; then
+                # Skipped is fine only if the path filter said the job does not apply, or the run is not the full suite (reported below), or (ORW-413 PR 2) the whole run
+                # reuses the proof of an identical tree: then every job except `changes` was skipped ON PURPOSE, and `changes` itself must have succeeded to say so.
+                if [ "$REUSE" = "true" ] && [ "$name" != "changes" ] && [ -n "$PROVED_BY" ]; then
+                  :
+                elif [ "$(applicable "$name")" = "true" ] && { [ "$FULL" = "true" ] || is_fast "$name"; }; then
                   echo "::error::needed job '$name' was SKIPPED although it applies to this change (a skipped required check must not count as a pass)"
                   fail=1
                 fi
@@ -979,8 +1169,35 @@ jobs:
             exit 1
           fi
           if [ "$FULL" != "true" ]; then
-            echo "::error::draft: fast checks only — mark ready for the full suite (or add the full-ci label and push). ci-gate stays red so a draft can never be merged on the fast tier alone."
-            echo "ci-gate: FAIL (draft, fast tier only)"
+            echo "::error::this run was not the full suite (full=false). ci-gate stays red so a partial run can never be merged."
+            echo "ci-gate: FAIL (not the full suite)"
             exit 1
           fi
+          if [ "$REUSE" = "true" ]; then
+            echo "ci-gate: PASS (reused: this exact tree already passed the full suite in $PROVED_BY)"
+            exit 0
+          fi
           echo "ci-gate: PASS (all needed jobs succeeded, or were skipped because their path filter does not apply)"
+
+  # ── Proof marker (ORW-413 PR 2) ──────────────────────────────────────────────────
+  # Writes the marker `changes` looks for, only when `ci-gate` PASSED in a run that reused nothing (so every applicable job really ran on this tree) and only on a pull request.
+  # Never writes from a run that reused a proof, a failed or cancelled run, a push to main or the merge queue. The marker names this run, the tree and the workflow hash.
+  record-proof:
+    needs: [changes, ci-gate]
+    if: needs.ci-gate.result == 'success' && needs.changes.outputs.reuse != 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: write the marker
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TREE: ${{ needs.changes.outputs.tree }}
+          WF: ${{ needs.changes.outputs.wf }}
+        run: |
+          mkdir -p .ci-proof
+          printf '%s\n%s\n%s\n' "$RUN_URL" "$TREE" "$WF" > .ci-proof/run
+          cat .ci-proof/run
+      - uses: actions/cache/save@v4
+        with:
+          path: .ci-proof
+          key: ${{ needs.changes.outputs.proof_key }}

@@ -43,7 +43,15 @@ from pathlib import Path
 import httpx
 
 FE_DIR = Path(__file__).resolve().parents[1]
-PORT = int(os.environ.get("ORWELL_MATRIX_PORT", "8893"))
+def _free_port() -> int:
+    """ORW-414: ask the kernel for a free port (bind port 0) instead of a fixed one, so two matrix-driving tests can run at once."""
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+PORT = int(os.environ.get("ORWELL_MATRIX_PORT") or _free_port())
 FE = f"http://127.0.0.1:{PORT}"
 ENGINE_URL = os.environ.get("ORWELL_MATRIX_ENGINE", "")
 # J5-19 opt-in: drive the staged game to a FINISHED season so the endgame surfaces
@@ -139,6 +147,34 @@ def report(kind, line):
         passes.append(line)
 
 
+def _port_free(timeout=20.0):
+    """True once nothing accepts connections on the matrix port (a previous module's server has really exited)."""
+    import socket
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with socket.socket() as sk:
+            sk.settimeout(0.5)
+            if sk.connect_ex(("127.0.0.1", PORT)) != 0:
+                return True
+        time.sleep(0.25)
+    return False
+
+
+def stop_fe(proc):
+    """Terminate the booted FE AND wait for it to exit, so the next module's boot_fe() cannot mistake the dying server for its own
+    (the cause of the shared-8893 ERR_CONNECTION_REFUSED flake: terminate() returned at once, the next module saw the old server answer 200,
+    then the old server went away under its first page.goto)."""
+    try:
+        proc.terminate()
+        proc.wait(timeout=15)
+    except Exception:  # failsoft-ok: a stuck server is killed; the next boot waits for the port anyway
+        try:
+            proc.kill()
+            proc.wait(timeout=5)
+        except Exception:  # failsoft-ok: nothing more to do for an already-dead process
+            pass
+
+
 def boot_fe():
     env = dict(os.environ, ORWELL_GAME_BUILD="1", AUTH_ENABLED="false", LOCALHOST_BYPASS="true",
                # 2026-07-11: pin the legacy soft enrichment policy — the matrix wires no model, and
@@ -146,6 +182,7 @@ def boot_fe():
                ORWELL_ENRICHMENT_POLICY="soft")
     if ENGINE_URL:
         env["ORWELL_ENGINE_MCP_URL"] = ENGINE_URL
+    _port_free()  # a previous module's server must be gone before we boot ours (see stop_fe)
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(PORT)],
         cwd=FE_DIR, stdout=open(f"/tmp/fe-matrix-{PORT}.log", "w"), stderr=subprocess.STDOUT, env=env)
@@ -382,8 +419,22 @@ def _close_drawer(page):
         pass
 
 
+def _settle_for_audit(page):
+    """ORW-414: the event wait that replaced a fixed `wait_for_timeout(2500)` before every audit. The page is settled when the boot loader is gone, the network has been idle
+    (bounded: a page with a live poller never goes idle, so the wait is never longer than the old 2.5 s) and a few dozen painted frames have passed (the page's own clock)."""
+    try:
+        page.wait_for_function("() => !document.getElementById('app-loader')", timeout=15000)
+    except Exception:  # failsoft-ok: a chrome-only page may never have had the loader; the idle + frame waits below still apply
+        pass
+    try:
+        page.wait_for_load_state("networkidle", timeout=2500)
+    except Exception:  # failsoft-ok: a poller keeps the network busy; the bound above equals the old fixed wait
+        pass
+    page.evaluate("(n) => new Promise((resolve) => { let i = 0; const tick = () => { if (++i >= n) resolve(true); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })", 30)
+
+
 def audit_page(page, vp_name, width, height, coarse, with_game):
-    page.wait_for_timeout(2500)
+    _settle_for_audit(page)
 
     # #1875: mount test chat content (bubbles, reasoning accordion, chyrons) so the
     # overlap / crowding / tap-target sweeps cover the chat transcript during staged runs.

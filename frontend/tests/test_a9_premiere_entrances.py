@@ -55,7 +55,18 @@ def test_nudge_fires_after_the_lull_and_not_mid_exchange():
     # branch let the stall-L0 belt silently release an arrival mid-conversation and fast-forwarded the premiere
     # in the live 11-06 playtest. Only an explicit cue (next test) releases an arrival.
     assert al._entrance_pacing(al._ENTRANCE_LULL_TURNS, "hm ok", False, False) == (False, False)
-    assert al._entrance_pacing(al._ENTRANCE_LULL_TURNS + 5, "hm ok", False, False) == (False, False)
+    assert al._entrance_pacing(al._ENTRANCE_LULL_TURNS + 5, "hm ok", False, False) == (False, False)  # (no stage given: unchanged - the toast keeps its own pacing)
+
+
+def test_arrivals_come_every_two_to_three_player_messages_until_everyone_is_in():
+    """Ryne 2026-11-08 (live): "pretty quick in between new people. Like 2-3 messages or something like that." During the ARRIVALS stage a new houseguest is released once
+    _ENTRANCE_ARRIVAL_EVERY player messages have passed since the last one; sooner is still the narrator's own pacing; the toast and a production cue are unchanged."""
+    assert al._ENTRANCE_ARRIVAL_EVERY == 2
+    assert al._entrance_pacing(1, "ok hi there", False, False, stage="entrances") == (False, False), "one message after an arrival: not yet"
+    assert al._entrance_pacing(2, "ok hi there", False, False, stage="entrances") == (True, True), "two messages later: the next arrival walks in"
+    assert al._entrance_pacing(3, "what do you do", False, False, stage="entrances") == (True, True)
+    assert al._entrance_pacing(5, "hm ok", False, False, stage="toast") == (False, False), "the toast batches keep their own pacing"
+    assert al._entrance_pacing(5, "(Production cue) hm", False, False, stage="entrances") == (False, False), "a production cue is never a player release"
 
 
 def test_next_or_watch_cue_advances_immediately():
@@ -146,3 +157,19 @@ def test_after_the_toast_there_is_no_message_count_hold_the_clock_morning_follow
     assert ch.premiere_is_holding(u) is False
     assert ch._PREMIERE_MSGS.get(ch._runway_key(u)) is None, "no message counting once the toast is done"
     ch.clear_social_runway(u)
+
+
+def test_the_self_guided_tour_stage_does_not_auto_call_the_circle():
+    """ORW-654 / 0206: with everyone inside and the house open to the player, the engine keeps stage `entrances` but carries tour.everyoneIn. The FE stashes it as `tour`,
+    so the every-two-messages arrival cadence stops (it would call the circle after two messages); an explicit cue and the ordinary lull ladder still do."""
+    u = "u-a9-tour"
+    gs = {"started": True, "phase": "premiere", "premiere": {"entrance": {"stage": "entrances", "index": 16, "total": 16, "tour": {"open": True, "everyoneIn": True}}}}
+    assert ch._entrance_stage_of(gs) == "tour"
+    ch.note_premiere_turn(u, gs)
+    assert ch.premiere_entrance_active(u) is True
+    assert ch._PREMIERE_ENTRANCE_STAGE.get(ch._runway_key(u)) == "tour"
+    assert al._entrance_pacing(5, "ok, this place is huge", False, False, stage="tour") == (False, False)
+    assert al._entrance_pacing(1, "ok next", False, False, stage="tour") == (True, True)
+    # arrivals still trickling in on the tour (not everyone in): the arrival cadence stands
+    gs2 = {"started": True, "phase": "premiere", "premiere": {"entrance": {"stage": "entrances", "tour": {"open": True, "everyoneIn": False}}}}
+    assert ch._entrance_stage_of(gs2) == "entrances"

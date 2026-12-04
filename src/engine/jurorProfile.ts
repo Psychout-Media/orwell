@@ -4,7 +4,7 @@ import { mannerLeanOf, type EvictionManner, type JuryRel } from "./jury";
 import { fnv1a as fnv } from "../domain/num";
 
 /**
- * A2 (design §13, behind `ORWELL_JUROR_PROFILES`, default OFF) - PER-JUROR vote profiles. One GLOBAL weight vector is the defect the jury-conversion diagnosis found:
+ * A2 (design §13, behind `ORWELL_JUROR_PROFILES`, default ON) - PER-JUROR vote profiles. One GLOBAL weight vector is the defect the jury-conversion diagnosis found:
  * every juror weighed comp-share, bond and grievance identically, so one dial (gameRespect 0.7) moved the whole house and no player behaviour but winning comps could
  * buy votes. Here each juror votes by their OWN personality: a *competitor* weighs the game resume, a *loyalist* weighs bond and demonstrated loyalty, a *grudge-holder*
  * weighs how they were treated on the way out, a *forgiver* discounts a grievance when the finalist was a friend, a *pragmatist* is swayed by the finale. A player can
@@ -36,7 +36,14 @@ export const ARCHETYPES: ReadonlyArray<readonly [JurorArchetype, number, number,
 ];
 
 
-/** The juror's static profile: archetype from the id hash (uniform over the five), no rng. */
+/** ORW-318 (ORW-253 slice 6): the profile row for a GIVEN juror archetype (the archetype now comes from the juror's character, `juryMinds.jurorArchetypeFor`). */
+export function profileOfArchetype(archetype: JurorArchetype): JurorProfile {
+  const row = ARCHETYPES.find((r) => r[0] === archetype)!;
+  const [, relationship, manner, reliability, gameRespect, finale, forgiveness] = row;
+  return { archetype, mult: { relationship, manner, reliability, gameRespect, finale }, forgiveness };
+}
+
+/** The juror's static profile: archetype from the id hash (uniform over the five), no rng. The pre-ORW-318 path (used when no character is supplied). */
 export function jurorProfile(juror: EntityId, salt: string | number = 0): JurorProfile {
   const [archetype, relationship, manner, reliability, gameRespect, finale, forgiveness] = ARCHETYPES[fnv(`${salt}|${juror}|archetype`) % ARCHETYPES.length]!;
   return { archetype, mult: { relationship, manner, reliability, gameRespect, finale }, forgiveness };

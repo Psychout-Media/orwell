@@ -176,19 +176,15 @@ function buildCastingPlan(rng: SeededRandom, count: number): GenesisCastingRole[
   return plan;
 }
 
-/** Build the seeded AGE plan — the real-world cast age curve, one `[lo,hi]` band per slot, shuffled. */
+/** Build the seeded AGE plan: one `[lo,hi]` stratum per slot, each drawn independently at the real-data frequency (`GENESIS_AGE_BANDS`). */
 function buildAgePlan(rng: SeededRandom, count: number): Array<{ lo: number; hi: number }> {
+  const total = GENESIS_AGE_BANDS.reduce((a, b) => a + b.count, 0);
   const bands: Array<{ lo: number; hi: number }> = [];
-  const baseTotal = GENESIS_AGE_BANDS.reduce((a, b) => a + b.count, 0);
-  for (const band of GENESIS_AGE_BANDS) {
-    // Scale the band's count to the actual cast size (round), so the curve holds for any N.
-    const n = Math.max(0, Math.round((band.count / baseTotal) * count));
-    for (let i = 0; i < n; i++) bands.push({ lo: band.lo, hi: band.hi });
+  for (let i = 0; i < count; i++) {
+    let r = rng.int(total);
+    const band = GENESIS_AGE_BANDS.find((b) => (r -= b.count) < 0) ?? GENESIS_AGE_BANDS[GENESIS_AGE_BANDS.length - 1]!;
+    bands.push({ lo: band.lo, hi: band.hi });
   }
-  // Pad/trim to exactly count (rounding can drift by one), padding from the youngest band.
-  while (bands.length < count) bands.push({ lo: GENESIS_AGE_BANDS[0]!.lo, hi: GENESIS_AGE_BANDS[0]!.hi });
-  bands.length = count;
-  seededShuffle(bands, rng);
   return bands;
 }
 
@@ -361,6 +357,11 @@ export interface GenesisNpcProposal {
   persuasiveness?: unknown;
   susceptibility?: unknown;
   trigger?: unknown;
+  // 0208 / ORW-663: a RETURNING houseguest is never authored here - only a validated archived entry can return (`resolveReturnee`); these keys are flagged + ignored.
+  returnee?: unknown;
+  returning?: unknown;
+  returningFrom?: unknown;
+  pastSeason?: unknown;
 }
 
 /** The whole-cast proposal (expected 15 NPCs + 0–2 ties). */
@@ -375,6 +376,8 @@ export interface GenesisNpcContext {
   floorArchetype: Archetype;
   floorStats: { physical: number; mental: number; social: number };
   floorName: string;
+  /** ORW-995: the hometown the floor dealt; the card shows it (a proposed hometown is never accepted). */
+  floorHometown?: string;
 }
 export interface GenesisContext {
   /** The warmed floor cast, in order — the per-NPC fallback source (archetype/stats/name). */
@@ -388,6 +391,10 @@ export interface GenesisContext {
   playerHometown?: string;
   /** NAME-1 (#547): prior seasons' names the new cast must avoid (given-token exclusion). */
   priorSeasonNames?: readonly string[];
+  /** ORW-532: names the recent-seasons memory asks this cast to avoid (any case); a proposed name on it is refused (the dealt floor name stands). */
+  avoidNames?: readonly string[];
+  /** ORW-532: the surname on the warmed card was dealt from the Census table and is fixed; the writer picks the given name. A proposed surname that differs is replaced by the dealt one. */
+  keepDealtSurname?: boolean;
 }
 
 // ── Structured VIOLATIONS (what the FE driver echoes into a bounded re-roll) ─────────────────────────
@@ -455,10 +462,33 @@ function neutralizeProse(v: string | undefined, max = SHORT_PROSE_MAX): string |
   return flat.length <= max ? flat : flat.slice(0, max);
 }
 
+/**
+ * ORW-286 item 7: the PUBLIC prose a genesis model writes (the freeform `identity`, which the portrait prompt echoes as "Character: ..." and the player reads) is proposed in the same breath as
+ * that houseguest's HIDDEN elements (Vault-bound). The model never receives hidden content, but it writes both, and nothing stopped it echoing a hidden element's text into the public identity:
+ * "the model cannot leak what it never receives" does not cover what it invents in the same proposal. This is the structural check: does the public prose repeat a distinctive run of words from any
+ * of the same NPC's hidden-element details? A window of `window` consecutive words (default 4; a detail shorter than 3 words is too generic to match on and is skipped) found in the prose counts.
+ * Deliberately conservative: a paraphrase is not caught (no word list can be), but a verbatim echo is, and the cost of a false positive is only that one NPC's identity falls back to the floor.
+ * Pure; no I/O; never logs or returns the hidden text.
+ */
+export function publicProseRepeatsHidden(prose: string, hiddenDetails: readonly string[], window = 4): boolean {
+  const words = (s: string): string[] => s.toLowerCase().replace(/[^a-z0-9\s]+/g, " ").split(/\s+/).filter((w) => w.length > 0);
+  const haystack = ` ${words(prose).join(" ")} `;
+  for (const detail of hiddenDetails) {
+    const dw = words(detail);
+    if (dw.length < 3) continue;
+    const w = Math.min(window, dw.length);
+    for (let i = 0; i + w <= dw.length; i++) {
+      if (haystack.includes(` ${dw.slice(i, i + w).join(" ")} `)) return true;
+    }
+  }
+  return false;
+}
+
 // ── Name validation (§3 "Names": validated, not pooled) ─────────────────────────────────────────────
 const NAME_TOKEN_RE = /^[A-Z][a-z]*([-'][A-Z]?[a-z]+)?$/;
 const NAME_VOWEL_RE = /[aeiouy]/i;
-const NAME_CONSONANT_RUN_RE = /[bcdfghjklmnpqrstvwxz]{4,}/i;
+// ORW-1458: real surnames carry up to 5 consonants in a row (Schmitt, Lindstrom, Hirschfeld); gibberish is a run of 6 or more.
+const NAME_CONSONANT_RUN_RE = /[bcdfghjklmnpqrstvwxz]{6,}/i;
 /** Max total display-name length (C8 cap) + token bounds — a name is prompt-echoed everywhere. */
 export const GENESIS_NAME_MAX_LEN = 48;
 const NAME_TOKEN_MIN = 2;
@@ -468,7 +498,7 @@ const NAME_TOKEN_MAX = 14;
  * Is `s` a plausibly-shaped human display name for the genesis path (a sibling of the adapter's
  * `isReasonableName`, kept engine-side so `src/engine` never imports an adapter): 2–4 whitespace tokens,
  * each a capitalized name part (optional hyphen/apostrophe compound), 2–14 chars, with a vowel and no
- * 4+ consonant run, and NO digits or markup (the token regex admits only letters + one hyphen/apostrophe,
+ * 6+ consonant run, and NO digits or markup (the token regex admits only letters + one hyphen/apostrophe,
  * so digits/markup fail structurally), under the total length cap. Rejects a single token, gibberish, and
  * anything smuggling structure. Pure.
  */
@@ -638,6 +668,7 @@ export function validateHiddenElements(
 const FORBIDDEN_WEIGHT_KEYS: readonly string[] = [
   "influence", "volatility", "dayOnePerception", "persuasiveness", "susceptibility", "trigger",
   "trustLean", "affinityLean", "threatLean", "emotionalBaseline", "emotionalState",
+  "returnee", "returning", "returningFrom", "pastSeason", // 0208: a returner is archive-resolved, never model-proposed
 ];
 /** Which forbidden hidden-weight keys a proposed NPC illegally carried (present ⇒ flagged + ignored). */
 function forbiddenWeightKeys(p: GenesisNpcProposal): string[] {
@@ -685,11 +716,13 @@ export function validateCastGenesis(proposal: CastGenesisProposal, ctx: GenesisC
   // token (before the comma, lowercased) so "San Diego, CA" and "San Diego, California" collide. A
   // duplicate is DROPPED (the floor's dealt hometown — unique per cast — stands); a vocation already
   // used twice (mirroring the floor's MAX_PER_VOCATION) is likewise dropped.
-  const usedHometownCities = new Set<string>();
   const vocationUses = new Map<string, number>();
   const GENESIS_MAX_PER_VOCATION = 2;
-  const cityKey = (s: string): string => s.split(",")[0]!.trim().toLowerCase();
   const priorGiven = new Set<string>((ctx.priorSeasonNames ?? []).map((n) => (n ?? "").trim().split(/\s+/)[0]?.toLowerCase() ?? "").filter(Boolean));
+  const avoidList = (ctx.avoidNames ?? []).map((n) => (n ?? "").trim().toLowerCase()).filter(Boolean);
+  const avoidFull = new Set(avoidList);
+  const avoidGiven = new Set(avoidList.map((n) => n.split(/\s+/)[0]!));
+  const avoidSurname = new Set(avoidList.filter((n) => n.includes(" ")).map((n) => n.split(/\s+/).slice(-1)[0]!));
   const playerName = (ctx.playerName ?? "").trim();
   const playerLower = playerName.toLowerCase();
 
@@ -712,7 +745,15 @@ export function validateCastGenesis(proposal: CastGenesisProposal, ctx: GenesisC
     // full). A rejected name falls back to the floor name (which is corpus-clean + unique) — the NPC is
     // never broken. (The post-hoc near-duplicate name nudge is folded into the player-collision check.)
     if (typeof p.name === "string" && p.name.trim().length > 0) {
-      const name = p.name.trim();
+      let name = p.name.trim();
+      if (ctx.keepDealtSurname && isPlausibleGenesisName(name)) {
+        const dealt = cx.floorName.trim().split(/\s+/).slice(1).join(" ");
+        const parts = name.split(/\s+/);
+        if (dealt && parts.length === 2 && parts[1]!.toLowerCase() !== dealt.toLowerCase()) {
+          violations.push({ scope: "npc", npcId: cx.id, field: "name", rule: "surname is the dealt surname (the writer picks the given name)", action: "repaired" });
+          name = `${parts[0]} ${dealt}`;
+        }
+      }
       const tokens = name.split(/\s+/);
       const given = tokens[0]!.toLowerCase();
       const surname = tokens[tokens.length - 1]!.toLowerCase();
@@ -723,6 +764,7 @@ export function validateCastGenesis(proposal: CastGenesisProposal, ctx: GenesisC
       else if (playerLower.length >= 3 && (full === playerLower || given === playerLower.split(/\s+/)[0]))
         rejectRule = "collides with the player's name";
       else if (priorGiven.has(given)) rejectRule = "repeats a prior season's houseguest";
+      else if (avoidFull.has(full) || avoidGiven.has(given) || avoidSurname.has(surname)) rejectRule = "on the recent-seasons memory";
       else if (usedFull.has(full) || usedGiven.has(given) || usedSurname.has(surname))
         rejectRule = "duplicate name within the cast";
       if (rejectRule) {
@@ -761,13 +803,17 @@ export function validateCastGenesis(proposal: CastGenesisProposal, ctx: GenesisC
     const he = validateHiddenElements(p.hiddenElements, statLine, hb, cx.id);
     if (he.elements) out.hiddenElements = he.elements;
     violations.push(...he.violations);
+    // ORW-286 item 7: the public identity must not repeat a hidden element the same proposal carried. Stripped (the floor stands without a freeform identity), never echoed in the violation.
+    if (out.identityConcept && out.hiddenElements && publicProseRepeatsHidden(out.identityConcept, out.hiddenElements.map((e) => e.detail))) {
+      delete out.identityConcept;
+      violations.push({ scope: "npc", npcId: cx.id, field: "identity", rule: "public identity repeats a hidden element", action: "stripped" });
+    }
 
     // PUBLIC PERSONA PROSE — recorded faithfully (C8-capped), never normalized (ADR 0005 open set).
     // The 2026-07-21 cross-cast facet backstop: a DUPLICATE hometown city or an over-represented
     // vocation is dropped (the floor facet — dealt unique/capped — stands); the accepted value is
     // recorded VERBATIM (dedupe never rewrites prose, ADR 0005).
     const vocation = neutralizeProse(p.vocation);
-    const hometown = neutralizeProse(p.hometown);
     if (vocation) {
       const vKey = vocation.toLowerCase();
       if ((vocationUses.get(vKey) ?? 0) >= GENESIS_MAX_PER_VOCATION) {
@@ -777,15 +823,9 @@ export function validateCastGenesis(proposal: CastGenesisProposal, ctx: GenesisC
         out.vocation = vocation;
       }
     }
-    if (hometown) {
-      const hKey = cityKey(hometown);
-      if (usedHometownCities.has(hKey)) {
-        violations.push({ scope: "npc", npcId: cx.id, field: "hometown", rule: "duplicate hometown within the cast", action: "dropped" });
-      } else {
-        usedHometownCities.add(hKey);
-        out.hometown = hometown;
-      }
-    }
+    // ORW-995: the writer never sets the hometown. The floor dealt it at census frequency and the card shows it; the
+    // writer was told it and only describes it. Before this, a proposed town replaced the dealt one (places outside
+    // the census table, and the writer's own lean toward small towns, reached the card).
     const demeanor = neutralizeProse(p.demeanor);
     if (demeanor) out.demeanor = demeanor;
     const background = neutralizeProse(p.background);
@@ -802,9 +842,9 @@ export function validateCastGenesis(proposal: CastGenesisProposal, ctx: GenesisC
     // vocation+hometown re-rolls the colliding FACET (drop the vocation), preserving the rest of the
     // identity. (The name collision is already handled in the name gate above.)
     if (
-      out.vocation && out.hometown && ctx.playerVocation && ctx.playerHometown
+      out.vocation && cx.floorHometown && ctx.playerVocation && ctx.playerHometown
       && out.vocation.toLowerCase() === ctx.playerVocation.trim().toLowerCase()
-      && out.hometown.toLowerCase() === ctx.playerHometown.trim().toLowerCase()
+      && cx.floorHometown.toLowerCase() === ctx.playerHometown.trim().toLowerCase()
     ) {
       violations.push({ scope: "npc", npcId: cx.id, field: "vocation", rule: "mirrors the player's vocation + hometown", action: "re-roll" });
       delete out.vocation; // drop the colliding facet ⇒ the floor vocation stands; identity preserved

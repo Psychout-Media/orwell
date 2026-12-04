@@ -1,12 +1,13 @@
 import { toolsFor, DEBUG_VAULT_TOOL_NAMES } from "../../surfaces/tools/registry";
 import { EngineRefusal } from "../../domain/errors";
+import { runInToolCall } from "../../ports/BeatCause";
 import type { OutwardChannel, ToolDescriptor } from "../../surfaces/tools/registry";
 import type { PlayerSurface } from "../../surfaces/player/PlayerSurface";
 import type { AdminPort } from "../../surfaces/admin/AdminPort";
 import type { SummaryService } from "../../services/SummaryService";
 import type { EngineCommands, RecordInteractionReq, SurfaceReq, DiaryRoomReq, RecordImageBeatReq } from "../../ports/EngineCommands";
 import type { EntityId } from "../../domain/ids";
-import type { GameSession, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, TradeSecretReq, BehavioralFlags } from "../../ports/GameSession";
+import type { GameSession, ConfideResult, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
 
 
 /** Tools that are deliberately NOT in the advertised player channel allowlist (out-of-band
@@ -17,7 +18,12 @@ import type { GameSession, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq,
  * not debug Vault readers.
  * @see registry.ts INFRA_LEVERS — the same tools are excluded from `PLAYER_AGENT_LEVERS`.
  */
-export const INFRA_TOOL_NAMES: ReadonlySet<string> = new Set(["sealedFromHouse", "knowledgeScopeManifest"]);
+/** ORW-1086: the player levers that act in the house (a scene, a deal, an alliance, a secret, a move, the diary room). Refused with a reason once the player is evicted or the season is over. `askJuror` (the jury house) is not one. */
+export const HOUSE_SOCIAL_LEVERS: ReadonlySet<string> = new Set([
+  "recordInteraction", "makeDeal", "formAlliance", "joinAlliance", "confide", "confront", "accuseTie", "exposeSecret", "tradeSecret", "callInFavor", "askToTalkAlone",
+  "surfaceInformationTo", "diaryRoom", "moveTo", "resolvePlayerMove", "searchForHouseguest",
+]);
+export const INFRA_TOOL_NAMES: ReadonlySet<string> = new Set(["sealedFromHouse", "knowledgeScopeManifest", "beatLog", "pipelineCast"]);
 /**
  * The engine's permissioned outward MCP API (0009). It mounts ONLY the
  * allowlisted tools for its channel, sources read/narrate tools from the visible
@@ -74,6 +80,12 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     }
   };
   switch (name) {
+    case "createCharacter":
+      // 0208 / ORW-663: the player's own choice at a new season: a clean slate ("new") or a return that brings their reputation and may cast a returner. Unknown values are refused (typed), absent = today's behaviour.
+      if (args["start"] !== undefined && args["start"] !== "new" && args["start"] !== "return") refuse("start", "'new' or 'return' when present");
+      // ORW-739: `returnAs` = the season number of one of the player's own previous characters (the engine resolves it; a number that names none is refused, typed).
+      if (args["returnAs"] !== undefined && (typeof args["returnAs"] !== "number" || !Number.isInteger(args["returnAs"]) || args["returnAs"] < 1)) refuse("returnAs", "a season number (a positive whole number) when present");
+      break;
     case "recordInteraction":
       guardSyncFields(true); // 0065 Part A CAS + Part B at-most-once idempotencyKey (A10/#591 — the FE re-drives a fold-bearing scene after a stale-409; the key makes that at-most-once, so a concurrent re-drive can't double-fold)
       if (!isEntityId(args["initiator"])) refuse("initiator", "a houseguest id ('player' or 'npc:<n>')");
@@ -81,7 +93,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (!isStr(args["content"])) refuse("content", "a non-empty string");
       if (args["kind"] !== undefined && typeof args["kind"] !== "string") refuse("kind", "a string when present");
       if (args["toward"] !== undefined && !isEntityIdArray(args["toward"])) refuse("toward", "an array of houseguest ids ('player' or 'npc:<n>') when present");
-      // Phase 2 — the LLM's per-scene felt duration in minutes; the engine clamps it (feltHoursFromMinutes).
+      // Phase 2 — the LLM's per-scene felt duration in minutes; the engine clamps it.
       if (args["feltMinutes"] !== undefined && typeof args["feltMinutes"] !== "number") refuse("feltMinutes", "a number of minutes when present");
       if (args["assurance"] !== undefined) {
         const a = args["assurance"];
@@ -89,6 +101,33 @@ function requireShape(name: string, args: Record<string, unknown>): void {
         const as = a as Record<string, unknown>;
         if (as["kind"] !== "safe" && as["kind"] !== "vote" && as["kind"] !== "loyal") refuse("assurance", "{ kind: 'safe' | 'vote' | 'loyal' } when present");
         if (as["sincerity"] !== undefined && typeof as["sincerity"] !== "number") refuse("assurance", "a numeric sincerity when present");
+      }
+      if (args["pact"] !== undefined) {
+        const pc = args["pact"];
+        if (typeof pc !== "object" || pc === null || Array.isArray(pc)) refuse("pact", "an object when present");
+        const ps = pc as Record<string, unknown>;
+        if (!isEntityId(ps["target"])) refuse("pact", "{ target: a houseguest id } when present");
+        if (ps["from"] !== undefined && !isEntityId(ps["from"])) refuse("pact", "a houseguest id for `from` when present");
+      }
+      if (args["promise"] !== undefined) {
+        const pr = args["promise"];
+        if (typeof pr !== "object" || pr === null || Array.isArray(pr)) refuse("promise", "an object when present");
+        const ps = pr as Record<string, unknown>;
+        if (typeof ps["what"] !== "string" || ps["what"] === "") refuse("promise", "{ what: a non-empty string } when present");
+        if (ps["subject"] !== undefined && !isEntityId(ps["subject"])) refuse("promise", "a houseguest id for `subject` when present");
+        if (ps["from"] !== undefined && !isEntityId(ps["from"])) refuse("promise", "a houseguest id for `from` when present");
+      }
+      if (args["statement"] !== undefined) {
+        const st = args["statement"];
+        if (typeof st !== "object" || st === null || Array.isArray(st)) refuse("statement", "an object when present");
+        const ss = st as Record<string, unknown>;
+        const cleanForm = ss["retracts"] === true || ss["tellsAbout"] !== undefined; // 0203 / ORW-646: coming clean names no kind
+        if (ss["retracts"] !== undefined && ss["retracts"] !== true) refuse("statement", "`retracts` is true when present");
+        if (ss["tellsAbout"] !== undefined && (!isEntityId(ss["tellsAbout"]) || ss["retracts"] === true)) refuse("statement", "a houseguest id for `tellsAbout` when present (and not with `retracts`)");
+        if (!isEntityId(ss["to"]) || (cleanForm ? (ss["about"] !== undefined && !isEntityId(ss["about"])) : !isEntityId(ss["about"]))) refuse("statement", "{ to, about: houseguest ids, kind: a claim kind } when present");
+        if (!cleanForm && (typeof ss["kind"] !== "string" || ss["kind"] === "")) refuse("statement", "{ kind: a non-empty string } when present");
+        if (ss["object"] !== undefined && !isEntityId(ss["object"])) refuse("statement", "a houseguest id for `object` when present");
+        if (ss["label"] !== undefined && (typeof ss["label"] !== "string" || ss["label"] === "" || ss["label"].length > 32)) refuse("statement", "a short role word for `label` when present"); // 0184 part 2a
       }
       if (args["heardAboutMe"] !== undefined) {
         const h = args["heardAboutMe"];
@@ -131,6 +170,39 @@ function requireShape(name: string, args: Record<string, unknown>): void {
         if (cons["rationale"] !== undefined && typeof cons["rationale"] !== "string") refuse("consequence.rationale", "a string when present");
       }
       return;
+    case "beatLog":
+      // ORW-439: the caller's last-seen counter, required: a missing/non-numeric token would silently read as 0 and hide a gap.
+      if (typeof args["sinceBeatSeq"] !== "number" || !Number.isFinite(args["sinceBeatSeq"])) refuse("sinceBeatSeq", "a finite number");
+      return;
+    case "whereabouts":
+      // ORW-386: the optional house-search switch must be a boolean when present.
+      if (args["search"] !== undefined && typeof args["search"] !== "boolean") refuse("search", "a boolean when present");
+      if (args["lookingFor"] !== undefined && (typeof args["lookingFor"] !== "string" || (args["lookingFor"] as string).length > 80)) refuse("lookingFor", "a short string when present"); // ORW-462
+      return;
+    case "getMomentPrompt": {
+      // Showrunner memory — the OPTIONAL Show Brief request (ORWELL_SHOW_BRIEF on the FE). Shape-guard only; the
+      // engine re-validates every field and builds the brief from its own Vault-free view. Absent ⇒ unchanged.
+      if (args["zeroClocks"] !== undefined && typeof args["zeroClocks"] !== "boolean") refuse("zeroClocks", "a boolean when present");
+      if (args["entranceVoiced"] !== undefined && typeof args["entranceVoiced"] !== "boolean") refuse("entranceVoiced", "a boolean when present"); // ORW-997
+      if (args["worldFirst"] !== undefined && typeof args["worldFirst"] !== "boolean") refuse("worldFirst", "a boolean when present"); // ORW-1247
+      if (args["snapshotId"] !== undefined && (typeof args["snapshotId"] !== "string" || (args["snapshotId"] as string).length > 200)) refuse("snapshotId", "a short string when present"); // ORW-1247
+      if (args["playerLine"] !== undefined && (typeof args["playerLine"] !== "string" || (args["playerLine"] as string).length > 4000)) refuse("playerLine", "a string of at most 4000 characters when present"); // ORW-1336
+      if (args["previousReply"] !== undefined && (typeof args["previousReply"] !== "string" || (args["previousReply"] as string).length > 20000)) refuse("previousReply", "a string of at most 20000 characters when present"); // ORW-1336
+      const b = args["brief"];
+      if (b === undefined) return;
+      if (typeof b !== "object" || b === null || Array.isArray(b)) refuse("brief", "an object when present");
+      const br = b as Record<string, unknown>;
+      if (br["seen"] !== undefined && (typeof br["seen"] !== "object" || br["seen"] === null || Array.isArray(br["seen"]))) {
+        refuse("brief.seen", "an object when present");
+      }
+      if (br["askedAbout"] !== undefined && (!isStrArray(br["askedAbout"]) || br["askedAbout"].length > 32)) {
+        refuse("brief.askedAbout", "an array of at most 32 houseguest ids when present");
+      }
+      if (br["lastShown"] !== undefined && (typeof br["lastShown"] !== "string" || br["lastShown"].length > 4000)) {
+        refuse("brief.lastShown", "a string of at most 4000 characters when present");
+      }
+      return;
+    }
     case "surfaceInformationTo": {
       guardSyncFields(false); // 0065 Part A — optional expectedBeatSeq
       if (!isStr(args["entity"])) refuse("entity", "an entity id (string)");
@@ -146,6 +218,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       return;
     case "advanceGame":
       guardSyncFields(true); // 0065 Parts A+B — optional expectedBeatSeq + idempotencyKey
+      if (args["toastBatches"] !== undefined && (typeof args["toastBatches"] !== "number" || !Number.isInteger(args["toastBatches"]) || args["toastBatches"] < 1 || args["toastBatches"] > 4)) refuse("toastBatches", "an integer from 1 to 4 when present"); // ORW-997
       return;
     case "submitDecision":
       guardSyncFields(true); // 0065 Parts A+B — optional expectedBeatSeq + idempotencyKey
@@ -162,17 +235,62 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "turnIn":
       guardSyncFields(true); // 0065 Parts A+B — optional expectedBeatSeq + idempotencyKey (a mutating progression tool)
       return;
+    case "nap":
+      guardSyncFields(true); // 0148 - optional expectedBeatSeq + idempotencyKey (a mutating lever, like turnIn)
+      if (args["hours"] !== undefined && (typeof args["hours"] !== "number" || !Number.isFinite(args["hours"]))) refuse("hours", "a number of hours (0.5-3) when present");
+      return;
     case "hangOut":
       guardSyncFields(false); // optional expectedBeatSeq
       if (args["maxBeats"] !== undefined && (typeof args["maxBeats"] !== "number" || !Number.isInteger(args["maxBeats"]) || args["maxBeats"] < 1)) {
         refuse("maxBeats", "a positive integer (capped at 8 by the engine)");
       }
+      if (args["maxMinutes"] !== undefined && (typeof args["maxMinutes"] !== "number" || !Number.isFinite(args["maxMinutes"]) || args["maxMinutes"] <= 0)) refuse("maxMinutes", "a positive number of in-game minutes (capped at 180 by the engine)");
+      if (args["untilBandEnd"] !== undefined && typeof args["untilBandEnd"] !== "boolean") refuse("untilBandEnd", "a boolean when present");
+      if (args["untilEvent"] !== undefined && typeof args["untilEvent"] !== "boolean") refuse("untilEvent", "a boolean when present");
+      if (args["bareNext"] !== undefined && typeof args["bareNext"] !== "boolean") refuse("bareNext", "a boolean when present");
+      if (args["untilClock"] !== undefined && (typeof args["untilClock"] !== "number" || !Number.isFinite(args["untilClock"]) || args["untilClock"] < 0 || args["untilClock"] >= 24)) refuse("untilClock", "an hour of the day from 0 up to 24 (22.5 = 10:30pm) when present");
       return;
     case "moveTo":
       guardSyncFields(false); // 0065 Part A — optional expectedBeatSeq
       return;
+    case "searchForHouseguest": // ORW-934
+      if (!isStr(args["name"])) refuse("name", "the houseguest's name (string)");
+      if (args["maxLegs"] !== undefined && (typeof args["maxLegs"] !== "number" || !Number.isInteger(args["maxLegs"]) || args["maxLegs"] < 1)) refuse("maxLegs", "a whole number of legs, at least 1, when present");
+      guardSyncFields(true); // CAS + at-most-once: the walk bills the clock and moves the player, so a re-drive of the same search must not walk twice
+      return;
+    case "resolvePlayerMove":
+      if (!isStr(args["text"])) refuse("text", "a non-empty string (the player's own message)");
+      if (args["skip"] !== undefined && (!Array.isArray(args["skip"]) || !(args["skip"] as unknown[]).every((x) => x === "move" || x === "bed"))) refuse("skip", "an array of \"move\" and/or \"bed\" when present");
+      if (args["maxLegs"] !== undefined && (typeof args["maxLegs"] !== "number" || !Number.isInteger(args["maxLegs"]) || args["maxLegs"] < 1)) refuse("maxLegs", "a whole number of legs, at least 1, when present"); // ORW-1135
+      guardSyncFields(true); // optional expectedBeatSeq + idempotencyKey
+      return;
     case "noteMessage":
       if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
+      if (args["withIds"] !== undefined && (!Array.isArray(args["withIds"]) || !(args["withIds"] as unknown[]).every((x) => typeof x === "string"))) refuse("withIds", "an array of houseguest ids when present (those in a scene fold still staged from the last reply)");
+      if (args["bedTrades"] !== undefined && typeof args["bedTrades"] !== "boolean") refuse("bedTrades", "a boolean when present (the live web tier opts in to bed trades between houseguests)");
+      if (args["worldFirst"] !== undefined && typeof args["worldFirst"] !== "boolean") refuse("worldFirst", "a boolean when present (the front end's per-turn world-first opt-in)");
+      return;
+    case "joinConversation":
+      if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
+      if (args["text"] !== undefined && typeof args["text"] !== "string") refuse("text", "the player's own message (string) when present");
+      if (args["callOver"] !== undefined && (!Array.isArray(args["callOver"]) || !(args["callOver"] as unknown[]).every((x) => typeof x === "string"))) refuse("callOver", "an array of houseguest ids when present (those the player calls over)");
+      if (args["addressed"] !== undefined && typeof args["addressed"] !== "string") refuse("addressed", "a houseguest id when present (the one the message is addressed to)");
+      return;
+    case "settleWorld":
+      if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
+      if (args["worldFirst"] !== undefined && typeof args["worldFirst"] !== "boolean") refuse("worldFirst", "a boolean when present");
+      return;
+    case "turnFacts":
+      if (!isStr(args["snapshotId"])) refuse("snapshotId", "a non-empty string (the id settleWorld returned)");
+      return;
+    case "summonHouseguest":
+      if (!isStr(args["id"])) refuse("id", "a houseguest id (string): the houseguest the player called");
+      if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
+      return;
+    case "noteReplyDelivered":
+      if (typeof args["text"] !== "string") refuse("text", "the delivered reply's text (string)"); // ORW-1160
+      return;
+    case "markCompetitionVoiced": // ORW-1189 - no-arg FE-driven mark
       return;
     case "moveHouseguest":
       // ADR 0009 — record a narrated NPC relocation: a houseguest id + a room name (both strings).
@@ -186,6 +304,12 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (!isStr(args["terms"])) refuse("terms", "a non-empty string");
       // B55 - the optional direction of an ACTIVE-obligation deal (who promises): exactly "offer" or "ask" when present.
       if (args["direction"] !== undefined && args["direction"] !== "offer" && args["direction"] !== "ask") refuse("direction", '"offer" or "ask" when present');
+      // 0142 - the optional third houseguest of a protect-third deal: a houseguest id (string) when present (the engine refuses a protect-third without a valid one).
+      if (args["third"] !== undefined && !isStr(args["third"])) refuse("third", "a houseguest id (string) when present");
+      // 0142 - the optional bundled promises of a package deal: an array when present (the engine gates each part and refuses a malformed package).
+      if (args["parts"] !== undefined && !Array.isArray(args["parts"])) refuse("parts", "a list of two promises when present");
+      // ORW-614 (P-12) - the optional id of the standing offer this deal counters: a string when present.
+      if (args["countersOffer"] !== undefined && !isStr(args["countersOffer"])) refuse("countersOffer", "an offer id (string) when present");
       // 0109 / #1993 — the optional negotiated term must be an object when present; the ENGINE bounds its
       // contents (a junk `weeks` is ignored there), so only the container shape is refused at the boundary.
       if (args["term"] !== undefined && (typeof args["term"] !== "object" || args["term"] === null || Array.isArray(args["term"]))) {
@@ -203,7 +327,8 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       return;
     case "joinAlliance": // 0107 Phase B
       guardSyncFields(false);
-      if (!isStr(args["allianceId"])) refuse("allianceId", "an alliance id (string)");
+      if (!isStr(args["allianceId"]) && !isStr(args["inviter"])) refuse("allianceId", "an alliance id (string), or `inviter` (the houseguest id who invited the player)");
+      if (args["name"] !== undefined && !isStr(args["name"])) refuse("name", "a name (string) or omitted"); // ORW-509
       return;
     case "confide":
       guardSyncFields(true); // 0065 Part A CAS + Part B at-most-once idempotencyKey (A10/#591 — confide folds the bond bump / lie ledger; the key makes a stale-409 re-drive at-most-once)
@@ -214,10 +339,23 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (!isStr(args["aId"])) refuse("aId", "a houseguest id (string)");
       if (!isStr(args["bId"])) refuse("bId", "a houseguest id (string)");
       return;
+    case "callInFavor": // 0142
+      guardSyncFields(false);
+      if (!isStr(args["npcId"])) refuse("npcId", "a houseguest id (string)");
+      if (args["ask"] !== undefined && typeof args["ask"] !== "string") refuse("ask", "a deal kind (string)"); // the engine decides which kinds exist (an unknown one returns null)
+      return;
     case "confront": // 0094
       guardSyncFields(false); // 0065 Part A — optional expectedBeatSeq
       if (!isStr(args["npcId"])) refuse("npcId", "a houseguest id (string)");
       if (!isStr(args["factId"])) refuse("factId", "a learned fact id (string)");
+      return;
+    case "askToTalkAlone": // ORW-727b
+      guardSyncFields(true); // CAS + at-most-once: it moves two people, so a re-drive of the same ask must not move them twice
+      if (args["alone"] !== undefined && args["alone"] !== true) refuse("alone", "true when present"); // ORW-1167: the player on their own (no npcId)
+      if (args["alone"] !== true && !isStr(args["npcId"])) refuse("npcId", "a houseguest id (string)");
+      if (args["room"] !== undefined && typeof args["room"] !== "string") refuse("room", "a room name (string) when present");
+      if (args["private"] !== undefined && typeof args["private"] !== "boolean") refuse("private", "a boolean when present");
+      if (args["invited"] !== undefined && typeof args["invited"] !== "boolean") refuse("invited", "a boolean when present"); // ORW-1174
       return;
     case "exposeSecret":
       // 0093 — out a learned secret. EITHER a real `factId` (a string) OR a `bluff` (a boolean) with a
@@ -290,6 +428,10 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       // a blank value (the seeded `vocation` stands) and keeps it in lockstep with the biography, so a
       // malformed value never fails the whole call.
       if (args["vocation"] !== undefined && typeof args["vocation"] !== "string") refuse("vocation", "a string when present");
+      // ORW-388: the optional writer-authored identity concept — a string when present; the adapter replaces a stored one or fills a missing one (ORW-431b), capped, single line, refused if it names the player.
+      if (args["identityConcept"] !== undefined && typeof args["identityConcept"] !== "string") refuse("identityConcept", "a string when present");
+      // ORW-563: the optional re-picked style family LABEL (the cast gate swaps a strong-outlier look); the adapter takes only a known label no other houseguest holds.
+      if (args["presentation"] !== undefined && typeof args["presentation"] !== "string") refuse("presentation", "a string when present");
       // The optional LLM-authored VOICE fingerprint (0084 / the expressive-e2e authoring widening) — an
       // object when present (a string/array where an object is expected is the R6 class that dies deep in
       // the fold). Its field-level shape (whole-or-nothing, bounded strings) is validated inside the
@@ -335,6 +477,88 @@ function requireShape(name: string, args: Record<string, unknown>): void {
         if (!isStr((p as Record<string, unknown>)["houseguestId"])) refuse("profile.houseguestId", "a houseguest id (string)");
       }
       return;
+    case "recordLookExtras":
+      // ORW-369: look-only write-back; shape guard only, the engine cleans, clamps and guards.
+      if (!isStr(args["houseguestId"])) refuse("houseguestId", "a houseguest id (string)");
+      if (args["wardrobe"] !== undefined && !Array.isArray(args["wardrobe"])) refuse("wardrobe", "an array when present");
+      if (args["onCamera"] !== undefined && typeof args["onCamera"] !== "string") refuse("onCamera", "a string when present");
+      if (args["photoHair"] !== undefined && typeof args["photoHair"] !== "string") refuse("photoHair", "a string when present");
+      if (args["lookSignature"] !== undefined && typeof args["lookSignature"] !== "string") refuse("lookSignature", "a string when present");
+      if (args["style"] !== undefined && typeof args["style"] !== "string") refuse("style", "a string when present");
+      if (args["clear"] !== undefined && !Array.isArray(args["clear"])) refuse("clear", "an array when present");
+      return;
+    case "recordOpenLedger":
+      // ORW-407: shape guard only; the engine re-validates every field and rejects extra keys.
+      if (!isStr(args["text"])) refuse("text", "the narrated words (string)");
+      if (!isStr(args["speaker"])) refuse("speaker", "a speaker id (string)");
+      if (!Array.isArray(args["addressedTo"])) refuse("addressedTo", "an array of ids");
+      if (typeof args["kind"] !== "string") refuse("kind", "a free-text kind (string; empty falls back to \"claim\")");
+      if (args["parties"] !== undefined && !Array.isArray(args["parties"])) refuse("parties", "an array of ids when present");
+      if (args["about"] !== undefined && !isStr(args["about"])) refuse("about", "free text when present");
+      if (args["claim"] !== undefined) { // 0155: the structured claim, when the entry is one (the engine re-validates it)
+        const c = args["claim"] as Record<string, unknown> | null;
+        if (!c || typeof c !== "object" || Array.isArray(c) || !isStr(c["kind"]) || !isStr(c["subject"]) || (c["object"] !== undefined && !isStr(c["object"]))) refuse("claim", "{kind, subject, object?} strings when present");
+      }
+      return;
+    case "resolveOpenLedger":
+      // ORW-407 slice 2: shape guard only; the engine re-validates.
+      if (!isStr(args["entryId"])) refuse("entryId", "an open-ledger entry id (string)");
+      if (!isStr(args["status"])) refuse("status", "kept, broken or withdrawn");
+      if (typeof args["note"] !== "string") refuse("note", "a free-text note (string; may be empty)");
+      return;
+    case "recordNarrationUse":
+      // ORW-510: shape guard only (one string); the engine bounds and reads it.
+      if (!isStr(args["text"])) refuse("text", "the visible narration of one turn (string)");
+      return;
+    case "recordRoomCanon":
+      // ORW-223: the FE room-canon write-back. Shape-guard only (both fields strings); the engine re-validates the room,
+      // the length and every content rule, and rejects extra keys.
+      if (!isStr(args["roomId"])) refuse("roomId", "a room id (string)");
+      if (!isStr(args["feature"])) refuse("feature", "a one-line feature (string)");
+      return;
+    case "recordDaySummary": {
+      if (!Number.isFinite(args["day"] as number) || typeof args["day"] !== "number") refuse("day", "a number");
+      if (!isStr(args["text"])) refuse("text", "a string");
+      if (args["tier"] !== undefined && args["tier"] !== "day" && args["tier"] !== "week") refuse("tier", "'day' or 'week' when present");
+      const cd = args["coversDays"];
+      if (cd !== undefined && !(Array.isArray(cd) && cd.length === 2 && cd.every((n) => typeof n === "number" && Number.isFinite(n)))) refuse("coversDays", "a [from,to] number pair when present");
+      return;
+    }
+    case "recordEpisodeTitles": {
+      // ORW-807: `titles` must be an array of { week: number, title: string }; each title is cleaned and capped inside the adapter.
+      const t = args["titles"];
+      if (!Array.isArray(t) || !t.every((x) => x !== null && typeof x === "object" && typeof (x as { week?: unknown }).week === "number" && Number.isFinite((x as { week: number }).week) && isStr((x as { title?: unknown }).title))) refuse("titles", "an array of { week: number, title: string }");
+      return;
+    }
+    case "recordNpcTraits":
+      // ORW-319: `traits` must be an array of objects with a string id; each value is validated inside the adapter (closed sets).
+      if (!Array.isArray(args["traits"])) refuse("traits", "an array");
+      for (const t of args["traits"] as unknown[]) if (typeof t !== "object" || t === null || typeof (t as Record<string, unknown>)["id"] !== "string") refuse("traits[]", "objects with a string id");
+      return;
+    case "recordNpcReflections":
+      // ORW-320: `reflections` must be an array of objects with a string id, a numeric night and a string reflection; the engine validates deeper and refuses until the season is finished.
+      if (!Array.isArray(args["reflections"])) refuse("reflections", "an array");
+      for (const r of args["reflections"] as unknown[]) {
+        const o = r as Record<string, unknown> | null;
+        if (typeof o !== "object" || o === null || typeof o["id"] !== "string" || typeof o["night"] !== "number" || typeof o["reflection"] !== "string") refuse("reflections[]", "objects with a string id, a numeric night and a string reflection");
+      }
+      return;
+    case "recordGroupIdentity":
+      // ORW-566 part c: a string group id is required; every word is optional and refused only when present and not a string (validated deeper in the adapter).
+      if (!isStr(args["groupId"])) refuse("groupId", "a string");
+      for (const k of ["name", "ritual", "signal", "insideJoke"]) if (args[k] !== undefined && typeof args[k] !== "string") refuse(k, "a string when present");
+      return;
+    case "recordAllianceName":
+      // ORW-566 part c2: both fields are plain strings; a malformed call is refused at the boundary (never a reason about a ticket).
+      if (!isStr(args["ticket"])) refuse("ticket", "a string");
+      if (typeof args["name"] !== "string") refuse("name", "a string");
+      return;
+    case "recordHouseCulture":
+      // ORW-319: every part OPTIONAL; refuse only a present part of the wrong shape (validated deeper in the adapter).
+      if (args["spots"] !== undefined && !Array.isArray(args["spots"])) refuse("spots", "an array when present");
+      if (args["rituals"] !== undefined && !Array.isArray(args["rituals"])) refuse("rituals", "an array when present");
+      if (args["runningJoke"] !== undefined && !isStr(args["runningJoke"])) refuse("runningJoke", "a string when present");
+      return;
     case "recordWorldSnapshot":
       // 0062: the FE zeitgeist write-back. `slices` is OPTIONAL — refuse only if present and not an
       // object (a string/array where an object is expected is the R6 class that dies deep in the merge);
@@ -369,6 +593,9 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "competitionStagingView":
       // #1400: read-only projection with no required args — no shape guard needed.
       return;
+    case "pipelineCast":
+      // ORW-969: read-only, no args.
+      return;
     case "getOffscreenSceneSkeletons":
       // 0070: read-only call with no required args — no shape guard needed.
       return;
@@ -397,6 +624,12 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     default:
       return; // read tools and free-text tools take no required structure
   }
+}
+
+/** ORW-584: what the player channel may carry of a confide: whether they opened up, how much, and what was said. Never whether it was true. */
+function playerConfideResult(r: ConfideResult | null): { disclosed: boolean; tier: ConfideResult["tier"]; content?: string } | null {
+  if (!r) return null;
+  return { disclosed: r.disclosed, tier: r.tier, ...(r.content !== undefined ? { content: r.content } : {}) };
 }
 
 export class McpServer {
@@ -431,7 +664,8 @@ export class McpServer {
   async callTool(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
     const seq = this.deps.beatSeqNow;
     const before = seq ? seq() : undefined;
-    const result = await this.dispatchTool(name, args);
+    // ORW-439 - the commit funnel reads this to name the tool behind each beat bump (diagnostic only; it changes no behaviour).
+    const result = await runInToolCall(name, () => this.dispatchTool(name, args));
     if (seq && before !== undefined && result !== null && typeof result === "object" && !Array.isArray(result) && Object.getPrototypeOf(result) === Object.prototype && !("beatSeq" in (result as Record<string, unknown>))) {
       const after = seq();
       if (after !== before) return { ...(result as Record<string, unknown>), beatSeq: after };
@@ -442,6 +676,11 @@ export class McpServer {
   private async dispatchTool(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
     if (!this.allows(name)) {
       throw new Error(`tool "${name}" is not available on channel "${this.channel}"`);
+    }
+    // ORW-1086: the player's house-social levers refuse, with the reason, once the player is out of the house (evicted) or the season is over. The jury house (askJuror), the spectator and couch flows, and every read stay open.
+    if (this.channel === "player" && HOUSE_SOCIAL_LEVERS.has(name)) {
+      const out = (this.deps.session as { playerHouseRefusal?: () => { reason: string; message: string } | null }).playerHouseRefusal?.(); // an optional seat on the adapter, not a tool: the port stays the list of tools
+      if (out) throw new EngineRefusal(`${name}: ${out.message}`);
     }
     requireShape(name, args); // E31: deliberate 400s with field names, never a 500 from a blind cast
     switch (name) {
@@ -468,6 +707,42 @@ export class McpServer {
         // floor / name validators / closed hidden-element kinds / tie-graph sanity / hidden-weight stripping) and
         // fold the committed skeleton onto the pre-warmed cast. Structured Vault-free violations out; pre-game only.
         return this.deps.session.recordCastGenesis(args as unknown as RecordCastGenesisReq);
+      case "recordLookExtras":
+        // ORW-369: store the two look fields for one existing houseguest, nothing else. Public fields only.
+        return this.deps.session.recordLookExtras(args as unknown as RecordLookExtrasReq);
+      case "recordOpenLedger":
+        return this.deps.session.recordOpenLedger(args as unknown as RecordOpenLedgerReq);
+      case "resolveOpenLedger":
+        return this.deps.session.resolveOpenLedger(args as unknown as ResolveOpenLedgerReq);
+      case "openLedgerHere":
+        return this.deps.session.openLedgerHere();
+      case "recordNarrationUse":
+        // ORW-510: check a finished turn against the rolling record of what the narration already used, and fold it in (counts only back).
+        return this.deps.session.recordNarrationUse(args as unknown as RecordNarrationUseReq);
+      case "recordRoomCanon":
+        // ORW-223: record a narrated room feature as canon (Vault-free; never an event, outcome or secret).
+        return this.deps.session.recordRoomCanon(args as unknown as RecordRoomCanonReq);
+      case "recordNpcTraits":
+        // ORW-319: freeze each houseguest's model-read habits + aim hint (validated, write-once, engine-side).
+        return this.deps.session.recordNpcTraits(args as unknown as RecordNpcTraitsReq);
+      case "recordNpcReflections":
+        // ORW-320: post-crown nightly reflections (refused until finished; validated; write-once per houseguest-night).
+        return this.deps.session.recordNpcReflections(args as unknown as RecordNpcReflectionsReq);
+      case "recordGroupIdentity":
+        // ORW-566 part c: freeze the model's words for one group (validated, write-once per group id).
+        return this.deps.session.recordGroupIdentity(args as unknown as RecordGroupIdentityReq);
+      case "groupsAwaitingWords":
+        // ORW-566 part c: the groups still waiting for words (ids and a room only).
+        return this.deps.session.groupsAwaitingWords();
+      case "recordAllianceName":
+        // ORW-566 part c2: answer one sealed-prompt ticket (bare receipt for real and decoy alike).
+        return this.deps.session.recordAllianceName(args as unknown as RecordAllianceNameReq);
+      case "allianceNameTickets":
+        // ORW-566 part c2: tonight's fixed-size batch of anonymous naming prompts.
+        return this.deps.session.allianceNameTickets();
+      case "recordHouseCulture":
+        // ORW-319: freeze the season's house culture (validated, write-once).
+        return this.deps.session.recordHouseCulture(args as unknown as RecordHouseCultureReq);
       case "recordWorldSnapshot":
         // 0062: freeze the FE-captured move-in zeitgeist (public flavor; never a game input). Idempotent.
         return this.deps.session.recordWorldSnapshot(args as unknown as RecordWorldSnapshotReq);
@@ -498,6 +773,9 @@ export class McpServer {
         return this.deps.session.recordOffscreenSceneTexture(args as unknown as RecordOffscreenSceneTextureReq);
       case "getGameState":
         return this.deps.session.getGameState();
+      case "pipelineCast":
+        // ORW-969: the full cast for server-side casting jobs (unadvertised infra read: INFRA_TOOL_NAMES).
+        return this.deps.session.pipelineCast();
       case "gameStatus":
         return this.deps.session.gameStatus();
       case "stateDelta":
@@ -506,6 +784,9 @@ export class McpServer {
         return this.deps.session.stateDelta(
           typeof args["sinceBeatSeq"] === "number" ? args["sinceBeatSeq"] : 0,
         );
+      case "beatLog":
+        // ORW-439: which tool caused each beat bump after the caller's token (diagnostic read; tool names + counters + timestamps only).
+        return this.deps.session.beatLog(args["sinceBeatSeq"] as number);
       case "playerTagline":
         return this.deps.session.playerTagline();
       case "finaleView":
@@ -520,7 +801,7 @@ export class McpServer {
         return this.deps.session.runCompetition(args as unknown as RunCompetitionReq);
       case "advanceGame":
         // 0065 — optional expectedBeatSeq (CAS) + idempotencyKey (at-most-once) ride the args.
-        return this.deps.session.advanceGame(args as { expectedBeatSeq?: number; idempotencyKey?: string });
+        return this.deps.session.advanceGame(args as { expectedBeatSeq?: number; idempotencyKey?: string; toastBatches?: number });
       case "submitDecision":
         return this.deps.session.submitDecision(args as unknown as SubmitDecisionReq);
       case "requestSelfEviction":
@@ -537,11 +818,24 @@ export class McpServer {
         // 0065 — optional expectedBeatSeq (CAS) + idempotencyKey (at-most-once) ride the args, so a
         // retried/duplicate turnIn replays verbatim instead of re-stamping the rest penalty.
         return this.deps.session.turnIn(args as { expectedBeatSeq?: number; idempotencyKey?: string });
+      case "nap":
+        return this.deps.session.nap(args as { hours?: number; expectedBeatSeq?: number; idempotencyKey?: string });
       case "hangOut":
-        return this.deps.session.hangOut(args as { expectedBeatSeq?: number; maxBeats?: number });
+        return this.deps.session.hangOut(args as { expectedBeatSeq?: number; maxBeats?: number; maxMinutes?: number; untilBandEnd?: boolean; untilClock?: number; untilEvent?: boolean });
       case "noteMessage":
         // Clock-per-message (Coordinator 2026-11-05): the FE announces each PLAYER MESSAGE once (idempotent per messageId); the announcement steps the in-game clock one message-step.
-        return this.deps.session.noteMessage({ messageId: String(args["messageId"]) });
+        return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}), ...(args["bedTrades"] === true ? { bedTrades: true } : {}), ...(args["worldFirst"] === true ? { worldFirst: true } : {}), ...(args["zoneAware"] === true ? { zoneAware: true } : {}) });
+      case "joinConversation":
+        return this.deps.session.joinConversation({ messageId: String(args["messageId"]), ...(typeof args["text"] === "string" ? { text: args["text"] } : {}), ...(Array.isArray(args["callOver"]) ? { callOver: (args["callOver"] as unknown[]).map(String) } : {}), ...(typeof args["addressed"] === "string" ? { addressed: args["addressed"] } : {}) });
+
+      case "settleWorld": // World first (ORW-1247, S1)
+        return this.deps.session.settleWorld({ messageId: String(args["messageId"]), ...(args["worldFirst"] === true ? { worldFirst: true } : {}) });
+      case "turnFacts":
+        return this.deps.session.turnFacts({ snapshotId: String(args["snapshotId"]) });
+      case "summonHouseguest": // World first (ORW-1247, S9)
+        return this.deps.session.summonHouseguest({ id: String(args["id"]) as EntityId, messageId: String(args["messageId"]) });
+      case "markCompetitionVoiced": // ORW-1189
+        return this.deps.session.markCompetitionVoiced();
       case "makeDeal":
         return this.deps.session.makeDeal(args as unknown as MakeDealReq);
       case "formAlliance": // 0107
@@ -552,11 +846,13 @@ export class McpServer {
         // 0075 — the trust-gated confidence: the engine decides + records; the model voices the result.
         // A10/#591 — the optional at-most-once idempotencyKey rides positionally (makeDeal/expose/trade
         // pick it up via their req cast; confide takes positional args, so thread it here).
-        return this.deps.session.confide(
+        // ORW-584 (Vault Wall): the engine's own truth-record (`truthful`) never crosses to the narrator, or it could write a tell around a lie.
+        // The port result keeps it (the engine reads it, and the replay cache stores it whole); only this player-channel boundary drops it.
+        return playerConfideResult(this.deps.session.confide(
           args["npcId"] as EntityId,
           args["expectedBeatSeq"] as number | undefined,
           args["idempotencyKey"] as string | undefined,
-        );
+        ));
       case "askJuror": // 0129 slice 3 — the engine gates + picks + records; the model voices the result
         return this.deps.session.askJuror(
           args["jurorId"] as EntityId,
@@ -569,12 +865,20 @@ export class McpServer {
         return this.deps.session.accuseTie(
           args["aId"] as EntityId, args["bId"] as EntityId, args["expectedBeatSeq"] as number | undefined,
         );
+      case "callInFavor":
+        // 0142 - the engine prices whether the houseguest honors a favor they owe the player.
+        return this.deps.session.callInFavor(
+          args["npcId"] as EntityId, args["ask"] as Parameters<GameSession["callInFavor"]>[1], args["expectedBeatSeq"] as number | undefined,
+        );
       case "confront":
         // 0094 — the closed-set confrontation: the engine classifies the cited belief + resolves the
         // outcome against reality; the model only voices the result (landed/misfired).
         return this.deps.session.confront(
           args["npcId"] as EntityId, args["factId"] as string, args["expectedBeatSeq"] as number | undefined,
         );
+      case "askToTalkAlone":
+        // ORW-727b - the closed-set private word: the engine picks the room, asks the houseguest's own consent and places both; the model only voices the typed result.
+        return this.deps.session.askToTalkAlone(args as unknown as AskToTalkAloneReq);
       case "exposeSecret":
         // 0093 — out a learned secret: the engine validates ownership + resolves the bounded fallout + records the pathway.
         return this.deps.session.exposeSecret(args as unknown as ExposeSecretReq);
@@ -594,13 +898,34 @@ export class McpServer {
       case "socialInitiatives":
         return this.deps.session.socialInitiatives();
       case "whereabouts":
-        return this.deps.session.whereabouts();
+        return this.deps.session.whereabouts(args["search"] === true ? { search: true, ...(typeof args["lookingFor"] === "string" && args["lookingFor"].trim() ? { lookingFor: args["lookingFor"] } : {}) } : undefined); // ORW-386: the house search rides the same read
       case "moveTo":
         // 0065 Part A — optional expectedBeatSeq CAS token rides the args.
         return this.deps.session.movePlayer(
           String(args["room"] ?? ""),
           typeof args["expectedBeatSeq"] === "number" ? args["expectedBeatSeq"] : undefined,
         );
+      case "searchForHouseguest":
+        // ORW-934 - the engine walks the search leg by leg; the narrator voices the returned legs as one passage
+        return this.deps.session.searchForHouseguest({
+          name: String(args["name"]),
+          ...(typeof args["maxLegs"] === "number" ? { maxLegs: args["maxLegs"] } : {}),
+          ...(typeof args["expectedBeatSeq"] === "number" ? { expectedBeatSeq: args["expectedBeatSeq"] } : {}),
+          ...(typeof args["idempotencyKey"] === "string" && args["idempotencyKey"] !== "" ? { idempotencyKey: args["idempotencyKey"] } : {}),
+        });
+      case "resolvePlayerMove":
+        // ORW-419 - the FE-driven intent-first move (infra lever; the engine resolves the player's own words before the narrator).
+        return this.deps.session.resolvePlayerMove({
+          text: String(args["text"]),
+          ...(typeof args["previousReply"] === "string" && args["previousReply"] !== "" ? { previousReply: args["previousReply"].slice(0, 6000) } : {}),
+          ...(typeof args["expectedBeatSeq"] === "number" ? { expectedBeatSeq: args["expectedBeatSeq"] } : {}),
+          ...(typeof args["idempotencyKey"] === "string" && args["idempotencyKey"] !== "" ? { idempotencyKey: args["idempotencyKey"] } : {}),
+          ...(Array.isArray(args["skip"]) ? { skip: (args["skip"] as unknown[]).filter((x): x is "move" | "bed" => x === "move" || x === "bed") } : {}),
+          ...(typeof args["maxLegs"] === "number" ? { maxLegs: args["maxLegs"] } : {}),
+        });
+      case "noteReplyDelivered":
+        // ORW-1160 - FE infra: the reply reached the player; the houseguest moves it named are now shown.
+        return this.deps.session.noteReplyDelivered({ text: String(args["text"]).slice(0, 20000) });
       case "moveHouseguest":
         // ADR 0009 — record a narrated NPC relocation (open-set; legal-only). Vault-free result.
         return this.deps.session.recordHouseguestMove(String(args["id"] ?? ""), String(args["room"] ?? ""));
@@ -614,12 +939,30 @@ export class McpServer {
         );
       case "seasonRecap":
         return this.deps.session.seasonRecap();
-      case "dailyRecap":
-        return this.deps.session.dailyRecap();
+      case "recordDaySummary":
+        return this.deps.session.recordDaySummary(args as unknown as RecordDaySummaryReq);
+      case "recordEpisodeTitles":
+        return this.deps.session.recordEpisodeTitles(args as unknown as RecordEpisodeTitlesReq);
+      case "dayLedger":
+        return this.deps.session.dayLedger();
+      case "dailyRecap": {
+        const rd = (args as { rebuildDay?: unknown } | undefined)?.rebuildDay; // ORW-1165: the ops re-issue reads a closed day rebuilt with the current digest (pure read)
+        return this.deps.session.dailyRecap(typeof rd === "number" && Number.isInteger(rd) && rd >= 1 ? { rebuildDay: rd } : undefined);
+      }
+      case "hallOfFame":
+        return this.deps.session.hallOfFame();
       case "seasonRetrospective":
         return this.deps.session.seasonRetrospective();
       case "npcVoice":
-        return this.deps.session.npcVoice(args["id"] as EntityId);
+      {
+        const v = this.deps.session.npcVoice(args["id"] as EntityId);
+        if (v !== null) return v;
+        // ORW-1067: a null voice carries its reason: an ambiguous name returns the candidates to choose from, never a silent miss.
+        const l = this.deps.session.voiceLookup(String(args["id"]));
+        return l.status === "ambiguous"
+          ? { error: "ambiguous", reason: "more than one houseguest matches that name; ask again with one of the candidates", candidates: l.candidates }
+          : { error: "unknown", reason: "no houseguest matches that id or name" };
+      }
       case "sealedFromHouse":
         return this.deps.session.sealedFromHouse();
       case "knowledgeScopeManifest":

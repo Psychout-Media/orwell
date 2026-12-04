@@ -43,7 +43,7 @@ mkdir -p "$ROOT/frontend/data"; rm -f "$ROOT/frontend/data/auth.json" "$ROOT/fro
 ( cd "$ROOT/frontend" && ORWELL_ADMIN_USER=$ADMIN_USER ORWELL_ADMIN_PASSWORD="$ADMIN_PW" ORWELL_SKIP_ADMIN_PROMPT=1 \
     ORWELL_SKIP_RUN_HINT=1 ORWELL_DATA_DIR="$S/fe-data" .venv/bin/python setup.py >"$S/logs/setup.log" 2>&1 )
 ( cd "$ROOT/frontend" && exec env ORWELL_GAME_BUILD=1 AUTH_ENABLED=true LOCALHOST_BYPASS=false ORWELL_ENRICHMENT_POLICY=soft \
-    ORWELL_OVERSEER_MODE=off ORWELL_FAITHFULNESS_MODE=off ORWELL_WS_TRANSPORT=0 \
+    ORWELL_OVERSEER_MODE=off ORWELL_FAITHFULNESS_MODE=off ORWELL_PLAY_UI=1 \
     ORWELL_ENGINE_MCP_URL="http://127.0.0.1:$ENGINE_PORT" ORWELL_DATA_DIR="$S/fe-data" \
     .venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port "$FE_PORT" >"$S/logs/fe.log" 2>&1 ) & PIDS+=($!)
 wait_http "http://127.0.0.1:$FE_PORT/login" frontend || { tail -30 "$S/logs/fe.log"; exit 1; }

@@ -63,7 +63,8 @@ _CUES: "list[tuple]" = [  # (role, regex, bind, gap[, dash_ok])
     ("hoh", re.compile(r"\b(?:wins?|won|winning|claims?|earns?)\s+" + _OBJ_DET + r"(?:first\s+|new\s+|next\s+)?" + _HOHW_WIN, re.IGNORECASE), "before", 25),
     ("hoh", re.compile(r"\b(?:new|next|latest)\s+" + _HOHW + r"\s*(?:is|was|:)\s*", re.IGNORECASE), "after", 6),
     ("hoh", re.compile(r"\b" + _HOHW + r"\s+(?:is|goes\s+to|winner|champion)\s*", re.IGNORECASE), "after", 6),
-    ("hoh", re.compile(r"\b(?:the\s+)?(?<!veto\s)(?:power|crown|keys?|HOH\s+room|nomination\s+keys?)(?:\s+(?:is|are)|'s|’s)\s+(?:now\s+|all\s+)?", re.IGNORECASE), "after", 6),
+    # ORW-1258: "HOH room" is a place ("the room is yours alone"), answered by whereabouts, not a title claim
+    ("hoh", re.compile(r"\b(?:the\s+)?(?<!veto\s)(?:power|crown|keys?|nomination\s+keys?)(?:\s+(?:is|are)|'s|’s)\s+(?:now\s+|all\s+)?", re.IGNORECASE), "after", 6),
     # ── nominees ───────────────────────────────────────────────────────────────────────────────────────────────────
     ("nominee", re.compile(r"\b(?:nominates?|nominated|nominating|puts?\s+up|put\s+up)\b\s*", re.IGNORECASE), "after", 70),
     ("nominee", re.compile(r"\b(?:on\s+the\s+block|up\s+for\s+eviction)\b", re.IGNORECASE), "before", 40),
@@ -174,14 +175,21 @@ def _name_patterns(names: Iterable[str]) -> "list[tuple[str, re.Pattern]]":
 _SECOND_PERSON_RE = re.compile(r"(?<![\w'’])(?:you|your|yours|yourself)(?![\w])|(?<![\w'’])you(?:'re|’re|'ve|’ve|'ll|’ll|'d|’d)(?![\w])", re.IGNORECASE)
 
 
+_SUBJECT_VERB_GAP_RE = re.compile(r"\b(?:says|said|tells|told|announces|announced|thinks|thought|knows|knew|believes|believed|claims|claimed|insists|insisted|admits|admitted|whispers|whispered|reveals|revealed|decides|decided|hears|heard|saw|sees)\b", re.IGNORECASE)
+
+
 def name_spans(s: str, names: Iterable[str], player: Optional[str] = None) -> "list[tuple[str, int, int]]":
     """(canonical name, start, end) for every occurrence in `s`; longer matches mask shorter ones. With `player`, the second person
     ("you", "you're", "yours") IS the player — the live rehearsal told the player "the power's yours" for an HOH the engine gave
     someone else, which no third-person name check ever sees."""
     taken: "list[tuple[int, int]]" = []
     out: "list[tuple[str, int, int]]" = []
+    named = [(canon, m.start(), m.end()) for canon, pat in _name_patterns(names) for m in pat.finditer(s)]
     if player:
         for m in _SECOND_PERSON_RE.finditer(s):
+            # ORW-354: "Name, you are evicted" / "Name - you ..." - a name opening the clause as a vocative ("Name, ... you") is who "you" addresses, not the player. ORW-481: a speech/thought verb in the gap makes the name the SUBJECT ("Name, the HOH, says you won"), so "you" is the player; an interjection ("Name, honestly, you ...") stays a vocative.
+            if any(e <= m.start() and re.fullmatch(r"\s*[,:\u2014\u2013-]+[^.!?;]*", s[e:m.start()]) and not _SUBJECT_VERB_GAP_RE.search(s[e:m.start()]) for _c, _a, e in named):
+                continue
             out.append((player, m.start(), m.end()))
             taken.append((m.start(), m.end()))
     for canon, pat in _name_patterns(names):
@@ -289,12 +297,33 @@ def _is_bare_names(unit: str, roster: Iterable[str]) -> bool:
     return not re.sub(r"[\s.,;:!?\-—–()\[\]]+", "", s)
 
 
+_CLOSERS = "*_\"“”‘’`"
+_DIALOGUE_TAG_RE = re.compile(
+    r"^(?:he|she|they|it)\b"  # lower-case only: a capitalised 'She ...' after a quoted name is NOT a tag in eviction / veto-ceremony phases (ADR 0005 trade-off, left for Ryne on ORW-437)
+    r"|^[Tt]he\s+[a-z]+\s+(?:says?|said|asks?|asked|adds?|added|answers?|answered|repl(?:y|ies|ied)|respond(?:s|ed)?|continues?|continued|whispers?|whispered|murmurs?|murmured)\b"  # 'The host says ...' (speech verbs only: 'The host turns the next ballot over' is narration)
+    r"|^(?:[A-Z][\w'’-]+\s+){1,3}(?:says?|said|asks?|asked|adds?|added|murmurs?|snaps?|laughs?|calls?|whispers?|tells?|tips?|looks?|turns?|nods?|shrugs?"
+    r"|repl(?:y|ies|ied)|respond(?:s|ed)?|answers?|answered|continues?|continued|sighs?|sighed)\b")
+
+
+def _is_vocative_opening(tail: str) -> bool:
+    """ORW-372: True when a bare-name unit is only the OPENING of a spoken line ("Rowan. Before you go in — ..." / '"Roman." Jack says it sharp'),
+    not a ballot read aloud. `tail` is the rest of the same physical line after the unit. A genuine readout ends at the name: the quote closes and
+    the line ends ('"Rowan."' + newline, or closing wrapper + narration that is not a dialogue tag)."""
+    t = tail.lstrip(" \t")
+    if not t.strip(_CLOSERS + " \t\r"):
+        return False  # nothing else on the line: the name stands alone
+    if t[0] not in _CLOSERS:
+        return True  # speech continues inside the same quote: the name addresses someone
+    rest = t.lstrip(_CLOSERS + " \t")
+    return bool(_DIALOGUE_TAG_RE.match(rest))  # '"Roman." Jack says it...' — a dialogue tag after a vocative
+
+
 def _matches_any(name: str, candidates: Iterable[Optional[str]]) -> bool:
     n = (name or "").strip().lower()
     return any(c and str(c).strip().lower() == n for c in candidates)
 
 
-def judge(unit: str, instances: "list[dict]", roster: "list[str]", sig: dict, carried: "set[str] | None" = None) -> Optional[str]:
+def judge(unit: str, instances: "list[dict]", roster: "list[str]", sig: dict, carried: "set[str] | None" = None, tail: str = "") -> Optional[str]:
     """A short reason when this unit asserts a role the engine did not commit to the person it is bound to, else None."""
     phase = str(sig.get("phase") or "").lower()
     if not instances and not carried and not phase.startswith(_BALLOT_PHASES):
@@ -307,6 +336,10 @@ def judge(unit: str, instances: "list[dict]", roster: "list[str]", sig: dict, ca
     veto_holder, hoh = sig.get("vetoHolderName"), sig.get("hohName")
     noms = list(sig.get("nomNames") or [])
     evicted = list(sig.get("evictedNames") or [])
+    # ORW-354: tonight's COMMITTED evictee. The one-turn reveal pre-resolves the eviction at framing, so on the result / goodbye stages the engine's
+    # `eviction.evictee` is already decided while `evictedNames` has not yet moved; announcing that person is the engine's own result, not a phantom.
+    if sig.get("evictionEvictee"):
+        evicted = evicted + [str(sig["evictionEvictee"])]
     if sig.get("playerStatus") not in (None, "active") and player:
         evicted = evicted + [player]
     by_role: "dict[str, list[str]]" = {}
@@ -318,7 +351,7 @@ def judge(unit: str, instances: "list[dict]", roster: "list[str]", sig: dict, ca
         if _non_assertive(s, 0, 0):
             continue
         by_role.setdefault(role, []).extend(n for n, _a, _b in spans)  # the continuation half: the whole unit is the answer
-    if "ballot" not in by_role and phase.startswith(_BALLOT_PHASES) and _is_bare_names(unit, sig.get("nomNames") or []):
+    if "ballot" not in by_role and phase.startswith(_BALLOT_PHASES) and _is_bare_names(unit, sig.get("nomNames") or []) and not _is_vocative_opening(tail):
         by_role["ballot"] = [n for n, _a, _b in spans]
     if by_role.get("ballot") and phase.startswith(_BALLOT_PHASES) and sig.get("evictionBallots") == 0:
         return "ballot readout before the engine revealed any ballot (the player's vote is not yet cast)"
@@ -358,26 +391,52 @@ def screen_role_units(text: str, sig: dict, carry: Optional[dict] = None):
         kept: "list[str]" = []
         stripped: "list[dict]" = []
         drop_closers = False
+        quote_dropped = False  # ORW-715: the last stripped unit opened a quote it never closed, so its closing mark leads the NEXT part
+        offset = 0
         for orig, unit in split_units(text):
+            tail = text[offset + len(orig):].split("\n", 1)[0]  # ORW-372: the rest of this physical line (vocative-vs-readout)
+            if "\n" in orig:
+                tail = ""  # review of #2650: the unit already ends its physical line, so what follows belongs to the NEXT line and says nothing about this name
+            offset += len(orig)
             if drop_closers and unit.strip() and not _strip_wrappers(unit).strip():
+                # ORW-772 (2): the closing quote belongs to the stripped unit only when the stripped unit OPENED the quote. When an earlier KEPT sentence of the same quote opened it
+                # (`"We keep this quiet. <stripped sentence>"`), dropping the closer left that sentence with an unclosed quote mark: it stays, and the quote closes where it always did.
+                # Nothing about it is reported as stripped, so the raw round buffer (which the caller edits from the reported units) keeps it too: emitted text and mirror stay equal.
+                _so_far = "".join(kept)
+                if not quote_dropped and (_so_far.count('"') % 2 == 1 or _so_far.count("\u201c") > _so_far.count("\u201d")):
+                    kept.append(orig)
+                    drop_closers = False
+                    quote_dropped = False
+                    continue
                 # the stripped unit's own closing quotes/asterisks (`"**`) — a whole mirror part, never left dangling. Reported so the
                 # raw round buffer drops it too (the caller mirrors every reported unit).
                 stripped.append({"unit": orig, "roles": [], "reason": "closing wrapper of a stripped unit"})
                 continue
+            if quote_dropped and stripped:
+                # ORW-715 (the blank quotes in a vote reveal): a stripped unit such as `"A vote to evict X.` took its opening quote with it, and its closing quote leads the next whole part
+                # (`" A slip turned.`), which streamed as a stray quote mark. The closing mark goes with the unit it closes, as one exact piece of the raw text (so the mirror erases it too).
+                lead = re.match(r"^[*_]*[\"\u201d]+[*_]*", orig)
+                if lead and lead.group(0):
+                    stripped[-1]["unit"] = stripped[-1]["unit"] + lead.group(0)
+                    orig = orig[len(lead.group(0)):]
+                    unit = unit[len(lead.group(0)):] if unit.startswith(lead.group(0)) else unit.lstrip("*_\"\u201d")
+            quote_dropped = False
             if not unit.strip():
-                kept.append(orig)
+                if orig:
+                    kept.append(orig)
                 continue
             drop_closers = False
             inst = cue_instances(unit, phase)
             names = names_in(unit, roster, sig.get("playerName"))
             starts_cont = bool(re.match(r"^[\s*_\"“”‘’`]*" + _ELL, unit))
             carried = set(carry["roles"]) if (carry["ttl"] > 0 and (starts_cont or names)) else set()
-            reason = judge(unit, inst, roster, sig, carried) if names else None
+            reason = judge(unit, inst, roster, sig, carried, tail) if names else None
             if reason:
                 stripped.append({"unit": orig, "roles": sorted({c["role"] for c in inst} | carried), "reason": reason})
                 if starts_cont or names:
                     carry = {"roles": set(), "ttl": 0}  # a named continuation (stripped or not) consumes the carry
                 drop_closers = True
+                quote_dropped = (orig.count('"') % 2 == 1) or (orig.count("\u201c") > orig.count("\u201d"))
                 continue
             kept.append(orig)
             drop_closers = False

@@ -19,7 +19,7 @@ import json
 import logging
 import os
 import time
-from typing import AsyncGenerator, Dict, Optional
+from typing import AsyncGenerator, Callable, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ def _next_run_id() -> str:
 
 
 class _Run:
-    __slots__ = ("buffer", "subscribers", "status", "task", "evict_task", "run_id")
+    __slots__ = ("buffer", "subscribers", "status", "task", "evict_task", "run_id", "prev", "started")
 
     def __init__(self) -> None:
         self.buffer: list = []          # ordered SSE event strings (replay log)
@@ -47,6 +47,8 @@ class _Run:
         self.task: Optional[asyncio.Task] = None
         self.evict_task: Optional[asyncio.Task] = None
         self.run_id: str = _next_run_id()  # #1087: reconcile-by-id for at-least-once run-started edges
+        self.prev: Optional["_Run"] = None  # ORW-1379: the run this one is queued behind (dropped once it ended)
+        self.started: bool = False          # ORW-1379: its generator has begun (False while queued)
 
 
 _RUNS: Dict[str, _Run] = {}
@@ -106,11 +108,12 @@ def _publish(run: _Run, ev: str) -> None:
             pass
 
 
-def _schedule_evict(session_id: str) -> None:
+def _schedule_evict(session_id: str, run: Optional["_Run"] = None) -> None:
     """(Re)arm a grace-period eviction for a terminal run with no subscribers.
     Identity-checked so a run that gets replaced/reused is never evicted by a
     stale timer."""
-    run = _RUNS.get(session_id)
+    if run is None:
+        run = _RUNS.get(session_id)
     if run is None:
         return
     _safe_cancel(run.evict_task)
@@ -127,9 +130,18 @@ def _schedule_evict(session_id: str) -> None:
     run.evict_task = asyncio.create_task(_evict(run))
 
 
+def current(session_id: str) -> Optional[_Run]:
+    """The newest run of a session (running or still buffered), or None."""
+    return _RUNS.get(session_id)
+
+
 def is_active(session_id: str) -> bool:
     r = _RUNS.get(session_id)
-    return bool(r and r.status == "running")
+    while r is not None:   # ORW-1379: a queued run stopped before it began leaves the one ahead of it running
+        if r.status == "running":
+            return True
+        r = r.prev
+    return False
 
 
 def has_run(session_id: str) -> bool:
@@ -171,24 +183,37 @@ def get_status(session_id: str) -> Optional[str]:
 
 
 async def _drain(session_id: str, agen: AsyncGenerator[str, None],
-                 prev_task: Optional[asyncio.Task] = None) -> None:
+                 prev_task: Optional[asyncio.Task] = None, run: Optional["_Run"] = None) -> None:
     """Pull every event from the wrapped generator into the run buffer, fanning
     each out to live subscribers. Runs to completion regardless of subscribers."""
-    run = _RUNS.get(session_id)
+    # ORW-814: the run is BOUND by start(), never looked up here. This coroutine first executes on a later loop tick; if a second turn start()ed in between (rapid sends, three
+    # unanswered then a fourth), `_RUNS.get(session_id)` returned the NEWEST run, so this older run's reply was published into the newer run's buffer (the reply landed under the wrong
+    # turn) and its status/sentinel were applied to the wrong run. `run` is None only for a legacy direct caller.
+    if run is None:
+        run = _RUNS.get(session_id)
     if run is None:
         return
+    if _RUNS.get(session_id) is not run:
+        logger.info("[agent-run] run %s on %s was superseded before it first ran (queued behind another turn)", run.run_id, session_id)
     # If this run replaced an in-flight one (rapid double-send), wait for that
     # one to fully finish first. Its CancelledError handler calls aclose(), which
     # persists its partial response — letting it complete before we start writing
     # keeps the two runs' session saves sequential instead of interleaved.
     if prev_task is not None and not prev_task.done():
+        _t0 = time.monotonic()
         try:
             await asyncio.wait({prev_task})
         except asyncio.CancelledError:
             raise            # our own cancellation — propagate
         except Exception:
             pass
+        logger.info("[agent-run] run %s on %s started after waiting %.0f ms behind the previous turn", run.run_id, session_id, (time.monotonic() - _t0) * 1000)
+    run.prev = None
     try:
+        if run.status == "stopped":   # ORW-1379: stopped while queued: the turn never runs (stop() already ended it for its subscribers)
+            await agen.aclose()
+            return
+        run.started = True
         async for ev in agen:
             _publish(run, ev)
         if run.status == "running":
@@ -201,6 +226,10 @@ async def _drain(session_id: str, agen: AsyncGenerator[str, None],
             await agen.aclose()
         except Exception:
             pass
+        # ORW-1235 (REVIEW-U): a stopped run ENDS for every window, like a finished or failed one: an observer (a second window, or the player's own window
+        # after a reload) only settles on the end-of-run signal; without it its waiting spinner and its live lock stayed until the next reload. With a game
+        # reply held until checked there is no text before Stop, so this is the observer's only way to learn the turn is over.
+        _publish(run, "data: [DONE]\n\n")
     except Exception as e:
         logger.error("[agent-run] %s failed: %s", session_id, e, exc_info=True)
         run.status = "error"
@@ -220,11 +249,11 @@ async def _drain(session_id: str, agen: AsyncGenerator[str, None],
         # Run is terminal — arm the grace timer so it (and its buffer) is
         # eventually freed even if nobody ever reconnects. subscribe() cancels
         # this on connect and re-arms on disconnect.
-        _schedule_evict(session_id)
+        _schedule_evict(session_id, run)
 
 
 def start(session_id: str, agen: AsyncGenerator[str, None], *, queue: bool = False,
-          lead_event: Optional[str] = None) -> _Run:
+          lead_event: Optional[str] = None, on_finish: Optional[Callable[[], None]] = None) -> _Run:
     """Start a detached run draining `agen` for a session.
 
     Default (plain chat): if a run is already in flight for this session (a rapid double-send), it is
@@ -255,16 +284,26 @@ def start(session_id: str, agen: AsyncGenerator[str, None], *, queue: bool = Fal
             prev_task = prev.task    # new run awaits this — a CANCELLED stomp OR a queued natural finish
         _safe_cancel(prev.evict_task)
     run = _Run()
+    if prev_task is not None:
+        run.prev = prev
     _RUNS[session_id] = run
     # F1: seed the leading user-message event at buffer index 0 (cause before effect) BEFORE the drain
     # task exists, so no assistant delta can ever precede it in the replay buffer.
     if lead_event:
         _publish(run, lead_event)
-    run.task = asyncio.create_task(_drain(session_id, agen, prev_task))
+    run.task = asyncio.create_task(_drain(session_id, agen, prev_task, run))
+    if on_finish is not None:
+        # ORW-491 admission hand-off hook: fires on EVERY end of this run's task (done, error, cancelled while queued or running, cancelled before its first step), exactly once.
+        def _fin(_t: "asyncio.Task") -> None:
+            try:
+                on_finish()
+            except Exception:  # noqa: BLE001 - a hook must never affect a run
+                logger.warning("[agent-run] on_finish hook failed", exc_info=True)
+        run.task.add_done_callback(_fin)
     return run
 
 
-async def subscribe(session_id: str, from_seq: int = 0) -> AsyncGenerator[str, None]:
+async def subscribe(session_id: str, from_seq: int = 0, run: Optional[_Run] = None) -> AsyncGenerator[str, None]:
     """Replay the run's buffer from `from_seq`, then stream live until it ends.
     Safe to call repeatedly (reconnect) and from multiple clients at once.
 
@@ -276,8 +315,10 @@ async def subscribe(session_id: str, from_seq: int = 0) -> AsyncGenerator[str, N
     the buffered tail from there, and the live drain's de-dup (`if seq >= next_seq`) + sentinel flush are
     unchanged, so the yielded events stay contiguous buffer indices `from_seq, from_seq+1, …` regardless
     of when the drop happened. A `from_seq` past the current head simply replays nothing and live-tails
-    from there (the caller is expected to clamp to the buffer; a negative value is floored to 0)."""
-    run = _RUNS.get(session_id)
+    from there (the caller is expected to clamp to the buffer; a negative value is floored to 0).
+    `run` (ORW-1379) pins the run to tail, so the caller can name it truthfully; None ⇒ the newest."""
+    if run is None:
+        run = _RUNS.get(session_id)
     if run is None:
         return
     q: asyncio.Queue = asyncio.Queue()
@@ -308,13 +349,39 @@ async def subscribe(session_id: str, from_seq: int = 0) -> AsyncGenerator[str, N
         # Last subscriber gone on a finished run — (re)arm eviction so the
         # buffer doesn't linger indefinitely.
         if not run.subscribers and run.status != "running":
-            _schedule_evict(session_id)
+            _schedule_evict(session_id, run)
 
 
-def stop(session_id: str) -> bool:
-    """Cancel an in-flight run (the wrapped generator saves its partial)."""
+def _stoppable(session_id: str, run_id: Optional[str]) -> Optional[_Run]:
     run = _RUNS.get(session_id)
-    if run and run.task and not run.task.done():
+    while run_id and run is not None and run.run_id != run_id:
+        run = run.prev
+    if not run or not run.task or run.task.done() or run.status != "running":
+        return None
+    return run
+
+
+def is_queued(session_id: str, run_id: Optional[str] = None) -> bool:
+    """Is the run `stop` would act on still waiting to begin (so stopping it means the turn never runs)?"""
+    run = _stoppable(session_id, run_id)
+    return run is not None and not run.started
+
+
+def stop(session_id: str, run_id: Optional[str] = None) -> bool:
+    """Stop one run (the wrapped generator saves its partial). With `run_id` (ORW-1379) only THAT run is
+    stopped, never a later or earlier one; without it, the newest. A queued run is ended at once and never
+    runs, while the run ahead of it carries on."""
+    run = _stoppable(session_id, run_id)
+    if run is None:
+        return False
+    if run.started:
         _safe_cancel(run.task)
         return True
-    return False
+    run.status = "stopped"
+    _publish(run, "data: [DONE]\n\n")
+    for q in list(run.subscribers):
+        try:
+            q.put_nowait((None, None))
+        except Exception:
+            pass
+    return True

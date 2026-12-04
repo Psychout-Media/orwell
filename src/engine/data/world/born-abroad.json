@@ -1,0 +1,851 @@
+{
+ "_source": "US Census Bureau, American Community Survey 2024 1-year PUMS, person records (csv_pus.zip), weighted by PWGTP. Public domain. Built by scripts/orw1423-build-born-abroad.py.",
+ "_about": "ORW-1423: the share of each heritage's adults born outside the 50 states and DC, by cast age band; where they were born; and the age they came. Puerto Rican counts birth on the island (US citizens by birth), labelled `island`.",
+ "surveyYear": 2024,
+ "bands": {
+  "20s": [
+   21,
+   29
+  ],
+  "30s": [
+   30,
+   39
+  ],
+  "40plus": [
+   40,
+   64
+  ]
+ },
+ "arrivalBands": {
+  "0-5": [
+   0,
+   5
+  ],
+  "6-12": [
+   6,
+   12
+  ],
+  "13-17": [
+   13,
+   17
+  ],
+  "18+": [
+   18,
+   200
+  ]
+ },
+ "minCountryShare": 0.02,
+ "definitions": [
+  "Hispanic origin (HISP) first: 02 Mexican American, 03 Puerto Rican, 05 Dominican American; any other Hispanic origin is none of the 20.",
+  "Then, not Hispanic, detailed Asian race alone (RAC2P): 4000 Chinese American, 4008 Filipino American, 4003 Korean American, 4014 Vietnamese American, 4015/4016/4018/4019/4021 South Asian American (Asian Indian, Bangladeshi, Nepalese, Pakistani, Sri Lankan).",
+  "Then first ancestry (ANC1P): 553 Nigerian American; the West Indian codes (300, 301, 302, 308, 310, 314, 322, 325, 329, 330, 335, 336, 359) Caribbean American; the Middle Eastern and North African codes (402, 406, 416, 417, 421, 425, 427, 429, 434, 435, 465, 483, 484, 495, 496, 499) Middle Eastern American.",
+  "Then race alone (RAC1P): 2 Black American; 3, 4 or 5 Native American; 9 (two or more races) multiracial.",
+  "Native American born-abroad places are limited to the Americas (POBP 300-399; the codes outside them, chiefly India, read as a race-coding slip for 'Indian').",
+  "A birth place the survey only names as a region ('Africa', 'Other Asia, Not Specified') is dropped; ', Not Specified' is trimmed from a named country.",
+  "Then white alone (RAC1P 1) by first ancestry: Irish American 050; Italian American 051; Polish American 142; German American 032, 122, 194, 929; Greek American 046; Scandinavian American 020, 049, 082, 089, 098."
+ ],
+ "usAdults": {
+  "20s": 0.1268,
+  "30s": 0.1918,
+  "40plus": 0.2167
+ },
+ "heritages": {
+  "Black American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.0715,
+     "records": 27798
+    },
+    "30s": {
+     "abroad": 0.0989,
+     "records": 32460
+    },
+    "40plus": {
+     "abroad": 0.097,
+     "records": 86185
+    }
+   },
+   "countries": [
+    {
+     "place": "Ethiopia",
+     "share": 0.1901
+    },
+    {
+     "place": "Ghana",
+     "share": 0.1369
+    },
+    {
+     "place": "Kenya",
+     "share": 0.113
+    },
+    {
+     "place": "Haiti",
+     "share": 0.1025
+    },
+    {
+     "place": "Nigeria",
+     "share": 0.0975
+    },
+    {
+     "place": "Jamaica",
+     "share": 0.092
+    },
+    {
+     "place": "Somalia",
+     "share": 0.0695
+    },
+    {
+     "place": "Cameroon",
+     "share": 0.0614
+    },
+    {
+     "place": "Liberia",
+     "share": 0.0556
+    },
+    {
+     "place": "Sudan",
+     "share": 0.0426
+    },
+    {
+     "place": "Democratic Republic of the Congo",
+     "share": 0.0389
+    }
+   ],
+   "droppedShare": 0.3845,
+   "arrival": {
+    "0-5": 0.0533,
+    "6-12": 0.0876,
+    "13-17": 0.1019,
+    "18+": 0.7572
+   }
+  },
+  "Caribbean American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.3982,
+     "records": 2279
+    },
+    "30s": {
+     "abroad": 0.5521,
+     "records": 2755
+    },
+    "40plus": {
+     "abroad": 0.8063,
+     "records": 6502
+    }
+   },
+   "countries": [
+    {
+     "place": "Haiti",
+     "share": 0.4634
+    },
+    {
+     "place": "Jamaica",
+     "share": 0.4548
+    },
+    {
+     "place": "Trinidad and Tobago",
+     "share": 0.0818
+    }
+   ],
+   "droppedShare": 0.1199,
+   "arrival": {
+    "0-5": 0.0645,
+    "6-12": 0.1298,
+    "13-17": 0.1287,
+    "18+": 0.677
+   }
+  },
+  "Chinese American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.5555,
+     "records": 6021
+    },
+    "30s": {
+     "abroad": 0.6936,
+     "records": 7196
+    },
+    "40plus": {
+     "abroad": 0.8336,
+     "records": 16690
+    }
+   },
+   "countries": [
+    {
+     "place": "China",
+     "share": 0.8348
+    },
+    {
+     "place": "Hong Kong",
+     "share": 0.0721
+    },
+    {
+     "place": "Taiwan",
+     "share": 0.0646
+    },
+    {
+     "place": "Vietnam",
+     "share": 0.0285
+    }
+   ],
+   "droppedShare": 0.0792,
+   "arrival": {
+    "0-5": 0.0709,
+    "6-12": 0.084,
+    "13-17": 0.098,
+    "18+": 0.7471
+   }
+  },
+  "Dominican American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.3944,
+     "records": 2345
+    },
+    "30s": {
+     "abroad": 0.5324,
+     "records": 2679
+    },
+    "40plus": {
+     "abroad": 0.7857,
+     "records": 4828
+    }
+   },
+   "countries": [
+    {
+     "place": "Dominican Republic",
+     "share": 1.0
+    }
+   ],
+   "droppedShare": 0.0609,
+   "arrival": {
+    "0-5": 0.0672,
+    "6-12": 0.1287,
+    "13-17": 0.129,
+    "18+": 0.6752
+   }
+  },
+  "Filipino American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.4248,
+     "records": 3451
+    },
+    "30s": {
+     "abroad": 0.595,
+     "records": 4511
+    },
+    "40plus": {
+     "abroad": 0.7969,
+     "records": 12662
+    }
+   },
+   "countries": [
+    {
+     "place": "Philippines",
+     "share": 1.0
+    }
+   ],
+   "droppedShare": 0.0611,
+   "arrival": {
+    "0-5": 0.0836,
+    "6-12": 0.1171,
+    "13-17": 0.102,
+    "18+": 0.6972
+   }
+  },
+  "German American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.0062,
+     "records": 25419
+    },
+    "30s": {
+     "abroad": 0.0114,
+     "records": 34924
+    },
+    "40plus": {
+     "abroad": 0.0171,
+     "records": 106470
+    }
+   },
+   "countries": [
+    {
+     "place": "Germany",
+     "share": 0.8448
+    },
+    {
+     "place": "Canada",
+     "share": 0.1179
+    },
+    {
+     "place": "Brazil",
+     "share": 0.0373
+    }
+   ],
+   "droppedShare": 0.0985,
+   "arrival": {
+    "0-5": 0.1094,
+    "6-12": 0.0778,
+    "13-17": 0.0426,
+    "18+": 0.7703
+   }
+  },
+  "Greek American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.0509,
+     "records": 824
+    },
+    "30s": {
+     "abroad": 0.063,
+     "records": 1070
+    },
+    "40plus": {
+     "abroad": 0.1473,
+     "records": 2954
+    }
+   },
+   "countries": [
+    {
+     "place": "Greece",
+     "share": 0.8866
+    },
+    {
+     "place": "Canada",
+     "share": 0.0838
+    },
+    {
+     "place": "Australia",
+     "share": 0.0296
+    }
+   ],
+   "droppedShare": 0.1366,
+   "arrival": {
+    "0-5": 0.1744,
+    "6-12": 0.0928,
+    "13-17": 0.0638,
+    "18+": 0.669
+   }
+  },
+  "Irish American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.0036,
+     "records": 17563
+    },
+    "30s": {
+     "abroad": 0.0081,
+     "records": 23408
+    },
+    "40plus": {
+     "abroad": 0.0134,
+     "records": 67623
+    }
+   },
+   "countries": [
+    {
+     "place": "Ireland",
+     "share": 0.5665
+    },
+    {
+     "place": "Canada",
+     "share": 0.2203
+    },
+    {
+     "place": "United Kingdom",
+     "share": 0.0738
+    },
+    {
+     "place": "Northern Ireland",
+     "share": 0.0483
+    },
+    {
+     "place": "England",
+     "share": 0.0461
+    },
+    {
+     "place": "Australia",
+     "share": 0.0449
+    }
+   ],
+   "droppedShare": 0.0578,
+   "arrival": {
+    "0-5": 0.0984,
+    "6-12": 0.0667,
+    "13-17": 0.0259,
+    "18+": 0.8089
+   }
+  },
+  "Italian American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.0095,
+     "records": 12069
+    },
+    "30s": {
+     "abroad": 0.0163,
+     "records": 15527
+    },
+    "40plus": {
+     "abroad": 0.0301,
+     "records": 39258
+    }
+   },
+   "countries": [
+    {
+     "place": "Italy",
+     "share": 0.716
+    },
+    {
+     "place": "Brazil",
+     "share": 0.1824
+    },
+    {
+     "place": "Canada",
+     "share": 0.1016
+    }
+   ],
+   "droppedShare": 0.1114,
+   "arrival": {
+    "0-5": 0.1204,
+    "6-12": 0.0886,
+    "13-17": 0.0606,
+    "18+": 0.7304
+   }
+  },
+  "Korean American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.4735,
+     "records": 1556
+    },
+    "30s": {
+     "abroad": 0.6228,
+     "records": 2405
+    },
+    "40plus": {
+     "abroad": 0.8468,
+     "records": 6119
+    }
+   },
+   "countries": [
+    {
+     "place": "Korea",
+     "share": 1.0
+    }
+   ],
+   "droppedShare": 0.0733,
+   "arrival": {
+    "0-5": 0.1969,
+    "6-12": 0.1349,
+    "13-17": 0.0974,
+    "18+": 0.5708
+   }
+  },
+  "Mexican American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.1802,
+     "records": 45894
+    },
+    "30s": {
+     "abroad": 0.3499,
+     "records": 45019
+    },
+    "40plus": {
+     "abroad": 0.5578,
+     "records": 88634
+    }
+   },
+   "countries": [
+    {
+     "place": "Mexico",
+     "share": 1.0
+    }
+   ],
+   "droppedShare": 0.0345,
+   "arrival": {
+    "0-5": 0.1161,
+    "6-12": 0.1148,
+    "13-17": 0.1593,
+    "18+": 0.6098
+   }
+  },
+  "Middle Eastern American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.4236,
+     "records": 2446
+    },
+    "30s": {
+     "abroad": 0.5951,
+     "records": 3307
+    },
+    "40plus": {
+     "abroad": 0.7501,
+     "records": 6990
+    }
+   },
+   "countries": [
+    {
+     "place": "Iran",
+     "share": 0.2413
+    },
+    {
+     "place": "Turkey",
+     "share": 0.1503
+    },
+    {
+     "place": "Egypt",
+     "share": 0.1366
+    },
+    {
+     "place": "Iraq",
+     "share": 0.1279
+    },
+    {
+     "place": "Lebanon",
+     "share": 0.0905
+    },
+    {
+     "place": "Morocco",
+     "share": 0.0747
+    },
+    {
+     "place": "Syria",
+     "share": 0.0639
+    },
+    {
+     "place": "Yemen",
+     "share": 0.0579
+    },
+    {
+     "place": "Jordan",
+     "share": 0.0569
+    }
+   ],
+   "droppedShare": 0.1333,
+   "arrival": {
+    "0-5": 0.0584,
+    "6-12": 0.071,
+    "13-17": 0.0837,
+    "18+": 0.787
+   }
+  },
+  "Native American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.0032,
+     "records": 3035
+    },
+    "30s": {
+     "abroad": 0.009,
+     "records": 3679
+    },
+    "40plus": {
+     "abroad": 0.0096,
+     "records": 9135
+    }
+   },
+   "countries": [
+    {
+     "place": "Canada",
+     "share": 0.3507
+    },
+    {
+     "place": "Guyana",
+     "share": 0.2107
+    },
+    {
+     "place": "Mexico",
+     "share": 0.1242
+    },
+    {
+     "place": "Belize",
+     "share": 0.1208
+    },
+    {
+     "place": "Guatemala",
+     "share": 0.1018
+    },
+    {
+     "place": "Brazil",
+     "share": 0.0918
+    }
+   ],
+   "droppedShare": 0.0567,
+   "arrival": {
+    "0-5": 0.1445,
+    "6-12": 0.0462,
+    "13-17": 0.1626,
+    "18+": 0.6467
+   }
+  },
+  "Nigerian American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.4471,
+     "records": 635
+    },
+    "30s": {
+     "abroad": 0.5928,
+     "records": 774
+    },
+    "40plus": {
+     "abroad": 0.7827,
+     "records": 1452
+    }
+   },
+   "countries": [
+    {
+     "place": "Nigeria",
+     "share": 1.0
+    }
+   ],
+   "droppedShare": 0.0529,
+   "arrival": {
+    "0-5": 0.0391,
+    "6-12": 0.0459,
+    "13-17": 0.0921,
+    "18+": 0.823
+   }
+  },
+  "Polish American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.0292,
+     "records": 4603
+    },
+    "30s": {
+     "abroad": 0.0618,
+     "records": 6731
+    },
+    "40plus": {
+     "abroad": 0.1008,
+     "records": 19126
+    }
+   },
+   "countries": [
+    {
+     "place": "Poland",
+     "share": 0.9697
+    },
+    {
+     "place": "Canada",
+     "share": 0.0303
+    }
+   ],
+   "droppedShare": 0.0533,
+   "arrival": {
+    "0-5": 0.1007,
+    "6-12": 0.1058,
+    "13-17": 0.0973,
+    "18+": 0.6962
+   }
+  },
+  "Puerto Rican": {
+   "bands": {
+    "20s": {
+     "abroad": 0.2117,
+     "records": 6100
+    },
+    "30s": {
+     "abroad": 0.295,
+     "records": 6842
+    },
+    "40plus": {
+     "abroad": 0.4152,
+     "records": 13617
+    }
+   },
+   "countries": [
+    {
+     "place": "Puerto Rico",
+     "share": 1.0
+    }
+   ],
+   "droppedShare": 0.0851,
+   "arrival": {
+    "0-5": 0.1897,
+    "6-12": 0.1238,
+    "13-17": 0.0968,
+    "18+": 0.5896
+   },
+   "island": true
+  },
+  "Scandinavian American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.0122,
+     "records": 4250
+    },
+    "30s": {
+     "abroad": 0.0131,
+     "records": 6393
+    },
+    "40plus": {
+     "abroad": 0.0236,
+     "records": 20787
+    }
+   },
+   "countries": [
+    {
+     "place": "Sweden",
+     "share": 0.453
+    },
+    {
+     "place": "Denmark",
+     "share": 0.2206
+    },
+    {
+     "place": "Norway",
+     "share": 0.1641
+    },
+    {
+     "place": "Canada",
+     "share": 0.1339
+    },
+    {
+     "place": "Iceland",
+     "share": 0.0285
+    }
+   ],
+   "droppedShare": 0.0839,
+   "arrival": {
+    "0-5": 0.0724,
+    "6-12": 0.0902,
+    "13-17": 0.0297,
+    "18+": 0.8077
+   }
+  },
+  "South Asian American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.6241,
+     "records": 7022
+    },
+    "30s": {
+     "abroad": 0.8449,
+     "records": 10169
+    },
+    "40plus": {
+     "abroad": 0.9134,
+     "records": 19497
+    }
+   },
+   "countries": [
+    {
+     "place": "India",
+     "share": 0.7706
+    },
+    {
+     "place": "Pakistan",
+     "share": 0.0949
+    },
+    {
+     "place": "Bangladesh",
+     "share": 0.084
+    },
+    {
+     "place": "Nepal",
+     "share": 0.0505
+    }
+   ],
+   "droppedShare": 0.1085,
+   "arrival": {
+    "0-5": 0.0543,
+    "6-12": 0.0534,
+    "13-17": 0.0513,
+    "18+": 0.841
+   }
+  },
+  "Vietnamese American": {
+   "bands": {
+    "20s": {
+     "abroad": 0.3664,
+     "records": 2428
+    },
+    "30s": {
+     "abroad": 0.571,
+     "records": 2483
+    },
+    "40plus": {
+     "abroad": 0.8805,
+     "records": 7272
+    }
+   },
+   "countries": [
+    {
+     "place": "Vietnam",
+     "share": 1.0
+    }
+   ],
+   "droppedShare": 0.0715,
+   "arrival": {
+    "0-5": 0.0985,
+    "6-12": 0.1367,
+    "13-17": 0.1498,
+    "18+": 0.6149
+   }
+  },
+  "multiracial": {
+   "bands": {
+    "20s": {
+     "abroad": 0.0613,
+     "records": 17232
+    },
+    "30s": {
+     "abroad": 0.1044,
+     "records": 18951
+    },
+    "40plus": {
+     "abroad": 0.1308,
+     "records": 39555
+    }
+   },
+   "countries": [
+    {
+     "place": "Brazil",
+     "share": 0.5273
+    },
+    {
+     "place": "Guyana",
+     "share": 0.1309
+    },
+    {
+     "place": "South Africa",
+     "share": 0.093
+    },
+    {
+     "place": "Philippines",
+     "share": 0.0652
+    },
+    {
+     "place": "Afghanistan",
+     "share": 0.0634
+    },
+    {
+     "place": "Cabo Verde",
+     "share": 0.0447
+    },
+    {
+     "place": "Canada",
+     "share": 0.0407
+    },
+    {
+     "place": "India",
+     "share": 0.0348
+    }
+   ],
+   "droppedShare": 0.3379,
+   "arrival": {
+    "0-5": 0.0879,
+    "6-12": 0.0825,
+    "13-17": 0.094,
+    "18+": 0.7356
+   }
+  }
+ }
+}

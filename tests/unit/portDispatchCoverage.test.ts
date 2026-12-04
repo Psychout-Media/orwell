@@ -26,20 +26,20 @@ import { INFRA_TOOL_NAMES } from "../../src/adapters/mcp/McpServer";
 
 // Every current GameSession port method, exhaustively — TS errors if this drifts from the interface.
 const GAME_SESSION_METHODS: Record<keyof GameSession, true> = {
-  accuseTie: true, advanceGame: true, cancelSelfEviction: true, raiseSpectatorChoice: true, competitionStagingView: true,
-  askJuror: true, confide: true, confront: true,
-  createCharacter: true, dailyRecap: true,
-  exposeSecret: true, finaleView: true, formAlliance: true, gameStatus: true, getGameState: true,
-  getMomentPrompt: true, recallSceneMemories: true, getOffscreenSceneSkeletons: true, getPortraitPrompt: true, joinAlliance: true,
-  makeDeal: true, markHouseguestMet: true, movePlayer: true, npcVoice: true, playerTagline: true,
+  accuseTie: true, advanceGame: true, beatLog: true, cancelSelfEviction: true, raiseSpectatorChoice: true, competitionStagingView: true,
+  askJuror: true, confide: true, confront: true, callInFavor: true, askToTalkAlone: true,
+  createCharacter: true, dailyRecap: true, dayLedger: true, recordDaySummary: true, recordEpisodeTitles: true,
+  exposeSecret: true, finaleView: true, formAlliance: true, gameStatus: true, getGameState: true, pipelineCast: true,
+  getMomentPrompt: true, hallOfFame: true, recallSceneMemories: true, getOffscreenSceneSkeletons: true, getPortraitPrompt: true, joinAlliance: true,
+  makeDeal: true, markHouseguestMet: true, movePlayer: true, resolvePlayerMove: true, searchForHouseguest: true, npcVoice: true, playerTagline: true,
   preSeedCast: true, preSeedNextSeason: true, premiereIntros: true, producerVaultDump: true,
-  recordCastGenesis: true, recordCastIdentity: true, recordCastProfile: true, recordCompetitionFiction: true, recordHouseguestMove: true,
-  notorietySummary: true, noteMessage: true,
+  recordCastGenesis: true, recordCastIdentity: true, recordCastProfile: true, recordLookExtras: true, recordCompetitionFiction: true, recordHouseguestMove: true, noteReplyDelivered: true,
+  voiceLookup: true, notorietySummary: true, noteMessage: true, markCompetitionVoiced: true, settleWorld: true, turnFacts: true, summonHouseguest: true, joinConversation: true,
   playerDossier: true,
   playerReceipts: true,
-  recordOffscreenSceneTexture: true, recordWorldSnapshot: true, recordProducerProfile: true, requestSelfEviction: true,
+  recordOffscreenSceneTexture: true, recordWorldSnapshot: true, recordNpcTraits: true, recordNpcReflections: true, recordHouseCulture: true, recordGroupIdentity: true, groupsAwaitingWords: true, allianceNameTickets: true, recordAllianceName: true, recordRoomCanon: true, recordOpenLedger: true, recordNarrationUse: true, resolveOpenLedger: true, openLedgerHere: true, recordProducerProfile: true, requestSelfEviction: true,
   runCompetition: true, sealedFromHouse: true, knowledgeScopeManifest: true, seasonRecap: true, seasonRetrospective: true,
-  socialInitiatives: true, stateDelta: true, submitDecision: true, tradeSecret: true, turnIn: true, hangOut: true,
+  socialInitiatives: true, stateDelta: true, submitDecision: true, tradeSecret: true, turnIn: true, hangOut: true, nap: true,
   updateCasting: true, whereabouts: true, worldSnapshotView: true,
 };
 
@@ -56,6 +56,7 @@ const ENGINE_COMMANDS_METHODS: Record<keyof EngineCommands, true> = {
 const TOOL_NAME_OVERRIDE: Partial<Record<string, string>> = {
   movePlayer: "moveTo",                       // the player-facing verb the FE/model calls
   recordHouseguestMove: "moveHouseguest",     // ADR 0009's narrated-NPC-relocation verb
+  noteReplyDelivered: "noteReplyDelivered",  // ORW-1160: FE infra, the delivery point
   producerVaultDump: "producerVault",         // the quarantined DEBUG_VAULT_TOOLS name (mandate #2)
 };
 
@@ -67,6 +68,7 @@ const TOOL_NAME_OVERRIDE: Partial<Record<string, string>> = {
  */
 const PORT_ONLY_METHODS: ReadonlySet<string> = new Set([
   "notorietySummary",  // #1791: voiced through the always-on RETURNING CAST context block
+  "voiceLookup",       // ORW-1067: the reason behind a null npcVoice; read by the npcVoice dispatch case itself, not a tool
 ]);
 
 /**

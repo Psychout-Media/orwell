@@ -2,9 +2,13 @@ import type { EntityId } from "../domain/ids";
 import type { PhysicalCharacteristics } from "../domain/physicalCharacteristics";
 import type { RandomnessSource } from "../ports/RandomnessSource";
 import { SeededRandom } from "../adapters/random/SeededRandom";
-import { hashSeed, spreadFacet } from "./characterFactory";
+import { hashSeed, spreadFacet, dealPresentationFamilies } from "./characterFactory";
+import { tagKind } from "../domain/castRealism";
+import { STYLE_FAMILIES, familyForLabel } from "../domain/styleFamilies";
+import { dealCastingTypes, type CastingType } from "../domain/castingTypes";
 import type { Archetype, Character, Houseguest } from "./characterFactory";
 import { THREAD } from "./threadConstants";
+import { dealLookTails, composedMarks, ageLookVariant } from "./lookVariants";
 
 export type { PhysicalCharacteristics };
 
@@ -53,6 +57,8 @@ export interface PublicDepth {
   /** A real multi-sentence backstory (not a one-liner) — the presentable parts. */
   biography: string;
   physicalCharacteristics: PhysicalCharacteristics;
+  /** ORW-381: the houseguest's casting type, dealt off its own `${seed}:casting-type` side stream. */
+  castingType: CastingType;
 }
 
 // ── HIDDEN: the §3 profile that never crosses the wall ────────────────────────────────────────────
@@ -152,62 +158,174 @@ export interface StoryThread {
 // ── Deterministic PUBLIC generation ───────────────────────────────────────────────────────────────
 // All pools are gender-neutral English with NO stat-key substring and NO float.
 
-const HEIGHT_BUILD = [
-  "tall and broad-shouldered", "short and compact", "average height, athletic",
-  "lanky and rangy", "petite and slight", "stocky and powerful", "tall and willowy",
-  "average height, soft and sturdy", "muscular and solid", "wiry and quick",
+// ORW-381: each build entry carries a fitness band. The band is picked from the houseguest's physical stat
+// with noise at creation (a hint, not a readout; Vault Wall exception 4, owner-ruled 2026-11-14). Only the
+// words below are ever stored: the band name and the stat never leave the engine. Neutral, flattering lines.
+export type BuildBand = "athletic" | "average" | "soft";
+const BUILD_ENTRIES: readonly { readonly desc: string; readonly band: BuildBand }[] = [
+  { desc: "tall and athletic", band: "athletic" },
+  { desc: "compact and muscular", band: "athletic" },
+  { desc: "lean and toned, a runner's build", band: "athletic" },
+  { desc: "broad-shouldered and strong", band: "athletic" },
+  { desc: "average height, athletic", band: "athletic" },
+  { desc: "wiry and quick", band: "athletic" },
+  { desc: "average height, trim", band: "average" },
+  { desc: "medium build, relaxed posture", band: "average" },
+  { desc: "tall and lean", band: "average" },
+  { desc: "short and compact", band: "average" },
+  { desc: "average height, easy build", band: "average" },
+  { desc: "average height, soft and sturdy", band: "soft" },
+  { desc: "petite and slight", band: "soft" },
+  { desc: "tall and slender", band: "soft" },
+  { desc: "slim, delicate-framed", band: "soft" },
+  { desc: "short and rounded, warm and solid", band: "soft" },
 ];
+const HEIGHT_BUILD: readonly string[] = BUILD_ENTRIES.map((e) => e.desc);
+/** The build words for tests that pin the list. */
+export const BUILD_WORDS: readonly string[] = HEIGHT_BUILD;
+/** The band of a stored build string (engine-side test helper; never projected). */
+export function buildBandOf(desc: string): BuildBand | undefined { return BUILD_ENTRIES.find((e) => desc === e.desc || desc.startsWith(`${e.desc} `))?.band; }
+
+/**
+ * Pick each houseguest's build band from their physical stat plus noise: ONE `rng.int` per houseguest on the
+ * `${seed}:build-band` side stream. stat >= 0.65: athletic 70 / average 25 / soft 5; 0.45 to 0.65: average 60 /
+ * athletic 20 / soft 20; below 0.45: soft 60 / average 30 / athletic 10. Reads the hidden stat at creation only.
+ */
+export function dealBuildBands(rng: RandomnessSource, physicalStats: readonly number[]): BuildBand[] {
+  return physicalStats.map((stat) => {
+    const r = rng.int(100);
+    if (stat >= 0.65) return r < 70 ? "athletic" : r < 95 ? "average" : "soft";
+    if (stat >= 0.45) return r < 60 ? "average" : r < 80 ? "athletic" : "soft";
+    return r < 60 ? "soft" : r < 90 ? "average" : "athletic";
+  });
+}
+
+/** One `rng.int` per houseguest: an unused (cap-respecting) entry of the houseguest's band, else any unused one. */
+export function dealBuildSpread(
+  rng: RandomnessSource, count: number, bands: readonly BuildBand[] | undefined, maxEach: number,
+): string[] {
+  const uses = new Map<string, number>();
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const r = rng.int(1_000_000);
+    const open = BUILD_ENTRIES.filter((e) => (uses.get(e.desc) ?? 0) < maxEach);
+    const pool = open.length ? open : BUILD_ENTRIES;
+    const band = bands?.[i];
+    const inBand = band ? pool.filter((e) => e.band === band) : pool;
+    const from = inBand.length ? inBand : pool;
+    const v = from[Math.floor((r / 1_000_000) * from.length) % from.length]!.desc;
+    uses.set(v, (uses.get(v) ?? 0) + 1);
+    out.push(v);
+  }
+  return out;
+}
 const SKIN_TONE = [
   "deep brown skin", "warm tan complexion", "fair freckled skin", "olive complexion",
   "rich dark complexion", "golden-brown skin", "pale rosy complexion", "amber-toned skin",
   "medium brown skin", "light olive complexion",
 ];
-const HAIR_DESC = [
-  "tight natural curls, jet black", "long dark waves", "a close-cropped fade",
-  "a platinum-blond bob", "shoulder-length auburn hair", "a sleek black ponytail",
-  "short copper-red hair", "a salt-and-pepper buzzcut", "loose chestnut curls",
-  "braided dark hair", "a silver-streaked undercut", "honey-blond beach waves",
+// ORW-381: hair is dealt by AGE and never repeats inside a cast (MAX_PER_HAIR 1). Each entry is a neat,
+// positive cut-and-colour line tagged with the youngest and oldest age it may be dealt to. Gray, silver
+// and salt-and-pepper entries start at 40 (a 40+ houseguest may still draw a non-gray entry).
+type HairLean = "man" | "woman";
+interface HairEntry { readonly desc: string; readonly minAge: number; readonly maxAge: number; readonly lean?: HairLean }
+const H = (desc: string, minAge = 18, maxAge = 99, lean?: HairLean): HairEntry => ({ desc, minAge, maxAge, ...(lean ? { lean } : {}) });
+const HAIR_ENTRIES: readonly HairEntry[] = [
+  H("tight natural curls, jet black"), H("long glossy dark waves", 18, 99, "woman"), H("a sharp close-cropped fade", 18, 99, "man"),
+  H("a platinum-blond bob", 18, 45, "woman"), H("shoulder-length auburn hair"), H("a sleek black ponytail"),
+  H("short copper-red hair"), H("loose chestnut curls"), H("neat braided dark hair"),
+  H("honey-blond beach waves", 18, 45, "woman"), H("glossy chestnut curls to the shoulder"),
+  H("a clean side-parted dark crop", 18, 99, "man"), H("a smooth espresso-brown bob", 18, 99, "woman"), H("a polished slicked-back black style", 18, 99, "man"),
+  H("thick wavy dark-brown hair"), H("a tousled sandy-blond cut", 18, 45), H("a sleek caramel-highlighted lob", 18, 99, "woman"),
+  H("a tapered low fade with a twist-out top", 18, 99, "man"), H("long straight jet-black hair", 18, 99, "woman"), H("a rich auburn pixie cut", 18, 99, "woman"),
+  H("neat locs past the shoulder"), H("a golden-blond swept-back style", 18, 45, "man"), H("a short natural dark afro"),
+  H("a bright strawberry-blond ponytail", 18, 40, "woman"), H("a classic dark-brown side part", 18, 99, "man"), H("a voluminous dark blowout", 18, 99, "woman"),
+  H("a salt-and-pepper buzzcut", 40, 99, "man"), H("a silver-streaked swept-back style", 40, 99, "man"),
+  H("a distinguished silver crop", 40), H("a sleek silver-gray bob", 40, 99, "woman"),
 ];
+/** The heritages whose natural hair is dark: a light blond, copper, auburn or strawberry cut is not dealt to them. */
+const DARK_HAIR_HERITAGES = new Set([
+  "Black American", "Nigerian American", "Caribbean American", "Mexican American", "Puerto Rican", "Dominican American", "Chinese American",
+  "Filipino American", "Korean American", "South Asian American", "Vietnamese American", "Native American", "Middle Eastern American",
+]);
+const LIGHT_HAIR_RE = /\b(?:blond|copper|auburn|strawberry|platinum|golden|honey|sandy|caramel)\b/i;
+/** True when the hair entry fits the person's gender (a men's cut is not dealt to a woman or the reverse; nonbinary and unstated take any) and heritage. */
+export function hairFits(desc: string, gender?: string, heritage?: string): boolean {
+  const e = HAIR_ENTRIES.find((x) => x.desc === desc);
+  if (!e) return true;
+  if (e.lean !== undefined && (gender === "man" || gender === "woman") && e.lean !== gender) return false;
+  if (heritage !== undefined && DARK_HAIR_HERITAGES.has(heritage) && LIGHT_HAIR_RE.test(desc)) return false;
+  return true;
+}
+/**
+ * ORW-480: the cut that goes with a houseguest's FINAL gender and heritage, after identity or genesis changed either. A cut that already fits is kept
+ * (no change for a coherent cast); one that does not is replaced by an unused fitting entry of the person's age, drawn off the given rng.
+ * Returns {id: new hair} for the people changed only.
+ */
+export function recohereHair(
+  rng: RandomnessSource,
+  people: ReadonlyArray<{ id: string; hair: string | undefined; age: number; gender?: string; heritage?: string }>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  const taken = new Set(people.map((p) => p.hair).filter((h): h is string => !!h));
+  for (const p of people) {
+    if (!p.hair || hairFits(p.hair, p.gender, p.heritage)) continue;
+    const pool = HAIR_ENTRIES.filter((e) => !taken.has(e.desc) && p.age >= e.minAge && p.age <= e.maxAge && hairFits(e.desc, p.gender, p.heritage));
+    if (pool.length === 0) continue;
+    const pick = pool[Math.floor(rng.next() * pool.length) % pool.length]!.desc;
+    taken.delete(p.hair); taken.add(pick);
+    out[p.id] = pick;
+  }
+  return out;
+}
+/** The cleaned hair strings, for tests that pin the list. */
+export const HAIR_DESC: readonly string[] = HAIR_ENTRIES.map((e) => e.desc);
+const HAIR_GRAY = /\b(gray|grey|silver|salt-and-pepper)\b/i;
+/** True when a hair entry is a gray/silver/salt-and-pepper one (only dealt at 40+). */
+export function isGrayHair(desc: string): boolean { return HAIR_GRAY.test(desc); }
+
+// ORW-480: forty plain, specific face descriptions (never a mark: no glasses, freckles, dimples, piercings, scars or a tooth gap), dealt
+// at most once per cast, so no one description turns up in most casts (the writer sharpens it on the card).
 const FACIAL = [
-  "strong cheekbones", "a square jaw and deep-set eyes", "round soft features",
-  "a sharp angular face", "an open friendly face", "heavy expressive eyebrows",
-  "a narrow refined face", "a warm crinkle-eyed smile", "an even symmetrical face",
-  "a broad expressive grin",
+  "strong cheekbones", "a square jaw and deep-set eyes", "round soft features", "a sharp angular face", "an open friendly face",
+  "heavy expressive eyebrows", "a narrow refined face", "a warm crinkle-eyed smile", "an even symmetrical face", "a broad expressive grin",
+  "a long face with a prominent nose", "wide-set eyes and a soft chin", "a heart-shaped face", "a strong brow and a straight nose",
+  "full cheeks and small eyes", "an oval face with a high forehead", "a broad nose and a wide smile", "narrow eyes and a firm mouth",
+  "a pointed chin and arched brows", "a rounded jaw and big dark eyes", "a defined jaw and a slightly upturned nose", "soft eyes and a gentle mouth",
+  "a high forehead and thin lips", "a wide face with a short nose", "a long jaw and a thoughtful gaze", "large expressive eyes and a small mouth",
+  "a strong nose and sculpted cheeks", "a pronounced chin and thick lashes", "a flat-planed face with a calm expression", "a broad forehead and a quick smile",
+  "a slim face with a prominent jaw", "deep-set eyes and a wry mouth", "round cheeks and a short chin", "a roman nose and a steady look",
+  "a petite face with bright eyes", "a wide jaw and a flat brow", "angular brows and a lean face", "a soft round chin and wide cheekbones",
+  "a squarish face with a ready grin", "hooded eyes and a full mouth",
 ];
-// 2026-07-21 prompt audit (the cast-uniformity index case, part 2): the old 10-entry pool was 20%
-// tattoos and drawn per-NPC with NO cast-wide cap — measured over 40 seeds, the average floor cast
-// carried 3.1 tattoo-marks (worst 7) and 95% of casts dealt some mark 3+ times ("a half-sleeve
-// tattoo" on up to six houseguests). A real BB cast has maybe 3-5/16 with visible ink TOTAL (across
-// every axis), and most people's "distinguishing mark" is minor — or nothing. The pool is widened to
-// span scars/birthmarks/freckles/glasses/jewelry/teeth/dimples, tattoos stay 2 entries (~11%), and
-// "none notable" is deliberately repeated (same string): many real faces have no single salient mark.
-// The cast-wide deal below caps every NAMED mark at MAX_PER_MARK while "none…" stays uncapped.
-const MARKS = [
-  "a faint scar above one eyebrow", "a half-sleeve tattoo", "a beauty mark on one cheek",
-  "freckles across the nose", "a small nose ring", "a gap-toothed grin",
-  "wire-rimmed glasses", "a small wrist tattoo", "a chipped front tooth",
-  "a birthmark along the jaw", "deep dimples", "a thin scar across the chin",
-  "a stud earring", "sun-weathered laugh lines",
-  "none notable", "none notable", "none notable", "none notable",
-];
-// 2026-07-21 prompt audit: "tattooed rocker edge" mandated body ink from the CLOTHING-STYLE axis —
-// a second ink source beside the capped distinguishing-mark deal. The rocker style stays ink-free;
-// visible ink is the mark budget's alone (one authority, the index-case fix).
-const STYLE_DESC = [
-  "streetwear and bold sneakers", "polished and camera-ready", "sporty and laid-back",
-  "bohemian and layered", "sharp and put-together", "vintage thrift-store finds",
-  "preppy and buttoned-up", "rocker edge — all black, leather, band tees", "beachy and sun-faded",
-  "minimalist monochrome",
-];
+// ORW-480: marks are SIGNATURES a portrait can hold (glasses, ear and nose piercings, freckles, dimples, beauty marks, three tattoos): no scars,
+// birthmarks, tooth gaps or smiles. FORTY-FOUR of them, each dealt at most once per cast, and about 3 or 4 of a 15-cast carry one, so no
+// single mark turns up in more than about one cast in ten (the old pool of eleven put each one in about every other season).
+// ORW-508: the marks are composed (lookVariants.composedMarks: frame x colour glasses, metal x type x side earrings, nose rings, density x
+// area freckles, dimples, beauty marks and small tattoos), several hundred named marks, plus the plain "none notable". The hand list of 43 is gone.
+const MARKS: readonly string[] = [...composedMarks(), "none notable"];
+const MARK_KIND = new Map<string, string>();
+/** The mark's category (glasses, ear-piercing, freckles ...) from the shared casting-director table. */
+const markKind = (m: string): string => {
+  let k = MARK_KIND.get(m);
+  if (k === undefined) { k = tagKind("mark", { distinguishingMark: m } as never)[0] ?? "other"; MARK_KIND.set(m, k); }
+  return k;
+};
+/** No category of mark on more than this many cards of a cast. */
+const MAX_MARKS_PER_KIND = 2;
+/** Share of a cast dealt "none notable" (rounded to a whole count per cast): 11 of 15, so 4 carry a mark. */
+const MARK_NONE_SHARE = 0.76;
+// ORW-360: the seeded style is no longer dealt from a second list. It is the `sample` of the houseguest's
+// OWN presentation family (src/domain/styleFamilies.ts), so the brief and the label always agree. The
+// rocker vibe stays ink-free; visible ink is the distinguishing-mark budget's alone (2026-07-21 audit).
 
 // #533: the salient look axes — hair, facial features, and style — were drawn with an INDEPENDENT
 // per-NPC `rng.pick()`, with NO cast-wide spread cap, so a 15-cast could deal the same "platinum-blond
 // bob" five times (the repetitive-cast bug). These are the L28-style SPREAD caps (the same discipline
 // skinTone/build/ethnicity already use via `spreadFacet`/`MAX_PER_*`): the cast is DEALT each facet with
 // each value used at most this many times, instead of independent per-NPC picks.
-export const MAX_PER_HAIR = 2;
-export const MAX_PER_FACIAL = 2;
-export const MAX_PER_STYLE = 2;
+export const MAX_PER_HAIR = 1;
+export const MAX_PER_FACIAL = 1;
 // #1317 (cast portraits converge, root cause 2): `heightBuild`/`skinTone` were drawn with a BARE
 // per-NPC `rng.pick()` — no cast-wide spread cap — while hair/facial/style already got the L28-style
 // cap above. Same discipline, same pool sizes (10 each): capped at 2 so a 15-cast comfortably spreads
@@ -219,15 +337,15 @@ export const MAX_PER_SKIN_TONE = 2;
 // tattoos ×4" defect). Named marks are now dealt cast-wide at ≤2 each; "none notable" (deliberately
 // repeated in the pool — most faces have no salient mark) is EXEMPT from the cap, so a realistic
 // majority-plain cast stays legal.
-export const MAX_PER_MARK = 2;
+export const MAX_PER_MARK = 1;
 
 /** An age-look cue keyed off the houseguest's age band — keeps the look age-appropriate (0058 §3). */
 export function ageLookFor(age: number): string {
-  if (age < 25) return "youthful, early-twenties energy";
-  if (age < 32) return "fresh-faced, late-twenties look";
-  if (age < 40) return "settled, thirties presence";
-  if (age < 50) return "weathered, forties gravitas";
-  return "seasoned, distinguished older look";
+  if (age < 25) return "fresh, early-twenties energy";
+  if (age < 32) return "bright, late-twenties look";
+  if (age < 40) return "polished, thirties poise";
+  if (age < 50) return "fit and well-kept, forties ease, a few laugh lines";
+  return "distinguished, fit fifties, laugh lines and presence";
 }
 
 /**
@@ -244,24 +362,60 @@ export interface PhysicalSpread {
   style: string;
   /** 2026-07-21 prompt audit: the cast-wide capped distinguishing-mark deal (named marks ≤MAX_PER_MARK; "none…" uncapped). */
   mark: string;
+  /** ORW-508: the independent tail each composed axis carries (lookVariants.ts). */
+  tails?: import("./lookVariants").LookTails;
 }
 
 /**
- * Deal `count` distinguishing marks off a seeded rng: every NAMED mark is capped at `maxEach`
- * cast-wide (the spreadFacet discipline), while a "none…" draw is EXEMPT — most real faces have no
- * single salient mark, so the plain majority must stay legal. Deterministic per rng stream; the guard
- * budget relaxes rather than spins (unreachable in practice — the pool comfortably covers a 15-cast).
+ * ORW-381: deal `count` marks with exactly ONE `rng.int` per houseguest (fixed draws, no rejection loop).
+ * A cast gets round(MARK_NONE_SHARE * count) "none notable" slots, spread by sequential selection (slot i is
+ * plain with probability needed/remaining), the rest draw an unused NAMED mark (each at most `maxEach`
+ * times; once the named marks run out the slot is "none notable").
  */
-function dealMarksSpread(rng: RandomnessSource, count: number, maxEach: number): string[] {
-  const out: string[] = [];
+export function dealMarksSpread(rng: RandomnessSource, count: number, maxEach: number): string[] {
+  const named = MARKS.filter((m) => !/^none\b/i.test(m));
+  const none = MARKS.find((m) => /^none\b/i.test(m))!;
   const uses = new Map<string, number>();
+  const kindUses = new Map<string, number>();
+  let noneLeft = Math.round(MARK_NONE_SHARE * count);
+  const out: string[] = [];
   for (let i = 0; i < count; i++) {
-    let picked: string | undefined;
-    for (let g = 0; g < 400; g++) {
-      const v = rng.pick(MARKS);
-      if (/^none\b/i.test(v) || (uses.get(v) ?? 0) < maxEach) { picked = v; break; }
-    }
-    const v = picked ?? rng.pick(MARKS); // budget exhausted — take the draw rather than loop forever
+    const r = rng.int(1_000_000);
+    const remaining = count - i;
+    if (noneLeft > 0 && r * remaining < noneLeft * 1_000_000) { noneLeft--; out.push(none); continue; }
+    const open = named.filter((m) => (uses.get(m) ?? 0) < maxEach && (kindUses.get(markKind(m)) ?? 0) < MAX_MARKS_PER_KIND);
+    if (open.length === 0) { out.push(none); continue; }
+    // the same draw already decided "named"; spread what is left of it evenly over the open marks (using it raw leaned on the end of the list)
+    const u = Math.min(0.999999, Math.max(0, (r * remaining - noneLeft * 1_000_000) / (Math.max(1, remaining - noneLeft) * 1_000_000)));
+    const v = open[Math.floor(u * open.length)]!;
+    uses.set(v, (uses.get(v) ?? 0) + 1);
+    kindUses.set(markKind(v), (kindUses.get(markKind(v)) ?? 0) + 1);
+    out.push(v);
+  }
+  return out;
+}
+
+/**
+ * ORW-381: deal hair by age with exactly ONE `rng.int` per houseguest and no rejection loop. Each draw maps
+ * onto the entries still unused AND allowed for that houseguest's age (gray/silver only at 40+); if none is
+ * left for that age it takes from all unused; past the list size it reuses (cap relaxes, unreachable at 30).
+ */
+export function dealHairSpread(
+  rng: RandomnessSource, count: number, ages: readonly number[] | undefined, maxEach: number,
+  genders?: ReadonlyArray<string | undefined>, heritages?: ReadonlyArray<string | undefined>,
+): string[] {
+  const uses = new Map<string, number>();
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const r = rng.int(1_000_000);
+    const age = ages?.[i];
+    const unused = HAIR_ENTRIES.filter((e) => (uses.get(e.desc) ?? 0) < maxEach);
+    const pool = unused.length ? unused : HAIR_ENTRIES;
+    const allowed = pool.filter((e) => (age === undefined ? !isGrayHair(e.desc) : age >= e.minAge && age <= e.maxAge));
+    // ORW-480: the cut follows the person's gender and heritage when they are known (a woman is not dealt a men's fade, a dark-haired heritage no platinum bob)
+    const fitting = allowed.filter((e) => hairFits(e.desc, genders?.[i], heritages?.[i]));
+    const from = fitting.length ? fitting : allowed.length ? allowed : pool;
+    const v = from[Math.floor((r / 1_000_000) * from.length) % from.length]!.desc;
     uses.set(v, (uses.get(v) ?? 0) + 1);
     out.push(v);
   }
@@ -274,16 +428,25 @@ function dealMarksSpread(rng: RandomnessSource, count: number, maxEach: number):
  * from every other stream (the caller always constructs a fresh `SeededRandom` just for this call),
  * so widening what it draws here can never perturb any other seeded outcome.
  */
-export function dealCastPhysicalSpread(rng: RandomnessSource, count: number): PhysicalSpread[] {
-  const heightBuild = spreadFacet(rng, HEIGHT_BUILD, count, MAX_PER_HEIGHT_BUILD);
+export function dealCastPhysicalSpread(
+  rng: RandomnessSource, count: number, presentations?: readonly string[], ages?: readonly number[],
+  buildBands?: readonly BuildBand[], genders?: ReadonlyArray<string | undefined>, heritages?: ReadonlyArray<string | undefined>,
+): PhysicalSpread[] {
+  const heightBuild = dealBuildSpread(rng, count, buildBands, MAX_PER_HEIGHT_BUILD);
   const skinTone = spreadFacet(rng, SKIN_TONE, count, MAX_PER_SKIN_TONE);
-  const hair = spreadFacet(rng, HAIR_DESC, count, MAX_PER_HAIR);
+  const hair = dealHairSpread(rng, count, ages, MAX_PER_HAIR, genders, heritages);
   const facial = spreadFacet(rng, FACIAL, count, MAX_PER_FACIAL);
-  const style = spreadFacet(rng, STYLE_DESC, count, MAX_PER_STYLE);
   const mark = dealMarksSpread(rng, count, MAX_PER_MARK);
+  // ORW-360: the style is the sample of the houseguest's own presentation family. A caller with no cast
+  // context (presentations absent) gets a family per slot dealt last off this same rng.
+  const labels = presentations ?? dealPresentationFamilies(rng, count);
+  const style = Array.from({ length: count }, (_, i) =>
+    (familyForLabel(labels[i] ?? "") ?? STYLE_FAMILIES[i % STYLE_FAMILIES.length]!).sample);
+  // ORW-508: drawn LAST off this same dedicated rng, so every base value above is exactly what it was.
+  const tails = dealLookTails(rng, count);
   return Array.from({ length: count }, (_, i) => ({
-    heightBuild: heightBuild[i]!, skinTone: skinTone[i]!, hair: hair[i]!, facial: facial[i]!, style: style[i]!,
-    mark: mark[i]!,
+    heightBuild: heightBuild[i]!, skinTone: `${tails[i]!.skin} ${skinTone[i]!}`, hair: `${hair[i]!}, ${tails[i]!.hair}`,
+    facial: `${facial[i]!}, ${tails[i]!.facial}`, style: `${style[i]!}, ${tails[i]!.style}`, mark: mark[i]!, tails: tails[i]!,
   }));
 }
 
@@ -303,13 +466,14 @@ export function generatePhysicalCharacteristics(
     // context falls back to the old independent per-NPC pick.
     heightBuild: spread ? spread.heightBuild : rng.pick(HEIGHT_BUILD),
     skinTone: spread ? spread.skinTone : rng.pick(SKIN_TONE),
-    hair: spread ? spread.hair : rng.pick(HAIR_DESC),
+    // ORW-437: the same min/max age bounds `dealHairSpread` applies (a 50-year-old never draws a bob tagged 18 to 45).
+    hair: spread ? spread.hair : rng.pick(HAIR_ENTRIES.filter((e) => age >= e.minAge && age <= e.maxAge).map((e) => e.desc)),
     facialFeatures: spread ? spread.facial : rng.pick(FACIAL),
     // 2026-07-21 prompt audit: the mark rides the cast-wide capped deal when a spread is supplied (the
     // live path) — a lone regeneration without cast context keeps the per-NPC pick over the same pool.
     distinguishingMark: spread ? spread.mark : rng.pick(MARKS),
-    ageLook: ageLookFor(age),
-    style: spread ? spread.style : rng.pick(STYLE_DESC),
+    ageLook: spread?.tails ? `${ageLookVariant(age, spread.tails.ageLookPick)}, ${spread.tails.ageLook}` : ageLookFor(age),
+    style: spread ? spread.style : rng.pick(STYLE_FAMILIES).sample,
   };
 }
 
@@ -325,6 +489,32 @@ const BIO_ROOTS = [
   "was the quiet kid who learned to read a room",
   "built a life from scratch after a rough start",
   "comes from a tight-knit household with high expectations",
+  "moved eleven times before turning eighteen",
+  "learned to cook for a crowd at fourteen",
+  "grew up above the family business",
+  "got out of a town with one stoplight",
+  "was the first one in the family to leave the state",
+  "worked nights through every year of school",
+  "was raised mostly by grandparents",
+  "never quite fit in any one group growing up",
+  "grew up as the peacemaker in a house full of arguments",
+  "was the kid who ran every school fundraiser",
+  "took over the household bills at sixteen",
+  "grew up on the road with a parent who never stayed put",
+  "had a long, slow climb through jobs nobody wanted",
+  "walked away from a plan everyone else had made for them",
+  "learned to read people tending a counter at nineteen",
+  "was the loudest voice in a very quiet house",
+  "came back home after a big move that did not work out",
+  "grew up three kids deep in a two-bedroom place",
+  "spent a decade being told to calm down",
+  "was always the one picked to speak for the group",
+  "grew up around competitive older cousins",
+  "kept a spotless record in a family that expected less",
+  "lost a parent young and grew up fast",
+  "bounced through three majors before finding a direction",
+  "built a reputation locally as the one who gets things done",
+  "was the youngest of five with a lot to prove",
 ];
 const BIO_DRIVES = [
   "and never stopped chasing something bigger",
@@ -333,6 +523,29 @@ const BIO_DRIVES = [
   "and turned that hustle into a real career",
   "and still feels the pull of where they came from",
   "and wants to make the people back home proud",
+  "and believes in actions far more than words",
+  "and treats every setback as a negotiation",
+  "and cannot stand being the one who is underestimated",
+  "and quietly keeps score of every favor",
+  "and has built an easy charm out of pure necessity",
+  "and sets a goal for every single day",
+  "and runs on stubbornness and strong coffee",
+  "and puts on a calm face when things go wrong",
+  "and takes pride in never asking for help",
+  "and is softer underneath than they let people see",
+  "and has a story ready for every occasion",
+  "and treats loyalty as the only currency that counts",
+  "and would rather be respected than liked",
+  "and always plans three moves ahead of the conversation",
+  "and carries a small notebook of things to remember",
+  "and sees every group as a puzzle to solve",
+  "and keeps a promise even when it costs something",
+  "and hides nerves behind a steady joke",
+  "and cannot sit still for more than ten minutes",
+  "and has learned to like being the underdog",
+  "and measures a good day by who laughed",
+  "and is wary of anything that comes too easily",
+  "and works twice as hard to avoid being noticed for it",
 ];
 const BIO_CLOSERS = [
   "Friends describe them as the one you call in a crisis.",
@@ -341,6 +554,20 @@ const BIO_CLOSERS = [
   "They are the first in their circle to ever do anything like this.",
   "They swear they are here for the experience, not just the money.",
   "They have something to prove and a quiet plan to do it.",
+  "A former coworker still calls them the best teammate they ever had.",
+  "Their family does not entirely know they are here.",
+  "They arrived with a lucky object they will not discuss.",
+  "They admit they have watched every season more than once.",
+  "They told almost nobody at home until the day before they left.",
+  "They trained for this the way other people train for a marathon.",
+  "They are quick to laugh and slower to forgive.",
+  "A teacher once wrote that they would either run the place or ruin it.",
+  "They already have a plan for what they will say in the first week.",
+  "They deny being competitive and then keep track of every score.",
+  "Their group chat is already betting on how long they last.",
+  "They have a polite way of saying no that most people take as a yes.",
+  "They are not here to make friends, though they are very good at it.",
+  "They are quietly counting on people to underestimate them.",
 ];
 
 /**
@@ -1154,7 +1381,21 @@ export function generateCastDeepLayer(seed: number, npcs: readonly Houseguest[])
   // #533: deal the salient look axes (hair/facial/style) CAST-WIDE with spread caps off a dedicated
   // side rng, indexed positionally with the seed-stable cast iteration — so no value piles up across
   // the 15-cast (the repetitive-cast bug), the same L28 discipline skinTone/build/ethnicity already use.
-  const physicalSpread = dealCastPhysicalSpread(new SeededRandom(hashSeed(`${seed}:deep-physical-spread`)), npcs.length);
+  const physicalSpread = dealCastPhysicalSpread(
+    new SeededRandom(hashSeed(`${seed}:deep-physical-spread`)), npcs.length, npcs.map((n) => n.character.presentation),
+    npcs.map((n) => n.character.age),
+    // ORW-381: the build band leans to the hidden physical stat, picked here (engine-side, creation only) off
+    // its own `${seed}:build-band` stream; only the build WORDS reach the public facet.
+    dealBuildBands(new SeededRandom(hashSeed(`${seed}:build-band`)), npcs.map((n) => n.character.stats.physical)),
+    npcs.map((n) => n.character.genderPresentation), npcs.map((n) => n.character.ethnicity), // ORW-480: the cut follows gender and heritage
+  );
+  // ORW-381: one casting type per houseguest off its OWN side stream (no existing stream moves), by age only.
+  const castingTypes = dealCastingTypes(
+    new SeededRandom(hashSeed(`${seed}:casting-type`)), npcs.length, npcs.map((n) => n.character.age),
+    // ORW-432: the type is dealt AFTER archetype, strategy style and demeanor exist (the factory sets them first),
+    // from the types compatible with them. All three are public card fields; no stat is read here.
+    npcs.map((n) => ({ archetype: n.character.archetype, strategyStyle: n.character.strategyStyle, demeanor: n.character.demeanor, genderPresentation: n.character.genderPresentation })), // ORW-467: the type's gender lean and label variant
+  );
   let ix = 0;
   for (const hg of npcs) {
     const pubRng = new SeededRandom(hashSeed(`${seed}:deep-public:${hg.name}`));
@@ -1162,7 +1403,8 @@ export function generateCastDeepLayer(seed: number, npcs: readonly Houseguest[])
     const thrRng = new SeededRandom(hashSeed(`${seed}:deep-thread:${hg.name}`));
     pub[hg.id] = {
       biography: generateBiography(pubRng, hg.character),
-      physicalCharacteristics: generatePhysicalCharacteristics(pubRng, hg.character.age, physicalSpread[ix++]),
+      physicalCharacteristics: generatePhysicalCharacteristics(pubRng, hg.character.age, physicalSpread[ix]),
+      castingType: castingTypes[ix++]!,
     };
     // The narrative TEXT rides a DEDICATED per-NPC sub-stream (#392 RNG-isolation): the conditioned
     // secrets/goals/weakness draw off this key, NEVER `hidRng` — so the outcome-relevant `dayOnePerception`

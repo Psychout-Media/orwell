@@ -98,14 +98,11 @@ Feature: In-game time of day and the nightly sleep economy
     And a long beat may spill into the next period
     And competitions vary in length by type
 
-  # --- Conversation durations (LOOSE — ADR 0005 for time) -----------------------------------------
+  # --- An engaged scene is never cut by the clock (the kind-billed conversation-duration helpers were deleted, ORW-68; the clock bills per message) ---
 
-  Scenario: A conversation's felt duration is loose but bounded, and never cut while engaged
+  Scenario: An engaged conversation is never cut short by the clock
     Given the per-conversation clock advance is enabled
-    Then a scene with no proposed duration takes its type baseline
-    And a proposed duration within the type range is honored exactly
-    And an absurd proposal is bounded to the type range, never zero and never a day-skip
-    And an engaged scene is never cut short by the clock
+    Then an engaged scene is never cut short by the clock
 
   # --- Phase-2 extensions — each behind its OWN opt-in flag, byte-identical when off ---------------
 
@@ -130,3 +127,32 @@ Feature: In-game time of day and the nightly sleep economy
   # The Phase-2 "byte-identical to the calibration spine when off" claims (per-conversation clock, NPC social fatigue, the
   # multi-night fatigue meter) are gated by a real flag ON-vs-OFF outcome-hash compare in:
   #   tests/unit/perConversationClockNeutral.test.ts · tests/unit/socialFatigueNeutral.test.ts · tests/unit/multiNightFatigueNeutral.test.ts
+
+  # Ryne's 2026-11-15 rulings (ORW-377 zero clocks, ORW-392 early morning, ORW-383 the awake list). The engine keeps its full clock;
+  # these are what the narrator and the player are shown.
+  Scenario: Zero clocks - the narrator is handed parts of the day, never a clock time, while the engine keeps its clock
+    Given a started season whose in-game clock is running
+    When the day moves on through many messages with zero clocks on
+    Then every narrator prompt names a part of the day and states no clock time
+    And the engine's own clock moved through more than one part of the day
+
+  Scenario: Early morning - from 2am until the house's wake-up the status says early morning, the mirror of late night
+    Given a started season whose in-game clock is running
+    When the player is still up at 3am
+    Then the status says early morning
+    And at 1am the status does not say early morning
+
+  # ORW-441 (#2756): the same label after an EARLY BED - a player who wakes before the house (bed + 8 hours, ORW-114) is in the early morning too.
+  Scenario: Early morning - a player who wakes before the house after an early bed is in the early morning until the house's wake-up
+    Given a started season whose in-game clock is running
+    When the player goes to bed early in the evening
+    Then the player wakes before the house's wake-up
+    And the status and the game state say early morning
+    And once the house is up the status no longer says early morning
+
+  Scenario: The status lists who is awake and available, not only who is asleep
+    Given a started season whose in-game clock is running
+    When the night has thinned the house
+    Then the status lists the houseguests who are awake
+    And no houseguest is listed as both awake and asleep
+    And every houseguest in the house is listed as one or the other

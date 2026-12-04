@@ -238,6 +238,9 @@ export class BbWorld extends World {
   twistLastEvent?: import("../../src/engine/liveSeason").BeatEvent | null;
   twistJury?: number;
   twistFinalTwo?: number;
+  /** ORW-1088: jury seats given in the season (live.jurorIds) and the jurors seated when a battle-back fires. */
+  twistSeats?: number;
+  twistJurorsSeated?: EntityId[];
 
   // Temperature & emotional constants (0028) scratch state.
   baseWinRate?: number;
@@ -713,8 +716,17 @@ export class BbWorld extends World {
   txOrch?: import("../../src/composition/orchestrator").Orchestrator;
   txServer?: import("../../src/adapters/mcp/McpServer").McpServer;
   txSkeletons?: import("../../src/ports/GameSession").OffscreenSceneSkeleton[];
+  txPlayerRead?: import("../../src/ports/GameSession").OffscreenSceneSkeleton[];
   txWriteOk?: boolean;
   txRefusedReason?: string;
+  // ORW-286 item 9 (0070 scenarios 2 to 5): real two-game comparison and per-attempt refusal records.
+  txGameA?: { sb: import("../../src/composition/registry").UserSandbox; orch: import("../../src/composition/orchestrator").Orchestrator; user: string };
+  txGameB?: { sb: import("../../src/composition/registry").UserSandbox; orch: import("../../src/composition/orchestrator").Orchestrator; user: string };
+  txRefusals?: string[];
+  txBefore?: string;
+  txSourceNpc?: string;
+  txTemplates?: string[];
+  txFailedWrites?: boolean[];
   txSeedA?: string;
   txSeedB?: string;
 
@@ -839,6 +851,7 @@ export class BbWorld extends World {
     fm?: {
       session: import("../../src/adapters/engine/GameSessionAdapter").GameSessionAdapter;
       exit?: import("../../src/ports/GameSession").AdvanceView;
+      hour?: number;
       next?: import("../../src/ports/GameSession").AdvanceView;
     };
   };
@@ -852,6 +865,7 @@ export class BbWorld extends World {
     positions?: number[];
     orderB?: string[];
     gateAlwaysTrue?: boolean;
+    engineGatedOnTally?: boolean;
     hohDuringEntrances?: boolean;
   };
 

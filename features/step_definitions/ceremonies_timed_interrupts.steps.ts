@@ -1,3 +1,4 @@
+import { endHeldNightSync } from "../../tests/support/heldNight";
 import { Given, When, Then } from "@cucumber/cucumber";
 import assert from "node:assert/strict";
 import type { BbWorld } from "../support/world";
@@ -6,6 +7,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import { Orchestrator } from "../../src/composition/orchestrator";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { renderGameContext } from "../../src/engine/momentPrompts";
+import { upcomingLine } from "../../src/engine/showBrief";
 import { nextMilestone, MILESTONE_LABEL, DAY_SCHEDULE } from "../../src/engine/daySchedule";
 import { resolvePending } from "../support/answerPending";
 import { PLAYER } from "../../src/domain/ids";
@@ -61,8 +63,10 @@ When("the narrator context is built during the run-up", function (this: BbWorld)
 
 When("the player lingers until the scheduled ceremony time arrives", function (this: BbWorld) {
   const sb = this.dscSandbox!;
+  // ORW-258 (every event gets its own day): the ceremony after the HOH belongs to the NEXT day, so the night passes first (the player goes to bed at the night period), then they linger to its hour.
+  endHeldNightSync(sb.session as never);
   const target = nextMilestone(sb.session.snapshot().live)!.targetHour;
-  for (let t = 0; t < 60 && (sb.session.inGameHour() ?? 0) < target; t++) socialTurn(sb, `linger ${t}`);
+  for (let t = 0; t < 800 && (sb.session.inGameHour() ?? 0) < target; t++) socialTurn(sb, `linger ${t}`);
   this.dscContext = renderGameContext(sb.session.getGameState());
 });
 
@@ -79,8 +83,11 @@ Then("the day schedule names the coming ceremony and its in-game phase", functio
 
 Then("the narrator is primed that the ceremony is coming", function (this: BbWorld) {
   const ds = this.dscSandbox!.session.getGameState().daySchedule!;
-  assert.ok(this.dscContext!.includes(MILESTONE_LABEL[ds.next]), "the narrator context names the ceremony");
-  assert.match(this.dscContext!, /COMING UP|IT IS TIME/, "the narrator context telegraphs it");
+  // ORW-1251: what is coming up is stated once, in the brief's NOW section (`upcomingLine`); the game context carries only the due call ("IT IS TIME").
+  const said = (ds.due ? this.dscContext! : upcomingLine(ds)) ?? "";
+  assert.ok(said.includes(MILESTONE_LABEL[ds.next]), "the narrator's facts name the ceremony");
+  assert.match(said, /Coming up|IT IS TIME/i, "the narrator's facts telegraph it");
+  assert.doesNotMatch(this.dscContext!, /COMING UP/, "and the game context does not say it a second time");
 });
 
 Then("the ceremony is marked due", function (this: BbWorld) {

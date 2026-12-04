@@ -96,13 +96,33 @@ export interface RecordInteractionReq {
    */
   kind?: string;
   /**
-   * B4 (casual assurances, behind ORWELL_ASSURANCES, default OFF): this scene carried a cheap promise - "you're safe with me" (`safe`), "you have my vote" (`vote`), "I'm with you"
+   * B4 (casual assurances, behind ORWELL_ASSURANCES, default ON): this scene carried a cheap promise - "you're safe with me" (`safe`), "you have my vote" (`vote`), "I'm with you"
    * (`loyal`). Only a RECORDED assurance exists to the engine. `from` defaults to the initiator (the player assuring the others); name an NPC speaker to record THEIR assurance to the
    * player; `sincerity` (0..1, default 1) lets a strategic lie be low. The ENGINE later decides whether it is kept (self-interested, personality-scaled) - the model never does.
    */
   assurance?: { kind: "safe" | "vote" | "loyal"; from?: EntityId; sincerity?: number };
   /**
-   * B24 (heard-about-me, behind ORWELL_HEARD_ABOUT_ME, default OFF): in this player-witnessed scene an NPC TOLD the other named NPCs something about the PLAYER - that the player is gunning for them
+   * 0212 / ORW-1340 (behind ORWELL_BLOC_PACT, opt-in): in this scene someone put a vote pact to the others present - "we all vote out `target` this week". `from` is the proposer (default the initiator; an NPC
+   * only when proposing to the player). The model proposes only that a pact was made: the ENGINE checks the vote is live and `target` is a nominee, decides who of the others present agrees, and later whether each
+   * member keeps it. The player is never bound. Refused or malformed => ignored, never an error.
+   */
+  pact?: { target: EntityId; from?: EntityId };
+  /**
+   * ORW-586 / 0187 (behind ORWELL_PROMISE_TERMS, default ON): this scene carried a TYPED promise (what the speaker said they would or would not do on the board). `what` is the closed engine set (`PROMISE_WHATS`,
+   * `src/engine/promiseTerms.ts`); `subject` (optional) is who it concerns when that is not the person it was said to; `from` is the promiser (default the initiator). The ENGINE validates the ids and the presence of
+   * everyone involved and writes the termed open-ledger entry (and the matching assurance row), then judges kept or broken itself from the board; a malformed or refused promise is ignored, never an error.
+   */
+  promise?: { what: string; subject?: EntityId; from?: EntityId };
+  /**
+   * ORW-612 part C (behind ORWELL_PROMISE_TERMS and the open ledger): the PLAYER said something about a third person to a named houseguest in this scene ("X is targeting you"). `to` is who it was said to (a named
+   * houseguest in the scene), `about` the subject, `kind` one of the engine's closed claim set (`SPOKEN_CLAIM_KINDS`), `object` the second party where the kind has one. The ENGINE re-validates everything, gives it its truth
+   * from its own records, and the listener holds it as a belief; a false one is a lie on the record. A refused or malformed statement is ignored, never an error. Absent => byte-identical.
+   */
+  statement?: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; /** 0184 part 2a: a `has-reputation` statement's label (a social role the player says someone has) */ label?: string;
+    /** 0203 / ORW-646: the player says something they told `to` was false (coming clean). No kind needed: the ENGINE finds the player's own open lie to `to` (narrowed by `about` when given) and re-validates it. */ retracts?: true;
+    /** 0203 / ORW-646: `to` is an ally the player tells the truth about a lie they told THIS other houseguest. Re-validated by the engine the same way. */ tellsAbout?: EntityId };
+  /**
+   * B24 (heard-about-me, behind ORWELL_HEARD_ABOUT_ME, default ON): in this player-witnessed scene an NPC TOLD the other named NPCs something about the PLAYER - that the player is gunning for them
    * (`targeting`) or has betrayed someone (`betrayal`). Only the CLOSED nature crosses (never free text). `from` names the teller (an NPC; default the initiator). The ENGINE decides how far each
    * listener believes it (the teller's reliability) and whether they mishear it - the model never does. Ignored unless the flag and the belief layer are on.
    */
@@ -114,7 +134,7 @@ export interface RecordInteractionReq {
    * (a quick word ~15–30, a chat ~60, a long strategy summit ~150). When supplied AND the in-game clock is
    * running, the engine advances the day's clock by this scene's bounded duration on the next per-turn tick
    * (instead of the flat per-conversation floor), so time tracks the play the player actually did. The
-   * value is CLAMPED to a sane envelope (`feltHoursFromMinutes`) — the model proposes, the engine bounds
+   * value is CLAMPED to a sane envelope — the model proposes, the engine bounds
    * it (ADR 0005 for time). ABSENT ⇒ the flat floor ⇒ byte-identical; clock OFF ⇒ inert (the seeded sims).
    */
   feltMinutes?: number;

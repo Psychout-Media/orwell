@@ -1,10 +1,12 @@
 # 0097 — The suspicion ledger (a player-private "called it / wrong" scorecard)
 
+> **RETIRED 2026-11-11 (owner ruling, "retire and remove").** This feature is not planned and its unused code and tests are removed (card ORW-267). The text below is history only.
+
 > **Status:** ❄️ **FROZEN** (owner-parked "not planned" 2026-06-27; reaffirmed by the owner 2026-11-03; [`docs/features/README.md`](./README.md) is the authoritative status index). It is **not reopened**. A pure engine core built 2026-07-12 is preserved in the tree but is unwired and not live: the pure ledger core is built & unit-green
 > (`src/engine/suspicionLedger.ts` + `suspicionConstants.ts`, `tests/unit/suspicionLedger.test.ts`) — logging
 > (verbatim/lossless), the sanctioned-reveal matcher (`resolveAgainstReveal`: a model-proposed verdict COMMITTED,
 > or the deterministic keyword/about/topic floor; frozen-on-resolve; NEVER a live Vault read), and the 0048
-> `scorecard`. GOLDEN-NEUTRAL. **Follow-up lane (not yet built):** the FE-driven write-back wiring
+> `scorecard`. GOLDEN-NEUTRAL. **Follow-up lane (not yet built):** the FE-driven write-back wiring (ORW-823)
 > (`logSuspicion`/`getSuspicionLedger` — the 4-place port/adapter/registry-`INFRA_LEVERS`/McpServer + a `callTool`
 > boundary test), snapshot persistence (field `suspicionLedger`, distinct from `knowledge.suspicions`), the
 > resolution-at-reveal hooks, and the BDD wiring. *(Previously: ❄️ FROZEN — parked 2026-06-27; #878 closed not

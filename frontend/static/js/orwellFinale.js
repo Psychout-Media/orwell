@@ -162,6 +162,13 @@ import * as modalManager from "./modalManager.js";
             bottom: var(--composer-clearance, 84px);
             max-height: calc(100dvh - var(--composer-clearance, 84px) - 24px);
           }
+          /* ORW-77 (#1418): a LIVE decision card (juror-vote, finale statement/question) outranks the finale panel's BODY on a phone - the panel is a bottom sheet and covered the
+             card. Layout chosen (the card's options: stack / collapse / nest): COLLAPSE the floating panel to its header while a card is live, so the finalists and tallies are one
+             tap away (the header expands again the moment the card is answered or dismissed) but nothing sits on top of the card. Pure CSS - the card element is the signal, like the
+             retro's rule - so no poll and no state to drift. A docked panel is rail-flow and never overlaps, so it is untouched. */
+          body:has(#orwell-decision-card) #orwell-finale:not(.ow-docked) .ow-body { display: none !important; }
+          /* ORW-481 (review 4535347447): hiding the body is not enough - the sheet keeps its detent height, so a tall empty panel still covers the card. Shrink it to its header. */
+          body:has(#orwell-decision-card) #orwell-finale:not(.ow-docked) { height: auto !important; min-height: 0 !important; }
         }
         /* #725: soften the inner var(--border) strokes (finalist cards, move buttons) to the
            low-opacity WHITE hairline on the light glass — Apple defines glass by lensing, not a
@@ -527,18 +534,23 @@ import * as modalManager from "./modalManager.js";
       return;
     }
     let finale = null;
-    if (_win && _win.setLoading) _win.setLoading(true); // non-blocking refresh hint over the last reveals
+    if (_win && _win.setLoading) _win.setLoading(true, { label: "Loading the finale..." }); // non-blocking refresh hint over the last reveals
+    let _kept = false;
     try {
       const data = await getJSON("/api/orwell/finale");
       finale = data && data.finale;
       _failures = 0;
+      if (_win && _win.clearLoadError) _win.clearLoadError(); // ORW-1204
     } catch (_) {
       _failures += 1; // engine down → fail open (hide) + back the poll off (E67)
       if (window.OrwellReport) window.OrwellReport.fail("finale", "finale-poll", _); // G11: fail open, never silent
       finale = null;
+      // ORW-1204: a finale already on screen is NOT hidden by a failed refresh: it keeps its last-good reveals and says so, with Retry.
+      if (_staging && _win && _win.setFailed) { _kept = true; _win.setFailed("The finale didn't refresh.", () => refresh()); }
     } finally {
       if (_win && _win.setLoading) _win.setLoading(false);
     }
+    if (_kept) return; // ORW-1204: last-good finale stays up, with its error line
     _staging = !!finale;
     // 0065 Phase 1 — FINALE DAY BEGINS: the instant a finale starts staging (the current season is
     // nearing its close), kick the NEXT season's char-data warm so the deep cast profiles are warming

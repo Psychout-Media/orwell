@@ -1,13 +1,15 @@
 // Orwell "Nightfall" gadget (ADR 0006 / feature 0066) — the at-a-glance read of the in-game night.
 //
-// Renders the engine's Vault-free time-of-day + who has TURNED IN for the night (state.asleep), so the
+// Renders the engine's Vault-free time-of-day + who is AWAKE and available, day and night (state.awake,
+// ORW-383; held back by the engine during a staged ceremony, so the last list stays shown), falling back to
+// who has TURNED IN (state.asleep) for an older payload without `awake` - so the
 // player can SEE the house thin out as it gets late — the visible face of the nightly sleep economy
 // (the cost of going to bed early / the reward of being a night owl). AUGMENTS the chat, never replaces
 // it (ADR 0003): no click-to-act, no bedtime button — the player turns in by SAYING so in prose; the
 // engine grounds the narration. Present ONLY while the in-game clock is running (the ORWELL_TIME_OF_DAY
 // feature is on, per the settings switch); silent otherwise.
 //
-//   • GET /api/orwell/state → { started, timeOfDay, asleep: [{ id, name }], ... }
+//   • GET /api/orwell/state → { started, timeOfDay, awake?: [{ id, name }], asleep: [{ id, name }], ... }
 //
 // Fail-open everywhere: no gadget on empty / error / pre-game / clock-off.
 (function () {
@@ -22,6 +24,7 @@
 
   let timer = null;
   let _failures = 0;
+  let _lastAwake = null;
   let _lastAnnounced = null; // A11Y-1: announce nightfall state only when it changes
   function _pollDelay() { return Math.min(POLL_MS * Math.pow(2, _failures), 120000); }
 
@@ -73,7 +76,7 @@
       document.head.appendChild(st);
     }
     // 0054: prefer the control-room gadget rail, beside the other ambient house gadgets (presence).
-    _gadget = window.OrwellGadgetKit.create({ id: ID, title: "Nightfall", icon: "🌙", ariaLabel: "Nightfall" });
+    _gadget = window.OrwellGadgetKit.create({ id: ID, title: "Time of day", icon: "🌙", ariaLabel: "Time of day" });
     const body = _gadget.ensure("orwell-presence");
     // A11Y-1: a live region is NOT the card root (re-rendering every poll would re-announce the
     // unchanged state). The phase line + the turned-in list + a hidden polite announcer (changes only).
@@ -99,33 +102,46 @@
       const existing = document.getElementById(ID);
       if (existing && _gadget) { _gadget.hide(); existing.removeAttribute("title"); }
       _lastAnnounced = null;
+      if (state) _lastAwake = null; // a real state that says no clock is running clears the list; a failed fetch (state null) keeps the last known one (review of #2678)
       return;
     }
     const el = ensureEl();
-    const [emoji, label] = TOD[tod];
+    const wb = window.OrwellWhen && window.OrwellWhen.band(state); // ORW-1162: the shared "when is it" source
+    const [emoji, label] = wb ? wb : ((tod === "late-night" || tod === "morning") && state.earlyMorning === true) ? ["\u{1F305}", "Early morning"] : TOD[tod]; // ORW-392
 
     // PHASE LINE: the time-of-day indicator (emoji + label) at the top of the card body.
     el.querySelector("[data-role='phase']").innerHTML =
       '<span aria-hidden="true">' + emoji + "</span><span>" + esc(label) + "</span>";
 
-    // BODY: who has turned in for the night (Vault-free; the engine's observable `asleep` list).
+    // BODY (ORW-383, Ryne): who is AWAKE and available, day and night - not "N have turned in". The engine's observable `awake` list (Vault-free names); an older payload without it falls back to the
+    // turned-in list. The player is never listed.
+    // The engine holds the awake list back while a ceremony is staged (its ids could carry the unrevealed outcome); keep showing the last one meanwhile.
+    const awakeList = Array.isArray(state.awake) ? (_lastAwake = state.awake) : _lastAwake;
     const asleep = Array.isArray(state.asleep) ? state.asleep : [];
     const body = el.querySelector("[data-role='body']");
-    if (!asleep.length) {
+    if (awakeList) {
+      if (!awakeList.length) {
+        body.innerHTML = '<span class="onight-quiet">All the houseguests have turned in.</span>';
+        el.removeAttribute("title");
+      } else {
+        const names = awakeList.map((p) => esc(firstName(p.name))).filter(Boolean).join(", ");
+        body.innerHTML = '<span class="onight-label">Awake (' + awakeList.length + "):</span> " + names;
+        el.setAttribute("title", awakeList.length + (awakeList.length === 1 ? " houseguest is" : " houseguests are") + " awake");
+      }
+    } else if (!asleep.length) {
       body.innerHTML = '<span class="onight-quiet">The whole house is still up.</span>';
       el.removeAttribute("title");
     } else {
       const names = asleep.map((p) => esc(firstName(p.name))).filter(Boolean).join(", ");
       body.innerHTML = '<span class="onight-label">Turned in (' + asleep.length + "):</span> " + names;
-      el.setAttribute(
-        "title",
-        asleep.length + (asleep.length === 1 ? " houseguest has" : " houseguests have") + " turned in for the night",
-      );
+      el.setAttribute("title", asleep.length + (asleep.length === 1 ? " houseguest has" : " houseguests have") + " turned in for the night");
     }
     // A11Y-1: announce the nightfall phase + sleep summary ONLY when it changes (not every poll).
-    const announce = asleep.length
-      ? (label + "; turned in: " + asleep.map((p) => firstName(p.name)).filter(Boolean).join(", "))
-      : (label + "; the whole house is still up");
+    const announce = awakeList
+      ? (awakeList.length ? (label + "; awake: " + awakeList.map((p) => firstName(p.name)).filter(Boolean).join(", ")) : (label + "; all the houseguests have turned in"))
+      : (asleep.length
+        ? (label + "; turned in: " + asleep.map((p) => firstName(p.name)).filter(Boolean).join(", "))
+        : (label + "; the whole house is still up"));
     if (announce !== _lastAnnounced) {
       const ann = el.querySelector("[data-role='announce']");
       if (ann) ann.textContent = announce;

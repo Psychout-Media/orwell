@@ -98,6 +98,26 @@
     return 14;
   }
 
+  // ORW-1466: the mirror of leftBase() for right-anchored slots. A docked right rail (#gadget-rail, e.g. the Cast panel docked
+  // into it) holds tiles that open a window (a houseguest's card); pinned at the bare right margin the window landed ON TOP of the
+  // tile it was opened from. Clear the rail's LIVE left edge instead, so a right-slot window sits beside the rail - when there
+  // is room to the left of it (the window then stays right of the left sidebar); otherwise the old right-margin anchor.
+  function rightBase(w) {
+    const bare = window.innerWidth - 14 - w;
+    try {
+      const rail = document.getElementById("gadget-rail");
+      if (rail) {
+        const r = rail.getBoundingClientRect();
+        const shown = r.width > 0 && getComputedStyle(rail).display !== "none" && getComputedStyle(rail).visibility !== "hidden";
+        if (shown && r.right >= window.innerWidth - 2 && r.left > 0) {
+          const beside = Math.round(r.left) - GAP - w;
+          if (beside >= leftBase()) return Math.min(bare, beside);
+        }
+      }
+    } catch (_) {}
+    return bare;
+  }
+
   // slot → [{ el, key, draggable }]
   // "top-center" anchors a focused dialog horizontally-centered under the header (the
   // (window.innerWidth - w) / 2 base branch already handles the centering, same as
@@ -189,6 +209,11 @@
       for (const entry of slots[name]) {
         const el = entry.el;
         if (!visible(el)) continue;
+        // ORW-993: a stacked narrow window may only use the room left under the header and the
+        // windows above it, so its body scrolls inside it instead of running off the bottom.
+        const room = Math.max(120, Math.floor(window.innerHeight - cursor - 8));
+        if (Number.isFinite(parseFloat(el.style.height))) { if (parseFloat(el.style.height) > room) setStyle(el, "height", room + "px"); }
+        else setMaxH(el, room);
         setStyle(el, "position", "fixed");
         setStyle(el, "left", "0px");
         setStyle(el, "right", "0px");
@@ -198,6 +223,24 @@
         cursor += (el.offsetHeight || 0) + GAP;
       }
     }
+  }
+
+  // ORW-993: the lowest y a window spanning [left, left+w] may reach. Normally the viewport bottom
+  // (innerHeight tracks the visible viewport; the dvh twins in the kit CSS cover the same thing for
+  // the first paint), but a PERSISTENT chrome bar the window would overlap horizontally - the sidebar
+  // account bar (.sidebar-user-bar: avatar, name, settings) - is not covered by a floating window, so
+  // the floor rises to that bar's top edge. Kit windows previously ran over it on a tall screen.
+  function visibleBottom(left, w) {
+    let bottom = window.innerHeight;
+    try {
+      const bar = document.querySelector(".sidebar-user-bar");
+      if (bar) {
+        const r = bar.getBoundingClientRect();
+        const shown = r.width > 0 && r.height > 0 && getComputedStyle(bar).visibility !== "hidden";
+        if (shown && left < r.right && left + w > r.left && r.top > 0) bottom = Math.min(bottom, r.top);
+      }
+    } catch (_) {}
+    return bottom;
   }
 
   // Clamp a left/top pair into the viewport (S11/E91): a stacked window can NEVER
@@ -213,12 +256,13 @@
     // panel COMPRESSES into [inset+4, innerHeight-4] rather than overrunning the banner.
     const topFloor = 4 + bannerInset();
     const maxLeft = window.innerWidth - w - 4;
-    const maxTop = window.innerHeight - h - 4;
+    const floorY = visibleBottom(left, w);  // ORW-993: viewport bottom, or the account bar's top
+    const maxTop = floorY - h - 4;
     return {
       left: maxLeft >= 4 ? Math.max(4, Math.min(maxLeft, left))
         : Math.max(4, Math.min(window.innerWidth - 60 - 4, left)),       // wider than viewport
       top: maxTop >= topFloor ? Math.max(topFloor, Math.min(maxTop, top))
-        : Math.max(topFloor, Math.min(window.innerHeight - Math.min(h, 200) - 4, top)),  // taller than viewport
+        : Math.max(topFloor, Math.min(floorY - Math.min(h, 200) - 4, top)),  // taller than viewport
     };
   }
 
@@ -227,6 +271,27 @@
   // computed arithmetically and written ONCE as left/top, never via an intermediate
   // base write. EVERY placement (base stack or dragged) runs through clampPos so the
   // stacking cursor can never strand a panel off-screen (the D2/S11 collision rule).
+  // A custom property, not inline max-height: the kit's `.ow-window[style*="height"]` rule (a window the
+  // player resized) would otherwise match "max-height" and turn every capped window into a fill-the-space one.
+  function setMaxH(el, px) {
+    const v = px + "px";
+    const st = el.style;
+    if (typeof st.setProperty !== "function") { st["--ow-cap-h"] = v; return; }  // a bare style stub (headless gates)
+    if (st.getPropertyValue("--ow-cap-h") !== v) st.setProperty("--ow-cap-h", v);
+  }
+
+  function fitHeight(el, name, w) {
+    const base = name.endsWith("right") ? rightBase(w)
+      : name.endsWith("left") ? leftBase() : (window.innerWidth - w) / 2;
+    const cap = Math.max(120, Math.floor(visibleBottom(base, w) - (4 + bannerInset()) - 4));
+    const explicit = parseFloat(el.style.height);
+    if (Number.isFinite(explicit)) {
+      if (explicit > cap) setStyle(el, "height", cap + "px");   // a resized window that no longer fits
+    } else {
+      setMaxH(el, cap);
+    }
+  }
+
   function restackSlot(name) {
     if (NARROW.matches) { restackNarrowSheets(); return; } // F3: the sheet host owns narrow
     if (dragInProgress()) return; // F2: the gesture owns the position until drop
@@ -238,15 +303,19 @@
     for (const entry of list) {
       const el = entry.el;
       if (!visible(el)) continue;
-      const h = el.offsetHeight || 0;
       const w = el.offsetWidth || 0;
+      // ORW-993: a window is never taller than the visible space it opens in (viewport minus the
+      // banner and any persistent chrome under it): cap its height BEFORE measuring so the body
+      // scrolls inside the window instead of the window running off-screen / over the account bar.
+      fitHeight(el, name, w);
+      const h = el.offsetHeight || 0;
       let top = null, bottom = null;
       if (name.startsWith("top")) { top = cursor; cursor += h + GAP; }
       else { bottom = cursor; cursor += h + GAP; }
 
       setStyle(el, "position", "fixed");
       // Derive the slot's anchor coordinates numerically — no intermediate writes.
-      const baseLeft = name.endsWith("right") ? (window.innerWidth - 14 - w)
+      const baseLeft = name.endsWith("right") ? rightBase(w)
         : name.endsWith("left") ? leftBase()
         : (window.innerWidth - w) / 2;
       const baseTop = top !== null ? top : (window.innerHeight - bottom - h);
@@ -412,5 +481,5 @@
     else document.addEventListener("DOMContentLoaded", startDecisionWatch, { once: true });
   })();
 
-  window.OrwellSlots = { register, restackAll };
+  window.OrwellSlots = { register, restackAll, visibleBottom };
 })();

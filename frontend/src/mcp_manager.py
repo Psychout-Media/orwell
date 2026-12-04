@@ -11,6 +11,30 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+# ORW-1493: importing the MCP client package the first time costs 300-400 ms of synchronous module loading. It ran on the event loop
+# when the start-up tool connections began, right after a new build started taking traffic (prod 12-04: the loop-lag guard caught 297 ms
+# held at `from mcp import ...`). The modules are now loaded in a worker thread before the first connection; later imports are free.
+_MCP_MODULES = {"stdio": ("mcp", "mcp.client.stdio"), "sse": ("mcp", "mcp.client.sse"), "http": ("mcp", "mcp.client.streamable_http")}
+_MCP_LOADED: Set[str] = set()
+
+
+async def ensure_mcp_client_imported(transport: str) -> None:
+    """Load the MCP client modules a transport needs off the event loop (once per transport). An import error surfaces at the connection's own import, as before."""
+    mods = _MCP_MODULES.get(transport)
+    if not mods or transport in _MCP_LOADED:
+        return
+    import asyncio
+    import importlib
+
+    def _load() -> None:
+        for m in mods:
+            importlib.import_module(m)
+    try:
+        await asyncio.to_thread(_load)
+        _MCP_LOADED.add(transport)
+    except Exception as e:  # failsoft-ok: handled-by-terminal (the connection's own import raises the same error and is recorded there)
+        logger.info("MCP client modules not preloaded for %s: %s", transport, type(e).__name__)
+
 logger = logging.getLogger(__name__)
 
 def _format_mcp_connection_error(name: str, command: str = "", args: Optional[List[str]] = None, error: Exception = None) -> str:
@@ -157,6 +181,7 @@ class McpManager:
     ) -> bool:
         """Connect to an MCP server via stdio, SSE, or Streamable HTTP transport."""
         try:
+            await ensure_mcp_client_imported(transport)
             if transport == "stdio":
                 res = await self._connect_stdio(server_id, name, command, args or [], env or {})
             elif transport == "sse":
@@ -393,7 +418,12 @@ class McpManager:
             try:
                 await stack.aclose()
             except Exception as e:
-                logger.warning(f"Error closing MCP server {server_id}: {e}")
+                if "cancel scope" in str(e):
+                    # ORW-1027: the known anyio shutdown quirk (the exit runs in a different task than the enter): the process is
+                    # ending and the child is reaped, so it is DEBUG; any other close failure stays a WARNING.
+                    logger.debug(f"MCP server {server_id} closed from another task (anyio cancel scope): {e}")
+                else:
+                    logger.warning(f"Error closing MCP server {server_id}: {e}")
 
         self._sessions.pop(server_id, None)
         self._tools.pop(server_id, None)

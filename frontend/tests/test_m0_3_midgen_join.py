@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
@@ -51,12 +50,7 @@ SLOW_TEXT = "".join(SLOW_DELTAS).strip()
 SLOW_DELAY_S = 0.25  # 80 × 0.25s ≈ 20s of live streaming — a wide mid-gen window
 
 
-def _free_port() -> int:
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
+from _ports import free_port as _free_port  # ORW-414: one shared free-port helper
 
 
 # ── the scripted OpenAI-compatible stub ────────────────────────────────────────────────
@@ -68,6 +62,7 @@ class _StubState:
     def __init__(self):
         self.lock = threading.Lock()
         self.script: list[dict] = []  # {"text": str, "delay": float}
+        self.forced_script: list[dict] = []  # ORW-1144: scripted answers to a NON-streaming forced tool-call round (act-first): {"tool_calls": [{"name": ..., "args": {...}}]}; empty = no tool call
         self.requests: list[dict] = []  # B13: every parsed request the stub saw (for pins that read what the narrator was handed)
 
     def pop(self):
@@ -106,10 +101,18 @@ class _StubHandler(BaseHTTPRequestHandler):
         stream = bool(req.get("stream"))
         entry = STUB.pop() if (stream and req.get("tools")) else None
         if not stream:
+            msg = {"role": "assistant", "content": "ok"}
+            offered = {((t or {}).get("function") or {}).get("name") for t in (req.get("tools") or [])}
+            if "noAction" in offered:  # ORW-1144: the act-first round (closed toolset with noAction); a scripted answer, else no tool call
+                with STUB.lock:
+                    fs = STUB.forced_script.pop(0) if STUB.forced_script else None
+                if fs and fs.get("tool_calls"):
+                    msg = {"role": "assistant", "content": None, "tool_calls": [
+                        {"id": f"call_af_{i}", "type": "function", "function": {"name": tc["name"], "arguments": json.dumps(tc.get("args") or {})}} for i, tc in enumerate(fs["tool_calls"])]}
             body = json.dumps({
                 "id": "stub", "object": "chat.completion", "model": "stub-narrator",
                 "choices": [{"index": 0, "finish_reason": "stop",
-                             "message": {"role": "assistant", "content": "ok"}}],
+                             "message": msg}],
             }).encode()
             self.send_response(200)
             self.send_header("content-type", "application/json")
@@ -148,6 +151,11 @@ class _StubHandler(BaseHTTPRequestHandler):
                 emit({"content": piece})
                 if entry["delay"]:
                     time.sleep(entry["delay"])
+            # A58 (ORW-229 flake): an optional GATE (a threading.Event) holds the stream open after the last delta, before it finishes, until the test
+            # has seen what it needs while the bubble is still streaming. That removes the race between the stub's speed and settle; the timeout only
+            # keeps a broken test from hanging the stub forever.
+            if entry.get("gate") is not None:
+                entry["gate"].wait(timeout=60)
             if entry.get("drop"):  # A57b: the upstream connection silently DROPS - no finish_reason, no [DONE]
                 self.wfile.flush()
                 self.close_connection = True
@@ -160,28 +168,28 @@ class _StubHandler(BaseHTTPRequestHandler):
 # ── boot: engine + FE + stub, one seeded started game ─────────────────────────────────
 
 def _wait_http(url: str, proc, what: str, budget=120):
-    for _ in range(budget):
+    for _ in range(budget * 5):  # ORW-414: poll every 0.2 s, same budget in seconds
         if proc is not None and proc.poll() is not None:
             raise RuntimeError(f"{what} exited early")
         try:
             urllib.request.urlopen(url, timeout=2)
             return
         except Exception:
-            time.sleep(1)
+            time.sleep(0.2)
     raise RuntimeError(f"{what} never became ready")
 
 
-def _post_json(base: str, path: str, body: dict, timeout=60) -> dict:
+def _post_json(base: str, path: str, body: dict, timeout=60, headers=None) -> dict:
     req = urllib.request.Request(base + path, data=json.dumps(body).encode(), method="POST",
-                                 headers={"content-type": "application/json"})
+                                 headers={"content-type": "application/json", **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read() or b"{}")
 
 
-def _post_form(base: str, path: str, form: dict, timeout=30) -> dict:
+def _post_form(base: str, path: str, form: dict, timeout=30, headers=None) -> dict:
     data = urllib.parse.urlencode(form).encode()
     req = urllib.request.Request(base + path, data=data, method="POST",
-                                 headers={"content-type": "application/x-www-form-urlencoded"})
+                                 headers={"content-type": "application/x-www-form-urlencoded", **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read() or b"{}")
 
@@ -191,6 +199,14 @@ import urllib.parse  # noqa: E402  (used by _post_form)
 
 @pytest.fixture(scope="module")
 def _stack():
+    yield from _boot_stack()
+
+
+def _boot_stack(engine_data_dir=None, create_game=True, engine_env_extra=None, auth_user=None):
+    """The shared real-stack boot (engine + FE + scripted stub). Defaults are the long-standing `_stack`: a fresh engine data dir and a seeded started game. ORW-298 passes a PRE-STAGED engine
+    data dir (`engine_data_dir`, a save the engine resumes at boot) with `create_game=False`, plus extra engine env (`engine_env_extra`).
+    ORW-1144: `auth_user` boots the FE with real auth (AUTH_ENABLED=true, no loopback bypass), creates that admin, logs in, and yields the session `cookie` header dict as `auth` (an anonymous stack has no
+    owner, so the per-turn sync ledger records nothing); the engine-direct seed game is skipped (the user plays through the FE's own new-game door)."""
     try:
         from playwright.sync_api import sync_playwright  # noqa: F401
     except Exception:
@@ -199,44 +215,49 @@ def _stack():
     if not os.path.isfile(dist):
         pytest.skip("engine bundle missing — run `npm run build` at the repo root")
 
-    # The canonical-binding store is SHARED frontend/data state (first-writer-wins): a
-    # stale binding from ANY earlier boot wins the warm turn's bind, the resolve route
-    # then unbinds it as dead (this boot's fresh DB has no such row), and the window
-    # never subscribes to the live run — the golden driver scrubs this exact file for
-    # this exact reason (#1085/#1086 class).
-    for stale in ("orwell_game_session.json", "orwell_layout.json"):
-        try:
-            os.remove(os.path.join(FRONTEND, "data", stale))
-        except FileNotFoundError:
-            pass
+    # The canonical-binding store (orwell_game_session.json, first-writer-wins) lives in the FE data dir. ORW-414: this stack gets its OWN empty data dir
+    # (ORWELL_DATA_DIR_FE below), so no stale binding from an earlier boot can exist and no other test stack shares it (the old shared frontend/data
+    # state forced the browser tests to run one at a time).
+    fe_data = tempfile.mkdtemp(prefix="orwell-m03-data-")
 
     stub_port = _free_port()
     stub = ThreadingHTTPServer(("127.0.0.1", stub_port), _StubHandler)
     threading.Thread(target=stub.serve_forever, daemon=True).start()
 
     engine_port = _free_port()
-    engine_env = dict(os.environ, ORWELL_DATA_DIR=tempfile.mkdtemp(prefix="orwell-m03-engine-"),
-                      ORWELL_ENGINE_PORT=str(engine_port))
+    engine_env = dict(os.environ, ORWELL_DATA_DIR=engine_data_dir or tempfile.mkdtemp(prefix="orwell-m03-engine-"),
+                      ORWELL_ENGINE_PORT=str(engine_port),
+                      **(engine_env_extra or {}))
     engine = subprocess.Popen(["node", dist], cwd=REPO, env=engine_env,
-                              stdout=open("/tmp/m03-engine.log", "w"), stderr=subprocess.STDOUT)
+                              stdout=open(f"/tmp/m03-engine-{engine_port}.log", "w"), stderr=subprocess.STDOUT)
     ebase = f"http://127.0.0.1:{engine_port}"
     fe_port = _free_port()
     fe_env = dict(
         os.environ,
-        ORWELL_GAME_BUILD="1", AUTH_ENABLED="false", LOCALHOST_BYPASS="true",
+        ORWELL_GAME_BUILD="1", AUTH_ENABLED=("true" if auth_user else "false"), LOCALHOST_BYPASS=("false" if auth_user else "true"),
         ORWELL_ENGINE_MCP_URL=ebase,
         PLAYWRIGHT_BROWSERS_PATH=os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "/opt/pw-browsers"),
         DATABASE_URL="sqlite:///" + os.path.join(tempfile.mkdtemp(prefix="orwell-m03-fe-"), "app.db"),
-        ORWELL_DATA_DIR_FE=tempfile.mkdtemp(prefix="orwell-m03-data-"),
+        ORWELL_DATA_DIR_FE=fe_data,
     )
+    fe_log = f"/tmp/m03-fe-{fe_port}.log"
     fe = subprocess.Popen([sys.executable, "-m", "uvicorn", "app:app",
                            "--host", "127.0.0.1", "--port", str(fe_port)],
                           cwd=FRONTEND, env=fe_env,
-                          stdout=open("/tmp/m03-fe.log", "w"), stderr=subprocess.STDOUT)
+                          stdout=open(fe_log, "w"), stderr=subprocess.STDOUT)
     fbase = f"http://127.0.0.1:{fe_port}"
     try:
         _wait_http(ebase + "/player/tools", engine, "engine", 60)
         _wait_http(fbase + "/openapi.json", fe, "front-end", 120)
+        auth = {}
+        if auth_user:
+            _post_json(fbase, "/api/auth/setup", {"username": auth_user, "password": "orw1144-pass-word"})
+            lr = urllib.request.Request(fbase + "/api/auth/login", data=json.dumps({"username": auth_user, "password": "orw1144-pass-word"}).encode(), method="POST",
+                                        headers={"content-type": "application/json"})
+            with urllib.request.urlopen(lr, timeout=30) as resp:
+                cookie = next((v.split(";", 1)[0] for k, v in resp.getheaders() if k.lower() == "set-cookie" and v.startswith("orwell_session=")), "")
+            assert cookie, "login set no session cookie"
+            auth = {"Cookie": cookie}
 
         # Point the FE's model resolution at the stub (skip_probe: the stub is not a real
         # provider fleet; endpoint kind auto-detects OpenAI-compatible).
@@ -246,11 +267,11 @@ def _stack():
         ep = _post_form(fbase, "/api/model-endpoints", {
             "name": "m03-stub", "base_url": f"http://127.0.0.1:{stub_port}/v1",
             "api_key": "stub-key", "skip_probe": "true", "endpoint_kind": "openai",
-        })
+        }, headers=auth)
         import importlib
         sys.path.insert(0, FRONTEND)
         settings_mod = importlib.import_module("src.settings")
-        sfile = os.path.join(FRONTEND, "data", "settings.json")
+        sfile = os.path.join(fe_data, "settings.json")
         cur = {}
         if os.path.exists(sfile):
             with open(sfile, encoding="utf-8") as fh:
@@ -270,7 +291,7 @@ def _stack():
         while time.time() < deadline:
             try:
                 resolved = json.loads(urllib.request.urlopen(
-                    fbase + "/api/default-chat", timeout=5).read() or b"{}")
+                    urllib.request.Request(fbase + "/api/default-chat", headers=auth), timeout=5).read() or b"{}")
             except Exception:
                 resolved = {}
             if resolved.get("model") == "stub-narrator":
@@ -281,13 +302,14 @@ def _stack():
 
         # A seeded, STARTED game — engine-direct (the chat casting walk is the golden
         # driver's job, not this pin's; convergence only requires started !== false).
-        r = _post_json(ebase, "/player/call",
-                       {"name": "createCharacter", "args": {"playerName": "P", "seed": SEED}})
-        if "result" not in r:
-            raise RuntimeError(f"createCharacter failed: {r}")
+        if create_game and not auth_user:
+            r = _post_json(ebase, "/player/call",
+                           {"name": "createCharacter", "args": {"playerName": "P", "seed": SEED}})
+            if "result" not in r:
+                raise RuntimeError(f"createCharacter failed: {r}")
 
         yield {"fe": fbase, "engine": ebase, "settings": sfile, "prior": prior_settings,
-               "endpoint_id": ep["id"]}
+               "endpoint_id": ep["id"], "fe_data": fe_data, "fe_log": fe_log, "auth": auth}
     finally:
         # Restore the shared settings file — the stub endpoint/model must not leak into
         # later tests or dirty the checkout (the golden driver's shared-frontend/data lesson).
@@ -308,18 +330,15 @@ def _stack():
 
 
 def _kick_turn_async(fbase: str, text: str, session: str):
-    """POST /api/chat_stream in a daemon thread (the 'third device' kicking the run) and
-    drain its stream so the server never blocks on backpressure."""
+    """Kick a turn over the socket in a daemon thread (the 'third device' starting the run) and drain it to completion so the server never blocks on
+    backpressure. ORW-44 S4b3: the game build is WebSocket-only, so the old plain-HTTP chat_stream POST is gone."""
+    from _ws_turn_driver import ws_turn
+
     def run():
-        body = json.dumps({"message": text, "session": session}).encode()
-        req = urllib.request.Request(f"{fbase}/api/chat_stream", data=body, method="POST",
-                                     headers={"content-type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=180) as r:
-                while r.read(65536):
-                    pass
+            ws_turn(fbase, session, text, timeout=180)
         except Exception as e:  # diagnosis must never be silent — the joiner asserts on it
-            print(f"[m03] chat_stream kick failed: {type(e).__name__}: {e}", flush=True)
+            print(f"[m03] ws turn kick failed: {type(e).__name__}: {e}", flush=True)
     t = threading.Thread(target=run, daemon=True)
     t.start()
     return t
@@ -340,11 +359,45 @@ _SAMPLE_JS = """
 """
 
 
-@pytest.mark.xfail(strict=False, reason="known client race: S17 (overseer-a/s17-midgen-reattach) removes the selectSession wipe but a soak on the runner (8 serial reruns, 5/8 pass) still shows a DUPLICATE settled bubble in window B (count 2 where 1 is expected) - the join adopts the live holder AND the history reconcile paints the settled row. Marker stays until the duplicate is fixed.")
+_SETTLED_JS = """
+() => {
+  const box = document.getElementById('chat-history');
+  if (!box) return false;
+  const els = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(el => (el.textContent || '').includes('beat-79'));
+  if (els.length !== 1) return false;
+  const el = els[0];
+  const cm = window.chatModule;
+  const live = !!(cm && cm.hasActiveStream && cm.hasActiveStream(window.sessionModule && window.sessionModule.getCurrentSessionId && window.sessionModule.getCurrentSessionId()));
+  return !!(el.dataset && el.dataset.dbId) && !el.classList.contains('streaming') && !live;
+}
+"""
+
+
+def _set_hold(stack, on: bool) -> None:
+    """ORW-1235: the owner's "hold until checked" setting (`game_hold_until_checked`, default ON) for the NEXT turn of this stack. It is read per turn through the FE's ~2s settings cache."""
+    sfile = stack["settings"]
+    cur = {}
+    if os.path.exists(sfile):
+        with open(sfile, encoding="utf-8") as fh:
+            cur = json.load(fh)
+    cur["game_hold_until_checked"] = bool(on)
+    tmp = sfile + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(cur, fh, indent=2)
+    os.replace(tmp, sfile)
+    time.sleep(3.0)  # past the settings cache TTL
+
+
+# ORW-293c: no automatic rerun. Every framed turn lands in the module stack's ONE canonical session, and this test asserts "exactly one" of fixed texts, so a rerun
+# after a failed first attempt sees attempt 1's rows and fails for an unrelated reason (the CI "shown 2 times" artifact), hiding the real first failure.
+@pytest.mark.flaky(reruns=0)
 def test_second_window_joins_mid_generation_and_converges(_stack):
     from playwright.sync_api import sync_playwright
 
     fbase = _stack["fe"]
+    # ORW-1235: progressive text in a game turn only exists with the hold OFF (owner ruling 2026-12-01, hold until checked); this pin keeps the streaming fallback honest.
+    # The held mode (the default) is pinned by `test_a_joiner_during_a_held_reply_waits_then_converges` below.
+    _set_hold(_stack, False)
 
     # A REAL FE chat-session row — the mirror stream 404s a non-row id (#1085's lesson),
     # and /api/chat_stream refuses an unknown session outright. The session carries the
@@ -434,12 +487,17 @@ def test_second_window_joins_mid_generation_and_converges(_stack):
         slow.join(timeout=120)
 
         def settled(page):
+            # ORW-293: wait for the SETTLE signal, not for the last token. The old check returned as soon as "beat-79" appeared, so a window could be sampled
+            # mid-settle (the live holder before its action footer / reconcile) while the other, rendered from history, was already final: a spurious "F5 parity
+            # broken" (a trailing retry glyph and a missing space on window A). Settled = the slow bubble carries its persisted id, is no longer streaming,
+            # and the page has no stream in flight, held for two consecutive polls. The equality assertion below is unchanged.
             deadline2 = time.time() + 30
+            stable = 0
             while time.time() < deadline2:
-                s = page.evaluate(_SAMPLE_JS)
-                bodies = [b for b in (s.get("bodies") or []) if "beat-79" in b]
-                if bodies:
-                    return s
+                st = page.evaluate(_SETTLED_JS)
+                stable = stable + 1 if st else 0
+                if stable >= 2:
+                    return page.evaluate(_SAMPLE_JS)
                 page.wait_for_timeout(400)
             return page.evaluate(_SAMPLE_JS)
 
@@ -456,3 +514,408 @@ def test_second_window_joins_mid_generation_and_converges(_stack):
             f"A: {full_a[0][:120]!r}\nB: {full_b[0][:120]!r}")
 
         browser.close()
+
+
+# ── ORW-1235: the same two-window join with the reply HELD until checked (the default) ──────────────────────────────────────────────────────────────
+# Deterministic: the stub streams the whole reply at once and then holds its stream open on a GATE the test releases, so the turn is in flight (and the
+# reply held) for exactly as long as the test needs; no sleeps, no poll counts. While held, every window must show the waiting state, and a window that
+# joins or reloads must have received the server's in-flight signal (the chat subscribe ack's `running`, turned into `orwell:ws-run-inflight`).
+HELD_DELTAS = [f"held-{i:02d}. " for i in range(80)]
+
+_HELD_SAMPLE_JS = """
+() => {
+  const box = document.getElementById('chat-history');
+  if (!box) return { ready: false };
+  const ai = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(el => !(el.style && el.style.display === 'none'));
+  return { ready: true, bodies: ai.map(el => (el.textContent || '').trim()), waiting: ai.some(el => !!el.querySelector('.ai-spinner')),
+           inflight: window.__inflight || 0 };
+}
+"""
+
+_HELD_WAITING_JS = """
+() => {
+  const box = document.getElementById('chat-history');
+  if (!box) return false;
+  const ai = Array.from(box.querySelectorAll('.msg.msg-ai')).filter(el => !(el.style && el.style.display === 'none'));
+  return ai.some(el => !!el.querySelector('.ai-spinner')) && !ai.some(el => (el.textContent || '').includes('held-00'));
+}
+"""
+
+_INFLIGHT_PROBE = "window.__inflight = 0; window.addEventListener('orwell:ws-run-inflight', () => { window.__inflight++; });"
+
+_HELD_SETTLED_JS = _SETTLED_JS.replace("beat-79", "held-79")
+_HELD_REPLY_JS = "() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).filter(e => (e.textContent || '').includes('held-79')).map(e => ({ db: (e.dataset && e.dataset.dbId) || '', body: ((e.querySelector('.body') || {}).textContent || '').trim() }))"
+
+
+@pytest.mark.flaky(reruns=0)
+def test_a_joiner_during_a_held_reply_waits_then_converges(_stack):
+    """With the hold on, no window sees part of the reply: two windows that open while the reply is held, and one of them reloaded mid-hold, all receive
+    the in-flight signal and show the waiting state (the "Responding" spinner, never a blank pane); after release both settle on one identical bubble."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    sess = _post_form(fbase, "/api/session", {
+        "name": "m03-held", "model": "stub-narrator", "skip_validation": "true", "endpoint_id": _stack["endpoint_id"],
+    }).get("id")
+    assert sess, "could not create the FE chat session"
+    STUB.script.append({"deltas": ["The house settles again."], "delay": 0})
+    _kick_turn_async(fbase, "Take stock of the house again.", sess).join(timeout=120)
+
+    release = threading.Event()
+    STUB.script.append({"deltas": HELD_DELTAS, "delay": 0, "gate": release})
+    slow = _kick_turn_async(fbase, "Walk the hallway and look at every door.", sess)
+
+    def waits(page, label):
+        try:
+            page.wait_for_function(_HELD_WAITING_JS, timeout=30000)
+        except Exception:
+            raise AssertionError(f"{label} never showed the waiting state while the reply was held: {page.evaluate(_HELD_SAMPLE_JS)}")
+        # ORW-1392: the socket's frames arrive in an order the machine's load decides, so the spinner can be mounted by an earlier frame of the same socket; the in-flight signal is waited for, not sampled at the first spinner
+        try:
+            page.wait_for_function("() => (window.__inflight || 0) >= 1", timeout=30000)
+        except Exception:
+            raise AssertionError(f"{label} never received the in-flight signal: {page.evaluate(_HELD_SAMPLE_JS)}")
+
+    try:
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except Exception as e:
+                pytest.skip(f"chromium unavailable: {e}")
+            ctx_a, ctx_b = browser.new_context(), browser.new_context()
+            ctx_a.add_init_script(_INFLIGHT_PROBE)
+            ctx_b.add_init_script(_INFLIGHT_PROBE)
+            page_a = ctx_a.new_page()
+            page_a.goto(fbase + "/", wait_until="load", timeout=30000)
+            waits(page_a, "window A (joined while held)")
+            page_b = ctx_b.new_page()  # a second device joins while the reply is still held
+            page_b.goto(fbase + "/", wait_until="load", timeout=30000)
+            waits(page_b, "window B (joined while held)")
+            page_a.reload(wait_until="load", timeout=30000)  # the single-window reload during the hold: same mechanism
+            waits(page_a, "window A after a reload while held")
+
+            release.set()
+            slow.join(timeout=120)
+
+            def settled(page):
+                page.wait_for_function(_HELD_SETTLED_JS, timeout=60000)
+                return page.evaluate(_HELD_SAMPLE_JS)
+
+            settled(page_a), settled(page_b)
+            # Compare the REPLY, not the bubble chrome: the role header, the retry glyph and the adaptive-ink styling are decorated asynchronously per window
+            # (the ORW-293 artifact class), while the reply body and the saved message id are what the player reads and what was stored.
+            ra, rb = page_a.evaluate(_HELD_REPLY_JS), page_b.evaluate(_HELD_REPLY_JS)
+            assert len(ra) == 1 and len(rb) == 1, f"each window holds exactly one settled reply bubble: A={ra} B={rb}"
+            assert ra[0]["db"] and ra[0]["db"] == rb[0]["db"], f"both windows show the same saved message: A={ra[0]['db']!r} B={rb[0]['db']!r}"
+            assert ra[0]["body"] == rb[0]["body"] == "".join(HELD_DELTAS).strip(), (
+                f"the delivered reply differs between windows or from the whole reply:\nA: {ra[0]['body'][:160]!r}\nB: {rb[0]['body'][:160]!r}")
+            browser.close()
+    finally:
+        release.set()  # never leave the stub's stream open
+
+
+_SPINNERS_JS = "() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length"
+_LIVE_JS = """() => { const cm = window.chatModule, sm = window.sessionModule; const cur = sm && sm.getCurrentSessionId && sm.getCurrentSessionId();
+  const btn = document.querySelector('.send-btn');
+  return { live: !!(cm && cm.hasActiveStream && cm.hasActiveStream(cur)), mode: btn && btn.getAttribute('data-mode'),
+           spinners: document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length }; }"""
+
+
+def _type_send(page, text):
+    page.wait_for_function("() => { const m = document.querySelector('#message'); return !!m && !m.disabled; }", timeout=60000)
+    page.click("#message", timeout=30000)
+    page.fill("#message", text, timeout=30000)
+    page.keyboard.press("Enter")
+
+
+@pytest.mark.flaky(reruns=0)
+def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
+    """ORW-1235 (REVIEW-U): the player sends (one spinner, never two, while the reply is held), reloads during the hold (the window is now an OBSERVER of its
+    own run) and presses Stop: the waiting spinner goes, the window is not left 'live', and it can send again. A stopped run must end for observers too."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    assert canon, "the module stack has a canonical game session (bound by the earlier turns)"
+    release = threading.Event()
+    try:
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except Exception as e:
+                pytest.skip(f"chromium unavailable: {e}")
+            ctx = browser.new_context()
+            ctx.add_init_script(_INFLIGHT_PROBE)
+            page = ctx.new_page()
+            page.goto(fbase + "/", wait_until="load", timeout=30000)
+            page.wait_for_function("(id) => window.sessionModule && window.sessionModule.getCurrentSessionId() === id", arg=canon, timeout=30000)
+
+            STUB.script.append({"deltas": ["stopme-00. stopme-01."], "delay": 0, "gate": release})
+            _type_send(page, "Look out of the window for a while.")
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            most = 0
+            for _ in range(8):  # the sender's own wait: one spinner, never a second one from the in-flight signal
+                most = max(most, page.evaluate(_SPINNERS_JS))
+                page.wait_for_timeout(250)
+            assert most == 1, f"the sending window showed {most} spinners while its reply was held"
+
+            page.reload(wait_until="load", timeout=30000)  # now an observer of its own run
+            try:
+                page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 1", timeout=30000)
+            except Exception:
+                raise AssertionError("the reloaded window shows no waiting state while its own reply is held: "
+                                     f"{page.evaluate(_LIVE_JS)} inflight={page.evaluate('window.__inflight || 0')} "
+                                     f"ws={page.evaluate('() => window.OrwellWs ? [window.OrwellWs.mode && window.OrwellWs.mode(), window.OrwellWs.isChatSubscribed && window.OrwellWs.isChatSubscribed()] : null')} "
+                                     f"bodies={[b[-60:] for b in page.evaluate(_HELD_SAMPLE_JS)['bodies'][-3:]]}")
+
+            # ORW-1388: and it STAYS one. The reload's own "is a reply still being written?" probe must not draw a second indicator beside the socket's.
+            counts = []
+            for _ in range(16):
+                counts.append(page.evaluate(_SPINNERS_JS))
+                page.wait_for_timeout(250)
+            assert set(counts) == {1}, f"the reloaded window's waiting indicators while its reply was held: {counts}"
+
+            stopped = _post_json(fbase, f"/api/chat/stop/{canon}", {})
+            assert stopped.get("stopped") is True, f"the held run was not stoppable: {stopped}"
+            try:
+                page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 0", timeout=20000)
+            except Exception:
+                raise AssertionError(f"the observing window kept its waiting spinner after Stop: {page.evaluate(_LIVE_JS)}")
+            page.wait_for_function(
+                "() => { const cm = window.chatModule, sm = window.sessionModule; const cur = sm && sm.getCurrentSessionId && sm.getCurrentSessionId(); return !(cm && cm.hasActiveStream && cm.hasActiveStream(cur)); }",
+                timeout=20000)
+            assert "stopme" not in " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"]), "a stopped held reply is never shown"
+
+            release.set()
+            STUB.script.append({"deltas": ["after-stop reply."], "delay": 0})
+            _type_send(page, "Never mind, sit down instead.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('after-stop reply'))",
+                                   timeout=60000)
+            browser.close()
+    finally:
+        release.set()
+
+
+@pytest.mark.flaky(reruns=0)
+def test_send_stop_send_keeps_the_second_turns_waiting_state(_stack):
+    """ORW-1235: the player sends, presses Stop while the reply is held, and sends again at once. The stopped run's end-of-run signal must not settle the NEW
+    turn: the second turn shows its waiting spinner (never none) until its own reply lands, and that reply is delivered."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    first, second = threading.Event(), threading.Event()
+    try:
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except Exception as e:
+                pytest.skip(f"chromium unavailable: {e}")
+            page = browser.new_context().new_page()
+            page.goto(fbase + "/", wait_until="load", timeout=30000)
+            page.wait_for_function("(id) => window.sessionModule && window.sessionModule.getCurrentSessionId() === id", arg=canon, timeout=30000)
+
+            first_entry = {"deltas": ["firstrun-00."], "delay": 0, "gate": first}
+            STUB.script.append(first_entry)
+            _type_send(page, "Count the cups on the shelf.")
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            # Stop as another window presses it (the stop endpoint, no run id); the sender's own button is covered by the ORW-1379 tests below.
+            # Stop only once the run has reached the narrator (the stub took its entry): a run stopped before that leaves the entry queued for the NEXT turn.
+            _deadline = time.time() + 60
+            while time.time() < _deadline and any(e is first_entry for e in STUB.script):
+                time.sleep(0.1)
+            assert not any(e is first_entry for e in STUB.script), "the first turn never reached the narrator"
+            _stopped = False
+            while time.time() < _deadline and not _stopped:
+                _stopped = _post_json(fbase, f"/api/chat/stop/{canon}", {}).get("stopped") is True
+                if not _stopped:
+                    time.sleep(0.2)
+            assert _stopped, "the first held run never became stoppable"
+            STUB.script.append({"deltas": ["secondrun-00."], "delay": 0, "gate": second})
+            _type_send(page, "Forget the cups, sit by the fire.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-user')).some(e => (e.textContent || '').includes('sit by the fire'))", timeout=30000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            low = 9
+            for _ in range(16):  # the second turn is held (its gate is closed): its spinner must stay up
+                low = min(low, page.evaluate(_SPINNERS_JS))
+                page.wait_for_timeout(250)
+            assert low >= 1, f"the second turn lost its waiting state while its reply was held: {page.evaluate(_LIVE_JS)}"
+            second.set()
+            try:
+                page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('secondrun-00'))", timeout=60000)
+            except Exception:
+                with open(_stack["fe_log"], encoding="utf-8", errors="replace") as fh:
+                    tail = [l for l in fh.read().splitlines() if "agent-run" in l or "secondrun" in l or "held-reply" in l or "ws" in l.lower()][-25:]
+                raise AssertionError(f"the second reply never landed: {page.evaluate(_HELD_SAMPLE_JS)['bodies'][-3:]} live={page.evaluate(_LIVE_JS)} stub_left={[e.get('deltas') for e in STUB.script]}\n" + "\n".join(tail))
+            assert "firstrun-00" not in " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"]), "the stopped reply is never shown"
+            browser.close()
+    finally:
+        first.set()
+        second.set()
+
+
+# The live socket answers late (a phone, a busy box): every inbound frame is held back, in order.
+_SLOW_SOCKET = """(() => { const W = window.WebSocket;
+  window.WebSocket = function (u, p) { const s = p ? new W(u, p) : new W(u);
+    Object.defineProperty(s, 'onmessage', { set(fn) { s.addEventListener('message', (e) => setTimeout(() => fn(e), 900)); } });
+    return s; };
+  Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }); window.WebSocket.prototype = W.prototype; })();"""
+
+
+@pytest.mark.flaky(reruns=0)
+def test_a_reload_with_a_slow_socket_shows_one_waiting_indicator(_stack):
+    """ORW-1388: reload while the reply is held, with the socket answering after the page has already asked the server over HTTP whether a reply is being
+    written. The player sees ONE waiting indicator, never a second one beside it."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    assert canon, "the module stack has a canonical game session (bound by the earlier turns)"
+    release = threading.Event()
+    try:
+        with sync_playwright() as pw:
+            try:
+                browser = pw.chromium.launch()
+            except Exception as e:
+                pytest.skip(f"chromium unavailable: {e}")
+            page = browser.new_context().new_page()
+            page.goto(fbase + "/", wait_until="load", timeout=30000)
+            page.wait_for_function("(id) => window.sessionModule && window.sessionModule.getCurrentSessionId() === id", arg=canon, timeout=30000)
+            STUB.script.append({"deltas": ["onewait-00."], "delay": 0, "gate": release})
+            _type_send(page, "Listen at the door for a moment.")
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+
+            page.add_init_script(_SLOW_SOCKET)
+            page.add_init_script(_INFLIGHT_PROBE)
+            page.reload(wait_until="load", timeout=30000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length >= 1", timeout=30000)
+            # the waiting state is the socket's own: never an indicator drawn before the socket said a reply is being written (the other face of the same race:
+            # test_a_joiner_during_a_held_reply_waits_then_converges saw a waiting state with no in-flight signal behind it)
+            page.wait_for_function("() => (window.__inflight || 0) >= 1", timeout=30000)  # ORW-1392: waited for, not sampled: the slow socket's frames land in a load-dependent order
+            counts = []
+            for _ in range(24):
+                counts.append(page.evaluate(_SPINNERS_JS))
+                page.wait_for_timeout(250)
+            assert set(counts) == {1}, f"the reloaded window's waiting indicators while its reply was held: {counts}"
+            release.set()
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('onewait-00'))",
+                                   timeout=60000)
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 0", timeout=20000)
+            browser.close()
+    finally:
+        release.set()
+
+
+_BUTTON_JS = "() => { const b = document.querySelector('.send-btn'); return !!b && b.dataset.mode === 'streaming' && b.title === 'Stop generation'; }"
+
+
+def _open_game_page(pw, fbase, canon):
+    try:
+        browser = pw.chromium.launch()
+    except Exception as e:
+        pytest.skip(f"chromium unavailable: {e}")
+    page = browser.new_context().new_page()
+    page.goto(fbase + "/", wait_until="load", timeout=30000)
+    page.wait_for_function("(id) => window.sessionModule && window.sessionModule.getCurrentSessionId() === id", arg=canon, timeout=30000)
+    return browser, page
+
+
+def _wait_stub_took(entry):
+    deadline = time.time() + 60
+    while time.time() < deadline and any(e is entry for e in STUB.script):
+        time.sleep(0.1)
+    assert not any(e is entry for e in STUB.script), "the turn never reached the narrator"
+
+
+@pytest.mark.flaky(reruns=0)
+def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
+    """ORW-1379: while its reply is held the SENDING window's button stays Stop; a late end-of-run signal of an older run changes nothing; pressing Stop
+    stops that very run (the request names it), and the next turn is answered as usual."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    gate = threading.Event()
+    try:
+        with sync_playwright() as pw:
+            browser, page = _open_game_page(pw, fbase, canon)
+            stops = []
+            page.on("request", lambda r: stops.append(r.url) if "/api/chat/stop/" in r.url else None)
+            entry = {"deltas": ["ownstop-00."], "delay": 0, "gate": gate}
+            STUB.script.append(entry)
+            _type_send(page, "Watch the garden for a while.")
+            _wait_stub_took(entry)
+            page.wait_for_timeout(2500)   # well past the hand-off to the socket
+            assert page.evaluate(_BUTTON_JS), f"the sending window lost its Stop button while its reply was held: {page.evaluate(_LIVE_JS)}"
+            run_id = page.evaluate("() => window.OrwellWs.lastRunId()")
+            assert run_id
+
+            # a late end-of-run signal that belongs to an older run
+            page.evaluate("() => window.OrwellWs._handleFrame({ t: 'event', ch: 'chat', seq: 0, d: { done: true, runId: 'older-run' } })")
+            page.wait_for_timeout(800)
+            assert page.evaluate(_SPINNERS_JS) == 1, f"an older run's end-of-run signal cleared this turn's spinner: {page.evaluate(_LIVE_JS)}"
+            assert page.evaluate(_BUTTON_JS), "an older run's end-of-run signal took the Stop button away"
+
+            page.click(".send-btn")
+            page.wait_for_function("() => document.querySelectorAll('#chat-history .msg.msg-ai .ai-spinner').length === 0", timeout=20000)
+            page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=20000)
+            deadline = time.time() + 20
+            while time.time() < deadline and not stops:
+                page.wait_for_timeout(100)
+            assert stops and stops[0].endswith(f"/api/chat/stop/{canon}?run_id={run_id}"), f"Stop did not name its own run: {stops} (run {run_id})"
+            deadline = time.time() + 20
+            status = {}
+            while time.time() < deadline:
+                status = page.evaluate("async (id) => (await fetch('/api/chat/stream_status/' + id)).json()", canon)
+                if status.get("status") != "streaming":
+                    break
+                page.wait_for_timeout(200)
+            assert status.get("status") != "streaming", f"the run was not stopped: {status}"
+            gate.set()
+            STUB.script.append({"deltas": ["ownstop-next."], "delay": 0})
+            _type_send(page, "Go and make some tea.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('ownstop-next'))",
+                                   timeout=60000)
+            page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=30000)
+            assert "ownstop-00" not in " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"]), "a stopped held reply is never shown"
+            browser.close()
+    finally:
+        gate.set()
+
+
+@pytest.mark.flaky(reruns=0)
+def test_stop_on_a_streaming_reply_keeps_what_was_shown_and_finishing_frees_the_button(_stack):
+    """ORW-1379: an ordinary (streamed, not held) reply. A turn that finishes frees the button by itself; Stop part-way keeps the text already shown."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, False)
+    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    try:
+        with sync_playwright() as pw:
+            browser, page = _open_game_page(pw, fbase, canon)
+            STUB.script.append({"deltas": ["plainrun-done."], "delay": 0})
+            _type_send(page, "Fold the blanket.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('plainrun-done'))",
+                                   timeout=60000)
+            page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=30000)
+
+            STUB.script.append({"deltas": [f"slowrun-{i:02d}. " for i in range(60)], "delay": 0.5})
+            _type_send(page, "Describe the whole kitchen.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('slowrun-02'))",
+                                   timeout=60000)
+            assert page.evaluate(_BUTTON_JS), "no Stop button while the reply streams"
+            page.click(".send-btn")
+            page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=20000)
+            page.wait_for_timeout(3000)
+            text = " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"])
+            assert "slowrun-02" in text, f"Stop wiped the text already shown: {text[-200:]!r}"
+            assert "slowrun-59" not in text, "the reply kept running after Stop"
+            browser.close()
+    finally:
+        _set_hold(_stack, True)

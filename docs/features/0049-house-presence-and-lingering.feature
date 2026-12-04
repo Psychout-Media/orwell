@@ -81,3 +81,142 @@ Feature: House presence and lingering play
     Then the week, the phase, and the pending ceremony are unchanged
     And each milling turn is a clean committed turn, never an idle fast-forward
     And the day's meaningful event is still the scheduled beat
+
+  # ORW-419 (Ryne, 2026-11-15: "I think the narrator should include the exit and the arrival. But the engine should move before the narrator.").
+  # The engine resolves the player's OWN move from their words before the narrator writes; the narrator then voices the recorded from/to.
+  Scenario: The engine moves the player from their own words before the narrator writes
+    Given a started game with the player in the backyard and no house event in session
+    When the engine reads the player's words "I go to the kitchen"
+    Then the engine has the player in the kitchen
+    And the game state hands the narrator the move from the backyard to the kitchen
+
+  Scenario: Leaving with no destination goes through the nearest door
+    Given a started game with the player in the backyard and no house event in session
+    When the engine reads the player's words "I want to leave the backyard"
+    Then the engine has the player in the kitchen
+    And the game state hands the narrator the move from the backyard to the kitchen
+
+  Scenario Outline: A future or conditional phrase is not a move
+    Given a started game with the player in the backyard and no house event in session
+    When the engine reads the player's words "<words>"
+    Then the engine has the player in the backyard
+    And the game state hands the narrator no move
+
+    Examples:
+      | words                              |
+      | I'll go to the kitchen later       |
+      | if it rains I will go to the kitchen |
+
+  Scenario Outline: During a house event the player's move is refused with a reason and nothing moves
+    Given a seeded season paused at <event>
+    When the engine reads the player's words "I go to the kitchen"
+    Then the move is refused with an in-fiction reason
+    And the player's room and the in-game clock are unchanged
+
+    Examples:
+      | event                   |
+      | an eviction vote        |
+      | a competition in session |
+
+  # ORW-445 (merged in #2772): a stated wait reaches the clock. The front end reads the player's own wait ("half an hour", "a couple of hours",
+  # "the rest of the afternoon") into a hang-out request; the engine moves the in-game clock by exactly that much, never more than three hours,
+  # never past the end of the current part of the day when the player said "the rest of", and never past a scheduled event. Waits that a houseguest or production cuts short are covered by the hang-out's own scenarios.
+  Scenario: A stated wait moves the clock by exactly that long
+    Given a played game on a quiet morning with the in-game clock running
+    When the player says they will wait 60 minutes and nothing in the house interrupts them
+    Then the in-game clock has moved on by exactly 60 minutes
+
+  Scenario: A stated wait of more than three hours moves the clock by three hours
+    Given a played game on a quiet morning with the in-game clock running
+    When the player says they will wait 300 minutes and nothing in the house interrupts them
+    Then the in-game clock has moved on by exactly 180 minutes
+
+  Scenario: Waiting out the rest of the morning stops at the morning's end
+    Given a played game on a quiet morning, 113 minutes before the afternoon
+    When the player says they will wait out the rest of the morning and nothing in the house interrupts them
+    Then the in-game clock has moved on by exactly 113 minutes
+    And the in-game clock stands at the start of the afternoon
+
+  Scenario Outline: With both a stated length and the rest of the morning, the shorter wait wins
+    Given a played game on a quiet morning, <left> minutes before the afternoon
+    When the player says they will wait <asked> minutes or the rest of the morning and nothing in the house interrupts them
+    Then the in-game clock has moved on by exactly <moved> minutes
+
+    Examples:
+      | left | asked | moved |
+      | 240  | 60    | 60    |
+      | 60   | 150   | 60    |
+
+  Scenario: A stated wait never runs past a scheduled event
+    Given a played game with the in-game clock running, 47 minutes before the next scheduled event
+    When the player says they will wait 120 minutes for the event
+    Then the wait stopped because the event came due
+    And the in-game clock has moved on by exactly 47 minutes
+
+  # ORW-462 (Kevin's ruling, 2026-11-15, refined 15:58 MST): the player is not omniscient, and the game does not confirm where someone is if the player does not know. Looking for someone resolves only from what the player can see and what they have seen.
+  Scenario: A plain house search never sees through a closed door
+    Given a played game where the player stands in the backyard, one houseguest is behind an unlocked bedroom door, one is in the HOH room held by another, and one is in the diary room
+    When the player searches the house without naming anyone
+    Then the houseguests behind doors are listed as not in view with no room named
+    And the houseguests the player can see are still named in their rooms
+
+  Scenario: Asking for every houseguest by name reveals nothing the player did not know
+    Given a played game where the player stands in the backyard, one houseguest is behind an unlocked bedroom door, one is in the HOH room held by another, and one is in the diary room
+    When the player asks for each houseguest by name in turn, knowing nothing about where anyone is
+    Then only the houseguest in view is placed in a room
+
+  Scenario: A houseguest the player watched head into a closed room is a lead, never a confirmation
+    Given a played game where the player stands in the backyard, one houseguest is behind an unlocked bedroom door, one is in the HOH room held by another, and one is in the diary room
+    When the player has watched a houseguest head into a closed room and asks for them
+    Then the answer is a lead that names the room as last seen, not confirmed
+
+  # ORW-475 (Kevin with Ryne, 2026-11-15): asking around. Each houseguest keeps their own record of who they saw go where and answers from it; whether they tell it straight, dodge or mislead comes from their own character sheet.
+  Scenario: A candid houseguest who watched someone go says where, as something that may be out of date
+    Given a played game where the player stands in the backyard, a houseguest is in the kitchen in view, and another is behind a bedroom door
+    And the houseguest in the kitchen watched the other walk into the storage room
+    And the houseguest in the kitchen is candid and fond of everyone
+    When the player asks around for the other houseguest
+    Then the answer is told by the houseguest in the kitchen, naming the storage room, as something that may be out of date
+    And the other houseguest is really in the bedroom, so the lead is out of date
+
+  Scenario: Nobody here has seen them
+    Given a played game where the player stands in the backyard, a houseguest is in the kitchen in view, and another is behind a bedroom door
+    And the houseguest in the kitchen is candid and fond of everyone
+    When the player asks around for the other houseguest
+    Then nobody here knows where the other houseguest is and no room is named
+
+  Scenario: A guarded houseguest cold to the player dodges on some days and tells on others
+    Given a played game where the player stands in the backyard, a houseguest is in the kitchen in view, and another is behind a bedroom door
+    And the houseguest in the kitchen watched the other walk into the storage room
+    And the houseguest in the kitchen is guarded and cold to the player
+    When the player asks around for the other houseguest on every day of a long season
+    Then the guarded houseguest sometimes gives no straight answer and names no room
+  # ORW-473 (Kevin with Ryne, 2026-11-15: "That should be dynamic based on character sheets involved"): walking in on a private strategy talk. Each houseguest's reaction comes from their own sheet, not one rule for everyone.
+  Scenario Outline: Walking in on a private talk: the reaction comes from the houseguests' own sheets
+    Given a played game where two houseguests are in the kitchen in a private strategy talk and the player is in the backyard
+    And both houseguests have the sheet of one who <sheet>
+    When the player walks into the kitchen
+    Then each of them <sheet>
+    And the narrator is told the manner of each reaction and nothing about what the talk was
+    And both of them remember that the player walked in
+
+    Examples:
+      | sheet                |
+      | pulls the player in  |
+      | carries on guarded   |
+      | moves the talk       |
+      | goes quiet           |
+
+  # ORW-473 amendment (0192): the walk-in rule also catches a talk among three or more (a night-owl trio, an ordinary gathering), under the same guards. Flag ORWELL_WALKIN_GROUPS (default ON).
+  Scenario: Walking in on a group talk of three: all three play it off and none of the hidden talk reaches the player
+    Given a played game where three houseguests are in the kitchen in a private talk and the player is in the backyard
+    When the player walks into the kitchen
+    Then all three of them react with a manner of their own
+    And the group view names the three and carries nothing of what the talk was
+
+  Scenario: A group talk with one member gone is not walked in on
+    Given a played game where three houseguests are in the kitchen in a private talk and the player is in the backyard
+    And one of the three has left for another room
+    When the player walks into the kitchen
+    Then the player has walked in on nothing
+

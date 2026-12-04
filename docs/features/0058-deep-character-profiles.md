@@ -3,7 +3,7 @@
 > **Status:** ✅ **PHASE 1 + PHASE 2 BUILT** — BDD-gated by `0058-deep-character-profiles.feature`.
 > Phase 1 (the engine foundation): the seeded floor spawns the §3-depth profile split across the Vault
 > Wall, persists it byte-stable, seeds & seals story threads, seeds the NPC→player edge from the Day-1
-> read, and recalls authored detail in full. **Phase 2 is now LIVE too** (the items previously deferred):
+> read, and recalls authored detail in full. **Phase 2 is now LIVE too** (the items that had waited):
 > the **LLM-authored** write-back is wired end to end — `recordCastProfile` (commit `852f2db`,
 > `GameSessionAdapter.recordCastProfile`) validates non-player-mirroring, SPLITS PUBLIC↔HIDDEN across
 > the Vault Wall, folds the public facets onto the byte-stable Character, seals the hidden half into the
@@ -71,7 +71,8 @@ Each houseguest is spawned with the §3 sections, **partitioned by who may ever 
 - **Diversity + non-mirroring are guaranteed by the engine**, not hoped for from the LLM: the cast must
   span archetype / disposition / voice / age / body / geography / class, and must **not echo the
   player's profile** (same seed ⇒ same cast regardless of who the player is). The seeded floor (L28) is
-  the deterministic fallback the engine validates/repairs the LLM output against.
+  the skeleton the engine validates/repairs the LLM output against — it is **not** a fallback cast: under the default `strict`
+  policy a failed authoring run refuses the game start (ORW-286 item 3, Ryne BDD card 30).
 
 ## 4. The hybrid (endless variety, airtight persistence) + the pipeline order
 
@@ -99,7 +100,7 @@ createCharacter
   distinguishing marks, age-look, style) — the **single source of truth shared by the image generator
   AND the text narration**, so words and picture never drift (the L29 hook; the L23 "stop re-describing
   bodies" cue reads the same facet).
-- **Offline/test path:** the deterministic seeded floor stands in when no authoring LLM is available, so
+- **Offline/test path (amended 2026-11-11, ORW-260):** under the default strict enrichment policy a failed or impossible authoring run is a LOUD failure that refuses the game start (no fallback cast; Ryne, BDD card 30). Only keyless CI / `ORWELL_ALLOW_FLOOR_START=1` / the `soft` policy keep the old behaviour: the deterministic seeded floor stands in when no authoring LLM is available, so
   the engine and its tests never depend on a live model.
 
 ## 5. The story-thread model (this is the "play out")
@@ -158,7 +159,7 @@ fidelity) realized as *generativity*, not authored content.
 
 - **No secret, no thread premise, no stat, no perception number ever reaches the player *or* the admin /
   God Mode.** The split in §3 is structural (engine-only stores; dependency-cruiser forbids outward
-  imports of `VaultStore`/`SoulProvider`). A surface is not done until a sentinel test proves it returns
+  imports of `VaultStore`/`SoulProvider`). A surface counts as done only once a sentinel test proves it returns
   none of it.
 - **The player learns a secret only through an in-game pathway** (0002) — and even then holds it as a
   *belief* with a source/confidence, possibly distorted by gossip drift (0038). Suspicion ≠ knowledge.

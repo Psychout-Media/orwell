@@ -5,6 +5,7 @@ import { McpServer } from "../../src/adapters/mcp/McpServer";
 import { EngineCommandsAdapter } from "../../src/adapters/engine/EngineCommandsAdapter";
 import { PLAYER_TOOLS } from "../../src/surfaces/tools/registry";
 import { buildSandbox } from "../support/sandbox";
+import { hoursUntilDue } from "../../src/engine/daySchedule";
 import { resolvePending } from "../../features/support/answerPending";
 
 /** "Hang out until X" through the REAL session: every stop reason, the event clamp, flag-off/clock-off no-ops, determinism, persistence, MCP boundary. Roles only. */
@@ -23,7 +24,7 @@ function parked(seed: number, user = `ho${seed}`, afterFirstCeremony = false): S
     const v = s.advanceGame();
     if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req));
     const st = s.getGameState() as { daySchedule?: { due: boolean } };
-    if (st.daySchedule && st.daySchedule.due === false && !(s.getGameState() as { pending?: unknown }).pending && (!afterFirstCeremony || (s.snapshot() as unknown as { live: { hoh?: string } }).live.hoh !== undefined)) return s;
+    if (st.daySchedule && st.daySchedule.due === false && ((s.snapshot() as unknown as { live: { dayNumber?: number } }).live.dayNumber ?? 1) >= 2 && !(s.getGameState() as { pending?: unknown }).pending && (!afterFirstCeremony || (s.snapshot() as unknown as { live: { hoh?: string } }).live.hoh !== undefined)) return s;
   }
   return null;
 }
@@ -101,7 +102,8 @@ describe("hangOut lever", () => {
     GameSessionAdapter.setTimeOfDayEnabled(true);
     c.restore(snap as unknown as Parameters<S["restore"]>[0]);
     const r = c.hangOut();
-    expect(["bedtime", "event-due", "pulled", "npc-approach", "observed"]).toContain(r.stopReason);
+    // ORW-68: pinned to the ONE reason this parked state yields (it was a five-way any-of). The next milestone is already due at 23.9h, so event-due wins on priority (event-due > pulled > approach > observed > bedtime) before any beat; bedtime itself is pinned in the pure runner (hangOut.test.ts).
+    expect({ stopReason: r.stopReason, beats: r.beats }).toEqual({ stopReason: "event-due", beats: 0 });
     const late = JSON.parse(JSON.stringify(snap)); late.live.nightDepth = 24.5;
     const d = new GameSessionRegistry().sandboxFor("ho-bed2").session as S; d.setHangOutEnabled(true); d.setPerConversationClockEnabled(true);
     d.restore(late);
@@ -114,6 +116,39 @@ describe("hangOut lever", () => {
     e.restore(eve);
     const r3 = e.hangOut();
     expect(r3.beats > 0 || r3.stopReason === "event-due").toBe(true); // never an up-front "bedtime" at 8:30pm
+  });
+  it("ORW-392: week-1 premiere night at 22h never yields event-due (the HOH event is tomorrow); a state just before a genuinely due event still does", () => {
+    GameSessionAdapter.setTimeOfDayEnabled(true);
+    const night = new GameSessionRegistry().sandboxFor("ho-premiere-night").session as unknown as S & { setPremiereEntrancesEnabled(b: boolean): void; gameStatus(): { timeOfDay?: string }; noteMessage(a: { messageId: string }): unknown };
+    night.setPremiereEntrancesEnabled(true);
+    night.createCharacter({ playerName: "P", seed: 5 });
+    night.setPerConversationClockEnabled(true); night.setHangOutEnabled(true);
+    for (let i = 0; i < 40 && (night.getGameState() as { phase: string }).phase === "premiere"; i++) { const v = night.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void night.submitDecision(req)); } // resolve decisions: a pending one makes hangOut() refuse and the loop below would assert nothing
+    for (let i = 0; i < 400 && !["night", "late-night"].includes(night.gameStatus().timeOfDay ?? ""); i++) night.noteMessage({ messageId: `m${i}` });
+    (night.snapshot() as unknown as { live: Live }).live.nightDepth = 22;
+    expect((night.getGameState() as { daySchedule?: { due: boolean } }).daySchedule?.due).toBe(false);
+    for (let i = 0; i < 6; i++) {
+      const r = night.hangOut();
+      expect(r.ok, "the hang-out runner ran (a refusal has no stopReason)").not.toBe(false);
+      expect(r.stopReason, "the runner reported a stop reason").toBeDefined();
+      expect(r.stopReason, "the premiere-night event is tomorrow, never due tonight").not.toBe("event-due");
+      if (r.stopReason === "bedtime") break;
+    }
+    // A genuinely due event still stops the hang-out: park a day game a few seconds short of the milestone's hour.
+    const s = parked(5, "ho-due")!;
+    const snap = JSON.parse(JSON.stringify(s.snapshot())) as { live: Live & { beat?: string } };
+    const target = (s.getGameState() as { daySchedule?: { minutesUntil: number } }).daySchedule!.minutesUntil;
+    // `minutesUntil` rounds UP to whole minutes, so the exact gap is in (target-1, target] minutes. Step (target-3) whole minutes plus 12 s: the gap is then a NON-whole number of minutes
+    // between 1.8 and 2.8, past the runner's sub-minute "that IS the event" guard, so a beat really runs and the exact clamp is what stops it (a minute-rounded probe overshoots here).
+    snap.live.nightDepth = snap.live.nightDepth! + Math.max(0, target - 3) / 60 + 0.2 / 60;
+    const exactTarget = snap.live.nightDepth + hoursUntilDue(snap.live as unknown as Parameters<typeof hoursUntilDue>[0])!; // the hour the event is due, exact
+    const d = new GameSessionRegistry().sandboxFor("ho-due2").session as S; d.setHangOutEnabled(true); d.setPerConversationClockEnabled(true);
+    d.setDesireClockEnabled(false); d.setWantMovementEnabled(false); d.setMorningApproachEnabled(false); d.setMoodApproachEnabled(false); d.setApproachMemoryEnabled(false); d.setNpcTellsEnabled(false);
+    GameSessionAdapter.setTimeOfDayEnabled(true);
+    d.restore(snap as unknown as Parameters<S["restore"]>[0]);
+    expect(d.hangOut().stopReason).toBe("event-due");
+    expect((d.getGameState() as { daySchedule?: { due: boolean } }).daySchedule?.due).toBe(true);
+    expect(live(d).nightDepth!, "the clamp stops AT the event, not up to a minute past it").toBeLessThanOrEqual(exactTarget + 1e-6);
   });
   it("pulled fires at most once per in-game day", () => {
     for (let seed = 1; seed <= 30; seed++) {
@@ -128,6 +163,7 @@ describe("hangOut lever", () => {
     expect(a.hangOut()).toEqual(b.hangOut());
     const snap = a.snapshot();
     const c = new GameSessionRegistry().sandboxFor("ho5c").session as S; c.setHangOutEnabled(true); c.setPerConversationClockEnabled(true);
+    c.setDesireClockEnabled(false); c.setWantMovementEnabled(false); c.setMorningApproachEnabled(false); c.setMoodApproachEnabled(false); c.setApproachMemoryEnabled(false); c.setNpcTellsEnabled(false); // the SAME flags `parked` pins (the restored session must run the same layers as the original)
     GameSessionAdapter.setTimeOfDayEnabled(true);
     c.restore(snap);
     expect(live(c).hangOutCount).toBe(1);
@@ -200,5 +236,43 @@ describe("hangOut over the MCP boundary", () => {
     const res = (await server.callTool("hangOut", {})) as { ok: boolean; reason?: string };
     expect(res.ok).toBe(false); // flag off / no game - but it dispatched
     await expect(server.callTool("hangOut", { maxBeats: 0 })).rejects.toThrow();
+  });
+});
+
+describe("hangOut lever stated target (ORW-445)", () => {
+  it("maxMinutes: 120 runs about two hours; untilBandEnd stops at the next part-of-day edge; the MCP boundary rejects junk", () => {
+    const s = parked(5)!;
+    const h0 = live(s).nightDepth!;
+    const r = s.hangOut({ maxMinutes: 120 });
+    expect(r.ok).toBe(true);
+    if (r.stopReason === "max-beats") expect(r.minutes).toBe(120);
+    else { expect(r.minutes).toBeLessThanOrEqual(120); expect(["event-due", "pulled", "npc-approach", "observed", "bedtime"]).toContain(r.stopReason); }
+    expect(live(s).nightDepth! - h0).toBeLessThanOrEqual(2 + 1e-6);
+    const t = parked(5, "ho-band")!;
+    const h1 = live(t).nightDepth!;
+    const edge = [12, 16, 20, 24].find((e) => e > h1 + 1e-6)!;
+    const rb = t.hangOut({ untilBandEnd: true });
+    expect(rb.ok).toBe(true);
+    expect(live(t).nightDepth!).toBeLessThanOrEqual(edge + 1e-6);
+    // review of #2772: the stop itself, not only an upper bound: it ends because the target was met (or for a named interrupt), and a met target lands ON the edge or the 180-minute cap
+    if (rb.stopReason === "max-beats") expect(Math.abs(live(t).nightDepth! - edge) < 1e-3 || rb.minutes === 180).toBe(true);
+    else expect(["event-due", "pulled", "npc-approach", "observed", "bedtime"]).toContain(rb.stopReason);
+  });
+  it("review of #2772: less than five minutes to the band edge stops AT the edge, never past it", () => {
+    const t = parked(5, "ho-band-edge")!;
+    const edge = [12, 16, 20, 24].find((e) => e > live(t).nightDepth! + 1e-6)!;
+    (t as unknown as { live: { nightDepth: number } }).live.nightDepth = edge - 3 / 60; // three minutes before the edge
+    const rb = t.hangOut({ untilBandEnd: true });
+    expect(rb.ok).toBe(true);
+    expect(live(t).nightDepth!).toBeLessThanOrEqual(edge + 1e-6);
+  });
+  it("MCP: a non-numeric maxMinutes / non-boolean untilBandEnd is refused", async () => {
+    const sb = buildSandbox(1);
+    const session = new GameSessionAdapter();
+    const commands = new EngineCommandsAdapter(sb.engine.events, sb.engine.knowledge);
+    const server = new McpServer("player", { player: sb.player, admin: sb.admin, summary: sb.summary, commands, session });
+    await expect(server.callTool("hangOut", { maxMinutes: "soon" })).rejects.toThrow();
+    await expect(server.callTool("hangOut", { maxMinutes: 0 })).rejects.toThrow();
+    await expect(server.callTool("hangOut", { untilBandEnd: "yes" })).rejects.toThrow();
   });
 });

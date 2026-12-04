@@ -1,3 +1,4 @@
+import { endHeldNight } from "../support/heldNight";
 import "../support/pinFlagsOff";
 import { describe, it, expect } from "vitest";
 import { composeRuntime } from "../../src/composition/runtime";
@@ -120,6 +121,7 @@ async function seasonBeatLog(seed: number): Promise<string[]> {
   let finished = false;
   for (let i = 0; i < 5_000 && !finished; i++) {
     const adv = (await mcp.callTool("advanceGame", {})) as AdvanceResult;
+    if ((adv as { held?: unknown }).held) await endHeldNight((n, a) => mcp.callTool(n, a), `mv${seed}`, () => sandbox.session.advanceClockPerConversation()); // in-process clock steps (no noteMessage): this is a headless driver, not a person playing, so the played-game event cadence (ORW-258) stays out of the isolation claim // ORW-116: a held night is the player's: time passes, then they turn in
     finished = adv.finished;
     note(adv.event);
     if (adv.pending) {
@@ -146,6 +148,7 @@ async function withMovement(over: Partial<typeof MOVEMENT_PERSONALITY>, fn: () =
 describe("L21/L24 — movement-RNG isolation: the competition/vote stream is unaffected", () => {
   it(
     "extreme personality movement weighting leaves every public competition/vote outcome byte-identical",
+    { timeout: 600_000 },
     async () => {
       // AMEND 0078 #2 (Ryne: location SHOULD matter). What this test claims is NARROW and true: weighted movement rides its OWN dedicated stream, so it never perturbs the SEEDED
       // competition/vote random stream. It does NOT claim location never changes outcomes - co-presence legitimately shapes who talks to whom, and therefore (through recorded events and
@@ -178,6 +181,5 @@ describe("L21/L24 — movement-RNG isolation: the competition/vote stream is una
         expect(baseline.length).toBeGreaterThan(10);
       }
     },
-    { timeout: 600_000 },
   );
 });

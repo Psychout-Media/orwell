@@ -1477,6 +1477,7 @@ const TOOL_META = {
   markHouseguestMet:   { name: 'Mark Met',           desc: 'Mark a houseguest introduced',     cat: 'Game', ctx: '~100' },
   whereabouts:         { name: 'Whereabouts',        desc: 'Room, presence and sightlines',    cat: 'Game', ctx: '~150' },
   moveTo:              { name: 'Move To',            desc: 'Walk the player to a room',        cat: 'Game', ctx: '~100' },
+  searchForHouseguest: { name: 'Search For Houseguest', desc: 'Walk the house leg by leg to find one', cat: 'Game', ctx: '~150' },
   socialInitiatives:   { name: 'Social Initiatives', desc: 'Who wants to approach the player', cat: 'Game', ctx: '~150' },
   npcVoice:            { name: 'NPC Voice',          desc: 'A houseguest\'s bounded voicing view', cat: 'Game', ctx: '~200' },
   confide:             { name: 'Confide',            desc: 'Press an ally to open up',         cat: 'Game', ctx: '~150' },
@@ -1488,8 +1489,11 @@ const TOOL_META = {
   tradeSecret:         { name: 'Trade Secret',       desc: 'Trade a secret for a favor',       cat: 'Game', ctx: '~150' },
   confront:            { name: 'Confront',           desc: 'Confront over a learned fact',     cat: 'Game', ctx: '~150' },
   accuseTie:           { name: 'Accuse Tie',         desc: 'Accuse a pre-show connection',     cat: 'Game', ctx: '~100' },
+  callInFavor:         { name: 'Call In Favor',      desc: 'Call in a favor a houseguest owes', cat: 'Game', ctx: '~100' },
+  askToTalkAlone:      { name: 'Ask To Talk Alone',  desc: 'Ask a houseguest for a private word', cat: 'Game', ctx: '~150' },
   diaryRoom:           { name: 'Diary Room',         desc: 'Record a private player confessional', cat: 'Game', ctx: '~100' },
   turnIn:              { name: 'Turn In',            desc: 'End the player\'s night',          cat: 'Game', ctx: '~150' },
+  nap:                 { name: 'Nap',                desc: 'Sleep through part of the day', cat: 'Game', ctx: '~150' },
   dailyRecap:          { name: 'Daily Recap',        desc: 'Re-fetch the closed day\'s digest', cat: 'Game', ctx: '~150' },
   worldSnapshotView:  { name: 'World Snapshot',     desc: 'The move-in zeitgeist snapshot',    cat: 'Game', ctx: '~150' },
   seasonRecap:         { name: 'Season Recap',       desc: 'The season\'s public arc',         cat: 'Game', ctx: '~200' },
@@ -2489,7 +2493,7 @@ function initHealthLogs() {
   function render(d) {
     const eng = d.engine || {};
     const rows = [];
-    // Build (deployed checkout's short commit SHA) + version (PR-derived "vX.XX"), for
+    // Build (deployed checkout's short commit SHA) + version (the release "v1.DAY.N"), for
     // one-glance "what is running here?" triage. Absent on a history-less/old engine ⇒ skipped.
     const ver = d.versions || {};
     const verBits = [];

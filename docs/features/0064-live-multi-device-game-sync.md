@@ -81,7 +81,7 @@ then leans on the existing sync so all screens render the **same conversation li
 - **D. Once-only casting kickoff** — the producers' opener fires once per game, not once per device.
 - **E. Robustness** — late join (replay + live), reconnect, FE-restart catch-up, multi-tab,
   cross-user isolation, Vault-free throughout.
-- **F. Window & HUD layout sync** — the gadget-rail and every OrwellWindow kit window's
+- **F. Window & HUD layout sync** — *(SUPERSEDED 2026-07-09 by ADR 0017: layout is remembered per device, not synced across devices; this section is the original cross-device design, kept as the record. Noted 2026-11-12, ORW-286 item 8.)* the gadget-rail and every OrwellWindow kit window's
   **open / minimized / docked** state, **size (w,h)**, and **position (x,y)**. *(Originally specified to sync across the user's devices; **superseded by ADR 0017** — geometry is now remembered per device and only the same device's tabs mirror each other.)*
 
 **Out of scope / non-goals:**
@@ -241,6 +241,8 @@ to game state, two layers:
 
 ### F. Window & HUD layout sync across devices
 
+> **Superseded (owner call 2026-07-09, ADR 0017; noted 2026-11-12, ORW-286 item 8).** Cross-device layout sync was built and then reversed: window/HUD geometry is now remembered **per device** and only game state syncs across devices. The text below is the original design, kept as the record; where it says the layout is a "synced, per-user blob so every device shows the same arrangement", that is no longer the behavior.
+
 The game UI is a set of draggable/resizable **OrwellWindow** kit windows (cast, finale,
 retrospective, …) plus the **gadget rail** (0054). Their state persists **per-device** today, in
 `localStorage`, under three per-user key families (`static/js/orwellWindow.js`):
@@ -300,7 +302,7 @@ serialization (C) — it can ship in its own slice.
 | `frontend/src/orwell_game_session.py` | **new** FE store | `get/set/clear_game_session(user)`; JSON in `DATA_DIR`; atomic + lock; Vault-free (ids only). |
 | `GET /api/orwell/game-session` | **new** route | `_current_user`-scoped; resolves-or-mints the canonical session; idempotent under concurrency; `{sessionId, created}`. |
 | `/api/orwell/{new-game,next-season,reset-progress}` | **amend** | also `clear_game_session(user)` on reset (rotate the session for the new season). |
-| ~~`frontend/src/game_turn_lock.py`~~ | **not built** | superseded by the Messenger decision (no turn lock / spectator / take-over). |
+| ~~`frontend/src/game_turn_lock.py`~~ | **never built** | superseded by the Messenger decision (no turn lock / spectator / take-over). |
 | `POST /api/chat/stream` (game-framed) | **amend** | **as shipped:** opts into `agent_runs.start(..., queue=True)` via `ctx.framed`, so a second device's game turn **queues** behind the in-flight run instead of stomping it or being refused (no 409). |
 | `POST /api/chat/stop/{id}` | **reuse** | unchanged plain stop; no lock to release. |
 | `GET /api/chat/events/{id}`, `/resume/{id}` | **reuse** | the existing per-session SSE + run-attach; now engaged because devices share `id`. |
@@ -472,3 +474,6 @@ the `sync:game-updated` reason — dispatched **only** by the 0064 SSE, never th
 settle (the A↔B parity lag), and confirms the turn actually mutated (engine `beatSeq` before/after) so a
 non-mutating turn can never produce a false green. RED on the base branch (B never receives a push from a
 chat turn → it would only converge on its poll); GREEN after the fix.
+
+## Amendment 2026-11-19 (ORW-713 / ORW-714 root cause) - every new season opens a fresh canonical chat
+Every door that starts a new season unbinds the canonical game chat so the next entry opens a fresh chat and the old chat stays in the list as a past season (rows untouched): `reset-progress`, `next-season`, `new-game` already did; the OPS game reset (`deploy/orwell-game-reset.sh`) kept the chat sessions AND the binding, so the old season's rows sat above the new casting interview. The script now removes the binding file (`orwell_game_session.json`, after the services are stopped; `--dry-run` only reports it). The in-chat "run it back" (the model calling `createCharacter` with `confirmRestart` after a finale) still continues in the same chat: switching chats mid-stream is the #1086 hazard; the #3102 chapter-start defence covers it. Tests: `frontend/tests/test_orw713_new_season_path.py`.

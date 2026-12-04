@@ -69,9 +69,8 @@ def test_extract_runs_before_the_id_scrubs_and_restore_after_mdtohtml():
     pwt = md[md.index("export function processWithThinking"):]
     gated = pwt[pwt.index("if (gameBuildSuppressesThinking())"):]
     gated = gated[:gated.index("let html = ''")]
-    # extraction happens, and BEFORE scrubReasoningPreamble / redactRawIds (which key on npc:<id>)
+    # extraction happens, and BEFORE redactRawIds (which keys on npc:<id>)
     assert "extractSpeakerTags(" in gated
-    assert gated.index("extractSpeakerTags(") < gated.index("scrubReasoningPreamble(")
     assert gated.index("extractSpeakerTags(") < gated.index("redactRawIds(")
     # restoration happens on the rendered reply HTML (wrapping mdToHtml)
     assert "restoreSpeakerChips(mdToHtml(reply)" in gated
@@ -1025,7 +1024,7 @@ def test_orw140_consumed_tag_keeps_the_name_as_visible_text():
 
     idf = r["idform"]
     assert 'data-hg-id="npc:8"' in idf["restored"]
-    assert '<strong class="ow-speaker-name">Deja Monroe</strong> "We ride together,"' in idf["restored"]
+    assert re.search(r'<strong class="ow-speaker-name" data-hg="npc:8">Deja Monroe</strong> "We ride together,"', idf["restored"])  # ORW-359: the name carries data-hg when it has an id
     assert "npc:8)" not in idf["restored"]  # the id form never leaks as text
 
     # the narrator already wrote the name right after the tag: never a second copy

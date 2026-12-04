@@ -82,13 +82,18 @@ describe("0063 — the four floors hold across seeds", () => {
       expect(incoherent, `seed ${seed}`).toBe(0);
       // And the standing invariant the fix exists to hold: the FINAL name (the re-pick when present, else
       // the drawn name) reads the SAME gender the facet encodes (the portrait + narration both anchor on
-      // the facet, so the name must agree). A nonbinary presentation keeps a unisex (any-presentation) name;
-      // a gendered one reads its own gender.
+      // the facet, so the name must agree). A gendered presentation reads its own gender. A nonbinary
+      // presentation keeps the drawn name WHATEVER it reads as (ORW-1471, owner ruling 2026-12-04: a nonbinary
+      // houseguest with a traditionally gendered name is fine and is not "corrected"; this assertion used to
+      // require a unisex name). A gendered name on a nonbinary houseguest is a recorded, deliberate outcome.
       const drawnName = (id: string): string => house.npcs.find((n) => n.id === id)?.name ?? "";
       for (const [id, pub] of Object.entries(layer.public)) {
         const finalName = pub.name ?? drawnName(id);
         const ng = nameGenderOf(finalName);
-        if (pub.genderPresentation === "nonbinary") expect(ng, `seed ${seed} ${id}`).toBe("unisex");
+        if (pub.genderPresentation === "nonbinary") {
+          expect(pub.name, `seed ${seed} ${id}: a nonbinary houseguest is never re-named`).toBeUndefined();
+          expect(pub.nonbinaryKeepsGenderedName === true, `seed ${seed} ${id}: a gendered name is recorded`).toBe(ng !== "unisex");
+        }
         else expect(ng, `seed ${seed} ${id}`).toBe(pub.genderPresentation);
       }
     }
@@ -475,7 +480,7 @@ describe("0063 — the portrait generator reflects the unique person (no private
     expect(pp.prompt).toContain(h.ethnicity!);              // heritage in the SUBJECT line
     expect(pp.prompt).toContain(String(h.age));             // the age look
     // gender presentation phrase appears (a man / a woman / nonbinary presentation)
-    expect(pp.prompt).toMatch(/a man|a woman|nonbinary/);
+    expect(pp.prompt).toMatch(/\b(?:man|woman|nonbinary person)\b/);
   });
 
   it("portrait prompts are DISTINCT across the cast (not a grid of siblings)", () => {
@@ -512,8 +517,9 @@ describe("0063 — the portrait generator reflects the unique person (no private
       "studio portrait",
     );
     expect(result.prompt).toContain("Korean American");
-    expect(result.prompt).toContain("a woman");
-    expect(result.prompt).toContain("deadpan and dry");
+    expect(result.prompt).toContain("34-year-old Korean American woman");
+    // v4: the moment comes from the shot card (ORW-480), not a demeanor keyword: it is a real sentence (an expression, a posture and hands), not an empty label
+    expect(result.prompt).toMatch(/The moment: [^.]{30,};[^.]{10,}\./);
   });
 });
 
@@ -568,6 +574,8 @@ describe("0063 — RNG isolation: identity never bends a seeded outcome (the #33
             : p.kind === "goodbye-message" ? { kind: p.kind, vote: "respectful" }
             : p.kind === "exit-interview" ? { kind: p.kind, vote: "gracious" } // 0130: the evicted player's exit stance
             : p.kind === "juror-question" ? { kind: p.kind, statement: "x" }
+            : p.kind === "finale-interview" ? { kind: p.kind, vote: "gracious" } // ORW-1104: a juror-player (voted out late) is asked their finale interview stance
+            : p.kind === "spectator-choice" ? { kind: p.kind, vote: "skip" } // ORW-1104: a season whose seeded draws vote the player out early raises the spectator card; the driver answers it
             : { kind: p.kind };
           const sub = sb.session.submitDecision(ans as never) as { finished: boolean; event?: { beat?: string; content?: string } | null };
           if (sub.event?.content) beats.push(`${sub.event.beat}:${neutralize(sub.event.content)}`);
@@ -587,5 +595,27 @@ describe("0063 — RNG isolation: identity never bends a seeded outcome (the #33
     delete process.env.ORWELL_DISABLE_DIVERSITY;
 
     expect(withDiversity).toBe(withoutDiversity);
+  });
+});
+
+describe("ORW-893 - the seeded orientation fits the gender presentation", () => {
+  it("no man is lesbian and no woman is gay across seeds; the queer floor holds", () => {
+    let queer = 0, total = 0;
+    for (let seed = 1; seed <= 120; seed++) {
+      const npcs = startNewGame({ seed, playerName: "The Player" }).npcs;
+      const layer = generateDiversityLayer(seed, npcs);
+      let q = 0;
+      for (const n of npcs) {
+        const pub = layer.public[n.id]!;
+        const o = pub.outOrientation ?? layer.privateOrientations[n.id] ?? "straight";
+        if (pub.genderPresentation === "man") expect(o, `seed ${seed}`).not.toBe("lesbian");
+        if (pub.genderPresentation === "woman") expect(o, `seed ${seed}`).not.toBe("gay");
+        if (pub.genderPresentation === "nonbinary") expect(["gay", "lesbian"], `seed ${seed}`).not.toContain(o);
+        if (o !== "straight" || pub.genderPresentation === "nonbinary") q++;
+        total++;
+      }
+      expect(q, `seed ${seed} queer floor`).toBeGreaterThanOrEqual(MIN_QUEER);
+      queer += q;
+    }
   });
 });

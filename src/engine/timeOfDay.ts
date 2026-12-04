@@ -16,7 +16,7 @@
  * night runs past midnight, NPCs turn in and the awake set thins; then pre-dawn larks wake and it refills.
  */
 
-import { CLOCK, SCENE, EARLY_WAKE_FLOOR_HOUR, EARLY_WAKE_MIN_BED_HOUR, SLEEP, EVENT_DURATION, AFTER_HOURS, type AfterHoursConstants } from "./sleepConstants";
+import { CLOCK, SCENE, EARLY_WAKE_FLOOR_HOUR, EARLY_WAKE_MIN_BED_HOUR, SLEEP, DOZE, EVENT_DURATION, AFTER_HOURS, type AfterHoursConstants } from "./sleepConstants";
 
 export { SLEEP, type SleepConstants } from "./sleepConstants";
 
@@ -79,9 +79,16 @@ export function isLateNight(phase: TimeOfDay): boolean {
 
 // --- The hour clock <-> the public phase band ------------------------------------------------------
 
+/** Float tolerance (hours) for crossing a phase edge: the same 1e-6h `milestoneDue` uses. */
+export const PHASE_EDGE_EPSILON_H = 1e-6;
+
 /** Project a clock-HOUR (8..32) onto the public 5-phase band. Clamps to the day's bounds. */
 export function phaseForHour(hour: number): TimeOfDay {
-  const h = clamp(hour, WAKE_HOUR, DAY_END_HOUR - 0.0001);
+  // ORW-445: the clock accrues in 5-minute float steps (11.999999999999 prints as "12:00pm" yet is < 12), so each edge is crossed within PHASE_EDGE_EPSILON_H - the SAME 1e-6h tolerance
+  // `milestoneDue` uses, applied per comparison (not by rounding the hour, which snaps only within 0.5e-6), so the phase and "the scheduled moment is due" agree exactly at every edge.
+  // (The CI hang this change first caused was a DRIVER loop, not the engine: tests/support/heldNight.ts read the drifted 15.9999999 as "afternoon, event due: stop"; once the phase read "evening" at that instant it turned
+  // in instead, slept the due 4pm event away (bed 4pm wakes 4am) and re-ticked to the same edge forever - postGoodbyeBeatChain's `advanceGame` loop. It now opts into `stopWhenDue`.)
+  const h = clamp(hour, WAKE_HOUR, DAY_END_HOUR - 0.0001) + PHASE_EDGE_EPSILON_H;
   const p = CLOCK.phaseStartsHour;
   if (h < p.afternoon) return "morning";
   if (h < p.evening) return "afternoon";
@@ -161,6 +168,14 @@ export function isAwakeAtHour(hour: number, bedHour: number): boolean {
   if (hour < bedHour) return true;                     // still up tonight
   const wakeAgain = bedHour + CLOCK.sleepNeedHours;     // when their 8h sleep would end
   return hour >= wakeAgain;                             // back up in the pre-dawn window (if before the 8am wake)
+}
+
+/**
+ * ORW-705 PT-10 - does an early-waking houseguest doze back off? Only in the pre-dawn window before the house's wake-up call (the 0-8 hour scale a bed before midnight wakes on) and only when
+ * their own hidden rest deficit says they are still tired. Pure, deterministic, no draw: a rested houseguest stays up, a tired one is out of the awake set until the call.
+ */
+export function dozesBackToBed(hour: number, restDeficit: number): boolean {
+  return hour >= 0 && hour < WAKE_HOUR && restDeficit >= DOZE.tiredDeficit;
 }
 
 /** Legacy phase-keyed awake predicate (coarse): awake through their bedtime phase, asleep after. Kept for
@@ -312,12 +327,11 @@ export function eventSpillsPeriod(startHour: number, spanHours: number): boolean
 // --- Phase-2 extension math (re-exported from the single tunable home) ----------------------------
 //
 // `socialSwayScale` (Extension 2) dampens a tired houseguest's fold EFFECTIVENESS; `accrueFatigue`/
-// `combinedRestDeficit` (Extension 3) compound consecutive late nights; `conversationHours` (Extension 5)
-// commits the LOOSE, type-bounded felt duration. All pure — no rng — and gated OFF (scale 1 / meter 0 /
+// `combinedRestDeficit` (Extension 3) compound consecutive late nights; (Extension 5's kind-billed durations were deleted, ORW-68). All pure — no rng — and gated OFF (scale 1 / meter 0 /
 // baseline floor) by their dedicated flags ⇒ byte-identical when off.
 export {
-  socialSwayScale, soreSwayScale, accrueFatigue, combinedRestDeficit, conversationHours,
-  SOCIAL_FATIGUE, FATIGUE, CONVERSATION_DURATION,
+  socialSwayScale, soreSwayScale, accrueFatigue, combinedRestDeficit,
+  SOCIAL_FATIGUE, FATIGUE,
   type ConversationKind,
 } from "./sleepConstants";
 // `CLOCK` + `EVENT_DURATION` are also used in this module's bodies (imported above) — re-export the local bindings.
@@ -333,6 +347,44 @@ export const CONFLICT_BEDTIME_DRAIN = SOCIAL_FATIGUE.conflictBedtimeDrainHours;
 export const BEDTIME_DEPTH_FLOOR = SOCIAL_FATIGUE.bedtimeHourFloor;
 export const FATIGUE_RECOVERY = FATIGUE.recovery;
 export const FATIGUE_WEIGHT = FATIGUE.weight;
+
+/**
+ * ORW-377 (zero clocks in the house) - the part of the day the NARRATOR hears instead of a clock time: the real show's house has no clocks, so people say "the small hours", never "3:15am". PRESENTATION ONLY:
+ * a pure read of the engine clock hour (`live.nightDepth`: 8 = 8am, 24 = midnight, 27.08 = ~3am the next night); no rule, rest term, schedule or seeded roll reads it. Seven spoken bands.
+ */
+export type ClockBand = "early morning" | "morning" | "midday" | "afternoon" | "evening" | "night" | "late night";
+
+/**
+ * ORW-392 (Ryne: "if you are up before the morning period starts, when everyone has to be awake, the tool shows 'early morning' - a mirror of late night"): the clock hour (24 = midnight) where
+ * LATE NIGHT hands over to EARLY MORNING. Late night is midnight to 2am; early morning runs from 2am to the house's wake-up call (`WAKE_HOUR`, the morning band). The old "small hours" band is gone.
+ */
+export const EARLY_MORNING_START_HOUR = 26;
+/**
+ * Is this engine clock hour in the early-morning band? Pure. Two scales are accepted: the 8-32 `nightDepth` scale (8 = 8am ... 24 = midnight ...
+ * 31.9 = 7:54am, still up past midnight) AND the 0-24 scale a player wakes on after an early bed (2 up to, not including, the house's wake-up call at 8).
+ */
+export function isEarlyMorning(hour: number | undefined): boolean {
+  if (typeof hour !== "number") return false;
+  // ORW-441: the clock reads on TWO scales. Still up past midnight it runs 24-32 (the late-night phase); after an early bed the night rolls and the player wakes at bed+8h on the 0-24 scale (4:55am = 4.9, phase "morning").
+  return (hour >= EARLY_MORNING_START_HOUR && hour < WAKE_HOUR + 24) || (hour >= EARLY_MORNING_START_HOUR - 24 && hour < WAKE_HOUR);
+}
+
+export function clockBandFor(hour: number): ClockBand {
+  const h = ((hour % 24) + 24) % 24;
+  if (h < EARLY_MORNING_START_HOUR - 24) return "late night";
+  if (h < WAKE_HOUR) return "early morning";
+  if (h < 11.5) return "morning";
+  if (h < 13.5) return "midday";
+  if (h < 16) return "afternoon";
+  if (h < 20) return "evening";
+  return "night";
+}
+
+/** "late night, Day 5": the band plus the day, with no minutes (the zero-clocks counterpart of `formatClockLabel`). */
+export function formatClockBandLabel(hour: number, day?: number): string {
+  // Round to the same whole minute `formatClockLabel` shows, so the band and the scrubbed clock label never disagree for the seconds around a boundary (11:59:40 reads 12:00pm, so it is already the afternoon).
+  return `${clockBandFor(Math.round(hour * 60) / 60)}${day === undefined ? "" : `, Day ${Math.max(1, Math.floor(day))}`}`;
+}
 
 /**
  * P0 clock grounding - the engine's exact in-game clock as a short plain label, e.g. "9:40am". `hour` is the engine's clock hour (`live.nightDepth`: 8 = 8:00am, 12 = noon, 24 = midnight,

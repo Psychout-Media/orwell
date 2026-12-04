@@ -11,7 +11,7 @@ Root cause, from replaying the 2026-11-06 authoring replies through `voice_confl
   catchphrases as a bonus (a bad one is omitted, never a whole-voice failure), but the FE check dropped
   the whole voice for it.
 
-The fix (behind `ORWELL_VOICE_REPAIR`, default off; flag off is byte-identical to the legacy check):
+The fix (behind `ORWELL_VOICE_REPAIR`, default ON since ORW-242; =0 is byte-identical to the legacy check):
 reason codes per field, the engine's own dial values are never "degenerate", a bad optional/list entry is
 removed alone, and any other bad dial is replaced by the SEEDED dial from the card clause, so the rest of
 the authored voice survives. Only an unrepairable voice (a bad signature, or no seeded dial to repair
@@ -37,7 +37,7 @@ REPO = Path(__file__).resolve().parents[2]
 VOCAB = json.loads((REPO / "frontend" / "tests" / "fixtures" / "engine_voice_vocabulary.json").read_text("utf-8"))
 
 # A seeded roster clause, in the engine's `voiceFingerprint` format (the brief the model is given).
-SEEDED_NONE_HUMOR = "talks in a crude, rambling, blunt voice — manic, none humor; under pressure gets clipped"
+SEEDED_NONE_HUMOR = "talks in a crude, rambling, blunt voice — manic, no humor; under pressure gets clipped"
 SEEDED_DRY_HUMOR = "talks in a polished, measured, candid voice — warm, dry humor; under pressure goes quiet"
 
 BIO_MAN = ("He grew up in a small coastal town and always loved a good challenge. He applied on a whim "
@@ -76,7 +76,7 @@ def repair_on(monkeypatch):
 
 @pytest.fixture
 def repair_off(monkeypatch):
-    monkeypatch.delenv(FLAG, raising=False)
+    monkeypatch.setenv(FLAG, "0")  # default is ON since ORW-242; the legacy whole-voice drop is the explicit opt-out
 
 
 def _voice(**overrides):
@@ -322,11 +322,14 @@ def test_flag_parsing(monkeypatch):
     for on in ("1", "true", "yes", "on", "TRUE"):
         monkeypatch.setenv(FLAG, on)
         assert ca.voice_repair_enabled() is True
-    for off in ("", "0", "false", "no", "off"):
+    for off in ("0", "false", "no", "off", "OFF"):
         monkeypatch.setenv(FLAG, off)
         assert ca.voice_repair_enabled() is False
+    # default ON (ORW-242): unset or empty keeps the authored voice and repairs only the failing dial
     monkeypatch.delenv(FLAG, raising=False)
-    assert ca.voice_repair_enabled() is False
+    assert ca.voice_repair_enabled() is True
+    monkeypatch.setenv(FLAG, "")
+    assert ca.voice_repair_enabled() is True
 
 
 # ═════════════════════ the shared vocabulary fixture (FE half of the drift gate) ═════════════════════
@@ -342,14 +345,48 @@ def test_every_engine_dial_value_passes_the_degenerate_check(repair_on):
 
 def test_the_clause_parser_inverts_the_engine_fingerprint_template():
     repair = importlib.import_module("src.orwell_voice_repair")
-    template = VOCAB["fingerprintTemplate"]
     dials = VOCAB["dials"]
-    for humor in dials["humor"]:
-        for tell in dials["stressTell"]:
-            sample = {"register": dials["register"][0], "rhythm": dials["rhythm"][-1],
-                      "directness": dials["directness"][1], "energy": dials["energy"][2],
-                      "humor": humor, "stressTell": tell}
-            assert repair.parse_voice_clause(template.format(**sample)) == sample
+    words = VOCAB["humorWords"]
+    assert len(VOCAB["fingerprintTemplates"]) == 8  # ORW-432: four sentence shapes; ORW-464: four more, so one shape opens 1 card in 8
+    for template in VOCAB["fingerprintTemplates"]:
+        for humor in dials["humor"]:
+            for tell in dials["stressTell"]:
+                sample = {"register": dials["register"][0], "rhythm": dials["rhythm"][-1],
+                          "directness": dials["directness"][1], "energy": dials["energy"][2],
+                          "humor": humor, "stressTell": tell}
+                rendered = _render_template(template, {**sample, "humor": words.get(humor, humor)})
+                assert repair.parse_voice_clause(rendered) == sample
+
+
+def _render_template(template, slots):
+    """The engine's rendering: `{a:slot}` is "a" or "an" plus the word, by the next sound (ORW-464)."""
+    import re as _re
+    return _re.sub(r"\{(a:)?(\w+)\}", lambda m: (("an " if slots[m.group(2)][:1].lower() in "aeiou" else "a ") if m.group(1) else "") + slots[m.group(2)], template)
+
+
+def test_every_article_slot_reads_back_for_every_dial_value_with_a_or_an():
+    repair = importlib.import_module("src.orwell_voice_repair")
+    dials = VOCAB["dials"]
+    base = {"register": dials["register"][0], "rhythm": dials["rhythm"][0], "directness": dials["directness"][0],
+            "energy": dials["energy"][0], "humor": "dry", "stressTell": dials["stressTell"][0]}
+    for template in VOCAB["fingerprintTemplates"]:
+        for dial in ("register", "rhythm", "directness", "energy"):
+            for value in dials[dial]:
+                sample = {**base, dial: value}
+                rendered = _render_template(template, sample)
+                assert " a evasive" not in rendered and " a even" not in rendered, rendered
+                assert repair.parse_voice_clause(rendered) == sample, rendered
+        # an older saved line that says "a evasive" still reads
+        old = _render_template(template, {**base, "directness": "evasive"}).replace("an evasive", "a evasive")
+        assert repair.parse_voice_clause(old) == {**base, "directness": "evasive"}
+
+
+def test_no_humor_reads_back_as_the_humor_dial_none():
+    repair = importlib.import_module("src.orwell_voice_repair")
+    assert repair.parse_voice_clause(SEEDED_NONE_HUMOR)["humor"] == "none"
+    # A card rendered before the wording fix still parses the same way.
+    old = "talks in a crude, rambling, blunt voice — manic, none humor; under pressure gets clipped"
+    assert repair.parse_voice_clause(old)["humor"] == "none"
 
 
 @pytest.mark.parametrize("clause", [
@@ -364,10 +401,12 @@ def test_the_clause_parser_refuses_anything_ambiguous(clause):
     assert repair.parse_voice_clause(clause) is None
 
 
-def test_the_fixture_template_matches_the_engine_source_literally():
-    # Cheap FE-side tripwire on the engine template (the engine half asserts the rendered output too).
-    src = (REPO / "src" / "engine" / "voice.ts").read_text("utf-8")
-    m = re.search(r"return `(talks in a [^`]+)`;", src)
-    assert m, "voiceFingerprint's template literal moved; update the fixture and both halves of the gate"
-    as_format = re.sub(r"\$\{voice\.(\w+)\}", r"{\1}", m.group(1))
-    assert as_format == VOCAB["fingerprintTemplate"]
+def test_the_fixture_templates_match_the_engine_source_literally():
+    # Cheap FE-side tripwire on the engine templates (the engine half asserts the rendered output too).
+    src = (REPO / "src" / "domain" / "traitConsistency.ts").read_text("utf-8")
+    block = re.search(r"VOICE_LINE_TEMPLATES: readonly string\[\] = \[(.*?)\n\];", src, re.S)
+    assert block, "VOICE_LINE_TEMPLATES moved; update the fixture and both halves of the gate"
+    found = re.findall(r'^\s*"([^"]+)",\s*$', block.group(1), re.M)
+    assert found == VOCAB["fingerprintTemplates"]
+    repair = importlib.import_module("src.orwell_voice_repair")
+    assert list(repair.VOICE_LINE_TEMPLATES) == VOCAB["fingerprintTemplates"]

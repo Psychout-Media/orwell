@@ -6,7 +6,7 @@
 > via a `EvictionProgress` sub-state machine, an **evictee goodbye** beat, and **goodbye messages** from a
 > seeded selection of houseguests — recorded as events whose **relationship-derived tone** folds into the
 > evictee's **manner** (0037 §4.2) and thus their **jury lean** (0014). The reveal order is engine-decided +
-> seeded; the week-roll is deferred past the goodbyes; the `EvictionView` projection on `AdvanceView` is
+> seeded; the week-roll waits until after the goodbyes; the `EvictionView` projection on `AdvanceView` is
 > Vault-free (names + the votes read so far only). Adds **no new pending decision kind** (the player's
 > eviction vote / tie-break are unchanged) — so no front-end relay mirror is needed.
 > **Executable spec:** [`0047-eviction-night-live.feature`](./0047-eviction-night-live.feature)
@@ -107,3 +107,44 @@ them for the weekly eviction. **Test targets:** `tests/unit/evictionNight.test.t
 `docs/features/0047-*.feature` → `cucumber.cjs`. Assert §6 (esp. seeded reveal order, no pre-reveal leak, and
 the warm-vs-cold goodbye → jury-lean delta).
 **No open decisions.** Reveal ALL ballots in one advance (PO ruling 2026-11-04), seeded order, anonymized — the result is the next beat.
+
+## Amendment 2026-11-20 (ORW-738, Season 2 week 3 playtest: "the eviction vote ran with no narration")
+
+Diagnosis only, no behaviour change. A played eviction night pressed through with the Continue button reads as silent: the button is not a chat turn (ORW-703), so each press shows
+only the engine's public chyron line (`a vote to evict X.`, then `X has been evicted from the house.`) and no prose. The clock cost is the eviction night's ~2 in-game hour budget
+spread over its first five steps (ORW-262, `EVENT_SPREAD_STEPS`), 24 minutes a press and nothing after, plus 5 minutes for each typed message around the vote: 2h + 2 x 5 min is the
+4:00 -> 6:10pm the playtest saw. `tests/unit/orw738EvictionVoteClock.test.ts` pins the spread, the non-empty headline on every ballot and the result, and E12 (no voter named).
+The blank line in the bubble on that build was the role-claim guard dropping a premature Production result line and leaving a lone quote; #3105 closed it and
+`frontend/tests/test_orw738_blank_announcement_line.py` pins the transcript's shape.
+
+## Amendment 2026-11-20 (ORW-771, owner-ruled: a Continue press through the eviction vote gets a short narrated beat)
+
+The ORW-738 diagnosis left one question for the owner: should a press through the vote be silent (banner only)? Ruled: no. Each press is now voiced as a SHORT beat, sealed like the
+real show: a voter walks into the Diary Room and comes back, with the room's mood around them, and no ballot content; the tally press says the tally is read with names, as the chyron
+banner does. Design, in the smallest-correct form:
+- **The engine hands facts** (`ORWELL_VOTE_BEAT`, default ON; `=0` restores the banner-only press byte for byte). `EvictionView.voteBeat` (`src/engine/voteBeat.ts`, rendered per turn by
+  `renderVoteBeatBlock` in `momentPrompts.ts`, never the base prompt) carries `sealed: true`, the press number, who walks into the Diary Room and who comes back out, the houseguests
+  gathered, the part of the day, the two nominees (public), and `tallyRead` on the result press. A pure read: no rng, no clock, no write.
+- **E12 holds.** The walk order is a hash of the week and the voter's id and reads neither the seeded ballot reveal order nor any vote, so naming the walker of a press says nothing about
+  the ballot read on that press. No ballot, voter's choice or count is in the fact; the player is never walked (the engine does not act for them).
+- **The press stays a progress press, not a chat turn (ORW-703).** The chyron `announcements` remain the single source of the board fact. When the press response carries
+  `eviction.voteBeat`, the page sends ONE hidden production cue (`sendHiddenCue`; hidden on every device by the cue envelope) and the narrator voices the beat on the ordinary stream, so the
+  second window gets the bubble through the same mirror. The server arms the cue on the press (`arm_vote_beat_cue`); an armed cue turn skips `noteMessage`, so it adds NO clock (the ORW-262
+  budget of 5 presses at 24 minutes is unchanged; one message-step per player message), and a typed copy of the cue with no press is an ordinary 5-minute message. The cue is never a
+  progress or readiness message, so it cannot advance the ceremony (ORW-297's typed `next` still advances exactly one step and gets its narration as before). A press made while a beat is
+  still streaming sends no second cue (the banner still shows every press).
+- Gates: `tests/unit/orw771VoteBeat.test.ts` (the fact on every ballot press, the tally press, E12 shape, flag off, no extra clock), `frontend/tests/test_orw771_vote_beat_cue.py`,
+  and `test_orw771_vote_beat_card_browser.py`. Open (ORW-816): a real-stack test (real engine, real chat turn, second window) of a Continue press for a player on the block; the walk found no season
+  that puts the player on the block in week 1 (150 seeds), so it is carded as ORW-816. A player who votes has no Continue card after their own vote card (the ballots then run on their next message), also ORW-816.
+
+## Amendment 2026-11-23 (ORW-791: the player who voted gets the same Continue step)
+
+The gap the ORW-771 note named is closed. Every ballot of a played, staged eviction leaves a ceremony WATCH step open (`pending` kind `ceremony-step`, step id `ballot`), including the first ballot
+that the player's own vote card reads. A Continue press (a bare `advanceGame`) reads exactly one more ballot; the press past the last ballot decides the vote. A typed message that is not a
+progress ask moves nothing (a real-stack run had shown one message after the vote drive nine ballots through the front end's one-turn reveal hops; that path is only reachable with no open step).
+`advance` answers the ballot step with the next ballot (`liveSeason.ts`); the clock is unchanged (ORW-262, the same per-step spread). Gates: `tests/unit/orw791VoteContinue.test.ts` and the
+real-stack `frontend/tests/test_orw791_vote_then_message.py`. (Superseded by ORW-846 below: a bare typed "next" reads one ballot too.)
+
+## Amendment 2026-11-24 (ORW-846: a bare "next" at a ballot step reads ONE ballot)
+
+A bare typed "next" or "continue" at an eviction ballot step is now the same single step a Continue press takes (ORW-297 one-step branch; the ORW-771 beat rides the engine moment prompt). Only an explicit, short, non-question fast-forward ("skip to the result", "just tell me who is out", "fast forward", "skip the votes") walks every remaining ballot (still capped, sealed lines only); anything longer or mixed with other talk fails toward one ballot. Amends the ORW-291 pacing note (play by play: ORW-281, every step told: ORW-703). Pinned by `test_orw291p_ballot_pacing.py` and, once ORW-791 is on main, the real-stack `test_orw846_bare_next_one_ballot.py`.

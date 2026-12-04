@@ -18,6 +18,8 @@ const read = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
 export const OPERATIONAL_ENV: Readonly<Record<string, string>> = {
   ORWELL_DATA_DIR: "per-user save directory",
   ORWELL_STORE: "save-store backend selector (file | sqlite)",
+  ORWELL_SAVE_ARCHIVE_MAX_MB: "ORW-783 per-user cap in MB on the archive of retired seasons' saves (default 512; 0 = no cap; oldest pruned first, newest always kept); disk housekeeping only, never read by the game",
+  ORWELL_STALL_LOG_MS: "ORW-404 stall-timing log threshold in ms (default 500; measurement only, a stderr line when a save/embed/rebuild step exceeds it)",
   ORWELL_ENGINE_PORT: "HTTP edge port",
   ORWELL_ENGINE_HOST: "HTTP edge bind host",
   ORWELL_ENGINE_TOKEN: "shared secret on every tool route",
@@ -26,6 +28,9 @@ export const OPERATIONAL_ENV: Readonly<Record<string, string>> = {
   ORWELL_ENGINE_TIMEOUT: "engine call timeout",
   ORWELL_ENGINE_RESPONSE_BUDGET_MS: "engine response budget",
   ORWELL_ENGINE_MULTIUSER: "reject a missing x-orwell-user",
+  ORWELL_ENGINE_SLOT: "ORW-1475 names this engine's release slot (blue/green); set, it shares the data dir with the live engine and starts as a read-only standby; unset = the plain single engine",
+  ORWELL_ENGINE_STANDBY: "ORW-1475 with a slot: 1 starts the engine as a standby that follows the owner's saves and writes nothing; unset or 0 = it claims the data dir at boot only if no engine owns it yet",
+  ORWELL_ENGINE_OWNER_FILE: "ORW-1475 path of the engine-owner record (default <data dir>/.engine-owner.json): the one engine that may write a game",
   ORWELL_PORT: "legacy port fallback",
   ORWELL_EMBEDDINGS: "embedding provider selector",
   ORWELL_EMBED_CACHE: "embedding model cache dir",
@@ -38,11 +43,11 @@ export const OPERATIONAL_ENV: Readonly<Record<string, string>> = {
 /** Raw `process.env` BEHAVIOUR reads that are not on /health (found by the gate): the doc lists them under their own heading, with kind, default and reason - they are NOT operational config. */
 export const RAW_BEHAVIOUR: Readonly<Record<string, { kind: "toggle" | "seam" | "knob"; default: string; reason: string }>> = {
   ORWELL_COMP_THEMES: { kind: "toggle", default: "ON", reason: "themed competition variety; =0 turns it off" },
-  ORWELL_GEN_COMPETITIONS: { kind: "toggle", default: "off", reason: "generative competitions (#1400); the God-Mode dial also sets it per sandbox" },
   ORWELL_MEMORY_CALLBACKS: { kind: "toggle", default: "see memoryCallbackConstants", reason: "memory callbacks (narrator lines), read through MEMORY_CALLBACKS_ENV" },
   ORWELL_DISABLE_DIVERSITY: { kind: "seam", default: "off", reason: "TEST SEAM (#338 RNG-isolation golden test): =1 skips the diversity pass" },
   ORWELL_HANGOUT_P_SCALE: { kind: "knob", default: "1", reason: "live-verification knob (A15): scales the hang-out stop chances; the deploy never sets it" },
   ORWELL_WANT_MOVEMENT_K: { kind: "knob", default: "1", reason: "calibration-measurement override of the want-movement strength; the deploy never sets it" },
+  ORWELL_SAVE_FSYNC: { kind: "knob", default: "background", reason: "ORW-404 kill switch: =sync restores the fully synchronous per-save fsync (default: the fsync runs off the request path); never changes the saved bytes, but =sync changes the durability guarantee (the default can lose the last saves on a host power loss; =sync is stronger, though the directory is still fsynced only at checkpoints, so a recent rename can be lost in either mode)" },
 };
 
 const walk = (dir: string, out: string[] = []): string[] => {
@@ -112,7 +117,8 @@ export function renderInventory(): string {
     "| Env var | /health key | Parser | Registry default | Deploy writes | Pinned opt-in (never flipped) |",
     "|---|---|---|---|---|---|",
   ];
-  for (const f of FEATURE_FLAGS) {
+  // sorted by env var so two PRs that each add a flag insert at different places and git merges them (the registry order is append-only and always collided at the table's end)
+  for (const f of [...FEATURE_FLAGS].sort((a, b) => (a.envKey < b.envKey ? -1 : a.envKey > b.envKey ? 1 : 0))) {
     rows.push(`| \`${f.envKey}\` | \`${f.key}\` | ${f.parser} | ${defaults[f.envKey] ? "ON" : "off"} | ${dep.has(f.envKey) ? `\`${dep.get(f.envKey)}\`` : "-"} | ${pinned.has(f.envKey) ? "yes" : "-"} |`);
   }
   const registry = new Set(FEATURE_FLAGS.map((f) => f.envKey));

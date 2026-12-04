@@ -19,7 +19,27 @@ test('logged out: /play sends you to sign in, never a blank page', async ({ brow
   await ctx.close();
 });
 
+// ORW-1331 M0: the two send tests below wait for M1. On main the game build is WebSocket-only (ADR 0017 amendment 2026-11-12):
+// POST /api/chat_stream answers 426 `ws-only`, and this branch's turn path still posts there. M1 moves the turn onto the
+// game WebSocket (`turn` up-frame, `chat` event frames, the held reply of ADR 0023) and turns these back on.
+const M1_STATUS = 'M1 (ORW-1331): on main the decision card reads `pending` from /api/orwell/status (ORW-733 cut it from /state), so a /state mock no longer tests the real path';
+const M1_WS_TURN = 'M1 (ORW-1331): the game build refuses POST /api/chat_stream (426 ws-only); /play sends turns over the WebSocket from M1';
+
+test('/play loads the bound game from history without errors', async ({ page }) => {
+  await signIn(page);
+  const consoleErrors: string[] = [];
+  page.on('pageerror', (e) => consoleErrors.push(String(e)));
+  await page.goto('/play');
+  await expect(page.getByTestId('status-bar')).toBeVisible();
+  await expect(page.getByTestId('transcript')).toBeVisible();
+  // The room strip returns in M1: main's /api/orwell/state no longer carries `whereabouts` (ORW-707/733, Vault Wall); it is read from /api/orwell/whereabouts.
+  await page.reload();
+  await expect(page.getByTestId('transcript')).toBeVisible();
+  expect(consoleErrors).toEqual([]);
+});
+
 test('load, send, stream, reload: no lost or doubled messages', async ({ page }) => {
+  test.fixme(true, M1_WS_TURN);
   await signIn(page);
   const consoleErrors: string[] = [];
   page.on('pageerror', (e) => consoleErrors.push(String(e)));
@@ -55,6 +75,7 @@ test('load, send, stream, reload: no lost or doubled messages', async ({ page })
 });
 
 test('reload while a reply is streaming: the turn is reconciled by clientMsgId, not lost or doubled', async ({ page }) => {
+  test.fixme(true, M1_WS_TURN);
   await signIn(page);
   await page.goto('/play');
   await expect(page.getByTestId('transcript')).toBeVisible();
@@ -82,6 +103,7 @@ async function sessionId(page: Page): Promise<string> {
 }
 
 test('decision card: a pending nominations card submits the classic payload with an idempotency key', async ({ page }) => {
+  test.fixme(true, M1_STATUS);
   await signIn(page);
   // The seeded game sits at the premiere with nothing pending, so the engine's pending is simulated at the
   // network edge; the POST is captured and never reaches the engine.
@@ -115,6 +137,7 @@ test('decision card: a pending nominations card submits the classic payload with
 });
 
 test('decision card: a deal offer shows its terms before the player can accept, and Confirm leaves a cue in the composer', async ({ page }) => {
+  test.fixme(true, M1_STATUS);
   await signIn(page);
   await page.route('**/api/orwell/state', async (route) => {
     const r = await route.fetch();

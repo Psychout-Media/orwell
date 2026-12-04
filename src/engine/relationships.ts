@@ -102,10 +102,32 @@ export function currentReadOf(
   return { toward, drift };
 }
 
+/**
+ * ORW-401 — step damping near the extremes: a step toward the NEARER end of [0,1] shrinks the closer the
+ * value is to that end (1 at the middle, `FLOOR` at the end); a step back toward the middle is undamped.
+ */
+const EXTREME_DAMP_FLOOR = 0.1;
+function extremeDamping(x: number, d: number): number {
+  if (d === 0 || (d > 0) !== (x >= 0.5)) return 1;
+  const edge = Math.abs(2 * x - 1);
+  return Math.max(EXTREME_DAMP_FLOOR, 1 - edge * edge);
+}
+
 export class RelationshipModel {
   private readonly edges = new Map<string, EdgeSignals>();
   /** Per-holder disposition (from `Character`, 0004/0015) — the per-game-feel input (§7). */
   private readonly dispositions = new Map<EntityId, RelationshipDisposition>();
+  /**
+   * ORW-401 — OPT-IN fold meter (played games only). When set, every directed fold on `from→to` is scaled by
+   * `fn(from, to)` (the shrinking per-window effect) AND damped near the extremes so repeated scenes cannot
+   * polarise an edge to 0 or 1. Unset (headless / default) ⇒ untouched arithmetic ⇒ byte-identical.
+   * Pure arithmetic on the already-drawn jitter: it takes NO rng draw.
+   */
+  private foldMeter?: (from: EntityId, to: EntityId) => number | null;
+
+  setFoldMeter(fn: ((from: EntityId, to: EntityId) => number | null) | undefined): void {
+    this.foldMeter = fn;
+  }
 
   constructor(
     private readonly allianceThreshold: number,
@@ -126,6 +148,17 @@ export class RelationshipModel {
   }
 
   /** The stored (mutable) directed edge A→B, lazily created at baseline. */
+  /** Theme 3 (bonds.ts): the edge WITHOUT creating it - an unknown pair reads as a fresh baseline copy, and nothing is stored. Read-only consumers use this. */
+  peek(a: EntityId, b: EntityId): Readonly<EdgeSignals> {
+    return this.edges.get(this.key(a, b)) ?? baseline(this.constants);
+  }
+
+  /** `bondStrength` without creating either edge (see `peek`). */
+  peekBondStrength(a: EntityId, b: EntityId): number {
+    const e = this.peek(a, b);
+    return (e.trust + e.affinity) / 2 + this.constants.RELIABILITY_WEIGHT * (e.reliability - this.constants.baseline.reliability);
+  }
+
   edge(a: EntityId, b: EntityId): EdgeSignals {
     const k = this.key(a, b);
     let e = this.edges.get(k);
@@ -159,10 +192,20 @@ export class RelationshipModel {
     const dThreat = imp.threat ?? 0;
     const dAlignment = imp.alignment ?? 0;
     const dReliability = imp.reliability ?? 0;
+    const m = this.foldMeter ? this.foldMeter(from, to) : null; // null ⇒ not a played game ⇒ legacy arithmetic
+    if (m !== null) {
+      const step = (x: number, d: number): number => clamp(x + d * m * extremeDamping(x, d));
+      e.trust = step(e.trust, dTrust * (dTrust < 0 ? disp.adverseScale : disp.bondScale) * jTrust);
+      e.affinity = step(e.affinity, dAffinity * (dAffinity < 0 ? disp.adverseScale : disp.bondScale) * jAffinity);
+      e.threat = step(e.threat, dThreat * (dThreat > 0 ? disp.adverseScale : disp.bondScale) * jThreat);
+      e.alignment = step(e.alignment, dAlignment * disp.bondScale * jAlignment);
+    } else {
     e.trust = clamp(e.trust + dTrust * (dTrust < 0 ? disp.adverseScale : disp.bondScale) * jTrust);
     e.affinity = clamp(e.affinity + dAffinity * (dAffinity < 0 ? disp.adverseScale : disp.bondScale) * jAffinity);
     e.threat = clamp(e.threat + dThreat * (dThreat > 0 ? disp.adverseScale : disp.bondScale) * jThreat);
     e.alignment = clamp(e.alignment + dAlignment * disp.bondScale * jAlignment);
+    }
+    // Reliability is EVIDENCE (a kept or broken promise), not sentiment: it is deliberately outside the played-game metering and extreme damping above, so proof is never diluted by how many chats happened in the window (review of #2687).
     e.reliability = clamp(e.reliability + dReliability * (dReliability < 0 ? disp.adverseScale : disp.bondScale));
     e.confidence = clamp(e.confidence + C.CONFIDENCE_STEP);
   }
@@ -300,6 +343,29 @@ export class RelationshipModel {
     }
   }
 
+  /**
+   * ORW-401 follow-up: pull the feelings (trust, affinity, threat) of every edge `eligible` accepts a proportion `rate`
+   * of the way back to the baseline. Proportional ⇒ never crosses the baseline. No rng, no disposition scaling; the
+   * evidence signals (alignment, confidence, reliability) are untouched. Opt-in: nothing calls it in a headless run.
+   */
+  driftTowardBaseline(rate: number, eligible: (from: EntityId, to: EntityId) => boolean): void {
+    this.driftTowardBaselineBy((from, to) => (eligible(from, to) ? rate : undefined));
+  }
+
+  /** ORW-582: as `driftTowardBaseline`, but each edge carries its own rate (`undefined` = leave it alone). */
+  driftTowardBaselineBy(rateOf: (from: EntityId, to: EntityId) => number | undefined): void {
+    const base = this.constants.baseline;
+    for (const [k, e] of this.edges) {
+      const [from, to] = k.split("->") as [EntityId, EntityId];
+      const raw = rateOf(from, to);
+      if (raw === undefined) continue;
+      const r = clamp(raw);
+      e.trust += (base.trust - e.trust) * r;
+      e.affinity += (base.affinity - e.affinity) * r;
+      e.threat += (base.threat - e.threat) * r;
+    }
+  }
+
   /** Plain-data snapshot of every directed edge — graded signals only, NEVER a stored label. */
   serialize(): { edges: Array<{ from: EntityId; to: EntityId } & EdgeSignals> } {
     const edges: Array<{ from: EntityId; to: EntityId } & EdgeSignals> = [];
@@ -353,11 +419,17 @@ export class RelationshipModel {
     temperature = TEMPERATURE_CONSTANTS.variableWeights.allianceShift,
     /** B7 M4b (ORWELL_HC_MEMORY): an optional additive memory bias per candidate (favor / owed promise raise, grudge lowers). Absent => byte-identical; draws no rng. */
     memoryBias?: (candidate: EntityId) => number,
+    /** ORW-639: called once per candidate with its named parts and the score it was ranked by (a record only; draws nothing, changes nothing). */
+    trace?: (candidate: EntityId, parts: { bond: number; wobble: number; bias: number }, score: number) => void,
   ): EntityId {
     let best = candidates[0]!;
     let bestScore = -Infinity;
     for (const c of candidates) {
-      const score = this.bondStrength(holder, c) + (rng.next() - 0.5) * temperature + (memoryBias ? memoryBias(c) : 0);
+      const bond = this.bondStrength(holder, c);
+      const wobble = (rng.next() - 0.5) * temperature;
+      const bias = memoryBias ? memoryBias(c) : 0;
+      const score = bond + wobble + bias; // same left-to-right order as before (bond + wobble + bias)
+      trace?.(c, { bond, wobble, bias }, score);
       if (score > bestScore) { bestScore = score; best = c; }
     }
     return best;
@@ -369,9 +441,7 @@ export class RelationshipModel {
    * bond than one who has merely been pleasant. Evidence shades sentiment, never replaces it.
    */
   bondStrength(a: EntityId, b: EntityId): number {
-    const e = this.edge(a, b);
-    return (e.trust + e.affinity) / 2
-      + this.constants.RELIABILITY_WEIGHT * (e.reliability - this.constants.baseline.reliability);
+    return this.peekBondStrength(a, b); // ORW-682: a READ never creates the edge (a lazily created baseline edge decays and serializes, so it changed later play)
   }
 
   /**
@@ -394,13 +464,22 @@ export class RelationshipModel {
    * with no protective track record. Ties break by candidate order (deterministic). `undefined`
    * when no candidate clears the bar (the holder keeps the veto in their pocket).
    */
-  chooseVetoSave(holder: EntityId, candidates: readonly EntityId[], bias?: (candidate: EntityId) => number): EntityId | undefined {
+  chooseVetoSave(
+    holder: EntityId, candidates: readonly EntityId[], bias?: (candidate: EntityId) => number,
+    /** ORW-305: called once per candidate with the named terms of its save score and the bar it had to clear (a record only). */
+    trace?: (candidate: EntityId, terms: { trust: number; reliability: number; bias: number }, threshold: number) => void,
+  ): EntityId | undefined {
     let best: EntityId | undefined;
     let bestScore = this.constants.thresholds.vetoSave;
     for (const c of candidates) {
       // #1937: an optional campaign bias (a `protect` campaign on the candidate pushes toward saving them, an
       // `evict` one away) — added to the save score before the threshold; absent ⇒ +0, byte-identical.
-      const score = this.vetoSaveScore(holder, c) + (bias?.(c) ?? 0);
+      const e = this.edge(holder, c);
+      const trust = e.trust;
+      const reliability = this.constants.RELIABILITY_WEIGHT * (e.reliability - this.constants.baseline.reliability);
+      const b = bias?.(c) ?? 0;
+      const score = (trust + reliability) + b; // = vetoSaveScore(holder, c) + bias, the same addition order
+      trace?.(c, { trust, reliability, bias: b }, this.constants.thresholds.vetoSave);
       if (score > bestScore) { bestScore = score; best = c; }
     }
     return best;

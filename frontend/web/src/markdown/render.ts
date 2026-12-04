@@ -8,7 +8,7 @@
 //               -> DOMPurify (defence in depth) -> top-level block strings
 import './classicGuards';
 import DOMPurify from 'dompurify';
-import { extractThinkingBlocks, hasUnclosedThinkTag, processWithThinking, squashOutsideCode, startsWithReasoningPrefix } from '@classic/markdown.js';
+import { extractThinkingBlocks, hasUnclosedThinkTag, processWithThinking, squashOutsideCode, startsWithReasoningLabel } from '@classic/markdown.js';
 
 export interface RenderedReply {
   /** Sanitised HTML, one string per top-level block, in order. Equal strings render identically (memoise on them). */
@@ -131,14 +131,16 @@ export function firstUnclosedOpener(text: string): number {
   return stack.length ? (stack[0] ?? -1) : -1;
 }
 
-const PREAMBLE_STARTS = ['thinking:', 'thinking process:', 'the user ', 'i need ', 'i should ', 'i will ', 'they are ', 'the question ', 'i can '];
+// ORW-1361 (main, 2026-12-01): in the game build only an explicit "Thinking:" / "Thinking Process:" label is reasoning; a reply that opens
+// "They are ..." or "I need ..." is story and renders as delivered. Same predicate as the classic chat.js (startsWithReasoningLabel).
+const PREAMBLE_STARTS = ['thinking:', 'thinking process:'];
 
 function plainPreambleWaiting(text: string): boolean {
   const trimmed = text.trimStart();
   // Too short to tell yet whether this is the start of a reasoning preamble: hold, so a label never flashes and vanishes.
   const low = trimmed.toLowerCase();
   if (low.length > 0 && low.length < 18 && PREAMBLE_STARTS.some((c) => c.length > low.length && c.startsWith(low))) return true;
-  if (!startsWithReasoningPrefix(trimmed)) return false;
+  if (!startsWithReasoningLabel(trimmed)) return false;
   const lines = trimmed.split('\n');
   for (let i = 1; i < lines.length; i++) {
     const l = (lines[i] ?? '').trim();

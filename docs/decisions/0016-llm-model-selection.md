@@ -23,7 +23,7 @@
 > **(The utility slug `qwen/qwen3.6-flash` named here is NOT served on OpenRouter and was corrected to
 > the served `qwen/qwen3.6-27b` on 2026-07-21 — see the note above.)** Everything else in this ADR stands: the narrator reasoning posture stays **`low`**
 > (GLM-4.7 is the same interleaved-thinking family), the portrait default is **unchanged**
-> (`google/gemini-3.1-flash-image` OOB; the Seedream follow-up remains a separate build), and the
+> (`google/gemini-3.1-flash-image` OOB; the Seedream provider is built as an OPTIONAL provider, #1156, used only when fal.ai is explicitly configured as the image model), and the
 > per-class reasoning budgets are the cost lever for the utility tier's reason-by-default behavior
 > (~266 reasoning tokens on a trivial call — the JSON classes run "off").
 > **Source:** a six-lane research sweep (mainstream-hosted + open-weight candidates, community/practitioner
@@ -104,17 +104,16 @@ then moved it to a hosted Qwen 3.6 Flash. Both are superseded on the exact slug 
 correction above. Self-hosting the same class on the operator's box — Qwen3-30B-A3B-Instruct @ Q6 via
 `llama-server`, `enable_thinking=False` at template-apply — remains a documented zero-cost option.)*
 
-### C. Portrait — Seedream v5 Lite Sequential via fal.ai · *follow-up build*
+### C. Portrait — Seedream v5 Lite Sequential via fal.ai · *built as an optional provider (#1156)*
 
 The #1140 fix is **reference-image conditioning**: generate one canonical headshot per houseguest, persist
 it, and regenerate *against* it so face + gender stay stable instead of re-rolling from text. Seedream v5
 Lite "Sequential" is the chosen model. It is **not on OpenRouter** (OpenRouter's newest Seedream is 4.5, and
 OpenRouter has **frozen** the `/chat/completions` image path the current Gemini portraits use — new image
-models live behind a separate `/api/v1/images` endpoint). So this requires a **new fal.ai provider client**
-(`fal-ai/bytedance/seedream/v5/lite/edit`; references via `image_urls`; ~$0.035/img). Tracked as a separate
-feature build; the OOB `image_model` stays `google/gemini-2.5-flash-image` until it lands.
+models live behind a separate `/api/v1/images` endpoint). So it uses a **fal.ai provider client**
+(`fal-ai/bytedance/seedream/v5/lite/edit`; references via `image_urls`; ~$0.035/img), now built as an optional provider (#1156), used only when explicitly configured; the OOB `image_model` is `openai/gpt-image-2.6-sunburst` (see the ORW-362 amendment below), with `google/gemini-3.1-flash-image` as the per-portrait fallback.
 
-### D. `tool_choice` force-call at critical beats · *follow-up build*
+### D. `tool_choice` force-call at critical beats · *built (the forced tool_choice rung; the lever is engine-signaled since #1411)*
 
 GLM-4.7 honoring `tool_choice` unlocks a capability DeepSeek V4 blocked: at the closed-set beats where a
 missed engine call is catastrophic (HOH result, nominations, veto, eviction), the FE can send
@@ -138,7 +137,7 @@ never sent* (2026-06-21 OpenRouter conformance audit); this build adds it, scope
   cannot disable thinking and leaks reasoning into the body, and scores ~15 % on multi-turn tool calls. Both
   fail this harness's hard gates regardless of price.
 
-## Consequences / follow-ups
+## Consequences and later builds
 
 - **Built with this ADR:** the narrator reasoning posture (`low`), the utility default (originally
   `z-ai/glm-4.7-flash`; **now `qwen/qwen3.6-27b`** per Decision B, corrected 2026-07-21), the
@@ -146,7 +145,7 @@ never sent* (2026-06-21 OpenRouter conformance audit); this build adds it, scope
   (`frontend/tests/test_adr0010_settings_ui.py`, `test_default_model_resolution.py`,
   `test_adr0010_admin_token_economy.py`). The narrator default-string swap (`deepseek/deepseek-v4-pro` →
   `z-ai/glm-4.7`) lands alongside (parallel work).
-- **Follow-up PRs:** (C) the fal.ai Seedream v5 Lite provider + the per-houseguest reference-persistence
+- **Later PRs (both built):** (C) the fal.ai Seedream v5 Lite provider (**built**, #1156: `frontend/src/orwell_fal_image.py`, `orwell_portraits.py`; opt-in, alongside the OpenRouter default) + the per-houseguest reference-persistence
   pipeline; (D) the `tool_choice` force-call at critical beats.
 - **Owed live verification** (features 0107/0108, real-model golden path): GLM reasoning never reaches the
   public bubble; `tool_choice` + thinking interop on the pinned provider; and an A/B of narration quality +
@@ -184,3 +183,24 @@ API), and **persisted stores keep whatever they carry** — nothing is migrated 
 - **Owed live verification:** narration quality and the tool-call rate on `deepseek-flash` vs the GLM-4.7
   incumbent (the A/B above) — this amendment only changes the default.
 
+## Amendment 2026-11-14 (ORW-362) — GPT Image 2.6 Sunburst is the portrait default
+
+**Config + one transport route; the engine/closed set is untouched.** Kevin's decision (2026-11-14): switch
+portraits from Nano Banana (`google/gemini-3.1-flash-image`) to OpenAI GPT Image 2.6 Sunburst
+(`openai/gpt-image-2.6-sunburst`), for ALL generated portraits (the one image route, `frontend/src/orwell_portraits.py`), at medium quality,
+which is the `image_quality` default. `DEFAULT_SETTINGS.image_model` now carries it.
+
+- **Route:** OpenRouter serves this model on its Image API only (`POST {base}/images`, no chat-completions
+  image output). `_generate_one` sends any OpenRouter model whose id starts `openai/gpt-image-` to
+  `_generate_via_openrouter_images` (`frontend/src/orwell_portraits.py`); every other OpenRouter image model
+  keeps the `/chat/completions` route. Body: `model`, `prompt`, `n: 1`, `aspect_ratio: "1:1"`,
+  `quality` (low/medium/high, anything else medium), `output_format: "png"`, and for a reference image
+  (re-shoot or player intake) `input_references` as a data-URL image part. The PNG is `data[0].b64_json`.
+- **Resolution:** the slug is not in the endpoint's chat model list, so `_resolve_model` accepts a
+  `openai/gpt-image-*` spec for the first enabled OpenRouter endpoint without a catalog probe (as a fal slug is).
+- **Spend:** `usage.cost` goes to the token ledger (call class `portrait`, provider `openrouter`); missing usage counts as 0.
+- **Fallback:** a non-200, empty data, missing/undecodable b64 or an exception (timeout included) records
+  `gpt-image-failed` with the reason (it shows red as before), then that one portrait is made with the first
+  resolvable `IMAGE_AUTODETECT_CANDIDATES` entry (Gemini) on the chat route. A billing or auth refusal (HTTP 401/402/403, ORW-397) skips the fallback entirely: the chat route would fail the same way, so the real status is recorded and the portrait returns nothing. One best-effort fallback attempt, no loop: it can still return nothing (the chat route may answer without an image, or fail), in which case the houseguest keeps the failed marker.
+- **Rollout / rollback:** the prompt is unchanged, so existing portraits are not re-shot. Roll back by setting
+  `image_model` to `google/gemini-3.1-flash-image`. Live behaviour is verified by the first real portraits after deploy.

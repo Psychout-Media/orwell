@@ -59,6 +59,9 @@ export function breakSeverityScale(deal: Deal, currentWeek?: number): number {
   return 1;
 }
 
+/** What caused a deal to break: a binding action on the board, or (0142 idea 4) the promisor's own deliberate choice to walk it back. */
+export type BreakCause = BindingAction["kind"] | "deliberate";
+
 /** Where reconciliation routes its consequences. All optional so status logic is testable in isolation. */
 export interface ReconcileSink {
   rel?: RelationshipModel;
@@ -71,20 +74,22 @@ export interface ReconcileSink {
   currentWeek?: number;
   /** Record a jury-management demerit: `wronged` will weigh `breaker`'s betrayal in their later lean. */
   juryDemerit?: (wronged: EntityId, breaker: EntityId, deal: Deal) => void;
+  /** 0194 follow-up: called once when a quiet break is LEARNED (`learnOfBreak`), so the wronged party's mood cause can be recorded. Engine-only; no rng. */
+  learned?: (wronged: EntityId, breaker: EntityId, deal: Deal) => void;
   /**
    * Record the witnessed reveal of a break into the wronged party's knowledge (returns its event id).
    * Receives the TRIGGERING action's `kind` (A7/E12) so the caller can seal ballot-tied attribution —
    * a break caused by a `vote-evict` must not name the breaker before the same terminal gate the
    * primary eviction reveal (E12) and the 0048 retrospective use, or it deanonymizes a sealed ballot.
    */
-  reveal?: (wronged: EntityId, breaker: EntityId, deal: Deal, actionKind: BindingAction["kind"]) => string | undefined;
+  reveal?: (wronged: EntityId, breaker: EntityId, deal: Deal, actionKind: BreakCause) => string | undefined;
   /**
    * #1963 — is this break SEALED (a break tied to a secret eviction ballot, E12/A7) AND observable through the wronged
    * party's behaviour? A sealed break must not be attributed to the breaker by ANY hidden fold the wronged party ACTS on
    * (an NPC's noms/votes/deals would otherwise name who voted against them). When the wronged party is the PLAYER nothing
    * acts on their hidden read (they form their own), so the engine keeps the full fold. Absent ⇒ never sealed ⇒ byte-identical.
    */
-  sealed?: (wronged: EntityId, breaker: EntityId, actionKind: BindingAction["kind"]) => boolean;
+  sealed?: (wronged: EntityId, breaker: EntityId, actionKind: BreakCause) => boolean;
   /**
    * #1963 — the houseguests the wronged party can SUSPECT for a sealed break (everyone who voted to evict them), so
    * the betrayal fold is shared across all of them instead of landing wholly on the real breaker. The breaker is always
@@ -92,7 +97,7 @@ export interface ReconcileSink {
    */
   suspects?: (wronged: EntityId, breaker: EntityId) => readonly EntityId[];
   /** Whether the wronged party witnesses/learns this break (default: true for a public ceremony break). */
-  witnessed?: (wronged: EntityId, breaker: EntityId, deal: Deal, actionKind: BindingAction["kind"]) => boolean;
+  witnessed?: (wronged: EntityId, breaker: EntityId, deal: Deal, actionKind: BreakCause) => boolean;
   /**
    * 0121 — the deal-depth layer (`ORWELL_DEAL_DEPTH`). When true, keeping a deal compounds via the
    * LOYALTY STREAK (consecutive kept deals with the same partner scale the honored fold, bounded) and a
@@ -100,6 +105,8 @@ export interface ReconcileSink {
    * ⇒ the plain `DEAL_IMPACTS.honored` and no reputation ⇒ byte-identical.
    */
   dealDepth?: boolean;
+  /** ORW-269 - a kept comp-throw whose promisor was seen fighting hard: the (small) suspicion fold, on the caller's own side stream. */
+  suspicion?: (promisor: EntityId, promisee: EntityId, deal: Deal) => void;
   /** 0121 — seed a hidden "keeps their word" reputation for the honorer (diffuses via gossip). */
   reputation?: (honorer: EntityId, other: EntityId, deal: Deal) => void;
   /**
@@ -136,6 +143,9 @@ export function formationAudienceScale(
   return Math.min(constants.maxScale, 1 + constants.perWitness * audienceSize);
 }
 
+/** 0142 (package): the extra betrayal-shock, as a share of the ordinary break, a broken package part costs the breaker with the party who relied on the bundle. */
+export const PACKAGE_BREAK_SCALE = 0.5;
+
 export class DealLedger {
   private deals: Deal[] = [];
   private seq = 0;
@@ -156,13 +166,16 @@ export class DealLedger {
     madeWeek?: number,
     duration?: { expiresWeek?: number; vague?: boolean },
     witnesses?: EntityId[],
+    third?: EntityId,
+    moreThirds?: readonly EntityId[],
+    evict?: readonly EntityId[],
   ): Deal {
     const deal: Deal = {
       id: `deal:${++this.seq}`,
       parties,
       kind,
       terms,
-      condition: conditionFor(kind, parties),
+      condition: conditionFor(kind, parties, third, moreThirds, evict),
       status: "open",
       ...(madeEventId ? { madeEventId } : {}),
       ...(madeWeek !== undefined ? { madeWeek } : {}),
@@ -181,12 +194,12 @@ export class DealLedger {
 
   /** All deals a given houseguest is party to (any status) — the player's own visibility scope. */
   forParty(id: EntityId): Deal[] {
-    return this.deals.filter((d) => d.parties.includes(id));
+    return this.deals.filter((d) => d.status !== "lapsed" && d.parties.includes(id));
   }
 
   /** Deals NOT involving the player (NPC↔NPC) — Vault-held, never an outward fact. */
   npcOnly(): Deal[] {
-    return this.deals.filter((d) => !d.parties.includes(PLAYER));
+    return this.deals.filter((d) => d.status !== "lapsed" && !d.parties.includes(PLAYER));
   }
 
   get all(): readonly Deal[] {
@@ -200,9 +213,37 @@ export class DealLedger {
    * its horizon endpoint (a week-scoped deal's eviction vote). A `final-two` keeps binding —
    * and keeps paying — until it is broken or the season ends. Engine-decided, never prose.
    */
+  /**
+   * ORW-597: the wronged party LEARNS of a quiet break (a pathway fired: the breaker's own public act against them, or catching the breaker lying to them).
+   * Applies the reaction the break withheld - the betrayal shock (scaled as at the break), the jury demerit, the formation witnesses' breach fact - once.
+   * Returns true when it learned something new. A sealed or never-broken deal, or one already learned, does nothing.
+   */
+  learnOfBreak(deal: Deal, sink: ReconcileSink = {}): boolean {
+    if (deal.status !== "broken" || deal.learned !== false || deal.secretVote || !deal.brokenBy) return false;
+    const breaker = deal.brokenBy;
+    const wronged = deal.parties.find((p) => p !== breaker);
+    if (!wronged) return false;
+    deal.learned = true;
+    deal.sealedBallot = false; // the quiet break's projection seal lifts: the wronged party now knows (a secret-vote break never gets here)
+    if (sink.rel && sink.rng) sink.rel.applyDirected(wronged, breaker, "betrayal", sink.rng, breakSeverityScale(deal, sink.currentWeek));
+    sink.juryDemerit?.(wronged, breaker, deal);
+    sink.learned?.(wronged, breaker, deal);
+    if (sink.dealsWitnesses && deal.formationWitnesses) for (const witness of deal.formationWitnesses) sink.revealToWitness?.(witness, breaker, deal);
+    return true;
+  }
+
   reconcile(action: BindingAction, sink: ReconcileSink = {}): Reconciliation {
     const broken: Deal[] = [];
     const kept: Deal[] = [];
+    // ORW-597: a breaker's own PUBLIC act against the person they quietly broke a deal with is how that person learns of it.
+    if (action.kind !== "vote-evict") {
+      for (const deal of this.deals) {
+        if (deal.status === "broken" && deal.learned === false && deal.brokenBy === action.actor) {
+          const wronged = deal.parties.find((p) => p !== action.actor);
+          if (wronged && action.targets.includes(wronged)) this.learnOfBreak(deal, sink);
+        }
+      }
+    }
     for (const deal of this.deals) {
       if (deal.status !== "open") continue;
       if (actionBreaks(deal, action)) {
@@ -217,8 +258,17 @@ export class DealLedger {
         // `applyBreak` below). A break from a PUBLIC action (nominate/replace) is never sealed.
         if (action.kind === "vote-evict" && action.actor !== PLAYER) deal.sealedBallot = true;
         if (wronged) this.applyBreak(deal, wronged, action.actor, action.kind, sink);
+        // 0142 idea 3 (package): a break of EITHER part also costs the package's reliability - the wronged party's read of the breaker takes a further, smaller betrayal-grade hit (they staked two promises on
+        // one word). Not for a sealed ballot (the extra hit would single the breaker out, #1963). The sibling part stays open and is adjudicated on its OWN condition.
+        if (wronged && deal.packageId && !deal.sealedBallot && sink.rel && sink.rng && sink.dealDepth) {
+          sink.rel.applyDirected(wronged, action.actor, "betrayal", sink.rng, breakSeverityScale(deal, sink.currentWeek) * PACKAGE_BREAK_SCALE);
+        }
       } else if (actionHonors(deal, action)) {
         this.applyHonor(deal, action.actor, sink);
+        if (deal.kind === "comp-throw" && action.kind === "compete" && action.effortHard === true) {
+          const promisee = deal.parties.find((x) => x !== action.actor);
+          if (promisee) sink.suspicion?.(action.actor, promisee, deal);
+        }
         // The horizon (E43): a safety/vote promise runs through ITS week's eviction; the vote is
         // the endpoint where it resolves kept. Season-scoped kinds stay open (and stay binding).
         // 0121: an ACTIVE-obligation deal (comp-throw / veto-save) resolves the MOMENT the promised
@@ -247,6 +297,7 @@ export class DealLedger {
    */
   expireWeekScoped(currentWeek: number): Deal[] {
     const resolved: Deal[] = [];
+    const untested: Deal[] = [];
     for (const deal of this.deals) {
       if (deal.status !== "open") continue;
       // 0109 / #1993: an explicit negotiated term OVERRIDES the kind-implied horizon (a `safety` deal promised
@@ -255,11 +306,51 @@ export class DealLedger {
         && horizonOf(deal.kind) === "week" && deal.madeWeek !== undefined && deal.madeWeek < currentWeek;
       const negotiatedTermPassed = deal.expiresWeek !== undefined && currentWeek > deal.expiresWeek;
       if (kindHorizonPassed || negotiatedTermPassed) {
+        // 0142 (coordinator ruling on #2405): a `conditional` pact still OPEN when its term ends was never TESTED (a tested one resolves at the vote: kept if honored, broken if not), so nobody kept
+        // anything. It is NOT marked `kept` (that status earns goodwill / "keeps their word" reads) and folds nothing either way: it LAPSES (status "lapsed", out of the live ledger, kept in the saved list - ORW-316; the formation event stays in the record).
+        if (deal.kind === "conditional" || (deal.kind === "information" && !deal.delivered)) { untested.push(deal); continue; }
         deal.status = "kept";
         resolved.push(deal);
       }
     }
+    // ORW-316: LAPSE, never delete. The old `this.deals.filter(...)` removed these entries, and the non-degradation checkpoint (`sessionCoreIsSuperset`: `deals` is append-only by id) then refused the
+    // week-roll advance as a "degradation" on every attempt - the game froze at the end of the first eviction whenever an untested conditional / undelivered information deal was open (found live 2026-11-12).
+    for (const d of untested) d.status = "lapsed";
     return resolved;
+  }
+
+  /**
+   * ORW-1123 - the season is over (the crown): close every deal still open, once. A season-scoped promise (final-two, target-other, protect-third) binds "until broken or the
+   * season ends"; nothing closed it at the end, so the one promise that was fully honoured (two partners who reached the final two together) stayed "open" forever and no
+   * season-scoped deal ever ended kept. Now: a deal never broken whose parties both reached the final two ran its whole course, so it is KEPT; an untested one (a conditional
+   * pact, an undelivered information promise) or one with a party who is not a finalist LAPSES (neutral). Status only, the same as `expireWeekScoped`'s kept-at-term (the
+   * season is over: there is no play left for a reputation or favor fold to act on). Pure over the ledger; no rng. Returns what it closed.
+   */
+  settleAtSeasonEnd(finalists: readonly EntityId[]): { kept: Deal[]; lapsed: Deal[] } {
+    const kept: Deal[] = [], lapsed: Deal[] = [];
+    const fin = new Set(finalists);
+    for (const deal of this.deals) {
+      if (deal.status !== "open") continue;
+      const untested = deal.kind === "conditional" || (deal.kind === "information" && !deal.delivered);
+      if (!untested && deal.parties.every((p) => fin.has(p))) { deal.status = "kept"; kept.push(deal); }
+      else { deal.status = "lapsed"; lapsed.push(deal); }
+    }
+    return { kept, lapsed };
+  }
+
+  /**
+   * 0142 idea 4 - a QUIET, DELIBERATE break: the promisor `breaker` chose to walk the deal back (`dealTemptation.ts`). Shares `applyBreak` with `reconcile`, so the fallout is the ordinary one
+   * (betrayal-shock, loyalty-streak reset, jury demerit, the reveal and witness sinks). The deal's `sealedBallot` is set so `dealView` keeps showing it OPEN to the wronged party: the player learns
+   * only through the existing witness pathways or the 0048 unseal. The caller supplies a `reveal` sink that keeps the event Vault-side. Returns the wronged party, or undefined when nothing was broken.
+   */
+  breakDeliberately(deal: Deal, breaker: EntityId, sink: ReconcileSink = {}): EntityId | undefined {
+    if (deal.status !== "open" || !deal.condition.promisors.includes(breaker)) return undefined;
+    const wronged = deal.parties.find((p) => p !== breaker);
+    if (!wronged) return undefined;
+    deal.status = "broken";
+    deal.sealedBallot = true;
+    this.applyBreak(deal, wronged, breaker, "deliberate", sink);
+    return wronged;
   }
 
   /** The kept-promise fold (E43/E54): the protected party registers the demonstrated loyalty. 0121: with
@@ -294,13 +385,20 @@ export class DealLedger {
     deal: Deal,
     wronged: EntityId,
     breaker: EntityId,
-    actionKind: BindingAction["kind"],
+    actionKind: BreakCause,
     sink: ReconcileSink,
   ): void {
+    if (sink.currentWeek !== undefined) deal.brokenWeek = sink.currentWeek; // ORW-697
+    deal.brokenBy = breaker; // Theme 3 / 0175: who broke it (the bond record folds the wronged party's resentment toward them). Absent on older saves.
     // 0026 + 0109: the wronged party's hidden read of the breaker takes the large, slow-decaying
     // betrayal hit — SCALED by how much negotiated life the deal had left (a near/at-end or vague break
     // hurts less; a freshly-renewed one more). No duration / no week ⇒ scale 1 ⇒ byte-identical to 0039.
     const sealed = sink.sealed?.(wronged, breaker, actionKind) ?? false;
+    // ORW-597: the wronged side reacts only once they LEARN of the break. A public act is learned at once; a quiet deliberate break waits for a pathway
+    // (`learnOfBreak`); a sealed ballot is never learned by name (the shared shock below is all the evictee can know).
+    const learned = !sealed && actionKind !== "deliberate";
+    deal.learned = learned;
+    if (sealed) deal.secretVote = true;
     if (sink.rel && sink.rng) {
       const severity = breakSeverityScale(deal, sink.currentWeek);
       if (sealed) {
@@ -309,7 +407,7 @@ export class DealLedger {
         // of them and carries only its share. Ordered for determinism.
         const pool = [...new Set([...(sink.suspects?.(wronged, breaker) ?? []), breaker])].sort();
         for (const suspect of pool) sink.rel.applyDirected(wronged, suspect, "betrayal", sink.rng, severity / pool.length);
-      } else {
+      } else if (learned) {
         sink.rel.applyDirected(wronged, breaker, "betrayal", sink.rng, severity);
       }
     }
@@ -317,8 +415,8 @@ export class DealLedger {
     if (sink.dealDepth) this.streaks.delete(`${breaker}->${wronged}`);
     // 0014: a discrete jury-management demerit (weighs that juror's later lean against the breaker). NOT for a sealed
     // break (#1963): it names the breaker, so a juror's later lean would unseal the ballot; the evictee's blame for a
-    // sealed ballot is the possibly-wrong deduction (0110), never the true voter.
-    if (!sealed) sink.juryDemerit?.(wronged, breaker, deal);
+    // sealed ballot is the possibly-wrong deduction (0110), never the true voter. ORW-597: and not before the wronged party learns of it.
+    if (learned) sink.juryDemerit?.(wronged, breaker, deal);
     // 0002: the wronged party learns it as a witnessed event when they see/learn the break. `actionKind`
     // threads through so the sink can seal a `vote-evict`-triggered reveal (A7/E12) rather than name the
     // breaker while the ballot that produced it is still sealed.
@@ -332,7 +430,7 @@ export class DealLedger {
     // (#1963/E12, BDD audit D1): the reveal names the breaker, so telling the formation witnesses who broke a deal
     // by a secret evict ballot would let them infer who cast that sealed vote — the same reason the jury demerit and
     // the wronged party's own reveal are suppressed above.
-    if (!sealed && sink.dealsWitnesses && deal.formationWitnesses && deal.formationWitnesses.length > 0) {
+    if (learned && sink.dealsWitnesses && deal.formationWitnesses && deal.formationWitnesses.length > 0) {
       for (const witness of deal.formationWitnesses) {
         sink.revealToWitness?.(witness, breaker, deal);
       }

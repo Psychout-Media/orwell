@@ -31,8 +31,8 @@ payload, never a second public channel; bind-before-subscribe.
 The ``layout`` channel leg is now WIRED (#1293): it rides the same per-session ``session_events`` bus
 and its per-device ``patch_layout(user, deviceId, …)`` re-key has merged, so ``_run_layout_channel`` /
 ``_handle_layout`` below are live (per-device LWW, ADR 0017 §5 — geometry is per-device, only game
-state syncs). The route is registered but the client only ATTEMPTS the upgrade when the
-``ORWELL_WS_TRANSPORT`` flag is on — **default ON** since 2026-07-10 (#1357).
+state syncs). The route is registered; the client ATTEMPTS the upgrade in the game build, which is WebSocket-only
+(ORW-44, 2026-11-12: the ``ORWELL_WS_TRANSPORT`` rollback flag is gone).
 """
 from __future__ import annotations
 
@@ -48,6 +48,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from src import agent_runs
 from src import session_events
+from src import turn_inflight as _turn_inflight  # ORW-461: the update hold + the admission count
 from src import orwell_game_session as ogs
 
 logger = logging.getLogger(__name__)
@@ -55,6 +56,10 @@ logger = logging.getLogger(__name__)
 # Socket-level heartbeat: mirror ``session_events._HEARTBEAT_S`` (§1.2). The server sends
 # ``{"t":"ping"}`` on this cadence; a live client replies ``{"t":"pong"}``.
 _HEARTBEAT_S = 20.0
+
+# ORW-542: the most an edge frame waits on its engine state read. The state channel is one serial loop, and the engine can be busy for minutes (cast authoring), so an
+# unbounded read held every later edge - including the sender's own `run-started` - and the reply never reached the live tab. Past this the edge goes out with the last known beat.
+_EDGE_STATE_READ_S = 2.5
 
 # The sanctioned binding-decision kinds — the socket-native ``decision`` up-frame is the C20 confirm
 # path over the WS (ADR 0003 §4): it posts the player's EXPLICIT selection engine-direct, so prose can
@@ -66,6 +71,15 @@ from src.orwell_engine import DECISION_KINDS as _DECISION_KINDS  # ONE source (o
 
 
 # ── monkeypatchable seams (kept module-level so tests can swap them without a booted app) ──────────
+
+def _server_build() -> str:
+    """The deployed build id (short SHA) for the hello ack (ORW-1342); never raises."""
+    try:
+        from src.orwell_version import get_build
+        return str(get_build() or "")
+    except Exception:
+        return ""
+
 
 def _auth_disabled() -> bool:
     """True when the operator turned auth off (``AUTH_ENABLED=false``). Mirrors the parse the rest of
@@ -351,12 +365,81 @@ def _ws_owns(user: Optional[str], session_id: str) -> bool:
     return row.owner == user
 
 
+# ORW-941: the turns admitted and still RUNNING, per user (clientMsgId -> admitted at), so a double send of the same turn never starts a second run alongside it. The entry is dropped
+# when that run ends; from then on the persisted row is the record (ORW-1223 `_persisted_turn`: an answered line, or one stored in another chat, is never run again). Bounded, with a
+# TTL as a safety net.
+_ADMITTED_TURNS: "dict[tuple, float]" = {}
+_ADMITTED_TTL_S = 30 * 60
+_ADMITTED_RUNS: "dict[tuple, str]" = {}   # ORW-1379: the live admitted turn's run id, for a duplicate ack
+_ADMITTED_MAX = 4096
+
+
+def _admitted_before(user, client_msg_id: str) -> bool:
+    import time as _t
+    at = _ADMITTED_TURNS.get((user, client_msg_id))
+    return at is not None and _t.time() - at < _ADMITTED_TTL_S
+
+
+def _forget_admitted(user, client_msg_id: str) -> None:
+    _ADMITTED_TURNS.pop((user, client_msg_id), None)
+    _ADMITTED_RUNS.pop((user, client_msg_id), None)
+
+
+def _note_admitted(user, client_msg_id: str) -> None:
+    import time as _t
+    now = _t.time()
+    _ADMITTED_TURNS[(user, client_msg_id)] = now
+    if len(_ADMITTED_TURNS) > _ADMITTED_MAX:
+        for k, v in sorted(_ADMITTED_TURNS.items(), key=lambda kv: kv[1])[: len(_ADMITTED_TURNS) - _ADMITTED_MAX]:
+            _ADMITTED_TURNS.pop(k, None)
+        for k in [k for k, v in _ADMITTED_TURNS.items() if now - v >= _ADMITTED_TTL_S]:
+            _ADMITTED_TURNS.pop(k, None)
+
+
+def _persisted_turn(user: Optional[str], client_msg_id: str) -> Optional[dict]:
+    """ORW-1223: the player line this user already stored under ``client_msg_id``, in ANY of their chats, with the reply that answered it.
+
+    The in-process ``_ADMITTED_TURNS`` forgets a turn when its run ends (and on every restart), so a browser that re-sent an
+    answered message 30 minutes and one restart later (its outbox record was keyed to the chat the window showed, not the chat
+    the turn ran in) started a second run in a different chat (prod 12-01 01:30Z, and 11-28 00:39Z). The persisted row is the
+    durable record of "already handled". Returns ``{"sessionId", "id", "seq", "reply": {"id", "seq"} | None}`` or None. Fail-soft:
+    a DB error returns None (the turn runs, as before)."""
+    if not client_msg_id:
+        return None
+    try:
+        from sqlalchemy import text as _sql
+        from core.database import SessionLocal
+        db = SessionLocal()
+        try:
+            owner_clause = "" if (_auth_disabled() or not user) else " AND s.owner = :owner"
+            row = db.execute(_sql(
+                "SELECT m.session_id, m.id, m.seq FROM chat_messages m JOIN sessions s ON s.id = m.session_id"
+                " WHERE m.client_msg_id = :cmid AND m.role = 'user'" + owner_clause +
+                " ORDER BY m.timestamp ASC LIMIT 1"), {"cmid": client_msg_id, "owner": user}).first()
+            if row is None:
+                return None
+            reply = None
+            if row[2] is not None:
+                rep = db.execute(_sql(
+                    "SELECT id, seq FROM chat_messages WHERE session_id = :sid AND role = 'assistant' AND seq > :seq"
+                    " ORDER BY seq ASC LIMIT 1"), {"sid": row[0], "seq": row[2]}).first()
+                if rep is not None:
+                    reply = {"id": rep[0], "seq": rep[1]}
+            return {"sessionId": row[0], "id": row[1], "seq": row[2], "reply": reply}
+        finally:
+            db.close()
+    except Exception:
+        logger.debug("[ws] persisted-turn lookup failed for %s", client_msg_id, exc_info=True)
+        return None
+
+
 async def _engine_state(user: Optional[str]) -> dict:
     """The user's Vault-free game state (``started`` + ``beatSeq``), fail-soft to ``{}`` so a
     handshake never crashes on an engine hiccup (it just resolves the pre-game / per-tab branch)."""
     try:
         from src import orwell_engine
-        st = await orwell_engine.get_game_state(user=user)
+        # ORW-166: the polled (<=400 ms, single-flight, mutation-invalidated) read - every bus edge and handshake used to hit the engine afresh just to read beatSeq, and a burst of edges queued behind the narrator's own calls.
+        st = await orwell_engine.get_game_state_polled(user=user)
         return st if isinstance(st, dict) else {}
     except Exception:
         logger.debug("[ws] engine state fetch failed for user=%s", user, exc_info=True)
@@ -448,6 +531,12 @@ async def ws_session(websocket: WebSocket) -> None:
         send_lock = asyncio.Lock()
 
         async def send(frame: dict) -> None:
+            if isinstance(frame, dict) and frame.get("t") == "error":
+                # ORW-941: never refuse silently. Casting turns were refused `stale-beat` with no log line, so the dev journal showed nothing for 18 minutes. One metadata line per
+                # refusal: the frame being answered, its cid, the code, and expected vs current beatSeq (never any message text).
+                _d = frame.get("d") if isinstance(frame.get("d"), dict) else {}
+                logger.info("[ws] refused frame=%s cid=%s code=%s expectedBeatSeq=%s beatSeq=%s user=%s", sock.get("frame_t"), frame.get("cid"), _d.get("code"),
+                            sock.get("frame_expected"), _d.get("beatSeq", sock.get("beatSeq")), user)
             async with send_lock:
                 await websocket.send_text(json.dumps(frame))
 
@@ -489,11 +578,12 @@ async def ws_session(websocket: WebSocket) -> None:
             # terminal-but-buffered (within the 180s evict grace) and MUST still replay the whole turn
             # (ADR 0012 / the has_run fix). No run at all → nothing to mirror; tell the client so it can
             # do a normal history load (spec §3.6).
-            if not agent_runs.has_run(canonical):
+            run = agent_runs.current(canonical)   # ORW-1379: one run object for the ack, the tail and the `done` stamp
+            if run is None:
                 await send({"t": "ack", "ch": "chat", "cid": cid,
                             "d": {"fromSeq": from_seq, "headSeq": -1, "hasRun": False}})
                 return
-            head = agent_runs.head_seq(canonical)
+            head = len(run.buffer) - 1
             # Clamp an over-shot cursor to the buffer so a live event with a real seq < from_seq is not
             # skipped by the de-dup (spec §3.1 "clamped to the buffer if it over-shot").
             start = max(0, from_seq)
@@ -501,14 +591,22 @@ async def ws_session(websocket: WebSocket) -> None:
                 start = head + 1
             # `runId` (#1087): name the run this subscribe attaches to, so the client can later
             # recognize a ring-replayed `run-started` edge for the SAME run as stale (reconcile-by-id).
+            # ORW-1235: `running` says the reply is still being written. With a game reply held until checked a joining / reloading window gets no delta to learn that from,
+            # so the client shows its waiting state off this flag (a finished-but-buffered run is False: it replays straight to its reply).
             await send({"t": "ack", "ch": "chat", "cid": cid,
                         "d": {"fromSeq": start, "headSeq": head, "hasRun": True,
-                              "runId": agent_runs.run_id(canonical)}})
+                              "runId": run.run_id, "running": run.status == "running"}})
             seq = start
             try:
-                async for raw in agent_runs.subscribe(canonical, from_seq=start):
-                    await send({"t": "event", "ch": "chat", "seq": seq, "d": _sse_to_payload(raw)})
+                async for raw in agent_runs.subscribe(canonical, from_seq=start, run=run):
+                    d = _sse_to_payload(raw)
+                    if d.get("done"):
+                        d["runId"] = run.run_id   # ORW-1379: the client ignores another run's late end-of-run signal
+                    await send({"t": "event", "ch": "chat", "seq": seq, "d": d})
                     seq += 1
+                # ORW-1379: the sender's Stop button lasts until the end-of-run signal, so a run that ended without one still sends it.
+                if run.status != "running" and not any(ev.startswith("data: [DONE]") for ev in run.buffer):
+                    await send({"t": "event", "ch": "chat", "seq": seq, "d": {"done": True, "runId": run.run_id}})
             except (asyncio.CancelledError, WebSocketDisconnect, RuntimeError):
                 return
             except Exception:
@@ -520,6 +618,7 @@ async def ws_session(websocket: WebSocket) -> None:
             (Vault Wall trivially intact); the client re-reads its own Vault-free projection on the
             edge, exactly as the deleted 20/25s poll did, now edge-triggered."""
             canonical = sock["canonical"]
+            _read_inflight: list = []   # ORW-706: the edge read still unanswered, if any (one per channel)
             try:
                 async for raw in session_events.subscribe(canonical):
                     reason = _sse_event_name(raw)
@@ -528,7 +627,21 @@ async def ws_session(websocket: WebSocket) -> None:
                     # HUD/status re-read.
                     if reason in (None, "connected", "keepalive", "layout-changed"):
                         continue
-                    st = await _engine_state(user)
+                    # ORW-366: read the run identity BEFORE the (slow, during casting genesis) engine-state await
+                    # so the edge names the run that raised it, not whichever run exists seconds later.
+                    _rid_at_edge = agent_runs.run_id(canonical) if reason == "run-started" else None
+                    # ORW-706: the bound is paid ONCE per busy spell, not once per edge. Casting genesis publishes a burst of game-updated edges; with every
+                    # edge waiting its own 2.5 s on the same hung read the sender's run-started edge sat behind the whole burst (minutes). While an earlier
+                    # read is still unanswered the edge goes out at once with the last known beat.
+                    if _read_inflight and not _read_inflight[0].done():
+                        st = {}
+                    else:
+                        _fut = asyncio.ensure_future(_engine_state(user))
+                        _read_inflight[:] = [_fut]
+                        try:
+                            st = await asyncio.wait_for(asyncio.shield(_fut), timeout=_EDGE_STATE_READ_S)
+                        except asyncio.TimeoutError:
+                            st = {}   # ORW-542: a busy engine must not hold the edge; send it with the last known beat
                     bs = _beat_seq_of(st)
                     if bs is not None:
                         sock["beatSeq"] = bs
@@ -539,7 +652,7 @@ async def ws_session(websocket: WebSocket) -> None:
                         # source). A ring-REPLAYED edge for a finished-but-buffered run resolves to
                         # that same run's id, which is exactly what lets the client skip it; an
                         # evicted run resolves to None and the client falls back to its boolean guard.
-                        rid = agent_runs.run_id(canonical)
+                        rid = _rid_at_edge  # review of #2661: the pre-read only; a None (evicted / not yet registered) omits runId rather than naming a later run
                         if rid is not None:
                             d["runId"] = rid
                     await send({"t": ch, "ch": ch, "d": d})
@@ -611,6 +724,7 @@ async def ws_session(websocket: WebSocket) -> None:
             await send({"t": "ack", "cid": cid, "d": {
                 "canonicalId": canonical, "adopted": adopted,
                 "beatSeq": sock["beatSeq"], "live": live,
+                "build": _server_build(),   # ORW-1342: lets the page tell a deploy restart from a plain drop
             }})
             return True
 
@@ -681,20 +795,81 @@ async def ws_session(websocket: WebSocket) -> None:
             if not _ws_owns(user, sock["canonical"]):
                 await send({"t": "error", "ch": "chat", "cid": cid, "d": {"code": "forbidden"}})
                 return
-            if await _cas_stale_beat(cid, d.get("expectedBeatSeq")) is None:
-                return  # stale-beat error already sent, no write
+            # ORW-941: a TURN is never refused for a stale beatSeq (the token is advisory for turns; protocol §3.5 as amended). During casting the background write-backs move the
+            # engine's beatSeq with no edge to the page, so a refusing CAS dropped casting turns (a single client retry lost the race to a write burst). A chat turn is not a closed-set
+            # write: it queues behind any live run, the narrator reads fresh state, and every engine write inside it carries its own CAS. The ack hands the page the current beatSeq.
+            # `decision` frames keep the refusing CAS (`_cas_stale_beat`).
+            _st = await _engine_state(user)
+            _cur = _beat_seq_of(_st)
+            if _cur is not None:
+                sock["beatSeq"] = _cur
+            _exp = d.get("expectedBeatSeq")
+            if isinstance(_exp, int) and not isinstance(_exp, bool) and _cur is not None and _exp != _cur:
+                logger.info("[ws] turn admitted with a stale beatSeq cid=%s expectedBeatSeq=%s beatSeq=%s user=%s", cid, _exp, _cur, user)
             if _turn_stream_factory is None:
                 await send({"t": "error", "ch": "chat", "cid": cid, "d": {"code": "turn-relay-unwired"}})
                 return
+            # ORW-461: the one admission gate. While an update holds new turns (the updater's `turns-hold` file) the turn is REFUSED here, before anything starts, with a retryable
+            # `update-holding`: nothing was written, so the client re-sends the same clientMsgId unchanged once the restart is over (no double send is possible). A turn that passes is
+            # counted as in flight from this line (atomically with the check) until its stream registers, so the updater's "0 in flight" can never miss it.
+            _tok = d.get("clientMsgId") if isinstance(d.get("clientMsgId"), str) else None
+            # ORW-941: idempotent by clientMsgId. While an admitted turn's run is live, a client retry or an old client's double send of the SAME turn is acked again
+            # (`duplicate`, the sender tails the run already going) and never starts a second run.
+            if _tok and _admitted_before(user, _tok):
+                logger.info("[ws] duplicate turn acked without a run cid=%s clientMsgId=%s user=%s", cid, _tok, user)
+                await send({"t": "ack", "ch": "chat", "cid": cid, "d": {"accepted": True, "duplicate": True, "beatSeq": sock.get("beatSeq"), "runId": _ADMITTED_RUNS.get((user, _tok))}})
+                return
+            # ORW-1223: idempotent across runs, restarts and chats. A clientMsgId this user already stored is handled: when it was answered, or it was stored in ANOTHER
+            # chat, the repeat is acked `duplicate` + `finished` (with where the line and its reply live) and never starts a run. A line stored in THIS chat with no reply
+            # yet (its run died with a restart) keeps the B15 retry: it runs again and adopts the recorded line.
+            _done = _persisted_turn(user, _tok) if _tok else None
+            if _done is not None and (_done.get("reply") is not None or _done.get("sessionId") != sock["canonical"]):
+                logger.info("[ws] duplicate turn (already stored) acked without a run cid=%s clientMsgId=%s stored_in=%s answered=%s socket=%s user=%s",
+                            cid, _tok, _done.get("sessionId"), _done.get("reply") is not None, sock["canonical"], user)
+                await send({"t": "ack", "ch": "chat", "cid": cid, "d": {
+                    "accepted": True, "duplicate": True, "finished": True, "sessionId": _done.get("sessionId"),
+                    "messageId": _done.get("id"), "seq": _done.get("seq"), "reply": _done.get("reply"), "beatSeq": sock.get("beatSeq")}})
+                return
+            _adm_key = _tok or (str(cid) if cid is not None else f"ws-{id(frame)}")
+            _held_until = _turn_inflight.check_and_admit(_adm_key)
+            if _held_until is not None:
+                await send({"t": "error", "ch": "chat", "cid": cid,
+                            "d": {"code": "update-holding", "retryAfterMs": _turn_inflight.HOLD_RETRY_AFTER_MS, "untilMs": int(_held_until * 1000)}})
+                return
+            # ORW-491: the admission is handed to the queued run. It stays counted for as long as that run is alive (a turn queued behind a long one outlives the TTL), whatever
+            # key it was admitted under, and is released by the run's own end on every path (finished, failed, cancelled while queued, session delete). The registration
+            # (chat_routes admit_end) still releases it earlier by token when the stream registers; the release by stamp is then a no-op.
+            _adm_stamp = _turn_inflight.admit_pin(_adm_key)
+            _run_started = False
             try:
+                # ORW-1218: the admission read above is the freshest engine beat there is, and the FE's own CAS token (`_LAST_BEAT_SEQ`) was never told about it, so the turn's first engine write carried
+                # the number from before casting finished and drew a `stale-beat` 409. Hand the token the fresh read, unless a run is live (its own writes are mid-flight against the token it holds).
+                if not agent_runs.is_active(sock["canonical"]):
+                    from routes.chat_helpers import _refresh_beat_seq
+                    _refresh_beat_seq(user, _st)
                 producer = _turn_stream_factory(d, sock["canonical"], user)
                 # queue-don't-cancel for GAME turns (ADR 0012 / 0064-C) — two windows serialize behind
                 # one canonical run; the result fans out as chat ``event`` frames (not inline on cid).
-                agent_runs.start(sock["canonical"], producer, queue=True)
+                if _tok:
+                    _note_admitted(user, _tok)   # before the start: a run that ends at once still forgets it
+
+                def _on_finish(k=_adm_key, st=_adm_stamp, tok=_tok):
+                    _turn_inflight.admit_release_pinned(k, st)
+                    if tok:
+                        _forget_admitted(user, tok)   # ORW-941: the run is over; a later re-send runs again (data-layer idempotent)
+                run = agent_runs.start(sock["canonical"], producer, queue=True, on_finish=_on_finish)
+                _run_started = True
+                _rid = getattr(run, "run_id", None)   # ORW-1379: the sender's Stop and its end-of-run signal name this run
+                if _tok and _rid:
+                    _ADMITTED_RUNS[(user, _tok)] = _rid
                 session_events.publish(sock["canonical"], "run-started")
-                await send({"t": "ack", "ch": "chat", "cid": cid, "d": {"accepted": True}})
+                await send({"t": "ack", "ch": "chat", "cid": cid, "d": {"accepted": True, "beatSeq": sock.get("beatSeq"), "runId": _rid}})  # ORW-941: the page catches up to the current beatSeq
             except Exception as e:
                 logger.warning("[ws] turn relay failed: %s", e)
+                if not _run_started:
+                    _turn_inflight.admit_release_pinned(_adm_key, _adm_stamp)   # never became a run: release it now (a started run releases itself)
+                    if _tok:
+                        _forget_admitted(user, _tok)
                 await send({"t": "error", "ch": "chat", "cid": cid, "d": {"code": "turn-failed"}})
 
         async def _handle_decision(frame: dict) -> None:
@@ -709,6 +884,7 @@ async def ws_session(websocket: WebSocket) -> None:
             from src import orwell_engine
             # CON-4 / F5 / DB1/DB2: import shared helpers from orwell_routes so the WS runs
             # the EXACT same seams the HTTP handler runs (fix #1866).
+            from routes.chat_helpers import _refresh_beat_seq
             from routes.orwell_routes import (
                 _post_decision_tail,
                 _recent_decision_failure,
@@ -744,7 +920,16 @@ async def ws_session(websocket: WebSocket) -> None:
                 # ── Shared post-submit tail (fix #1866) — runs the EXACT same seams the HTTP
                 # orwell_decision handler runs (F14 post-goodbye advance, pending cache,
                 # publish, DB2 clear).
-                await _post_decision_tail(decision, res, user, decision.get("kind"), idem)
+                # ORW-298: the FE's server-side last-seen beatSeq (the CAS token the NEXT progression call,
+                # e.g. /ceremony-continue, attaches) must follow this commit exactly as the HTTP handler does.
+                # Without it the token stayed one commit behind, so the first Continue press after a WS-submitted
+                # decision was refused stale-beat and silently "reconciled" into a no-op.
+                _refresh_beat_seq(user, res if isinstance(res, dict) else {})
+                res = await _post_decision_tail(decision, res, user, decision.get("kind"), idem)
+                _refresh_beat_seq(user, res if isinstance(res, dict) else {})
+                _tb = _beat_seq_of(res if isinstance(res, dict) else {})
+                if _tb is not None:
+                    sock["beatSeq"] = _tb
                 await send({"t": "ack", "ch": "chat", "cid": cid, "d": {"accepted": True}})
                 # Fan a state edge so every window re-reads the moved board (§4).
                 await send({"t": "state", "ch": "state", "d": {"beatSeq": sock["beatSeq"], "reason": "decision"}})
@@ -752,11 +937,14 @@ async def ws_session(websocket: WebSocket) -> None:
             except orwell_engine.EngineToolError as e:
                 if _is_stale_beat(e):
                     # CON-4: stale-beat CAS refusal — a concurrent window already moved the
-                    # board. Reconcile silently (like the HTTP handler does) and return
+                    # board. Reconcile (like the HTTP handler does) and return
                     # current state via a state edge, NOT an error frame.
+                    # ORW-941: never refuse silently - one metadata line (the frame, its cid, expected vs current beatSeq).
+                    logger.info("[ws] refused frame=decision cid=%s code=stale-beat expectedBeatSeq=%s beatSeq=%s user=%s (reconciled with a state edge)",
+                                cid, expected, getattr(e, "beat_seq", None), user)
                     try:
                         from routes.chat_helpers import _handle_stale_beat
-                        await _handle_stale_beat(user, e)
+                        await _handle_stale_beat(user, e, caller="ws_decision")
                         _cur = await orwell_engine.get_game_state(user=user)
                         orwell_engine.remember_pending(_cur, user=user)
                         session_events.publish(sock["canonical"], "game-updated")
@@ -834,6 +1022,9 @@ async def ws_session(websocket: WebSocket) -> None:
                     await send({"t": "error", "d": {"code": "bad-frame"}})
                     continue
                 t = frame.get("t")
+                sock["frame_t"] = t   # ORW-941: what a refusal sent while handling this frame answers (the handlers run inline, one frame at a time)
+                _fd = frame.get("d") if isinstance(frame.get("d"), dict) else {}
+                sock["frame_expected"] = _fd.get("expectedBeatSeq")
                 if t in ("hello", "bind"):
                     keep = await _handle_hello(frame)
                     if not keep:

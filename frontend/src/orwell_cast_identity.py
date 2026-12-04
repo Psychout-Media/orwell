@@ -19,14 +19,23 @@ drives the MATH of how they play.
 
 Design: the orchestrator (`seed_cast_identity`) takes INJECTED `llm_fn` + `write_fn`, so the whole pipeline
 is unit-testable without a live model or engine. `kickoff_identity` wires the real deps and runs it in the
-BACKGROUND — game start never blocks on it, and a missing/failed model is a silent no-op (the engine's
-deterministic weighted floor, PR #527, simply stands — graceful degradation). This module never seals
-anything; the engine owns the wall + the guarantee.
+BACKGROUND — game start never blocks on it. A missing model leaves the engine's deterministic weighted deal
+(PR #527) standing (graceful degradation). A FAILED model call or an unusable reply is retried a few times with
+backoff (ORW-1471, bounded by the ``_IDENTITY_*`` constants below, and cancelled with the caller's own timeout)
+before the engine's deal stands, and the failure is RECORDED naming which thing happened (model call failed, reply
+unusable, write-back failed or refused), never a silent no-op. This module never seals anything; the engine owns
+the wall + the guarantee.
+
+NONBINARY (ORW-1471): the prompt gives the model the real age-specific rates, not an allowance. The ENGINE decides
+whether a cast has a nonbinary houseguest and who, on its own seeded sub-stream (src/engine/diversity.ts); a
+proposal of nonbinary is accepted only for a houseguest the engine's roll allows.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import time
 from typing import Awaitable, Callable, Optional
 
 try:  # the structured logger if present; a no-op stand-in keeps this importable in isolation
@@ -57,6 +66,25 @@ _ORIENTATIONS = ("straight", "gay", "lesbian", "bisexual", "queer", "pansexual")
 
 _MIN_AGE = 21  # the engine's AGE_ELIGIBILITY_FLOOR; a sub-floor age is dropped (engine keeps the seeded age)
 
+# ORW-1471: the real U.S. nonbinary rates the prompt quotes (mirrors NONBINARY_* in src/engine/diversityConstants.ts, which is the
+# authority: the engine rolls on them). Source: Pew Research Center, 10,188 U.S. adults, May 2022 -
+# https://www.pewresearch.org/short-reads/2022/06/07/about-5-of-young-adults-in-the-u-s-say-their-gender-is-different-from-their-sex-assigned-at-birth/
+# The 30-to-49 and 50-and-older figures are trans AND nonbinary together, so they are upper bounds for nonbinary alone.
+_NONBINARY_PCT_UNDER_30 = 3.0
+_NONBINARY_OR_TRANS_PCT_30_TO_49_UPPER_BOUND = 1.6
+_NONBINARY_OR_TRANS_PCT_50_PLUS_UPPER_BOUND = 0.3
+
+# ORW-1471: the model call is retried with backoff before the engine's deal stands. Small and local on purpose: another lane (ORW-1470)
+# is building a shared retry helper (frontend/src/orwell_retry_policy.py); this module should adopt it when it lands.
+_IDENTITY_MAX_ATTEMPTS = 3          # the first call plus two retries
+_IDENTITY_BACKOFF_BASE_S = 2.0      # wait before the 2nd attempt
+_IDENTITY_BACKOFF_FACTOR = 2.0      # each later wait is this many times the last
+_IDENTITY_BACKOFF_CAP_S = 8.0       # no single wait is longer than this
+# No new attempt starts once this much wall time has passed since the first call began. The create-time belt wraps the whole step in its
+# own 90 s backstop (tool_implementations._GENESIS_WALL_CLOCK_BACKSTOP_S) and the prewarm/kickoff runs are background, so game start never
+# waits on this beyond the budget those callers already hold; the window keeps the retries well inside that backstop.
+_IDENTITY_RETRY_WINDOW_S = 45.0
+
 
 # ── the producer-framed identity prompt (descriptive identity ONLY — never a game weight) ──────────────
 #
@@ -77,10 +105,19 @@ _SYSTEM = (
     f'  "age": an integer age, at least {_MIN_AGE}.\n'
     "MATCH REAL U.S. POPULATION RATES across the WHOLE cast — race/ethnicity, gender, sex, and sexuality: "
     "the cast should be majority non-BIPOC but with a realistic minority of Black, Hispanic/Latino, Asian, "
-    "and other heritages (about 40% BIPOC overall); roughly balanced men and women with at most one "
-    "nonbinary houseguest; mostly straight with a realistic LGBTQ+ minority (a young reality cast skews a "
-    "bit queerer than the national average); and a spread of ages (mostly 20s-30s with a genuine handful "
-    "in their 40s+). Do NOT make a monochrome or quota cast — make it look like a real American crew.\n"
+    "and other heritages (about 40% BIPOC overall); roughly balanced men and women; mostly straight with a "
+    "realistic LGBTQ+ minority (a young reality cast skews a bit queerer than the national average); and a "
+    "spread of ages (mostly 20s-30s with a genuine handful in their 40s+). Do NOT make a monochrome or quota "
+    "cast — make it look like a real American crew.\n"
+    # ORW-1471: the real rates, not an allowance (an allowance reads as a target: 10 of 11 saved casts had a nonbinary houseguest).
+    f"NONBINARY is rare and MOST CASTS HAVE NONE. Real U.S. rates (Pew Research Center, 2022): about "
+    f"{_NONBINARY_PCT_UNDER_30:g}% of adults under 30 are nonbinary; at ages 30 to 49 at most "
+    f"{_NONBINARY_OR_TRANS_PCT_30_TO_49_UPPER_BOUND:g}%, and at 50 and older at most "
+    f"{_NONBINARY_OR_TRANS_PCT_50_PLUS_UPPER_BOUND:g}%, are nonbinary or transgender, so a nonbinary houseguest "
+    "aged 50 or older is almost never right. At these rates about 3 casts in 10 at most have one nonbinary "
+    "houseguest, and in most casts nobody is. Propose \"nonbinary\" for at most one houseguest, only when it "
+    "genuinely fits that person; give everyone else \"man\" or \"woman\". The engine makes the final call from "
+    "its own seeded roll of these rates and declines a proposal the roll does not allow.\n"
     "COHERE each houseguest's identity with their NAME, HOMETOWN, VOCATION, and AGE in the roster (a name, "
     "a region, a job, a life-stage that fit the heritage and the person). Vary it widely across the cast. "
     "Assign every houseguest in the roster. JSON only."
@@ -183,44 +220,140 @@ def parse_identity_facets(text: str, valid_ids: set[str]) -> dict:
     return out
 
 
+# ORW-480: ages come from the REAL age distribution of reality-competition casts (cast_ages.json: American Big Brother 11-26 and Survivor
+# 36-39, 41-48, 465 contestants aged 21+), not from the writer. The identity writer's favourite ages (twenties, then 46 and 47 at the floor of
+# an old band) are ignored. Each houseguest takes the stratum the genesis deal already dealt that slot (the same stratum the name era was
+# chosen from) and an age drawn uniformly inside it from a stream seeded by the season seed; without a seed (tests, a cast of unknown
+# origin) the strata are drawn at the real frequencies from a stream seeded by the cast itself. Nothing is pulled toward a band edge.
+
+
+def _age_strata() -> list:
+    """[(lo, hi, count)] strata of the real distribution (the genesis table, which a test pins to cast_ages.json)."""
+    from src.orwell_cast_genesis import GENESIS_AGE_BANDS
+    return list(GENESIS_AGE_BANDS)
+
+
+def spread_ages(facets: dict, cast: list, seed=None) -> dict:
+    """Return `facets` with every houseguest's age dealt from the real distribution (see above). Pure and deterministic."""
+    import random
+    import zlib
+    ids = [str(n.get("id")) for n in (cast or []) if n.get("id") and n.get("id") != "player"]
+    if not ids or not facets:
+        return facets
+    strata = _age_strata()
+    if seed is not None:
+        from src.orwell_cast_genesis import assign_genesis_slots
+        slots = assign_genesis_slots(int(seed), len(ids))
+        bands = [(int(sl["ageLo"]), int(sl["ageHi"])) for sl in slots]
+        key = f"{int(seed)}:identity:ages"
+    else:
+        key = "|".join(f"{n.get('id')}:{n.get('name')}:{n.get('age')}" for n in (cast or []))
+        brng = random.Random(zlib.crc32((key + ":strata").encode("utf-8")))
+        total = sum(c for _, _, c in strata)
+        bands = []
+        for _ in ids:
+            r = brng.randrange(total)
+            for lo, hi, c in strata:
+                r -= c
+                if r < 0:
+                    bands.append((lo, hi))
+                    break
+    rng = random.Random(zlib.crc32(key.encode("utf-8")))
+    out = {h: dict(v) for h, v in facets.items()}
+    for h, (lo, hi) in zip(ids, bands):
+        out.setdefault(h, {})["age"] = rng.randint(lo, hi)
+    return out
+
+
 # ── the orchestrator (injectable — fully unit-testable) ────────────────────────
 
 LlmFn = Callable[[list[dict]], Awaitable[str]]
 WriteFn = Callable[[dict], Awaitable[dict]]
 
 
-async def seed_cast_identity(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn) -> int:
-    """Propose the WHOLE cast's identity in ONE call → parse → write back (recordCastIdentity). Best-effort:
-    any failure leaves the engine's deterministic weighted floor in place (graceful degradation). Returns
-    how many houseguests had a facet applied (per the engine's Vault-free ``applied`` count), or 0.
+class IdentityResult(int):
+    """How many houseguests had a facet applied (an ``int``, so every caller that reads the count is unchanged), carrying WHICH
+    thing happened (ORW-1471): ``outcome`` is one of ``applied``, ``no-cast``, ``model-call-failed``, ``model-reply-unusable``,
+    ``write-back-failed``, ``write-back-refused``, ``write-back-applied-none``; ``attempts`` counts model calls made; ``detail`` is
+    a short reason."""
+    outcome: str
+    attempts: int
+    detail: str
+
+    def __new__(cls, applied: int, outcome: str, attempts: int, detail: str = ""):
+        self = super().__new__(cls, applied)
+        self.outcome, self.attempts, self.detail = outcome, attempts, detail
+        return self
+
+    @property
+    def applied(self) -> int:
+        return int(self)
+
+
+def _backoff_s(retry_number: int) -> float:
+    """The wait before retry number ``retry_number`` (1 = the first retry): base, base*factor, ... capped."""
+    return min(_IDENTITY_BACKOFF_CAP_S, _IDENTITY_BACKOFF_BASE_S * (_IDENTITY_BACKOFF_FACTOR ** (retry_number - 1)))
+
+
+async def seed_cast_identity(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn, seed=None, *,
+                             sleep=None, clock=None) -> IdentityResult:
+    """Propose the WHOLE cast's identity in ONE call → parse → write back (recordCastIdentity). Returns how many houseguests had a
+    facet applied (per the engine's Vault-free ``applied`` count), or 0, as an ``IdentityResult`` that also says what happened.
+    Best-effort: any failure leaves the engine's deterministic deal in place (graceful degradation).
+
+    A model call that RAISES, or whose reply has nothing usable in it, is retried with backoff (at most
+    ``_IDENTITY_MAX_ATTEMPTS`` calls, waits ``_backoff_s``, and no new attempt once ``_IDENTITY_RETRY_WINDOW_S`` of wall time has
+    passed) before the engine's deal stands. A failed or refused write-back is NOT retried here (that is the engine's answer, not
+    the model's). ``sleep`` / ``clock`` are injectable so a test needs no real waiting.
 
     The PLAYER is skipped (only the player's profile is human-authored). The engine owns the wall + the
     realism GUARANTEE (validate/repair); this only proposes + forwards. No player identity is threaded in —
     the cast identity is proposed player-independently (anti-sycophancy, mandate #3)."""
     valid_ids = {str(n.get("id")) for n in (cast or []) if n.get("id") and n.get("id") != "player"}
     if not valid_ids:
-        return 0
-    try:
-        text = await llm_fn(build_identity_messages(cast))
-    except Exception as e:  # failsoft-ok: handled-by-terminal (run_identity records the seeded-nothing failure via enrichment_policy.record_failure RED under the default strict policy)
-        logger.warning(f"[cast-identity] llm failed: {e}")
-        return 0
-    facets = parse_identity_facets(text or "", valid_ids)
+        return IdentityResult(0, "no-cast", 0)
+    sleep = sleep or asyncio.sleep
+    clock = clock or time.monotonic
+    started = clock()
+    attempts = 0
+    outcome, detail = "model-call-failed", ""
+    facets: dict = {}
+    while attempts < _IDENTITY_MAX_ATTEMPTS:
+        if attempts:
+            wait = _backoff_s(attempts)
+            if (clock() - started) + wait > _IDENTITY_RETRY_WINDOW_S:
+                logger.warning(f"[cast-identity] no retry: the {_IDENTITY_RETRY_WINDOW_S:g}s retry window would pass")
+                break
+            logger.info(f"[cast-identity] retry {attempts} of {_IDENTITY_MAX_ATTEMPTS - 1} after {wait:g}s ({outcome})")
+            await sleep(wait)
+        attempts += 1
+        try:
+            text = await llm_fn(build_identity_messages(cast))
+        except Exception as e:  # failsoft-ok: handled-by-terminal (run_identity records which thing happened: model call failed, after how many attempts)
+            logger.warning(f"[cast-identity] llm failed (attempt {attempts}): {e}")
+            outcome, detail = "model-call-failed", f"{type(e).__name__}: {e}"[:200]
+            continue
+        facets = parse_identity_facets(text or "", valid_ids)
+        if facets:
+            break
+        logger.debug(f"[cast-identity] nothing usable proposed (attempt {attempts})")
+        outcome, detail = "model-reply-unusable", "the reply held no recognized facet for any houseguest"
     if not facets:
-        logger.debug("[cast-identity] nothing usable proposed — keeping the seeded floor")
-        return 0
+        logger.debug("[cast-identity] keeping the engine's seeded deal")
+        return IdentityResult(0, outcome, attempts, detail)
+    facets = spread_ages(facets, cast, seed)  # ORW-480: the final ages come from the real age distribution, not from the writer
     try:
         res = await write_fn(facets)
-    except Exception as e:  # failsoft-ok: handled-by-terminal (run_identity records the seeded-nothing failure via enrichment_policy.record_failure RED under the default strict policy)
+    except Exception as e:  # failsoft-ok: handled-by-terminal (run_identity records which thing happened: the write-back failed)
         logger.warning(f"[cast-identity] write-back failed: {e}")
-        return 0
+        return IdentityResult(0, "write-back-failed", attempts, f"{type(e).__name__}: {e}"[:200])
     if not (isinstance(res, dict) and res.get("accepted")):
         _reason = res.get("reason") if isinstance(res, dict) else f"non-dict result ({type(res).__name__})"
         logger.warning(f"[cast-identity] write-back not accepted: {_reason or 'accepted=false'}")
-        return 0
+        return IdentityResult(0, "write-back-refused", attempts, str(_reason or "accepted=false")[:200])
     applied = int(res.get("applied") or 0)
-    logger.info(f"[cast-identity] seeded identity for {applied} houseguest(s)")
-    return applied
+    logger.info(f"[cast-identity] seeded identity for {applied} houseguest(s) after {attempts} model call(s)")
+    return IdentityResult(applied, "applied" if applied else "write-back-applied-none", attempts)
 
 
 # ── the live wiring (best-effort, background; graceful no-op when no model) ─────
@@ -236,13 +369,49 @@ async def _resolve_llm_fn(owner: Optional[str]) -> Optional[LlmFn]:
     return await _shared(owner)
 
 
+# ORW-480: which season seed's identity the model has already applied, per user. The interview-time warm runs the identity step once; when it fails (an
+# outage) nothing ran it again, so the engine's dealt genders, heritages and ages stood next to names the writer chose later.
+_APPLIED: dict = {}
+
+
+def applied_for(owner: Optional[str], seed) -> bool:
+    if str(owner or "") in _APPLIED and _APPLIED[str(owner or "")] == seed:
+        return True
+    try:  # ORW-1205: durable across a restart (the in-memory map above is lost on one)
+        from src import orwell_warm_ledger
+        return orwell_warm_ledger.step_done(owner, seed, orwell_warm_ledger.IDENTITY)
+    except Exception:  # failsoft-ok: a ledger read failure is the old in-memory behaviour
+        return False
+
+
+def mark_applied(owner: Optional[str], seed) -> None:
+    _APPLIED[str(owner or "")] = seed
+    try:
+        from src import orwell_warm_ledger
+        orwell_warm_ledger.mark_step(owner, seed, orwell_warm_ledger.IDENTITY)
+    except Exception:  # failsoft-ok: best-effort-persistence
+        pass
+
+
+async def ensure_identity(cast: list[dict], owner: Optional[str], seed=None, *, run=None) -> int:
+    """The create-time belt for the identity step: run it when this season's cast has none applied yet (the warm failed), so the model's gender, heritage and
+    age proposal cohere with the names genesis wrote. Returns how many houseguests were applied (0 when already applied or when it failed again)."""
+    if applied_for(owner, seed):
+        return 0
+    try:
+        return int(await (run or run_identity)(cast, owner, seed=seed) or 0)
+    except Exception as e:  # failsoft-ok: handled-by-terminal (run_identity records a failed seed loudly under the strict policy)
+        logger.warning(f"[cast-identity] create-time identity failed: {e}")
+        return 0
+
+
 async def run_identity(cast: list[dict], owner: Optional[str], *,
-                       write: Optional[WriteFn] = None) -> int:
-    """Resolve the live deps and seed the cast's identity. Under the `soft` enrichment policy a
-    missing model / failed seed is the legacy silent no-op (returns 0) — the engine's deterministic
-    floor stands byte-identically. Under the DEFAULT `strict` policy (owner directive 2026-07-11)
-    the failure is LOUD: an ERROR + an admin-visible failure-ledger entry. No player identity is
-    threaded in — the cast identity is proposed player-independently."""
+                       write: Optional[WriteFn] = None, seed=None) -> int:
+    """Resolve the live deps and seed the cast's identity (returns how many houseguests were applied). A missing model leaves
+    the engine's deal standing (returns 0). A failed or unusable model call is retried with backoff first (ORW-1471); when
+    nothing is applied the failure is RECORDED naming which thing happened: under the DEFAULT `strict` policy (owner directive
+    2026-07-11) an ERROR + an admin-visible failure-ledger entry, under `soft` the shared soft-failure record. No player identity
+    is threaded in — the cast identity is proposed player-independently."""
     strict = False
     try:
         from src import enrichment_policy
@@ -263,19 +432,34 @@ async def run_identity(cast: list[dict], owner: Optional[str], *,
     async def _write(facets: dict) -> dict:
         return await orwell_engine.record_cast_identity(facets, user=owner)
 
-    applied = await seed_cast_identity(cast, llm_fn, write or _write)
-    # STRICT: a run that seeded NOTHING (llm failure / nothing usable / refused write-back — all
-    # already logged inside seed_cast_identity) is ledgered loudly. Soft: byte-identical legacy.
-    if strict and not applied and cast:
-        enrichment_policy.record_failure(
-            owner, "cast-identity", "cast-identity seeding applied nothing (model or write-back failed)",
-            detail="the engine's deterministic identity floor stands, but the failure is loud + ledgered")
+    result = await seed_cast_identity(cast, llm_fn, write or _write, seed)
+    applied = int(result)
+    outcome = getattr(result, "outcome", "unknown")  # a stand-in that returns a plain count carries no outcome
+    if applied:
+        mark_applied(owner, seed)
+    # A run that seeded NOTHING is recorded, naming WHICH thing happened (ORW-1471): the model call failed after N attempts, the reply was
+    # unusable after N attempts, or the engine failed/refused the write-back. The engine's own deal (its seeded roll and floors) stands.
+    # STRICT: the loud ledger entry. Soft: the shared soft-failure record, corrected by the engine's deal.
+    if not applied and cast and outcome != "no-cast":
+        _attempts, _detail = getattr(result, "attempts", 0), getattr(result, "detail", "")
+        _which = f"{outcome} after {_attempts} model call(s)"
+        if strict:
+            enrichment_policy.record_failure(
+                owner, "cast-identity", f"cast-identity seeding applied nothing: {_which}",
+                detail=f"{_detail}; the engine's deal stands, but the failure is loud + ledgered".lstrip("; "))
+        else:
+            try:
+                from src import log_rings
+                log_rings.record_soft_failure(f"cast-identity:{outcome}", _detail or _which,
+                                              corrected="engine-deal-stands", user=owner, attempts=_attempts)
+            except Exception:  # failsoft-ok: recorder-self
+                pass
     return applied
 
 
 def kickoff_identity(cast: list[dict], owner: Optional[str],
                      then: Optional[Callable[[], None]] = None,
-                     write: Optional[WriteFn] = None) -> None:
+                     write: Optional[WriteFn] = None, seed=None) -> None:
     """Fire-and-forget: seed the cast's AI-driven identity in the background BEFORE deep authoring (so the
     authored look + secrets read the AI-seeded heritage, and the engine has re-grounded skin tone), then
     call `then` (e.g. the authoring kickoff) REGARDLESS of success — so authoring + portraits still run from
@@ -287,7 +471,7 @@ def kickoff_identity(cast: list[dict], owner: Optional[str],
 
     async def _runner():
         try:
-            await run_identity(cast, owner, write=write)
+            await run_identity(cast, owner, write=write, seed=seed)
         except Exception as e:  # pragma: no cover - defensive
             # #1599: run_identity records its OWN failures + never expects to raise; if it DID
             # (an un-wrapped resolver raise), the whole cast-identity seed silently degraded with

@@ -24,16 +24,102 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 OUT="${DEST}/orwell-backup-${STAMP}.tar.gz"
 
 mkdir -p "$DEST"
+
+# ORW-1047: every run records its result in <dest>/.backup-status.json (written atomically, also on
+# failure) so the doctor and the admin health page can show the last backup's age and result. A unit
+# that dies before this script starts (a namespace failure) writes nothing, and that case is caught by
+# the age check (older than 26 h is a failing verdict). BACKUP_WARNING is set when tar saw a file change.
+STATUS_FILE="${DEST}/.backup-status.json"
+BACKUP_WARNING=""
+RUN_STARTED="$(date +%s)"
+_json_str() { printf '%s' "$1" | tr -d '\000-\037"\\' | cut -c1-300; }
+write_status() { # status message
+  local tmp="${STATUS_FILE}.tmp.$$" now; now="$(date +%s)"
+  printf '{"status":"%s","startedAt":%s,"finishedAt":%s,"archive":"%s","message":"%s","warning":"%s"}\n' \
+    "$1" "$RUN_STARTED" "$now" "$(_json_str "$(basename "$OUT")")" "$(_json_str "$2")" "$(_json_str "$BACKUP_WARNING")" > "$tmp" 2>/dev/null \
+    && mv -f "$tmp" "$STATUS_FILE" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+}
+BACKUP_DONE=0
 # A consistent snapshot does not strictly require stopping the services (saves are atomic files,
 # SQLite is journaled), but quiescing is safest when available.
 #
 # EXCLUDE data/models — that is the fastembed ONNX embedding cache (ORWELL_EMBED_CACHE). It is
 # re-fetchable and RE-WARMS on the engine's first boot, so it is game-irrelevant weight: a daily
 # backup × the 30-day retention would otherwise bloat the very disk the saves/portraits live on.
-tar -czf "$OUT" -C "$APP_DIR" --exclude='data/models' \
-  $( [[ -d "${APP_DIR}/data" ]] && echo "data" ) \
-  $( [[ -d "${APP_DIR}/frontend/data" ]] && echo "frontend/data" )
+# ORW-403: the FE database runs in SQLite WAL mode and is LIVE. The old approach (checkpoint, then tar
+# the raw app.db/-wal/-shm) cannot work under the unit's sandbox (only backups/ is writable, so the
+# checkpoint failed and its stderr was discarded) and could capture a torn db/wal pair. Instead take a
+# consistent copy with python3's Connection.backup() from a READ-ONLY connection (python3 -I; prod has
+# python3 but no sqlite3 CLI) into a temp file inside the backups dir, verify it with
+# PRAGMA integrity_check, and archive THAT copy in place of the live db/-wal/-shm. Errors are printed.
+FE_DB="${APP_DIR}/frontend/data/app.db"
+SNAP=""; SNAPDIR=""
+# The snapshot lives in a temp DIRECTORY (SQLite also creates a journal beside it; a root-owned destination
+# would refuse that to the db owner). The directory is removed on exit.
+on_exit() {
+  local rc=$?
+  [[ -n "$SNAPDIR" ]] && rm -rf --one-file-system -- "$SNAPDIR"
+  if [[ "$BACKUP_DONE" -eq 1 ]]; then write_status ok "backup written"
+  else write_status failed "backup failed (exit ${rc})"; echo "ERROR: orwell backup failed (exit ${rc}); status recorded in ${STATUS_FILE}" >&2; fi
+  return 0
+}
+trap on_exit EXIT
+# A SIGKILL or power loss skips the EXIT trap and leaves a full database copy behind that retention (orwell-backup-*.tar.gz) never matches: sweep orphans of an earlier run first,
+# whether or not this run has a database to copy (a box that lost its app.db must not keep the stale copies forever). 60 minutes is far beyond a run (seconds), so a live snapshot is never swept.
+find "$DEST" -maxdepth 1 -type d -name '.app.db.snapshot.*' -mmin +60 -exec rm -rf --one-file-system -- {} + 2>/dev/null || true
+if [[ -f "$FE_DB" ]]; then
+  command -v python3 >/dev/null 2>&1 || { echo "ERROR: python3 is required to snapshot ${FE_DB}" >&2; exit 1; }
+  SNAPDIR="$(mktemp -d "${DEST}/.app.db.snapshot.XXXXXX")"
+  SNAP="${SNAPDIR}/app.db"
+  SNAPPY='
+import sqlite3, sys
+src_path, dst_path = sys.argv[1], sys.argv[2]
+src = sqlite3.connect("file:" + src_path + "?mode=ro", uri=True, timeout=30)
+dst = sqlite3.connect(dst_path)
+try:
+    src.backup(dst)
+    dst.commit()
+    res = dst.execute("PRAGMA integrity_check").fetchall()
+finally:
+    dst.close()
+    src.close()
+if [r[0] for r in res] != ["ok"]:
+    sys.exit("integrity_check failed: " + "; ".join(str(r[0]) for r in res))
+'
+  DB_OWNER="$(stat -c %U "$FE_DB" 2>/dev/null || true)"
+  if [[ "$(id -u)" -eq 0 && -n "$DB_OWNER" && "$DB_OWNER" != "root" ]] && command -v runuser >/dev/null 2>&1; then
+    chown "$DB_OWNER" "$SNAPDIR"
+    runuser -u "$DB_OWNER" -- python3 -I -c "$SNAPPY" "$FE_DB" "$SNAP" || { echo "ERROR: database snapshot failed; no backup written" >&2; exit 1; }
+  else
+    python3 -I -c "$SNAPPY" "$FE_DB" "$SNAP" || { echo "ERROR: database snapshot failed; no backup written" >&2; exit 1; }
+  fi
+  # sqlite3.connect() creates the copy with the caller's umask (0644 at 022) and tar records that mode: make it owner-only before archiving.
+  chmod 600 "$SNAP"
+fi
+TAR_ARGS=(-czf "$OUT" -C "$APP_DIR" --exclude='data/models'
+  --exclude='frontend/data/app.db' --exclude='frontend/data/app.db-journal' --exclude='frontend/data/app.db-wal' --exclude='frontend/data/app.db-shm')
+[[ -d "${APP_DIR}/data" ]] && TAR_ARGS+=(data)
+[[ -d "${APP_DIR}/frontend/data" ]] && TAR_ARGS+=(frontend/data)
+if [[ -n "$SNAP" ]]; then
+  TAR_ARGS+=(--transform "s,^$(basename "$SNAP")\$,frontend/data/app.db," -C "$SNAPDIR" "$(basename "$SNAP")")
+fi
+# GNU tar exits 1 when a file changed while it was read ("file changed as we read it"): the archive is
+# still written. Saves are atomic files and the database is archived from a snapshot, so that is not a
+# failure; verify the archive reads back and record a warning. Exit 2 or more is a real failure.
+TAR_RC=0
+tar "${TAR_ARGS[@]}" || TAR_RC=$?
+if [[ "$TAR_RC" -eq 1 ]]; then
+  if gzip -t "$OUT" 2>/dev/null && tar -tzf "$OUT" >/dev/null 2>&1; then
+    BACKUP_WARNING="tar reported a file changed while read; archive verified"
+    echo "WARNING: ${BACKUP_WARNING}" >&2
+  else
+    echo "ERROR: tar exit 1 and the archive does not read back" >&2; rm -f "$OUT"; exit 1
+  fi
+elif [[ "$TAR_RC" -ne 0 ]]; then
+  echo "ERROR: tar failed (exit ${TAR_RC})" >&2; rm -f "$OUT"; exit "$TAR_RC"
+fi
 chmod 600 "$OUT"
+BACKUP_DONE=1
 echo "backup written: ${OUT}"
 echo "contents: <app>/data (engine .env + saves; the models/ embedding cache is EXCLUDED and re-warms on first boot) + <app>/frontend/data (FE SQLite + uploads)"
 

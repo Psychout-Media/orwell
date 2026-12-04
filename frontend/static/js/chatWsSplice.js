@@ -53,6 +53,7 @@ import uiModule from './ui.js';
 import markdownModule from './markdown.js';
 import chatRenderer from './chatRenderer.js';
 import { chatState } from './chatState.js';
+import { createReveal } from './replyReveal.js';   // ORW-1385
 
 // shortModel is a chatRenderer helper (same binding chat.js uses).
 const _shortModel = chatRenderer.shortModel;
@@ -114,25 +115,86 @@ let _wsRound = null;   // { holder, contentDiv, state, reply, reasoning, session
 // run at `done` (frames arrive in run order, `done` last).
 let _wsRichRun = false;
 const _wsLiveRender = (t) => markdownModule.processWithThinking(markdownModule.squashOutsideCode(t));
-export function _wsResetRound() { _wsRound = null; _wsRichRun = false; }
+export function _wsResetRound() { const r = _wsRound; _wsRound = null; _wsRichRun = false; if (r && r._reveal) { try { r._reveal.cancel(); } catch (_) { /* best-effort */ } } if (r && r.onRelease) { const f = r.onRelease; r.onRelease = null; setTimeout(f, 0); } }
+
+// ── ORW-1379: the sender's turn after the hand-off ───────────────────────────
+// The sender's pinned round lives until its run's end-of-run signal; chat.js keeps the Stop button for exactly that long (`onRelease` runs when the round is released by any teardown path).
+export function _wsSenderRound() { return (_wsRound && _wsRound.clientMsgId) ? _wsRound : null; }
+export function _wsHoldRound(round, onRelease) {
+  if (!round || round !== _wsRound || !round.ownRunId) return false;   // already settled, or a server that names no run
+  round.onRelease = onRelease;
+  return true;
+}
+// The turn ack names the run this turn started. A synthesized ack (the run already ended) names none.
+export function _wsBindRun(round, ack) {
+  const d = (ack && ack.d) || {};
+  if (!round || d.runId == null) return;
+  round.runId = round.ownRunId = d.runId;
+  if (round.priorRunId === d.runId) round.priorRunId = null;   // a duplicate ack for the run we were already tailing
+  if (round.stopRequested) _wsStopRound(round);                 // Stop was pressed before the server had named the run
+}
+// Stop THIS turn's run, never a later or earlier one. A turn stopped while still queued behind another never runs: `onNeverRan` gives the line back.
+export function _wsStopRound(round) {
+  if (!round) return;
+  _wsSkipReveal();   // ORW-1385: Stop shows the rest of a reply being revealed at once
+  if (!round.ownRunId) { round.stopRequested = true; return; }
+  const sid = (window.OrwellWs && window.OrwellWs.canonicalId && window.OrwellWs.canonicalId()) || round.sessionId;
+  fetch('/api/chat/stop/' + encodeURIComponent(sid) + '?run_id=' + encodeURIComponent(round.ownRunId), { method: 'POST', credentials: 'same-origin' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => { if (j && j.queued && round.onNeverRan) round.onNeverRan(); })
+    .catch((e) => console.warn('stop failed:', e));
+}
+export function _onWsRunAttached(ev) {
+  const id = ev && ev.detail && ev.detail.runId;
+  if (_wsRound && id != null && id !== _wsRound.priorRunId) _wsRound.runId = id;
+}
 
 // Pin the sender's already-created streaming holder as the live WS render target. chat.js's
 // handleChatSubmit calls this (an ES imported binding is read-only, so it can't reassign _wsRound
 // itself). The inbound consumer then renders reply frames into the pinned holder and runs the
 // settle on `done`.
-export function _wsPinRound(round) { _wsRound = round; }
+export function _wsPinRound(round) {
+  _wsSkipReveal();   // ORW-1385: a new turn shows the rest of the previous reply at once
+  // ORW-1235: a window reloaded during a held reply mounts an OBSERVER waiting holder (the in-flight signal) and, on a slow boot, its outbox can then re-send the
+  // same turn, which pins a SENDER holder: two waiting bubbles for one reply. An observer round that has shown nothing yet gives way to the pinned one (its
+  // spinner and holder go, its render lock is released); one with text is left alone.
+  const prior = _wsRound;
+  if (prior && prior !== round && !prior.clientMsgId && !prior.reply && !prior.reasoning) {
+    try { if (prior._spinner) prior._spinner.destroy(); } catch (_) { /* best-effort */ }
+    try { if (prior.holder) prior.holder.remove(); } catch (_) { /* best-effort DOM cleanup */ }
+    try { if (prior.sessionId) chatState._resumingStreams.delete(prior.sessionId); } catch (_) { /* Set may be absent in a bare import */ }
+  }
+  _wsRound = round;
+}
 
 export function _wsEnsureRound() {
   if (_wsRound && _wsRound.holder && _wsRound.holder.isConnected) return _wsRound;
   const box = document.getElementById('chat-history');
   if (!box) return null;
+  // ORW-21 (mid-gen join, two live holders): a late joiner can be attached by BOTH the SSE `resumeStream` (selectSession ->
+  // _checkServerStream) and this WS replay. The SSE reader already owns the session's live render (it holds `_resumingStreams`
+  // and its own `data-live-holder` bubble), so mounting a second live holder here paints the same run twice and the settled
+  // reconcile then sees two bubbles for one message. Yield to the SSE reader: no round of ours is live, so the lock is not ours.
+  try {
+    const _sid = sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId();
+    if (_sid && chatState._resumingStreams.has(_sid) && !_wsRound) return null;
+  } catch (_) { /* Set may be absent in a bare test import */ }
   const holder = document.createElement('div');
   holder.className = 'msg msg-ai';
   holder.dataset.liveHolder = '1'; // S17: an observer's streamed holder is never finalized in place - chatReconcile rebuilds it from history at settle
   const roleLabel = _senderLabel(_shortModel(sessionModule.getCurrentModel && sessionModule.getCurrentModel()));
   const roleTs = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  // ORW-365: in a game seed with the last in-world moment on screen (as chat.js `_stampSpanHtml`, ORW-259), never the real wall clock.
+  var _lastMoment = '';
+  try {
+    var _ms = document.querySelectorAll('#chat-history .role-timestamp-moment');
+    _lastMoment = _ms.length ? (_ms[_ms.length - 1].textContent || '').trim() : '';
+  } catch (_) {}
+  const _tsHtml = _lastMoment
+    ? '<span class="role-timestamp role-timestamp-moment" data-wall-clock="' + uiModule.esc(roleTs) + '">' + uiModule.esc(_lastMoment) + '</span>'
+    : '<span class="role-timestamp">' + (((document.body && document.body.hasAttribute && document.body.hasAttribute('data-zero-clocks'))) ? '' : roleTs) + '</span>';
   holder.innerHTML = '<div class="role">' + uiModule.esc(roleLabel) +
-    ' <span class="role-timestamp">' + roleTs + '</span></div>' +
+    ' ' + _tsHtml + '</div>' +
     '<div class="body"><div class="stream-content"></div></div>';
   box.appendChild(holder);
   _wsRound = { holder: holder, contentDiv: holder.querySelector('.stream-content'),
@@ -165,10 +227,21 @@ export function _onWsResync(ev) {
               (sessionModule.getCurrentSessionId && sessionModule.getCurrentSessionId()) || null;
   const round = _wsRound;
   const wasWedged = !!(round && round.holder);
+  // ORW-272: two reasons are ROUTINE by design and must not raise the RED health event. 'run-started-empty' is the speculative holder torn down when the state channel's <=8-event ring REPLAYS a stale
+  // run-started edge on every (re)subscribe (documented in orwellWs.js); 'reconnect-run-gone' is already reported, once, by its own ws:reconnect-run-gone site, so this heal would double-count it (the
+  // 11-06 live session logged both for every reconnect: 7 run-gone + 17 heals). Both are still logged; only an unexplained resync (engine restart, beat-backwards, ...) is RED.
+  // ORW-1023: a 'run-started-empty' teardown is benign ONLY while the torn-down holder is still the speculative one (no reply or reasoning text streamed into it); a holder that already carried text is a real loss.
+  const _holderHadText = !!(round && (round.reply || round.reasoning));
+  const _benignEmpty = reason === 'run-started-empty' && !_holderHadText;
+  const _routineResync = _benignEmpty || reason === 'reconnect-run-gone';
   // #1599 — a resync is the AUTO-CORRECTION of a real interruption (engine restart mid-stream). It is
   // not a routine event: log it at WARN with disposition (reason + whether a wedged holder was torn
   // down) so the heal is observable, never silent. A42: it also raises the RED health event (a correction is not a cloak).
-  try { if (window.OrwellReport) window.OrwellReport.fail('ws:resync-heal', String(reason), wasWedged ? 'tore down a wedged live holder' : 'no wedged holder', { red: true, corrected: 'history reconcile' }); } catch (_) {}
+  // ORW-1023: the benign speculative-holder teardown (a stale ring replay on a page reload with no turn in flight) is COUNTED, never a fe-fail/soft-fail line; real cases still report below.
+  if (_benignEmpty) {
+    try { if (window.OrwellReport && window.OrwellReport.count) window.OrwellReport.count('ws:resync-heal-benign', 'run-started-empty', wasWedged ? 'speculative holder torn down' : 'no holder'); } catch (_) {}
+  } else
+  try { if (window.OrwellReport) window.OrwellReport.fail('ws:resync-heal', String(reason), wasWedged ? 'tore down a wedged live holder' : 'no wedged holder', { red: !_routineResync, corrected: 'history reconcile' }); } catch (_) {}
   try {
     console.warn('[chatWsSplice #1596] ws-resync (' + reason + ') — reconciling from history' +
       (wasWedged ? '; tore down a wedged live holder' : '') + ' (auto-corrected).');
@@ -212,7 +285,17 @@ export function _onWsResync(ev) {
 // holds `chatState._streamSessionId`; the observer never does. Mirrors the SSE observer's `!_isOwnRun`
 // filter (sessionSync.js), which is why the SSE leg never had this divergence.
 export function _onWsRunBoundary() {
+  try { if (_wsRound && _wsRound._reveal) _wsRound._reveal.skip(); } catch (_) { /* best-effort */ }   // inline (not _wsSkipReveal): ORW-259's harness runs this function body alone   // ORW-1385: a new run shows the rest of the previous reply at once (the settle that waited for it runs first)
   try { if (chatState._streamSessionId) return; } catch (_) { /* observer path only */ }
+  // ORW-259 (doubled header): the `_streamSessionId` guard above can be CLEARED while this window is
+  // still the sender - the PRIOR run's late `done` releases it AFTER the new turn pinned its holder
+  // (back-to-back turns). Falling through would reset the pin and mount a SECOND holder via
+  // `_wsEnsureRound`, leaving the sender's pinned holder as an empty header-only bubble beside the one
+  // that receives the content ("PRProduction hh:mm PRProduction hh:mm"). A pinned sender round (it
+  // carries its `clientMsgId`) that is still connected and has received no content yet IS the render
+  // target for the run now starting: keep it.
+  if (_wsRound && _wsRound.clientMsgId && _wsRound.holder && _wsRound.holder.isConnected &&
+      !_wsRound.reply && !_wsRound.reasoning) return;
   const prior = _wsRound;
   const priorRich = _wsRichRun;   // capture BEFORE _wsResetRound() clears it
   if (prior && prior.holder) {
@@ -239,6 +322,17 @@ export function _onWsRunBoundary() {
   }
 }
 
+// ORW-1235 (hold until checked): a window that joins, reloads or reconnects while a game reply is being written gets no delta until the whole checked
+// reply lands, so the chat subscribe ack's `running` flag (orwellWs → `orwell:ws-run-inflight`) is its only sign a reply is coming. Mount the observer's
+// holder + the same "Responding" spinner the run boundary mounts; the first delta destroys it as usual. The sender keeps its own spinner (guard as above).
+export function _onWsRunInFlight() {
+  try { if (chatState._streamSessionId) return; } catch (_) { /* observer path only */ }
+  const round = _wsEnsureRound();
+  if (round && round.holder && !round._spinner && !round.reply) {
+    try { round._spinner = _mountThinkingSpinner(round.holder); } catch (_) { /* best-effort UX only */ }
+  }
+}
+
 // The persistent inbound consumer — registered ONCE, drives every `chat` event frame.
 // F-2/F-4/T0-3 — the production CHYRON on the WebSocket leg. The SSE loop (chat.js) dispatches
 // `orwell:announcements` from (a) the OWED `{"announcements":[…]}` event the agent loop emits for a beat the
@@ -252,6 +346,74 @@ function _dispatchAnnouncements(list) {
   try { window.dispatchEvent(new CustomEvent('orwell:announcements', { detail: { announcements: list } })); } catch (_) {}
 }
 
+// ── ORW-1385: the checked reply is revealed progressively ────────────────────────────────────────────────────────────────────────────────────────────
+// A game reply is held until checked and then arrives as ONE delta. The reveal (replyReveal.js) paints a growing word-boundary prefix of that final text, so it
+// feels like streaming. Only the painting is paced: the text, the checks and the settle are unchanged (the settle simply waits for the reveal to end).
+// Not animated: real streaming (small deltas, hold off), a reply nobody waited for (history, reload and reconnect replays: the round had no waiting spinner),
+// reduced-motion users, a hidden tab, and anything outside the game build.
+function _revealAllowed() {
+  try {
+    if (!(document.body && document.body.hasAttribute && document.body.hasAttribute('data-game-build'))) return false;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+    if (document.hidden) return false;
+  } catch (_) { return false; }
+  return true;
+}
+// Screen readers: the animated copy is aria-hidden and a visually hidden copy carries the FULL text from the first moment; both go when the reveal ends.
+function _revealA11yText(round, text) {
+  try {
+    let plain = text;
+    try { const t = document.createElement('div'); t.innerHTML = _wsLiveRender(text); plain = t.textContent || text; } catch (_) { /* raw text is the fallback */ }
+    let sr = round.holder.querySelector('[data-reveal-sr]');
+    if (!sr) {
+      sr = document.createElement('span');
+      sr.className = 'a11y-visually-hidden';
+      sr.dataset.revealSr = '1';
+      round.holder.appendChild(sr);
+    }
+    sr.textContent = plain;
+    const el = round.state && round.state._replyEl;
+    if (el) el.setAttribute('aria-hidden', 'true');
+  } catch (_) { /* best-effort a11y */ }
+}
+function _revealA11yDone(round) {
+  try {
+    const sr = round.holder && round.holder.querySelector('[data-reveal-sr]');
+    if (sr) sr.remove();
+    const el = round.state && round.state._replyEl;
+    if (el) el.removeAttribute('aria-hidden');
+  } catch (_) { /* best-effort a11y */ }
+}
+function _revealFor(round) {
+  if (round._reveal) return round._reveal;
+  round._reveal = createReveal({
+    apply: (text) => {
+      _renderLiveStream(round.contentDiv, text, round.reasoning, _wsLiveRender, round.state, round.holder);
+      // the animated copy is hidden from assistive tech for as long as the reveal runs (the reply element exists only after the first paint)
+      try { const el = round.state && round.state._replyEl; if (el && round._reveal && round._reveal.active()) el.setAttribute('aria-hidden', 'true'); } catch (_) { /* best-effort a11y */ }
+    },
+    onTarget: (text) => _revealA11yText(round, text),
+    onEnd: () => {
+      try { if (round.state && round.state._replyCo) round.state._replyCo.now(); } catch (_) { /* the last paint goes out now, not on the next frame */ }
+      _revealA11yDone(round);
+    },
+    instant: () => !_revealAllowed(),
+  });
+  return round._reveal;
+}
+/** Show the rest of any reply being revealed, at once (Stop, a click, a key, a hidden tab, a new turn or run). */
+export function _wsSkipReveal() {
+  try { if (_wsRound && _wsRound._reveal) _wsRound._reveal.skip(); } catch (_) { /* best-effort */ }
+}
+let _revealSkipWired = false;
+function _wireRevealSkip() {
+  if (_revealSkipWired || typeof document === 'undefined' || !document.addEventListener) return;
+  _revealSkipWired = true;
+  document.addEventListener('keydown', _wsSkipReveal, true);
+  document.addEventListener('pointerdown', _wsSkipReveal, true);   // a tap or click anywhere, the Stop button included
+  document.addEventListener('visibilitychange', () => { if (document.hidden) _wsSkipReveal(); });
+}
+
 export function _onWsChatFrame(frame) {
   const d = (frame && frame.d) || {};
   if (Array.isArray(d.announcements)) { _dispatchAnnouncements(d.announcements); return; }
@@ -260,6 +422,8 @@ export function _onWsChatFrame(frame) {
   // holder (`_wsRound.holder` if a run-boundary already pre-mounted it, else it lands in seq order and
   // the reply holder mounts after). The SENDER's own bubble already exists → the renderer dedups by
   // clientMsgId and only stamps {id, seq} (never a duplicate). Cause-before-effect on the WS leg too.
+  // ORW-408: the server's "still working" beat while a sentence is being re-voiced; nothing to render (the socket stays warm, the idle timers see traffic).
+  if (d.type === 'keepalive') return;
   if (d.type === 'user_message') {
     try { _renderUserMessage(d, { beforeEl: (_wsRound && _wsRound.holder) || null }); } catch (_) {}
     return;
@@ -278,6 +442,9 @@ export function _onWsChatFrame(frame) {
   if (typeof d.delta === 'string') {
     const round = _wsEnsureRound();
     if (!round) return;
+    // ORW-1385: only a reply somebody WAITED for is revealed; a replay (history, reload, reconnect) arrives with no waiting spinner and is shown at once.
+    if (round._spinner) round._waited = true;
+    if (!d.thinking && round._revealOk === undefined) round._revealOk = !!round._waited;
     if (round._spinner) { try { round._spinner.destroy(); } catch (_) {} round._spinner = null; }
     // The reasoning CHANNEL SPLIT is sacred (§3.4): thinking → the accordion, the
     // clean reply → the body. `_renderLiveStream` places reasoning in a default-
@@ -285,6 +452,11 @@ export function _onWsChatFrame(frame) {
     // can NEVER paint in the public reply container, by construction.
     if (d.thinking) round.reasoning += d.delta;
     else            round.reply += d.delta;
+    if (!d.thinking && (round._revealOk || (round._reveal && round._reveal.active()))) {
+      _wireRevealSkip();
+      _revealFor(round).update(round.reply, !!round._revealOk);   // paints (paced, or at once when it is real streaming)
+      return;
+    }
     _renderLiveStream(round.contentDiv, round.reply, round.reasoning, _wsLiveRender, round.state, round.holder);
     return;
   }
@@ -306,10 +478,13 @@ export function _onWsChatFrame(frame) {
         // SERVER-minted `d.ts` (the message_saved frame carries it) so the hover reads identically
         // across windows; fall back to the bubble's existing wall-clock text if `ts` is absent/bad.
         var _wd = d.ts ? new Date(d.ts) : null;
-        if (_wd && !isNaN(_wd.getTime())) {
+        if ((document.body && document.body.hasAttribute && document.body.hasAttribute('data-zero-clocks'))) {
+          // ORW-379: no real time anywhere on screen
+        } else if (_wd && !isNaN(_wd.getTime())) {
           _ts.title = _wd.toLocaleString();
           _ts.dataset.wallClock = _wd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        } else {
+        } else if (!_ts.dataset.wallClock && !_ts.classList.contains('role-timestamp-moment')) {
+          // review of ORW-365: a holder seeded with the in-world moment already carries its wall clock; never store the moment text as one
           _ts.dataset.wallClock = _ts.textContent;
         }
         _ts.textContent = d.moment.trim();
@@ -319,6 +494,13 @@ export function _onWsChatFrame(frame) {
     return;
   }
   if (d.done) {
+    // ORW-1379: a late end-of-run signal for an older run must not clear this round's spinner or settle it.
+    if (d.runId != null && _wsRound && ((_wsRound.runId != null && d.runId !== _wsRound.runId) || d.runId === _wsRound.priorRunId)) return;
+    // ORW-1385: the end-of-run signal follows the held reply within milliseconds; the settle waits until the reveal has shown the whole reply (or was skipped).
+    if (_wsRound && _wsRound._reveal && _wsRound._reveal.active()) {
+      if (!_wsRound._settleQueued) { _wsRound._settleQueued = true; const r = _wsRound; r._reveal.whenEnded(() => { if (_wsRound === r) _onWsChatFrame(frame); }); }
+      return;
+    }
     // Terminal sentinel (maps `[DONE]`, §3.2). Release the live holder and run the
     // settle reconcile from history — the SAME idempotent, seq-aware softReloadHistory
     // the SSE path settles through; it adopts the streamed bubble by {id, seq}.
@@ -335,7 +517,9 @@ export function _onWsChatFrame(frame) {
     _wsResetRound();
     // #1570 — release the OBSERVER live-render lock (added in _wsEnsureRound) so the settle reconcile
     // below can actually rebuild. Harmless no-op for the SENDER (it never took the resuming lock).
-    if (sid) { try { chatState._resumingStreams.delete(sid); } catch (_) {} }
+    // ORW-21: only release the lock if THIS splice took it (a round existed). With no round the lock is the SSE resumeStream's,
+    // and dropping it would let the settle reconcile rebuild under a reader that is still painting (-> a second, finalized bubble).
+    if (sid && round) { try { chatState._resumingStreams.delete(sid); } catch (_) {} }
     if (sid && chatState._streamSessionId === sid) chatState._streamSessionId = null; // release the active-stream lock
     if (sid) { try { _softReloadHistory(sid); } catch (_) {} }
     return;

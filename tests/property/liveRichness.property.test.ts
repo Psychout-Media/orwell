@@ -1,3 +1,4 @@
+import { endHeldNightSync } from "../support/heldNight";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { Orchestrator } from "../../src/composition/orchestrator";
@@ -43,6 +44,7 @@ function playLiveStretch(seed: number) {
 
   for (let i = 0; i < 600; i++) {
     const v = sb.session.advanceGame();
+    if (v.held) endHeldNightSync(sb.session, { direct: true }); // ORW-116: a held night is the player's: time passes, then they turn in
     if (v.pending) resolve(sb.session, v.pending);
     if (v.status.week > WEEKS || v.finished) break;
   }
@@ -50,7 +52,8 @@ function playLiveStretch(seed: number) {
 }
 
 describe("behavioral fidelity on the PRODUCTION path (B54)", () => {
-  it("offscreen share, type diversity, alliance life, and bounded reveals hold across 20 seeds", () => {
+  // ORW-955: vitest 2 never enforced the 30 s limit on synchronous tests; this keeps that behaviour explicit
+  it("offscreen share, type diversity, alliance life, and bounded reveals hold across 20 seeds", { timeout: 120_000 }, () => {
     let revealsAcrossSeeds = 0;
     for (const seed of SEEDS) {
       const { sb, edgesBefore } = playLiveStretch(seed);

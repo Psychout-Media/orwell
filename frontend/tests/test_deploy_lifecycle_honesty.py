@@ -324,10 +324,7 @@ def _port_env(stubs, tmp_path, **extra):
                  "ORWELL_PORT_WAIT": "1", "STUB_HEALTHY_PORTS": "8080", **extra}
 
 
-def _free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+from _ports import free_port as _free_port  # ORW-414: one shared free-port helper
 
 
 @pytest.mark.skipif(shutil.which("ss") is None, reason="ss required")
@@ -409,7 +406,7 @@ def _oobe_layout(tmp_path, helper=True):
 
 def _run_oobe(stubs, env, *flags):
     return subprocess.run(["bash", os.path.join(DEPLOY, "orwell-oobe-reset.sh"), "--yes", *flags],
-                          env={**stubs.env, "ORWELL_START_SETTLE": "0", **env}, capture_output=True, text=True)
+                          env={**stubs.env, "ORWELL_START_SETTLE": "0", "ORWELL_UPDATE_WARM_WAIT_SECONDS": "1", **env}, capture_output=True, text=True)
 
 
 @pytest.mark.skipif(not HAVE_SYSTEMD_DIR, reason="the script only drives services when /run/systemd/system exists")

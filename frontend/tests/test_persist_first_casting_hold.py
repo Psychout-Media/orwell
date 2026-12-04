@@ -191,10 +191,27 @@ def test_create_character_waits_only_the_inline_budget(monkeypatch, run):
     assert res["exit_code"] == 0
     out = json.loads(res["output"])
     assert out.get("started") is False and (out.get("castingHouse") or {}).get("state") == "authoring"
-    assert seen.get("timeout") == ca.house_ready_inline_budget(), (
-        "the in-turn readiness wait must use the SHORT inline budget; the long window belongs to "
-        "the background watch")
+    # ORW-1224: with no author warm from the interview, authoring only starts in this turn and cannot finish inside the grace: no inline wait at all.
+    assert seen.get("timeout") == 0.0, "no author warm: the holding card returns at once"
     ca.clear_house_entry_gate_block("pf-bob")
+
+
+def test_create_character_after_an_author_warm_waits_the_inline_budget(monkeypatch, run):
+    """With the interview's author warm already running, the turn may be one short grace from done: the SHORT inline budget (never the ~180 s window) applies."""
+    monkeypatch.delenv("ORWELL_ALLOW_FLOOR_START", raising=False)
+    monkeypatch.setattr(ca, "house_entry_gate_active", _async_true)
+    from src import orwell_prewarm
+    monkeypatch.setattr(orwell_prewarm, "warm_state", lambda owner: {"authorStarted": True})
+    seen = {}
+
+    async def _capture(owner, **k):
+        seen.update(k)
+        return {"ready": False, "authored": 3, "total": 15, "missing": 12}
+    monkeypatch.setattr(ca, "await_house_ready", _capture)
+    monkeypatch.setattr(ca, "kickoff_house_ready_watch", lambda *a, **k: True)
+    run(ti.do_create_character('{"playerName":"P"}', owner="pf-bob2"))
+    assert seen.get("timeout") == ca.house_ready_inline_budget()
+    ca.clear_house_entry_gate_block("pf-bob2")
 
 
 def test_holding_path_arms_the_watch_that_converges_the_hold(monkeypatch, run):

@@ -7,7 +7,7 @@ const LS = readFileSync("src/engine/liveSeason.ts", "utf8");
 const GA = readFileSync("src/adapters/engine/GameSessionAdapter.ts", "utf8");
 const WATCH = [
   "voteChoice", "memoryTiltFor", "beliefTiltFor", "campaignPushFor", "campaignTiltFor", "drivePushFor", "moodTiltFor", "moodVetoFor", "dealsOf", "assuranceVoteFor", "assuranceProtects", "pitchTiltFor",
-  "memoryGrudge", "memoryFavor", "targetsMeTilt", "moodDealFor", "moodApproachFor", "desireFor", "applyWantToPulls", "ownBallotLean", "tellsOf", "drives.get",
+  "memoryGrudge", "memoryFavor", "targetsMeTilt", "beliefPull", "moodDealFor", "moodApproachFor", "desireFor", "applyWantToPulls", "ownBallotLean", "tellsOf", "drives.get",
   "byThreat", "nominationScore", "bondStrength", "edgeAsJuryRel", "mannerFor", "gameRespectTerm", "appealPerf", "jurorProfile",
 ];
 function slice(src: string, a: string, b: string): string {
@@ -20,9 +20,7 @@ function slice(src: string, a: string, b: string): string {
 const SLICES: Record<OtherDecision, () => string> = {
   tieBreak: () => slice(LS, 'if (s.hoh === ctx.player) { s.pending = { kind: "tie-break"', "return commitStagedEviction(s, ctx, evictee, rng);"),
   jury: () => slice(LS, "function precomputeVotes(", "return votes;"),
-  final3Eviction: () => slice(LS, 'return { kind: "final-eviction", evict: byThreat(p.by, p.options) };', "};"),
-  secretVetoReplacement: () => slice(LS, "function playSecretVeto(", "s.finalNominees = [staying, replacement];"),
-  dealConsent: () => slice(GA, "private dealConsentRefusal(", "return d.accept"),
+  dealConsent: () => slice(GA, "private dealConsentDecision(", "}, why);"),
   movement: () => slice(GA, "private movementIntentFor(", "return pulls.length ? pulls : null;"),
 };
 const stripComments = (b: string): string => b.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, ""); // a name only MENTIONED in a comment is not a read

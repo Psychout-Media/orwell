@@ -47,7 +47,7 @@ def test_true_empty_live_game_turn_emits_producer_line_and_retry_affordance():
     final, chunk, retry, _fr = agent_loop._empty_response_fallback("", "", [], game_mode=True)
     # In-character recovery — NOT the bare operator dead-end.
     assert final == agent_loop._EMPTY_PRODUCER_LINE
-    assert "say that again" in final.lower()
+    assert "send your move again" in final.lower()
     assert "switch to a different model" not in final.lower()
     assert chunk is not None
     body = _frame(chunk)
@@ -96,7 +96,7 @@ def test_nonempty_body_unchanged_in_game_mode():
 def test_empty_fallback_callsite_passes_game_mode_and_yields_retry():
     idx = AGENT_SRC.find("_fallback_retry, _from_reasoning = _empty_response_fallback(")
     assert idx != -1, "the callsite must unpack the retry + from_reasoning flags"
-    window = AGENT_SRC[idx:idx + 2000]
+    window = AGENT_SRC[idx:idx + 2400]  # ORW-1360: `game=True` on the scrub call a few lines above lengthened the span
     assert "game_mode=game_mode" in window, "the empty-response fallback must be game-aware"
     assert "model=actual_model" in window, "the empty-response fallback must be model-aware (A4)"
     # the retry affordance is yielded as its OWN frame (a separate `truncated` chip)

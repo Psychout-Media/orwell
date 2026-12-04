@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 from src.tool_security import is_public_blocked_tool, owner_may_use_god_mode_tools
 from src.tool_policy import ToolPolicy
 from src.constants import MAX_OUTPUT_CHARS, MAX_READ_CHARS, MAX_DIFF_LINES
+from src.failsoft_counter import note as _failsoft_note  # ORW-1026: a swallowed failure is counted, not silent
 
 # Persistent working directory for agent subprocesses.
 # Resolves to <repo_root>/data, which is the bind-mounted volume in Docker
@@ -216,7 +217,8 @@ def _tool_path_roots() -> list[str]:
         extra = get_setting("tool_path_extra_roots")
         if isinstance(extra, list):
             roots.extend(str(r) for r in extra if r)
-    except Exception:
+    except Exception as _fs_exc:
+        _failsoft_note("tool_execution:_tool_path_roots:1", _fs_exc)
         pass
 
     # Deduplicate; resolve symlinks so containment is unambiguous.
@@ -424,7 +426,7 @@ async def _run_subprocess_streaming(
                 except Exception:
                     # Progress is best-effort — never let a UI hiccup
                     # break the underlying subprocess.
-                    pass
+                    pass  # failsoft-ok: UI progress tick is best-effort: a dropped tick never affects the tool result
             await asyncio.sleep(PROGRESS_INTERVAL_S)
 
     rd_out = asyncio.create_task(_reader(proc.stdout, stdout_full, "out"))
@@ -439,11 +441,11 @@ async def _run_subprocess_streaming(
         try:
             proc.kill()
         except Exception:
-            pass
+            pass  # failsoft-ok: best-effort teardown: the process or stream is already gone
         try:
             await asyncio.wait_for(proc.wait(), timeout=2)
         except Exception:
-            pass
+            pass  # failsoft-ok: best-effort teardown: the process or stream is already gone
     except asyncio.CancelledError:
         # User hit stop / SSE stream torn down. Kill the child so it
         # doesn't keep running orphaned. Re-raise so the agent loop's
@@ -451,11 +453,11 @@ async def _run_subprocess_streaming(
         try:
             proc.kill()
         except Exception:
-            pass
+            pass  # failsoft-ok: best-effort teardown: the process or stream is already gone
         try:
             await asyncio.wait_for(proc.wait(), timeout=2)
         except Exception:
-            pass
+            pass  # failsoft-ok: best-effort teardown: the process or stream is already gone
         # Best-effort: stop the readers + emitter before re-raising.
         for t in (rd_out, rd_err):
             t.cancel()
@@ -474,7 +476,7 @@ async def _run_subprocess_streaming(
             try:
                 await asyncio.wait_for(t, timeout=1)
             except Exception:
-                pass
+                pass  # failsoft-ok: best-effort teardown: the process or stream is already gone
 
     return (
         "\n".join(stdout_full),
@@ -1173,11 +1175,11 @@ async def execute_tool_block(
         do_inspect_non_vault_state, do_override_mechanic, do_configure_game,
         do_manage_sandbox, do_sandbox_health,
         do_create_character, do_update_casting, do_advance_game, do_submit_decision,
-        do_request_self_eviction, do_turn_in,
-        do_social_initiatives, do_diary_room, do_make_deal, do_confide, do_ask_juror, do_whereabouts, do_move_to,
+        do_request_self_eviction, do_turn_in, do_nap,
+        do_social_initiatives, do_diary_room, do_make_deal, do_confide, do_ask_juror, do_whereabouts, do_move_to, do_search_for_houseguest,
         do_form_alliance, do_join_alliance,
         do_expose_secret, do_trade_secret,
-        do_confront, do_accuse_tie,
+        do_confront, do_accuse_tie, do_call_in_favor, do_ask_to_talk_alone,
         do_premiere_intros, do_mark_houseguest_met,
         do_season_recap, do_season_retrospective, do_player_receipts, do_player_dossier, do_daily_recap, do_world_snapshot_view, do_npc_voice,
         do_app_api,
@@ -1586,6 +1588,9 @@ async def execute_tool_block(
     elif tool == "moveTo":
         desc = "moveTo"
         result = await do_move_to(content, owner=owner)
+    elif tool == "searchForHouseguest":
+        desc = "searchForHouseguest"
+        result = await do_search_for_houseguest(content, owner=owner)
     elif tool == "premiereIntros":
         desc = "premiereIntros"
         result = await do_premiere_intros(content, owner=owner)
@@ -1637,6 +1642,12 @@ async def execute_tool_block(
     elif tool == "tradeSecret":
         desc = "tradeSecret"
         result = await do_trade_secret(content, owner=owner)
+    elif tool == "callInFavor":
+        desc = "callInFavor"
+        result = await do_call_in_favor(content, owner=owner)
+    elif tool == "askToTalkAlone":
+        desc = "askToTalkAlone"
+        result = await do_ask_to_talk_alone(content, owner=owner)
     elif tool == "confront":
         desc = "confront"
         result = await do_confront(content, owner=owner)
@@ -1661,9 +1672,35 @@ async def execute_tool_block(
     elif tool == "requestSelfEviction":
         desc = "requestSelfEviction"
         result = await do_request_self_eviction(content, owner=owner)
+    elif tool == "nap":
+        desc = "nap"
+        result = await do_nap(content, owner=owner)
     elif tool == "turnIn":
         desc = "turnIn"
         result = await do_turn_in(content, owner=owner)
+        # ORW-1165: the closed day's recap is its own chat message ("Day N in review"), saved before the new week's chapter row and before the morning narration (idempotent per day, fail-soft).
+        if isinstance(result, dict) and not result.get("error"):
+            try:
+                from src import orwell_day_recap
+                orwell_day_recap.save_from_turn_in(owner, result)
+            except Exception as _fs_exc:
+                _failsoft_note("tool_execution:execute_tool_block:day-recap", _fs_exc)
+        # ORW-275: a turnIn that crossed a week boundary carries `weekChapter` - save the chapter row (idempotent per week, fail-soft).
+        if isinstance(result, dict) and not result.get("error"):
+            try:
+                from src import orwell_week_chapter
+                orwell_week_chapter.save_week_chapter(owner, result)
+            except Exception as _fs_exc:
+                _failsoft_note("tool_execution:execute_tool_block:1", _fs_exc)
+                pass
+        # ORW-271: after a successful turnIn, condense the closed day in the BACKGROUND (idempotent, fail-soft, never blocks sleep).
+        if isinstance(result, dict) and not result.get("error"):
+            try:
+                from src import orwell_day_condense
+                orwell_day_condense.kickoff_after_turn_in(owner, result)
+            except Exception as _fs_exc:
+                _failsoft_note("tool_execution:execute_tool_block:2", _fs_exc)
+                pass
     elif tool.startswith("mcp__"):
         # MCP tool dispatch
         mcp = get_mcp_manager()
@@ -1682,6 +1719,14 @@ async def execute_tool_block(
         result = {"error": f"Unknown tool type: {tool}", "exit_code": 1}
 
     logger.info(f"Tool executed: {desc} -> exit_code={result.get('exit_code', 'n/a')}")
+    # ORW-706: a refused game-engine call said nothing about WHY in the journal (six refused recordInteraction calls left no reason). Log the engine's own refusal text, capped; it is Vault-free by construction.
+    if isinstance(result, dict) and result.get("exit_code") not in (None, 0, "n/a") and isinstance(result.get("error"), str) and str(tool) in ("recordInteraction", "makeDeal", "surfaceInformationTo"):
+        logger.warning("[orwell] %s refused: %s", tool, result["error"][:300])
+        try:  # ORW-1022: every engine refusal of a front-end write is a counted, visible class (never a silent loss)
+            from src import log_rings
+            log_rings.record_soft_failure(f"engine-refusal:{tool}", result["error"][:200], corrected="write-skipped")
+        except Exception:  # failsoft-ok: the health record must never break the tool result
+            pass
     return desc, result
 
 
@@ -1762,29 +1807,36 @@ def format_tool_result(description: str, result: Dict) -> str:
     parts = [f"### {description}"]
 
     if "stdout" in result:
+        # review of #2657: MCP and shell results use `stdout`; the zero-clocks scrub (no clock time / minutes reach the model) must cover this branch too.
+        from src.zero_clocks import scrub_tool_output as _zc_scrub_so
         if result["stdout"]:
-            parts.append(f"**stdout:**\n```\n{result['stdout']}\n```")
+            parts.append(f"**stdout:**\n```\n{_zc_scrub_so(result['stdout'])}\n```")
         if result["stderr"]:
-            parts.append(f"**stderr:**\n```\n{result['stderr']}\n```")
+            parts.append(f"**stderr:**\n```\n{_zc_scrub_so(result['stderr'])}\n```")
         parts.append(f"**exit_code:** {result.get('exit_code', 'unknown')}")
     elif "output" in result:
         # bash / python canonical result shape: {"output": ..., "exit_code": ...}. When the output is a
         # serialized game VIEW, redact the player's producer-only casting material BEFORE it reaches the
         # model (the casting Vault Wall — see `_redact_producer_view_output`). Fail-open for every other
         # tool's output, so this is byte-identical for anything that isn't a leaky view.
-        parts.append(f"```\n{_redact_producer_view_output(result['output'])}\n```")
+        from src.zero_clocks import scrub_tool_output as _zc_scrub  # ORW-377: no clock time / minutes reach the model
+        parts.append(f"```\n{_zc_scrub(_redact_producer_view_output(result['output']))}\n```")
         if result.get("exit_code") not in (0, None):
             parts.append(f"**exit_code:** {result['exit_code']}")
     elif "content" in result:
-        parts.append(f"**content ({result.get('size', '?')} chars):**\n```\n{result['content']}\n```")
+        from src.zero_clocks import scrub_tool_output as _zc_scrub_c  # review of #2657: same scrub on every model-facing text branch
+        parts.append(f"**content ({result.get('size', '?')} chars):**\n```\n{_zc_scrub_c(result['content'])}\n```")
     elif "response" in result:
+        from src.zero_clocks import scrub_tool_output as _zc_scrub_resp  # review of #2751: the response branch is model-facing text too
+        _resp = _zc_scrub_resp(result["response"])
         model = result.get("model", result.get("session_name", ""))
         if model:
-            parts.append(f"**{model} responded:**\n{result['response']}")
+            parts.append(f"**{model} responded:**\n{_resp}")
         else:
-            parts.append(result["response"])
+            parts.append(_resp)
     elif "results" in result:
-        parts.append(result["results"])
+        from src.zero_clocks import scrub_tool_output as _zc_scrub_r  # review of #2657
+        parts.append(_zc_scrub_r(result["results"]))
     elif "session_id" in result and "name" in result:
         parts.append(f"Session created: **{result['name']}** (id: `{result['session_id']}`, model: {result.get('model', 'unknown')})")
     elif "success" in result:
@@ -1810,7 +1862,8 @@ def format_tool_result(description: str, result: Dict) -> str:
     extra = {k: v for k, v in result.items() if k not in _FORMATTER_HANDLED_KEYS}
     if extra:
         try:
-            extra_json = json.dumps(extra, indent=2, default=str, ensure_ascii=False)
+            from src.zero_clocks import scrub_tool_output as _zc_scrub_x  # review of #2751: the serialized extra payload carries clockLabel / minutesUntil too
+            extra_json = _zc_scrub_x(json.dumps(extra, indent=2, default=str, ensure_ascii=False))
             # Cap to avoid blowing the context window on huge payloads.
             if len(extra_json) > 8000:
                 extra_json = extra_json[:8000] + f"\n... (truncated, {len(extra_json)} chars total)"

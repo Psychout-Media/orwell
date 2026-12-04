@@ -1,18 +1,25 @@
 import type { GameSessionRegistry, UserSandbox } from "./registry";
 import type { Clock } from "../ports/Clock";
 import type { SessionSnapshot } from "../engine/sessionSnapshot";
-import { toGameState, sessionCoreCounts, sessionCoreCountsNonDecreasing, sessionCoreIsSuperset } from "../engine/sessionSnapshot";
+import { toGameState, sessionCoreCounts, sessionCoreCountsNonDecreasing, sessionCoreSupersetViolation } from "../engine/sessionSnapshot";
 import { counts, isSuperset, countsNonDecreasing } from "../domain/saveState";
 import { richOffscreenStretch } from "../engine/offscreen";
 import { scaleImpactByValence, natureFoldImpact } from "../engine/relationshipConstants";
 import { rollOverhears } from "../engine/presence";
+import { overheardLine } from "../engine/houseLife";
 import { spreadForScenes } from "../engine/copresenceSpread";
-import { diffuseGossip, makeSocialGraph, rumorFrom, gossipEdgeAffinity, GOSSIP } from "../engine/gossip";
+import type { NetworkRoles } from "../engine/networkSpread";
+import { natureFromContent } from "../engine/gossipBeliefs";
+import { diffuseGossip, makeSocialGraph, rumorFrom, rumorSubjectOf, gossipEdgeAffinity, GOSSIP } from "../engine/gossip";
 import { confessionalFor, recordConfessional, selectRecentForConfessional } from "../engine/confessionals";
 import { nextHouseEvent, dayOfWeek } from "../engine/houseEvents";
 import { SOCIETY_TICK_HOURS } from "../engine/sleepConstants";
+import { loopMoved } from "./chatProgress";
+import { patternsFoundIn } from "./multiSubstring";
 import { SeededRandom } from "../adapters/random/SeededRandom";
 import { hashSeed } from "../engine/characterFactory";
+import { milestoneDue } from "../engine/daySchedule";
+import { liveHouseEvent, isCompOrCeremonyKind } from "../engine/houseEvent";
 import { PLAYER } from "../domain/ids";
 import type { EntityId } from "../domain/ids";
 import type { VoiceProfile } from "../domain/voiceProfile";
@@ -32,12 +39,39 @@ import { TurnRefusedError, PersistFailureError } from "../domain/errors";
  * drop persisted detail or leak hidden state is refused, the prior save is left intact,
  * and a fault is recorded — never a degraded/leaky commit (mandate #4).
  */
+/**
+ * ORW-232 slice 3 / ORW-256 (Ryne 2026-11-10): while a staged competition is running everyone is out in it, so a commit inside it earns no private off-screen scenes. Applies only to a game a
+ * person is PLAYING on the live clock (`messageMode`): a headless calibration / UAT driver never announces messages and keeps its long-standing tick cadence byte-for-byte (suppressing ticks
+ * would shift the shared per-user rng stream and re-roll whole seeded seasons - measured: it moved the jury-reach reweight band's seed 10). Pure.
+ */
+export function competitionSuppressesPrivateScenes(clockLive: boolean, messageMode: boolean, baselineInCompetition: boolean, candidateInCompetition: boolean): boolean {
+  return clockLive && messageMode && (baselineInCompetition || candidateInCompetition);
+}
+
+/**
+ * ORW-256 (Ryne 2026-11-10): the background world runs in proportion to ELAPSED game time, but only the kind of life the hours allow. Pure.
+ *  - sleep (`slept`: the commit rolled the day over): nobody schemes (no scenes, deals, alliances, gossip) - only INNER processing, one mood-settling step per SOCIETY_TICK_HOURS slept (cap SETTLE_CAP).
+ *  - waking beat: the base tick already stands for the first SOCIETY_TICK_HOURS; each further whole SOCIETY_TICK_HOURS earns one more tick (cap EXTRA_TICK_CAP), as chat already does.
+ *  - competition hours never reach here (the commit is suppressed above: everything in a comp is public, its effects ride the crown's own fold).
+ *  - `playing` false (a headless calibration/UAT driver: clock off or no announced messages) => nothing, so the seeded per-user rng stream is byte-identical.
+ */
+export const EXTRA_TICK_CAP = 3;
+export const SETTLE_CAP = 4;
+export function elapsedWorldPlan(playing: boolean, slept: boolean, elapsedHours: number): { extraTicks: number; settleSteps: number } {
+  if (!playing || !(elapsedHours > 0)) return { extraTicks: 0, settleSteps: 0 };
+  const units = Math.floor(elapsedHours / SOCIETY_TICK_HOURS);
+  if (slept) return { extraTicks: 0, settleSteps: Math.min(SETTLE_CAP, units) };
+  return { extraTicks: Math.min(EXTRA_TICK_CAP, Math.max(0, units - 1)), settleSteps: 0 };
+}
+
 export type Trigger = "player-turn" | "offscreen-tick" | "audit";
 
 export interface Fault {
   when: number;
   /** `persist-failure` is its OWN class (audit E7): a disk failure is never misread as degradation. */
-  kind: "degradation" | "no-daily-event" | "vault-leak" | "persist-failure";
+  kind: "degradation" | "no-daily-event" | "vault-leak" | "persist-failure" | "tick-failure";
+  /** ORW-321: the NAME of the first failing invariant (a field / count name only - never game content or a Vault value), so a refusal is diagnosable in one look. */
+  detail?: string;
 }
 
 /** Vault-free health metadata for God Mode (0016) — never game content, never Vault. */
@@ -62,6 +96,8 @@ export interface HealthRecord {
    * neither advances nor resets the corruption streak.
    */
   circuitOpen: boolean;
+  /** ORW-277: present only after the Show Brief failed to build in a played game; codes and a count, never content. */
+  briefAlarm?: { failures: number; first: "threw" | "empty" };
 }
 
 export interface AdvanceResult {
@@ -140,6 +176,8 @@ export class Orchestrator {
    *  tick is debounced on ELAPSED in-game hours (SOCIETY_TICK_HOURS) so the house schemes "with the
    *  clock", not once per tool call. Set on every fired tick (beat and social alike); cleared on reset. */
   private readonly lastSocietyTickHour = new Map<string, number>();
+  /** ORW-256 - the ABSOLUTE in-game hour (day*24 + clock hour; never wraps at midnight) of the user's last society tick, so a beat/sleep commit knows how much game time it covered. */
+  private readonly lastSocietyTickAbs = new Map<string, number>();
   /** R3 — commits since this user's last FULL (untrusted-prefix) non-degradation verification. */
   private readonly commitsSinceFullCheck = new Map<string, number>();
   private seq = 0;
@@ -152,6 +190,12 @@ export class Orchestrator {
     this.seed = cfg.seed ?? 1;
     this.offscreenInteractions = cfg.offscreenInteractions ?? 3; // matches the long-standing live cadence
     this.applyFn = cfg.apply ?? defaultApply;
+    // ORW-730: the registry exports this stream's position with every snapshot (engine-only).
+    this.registry.setTickStateProbe((user) => {
+      const draws = this.rngs.get(user)?.position(), hour = this.lastSocietyTickHour.get(user), abs = this.lastSocietyTickAbs.get(user);
+      const now = this.clock.now();
+      return { ...(draws ? { draws } : {}), ...(hour !== undefined ? { hour } : {}), ...(abs !== undefined ? { abs } : {}), ...(Number.isFinite(now) ? { clock: now } : {}) };
+    });
     this.turnDriven = cfg.turnDriven ?? false;
     this.auxTickDebounceMs = cfg.auxTickDebounceMs ?? Orchestrator.AUX_TICK_DEBOUNCE_MS;
     this.auxTicksNever = cfg.auxTicksNever ?? false;
@@ -173,6 +217,7 @@ export class Orchestrator {
     this.consecutiveFaults.delete(user);
     this.lastTurnTickAt.delete(user);
     this.lastSocietyTickHour.delete(user);
+    this.lastSocietyTickAbs.delete(user); // ORW-513: a new season must not measure its first night from the dead season's clock
   }
 
   /**
@@ -191,8 +236,44 @@ export class Orchestrator {
    * stale baseline to the freshly-mutated candidate and wrongly refuses the next turn as degradation.
    */
   seedBaseline(user: string): void {
+    this.adoptResumedAnchors(user);
     this.registry.invalidateSnapshot(user);
     this.baselines.set(user, this.registry.snapshot(user));
+  }
+
+  /** ORW-730: a season resumed from disk carries the cadence anchors of its last society tick; take them (never over a live value) so the restart neither re-fires nor skips a tick. */
+  private adoptResumedAnchors(user: string): void {
+    const t = this.registry.resumedTickState(user);
+    if (t?.hour !== undefined && !this.lastSocietyTickHour.has(user)) this.lastSocietyTickHour.set(user, t.hour);
+    if (t?.abs !== undefined && !this.lastSocietyTickAbs.has(user)) this.lastSocietyTickAbs.set(user, t.abs);
+  }
+
+  /** Seed the baseline only when none exists (a sandbox just resumed from disk by whichever path got there first). */
+  seedBaselineIfAbsent(user: string): void {
+    if (!this.baselines.has(user)) {
+      this.seedBaseline(user);
+      // ORW-513: a resumed save has no tick anchor, so its first beat would read zero elapsed hours and skip the overnight settling. Anchor on the saved clock (only when none exists).
+      if (!this.lastSocietyTickAbs.has(user)) this.noteTickAbs(user, this.registry.sandboxFor(user).session);
+    }
+  }
+
+  /** Release only the non-degradation baseline (a full snapshot) of an LRU-unloaded sandbox; its next resume re-seeds it. */
+  dropBaseline(user: string): void {
+    this.baselines.delete(user);
+  }
+
+  /**
+   * ORW-730: roll the sandbox back to a committed snapshot AND put the off-screen stream and tick anchors back where that snapshot had them, so memory and the durable
+   * save agree after a contained failure (a restart resumes from the saved position; continued play must resume from the same one). Only runs on a rollback, so a season
+   * that never rolls back is untouched.
+   */
+  private rollbackTo(user: string, snap: SessionSnapshot): void {
+    this.registry.restore(user, snap);
+    const r = this.rngs.get(user);
+    if (r) r.seekTo(snap.streamPos?.tick ?? 0);
+    const a = snap.tickAnchors;
+    if (a?.hour !== undefined) this.lastSocietyTickHour.set(user, a.hour); else this.lastSocietyTickHour.delete(user);
+    if (a?.abs !== undefined) this.lastSocietyTickAbs.set(user, a.abs); else this.lastSocietyTickAbs.delete(user);
   }
 
   /** Per-user deterministic RNG stream (seed + user), created once and advanced across ticks. */
@@ -200,6 +281,8 @@ export class Orchestrator {
     let r = this.rngs.get(user);
     if (!r) {
       r = new SeededRandom(hashSeed(`${this.seed}:${user}`));
+      const resumed = this.registry.takeResumedTickDraws(user); // ORW-730: a restarted season picks the stream up where the save left it
+      if (resumed) r.seekTo(resumed);
       this.rngs.set(user, r);
     }
     return r;
@@ -235,7 +318,26 @@ export class Orchestrator {
    * breaker (God Mode's corruption alarm) honors the same split.
    */
   private static isStateFault(kind: Fault["kind"]): boolean {
-    return kind !== "persist-failure";
+    return kind !== "persist-failure" && kind !== "tick-failure";
+  }
+
+  /**
+   * ORW-701 part 3: a supplementary off-screen tick THREW. The tick is enrichment riding on a player turn
+   * that already committed and saved, so it must never fail that turn or leave half-applied state: roll the
+   * sandbox back to the committed baseline, record a typed `tick-failure` fault (kind only: no message, no
+   * detail, nothing from the throw, so nothing hidden can reach a health read) and carry on. Environmental
+   * like a persist-failure: it neither advances nor resets the corruption streak. A tick that keeps throwing
+   * is contained and rolled back every turn; the fault ring is capped, so it cannot grow.
+   */
+  private containTickThrow(user: string, trigger: Trigger, restoreTo: SessionSnapshot): Fault[] {
+    const when = this.clock.now();
+    const f: Fault[] = [{ when, kind: "tick-failure" }];
+    try { this.rollbackTo(user, restoreTo); } catch { /* best effort; the committed save on disk is intact */ }
+    this.logFaults(user, trigger, f);
+    const prior = this.health.get(user);
+    this.recordHealth(user, this.registry.sandboxFor(user), trigger, when, "fault",
+      [...(prior?.faults ?? []), ...f].slice(-Orchestrator.MAX_STORED_FAULTS));
+    return f;
   }
 
   /** Advance the consecutive-STATE-fault streak for a fault batch (persist-failures don't move it). */
@@ -250,16 +352,13 @@ export class Orchestrator {
    *  off-screen tick before move-in would fabricate hidden history with houseguests that don't
    *  exist yet (and non-degradation would forbid ever deleting it). */
   private offscreenPoolSize(user: string): number {
-    const core = this.registry.sandboxFor(user).session.snapshot();
-    if (!core.started || !core.house) return 0;
-    const evicted = new Set(core.live?.evictionOrder ?? []);
-    return core.house.npcs.filter((n) => !evicted.has(n.id)).length;
+    return this.registry.sandboxFor(user).session.livingNpcCount(); // ORW-832: no deep copy of the session for a count
   }
 
   /** Surface a fault where an operator can see it (B58/E6) — stderr, with user + kinds. */
   private logFaults(user: string, trigger: Trigger, faults: Fault[]): void {
     console.error(
-      `[orwell] integrity fault user=${user} trigger=${trigger} kinds=${faults.map((f) => f.kind).join(",")}` +
+      `[orwell] integrity fault user=${user} trigger=${trigger} kinds=${faults.map((f) => f.kind).join(",")}${faults.some((f) => f.detail) ? ` invariant=${faults.map((f) => f.detail).filter(Boolean).join(",")}` : ""}` +
       (this.circuitOpen(user) ? " circuit=OPEN" : ""),
     );
   }
@@ -270,7 +369,7 @@ export class Orchestrator {
    *  nothing to add is a clean no-op, not a `no-daily-event` fault (the daily-event invariant is
    *  the live loop's own beats, not this supplementary tick). Non-degradation and the Vault Wall are
    *  still enforced. A direct off-screen tick (no flag) keeps the daily-event check. */
-  advance(user: string, trigger: Trigger, opts: { baseline?: SessionSnapshot; supplementary?: boolean } = {}): AdvanceResult {
+  advance(user: string, trigger: Trigger, opts: { baseline?: SessionSnapshot; supplementary?: boolean; rng?: SeededRandom; settleOnly?: boolean } = {}): AdvanceResult {
     // The circuit breaker (B58/E6): after repeated identical faults, off-screen ticks SKIP this
     // sandbox instead of blindly retrying — the flag shows in health; a good player turn resets it.
     if (trigger === "offscreen-tick" && this.circuitOpen(user)) {
@@ -282,7 +381,7 @@ export class Orchestrator {
     // fault: the daily-event invariant belongs to the live loop's own beats (the finale is full of
     // them), and flagging the empty house would log a false fault on every finale turn of a
     // healthy, player-won game.
-    if (trigger === "offscreen-tick" && this.offscreenPoolSize(user) < 2) {
+    if (trigger === "offscreen-tick" && !opts.settleOnly && this.offscreenPoolSize(user) < 2) {
       return { events: 0, integrity: "ok", faults: [] };
     }
     const sandbox = this.registry.sandboxFor(user);
@@ -293,7 +392,18 @@ export class Orchestrator {
 
     let produced = 0;
     if (trigger !== "audit") {
-      produced = this.applyFn(sandbox, trigger, this.rngFor(user), this.clock.now(), this.offscreenInteractions);
+      // ORW-529 settleOnly: the overnight settle already ran (outside the commit seam) and no society tick runs, so the checkpoint + save below persist it.
+      if (!opts.settleOnly) {
+        if (opts.supplementary) {
+          try {
+            produced = this.applyFn(sandbox, trigger, opts.rng ?? this.rngFor(user), this.clock.now(), this.offscreenInteractions);
+          } catch {
+            // ORW-701 part 3: the supplementary tick threw (see containTickThrow): never fail the committed player turn.
+            this.registry.invalidateSnapshot(user);
+            return { events: 0, integrity: "fault", faults: this.containTickThrow(user, trigger, baseline) };
+          }
+        } else produced = this.applyFn(sandbox, trigger, opts.rng ?? this.rngFor(user), this.clock.now(), this.offscreenInteractions);
+      }
       // R3 — `applyFn` mutated the sandbox OUTSIDE the `commit` seam (it never fires `onPersist`), so the
       // registry's snapshot cache must be invalidated before we read the candidate, or it would hand back
       // the pre-tick capture. (An `audit` produces nothing, so its candidate IS the current cache.)
@@ -321,7 +431,7 @@ export class Orchestrator {
           // the state circuit), and return a fault result — the committed player turn STANDS (the
           // supplementary tick is enrichment, not the turn).
           const f: Fault[] = [{ when, kind: "persist-failure" }];
-          this.registry.restore(user, baseline);
+          this.rollbackTo(user, baseline);
           this.countFaults(user, f);
           this.logFaults(user, trigger, f);
           const failPrior = this.health.get(user);
@@ -347,7 +457,7 @@ export class Orchestrator {
 
     // Fail-closed: roll the in-memory sandbox back to the baseline (clean rebuild,
     // no aborted events left behind) and DO NOT persist. The prior save is intact.
-    if (trigger !== "audit") this.registry.restore(user, baseline);
+    if (trigger !== "audit") this.rollbackTo(user, baseline);
     this.countFaults(user, faults); // state faults only — a persist blip never opens the circuit
     this.logFaults(user, trigger, faults);
     const prior = this.health.get(user);
@@ -395,14 +505,22 @@ export class Orchestrator {
       this.consecutiveFaults.set(user, 0); // a good player turn closes the circuit (B58/E6)
       this.baselines.set(user, candidate);
       this.touch(user);
-      this.maybeTurnDrivenTick(user, baseline, candidate); // may record an offscreen-tick health entry…
+      try {
+        this.maybeTurnDrivenTick(user, baseline, candidate); // may record an offscreen-tick health entry…
+      } catch {
+        // ORW-701 part 3: any other throw out of the supplementary seam (settle, clock bill, a later tick) is contained too:
+        // restore the committed turn exactly (and re-save it so disk and memory agree if an earlier tick already saved).
+        this.containTickThrow(user, "offscreen-tick", candidate);
+        try { this.registry.saveUser(user, candidate); } catch { /* disk blip: the committed turn is already saved */ }
+        this.baselines.set(user, candidate);
+      }
       this.recordHealth(user, this.registry.sandboxFor(user), "player-turn", when, "ok"); // …player-turn has the last word
       return;
     }
     // Fail-closed: roll the in-memory sandbox back to the last good state, DO NOT persist, and
     // surface the refusal as an ERROR to the caller (E3) — state unchanged, request failed.
     this.recordFault(user, "player-turn", when, faults, baseline);
-    throw new TurnRefusedError(faults.map((f) => f.kind));
+    throw new TurnRefusedError(faults.map((f) => f.kind), faults.map((f) => f.detail).filter((d): d is string => !!d));
   }
 
   /** Roll back (when a good baseline exists), count the fault, log it, and record health. */
@@ -413,7 +531,7 @@ export class Orchestrator {
     faults: Fault[],
     baseline: SessionSnapshot | undefined,
   ): void {
-    if (baseline) this.registry.restore(user, baseline);
+    if (baseline) this.rollbackTo(user, baseline);
     this.countFaults(user, faults); // state faults only (#1106/E7) — a disk blip never opens the circuit
     this.logFaults(user, trigger, faults);
     const prior = this.health.get(user);
@@ -443,21 +561,55 @@ export class Orchestrator {
     // one that closes the toast) earns NO off-screen tick. Flag off => the live state has no `premiereEntrance` => this never fires (byte-identical).
     const peStage = (x: SessionSnapshot | undefined): string | undefined => (x?.live as { premiereEntrance?: { stage?: string } } | undefined)?.premiereEntrance?.stage;
     if ((peStage(candidate) !== undefined && peStage(candidate) !== "done") || (peStage(baseline) !== undefined && peStage(baseline) !== "done")) return;
+    // ORW-232 slice 3 / ORW-256 (Ryne 2026-11-10: "If everyone is outside in a comp, everything that happens is very public ... houseguests can't leave and make alliances or something like that"):
+    // while a house event (comp or ceremony) is in session everyone is gathered in it, so a commit inside it (a round, a chat message, the crown) earns NO private off-screen scenes. Public reactions ride the
+    // crown's own fold. Only a live-clock game has a competition "running" in game time; the seeded calibration spine (clock off) never reaches this, so it is byte-identical.
+    // ORW-281 slice 3 (Ryne: comps and ceremonies are built the same way): ANY comp-or-ceremony house event in session (comp, veto draw, nominations, veto ceremony, eviction), via the single
+    // pure derivation the adapter's houseEventInSession also uses.
+    const compRunning = (x: SessionSnapshot | undefined): boolean => isCompOrCeremonyKind(liveHouseEvent(x?.live as never, { includeDraw: milestoneDue(x?.live as never) })?.kind) // the draw counts only once its morning slot is due, not for the whole idle stretch before it;
+    // Only for a game a person is PLAYING: `live.playedGame` (ORW-281 slice 5: the one played-game flag) is set once the front end announces the player's messages (noteMessage), which a headless calibration/UAT driver never does, so the
+    // seeded jury-reach / UAT sims keep their long-standing tick cadence byte-for-byte (suppressing ticks shifts the shared per-user rng stream and re-rolls whole seasons).
+    const sess = this.registry.sandboxFor(user).session;
+    if (competitionSuppressesPrivateScenes(sess.perConversationClockLive(), (candidate.live as { playedGame?: boolean } | undefined)?.playedGame === true, compRunning(baseline), compRunning(candidate))) {
+      // ORW-513: the competition's hours are lived IN the event (everyone gathered, no private scenes) - record them as elapsed so the next off-screen tick does not count them a second time.
+      const hourComp = sess.inGameHour();
+      if (hourComp !== undefined) this.lastSocietyTickHour.set(user, hourComp);
+      this.noteTickAbs(user, sess);
+      return;
+    }
     // Did the live loop move? Beat commits change the loop state; aux commits (an interaction, a
     // DR entry, a deal) never touch it. The loop state is small — this is NOT an events re-export.
     const session = this.registry.sandboxFor(user).session;
+    // 0148 (the player's nap): the house lives the slept hours - unseen - on this same per-turn machinery: one tick per SOCIETY_TICK_HOURS slept (at least one, cap EXTRA_TICK_CAP + 1), each on its own seeded SIDE stream
+    // (user, absolute hour, index) so the shared per-user stream the competition/vote spine reads is untouched. Only a nap sets the hours (a played game), so every headless seeded run is byte-identical.
+    const napHours = session.consumeNapHours();
+    if (napHours > 0) {
+      const absNap = session.inGameAbsHour();
+      const hourNap = session.inGameHour();
+      if (hourNap !== undefined) this.lastSocietyTickHour.set(user, hourNap);
+      this.noteTickAbs(user, session);
+      this.lastTurnTickAt.set(user, this.clock.now());
+      const n = Math.min(EXTRA_TICK_CAP + 1, Math.max(1, Math.floor(napHours / SOCIETY_TICK_HOURS)));
+      try {
+        for (let i = 0; i < n; i++) {
+          this.advance(user, "offscreen-tick", { ...(i === 0 ? { baseline: candidate } : {}), supplementary: true, rng: new SeededRandom(hashSeed(`${this.seed}:${user}:nap-tick:${absNap ?? 0}:${i}`)) });
+          // A failed tick rolls the sandbox back to a FRESH session (napAsleep is memory-only, so it comes back cleared): re-acquire the current session and mark it asleep again before the next tick.
+          if (i + 1 < n) this.registry.sandboxFor(user).session.resumeNapTicks();
+        }
+      } finally {
+        this.registry.sandboxFor(user).session.endNapTicks(); // the sleeping player was out of the awake set for these ticks only (on whichever session is current)
+      }
+      return;
+    }
     // Once the FE announces player messages (`noteMessage`), the announcement itself steps the in-game clock INSIDE the tool - so a clock-only change must not make this commit look like a
     // beat commit (which would earn an un-debounced society tick every message). Strip ONLY the clock fields from the comparison in that mode.
-    const clockFree = (l: SessionSnapshot["live"] | undefined): string => {
-      if (!l || !session.messageModeNow()) return JSON.stringify(l ?? null);
-      const { nightDepth: _n, timeOfDay: _t, ...rest } = l as unknown as Record<string, unknown>;
-      void _n; void _t;
-      return JSON.stringify(rest);
-    };
+    // ORW-323: see chatProgress.ts. ORW-832: a snapshot's `live` is an immutable capture and last commit's candidate is this commit's baseline, so its fingerprint (a stringify of the whole live loop) is kept per object and per mode instead of redone.
+    const mode = session.messageModeNow();
+    // ORW-1464: compared side by side with an early exit (`loopMoved`), not as two whole-loop strings per commit; the answer is the same as comparing the fingerprints.
     const progressed = !baseline || !baseline.started
       || baseline.week !== candidate.week
       || baseline.phase !== candidate.phase
-      || clockFree(baseline.live) !== clockFree(candidate.live);
+      || loopMoved(baseline.live, candidate.live, mode);
 
     if (!progressed) {
       // A social (aux) turn — the live loop didn't move. Whether the house lives now turns on the clock.
@@ -478,6 +630,7 @@ export class Orchestrator {
         const lastHour = this.lastSocietyTickHour.get(user);
         if (hour !== undefined && lastHour !== undefined && hour - lastHour < SOCIETY_TICK_HOURS) return; // not enough time yet
         if (hour !== undefined) this.lastSocietyTickHour.set(user, hour);
+        this.noteTickAbs(user, session);
         this.lastTurnTickAt.set(user, this.clock.now());
         this.advance(user, "offscreen-tick", { baseline: candidate, supplementary: true });
         return;
@@ -502,14 +655,34 @@ export class Orchestrator {
     session.billClockForCommit();
     const beatHour = session.inGameHour();
     if (beatHour !== undefined) this.lastSocietyTickHour.set(user, beatHour);
+    // ORW-256: how much game time did this beat cover, and was it a night? (read BEFORE re-anchoring.) Only a game a person is PLAYING gets it.
+    const absNow = session.inGameAbsHour();
+    const lastAbs = this.lastSocietyTickAbs.get(user);
+    const slept = ((candidate.live as { dayNumber?: number } | undefined)?.dayNumber ?? 1) > ((baseline?.live as { dayNumber?: number } | undefined)?.dayNumber ?? 1);
+    const plan = elapsedWorldPlan(session.perConversationClockLive() && session.messageModeNow(), slept,
+      absNow !== undefined && lastAbs !== undefined ? absNow - lastAbs : 0);
+    this.noteTickAbs(user, session);
+    if (plan.settleSteps > 0) session.settleOvernight(plan.settleSteps); // inner processing while the house sleeps: deterministic, draws no rng
+    // ORW-529: at Final 2 (fewer than two living NPCs) the tick below is a no-op that never saves, so the settled moods would be lost on a reload. Persist them through the same checkpointed advance (no tick, no rng, no beatSeq change).
+    if (plan.settleSteps > 0 && this.offscreenPoolSize(user) < 2) this.advance(user, "offscreen-tick", { baseline: candidate, supplementary: true, settleOnly: true });
     // R3: the commit just exported this. A9: a supplementary tick — an empty society this tick is
     // a clean no-op, not a daily-event fault (the live loop owns that invariant via its beats).
     this.advance(user, "offscreen-tick", { baseline: candidate, supplementary: true });
+    // ORW-256: the waking hours this beat covered beyond the first tick. Each extra tick draws from its OWN seeded side stream (user, absolute hour, index) - never the shared per-user stream the
+    // competition/vote spine reads - so the seeded season is untouched and a retried commit rolls the same dice.
+    for (let i = 0; i < plan.extraTicks; i++) {
+      this.advance(user, "offscreen-tick", { supplementary: true, rng: new SeededRandom(hashSeed(`${this.seed}:${user}:elapsed-tick:${absNow ?? 0}:${i}`)) });
+    }
     // "Hang out until X": the house lived through those hours too - one extra society tick per SOCIETY_TICK_HOURS spent (cap 3), consumed once.
     const hungHours = session.consumeHangOutHours();
     for (let i = 0, n = Math.min(3, Math.floor(hungHours / SOCIETY_TICK_HOURS)); i < n; i++) {
       this.advance(user, "offscreen-tick", { supplementary: true });
     }
+  }
+
+  private noteTickAbs(user: string, session: { inGameAbsHour(): number | undefined }): void {
+    const a = session.inGameAbsHour();
+    if (a !== undefined) this.lastSocietyTickAbs.set(user, a);
   }
 
   /**
@@ -569,11 +742,22 @@ export class Orchestrator {
     // history, texture overrides, …) — a regression there was invisible to this gate. `sessionCore*`
     // (src/engine/sessionSnapshot.ts) is the engine-layer companion check, same discipline, always
     // fully verified (these maps are small — no fast-path relaxation needed).
-    if (!isSuperset(gsCand, gsBase, { trustEventPrefix: opts.trustEventPrefix === true })
-        || !countsNonDecreasing(counts(gsCand), counts(gsBase))
-        || !sessionCoreIsSuperset(candidate, baseline)
-        || !sessionCoreCountsNonDecreasing(sessionCoreCounts(candidate), sessionCoreCounts(baseline))) {
-      faults.push({ when, kind: "degradation" });
+    const firstDropped = (later: object, earlier: object): string | null => {
+      for (const k of Object.keys(earlier)) if ((later as Record<string, number>)[k] < (earlier as Record<string, number>)[k]) return k;
+      return null;
+    };
+    let degradation: string | null = null;
+    if (!isSuperset(gsCand, gsBase, { trustEventPrefix: opts.trustEventPrefix === true })) degradation = "gameState";
+    else if (!countsNonDecreasing(counts(gsCand), counts(gsBase))) degradation = `gameState.counts.${firstDropped(counts(gsCand), counts(gsBase)) ?? "?"}`;
+    else {
+      const core = sessionCoreSupersetViolation(candidate, baseline, { trustPrefix: opts.trustEventPrefix === true });
+      if (core !== null) degradation = `sessionCore.${core}`;
+      else if (!sessionCoreCountsNonDecreasing(sessionCoreCounts(candidate), sessionCoreCounts(baseline))) {
+        degradation = `sessionCore.counts.${firstDropped(sessionCoreCounts(candidate), sessionCoreCounts(baseline)) ?? "?"}`;
+      }
+    }
+    if (degradation !== null) {
+      faults.push({ when, kind: "degradation", detail: degradation });
     }
     // Daily-event (0008): a progression advance must produce ≥1 new event. A player-turn COMMIT
     // (B41) opts out — not every player tool call adds a beat (a deal, a surfacing, a DR entry).
@@ -607,7 +791,8 @@ export class Orchestrator {
         .filter((f) => /^(told-by:|overheard:|gossip|surfaced)/.test(f.pathway))
         .map((f) => f.content);
       const sanctioned = (c: string): boolean => playerFacts.some((f) => f.includes(c));
-      if (hidden.some((c) => c && view.includes(c) && !sanctioned(c))) faults.push({ when, kind: "vault-leak" });
+      // ORW-832: one pass over the view for every hidden line at once (was one `view.includes` scan per line: hidden x view, both growing with the season); the same verdict.
+      if ((hidden.length <= 12 ? hidden.filter((c) => c && view.includes(c)) : [...patternsFoundIn(view, hidden)]).some((c) => !sanctioned(c))) faults.push({ when, kind: "vault-leak" });
     }
     return faults;
   }
@@ -627,7 +812,7 @@ export class Orchestrator {
      */
     faults?: Fault[],
   ): void {
-    const core = sandbox.session.snapshot();
+    const core = sandbox.session.healthStamp(); // ORW-832: three fields, not a deep copy of the session
     this.health.set(user, {
       user,
       started: core.started,
@@ -645,13 +830,19 @@ export class Orchestrator {
   /** Vault-free health metadata for God Mode (0016). Per-user, or all sandboxes. */
   sandboxHealth(user?: string): HealthRecord | HealthRecord[] {
     if (user !== undefined) {
-      return this.health.get(user) ?? this.freshHealth(user);
+      return this.withBriefAlarm(user, this.health.get(user) ?? this.freshHealth(user));
     }
-    return this.registry.usernames().map((u) => this.health.get(u) ?? this.freshHealth(u));
+    return this.registry.usernames().map((u) => this.withBriefAlarm(u, this.health.get(u) ?? this.freshHealth(u)));
+  }
+
+  /** ORW-277: overlay the session's Show Brief alarm at read time (absent until a failure, so the record is otherwise unchanged). */
+  private withBriefAlarm(user: string, rec: HealthRecord): HealthRecord {
+    const a = this.registry.sandboxFor(user).session.briefAlarmStatus();
+    return a ? { ...rec, briefAlarm: a } : rec;
   }
 
   private freshHealth(user: string): HealthRecord {
-    const core = this.registry.sandboxFor(user).session.snapshot();
+    const core = this.registry.sandboxFor(user).session.healthStamp(); // ORW-832
     return {
       user,
       started: core.started,
@@ -672,7 +863,7 @@ export class Orchestrator {
  *  pattern): a test drives this directly with a RECORDING rng to prove the seeded draw stream the
  *  competition/vote/jury spine shares is byte-identical with a default-off feature flag on or off. */
 export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: SeededRandom, clockNow: number, interactions = 3): number {
-  const core = sandbox.session.snapshot();
+  const core = sandbox.session.snapshotLite(); // ORW-844: this step reads the house and who has left only: no full state copy per tick
   // B52/audit D5: evicted houseguests stop living — they leave the off-screen society the moment
   // they go (no more scheming/confessing weeks after eviction). Only the LIVING NPCs of the REAL
   // house, ever: the old no-house synthetic pool (audit E2) fabricated hidden scenes + Vault
@@ -712,7 +903,12 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // The session assembles both predicates from its Vault-sealed identities + seeded showmances (engine-
   // only — neither is projected); an ineligible draw is demoted to `bonding` inside the stretch.
   const showmanceGate = sandbox.session.offscreenShowmanceGate();
-  const scenes = awakeIds.length >= 2
+  // ORW-315 (ORW-253 slice 3, Ryne approved the NPC minds design 2026-11-12): for a game a person is PLAYING, every awake houseguest acts
+  // once this stretch from their own goals (houseLife), replacing "a pair and 1 of 7 stock scenes". Headless calibration drivers never
+  // play (no announced message), so they keep the old stretch below and their seeded spine is byte-identical.
+  const scenes = sandbox.session.houseLifeActiveNow()
+    ? sandbox.session.houseLifeStretch(sandbox.engine.events, awakeIds, before, sandbox.engine.knowledge)
+    : awakeIds.length >= 2
     ? richOffscreenStretch({
         events: sandbox.engine.events, rng, npcs: awakeIds, interactions,
         hiddenElementsOf: (id) => hiddenOf.get(id) ?? [],
@@ -762,7 +958,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     // warming fold) but their barbs cut DEEPER (sore ≥ 1 amplifies the souring fold). `{1,1}` (rested /
     // flag-off / clock-off) ⇒ byte-identical to the calibration spine. GAME natures fold their full
     // valence-scaled strategic impact; FRIENDLY natures fold affinity only (unchanged nature split).
-    const sway = sandbox.session.socialFoldValence(s.initiator);
+    const sway = sandbox.session.socialFoldValence(s.initiator, s.partner, s.initiator); // ORW-561: per pair (holder = the partner, about = the initiator)
     const foldImpact = natureFoldImpact(s.type);
     const scaled = sway.warm === 1 && sway.sore === 1
       ? foldImpact
@@ -788,8 +984,9 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     const room = occupancy?.get(s.initiator);
     if (occupancy && room) {
       rollOverhears({
-        eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet,
+        eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet, heard: overheardLine(s.event), // ORW-579
         occupancy, knowledge: sandbox.engine.knowledge, rng,
+        ...(sandbox.session.privateTalkRoom() !== undefined ? { lockedRoom: sandbox.session.privateTalkRoom() } : {}), // S5 (TC-2.7): nothing is overheard from a private talk the game granted
       });
     }
   }
@@ -808,6 +1005,9 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
 
   // B29 - observers react to a visible tell (comfort / exploit / avoid). SELF-GATED: a no-op (zero draws) unless ORWELL_TELL_REACTIONS and ORWELL_NPC_TELLS are on.
   sandbox.session.tellReactionsTick();
+
+  // ORW-466 slice 3 - later bed moves + the house noticing an evictee's empty bed. SELF-GATED: a no-op unless a person is playing (headless/calibration games own no beds); side streams only, never this tick's rng.
+  sandbox.session.bedsTick();
 
   // 0100 — advance the sequestered JURY HOUSE one bounded stretch: the last-nine evictees keep living
   // (hidden juror↔juror scenes) and a grievance one juror carried out DIFFUSES to others, hardening the
@@ -841,15 +1041,25 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // spine is untouched even while ON. The player learns a bartered secret only if a later pathway
   // (overhear/gossip below, 0002/0094) terminates at them — never as a Vault read.
   sandbox.session.secretBarterTick(sandbox.engine.events, sandbox.engine.knowledge);
+  // 0188 / ORW-619: the trap - once a day, watch the canaries set and maybe set a new one (own side stream; played games only; engine-only).
+  sandbox.session.trapTick(sandbox.engine.knowledge);
+  // 0202 / ORW-645: leverage in two registers - once a day a holder may lean on someone with a secret they hold (blunt or sneaky); played games only, own keyed side streams.
+  sandbox.session.leveragePlayTick(sandbox.engine.knowledge);
+  // 0172 / ORW-611: a houseguest's goal step aimed at the player is written down once it surfaces, and a hostile one left unanswered costs (own keyed stream; played games only).
+  sandbox.session.aimedAtPlayerTick(sandbox.engine.events);
+  // 0204 / ORW-647: the night it all comes out - a fact enough houseguests hold breaks in front of the house, or its subject blows it up (once a day; own keyed rolls; played games only).
+  sandbox.session.secretBreakTick(sandbox.engine.knowledge);
 
   // B27b — live gossip: occasionally one of the night's scenes becomes a RUMOR that diffuses along
   // the affinity graph (who actually talks to whom), with low per-edge transmission, decaying
   // confidence, and per-telling drift. The PLAYER is a node like anyone: a chain that terminates at
   // them lands the belief — a vague paraphrase with source+confidence, never the verbatim hidden
   // scene and never a number. Every retelling is a recorded, traceable event (0002).
-  // B10 / B11 slice 3 (ORWELL_GOSSIP_COPRESENCE, default OFF): information moves ONLY inside a scene, by the holder's seeded share / slip / hold choice, ONE hop - this REPLACES the automatic graph rumor below
+  // B10 / B11 slice 3 (ORWELL_GOSSIP_COPRESENCE, default ON): information moves ONLY inside a scene, by the holder's seeded share / slip / hold choice, ONE hop - this REPLACES the automatic graph rumor below
   // while on (so the OFF path, which never reaches this branch, is byte-identical). Dedicated rng per (holder, listener, tick); hidden layer only; the player is never a node (off-screen scenes exclude them).
   if (core.house && scenes.length > 0 && sandbox.session.copresenceEnabledNow()) {
+    // ORW-334: each pair's roll is its own purpose stream: keyed on the pair, the in-game time and the scene's order within the tick, never on how many events the store holds (so an event another feature records cannot re-roll it).
+    let sceneOrdinal = 0;
     const npcsById = new Map(core.house.npcs.map((n) => [n.id, n] as const));
     const relm = sandbox.engine.relationships;
     const beliefObs = sandbox.session.beliefReceiptObserver();
@@ -858,17 +1068,29 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
       {
         knowledge: sandbox.engine.knowledge,
         told: sandbox.session.copresenceToldLedger(),
-        rngFor: (h, l) => new SeededRandom(hashSeed(`${core.seed ?? ""}:copresence:${h}:${l}:${clockNow}:${before}`)),
+        rngFor: (h, l) => new SeededRandom(hashSeed(`${core.seed ?? ""}:copresence:${h}:${l}:${clockNow}:${sceneOrdinal++}`)),
         trust: (a, b) => relm.edge(a, b).trust,
         affinity: (a, b) => relm.edge(a, b).affinity,
         threat: (a, b) => relm.edge(a, b).threat,
         style: (id) => npcsById.get(id)?.character.strategyStyle,
         volatility: (id) => npcsById.get(id)?.soul.volatility ?? 0.3,
-        audienceOf: () => 0,
+        // ORW-589 (ORWELL_GOSSIP_DRIFT, default ON; a played game only, so the headless calibration spine is untouched): the awake houseguests standing in the pair's room hear it too, and each retelling drifts
+        // like the graph path's (a forked stream per telling, the teller's public voice). Absent => audience 0 and the text unchanged (byte-identical).
+        ...(sandbox.session.gossipDriftEnabledNow() && sandbox.session.houseLifeActiveNow() && occupancy
+          ? {
+              audienceOf: (h: EntityId, l: EntityId): number => {
+                const room = occupancy.get(h);
+                return room === undefined ? 0 : awakeIds.filter((id) => id !== h && id !== l && occupancy.get(id) === room).length;
+              },
+              drift: { voiceOf: (id: EntityId): VoiceProfile | undefined => npcsById.get(id)?.character.voice },
+            }
+          : { audienceOf: () => 0 }),
+        // 0179 (Theme 3 slice 9, ORWELL_NETWORK_SPREAD, default ON): the house's shape adds to the motive - brokers carry news across cliques, weak ties carry across, loners hear late. Undefined when off => byte-identical.
+        ...((): { network?: NetworkRoles } => { const n = sandbox.session.networkRoles(); return n ? { network: n } : {}; })(),
         // B48 (ORWELL_CREDIBILITY, default ON): a lie's arriving confidence scales with how far the LISTENER believes the holder (their own caught-lie evidence + repeats to their ear). Absent => the B34 stand-in.
         ...(sandbox.session.credibilityEnabledNow() ? { credibilityOf: (h: EntityId, l: EntityId, n: number) => sandbox.session.credibilityOf(l, h, n) } : {}),
         // B24/B36: the co-presence receipt writes the SAME `heard-rumor` claim the graph path does (gated by ORWELL_NPC_BELIEFS inside the observer; undefined when off => byte-identical).
-        ...(beliefObs ? { onTold: (r: { listener: EntityId; subject: EntityId; confidence: number }) => beliefObs({ listener: r.listener, subject: r.subject, type: "gossip", confidence: r.confidence, delta: {} }) } : {}),
+        ...(beliefObs ? { onTold: (r: { holder: EntityId; listener: EntityId; subject: EntityId; factId: string; confidence: number; content: string }) => beliefObs({ listener: r.listener, subject: r.subject, type: natureFromContent(r.content) ?? "gossip", confidence: r.confidence, delta: {}, source: r.holder, factId: r.factId, unfolded: true }) } : {}),
       },
     );
   } else if (core.house && scenes.length > 0 && rng.next() < GOSSIP.riseProb) {
@@ -878,7 +1100,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     // gap — the graph used to be all living NPCs, so a telling could reach a sleeper). When the
     // clock is off (the default + the seeded calibration spine) `awakeAmong` is the whole roster, so
     // this is byte-identical there. The PLAYER is a node like anyone — but only while THEY are up.
-    const everyone: EntityId[] = sandbox.session.awakeAmong([core.house.player.id, ...ids]);
+    const everyone: EntityId[] = sandbox.session.awakeAmong(evicted.has(core.house.player.id) ? ids : [core.house.player.id, ...ids]); // ORW-1086: an evicted player is not a node of the house's gossip graph
     const edges: Array<readonly [EntityId, EntityId]> = [];
     for (let i = 0; i < everyone.length; i++) {
       for (let j = i + 1; j < everyone.length; j++) {
@@ -906,7 +1128,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
         graph: makeSocialGraph(edges),
         rng,
         origin: scene.initiator,
-        fact: { content: rumorFrom(scene.initiator, scene.partner, scene.type) },
+        fact: { content: rumorFrom(scene.initiator, scene.partner, scene.type), ...(sandbox.session.rumorSubjectsEnabledNow() ? { subject: rumorSubjectOf(scene.initiator, [scene.initiator, scene.partner])! } : {}) },
         rounds: GOSSIP.rounds,
         transmitProb: GOSSIP.transmitProb,
         decay: GOSSIP.decay,
@@ -929,10 +1151,9 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     // 0089 — the off-screen confessional REACTS to the confessor's OWN witnessed events too (the scenes
     // they were just part of are already recorded this tick). `selectRecentForConfessional` bounds to
     // `witnessedBy: confessor` and returns only Vault-safe class-keyed gists — never another houseguest's
-    // hidden read (mandate #2/#3). The tiebreak rng is DEDICATED (derived off confessor + clock + log
-    // size), never the shared society/vote stream `rng`, so the seeded calibration spine is untouched
+    // hidden read (mandate #2/#3). The tiebreak rng is DEDICATED (derived off confessor + clock), never the shared society/vote stream `rng`, so the seeded calibration spine is untouched
     // (the selection draws no rng at all unless two of the confessor's events fully tie).
-    const recentRng = new SeededRandom(hashSeed(`${core.seed ?? ""}:confessional-recent:${confessor}:${clockNow}:${before}`));
+    const recentRng = new SeededRandom(hashSeed(`${core.seed ?? ""}:confessional-recent:${confessor}:${clockNow}`));
     const recentEvents = selectRecentForConfessional(sandbox.engine.events.queryAll(), confessor, clockNow, { rng: recentRng });
     // BB-2/SG-8 — without these three, EVERY confessional all season rendered the identical first
     // template (`pick()` falls back to `lines[0]` with no rng) and named the player with the bare
@@ -942,7 +1163,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     // 0084 voice colors which pool it draws from (never a fact, only texture); `nameOf` bakes the
     // confessor's actual read/display name for their target/ally — including the player's real name
     // in place of the literal "player" token.
-    const phrasingRng = new SeededRandom(hashSeed(`${core.seed ?? ""}:confessional-phrasing:${confessor}:${clockNow}:${before}`));
+    const phrasingRng = new SeededRandom(hashSeed(`${core.seed ?? ""}:confessional-phrasing:${confessor}:${clockNow}`));
     const houseguests = core.house?.npcs ?? [];
     const voice = houseguests.find((n) => n.id === confessor)?.character.voice;
     const nameOf = (id: EntityId): string =>
@@ -1025,7 +1246,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     }
     if (!alreadyToday) {
       const ambientRng = new SeededRandom(
-        hashSeed(`${core.seed ?? ""}:house-event:${core.week}:${core.phase}:${before}`),
+        hashSeed(`${core.seed ?? ""}:house-event:${core.week}:${core.phase}:${clockNow}`),
       );
       sandbox.engine.events.record({
         id: `orch:day:${clockNow}:${before}`,
@@ -1040,7 +1261,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
         // so this is byte-identical there and only narrows on the opt-in live-time path.
         witnessSet: [PLAYER, ...awakeIds],
         hidden: false,
-        content: nextHouseEvent(sandbox.engine.events, ambientRng, { week: core.week, phase: core.phase }), // E58: varied + day-indexed, never a verbatim repeat
+        content: nextHouseEvent(sandbox.engine.events, ambientRng, { week: core.week, phase: core.phase, ...(core.worldAvoid?.eventLines?.length ? { avoid: new Set(core.worldAvoid.eventLines) } : {}) }), // E58: varied + day-indexed, never a verbatim repeat
       });
     }
   }
@@ -1051,7 +1272,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // 0092 — the SECRET-PACING DRIP runs BEFORE 0060's surface-to-player decision: it PACES which sealed
   // secret edges toward THIS player and how fast (a per-week budget, relationship-weighted), routing a
   // ripe top candidate into 0060's EXISTING anchored surface path (the confidant slip / gossip chain) —
-  // it adds no new pathway. STRICTLY OPT-IN (default-OFF `ORWELL_SECRET_PACING`): when off — the default,
+  // it adds no new pathway. opt-out (default-ON `ORWELL_SECRET_PACING`): when off (`=0`),
   // and the state the seeded juryReach/gradient/UAT sims run in — it returns immediately and draws
   // nothing, so 0060's own flat path is the only one that runs and this tick is byte-identical to the
   // pre-feature build. When on, every roll is on a DEDICATED rng INSIDE the session (never this shared
@@ -1081,7 +1302,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // gossip/surfacing events it records are a type `nextHouseEvent`/confessionals never scan).
   sandbox.session.whisperPairings(sandbox.engine.knowledge);
   // 0059 §5 — the organic pre-game-TIE surfacing scheduler (the DEFERRED follow-on). Runs LAST, like the
-  // whisper above, and is STRICTLY OPT-IN (default-OFF `ORWELL_SEEDED_TIE_SURFACING`): when off — the
+  // whisper above, and is opt-out (default-ON `ORWELL_SEEDED_TIE_SURFACING`): when off — the
   // default, and the state the seeded juryReach/gradient/UAT sims run in — it returns immediately and
   // touches nothing (no draw, no event, no fold), so this tick is byte-identical to the pre-feature build.
   // When on, it surfaces a warmed seeded tie through a DEDICATED rng (never this shared stream) + 0002
@@ -1089,7 +1310,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   sandbox.session.advanceSeededTies(sandbox.engine.knowledge);
   // Feature 0095 — the pre-show-TIE REVEAL pathway (the OVERHEAR route; a SEPARATE, distinct pathway from
   // 0059 §5 above, with its own flag/gate/rng — turning one on does not turn on the other). Runs LAST,
-  // like the whisper/§5 above, and is STRICTLY OPT-IN (default-OFF `ORWELL_TIE_REVEAL`): when off — the
+  // like the whisper/§5 above, and is opt-out (default-ON `ORWELL_TIE_REVEAL`): when off — the
   // default, and the state the seeded juryReach/gradient/UAT sims run in — it returns immediately and
   // touches nothing, so this tick is byte-identical to the pre-feature build. When on, a conspicuous
   // sealed tie can come OUT for real (the actual pre-show connection, not §5's vague "seem close"),

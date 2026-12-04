@@ -10,7 +10,7 @@ Two one-liners, run from the **Proxmox host shell**, in the spirit of the Proxmo
 community-scripts:
 
 ```bash
-# install (the repo is PRIVATE — ruling #17). EXPORT the token so the $(…) substitution — expanded
+# install (the repo is public, but the deploy path still uses a token — ruling #17). EXPORT the token so the $(…) substitution — expanded
 # by the OUTER shell — actually sees it; fetch via the GitHub contents API, not raw.githubusercontent
 # (which 404s for fine-grained PATs). Works with a fine-grained (Contents: Read) OR classic (repo) PAT.
 export GIT_TOKEN=github_pat_xxx
@@ -101,7 +101,7 @@ The scripts are **designed now**; they go **functional** once the app is runnabl
 - **#7** persistence: a stable `data/` save path.
 
 So the **MVP-1 critical path** is: build 0009 → engine `start` entrypoint + front-end wiring →
-finalize + smoke-test these scripts. MVP 1 is **not done until these are green**.
+finalize + smoke-test these scripts. MVP 1 counted as done only once these were green (they are: CI's `smoke` job runs `deploy/smoke.sh`).
 
 ## 8. Traceability
 

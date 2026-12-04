@@ -93,7 +93,7 @@ def test_per_slot_directives_match_the_engine_byte_for_byte():
     slots = G.assign_genesis_slots(108108, 15)
     assert slots[0] == {
         "role": "floater", "roleNote": "drifts to whoever holds power, never a target, never a leader",
-        "archetype": "floater", "physical": False, "ageLo": 21, "ageHi": 26,
+        "archetype": "floater", "physical": False, "ageLo": 45, "ageHi": 49,
         "accent": "a hopeless romantic wired for a showmance", "amplified": True,
         "energy": "high-energy and bouncy", "register": "polished and articulate",
         "expressiveness": "loud and impossible to ignore",
@@ -103,13 +103,16 @@ def test_per_slot_directives_match_the_engine_byte_for_byte():
         "ink": False, "lookFeature": "no single notable mark — a plain, clean look"}
     assert slots[4] == {
         "role": "flirt", "roleNote": "charming and touchy, plays the social-romantic angle",
-        "archetype": "flirt", "physical": False, "ageLo": 27, "ageHi": 33,
+        "archetype": "flirt", "physical": False, "ageLo": 30, "ageHi": 32,
         "accent": "a stoic lone-wolf who keeps their cards close and their distance closer",
         "amplified": False, "energy": "steady and even-keeled", "register": "clipped and economical",
         "expressiveness": "reserved and hard to read", "emotionalRegister": "cold and hard to rattle",
         "selfAwareness": "insecure, quietly underrates themselves",
         "socialGravity": "a magnetic main-character who fills the room",
-        "ink": False, "lookFeature": "a chipped front tooth"}
+        "ink": False, "lookFeature": "bright, wide-set eyes"}
+    # ORW-480: the age strata are drawn per slot at the real-data frequencies; the whole plan is pinned here and in the engine's test
+    assert [(s["ageLo"], s["ageHi"]) for s in slots] == [(45, 49), (27, 29), (24, 26), (55, 59), (30, 32), (40, 44), (27, 29), (24, 26), (45, 49), (40, 44),
+                                                         (24, 26), (40, 44), (24, 26), (40, 44), (21, 23)]
     assert G.assign_genesis_slots(7, 15) == G.assign_genesis_slots(7, 15)  # deterministic
 
 
@@ -193,7 +196,7 @@ def test_prompt_is_producer_framed_banded_and_player_blind():
         assert kind in system, kind
     # the legacy-Bible deny-list names are called out; the pronoun-consistency wording is present.
     assert "ryne" in system and "marcus" in system and "felix" in system
-    assert "chosen pronouns" in system
+    assert "no gendered pronouns" in system and "fixed in later steps" in system  # ORW-388: pronouns are pinned later, so the prose carries none
     # the softened name policy: no whole-cast redraw threat, no centripetal anchoring language.
     assert "unremarkable" not in system
     assert "redrawn" not in system and "re-rolled" not in system
@@ -534,3 +537,11 @@ def test_prewarm_runs_genesis_before_identity_and_authoring():
         "u-order", engine=_Engine(), authoring=_Authoring(), identity=_Identity(), genesis=_Genesis()))
     assert order.index("genesis") < order.index("identity") < order.index("authoring")
     orwell_prewarm.reset(None)
+
+
+def test_orw145_genesis_appearance_is_authored_pronoun_free():
+    """ORW-145: appearance is authored at genesis BEFORE the identity call pins the gender, so a pronoun in it ("her hazel eyes") contradicts the later pin and the engine's coherence repair has to fix it
+    (4 of 15 houseguests repaired on every start, flagged RED-eligible). The prompt must ask for a pronoun-free, gender-neutral look phrase and must NOT promise the model a pronoun to match."""
+    text = " ".join(m["content"] for m in G.build_genesis_messages(_ROSTER, G.generate_season_brief(108108)))
+    assert "NO pronouns" in text and "pinned in a later step" in text
+    assert "consistent with their pronouns" not in text

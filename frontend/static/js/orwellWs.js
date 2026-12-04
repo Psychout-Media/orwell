@@ -136,6 +136,13 @@
   // provisionally at `_onRunStarted` attach-time (so a same-id replay BURST is inert even before
   // the ack lands). Never cleared by `done` — remembering the finished run is the whole point.
   var _lastRunId = null;
+  // ORW-366: true from the moment THIS window sends a turn until that run's `done` (or the turn is rejected / the
+  // socket drops). A `hasRun:false` ack for a run-started edge while this is true is NOT a stale replay — it is
+  // this window's own run racing its own re-attach — so it must retry the subscribe, never tear the live holder down.
+  var _ownTurnLive = false;
+  // ORW-1379: the run of this window's own turn (the turn ack names it), and a newer run's start held back while we still tail our own.
+  var _ownRunId = null;
+  var _deferredRunId = null;
   // #1087 queued-run attach: the id of a run that QUEUED behind the run we're currently tailing.
   // ws_routes publishes a queued turn's `run-started` edge IMMEDIATELY (right after
   // `agent_runs.start(queue=True)`), stamped with the queued run's id (the registry's current run) —
@@ -153,11 +160,24 @@
   var _helloTimer = null;
   var _reconnectFails = 0;
   var _reconnectTimer = null;
+  // ORW-308 (phone play): has THIS page load ever had a live (acked) socket? Once it has, a failed reconnect is "the network is away" (screen asleep, an app switch, a wifi/cell
+  // handoff, a tunnel) and never a "this network cannot carry WebSockets" verdict, so it retries forever instead of dropping to the permanent fallback (which, in the WS-only game
+  // build, is a dead game until a reload).
+  var _everLive = false;
+  var PROBE_TIMEOUT_MS = 4000;   // ORW-308: how long a wake-up liveness ping may go unanswered before the socket is declared a zombie
+  var _probeTimer = null;
+  var _beatAtDrop = -1;           // ORW-308: the last beatSeq we held when a live socket died (-1 = unknown); a reconnect whose beat differs missed something
+  var _connectStartedAt = 0;      // ORW-308: when the current connect attempt began (a wake-up replaces only an attempt that has had its chance)
   var _closingForGood = false;
   var _lastUpgradeAttempt = 0;                    // ms of the last fallback→WS upgrade attempt
   var _upgradeBackoffMs = UPGRADE_BACKOFF_MIN_MS; // grows per failed upgrade, caps at MAX; reset on activate
   var _pertabTimer = null;                        // the deferred-connect poll while `_perTabId()` is null
   var _pertabWaitStart = 0;                       // ms the current defer-for-perTabId wait began
+  // ORW-1203: the per-tab id this socket's binding was resolved FROM (the last hello/bind input). The server runs a `turn` on the
+  // socket's canonical, and before the season starts that canonical is strictly this per-tab id. A window that switches chats after
+  // the hello (the new-season New Chat materializing its session on the first send) must re-bind before its next turn, or the turn
+  // runs on - and persists into, and binds as the game chat - the chat the window LEFT, while the window renders the one it is on.
+  var _boundPerTabId = null;
 
   // per-channel handler registries — strict `ch` routing (§ multiplex).
   var _handlers = { chat: [], state: [], hud: [], layout: [], notice: [] };
@@ -215,8 +235,12 @@
           // `_lastRunId` is deliberately KEPT: it is what lets a stale replayed `run-started` for
           // this now-finished run be ignored (#1087).
           var _chatDone = !!(frame.d && frame.d.done);
-          if (_chatDone) { _chatTailActive = false; _liveRunKnown = false; }
+          // ORW-1379: a late end-of-run signal for a run we no longer tail (a newer one was announced) settles nothing.
+          if (_chatDone && frame.d.runId != null && _lastRunId != null && frame.d.runId !== _lastRunId) return;
+          var _next = null;
+          if (_chatDone) { _chatTailActive = false; _liveRunKnown = false; _ownTurnLive = false; _ownRunId = null; _next = _deferredRunId; _deferredRunId = null; _settleTurnsWithoutAck(); }
           _emit("chat", frame);
+          if (_next != null) _onRunStarted(_next);
         } else if (_handlers[frame.ch]) {
           _emit(frame.ch, frame);
         }
@@ -277,9 +301,31 @@
     if (b > _beatSeq) _beatSeq = b;
   }
 
+  // ORW-909: a `turn` up-frame's ack is the only thing that ends the sender's `await sendTurn(...)` (a request with no timeout of its own). When that ack never reaches the page (a frame
+  // lost or held on the way) the run still streams and finishes, but the sender's turn never settles: the composer stays on Stop, the send outbox waits behind it (`_flushSendOutbox`
+  // returns while `isStreaming`), and every later message queues until a reload (live dev run 2026-11-25: the 3rd and 9th casting messages reached the server 18 and 5 minutes late).
+  // Two bounded ends: (1) a run's `done` arriving while a turn is still waiting for its ack means the server took the turn and ran it, so the ack is settled as
+  // accepted (synthesized, never re-sent); only a turn sent before a genuinely new run began (the run-started edge) counts, so a stale replayed `done` never ends a fresh send. (2) with no ack and no `done` at all, the request is
+  // given up after TURN_ACK_TIMEOUT_MS with `ws-ack-timeout`: the caller reconciles from history and does NOT re-send (the frame may have landed).
+  var TURN_ACK_GRACE_MS = 0;
+  var _newRunAt = 0;
+  var TURN_ACK_TIMEOUT_MS = 60000;
+  function _settleTurnsWithoutAck() {
+    for (var cid in _pending) {
+      if (!Object.prototype.hasOwnProperty.call(_pending, cid)) continue;
+      var p = _pending[cid];
+      // only a turn SENT BEFORE a genuinely new run began (the run-started edge the server publishes for it) can have been that run's turn; a stale replayed `done` never ends a fresh send
+      if (!p || p.t !== "turn" || _newRunAt < (p.sentAt || 0) || _now() - (p.sentAt || 0) < TURN_ACK_GRACE_MS) continue;
+      delete _pending[cid];
+      try { p.resolve({ t: "ack", ch: "chat", cid: cid, d: { accepted: true, synthesized: "run-done" } }); } catch (_) {}
+    }
+  }
+
   function _onAck(frame) {
     var cid = frame.cid;
     var d = frame.d || {};
+    // ORW-941: a turn ack carries the engine's current beatSeq (background write-backs move it with no edge to the page); note it (monotonic) so the next up-frame's token is fresh.
+    if (cid && _pending[cid] && _pending[cid].t !== "hello" && typeof d.beatSeq === "number") _noteBeat(d.beatSeq);
     // Handshake ack (hello/bind): carries canonicalId/live/beatSeq (§2.3).
     if (cid && _pending[cid] && _pending[cid].t === "hello") {
       var p = _pending[cid]; delete _pending[cid];
@@ -307,11 +353,16 @@
         // its `done` event (or a drop) clears it.
         if (frame.d && frame.d.hasRun === false) { _chatTailActive = false; _liveRunKnown = false; }
         else if (frame.d && frame.d.hasRun === true) _liveRunKnown = true; // ORW-217: positive evidence of a live (or buffered, until `done`) run
+        // ORW-1235: a reply is being written right now (a game reply is held until checked, so no delta may come for a while): tell the render layer to show the waiting state.
+        // Fires on every chat subscribe (fresh window, reload, reconnect); the render side mounts it only for an observer round that has no text yet.
+        if (frame.d && frame.d.hasRun === true && frame.d.running === true) _emitWindow("orwell:ws-run-inflight", { runId: frame.d.runId != null ? frame.d.runId : null });
         // #1087 reconcile-by-id: the ack names the run this subscribe attached to (the run whose
         // buffer replays/tails). Record it so a later ring-replayed `run-started` for the SAME run
         // is recognized as stale and ignored.
-        if (frame.d && frame.d.runId != null) _lastRunId = frame.d.runId;
+        // ORW-1379: a turn ack names its run too, but it is not a subscribe: only a subscribe ack says which run this channel tails.
+        if (q.t !== "turn" && frame.d && frame.d.runId != null) { _lastRunId = frame.d.runId; _emitWindow("orwell:ws-run-attached", { runId: frame.d.runId }); }
       }
+      if (q.t === "turn" && frame.d && frame.d.runId != null) _ownRunId = frame.d.runId;
       try { q.resolve(frame); } catch (_) {}
       return;
     }
@@ -359,13 +410,13 @@
   function _request(t, ch, d, tag) {
     var _cidOut = null;
     var prom = new Promise(function (resolve, reject) {
-      if (!_sock || _sock.readyState !== 1) { reject(new Error("ws-not-open")); return; }
+      if (!_sock || _sock.readyState !== 1) { var _e0 = new Error("ws-not-open"); _e0.code = "ws-not-open"; reject(_e0); return; }
       var cid = _nextCid();
       _cidOut = cid;
-      _pending[cid] = { resolve: resolve, reject: reject, t: tag || t };
+      _pending[cid] = { resolve: resolve, reject: reject, t: tag || t, sentAt: _now() };
       var frame = { t: t, cid: cid, d: d || {} };
       if (ch) frame.ch = ch;
-      if (!_send(frame)) { delete _pending[cid]; reject(new Error("ws-send-failed")); }
+      if (!_send(frame)) { delete _pending[cid]; var _e1 = new Error("ws-send-failed"); _e1.code = "ws-send-failed"; reject(_e1); }
     });
     prom._cid = _cidOut;   // N-12: lets a caller that gave up (timeout) cancel the retained entry via cancelRequest()
     return prom;
@@ -396,6 +447,7 @@
       var p = _pending[cid];
       if (!p || (p.t !== "turn" && p.t !== "decision")) continue;
       delete _pending[cid];
+      if (p.t === "turn") _ownTurnLive = false;
       var err = new Error(code);
       err.code = code;
       try { p.reject(err); } catch (_) {}
@@ -404,6 +456,7 @@
 
   // ── the handshake (§2) ──────────────────────────────────────────────────
   function _hello(perTabId) {
+    _boundPerTabId = perTabId || null;   // ORW-1203
     return _request("hello", null, { perTabId: perTabId, protocol: PROTOCOL }, "hello");
   }
 
@@ -442,7 +495,9 @@
     if (_rebinding) return _rebinding; // a rebind is already in flight — never stack a second
     var prevCanonical = _canonicalId;
     var prevChatSubscribed = _chatSubscribed;
-    var op = _request("bind", null, { perTabId: _perTabId() }, "hello").then(function (ack) {
+    var _bindPerTab = _perTabId();
+    _boundPerTabId = _bindPerTab || null;   // ORW-1203
+    var op = _request("bind", null, { perTabId: _bindPerTab }, "hello").then(function (ack) {
       // The socket dropped during the bind (onclose flipped us to negotiating) — the reconnect
       // path re-arms every channel from its own onopen; don't subscribe a dead sock.
       if (_mode !== "ws") return ack;
@@ -502,6 +557,9 @@
     // carries the SAME id — ignore it (the duplicate-bubble churn guard). Checked FIRST so it holds
     // whether or not we're currently tailing.
     if (runId != null && runId === _lastRunId) return;
+    // ORW-1379: our own turn's run is still being tailed (a held reply: its end-of-run signal is the only thing that ends our Stop button and spinner).
+    // Runs are served one after another, so attach the newer one when ours has ended.
+    if (runId != null && _chatTailActive && _ownRunId != null && _lastRunId === _ownRunId) { _deferredRunId = runId; return; }
     if (_chatTailActive) {
       // An ID-LESS edge while tailing can't be told apart from a stale replay — keep the conservative
       // #1087 behaviour (don't tear a live tail down on an ambiguous edge; the active run's `done` frees it).
@@ -525,6 +583,7 @@
     // window event (not `orwell:gamechanged`), so the g15 single-dispatcher rule is untouched.
     _emitWindow("orwell:ws-run-boundary", { runId: runId != null ? runId : null });
     _liveRunKnown = true; // ORW-217: a new run's holder is mounted; if the socket drops before its ack/done, that run IS in flight
+    _newRunAt = _now();   // ORW-909: a genuinely new run began now (a turn sent before this and still un-acked rode it)
     // Ship-gate F2 ("right status") self-heal: the boundary emit above already mounted an observer
     // holder + a "Responding" spinner in ANTICIPATION of a live run (chatWsSplice._onWsRunBoundary),
     // before knowing whether one actually exists. Most of the time it does — but a `run-started` edge
@@ -544,13 +603,27 @@
     // this stale ack misread as "genuinely no live run" and tear down B's already-reconciled holder.
     // Stamp THIS reattach's own generation and require it still be current before acting at all.
     var _myReattachGen = ++_chatReattachGen;
-    _subscribeChat(0).then(function (ack) {
-      if (_myReattachGen !== _chatReattachGen) return;  // superseded by a newer reattach — no-op
-      if (ack && ack.d && ack.d.hasRun === false && !_chatTailActive) {
-        _emitWindow("orwell:ws-resync",
-          { canonicalId: _canonicalId, beatSeq: _beatSeq, reason: "run-started-empty" });
-      }
-    }).catch(function () { _chatTailActive = false; });
+    var _tries = 0;
+    var _attach = function () {
+      return _subscribeChat(0).then(function (ack) {
+        if (_myReattachGen !== _chatReattachGen) return;  // superseded by a newer reattach — no-op
+        if (ack && ack.d && ack.d.hasRun === false && !_chatTailActive) {
+          // ORW-366: this window's OWN turn is in flight, so the empty ack is a race with its own run (the
+          // first casting reply vanished when the resync below tore the live holder down). Retry a few times.
+          if (_ownTurnLive && _tries++ < 4) {
+            return new Promise(function (r) { setTimeout(r, 350); }).then(function () {
+              if (_myReattachGen !== _chatReattachGen) return;
+              _highestChatSeq = -1; _chatSubscribed = false;
+              return _attach();
+            });
+          }
+          _emitWindow("orwell:ws-resync",
+            // ORW-1023: after the own-turn retries ran out the empty ack is NOT a stale ring replay: this window's turn got no run, a possible lost reply. A distinct (non-routine, RED) reason keeps that detection.
+            { canonicalId: _canonicalId, beatSeq: _beatSeq, reason: _ownTurnLive ? "run-started-empty-own-turn" : "run-started-empty" });
+        }
+      });
+    };
+    _attach().catch(function () { _chatTailActive = false; });
   }
 
   // ── the state/hud EDGE channels (§4) — the HUD push keystone ─────────────
@@ -587,15 +660,65 @@
     var b = (typeof explicit === "number") ? explicit : _beatSeq;
     return (typeof b === "number" && b > 0) ? b : undefined;
   }
+  // ORW-1203: the one hook that keeps the socket bound to the chat THIS window shows. True when the window's chat id moved since
+  // the socket's last hello/bind (a fresh session materialized by the first send, a session switch). Callers that send on the
+  // socket (and a status component that wants to know whether a send will need a re-bind first) can ask it.
+  function needsSessionRebind() {
+    var pt = _perTabId();
+    return _mode === "ws" && !!pt && pt !== _boundPerTabId;
+  }
+  // ORW-1203: re-bind the socket to the window's current chat when it moved (no-op otherwise). Waits out a bind already in flight
+  // first. Bounded: a bind whose socket died under it never answers (handshake pendings are left to the reconnect machinery), so
+  // past the hello budget this rejects `ws-not-open` - the frame provably never left, and sendTurnWhenLive's retry reconnects
+  // with a fresh hello that carries the current id.
+  function syncSessionBinding() {
+    if (_mode !== "ws") return Promise.resolve(false);
+    var inflight = _rebinding ? _rebinding.then(function () {}, function () {}) : Promise.resolve();
+    var work = inflight.then(function () {
+      if (!needsSessionRebind()) return false;
+      return rebind().then(function () { return true; });
+    });
+    return new Promise(function (resolve, reject) {
+      var t = setTimeout(function () {
+        var e = new Error("ws-not-open"); e.code = "ws-not-open"; e.reason = "session-rebind-timeout"; reject(e);
+      }, HELLO_TIMEOUT_MS);
+      if (t && typeof t.unref === "function") { try { t.unref(); } catch (_) {} }
+      work.then(function (v) { clearTimeout(t); resolve(v); },
+                function (e) { clearTimeout(t); reject(e); });
+    });
+  }
   function sendTurn(payload) {
+    // ORW-1203: never send a turn on a socket bound for another chat - re-bind first (the common case, no move, stays synchronous).
+    if (needsSessionRebind()) {
+      return syncSessionBinding().then(function () { return _sendTurnNow(payload); });
+    }
+    return _sendTurnNow(payload);
+  }
+  function _sendTurnNow(payload) {
     payload = payload || {};
-    return _request("turn", "chat", {
+    _ownTurnLive = true;
+    var pr = _request("turn", "chat", {
       message: payload.message,
       clientMsgId: payload.clientMsgId,
       expectedBeatSeq: _beatFor(payload.expectedBeatSeq),
       attachments: payload.attachments || [],
       mode: payload.mode || "agent"
     }, "turn");
+    // A rejected turn (not-open, send failure, an error frame, a dead socket) is not a live local run: clear the flag so a later EMPTY re-attach is not delayed by four retries (review of #2661).
+    pr.catch(function () { _ownTurnLive = false; });
+    var _ackTimer = setTimeout(function () {
+      var cid = pr._cid;
+      var p = cid ? _pending[cid] : null;
+      if (!p || p.t !== "turn") return;
+      delete _pending[cid];
+      _ownTurnLive = false;
+      var e = new Error("ws-ack-timeout"); e.code = "ws-ack-timeout";
+      try { p.reject(e); } catch (_) {}
+    }, TURN_ACK_TIMEOUT_MS);
+    if (_ackTimer && typeof _ackTimer.unref === "function") { try { _ackTimer.unref(); } catch (_) {} }   // Node test harnesses must be able to exit; a browser timer has no unref
+    var _clearAckTimer = function () { clearTimeout(_ackTimer); };
+    pr.then(_clearAckTimer, _clearAckTimer);
+    return pr;
   }
   function sendDecision(payload) {
     payload = payload || {};
@@ -623,6 +746,78 @@
     return _request("decision", "chat", d, "decision");
   }
   // layout is fire-and-forget per-device LWW (§5) — no cid/ack.
+  // ORW-44 S2: the game build has no SSE send path any more, so a turn first makes sure the socket is up. ensure() resolves true when the socket is live (waiting out a reconnect that is already in flight, and
+  // forcing ONE immediate upgrade attempt for the two RECOVERABLE fallback causes: the canonical id was not live yet, or the per-tab id had not resolved), and false when it cannot be: a permanent
+  // fallback cause (proxy / handshake / exhausted retries = a network that blocks WebSockets) or the deadline. Never throws.
+  function ensure(timeoutMs) {
+    return new Promise(function (resolve) {
+      var deadline = _now() + (timeoutMs > 0 ? timeoutMs : 8000);
+      var kicked = false;
+      (function check() {
+        if (_mode === "ws" && _sock && _sock.readyState === 1) return resolve(true);
+        if (_mode === "fallback") {
+          var recoverable = _fallbackReason === "pregame-not-live" || _fallbackReason === "pertab-pending";
+          if (!recoverable || kicked) return resolve(false);   // permanent cause, or our one upgrade attempt already fell back again
+          kicked = true;
+          _lastUpgradeAttempt = 0; _upgradeBackoffMs = UPGRADE_BACKOFF_MIN_MS;
+          _maybeUpgradeFromFallback();
+        }
+        if (_now() >= deadline) return resolve(false);
+        setTimeout(check, 150);
+      })();
+    });
+  }
+
+  // ORW-406 slice 2: is the page riding out a drop of a socket that WAS live (a front-end release, a wifi hop)? The reconnect loop is already running; a send should wait for it, not fail.
+  // A previously-live socket that is already non-open (mode still "ws", onclose not yet run) is reconnecting too: the page must wait for it, not refuse the turn (review of #2719).
+  function isReconnecting() { return _everLive && (_mode === "negotiating" || (_mode === "ws" && !!_sock && _sock.readyState !== 1)); }
+
+  // ORW-406 slice 2: send a turn that waits out a reconnect gap. Waits (up to maxMs) for the socket, then sends. Retries ONLY when the frame provably never left the device
+  // (`ws-not-open` / `ws-send-failed`: the socket closed between ensure() and the send), reusing the SAME clientMsgId. A turn whose frame may have been transmitted (`ws-closed`
+  // after send) is NOT re-sent here - the server turn path has no per-clientMsgId de-dup (only the engine's noteMessage clock step is idempotent), so the caller's existing
+  // reconcile-from-history path decides. Rejects with the last error when the deadline passes.
+  // ORW-461: an update holds new turns for the few seconds of its restart. The server refuses a turn BEFORE anything starts (`update-holding`, retryable: nothing was written), so
+  // re-sending the same clientMsgId can never double it. The hold is waited out here: `opts.onHold()` fires once (the caller shows "one moment"), the send is retried every
+  // retryAfterMs, the socket drop of the restart itself is ridden out by ensure(), and the wait is bounded (480 s, or the server's own `untilMs` + 30 s, whichever is sooner).
+  // Review of #2805: the cap covers the updater's longest hold (its turn wait, at most 300 s, plus 150 s for the restart and warm-up), so a valid hold is never given up early.
+  var HOLD_MAX_WAIT_MS = 750000;
+  function sendTurnWhenLive(payload, maxMs, opts) {
+    var deadline = _now() + (maxMs > 0 ? maxMs : 45000);
+    var sendFailures = 0;
+    var held = false;
+    var holdEndAt = null;
+    function attempt() {
+      return ensure(Math.max(1, deadline - _now())).then(function (ok) {
+        if (!ok) { var e = new Error("ws-unavailable"); e.code = "ws-unavailable"; throw e; }
+        return sendTurn(payload).catch(function (err) {
+          var neverSent = err && (err.code === "ws-not-open" || err.code === "ws-send-failed");
+          // The server refused the turn at admission because an update holds new turns: definitely not started, so waiting and re-sending is safe.
+          if (err && err.code === "update-holding") {
+            var d = err.detail || {};
+            // fixed at the FIRST refusal (recomputing it on every retry would slide the end forward for ever)
+            if (holdEndAt === null) {
+              holdEndAt = _now() + HOLD_MAX_WAIT_MS;
+              // the server's own end of the hold, plus 30 s of slack; never under 30 s from now, so a skewed clock cannot cut the wait short
+              if (typeof d.untilMs === "number") holdEndAt = Math.min(holdEndAt, _now() + Math.max(30000, d.untilMs - _now() + 30000));
+            }
+            var holdEnd = holdEndAt;
+            if (!held) { held = true; try { if (opts && opts.onHold) opts.onHold(); } catch (_) {} }
+            deadline = Math.max(deadline, holdEnd);
+            if (_now() >= holdEnd) throw err;
+            var wait = Math.min(5000, Math.max(500, typeof d.retryAfterMs === "number" ? d.retryAfterMs : 2000));
+            return new Promise(function (r) { setTimeout(r, wait); }).then(attempt);
+          }
+          // A deterministic send failure (for example JSON.stringify throwing in _send) must not spin in microtasks: back off 100 ms, and give up on ws-send-failed after 3 tries (review of #2719).
+          if (err && err.code === "ws-send-failed" && ++sendFailures > 3) throw err;
+          if (neverSent && _now() < deadline) return new Promise(function (r) { setTimeout(r, 100); }).then(attempt);
+          throw err;
+        });
+      });
+    }
+    return attempt().then(function (v) { if (held) { try { if (opts && opts.onRelease) opts.onRelease(); } catch (_) {} } return v; },
+                          function (e) { if (held) { try { if (opts && opts.onRelease) opts.onRelease(); } catch (_) {} } throw e; });
+  }
+
   function sendLayout(d) { return _send({ t: "layout", ch: "layout", d: d || {} }); }
 
   // ── negotiation + lifecycle (§6) ────────────────────────────────────────
@@ -637,6 +832,12 @@
     if (_mode === "fallback") return;
     _mode = "fallback";
     _fallbackReason = reason || _fallbackReason || "handshake";
+    // ORW-44 S1 (measure before deciding whether SSE can ever go): every permanent WS -> SSE downgrade is reported, once per page load (the guard above), with its reason. NOT red: falling back is the
+    // designed behaviour today; the count per session is what the transport decision needs.
+    try { if (window.OrwellReport) window.OrwellReport.fail('ws:fallback', String(_fallbackReason), 'this page load continues on the SSE transport', { corrected: 'SSE transport' }); } catch (_) {}
+    // ORW-44 S3: a PERMANENT fallback cause in the game build means this network cannot carry the live connection: tell the player (orwellWsBlocked.js shows the banner). The two recoverable
+    // pre-game causes never announce it (the next turn's ensure() retries them).
+    if (_gameBuild() && _fallbackReason !== "pregame-not-live" && _fallbackReason !== "pertab-pending") _emitWindow("orwell:ws-blocked", { reason: _fallbackReason });
     _chatSubscribed = false;
     _chatTailActive = false;
     _edgesSubscribed = false;
@@ -663,6 +864,7 @@
 
   function _activate() {
     _mode = "ws";
+    _everLive = true;
     _reconnectFails = 0;
     // A live socket clears the fallback-recovery backoff so a FUTURE drop-to-fallback re-attempts
     // promptly rather than inheriting a grown interval.
@@ -744,6 +946,7 @@
     _pertabWaitStart = 0;
     _mode = "negotiating";
     _closingForGood = false;
+    _connectStartedAt = _now();
     var perTabId = _perTabId();
     var sock;
     try {
@@ -755,7 +958,10 @@
     // permanent fallback (§6). We never hang the player on a wedged upgrade.
     _clearHelloTimer();
     _helloTimer = setTimeout(function () {
-      if (_mode !== "ws") { try { sock.close(); } catch (_) {} _goFallback("proxy"); }
+      if (_mode === "ws") return;
+      // ORW-308: a RECONNECT whose hello is unanswered is a flaky link, not a blocked proxy: close and let onclose schedule the retry.
+      if (_everLive && _gameBuild()) { try { sock.close(); } catch (_) {} if (_sock === sock) _onSocketGone(sock); return; }
+      try { sock.close(); } catch (_) {} _goFallback("proxy");
     }, HELLO_TIMEOUT_MS);
 
     sock.onopen = function () {
@@ -764,6 +970,7 @@
       // + the run-gone reconcile below).
       var wasReconnect = _reconnectFails > 0 || _highestChatSeq >= 0;
       var runWasInFlight = _runInFlightAtDrop; // ORW-217: a live run was mid-tail when the socket dropped
+      var beatAtDrop = _beatAtDrop;           // ORW-308: what we held when the socket died
       _hello(perTabId).then(function (helloAck) {
         _clearHelloTimer();
         if (!_live) {
@@ -784,7 +991,20 @@
             if (typeof _hb === "number") _adoptBeat(_hb);
           } catch (_) {}
         }
+        // ORW-1342: the hello names the server's build. A reconnect whose build differs from the one this page last talked to is a deploy restart; a first connect whose build
+        // differs from the one this browser last saw is a return after an update. Announced BEFORE ws-active so the status line can say "updated" as it clears.
+        try { _noteServerBuild(helloAck && helloAck.d && helloAck.d.build, wasReconnect); } catch (_) {}
         _activate();
+        // ORW-308: a RECONNECT may have missed board changes (a ceremony step that advanced, a pending card that changed) while the phone was away: the state/hud edge pings that carried
+        // them died with the old socket, and the pollers are off while a socket is live. If the server's beat at reconnect differs from the beat we held at the drop (or we did not know it),
+        // something was missed: hand the existing `state` listeners one edge ping (ids + beatSeq only, like every state frame) - platform.js's bridge turns it into the single
+        // `orwell:gamechanged` dispatch (g15), so the HUD and the pending card re-read their projections now. A reconnect that missed nothing asks for nothing. No second dispatcher here.
+        if (wasReconnect) {
+          try {
+            var _hb2 = helloAck && helloAck.d && helloAck.d.beatSeq;
+            if (typeof _hb2 !== "number" || beatAtDrop < 0 || _hb2 !== beatAtDrop) _emit("state", { t: "state", ch: "state", d: { beatSeq: _beatSeq, reason: "reconnect" } });
+          } catch (_) {}
+        }
         // Fresh window ⇒ full replay from 0; a reconnect resumes from the gap.
         _subscribeChat(wasReconnect ? _highestChatSeq + 1 : 0)
           .then(function (subAck) {
@@ -826,10 +1046,16 @@
         // handshake — a fresh connect AND a reconnect (both re-enter this onopen) —
         // so a dropped socket re-arms all three channels, not just chat.
         _subscribeEdges();
-      }).catch(function () { _clearHelloTimer(); _goFallback("handshake"); });
+      }).catch(function () {
+        _clearHelloTimer();
+        // ORW-308: a rejected/stranded hello on a RECONNECT (the socket died under it) retries; only a page that never went live falls back for good.
+        if (_everLive && _gameBuild()) { try { sock.close(); } catch (_) {} if (_sock === sock) _onSocketGone(sock); return; }
+        _goFallback("handshake");
+      });
     };
 
     sock.onmessage = function (ev) {
+      _clearProbe(); // ORW-308: any inbound frame proves the socket is alive
       var frame;
       try { frame = JSON.parse(ev.data); } catch (_) { return; }
       _handleFrame(frame);
@@ -838,32 +1064,86 @@
     sock.onerror = function () { /* onclose drives the retry/fallback decision */ };
 
     sock.onclose = function () {
-      _sock = null;
-      _chatSubscribed = false;
-      if (_liveRunKnown) _runInFlightAtDrop = true; // ORW-217: remember it BEFORE the reset below (a run was known live at the drop)
-      _liveRunKnown = false;
-      _chatTailActive = false;
-      _edgesSubscribed = false;
-      _rebinding = null;
-      _clearHelloTimer();
-      if (_closingForGood) return;
-      // A genuine mid-session drop: strand no in-flight turn/decision (its ack died with the socket).
-      _rejectPending("ws-closed");
-      if (_mode === "ws") {
-        // We were live — reconnect with the gap cursor (fromSeq = highest+1) and
-        // resume the buffered tail (§3.3 monotonicity). Bounded retries; past the
-        // cap we downgrade to SSE permanently (§6).
-        _mode = "negotiating";
-        _reconnectFails += 1;
-        if (_reconnectFails > RECONNECT_GIVEUP) { _goFallback("reconnect-exhausted"); return; }
-        var wait = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * Math.pow(2, _reconnectFails - 1));
-        if (_reconnectTimer) clearTimeout(_reconnectTimer);
-        _reconnectTimer = setTimeout(function () { if (!_closingForGood) _connect(); }, wait);
-      } else {
-        // Never got live (closed before ack) ⇒ fallback.
-        _goFallback("handshake");
-      }
+      if (_sock !== sock) return; // ORW-308: a stale socket (a wake-up already replaced it) must not tear down its successor
+      _onSocketGone(sock);
     };
+  }
+
+  // ORW-1342: server build tracking. `_serverBuild` is the build the live socket's hello last named; the browser-wide copy (localStorage, best effort) lets a player who returns
+  // later hear, once, that the game was updated. Emits `orwell:ws-updated` {from,to,returning}; nothing is lost either way (the hello resumes from the gap cursor).
+  var _serverBuild = null;
+  var BUILD_KEY = "orwell.lastServerBuild";
+  function _noteServerBuild(build, wasReconnect) {
+    if (typeof build !== "string" || !build) return;
+    var prev = _serverBuild, returning = false;
+    if (prev === null) {
+      try { prev = window.localStorage.getItem(BUILD_KEY) || null; } catch (_) { prev = null; }
+      returning = !wasReconnect;
+    }
+    _serverBuild = build;
+    try { window.localStorage.setItem(BUILD_KEY, build); } catch (_) {}
+    if (prev && prev !== build) _emitWindow("orwell:ws-updated", { from: prev, to: build, returning: returning });
+  }
+
+  // ORW-308: the one place a dead socket is accounted for (called from onclose AND from the hello-timeout/hello-reject paths, which can see the death before onclose fires).
+  function _onSocketGone(sock) {
+    if (_sock !== sock) return;
+    _sock = null;
+    if (_everLive && !_closingForGood && _gameBuild()) _emitWindow("orwell:ws-dropped", { canonicalId: _canonicalId });   // ORW-1342: the status line says "Updating... reconnecting"
+    if (_mode === "ws") _beatAtDrop = (typeof _beatSeq === "number" ? _beatSeq : -1);
+    _chatSubscribed = false;
+    if (_liveRunKnown) _runInFlightAtDrop = true; // ORW-217: remember it BEFORE the reset below (a run was known live at the drop)
+    _ownRunId = null; _deferredRunId = null;   // ORW-1379: the reconnect subscribe attaches the newest run
+    _liveRunKnown = false;
+    _chatTailActive = false;
+    _edgesSubscribed = false;
+    _rebinding = null;
+    _clearHelloTimer();
+    _clearProbe();
+    if (_closingForGood) return;
+    // A genuine mid-session drop: strand no in-flight turn/decision (its ack died with the socket).
+    _rejectPending("ws-closed");
+    if (_mode === "ws" || (_mode === "negotiating" && _everLive && _gameBuild())) {
+      // We were live (or a reconnect attempt just failed) - reconnect with the gap cursor (fromSeq = highest+1) and resume the buffered tail (§3.3 monotonicity).
+      // Before this page load ever went live the retries are bounded and past the cap we downgrade (§6). AFTER it has been live (ORW-308, the game build) there is no cap:
+      // the network is only away, and the backoff stays capped at RECONNECT_MAX_MS so a returning link is found within seconds.
+      _mode = "negotiating";
+      _reconnectFails += 1;
+      if (!_everLive && _reconnectFails > RECONNECT_GIVEUP) { _goFallback("reconnect-exhausted"); return; }
+      var wait = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * Math.pow(2, Math.min(_reconnectFails, 12) - 1));
+      if (_reconnectTimer) clearTimeout(_reconnectTimer);
+      _reconnectTimer = setTimeout(function () { _reconnectTimer = null; if (!_closingForGood) _connect(); }, wait);
+    } else {
+      // Never got live (closed before ack) ⇒ fallback.
+      _goFallback("handshake");
+    }
+  }
+
+  // ORW-308 - phone lifecycle. A phone that sleeps, switches apps or hops wifi/cell leaves the socket either dead-and-reported (onclose, handled above) or a ZOMBIE: readyState 1
+  // with nothing flowing, which the browser only notices minutes later. On every return signal we (a) if a reconnect is waiting out its backoff, cut the wait and reconnect now;
+  // (b) if the socket claims to be open, prove it with one ping (the server answers a client ping with a pong, ws_routes) and close it if nothing at all comes back.
+  function _clearProbe() { if (_probeTimer) { clearTimeout(_probeTimer); _probeTimer = null; } }
+
+  function _wake(reason) {
+    if (_closingForGood || !_everLive || !_flagOn() || !_gameBuild()) return;
+    if (_mode === "negotiating") {
+      if (_reconnectTimer) { clearTimeout(_reconnectTimer); _reconnectTimer = null; _reconnectFails = 0; _connect(); return; }
+      // an attempt is mid-flight: if it is older than the hello budget it is a zombie too - replace it
+      if (_sock && _sock.readyState !== 1 && _now() - _connectStartedAt > 1500) { var old = _sock; _sock = null; try { old.onclose = null; old.close(); } catch (_) {} _reconnectFails = 0; _connect(); }
+      return;
+    }
+    if (_mode === "ws" && _sock && _sock.readyState === 1) {
+      _clearProbe();
+      try { _sock.send(JSON.stringify({ t: "ping" })); } catch (_) { try { _sock.close(); } catch (__) {} return; }
+      var probed = _sock;
+      _probeTimer = setTimeout(function () {
+        _probeTimer = null;
+        if (_sock !== probed) return;
+        // no frame at all since the ping: a zombie. Treat it as dropped now rather than waiting for the browser's own timeout.
+        try { probed.onclose = null; probed.close(); } catch (_) {}
+        _onSocketGone(probed);
+      }, PROBE_TIMEOUT_MS);
+    }
   }
 
   function start() {
@@ -893,6 +1173,16 @@
   } catch (_) {}
 
   try {
+    window.addEventListener("online", function () { _wake("online"); });
+    window.addEventListener("pageshow", function () { _wake("pageshow"); });
+    if (window.document && typeof window.document.addEventListener === "function") {
+      window.document.addEventListener("visibilitychange", function () {
+        if (window.document.visibilityState === "visible") _wake("visible");
+      });
+    }
+  } catch (_) {}
+
+  try {
     window.addEventListener("beforeunload", function () {
       _closingForGood = true;
       try { if (_sock) _sock.close(); } catch (_) {}
@@ -904,10 +1194,26 @@
     onFrame: onFrame,
     offFrame: offFrame,
     sendTurn: sendTurn,
+    sendTurnWhenLive: sendTurnWhenLive,
+    _setTurnAckTimingForTest: function (graceMs, timeoutMs) { if (typeof graceMs === "number") TURN_ACK_GRACE_MS = graceMs; if (typeof timeoutMs === "number") TURN_ACK_TIMEOUT_MS = timeoutMs; },
+    isReconnecting: isReconnecting,
     sendDecision: sendDecision,
     cancelRequest: cancelRequest,
     sendLayout: sendLayout,
+    ensure: ensure,
+    // ORW-44 S4b: the WS-side bootstrap. sessionSync resolves the canonical game id over REST (no SSE in the WS-only game build); the moment one appears for a window that booted pre-game, kick() forces ONE
+    // immediate upgrade attempt (same recoverable-cause gate as ensure()), so a second window finds the live session without the old SSE run-started invitation.
+    kick: function () {
+      if (_mode !== "fallback") return false;
+      if (_fallbackReason !== "pregame-not-live" && _fallbackReason !== "pertab-pending") return false;
+      _lastUpgradeAttempt = 0; _upgradeBackoffMs = UPGRADE_BACKOFF_MIN_MS;
+      _maybeUpgradeFromFallback();
+      return true;
+    },
+    flagOn: _flagOn,   // ORW-44 S2: chat.js asks whether the WS transport is switched on (ORWELL_WS_TRANSPORT) before it treats the socket as the only send path
     rebind: rebind,
+    needsSessionRebind: needsSessionRebind,   // ORW-1203: does the next send need a re-bind to this window's chat first?
+    syncSessionBinding: syncSessionBinding,   // ORW-1203: re-bind to this window's chat if it moved (sendTurn calls it itself)
     isActive: function () { return _mode === "ws" && !!_sock && _sock.readyState === 1; },
     isFallback: function () { return _mode === "fallback"; },
     mode: function () { return _mode; },
@@ -918,6 +1224,7 @@
     lastRunId: function () { return _lastRunId; },   // #1087 reconcile-by-id (diagnostics/tests)
     // test seam: feed a frame straight through the router (no live socket).
     _handleFrame: _handleFrame,
+    _wake: _wake,   // test seam (ORW-308): the phone-return signal, without a real visibilitychange
     // test seam: force negotiation start (start() is auto-called on ready).
     _start: start
   };

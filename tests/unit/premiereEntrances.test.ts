@@ -1,6 +1,7 @@
+import { endHeldNightSync } from "../support/heldNight";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
-import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
+import { GameSessionAdapter, UNARRIVED_PLACEHOLDER_NAME } from "../../src/adapters/engine/GameSessionAdapter";
 import { planEntrances, toastSpeakers, PREMIERE_FIRST_READ } from "../../src/engine/premiereEntrances";
 import { resolvePending } from "../../features/support/answerPending";
 import type { AdvanceView } from "../../src/ports/GameSession";
@@ -127,11 +128,16 @@ describe("A9 engine entrances", () => {
       const shown = [...w.present, ...w.nearby.flatMap((r) => r.present), ...(w.companions ?? [])].map((x) => x.id);
       for (const id of shown) expect(outside.has(id) && id !== me).toBe(false);
       expect(w.present.length).toBe(pe.arrived - (pe.order.slice(0, pe.arrived).includes(me) ? 1 : 0));
+      // The headcount counts the player in the room, so it appears only once the player has walked in.
+      if (outside.has(me)) expect(w.counts).toBeUndefined();
+      else expect(w.counts!.room).toBe(w.present.length + 1);
       for (const a of s.socialInitiatives()) expect(outside.has(a.houseguest.id)).toBe(false);
       const view = s.premiereIntros()!;
-      expect(view.complete).toBe(true);
-      expect(view.powerReachable).toBe(true);
-      expect(view.remaining).toEqual([]);
+      // ORW-196: still arriving => NOT complete; the un-arrived are `remaining` as anonymous placeholders.
+      expect(view.complete).toBe(false);
+      expect(view.powerReachable).toBe(false);
+      expect(view.remaining.map((r) => r.houseguest.id)).toEqual(view.remaining.map((_, i) => `unarrived:${i + 1}`)); // ordinal ids only
+      expect(view.remaining.length).toBe([...outside].filter((x) => x !== me).length);
       for (const m of view.met) expect(outside.has(m.houseguest.id)).toBe(false);
       s.markHouseguestMet([...outside].find((x) => x !== me)!); // a stray belt mark of an un-arrived NPC is a no-op
       for (const m of s.premiereIntros()!.met) expect(outside.has(m.houseguest.id)).toBe(false);
@@ -164,8 +170,12 @@ describe("A9 engine entrances", () => {
   it("the entrance draw does not perturb the season: flag on/off reach the same full-run eviction order", () => {
     const run = (on: boolean): string[] => {
       const sb = start(7, on);
+      // 0163 (ORW-539): who is inside during the staging changes which bonding scenes each houseguest SAW, and so the bonds the HOH perceives; that is a
+      // real consequence of the staging (like the first-read fold below), so it is neutralized here too, to isolate the draw.
+      (sb.session as unknown as { setPerceivedBondsEnabled(on: boolean): void }).setPerceivedBondsEnabled(false);
       for (let i = 0; i < 8000; i++) {
         const v = sb.session.advanceGame();
+        if (v.held) endHeldNightSync(sb.session, { direct: true }); // ORW-116: a held night is the player's: time passes, then they turn in
         if (v.pending) resolvePending(v.pending, (r) => void sb.session.submitDecision(r));
         if (v.finished) break;
       }
@@ -185,6 +195,18 @@ describe("A9 engine entrances", () => {
 
 /** ORW-205 - the engine supplies the one true headcount in the entrance payload. */
 describe("ORW-205 entrance headcount", () => {
+  it("with the player LAST in the order the roll-call is not complete until the player has walked in (review of ORW-196)", () => {
+    const sb = start(5);
+    const live = (sb.session as unknown as { live: { premiereEntrance: { order: string[]; playerPos: number; arrived: number; stage: string } } }).live;
+    const pe = live.premiereEntrance;
+    const me = sb.session.snapshot().house!.player.id;
+    pe.order = [...pe.order.filter((x) => x !== me), me]; pe.playerPos = pe.order.length - 1;
+    pe.arrived = pe.order.length - 1; // every NPC is inside, the player is not
+    expect(sb.session.premiereIntros()!.complete).toBe(false);
+    expect(sb.session.premiereIntros()!.powerReachable).toBe(false);
+    sb.session.advanceGame(); // the player's own entrance: the engine's real step, not a forced counter
+    expect(sb.session.premiereIntros()!.complete).toBe(true);
+  });
   it("insideCount/playerInside/headcount track the arrivals and say whether the player is counted", () => {
     // Across seeds, so BOTH states (player not yet in, player in) are seen and asserted for sure.
     const sawPlayerOutside = { v: false }, sawPlayerInside = { v: false };
@@ -214,3 +236,53 @@ describe("ORW-205 entrance headcount", () => {
   });
 });
 
+
+/** ORW-196 - `premiereIntros` complete/remaining/powerReachable must agree with `entrance.stage` at EVERY step. Roles only. */
+describe("ORW-196 premiereIntros agrees with the entrance stage", () => {
+  it("contract: entrances => incomplete + un-arrived remaining; toast/done => complete + nothing remaining", () => {
+    const sb = start(11);
+    const s = sb.session;
+    const me = s.snapshot().house!.player.id;
+    const seen = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const view = s.premiereIntros();
+      if (!view) break;
+      const e = view.entrance!;
+      seen.add(e.stage);
+      const pe = s.snapshot().live!.premiereEntrance!;
+      if (e.stage === "entrances") {
+        const outside = pe.order.slice(pe.arrived).filter((x) => x !== me);
+        expect(view.complete).toBe(false);
+        expect(view.powerReachable).toBe(false);
+        expect(view.remaining.length).toBe(outside.length);
+        // not-yet-arrived are anonymous: no real name and no persona facet; none of them is in `met`
+        for (const r of view.remaining) {
+          expect(r.houseguest.name).toBe(UNARRIVED_PLACEHOLDER_NAME);
+          expect(r.houseguest.id).toMatch(/^unarrived:\d+$/); // never a real id: the narrator cannot join a placeholder to a houseguest
+          expect(Object.keys(r).sort()).toEqual(["houseguest", "met"]);
+          expect(view.met.some((m) => m.houseguest.id === r.houseguest.id)).toBe(false);
+        }
+        expect(view.metCount + view.remaining.length).toBe(view.total);
+      } else {
+        expect(view.complete).toBe(true);
+        expect(view.remaining).toEqual([]);
+        expect(view.metCount).toBe(view.total);
+      }
+      if (e.stage === "done") break;
+      s.advanceGame();
+    }
+    expect([...seen].sort()).toEqual(["done", "entrances", "toast"]);
+  });
+
+  it("the last arrival flips complete to true exactly when the stage leaves entrances", () => {
+    const sb = start(5);
+    const s = sb.session;
+    let last = s.premiereIntros()!;
+    for (let i = 0; i < 40 && last.entrance!.stage === "entrances"; i++) {
+      s.advanceGame();
+      last = s.premiereIntros()!;
+      expect(last.complete).toBe(last.entrance!.stage !== "entrances");
+    }
+    expect(last.entrance!.stage).not.toBe("entrances");
+  });
+});

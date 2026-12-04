@@ -14,8 +14,8 @@ import type { GameStateView } from "../../src/ports/GameSession";
  * inferred gender/pronouns from the name each turn — so the photo and the prose could disagree.
  *
  * These tests lock the regression closed: for every active houseguest the gender the PORTRAIT encodes
- * (`genderPresentationPhrase(genderPresentation)` in the portrait prompt) MUST equal the gender the
- * NARRATION voice-anchor encodes (the same phrase + the pronoun set in `renderGameContext`), and BOTH
+ * (ORW-380 v3: the subject noun man / woman / nonbinary person in the portrait's "The subject is a N-year-old ..." sentence, `portraitGenderRe`) MUST equal the gender the
+ * NARRATION voice-anchor encodes (`genderPresentationPhrase` + the pronoun set in `renderGameContext`), and BOTH
  * must derive from the same stored `genderPresentation`. Roles only — no fixture names asserted.
  */
 
@@ -25,6 +25,11 @@ function rosterLineFor(ctx: string, name: string): string | undefined {
   // (which carries the gender cue) is scoped to THIS houseguest, never another's.
   return ctx.split("\n").find((l) => l.trimStart().startsWith(`- ${name}`));
 }
+
+/** ORW-380: the v3 portrait subject line carries the gender as man / woman / nonbinary person. */
+// Anchored on the subject sentence ("The subject is a 31-year-old ... man with ..."), so freeform look text elsewhere in the prompt can never satisfy it.
+const portraitGenderRe = (g: string): RegExp =>
+  g === "nonbinary" ? /The subject is an? \d+-year-old [^.]*?nonbinary person with a soft androgynous look/ : new RegExp(`The subject is an? \\d+-year-old (?:[A-Za-z -]+ )?${g} with`);
 
 describe("#1140 — portrait and narration voice the SAME stored gender presentation", () => {
   it("every active houseguest's narration gender + pronouns match the portrait's gender, all from one facet", () => {
@@ -43,10 +48,10 @@ describe("#1140 — portrait and narration voice the SAME stored gender presenta
         const g = card.genderPresentation!;
 
         // (1) The PORTRAIT: the live, Vault-free prompt the FE renders, keyed by id. Its SUBJECT line
-        // encodes the gender via `genderPresentationPhrase(card.genderPresentation)`.
+        // encodes the gender as the v3 subject noun for `card.genderPresentation` (matched by `portraitGenderRe`).
         const portrait = s.getPortraitPrompt(card.id);
         expect(portrait).not.toBeNull();
-        expect(portrait!.prompt).toContain(genderPresentationPhrase(g));
+        expect(portrait!.prompt).toMatch(portraitGenderRe(g)); // ORW-380: the v3 subject line says man / woman / nonbinary person
 
         // (2) The NARRATION: the roster line for this houseguest encodes the SAME phrase AND hands the
         // model the pronoun set — so the narrator anchors gender/pronouns on the stored facet, not the name.
@@ -62,10 +67,11 @@ describe("#1140 — portrait and narration voice the SAME stored gender presenta
         // (4) #1140 Fix A — the NAME itself now reads the SAME gender. The diversity layer RE-PICKS the
         // given name to match the final presentation (the portrait puts the NAME in the prompt, so a
         // unisex-overlap / flipped name would otherwise make the image model render the name's gender). A
-        // gendered presentation ⇒ the name reads that gender; nonbinary ⇒ a unisex (any-presentation) name.
+        // gendered presentation ⇒ the name reads that gender; nonbinary ⇒ any name (ORW-1471, owner ruling 2026-12-04:
+        // a nonbinary houseguest with a traditionally gendered name is fine and is not "corrected"; this used to require
+        // a unisex name. The engine records the case as `nonbinaryKeepsGenderedName`, asserted in diversity.test.ts).
         const ng = nameGenderOf(card.name);
-        if (g === "nonbinary") expect(ng, `${card.id} ${card.name}`).toBe("unisex");
-        else expect(ng, `${card.id} ${card.name}`).toBe(g);
+        if (g !== "nonbinary") expect(ng, `${card.id} ${card.name}`).toBe(g);
       }
     }
   });
@@ -78,7 +84,7 @@ describe("#1140 — portrait and narration voice the SAME stored gender presenta
     let proved = false;
 
     for (const seed of [11, 23, 47, 101, 202, 303, 404]) {
-      const s = new GameSessionAdapter();
+      let s = new GameSessionAdapter();
       const view0 = s.createCharacter({ playerName: "The Player", seed });
 
       // Find an active houseguest whose FIRST name reads clearly man/woman, and propose the opposite.
@@ -91,8 +97,14 @@ describe("#1140 — portrait and narration voice the SAME stored gender presenta
       const firstName = target.name.split(/\s+/)[0] ?? target.name;
       const opposite: "man" | "woman" = nameGenderOf(firstName) === "man" ? "woman" : "man";
 
-      const res = s.recordCastIdentity({ facets: { [target.id]: { genderPresentation: opposite } } });
-      expect(res.accepted).toBe(true);
+      // ORW-437: a live fold after createCharacter no longer flips an introduced houseguest (name and presentation are
+      // one identity once told), so the divergence is built the way a pre-fold card or an older save carries it: the
+      // stored facet is set through the durable snapshot, leaving the drawn name pointing the other way.
+      const snap = JSON.parse(JSON.stringify(s.snapshot()));
+      snap.house.npcs.find((n: { id: string }) => n.id === target.id).character.genderPresentation = opposite;
+      s = new GameSessionAdapter();
+      s.restore(snap);
+      const res = { accepted: true };
 
       // Re-read live state AFTER the fold.
       const view = s.getGameState();
@@ -117,7 +129,7 @@ describe("#1140 — portrait and narration voice the SAME stored gender presenta
       // The PROOF: the portrait and the narration BOTH encode the STORED facet `g` — they agree with each
       // other and with the photo. (Before #1140 the narration inferred gender from the name and contradicted
       // the photo; now both anchor on the facet.)
-      expect(portrait!.prompt).toContain(genderPresentationPhrase(g));
+      expect(portrait!.prompt).toMatch(portraitGenderRe(g)); // ORW-380: the v3 subject line says man / woman / nonbinary person
       expect(line!).toContain(genderPresentationPhrase(g));
       expect(line!).toContain(`use ${pronounsFor(g)}`);
 
@@ -131,7 +143,10 @@ describe("#1140 — portrait and narration voice the SAME stored gender presenta
       // uncapped AI-override hole, now closed at the recordCastIdentity fold): the CURRENT display name
       // reads the SAME gender `g` the portrait + narration encode. The image model puts the name in the
       // prompt, so the name itself must point the right way — no "Marlon, a woman" mismatch survives.
-      expect(nameGenderOf(card.name), `flipped name ${card.name} should read ${g}`).toBe(g);
+      // ORW-437: this fold lands AFTER createCharacter, so every name has already been told to the player and a live
+      // fold never renames it (the same freeze `recordCastProfile` applies). The pre-game fold, where names are not yet
+      // introduced, still re-picks the name (covered by the diversity and castGenesisGenderCohere suites).
+      expect(card.name, `an introduced name never changes on a live fold`).toBe(target.name);
 
       proved = true;
       break;
@@ -342,19 +357,30 @@ describe("#1326 — the PLAYER's own pronouns, captured at casting, are voiced i
     expect(prompt).toContain("they/them");
   });
 
-  it("an unanswered player pronoun question omits the clause entirely — no forced 'unconfirmed' fallback", () => {
+  it("an unanswered player pronoun question omits the pronoun clause — no forced 'unconfirmed' fallback (it says the gender is unstated instead)", () => {
     const s = new GameSessionAdapter();
     const view = s.createCharacter({
       playerName: "The Player", backstory: "a life", motivation: "to win", personaArchetype: "persona-role-fixture",
     });
     expect(view.player!.genderPresentation).toBeUndefined();
     const prompt = s.getMomentPrompt({}).systemPrompt;
-    // The player's own line names them but carries no gender-guidance clause at all (unlike an NPC,
+    // The player's own line names them but carries no pronoun/"(use ...)" clause (unlike an NPC,
     // whose roster line always carries the explicit "unconfirmed" fallback).
     const playerLine = prompt.split("\n").find((l) => l.includes("You are playing as:"));
     expect(playerLine).toBeDefined();
     expect(playerLine).not.toContain(UNCONFIRMED_GENDER_CLAUSE);
     expect(playerLine).not.toContain("(use ");
+    // ORW-444: ...but it DOES say the gender is unstated, so nobody assigns one.
+    expect(playerLine).toContain("gender is unstated");
+  });
+
+  it("ORW-444: the unstated-gender line is absent when the player's presentation is set", () => {
+    const s = new GameSessionAdapter();
+    s.updateCasting({ genderPresentation: "woman" });
+    s.createCharacter({ playerName: "The Player", backstory: "a life", motivation: "to win", personaArchetype: "persona-role-fixture" });
+    const playerLine = s.getMomentPrompt({}).systemPrompt.split("\n").find((l) => l.includes("You are playing as:"))!;
+    expect(playerLine).toContain("(use ");
+    expect(playerLine).not.toContain("gender is unstated");
   });
 
   it("a garbled genderPresentation value is validated away, never stored raw (mirrors archetype)", () => {

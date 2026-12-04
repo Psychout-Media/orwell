@@ -39,6 +39,7 @@
     "exit-interview": "vote", // 0130: the chosen exit stance rides `vote` (options are the stances)
     "spectator-choice": "vote", // 0133: the chosen spectator mode (watch | skip) rides `vote` (options are the two modes)
     "finale-interview": "vote", // 0133: the finale-night interview posture rides `vote` (like the exit interview)
+    "meeting-answer": "vote", // ORW-596: the stance rides `vote`; never a card (open state answered in chat, like a deal offer)
     "deal-offer": "vote", // 0123: accept/decline of an NPC's floated deal rides `vote` (options are the two)
     "replacement": "replacement",
   };
@@ -363,7 +364,7 @@
          binding control below the fold (the m-1 audit shot: Confirm off-screen on 390×844). */
       @media (max-width: 480px), (max-height: 720px) {
         .odec .odec-prompt, .odec .odec-stillin {
-          max-height: 20vh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+          max-height: 20vh; max-height: 20dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
         }
       }
       /* ── LIQUID GLASS (body.theme-frosted) ──────────────────────────────────────
@@ -522,30 +523,159 @@
     return "Make your selection above to enable Confirm.";
   }
 
-  // F-NEW-5: a kind-specific (never auto-sent) prefill cue so the dramatic context
-  // of the locked-in decision carries into the player's next conversational turn —
-  // a single generic line lost the moment. Falls back to the generic cue.
-  function prefillCueFor(kind) {
-    const cues = {
-      nominations: "I've named my nominees — let's see the room when I say it out loud.",
-      "veto-decision": "I've decided on the veto — time to make it official at the ceremony.",
-      "finale-statement": "I've made my final case to the jury — let's see how it lands.",
-      "juror-question": "I've decided what to ask — let's hear their answer.",
-      "finale-answer": "I've cast my jury vote — let's see who takes it.",
-      "goodbye-message": "I've recorded my goodbye message — let's see how the house reacts.",
-      "exit-interview": "I've given my exit interview — that's my side of it.",
-      "spectator-choice": "I've decided how to follow the rest of the season.",
-      "finale-interview": "I've given my finale-night interview — that's my side of it.",
-      "comp-intent": "I've set my approach for this competition — let's compete.",
-      "comp-round": "I'm committing to this round — let's push on.",
-      "self-evict": "I've made my choice to walk — let's see how the house takes it.",
-    };
-    return cues[kind] || "I've made my decision — let's see how the house takes it.";
+  let _contSeq = 0; // ORW-1204: a unique status-line id per ceremony card
+  // ORW-771: the hidden cue that asks the narrator to voice the vote beat. The server arms it on the Continue press (routes/orwell_routes.py) and recognizes it by this prefix.
+  const VOTE_BEAT_CUE = "(Production cue \u2014 the player pressed Continue through the eviction vote. Voice the beat the game's facts hand you, short, with no ballot content.)";
+  // ORW-924: the same hidden cue for a Continue press through the veto draw (the server arms it when the press carried the engine's `vetoDrawBeat`).
+  const DRAW_BEAT_CUE = "(Production cue \u2014 the player pressed Continue through the veto draw. Voice the beat the game's facts hand you, short, and name no veto winner and no result.)";
+  // ORW-919: the same hidden cue for a Continue press that committed the veto ceremony (the veto's use, the replacement nominee: they showed only on the card and were narrated a turn late),
+  // and for a successful decision-card submit (F-NEW-5 amended: the card used to PRE-FILL the message box and nothing happened until Send; a hidden cue sends no player words and a
+  // failed cue leaves the box empty). The server arms each; an unarmed copy is an ordinary message.
+  const CEREMONY_RESULT_BEAT_CUE = "(Production cue \u2014 the player pressed Continue through a ceremony result. Voice the beat the game's facts hand you, short: the result exactly as the game states it, with any count it gives.)";
+  const DECISION_BEAT_CUE = "(Production cue \u2014 the player locked in their decision on the card. Voice what the game's facts now show, short; never speak for the player and add no outcome the facts do not show.)";
+  function _fireBeatCue(text) {
+    try {
+      const cm = window.chatModule;
+      if (!cm || typeof cm.sendHiddenCue !== "function") return;
+      const sid = window.sessionModule && window.sessionModule.getCurrentSessionId && window.sessionModule.getCurrentSessionId();
+      if (typeof cm.hasActiveStream === "function" && sid && cm.hasActiveStream(sid)) return;
+      cm.sendHiddenCue(text);
+    } catch (_) { /* a beat is texture: never break the Continue press */ }
+  }
+  function _fireVoteBeatCue() {
+    try {
+      const cm = window.chatModule;
+      if (!cm || typeof cm.sendHiddenCue !== "function") return;
+      // A beat already streaming is enough for a fast run of presses: never pile a second cue behind it (the banner still shows every press).
+      const sid = window.sessionModule && window.sessionModule.getCurrentSessionId && window.sessionModule.getCurrentSessionId();
+      if (typeof cm.hasActiveStream === "function" && sid && cm.hasActiveStream(sid)) return;
+      cm.sendHiddenCue(VOTE_BEAT_CUE);
+    } catch (_) { /* a beat is texture: never break the Continue press */ }
+  }
+
+  // ORW-281 4b: a staged-ceremony WATCH step. Not a decision - no options, no Confirm, no stakes skin: the
+  // engine's one Vault-free line and a Continue that moves the ceremony exactly one step (advanceGame via
+  // POST /api/orwell/ceremony-continue). Mounts through the same sheet -> notice -> stream chain as the
+  // decision card so it sits where the player already looks.
+  function renderCeremonyStep(pending) {
+    ensureStyles();
+    const chatBox = document.getElementById("chat-history");
+    const hasKit = !!(window.OrwellNoticeKit && document.querySelector(".chat-input-bar"));
+    if (!chatBox && !hasKit) return;
+    const cer = pending.ceremony || {};
+    const card = document.createElement("div");
+    card.id = CARD_ID;
+    card.classList.add("odec", "odec-watch");
+    card.role = "group";   // ARIA reflection: a watch step is not a form (the decision card keeps role=form)
+    card.setAttribute("aria-label", "Ceremony");
+    card.dataset.binding = "false";
+    card.dataset.ceremony = String(cer.kind || "");
+    card.dataset.step = String(cer.step || "");
+    card.dataset.sig = _sig(pending); // #2823 review: lets every path that retires this step mark it done
+    const head = document.createElement("div");
+    head.className = "odec-head";
+    const stepOf = (cer.step && cer.of) ? " \u00b7 " + cer.step + " of " + cer.of : "";
+    head.innerHTML = `<span class="odec-title">${esc(_ceremonyTitle(cer.kind))}${esc(stepOf)}</span>`;
+    const body = document.createElement("p");
+    body.className = "odec-note";
+    body.textContent = String(pending.text || pending.prompt || "");
+    const btn = document.createElement("button");
+    btn.className = "ow-btn ow-btn-prominent odec-confirm"; btn.type = "button";
+    btn.textContent = "Continue";
+    // ORW-1204: the Continue press gives feedback on the shared status line: "Moving the ceremony along..." at once, "taking longer" (Reload, since the
+    // press is in flight) when slow, and a plain error + Retry when it fails. It lives in the card, so it goes with the card when the step is done.
+    const waitHost = document.createElement("div");
+    const _P = window.OrwellProgress;
+    const wait = _P ? _P.create({ id: "ceremony-continue-" + (++_contSeq), host: waitHost, label: "Moving the ceremony along...", slowMs: 12000 }) : null;
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      if (wait) wait.start("Moving the ceremony along...");
+      try {
+        const r = await fetch("/api/orwell/ceremony-continue", { method: "POST", credentials: "same-origin" });
+        if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { httpStatus: r.status });
+        const res = await r.json().catch(() => ({}));
+        // ORW-293: this step is DONE - record it like a submitted decision, so a status read that started before the press (rearm / backstop) and lands after it can
+        // never mount it again (the stranded "2 of 2 - Continue" flake: the engine was already past it). The NEXT step has its own signature and arms normally.
+        _userDismissed = true;
+        _dismissedSig = _sig(pending);
+        _markStepDone(_sig(pending));
+        removeCard();
+        if (window.orwellGameChanged) window.orwellGameChanged("ceremony-step", res && res.beatSeq);
+        // ORW-703: the step's committed public fact (the nominees, the veto field, the veto result) rides THIS response as `announcements`; Continue is not a chat turn, so
+        // without this the player is told nothing (the chyron is the one source of truth for a closed-set ceremony fact; it dedupes by id with the chat path).
+        if (res && Array.isArray(res.announcements) && res.announcements.length) {
+          try { window.dispatchEvent(new CustomEvent("orwell:announcements", { detail: { announcements: res.announcements } })); } catch (_) {}
+        }
+        // ORW-771: a press through a played eviction vote carries the engine's sealed `eviction.voteBeat` facts; the narrator voices a short beat from them. The beat is a HIDDEN production-cue
+        // turn (no player bubble, no clock: the server skips noteMessage for it), NOT the Continue press itself being a chat turn (ORW-703 keeps the chyron the one source of the board fact).
+        if (res && res.voteBeatCue === true && res.eviction && res.eviction.voteBeat && res.eviction.voteBeat.sealed) _fireVoteBeatCue();
+        // ORW-924: the same for a press through the veto draw
+        if (res && res.drawBeatCue === true && res.vetoDrawBeat) _fireBeatCue(DRAW_BEAT_CUE);
+        // ORW-919: the same for a press that committed a ceremony result (the veto's use, the replacement, the eviction result)
+        if (res && res.ceremonyResultBeatCue === true) _fireBeatCue(CEREMONY_RESULT_BEAT_CUE);
+        // The next step (or the next binding decision) arrives on the same view: mount it now.
+        const nxt = res && res.pending;
+        if (nxt && nxt.kind) window.dispatchEvent(new CustomEvent("orwell:pending", { detail: { pending: nxt } }));
+      } catch (_) {
+        if (window.OrwellReport) window.OrwellReport.fail("decision", "ceremony-continue", _); // G11: fail open, never silent
+        btn.disabled = false;
+        btn.textContent = "Continue (try again)";
+        if (wait) wait.fail("Continue didn't go through. Your place is kept.", { onRetry: () => { wait.done(); btn.click(); } });
+      }
+    });
+    card.appendChild(head); card.appendChild(body); card.appendChild(btn); card.appendChild(waitHost);
+    const hasSheet = !!(window.OrwellSheetKit && window.OrwellSheetKit.create &&
+      (document.querySelector(".chat-input-bar") || document.getElementById("chat-bar") ||
+       (window.OrwellNoticeKit && window.OrwellNoticeKit.ensureZone)));
+    if (hasSheet) {
+      _sheet = window.OrwellSheetKit.create({ id: "orwell-decision-sheet", anchored: true,
+        title: _ceremonyTitle(cer.kind), role: "group", dismissible: false });
+      const host = _sheet.ensure();
+      const sheetHead = _sheet.el && _sheet.el.querySelector(".ow-sheet-head");
+      if (sheetHead) sheetHead.style.display = "none";
+      host.appendChild(card);
+    } else if (hasKit) {
+      _notice = window.OrwellNoticeKit.create({ id: "orwell-decision-notice", kind: "decision",
+        title: _ceremonyTitle(cer.kind), role: "presentation", dismissible: false, persistDismiss: false });
+      const host = _notice.ensure();
+      const kitHead = _notice.el && _notice.el.querySelector(".on-head");
+      if (kitHead) kitHead.style.display = "none";
+      host.appendChild(card);
+    } else {
+      chatBox.appendChild(card);
+    }
+    card.scrollIntoView({ block: "nearest" });
+    card.setAttribute("tabindex", "-1");
+    card.focus();
+  }
+  // ORW-281: a decision card that is one step of a staged ceremony reads "... · 2 of 4" like the watch cards do.
+  function _stepSuffix(pending) {
+    const c = pending && pending.ceremony;
+    return (c && c.step && c.of) ? " \u00b7 " + c.step + " of " + c.of : "";
+  }
+  function _ceremonyTitle(kind) {
+    return ({ "nominations": "Nominations", "veto-draw": "Veto draw", "veto-ceremony": "Veto ceremony",
+              "eviction": "Eviction night", "final-eviction": "Final 2 eviction" })[kind] || "Ceremony";
   }
 
   function render(pending) {
+    // #2636 review (P1): a ceremony step the player already continued past is over for good. A late status read, socket frame or backstop answer naming it must neither tear down
+    // the live next-step card nor mount the finished step again.
+    if (pending && pending.kind === "ceremony-step" && _stepRecentlyDone(_sig(pending))) return;
+    // ORW-359 (found when a live run's eviction vote card never enabled Confirm): the same pending is dispatched again by several seams (the chat tool-output seam, the surface-the-pending belt, a socket state frame,
+    // the backstop poll). Each one rebuilt the card from scratch, so a player who had already picked a name (or a tone, or a nominee) saw their pick cleared and Confirm go grey under their cursor. A card already
+    // mounted for the SAME decision (same kind, options and prompt) is left exactly as it is; a different decision (or none) still replaces it.
+    const mounted = document.getElementById(CARD_ID);
+    if (mounted && pending && pending.kind && pending.kind !== "ceremony-step" && !mounted.classList.contains("odec-done") && mounted.dataset.sig === _sig(pending) && (mounted.dataset.brief || "") === _briefSig(pending)) return; // ORW-507: new juror-brief content on the same pending rebuilds the card (the brief is rendered content, not decision identity, so it stays out of _sig)
+    // ORW-471: the same goes for a ceremony WATCH step. Every re-dispatch of the same step (the boot rearm, a socket state frame, the backstop poll) used to tear the watch card down and
+    // rebuild it; the teardown dismisses its anchored sheet, and on a slow machine that teardown could land after the new sheet was created and take the new card with it - the Continue
+    // button vanished under the player's (and CI's) click and nothing re-mounted it. A watch card already showing this ceremony's step is left exactly as it is.
+    if (mounted && pending && pending.kind === "ceremony-step" && pending.ceremony && mounted.classList.contains("odec-watch") && !mounted.classList.contains("odec-done")
+        && mounted.dataset.ceremony === String(pending.ceremony.kind || "") && mounted.dataset.step === String(pending.ceremony.step || "")) return;
+    if (mounted && mounted.classList.contains("odec-watch") && mounted.dataset.sig) _markStepDone(mounted.dataset.sig); // the engine moved past this step (Continue, a typed "next", any path)
     removeCard();
     if (!pending || !pending.kind) return;
+    if (pending.kind === "ceremony-step") { renderCeremonyStep(pending); return; }
     ensureStyles();
     // #642: the card mounts into the OrwellNotice kit's above-composer zone (the kit anchors it
     // above .chat-input-bar). Require the kit + the composer anchor; fall back to the in-stream
@@ -593,12 +723,14 @@
     // (flavor over an already-decided result) is inspectable/testable — not only distinguishable
     // via the confirm label. `pending.binding === false` ⇒ "false"; everything else binds ⇒ "true".
     card.dataset.binding = String(pending.binding !== false);
+    card.dataset.brief = _briefSig(pending);
+    card.dataset.sig = _sig(pending); // ORW-359: which decision this card is for (a repeat of the same one must not rebuild it)
 
     const head = document.createElement("div");
     head.className = "odec-head";
     // J5-20: append the risk badge after the title — "⚠ Irreversible" carries the stakes in
     // text + an icon, so the signal survives without color (the SR companion to the red tint).
-    head.innerHTML = `<span class="odec-title">${esc(titleFor(kind, pending.binding))}</span>`
+    head.innerHTML = `<span class="odec-title">${esc(titleFor(kind, pending.binding))}${esc(_stepSuffix(pending))}</span>`
       + (risk ? `<span class="odec-risk-badge" role="note">⚠ Irreversible — binding</span>` : "");
     // J5-21: the dismiss × is created here (so the keydown/Escape handler can reference it) but is
     // NOT appended to the head — it is appended to the card LAST (after the row) so it falls last in
@@ -1068,16 +1200,12 @@
         if (window.orwellGameChanged) window.orwellGameChanged("decision:" + kind, _beat);
         card.classList.add("odec-done");
         card.innerHTML = `<div class="odec-head"><span class="odec-title">✓ Locked in.</span></div>`;
-        // The play continues in conversation: prefill (never auto-send) so the model
-        // narrates the ceremony from FRESH engine state on the player's next turn.
-        // F-NEW-5: branch the prefill cue on the decision kind so the dramatic context
-        // carries over — a generic "I've made my decision" loses the moment.
+        // ORW-919 (F-NEW-5 amended): the play continues at once - a HIDDEN production cue (armed server-side by this successful submit, HTTP and WS alike) has the narrator voice
+        // the locked-in beat from fresh engine state. No player bubble, no clock charge, no words sent for the player; the message box is left as it is (never pre-filled), so a
+        // cue that cannot go out leaves it empty rather than speaking for them.
+        _fireBeatCue(DECISION_BEAT_CUE);
         const box = document.getElementById("message");
-        if (box && !box.value.trim()) {
-          box.value = prefillCueFor(kind);
-          box.dispatchEvent(new Event("input", { bubbles: true }));
-          box.focus();
-        }
+        if (box) box.focus();
         _doneTimer = setTimeout(() => {
           // J5-06: only remove if THIS card is still the lingering done-card — never a card that
           // re-armed into the same id within the 4s window (removeCard() also clears this timer).
@@ -1175,19 +1303,53 @@
   // route's cached `pending` — the engine's own legal-options view. Without this,
   // refreshing mid-decision left the player with no card and no signal.
   let _userDismissed = false;   // set when the player explicitly dismisses (×/Escape)
+  // #2636 / #2823 review: a ceremony step the engine has moved past (by Continue, a typed "next", or any other path) is remembered for a SHORT window, so a status read,
+  // socket frame or backstop answer that started before the move and lands after it can neither drop the live next card nor remount the finished step. Only a short window:
+  // ceremony step numbers restart every week and the engine's stepId names the kind of step, not the occurrence, so a permanent record would hide next week's same step.
+  const STEP_DONE_WINDOW_MS = 20000;
+  const _doneSteps = new Map();
+  function _markStepDone(sig) {
+    if (!sig) return;
+    const now = Date.now();
+    for (const [k, t] of _doneSteps) if (now - t > STEP_DONE_WINDOW_MS) _doneSteps.delete(k);
+    _doneSteps.set(sig, now);
+  }
+  function _stepRecentlyDone(sig) {
+    const t = _doneSteps.get(sig);
+    return t !== undefined && Date.now() - t <= STEP_DONE_WINDOW_MS;
+  }
   // F2 (audit): the signature of the pending the player dismissed, so a later `gamechanged`
   // (or the status re-poll) re-arms a genuinely NEW decision but NEVER re-shoves the SAME card
   // the player just waved away to decide in conversation.
   let _dismissedSig = null;
+  // ORW-293: a ceremony WATCH step has no options and often no prompt, so every step used to share ONE signature; it now carries its ceremony kind and step
+  // number, so "this step is done" never hides the NEXT step.
+  // ORW-507: the rendered juror brief of a jury-vote card, as a string. Kept OUT of _sig (that is the decision's identity: idempotency key, dismissal, step-done).
+  const _briefSig = (p) => (p && p.kind === "juror-vote" && Array.isArray(p.jurorBrief)) ? JSON.stringify(p.jurorBrief) : "";
   const _sig = (p) => (p && p.kind)
     ? p.kind + "|" + ((p.options || []).map((o) => o && o.id).join(",")) + "|" + (p.prompt || "")
+      + (p.ceremony ? "|" + String(p.ceremony.kind || "") + ":" + String(p.ceremony.step || "") : "")
     : "";
+  // ORW-298: a mounted ceremony WATCH card must follow the engine's pending. A typed progress message
+  // ("next") advances the step with no button press, so the card's own Continue handler never runs and the
+  // card (plus its stale Continue, which would fire an extra advanceGame) lingered and blocked the real next
+  // card from mounting. Drop it when the engine's pending is gone or is a different step/kind.
+  function _dropStaleWatchCard(pending) {
+    const c = document.getElementById(CARD_ID);
+    if (!c || !c.classList.contains("odec-watch")) return;
+    const cer = (pending && pending.kind === "ceremony-step" && pending.ceremony) || null;
+    const same = cer && String(cer.kind || "") === c.dataset.ceremony && String(cer.step || "") === c.dataset.step;
+    if (!same) { if (pending && c.dataset.sig) _markStepDone(c.dataset.sig); removeCard(); } // done only when the engine shows a DIFFERENT decision; an empty read may itself be the stale one
+  }
   async function rearmFromStatus() {
     try {
       const r = await fetch("/api/orwell/status", { credentials: "same-origin" });
       if (!r.ok) return;
       const st = await r.json();
       const pending = st && st.pending && st.pending.kind ? st.pending : null;
+      // #2636 review (P1): a stale read of a step the player already continued past changes nothing (checked BEFORE the stale-card drop, which would otherwise remove the live next step).
+      if (pending && pending.kind === "ceremony-step" && _stepRecentlyDone(_sig(pending))) return;
+      _dropStaleWatchCard(pending);
       if (!pending) return;
       // F2: don't re-nag the EXACT card the player dismissed — a `gamechanged` / re-poll of the
       // SAME pending must stay dismissed; only a genuinely DIFFERENT pending re-arms.
@@ -1238,13 +1400,16 @@
       // a STALE/duplicate card after the WS `state` push has already taken over. (`_wsActive` is a
       // hoisted fn declaration below.)
       if (_wsActive()) return;
-      if (document.getElementById(CARD_ID)) return;    // a card is already showing
+      const _up = document.getElementById(CARD_ID);
+      if (_up && !_up.classList.contains("odec-watch")) return;   // a decision card is already showing
       if (!document.getElementById("chat-history")) return;
       const r = await fetch("/api/orwell/status", { credentials: "same-origin" });
       if (!r.ok || _wsActive()) return;                // WS took over while the fetch was in flight
       const st = await r.json();
       if (_wsActive()) return;                          // …or while parsing the body — do not dispatch
       const pending = st && st.pending && st.pending.kind ? st.pending : null;
+      if (pending && pending.kind === "ceremony-step" && _stepRecentlyDone(_sig(pending))) return; // #2636 review: a stale read of a continued step changes nothing
+      _dropStaleWatchCard(pending);                     // ORW-298: a watch card follows the engine pending
       // F-NEW-4: respect a dismissal PER SIGNATURE, not as a blanket flag — the old
       // unconditional `if (_userDismissed) return` let a dismissed low-stakes pending
       // suppress a genuinely DIFFERENT, later card (e.g. nominations) on this backstop.
@@ -1321,12 +1486,14 @@
     "veto-decision": "\u{1F48E}", "replacement-nominee": "\u{1F528}", "secret-veto": "\u{1F575}",
     "eviction-ballot": "\u{1F5F3}️", "eviction-result": "\u{1F5F3}️", "comp-round-result": "\u{1F3C1}", "final-hoh-part": "\u{1F3C6}",
     "correction": "\u{1F4FC}",  // #1785 AC3: diegetic control-room correction card
+    "veto-field": "\u{1F48E}",  // ORW-281 4b: the veto field is set (the six who play)
   };
   const _CHYRON_KICKER = {
     "hoh-winner": "Head of Household", nominations: "Nominations", "veto-winner": "Power of Veto",
     "veto-decision": "Veto Ceremony", "replacement-nominee": "Replacement Nominee", "secret-veto": "Secret Veto",
     "eviction-ballot": "Live Vote", "eviction-result": "Eviction", "comp-round-result": "Competition", "final-hoh-part": "Final HOH",
     "correction": "Control Room",  // #1785 AC3: diegetic control-room correction card
+    "veto-field": "Power of Veto",  // ORW-281 4b
   };
   // F4: dedup by announcement id — a chyron renders exactly once per session. Backed ALSO by a DOM
   // check (`data-chyron-id`) so a transcript replay on reload — which re-delivers the SAME historical

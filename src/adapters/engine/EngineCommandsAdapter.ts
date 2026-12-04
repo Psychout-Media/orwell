@@ -10,11 +10,11 @@ import { SeededRandom } from "../random/SeededRandom";
 import type { RelationshipModel, InteractionType } from "../../engine/relationships";
 import {
   foldHiddenImpact, foldGenerativeConsequence, foldThirdPartyConsequence, foldPlayerReciprocal,
-  NO_FATIGUE, type FatigueValence,
+  NO_FATIGUE, type FatigueValence, type ValenceSource,
 } from "../../engine/consequence";
 import { rollOverhears } from "../../engine/presence";
 import { PRESENCE } from "../../engine/presenceConstants";
-import { isPrivateRoom, zonesSameEarshot, type Occupancy, type Zone } from "../../domain/house";
+import { isPrivateRoom, zonesSameEarshot, type Occupancy, type Room, type Zone } from "../../domain/house";
 import { StaleBeatError, EngineRefusal } from "../../domain/errors";
 import { IMAGE_BUDGET } from "../../engine/imageConstants";
 import { computeExchangeAccounting, type ExchangeAccounting } from "../../engine/producerRead";
@@ -45,6 +45,8 @@ const MAX_FOLDS_PER_INTERACTION = 12;
  * happened) but move nothing. The budget re-opens when the loop advances to the next beat.
  */
 const MAX_FOLDS_PER_PAIR_PER_BEAT = 3;
+/** ORW-401: each further fold on an edge in one in-game window counts this fraction of the previous (1, 1/2, 1/4 ...). */
+const METER_RATIO = 0.5;
 
 export class EngineCommandsAdapter implements EngineCommands {
   /** Save-on-mutation hook (0030); the registry wires it to persist the user's snapshot. */
@@ -58,6 +60,9 @@ export class EngineCommandsAdapter implements EngineCommands {
   /** ORW-212: told the NPC partners of each recorded player scene (who the player is actually talking to). */
   private sceneSink?: (partners: EntityId[]) => void;
   setSceneSink(fn: (partners: EntityId[]) => void): void { this.sceneSink = fn; }
+  /** ORW-668 (0210 C2): told that the player went to the Diary Room. Carries NOTHING from the entry (no text, no subject): the wall holds by the signature. */
+  private diaryVisitSink?: () => void;
+  setDiaryVisitSink(fn: () => void): void { this.diaryVisitSink = fn; }
   /**
    * ADR 0006 — who is still AWAKE right now (`null` ⇒ the clock is off ⇒ everyone is up). A houseguest who
    * has turned in for the night has left the floor, so they neither witness nor overhear a player scene —
@@ -65,7 +70,10 @@ export class EngineCommandsAdapter implements EngineCommands {
    * everyone is up ⇒ byte-identical to the prior behavior.
    */
   private awakeProvider?: () => ReadonlySet<EntityId> | null;
-  private sceneMemorySink?: (holders: readonly EntityId[], kind: string) => void;
+  private sceneMemorySink?: (holders: readonly EntityId[], kind: string, subject?: EntityId) => void;
+  private pactSink?: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown;
+  private promiseSink?: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean };
+  private statementSink?: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean };
   private heardAboutMeSink?: (h: { teller: EntityId; listeners: EntityId[]; nature: "targeting" | "betrayal" }) => void;
   private assuranceSink?: (a: { from: EntityId; to: EntityId; kind: "safe" | "vote" | "loyal"; sincerity: number; source: "player" | "npc"; heardBy?: EntityId[] }) => void;
   /**
@@ -76,6 +84,9 @@ export class EngineCommandsAdapter implements EngineCommands {
    * build (back-compatible). Pure read-side; never a new rng draw, so calibration is untouched.
    */
   private zoneProvider?: (id: EntityId) => Zone | undefined;
+  private lockedRoomProvider?: () => Room | undefined;
+  /** ORW-1167: true while a whole-house event gathers everyone as one room (whereabouts lists them all as present); a named listener is then never dropped for a far zone. */
+  private gatheredProvider?: () => boolean;
   /**
    * L27: index a recorded social scene into a houseguest's SEMANTIC recall memory (0024). Every
    * houseguest who was in a scene remembers its SUMMARY, so later narrative is built from the STORE
@@ -87,13 +98,16 @@ export class EngineCommandsAdapter implements EngineCommands {
    * LANDED evict-shaped third-party pitch the PLAYER makes, so the session can fold it into the
    * player's own persistent campaign. Unset = standalone (no campaign effect — prior behavior).
    */
+  /** 0173 / ORW-610: the player's own recorded talk to the HOH counts as a pitch (the session decides; unwired = no-op). */
+  private playerTalkNote?: (withIds: readonly EntityId[], kind: string | undefined, named: EntityId | undefined) => void;
+  setPlayerTalkNote(fn: (withIds: readonly EntityId[], kind: string | undefined, named: EntityId | undefined) => void): void { this.playerTalkNote = fn; }
   private playerCampaignFold?: (target: EntityId, holder: EntityId) => void;
   /**
    * #1419 — the scene INITIATOR's ASYMMETRIC social-fatigue valence (the player-side mirror of the
    * off-screen fold): a tired initiator's WARMING folds land softer, their SOURING folds cut deeper.
    * Wired from the session's rest deficit; unset / rested / clock-off ⇒ `NO_FATIGUE` ⇒ byte-identical.
    */
-  private fatigueValence?: (id: EntityId) => FatigueValence;
+  private fatigueValence?: (id: EntityId, holder?: EntityId, about?: EntityId) => FatigueValence;
   /**
    * #1318 — invoked with the NPC partners of each recorded player↔NPC scene, so the session can register
    * them as genuine premiere HOT reads (the asymmetric first-power gate unlocks on real engagement, not on
@@ -120,6 +134,15 @@ export class EngineCommandsAdapter implements EngineCommands {
   /** E21: the beat window the fold budget counts within, plus the per-edge tallies inside it. */
   private foldBeatKey = "";
   private readonly foldCounts = new Map<string, number>();
+  /**
+   * ORW-401 (played games, player edges only): when wired, the window is the in-game day + part of day (`null` ⇒ clock off ⇒
+   * the legacy beat-keyed hard cap above). Folds are never refused; the nth fold on a directed edge in a window
+   * is scaled by METER_RATIO^(n-1) so a window's total has a fixed ceiling. Counts persist via `foldMeterState`.
+   */
+  private foldWindowProvider?: () => string | null;
+  private meterKey = "";
+  private readonly meterCounts = new Map<string, number>();
+  private readonly meterPending = new Map<string, number>();
   /**
    * IMG-NEW-1: the image-generation budget tallies (`IMAGE_BUDGET`). Generation is the most
    * expensive lever, so a per-TURN (beat-window) and per-WEEK ceiling bounds the in-game re-shoot
@@ -182,13 +205,28 @@ export class EngineCommandsAdapter implements EngineCommands {
   }
 
   /** P4g - wire the NPC memory ledger so a recorded betrayal / conflict / kindness scene is remembered by the NPCs it touched. Unwired => inert. */
-  setSceneMemorySink(fn: (holders: readonly EntityId[], kind: string) => void): void {
+  setSceneMemorySink(fn: (holders: readonly EntityId[], kind: string, subject?: EntityId) => void): void {
     this.sceneMemorySink = fn;
   }
 
   /** B4 - wire the assurance ledger so a recorded casual assurance is kept on the live state. Unwired => inert. */
   setAssuranceSink(fn: (a: { from: EntityId; to: EntityId; kind: "safe" | "vote" | "loyal"; sincerity: number; source: "player" | "npc"; heardBy?: EntityId[] }) => void): void {
     this.assuranceSink = fn;
+  }
+
+  /** ORW-586 - wire the typed-promise writer so a recorded scene's `promise` becomes a termed open-ledger entry (and its assurance row). Unwired => inert. */
+  /** 0212 / ORW-1340 - wire the bloc vote pact writer so a recorded scene's `pact` is put to the room (the engine decides who agrees). Unwired => inert. */
+  setPactSink(fn: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown): void {
+    this.pactSink = fn;
+  }
+
+  setPromiseSink(fn: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean }): void {
+    this.promiseSink = fn;
+  }
+
+  /** ORW-612 part C - wire the player-statement writer so a recorded scene's `statement` becomes a claim the listener holds as a belief. Unwired => inert. */
+  setStatementSink(fn: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean }): void {
+    this.statementSink = fn;
   }
 
   /** B24 - wire the heard-about-me writer so a recorded tell about the player becomes a belief claim for each named listener. Unwired => inert. */
@@ -204,6 +242,14 @@ export class EngineCommandsAdapter implements EngineCommands {
   /** Wire the live zone reader (0077) so co-presence witnessing is earshot-scoped within a big room. */
   setZoneProvider(fn: (id: EntityId) => Zone | undefined): void {
     this.zoneProvider = fn;
+  }
+  /** World first S5 (TC-2.7): wire the reader of the room of a granted private talk (undefined unless the turn opted in), so nothing is overheard from it. */
+  setLockedRoomProvider(fn: () => Room | undefined): void {
+    this.lockedRoomProvider = fn;
+  }
+  /** ORW-1167: wire the whole-house-event reader (see `gatheredProvider`). */
+  setGatheredProvider(fn: () => boolean): void {
+    this.gatheredProvider = fn;
   }
 
   /** Wire the semantic-recall index (L27/0024) so a recorded social scene becomes recallable later. */
@@ -228,7 +274,7 @@ export class EngineCommandsAdapter implements EngineCommands {
    * the social-fatigue extension is on, AND the initiator carries a rest deficit — so an unwired /
    * clock-off / rested game is byte-identical to the pre-#1419 fold.
    */
-  setFatigueValence(fn: (id: EntityId) => FatigueValence): void {
+  setFatigueValence(fn: (id: EntityId, holder?: EntityId, about?: EntityId) => FatigueValence): void {
     this.fatigueValence = fn;
   }
 
@@ -345,16 +391,20 @@ export class EngineCommandsAdapter implements EngineCommands {
     // cannot race the FE's one-turn seating-freeze (a render-lag projection, not engine truth) — the exact
     // reason the earlier FE-side attempt fought the spine and was dropped from #1721.
     const grounded = occupancy !== null && room !== undefined;
+    // ORW-1167: earshot. In a zoned room (the yard) a named same-room houseguest seated in ANOTHER zone than the scene's (the initiator's) cannot hear it, so a confidence is never witnessed by who the player could not be heard by. Unzoned room or no zone provider: both zones read undefined, every same-room name stays (byte-identical).
+    const namedZone = grounded && !this.gatheredProvider?.() ? this.zoneProvider?.(req.initiator) : undefined; // a gathered house event is one room to everyone (undefined zone keeps all)
     const namedWitnesses = grounded
       ? req.witnessSet.filter((id) => {
           if (id === PLAYER || id === req.initiator) return true; // never drop the player or the initiator
           const where = occupancy!.get(id);
-          return where === undefined || where === room; // keep unless POSITIVELY placed in another room
+          if (where !== undefined && where !== room) return false; // POSITIVELY placed in another room
+          return where === undefined || zonesSameEarshot(room!, namedZone, this.zoneProvider?.(id)); // keep unless out of earshot in this room
         })
       : req.witnessSet;
     const awakeNamed = awake ? namedWitnesses.filter(isUp) : namedWitnesses; // a named sleeper is a phantom witness too
     const witnessSet = [...awakeNamed];
     if (req.initiator === PLAYER && !witnessSet.includes(PLAYER)) witnessSet.push(PLAYER);
+    if (req.initiator !== PLAYER && !witnessSet.includes(req.initiator)) witnessSet.push(req.initiator); // ORW-609: a houseguest who acted in the scene was in it (the actor is validated living above)
     if (!witnessSet.includes(PLAYER)) {
       throw new Error("recordInteraction is player-witnessed only: the witness set must include the player (off-screen scenes are the engine's to mint)");
     }
@@ -376,10 +426,13 @@ export class EngineCommandsAdapter implements EngineCommands {
     // pre-restart one (the old `++this.seq` restarted at 0, minting duplicate ids).
     const n = this.events.count();
     const eventId = `evt:mcp:${n}`;
+    const parties = [...new Set<EntityId>([PLAYER, req.initiator, ...awakeNamed])].filter((id) => witnessSet.includes(id)); // ORW-833
     this.events.record({
       id: eventId, ts: n, type: "conversation",
       initiator: req.initiator, witnessSet,
       hidden: !witnessSet.includes(PLAYER), content: req.content,
+      ...(req.kind && INTERACTION_KINDS.has(req.kind) ? { interactionKind: req.kind } : {}), // ORW-609: the bond record reads the scene's kind
+      ...(parties.length < witnessSet.length ? { sceneParties: parties } : {}), // ORW-833: who took part, when co-presence added bystanders who only heard it
     });
     // #1318 — a recorded player↔NPC scene is a GENUINE premiere hot read. Feed the reconciled
     // caller-named partners (`namedWitnesses` + initiator, minus the player) — NOT the presence-expanded
@@ -416,6 +469,7 @@ export class EngineCommandsAdapter implements EngineCommands {
         // set above); far zone = nothing. Zone reads are the live zone provider; unwired ⇒ no zoned
         // listeners ⇒ byte-identical to the pre-ruling adjacent-room-only overhear path.
         sceneZone, zoneOf: this.zoneProvider,
+        ...(this.lockedRoomProvider?.() !== undefined ? { lockedRoom: this.lockedRoomProvider() } : {}), // S5 (TC-2.7): a private talk the game granted is heard by nobody
       });
     }
     // Consequence (0023): the initiator's action moves how the OTHERS feel about them — a real,
@@ -438,7 +492,9 @@ export class EngineCommandsAdapter implements EngineCommands {
     // initiator carries a rest deficit — so a clock-off / rested game is byte-identical. Applies to the
     // partner / generative / third-party folds (the actor's outgoing sway), NOT the reciprocal player→NPC
     // read (the player's own feeling) or a bystander's own-belief observation.
-    const fatigue: FatigueValence = this.fatigueValence?.(req.initiator) ?? NO_FATIGUE;
+    // ORW-561 (spec 0176): the valence is now asked PER EDGE (holder, about) so homophily can scale a pair's fold by how alike the two are; the fatigue part still reads the initiator.
+    const fv = this.fatigueValence;
+    const fatigue: ValenceSource = fv ? (holder, about) => fv(req.initiator, holder, about) : NO_FATIGUE;
     const genEdges = req.consequence?.edges?.filter((e) => isLiving(e.toward));
     if (this.rel && (genEdges?.length || (req.kind && INTERACTION_KINDS.has(req.kind)))) {
       this.rollBeatWindow();
@@ -487,6 +543,7 @@ export class EngineCommandsAdapter implements EngineCommands {
         // reciprocates a bounded share of this SAME kind impact onto the player's OWN edge toward
         // each partner they just engaged — see `foldPlayerReciprocal`. No-op for any other
         // initiator, and spends no new budget (`partners` is already budget-cleared above).
+        if (req.initiator === PLAYER) for (const p of partners) this.wearMeter(PLAYER, p); // ORW-1091: the player's own edge is metered too (spends no legacy budget)
         foldPlayerReciprocal(this.rel, this.rng, req.initiator, partners, req.kind as InteractionType);
       }
     }
@@ -510,6 +567,7 @@ export class EngineCommandsAdapter implements EngineCommands {
         this.rel, this.rng, req.initiator, witnessSet, aboutEdges,
         (holder, about) => this.spendFoldBudget(holder, about),
         fatigue,
+        (holder, initiator) => { this.wearMeter(holder, initiator); }, // ORW-1091: a backfire's hit on the pitcher is metered
       );
       // Phase 2 of "the player can play offense" (0085 follow-on): an evict-shaped pitch ("more-
       // threatened") FROM THE PLAYER that actually LANDED (never a backfired one — `moved` only
@@ -523,6 +581,7 @@ export class EngineCommandsAdapter implements EngineCommands {
         }
       }
     }
+    if (this.playerTalkNote && req.initiator === PLAYER) this.playerTalkNote(witnessSet.filter((w) => w !== PLAYER), req.kind, req.consequence?.aboutEdges?.find((e) => e.direction === "more-threatened" && isLiving(e.about))?.about);
     // L27: index the scene's SUMMARY into each houseguest's semantic recall memory (0024) — every
     // houseguest who was in it remembers it, so later story/narrative is built from the STORE recalled
     // (ADR 0003), never the chat window. The player's own knowledge already lives in the event record.
@@ -557,11 +616,32 @@ export class EngineCommandsAdapter implements EngineCommands {
     // P4g: a betrayal / conflict / kindness scene is REMEMBERED by the NPCs it touched (0024 ledger) - bounded, deterministic, one write per recorded scene (this point is
     // reached once per recorded scene: an idempotent replay returned earlier). Inert unwired / writers off.
     if (this.sceneMemorySink && req.kind) {
-      const touched = (req.toward ?? awakeNamed).filter((id) => id !== PLAYER); // the NAMED partners (not presence-expanded bystanders)
-      if (touched.length > 0) this.sceneMemorySink(touched, req.kind);
+      const touched = (req.toward ?? awakeNamed).filter((id) => id !== PLAYER && id !== req.initiator); // the NAMED partners (not presence-expanded bystanders); never the actor
+      // ORW-609: the memory is written against whoever ACTED (the player, or the houseguest who did it to the player/the others); omitted for the player so the call is unchanged.
+      if (touched.length > 0) { if (req.initiator === PLAYER) this.sceneMemorySink(touched, req.kind); else this.sceneMemorySink(touched, req.kind, req.initiator); }
+    }
+    // ORW-586: a typed promise rides the recorded scene (the engine validates; a refused or malformed one is ignored). When it writes the matching assurance row itself, the scene's own casual assurance of the same speaker is not written twice.
+    let assuranceCovered = false;
+    if (this.promiseSink && req.promise && typeof req.promise.what === "string") {
+      const by = req.promise.from ?? req.initiator;
+      const tos = by === PLAYER ? awakeNamed.filter((id) => id !== PLAYER) : [PLAYER];
+      for (const to of tos) {
+        const r = this.promiseSink({ by, to, what: req.promise.what, ...(req.promise.subject ? { subject: req.promise.subject } : {}) });
+        if (r.assuranceWritten && by === (req.assurance?.from ?? req.initiator)) assuranceCovered = true;
+      }
+    }
+    // ORW-612 part C: the player's own word about a third person rides the recorded scene. Only to a NAMED, awake partner; the engine re-validates; a refused or malformed one is ignored.
+    // 0203 / ORW-646: or the player owns a lie they told this houseguest (`retracts`), or tells this ally the truth about a lie told to someone else (`tellsAbout`): the engine finds the lie itself.
+    const st = req.statement;
+    const cleanForm = !!st && (st.retracts === true || typeof st.tellsAbout === "string") && typeof st.to === "string";
+    if (this.statementSink && st && cleanForm && req.initiator === PLAYER && awakeNamed.includes(st.to)) {
+      try { this.statementSink({ to: st.to, ...(typeof st.about === "string" ? { about: st.about } : {}), ...(st.retracts === true ? { retracts: true as const } : { tellsAbout: st.tellsAbout! }) }); } catch { /* ignored by design */ }
+    } else if (this.statementSink && req.statement && typeof req.statement.to === "string" && typeof req.statement.about === "string" && typeof req.statement.kind === "string"
+      && req.initiator === PLAYER && awakeNamed.includes(req.statement.to)) {
+      try { this.statementSink({ to: req.statement.to, about: req.statement.about, kind: req.statement.kind, ...(req.statement.object ? { object: req.statement.object } : {}), ...(typeof req.statement.label === "string" ? { label: req.statement.label } : {}) }); } catch { /* ignored by design */ }
     }
     // B4: a casual assurance rides the recorded scene (one per recorded scene per assured party; an idempotent replay returned earlier). Inert unwired / flag off.
-    if (this.assuranceSink && req.assurance) {
+    if (this.assuranceSink && req.assurance && !assuranceCovered) {
       const from = req.assurance.from ?? req.initiator;
       const sincerity = typeof req.assurance.sincerity === "number" ? req.assurance.sincerity : 1;
       const tos = from === PLAYER ? awakeNamed.filter((id) => id !== PLAYER) : [PLAYER]; // the NAMED partners (not the presence-expanded bystanders)
@@ -570,6 +650,11 @@ export class EngineCommandsAdapter implements EngineCommands {
         this.assuranceSink({ from, to, kind: req.assurance.kind, sincerity, source: from === PLAYER ? "player" : "npc", ...(heardBy.length > 0 ? { heardBy } : {}) });
       }
     }
+    // 0212 / ORW-1340: a vote pact put to the room rides the recorded scene. The proposer must be in the scene; the engine decides the rest (who agrees, who keeps it). Refused or malformed => ignored.
+    if (this.pactSink && req.pact && typeof req.pact.target === "string") {
+      const proposer = req.pact.from ?? req.initiator;
+      if (awakeNamed.includes(proposer)) { try { this.pactSink({ proposer, present: awakeNamed, target: req.pact.target }); } catch { /* ignored by design */ } }
+    }
     // B24: an NPC's tell about the player rides the recorded scene (one per recorded scene; an idempotent replay returned earlier). The listeners are the scene's NAMED, awake NPCs (not the presence-expanded
     // bystanders); the teller is `from` (default the initiator). Inert unwired / flag off.
     if (this.heardAboutMeSink && req.heardAboutMe) {
@@ -577,6 +662,7 @@ export class EngineCommandsAdapter implements EngineCommands {
       const listeners = awakeNamed.filter((id) => id !== PLAYER && id !== teller);
       if (teller !== PLAYER && awakeNamed.includes(teller) && listeners.length > 0) this.heardAboutMeSink({ teller, listeners, nature: req.heardAboutMe.nature });
     }
+    this.meterPending.clear(); // ORW-401: a scene's shrink factors apply to that scene's folds only
     this.onPersist?.(); // durable save (0030): events + the hidden layer survive a restart
     // A10/#591 — record the at-most-once key ONLY after a clean commit. Placed AFTER onPersist so a
     // persist failure (which rolls the whole commit back, including this in-memory event) leaves no key
@@ -601,7 +687,45 @@ export class EngineCommandsAdapter implements EngineCommands {
    * E21: roll the fold-budget window forward if the loop has advanced. The window is keyed off the
    * most recent recorded season beat (`season:` event) — a new beat re-opens every edge's budget.
    */
+  /** ORW-401: wire the in-game window key (day + part of day); `null` from it ⇒ legacy behaviour. */
+  setFoldWindowProvider(fn: () => string | null): void {
+    this.foldWindowProvider = fn;
+    this.rel?.setFoldMeter((from, to) => (this.foldWindowProvider?.() == null || (from !== PLAYER && to !== PLAYER) ? null : (this.meterPending.get(`${from}->${to}`) ?? 1)));
+  }
+
+  /** ORW-401: the persisted per-window counts (a restart must not refill them). Opaque counts only. */
+  foldMeterState(): { key: string; counts: Record<string, number> } | undefined {
+    if (!this.meterKey) return undefined;
+    return { key: this.meterKey, counts: Object.fromEntries(this.meterCounts) };
+  }
+
+  /** ORW-730: the command stream's position (draws made), engine-only; undefined when it has not drawn or is not a seeded stream. */
+  rngPosition(): number | undefined {
+    const r = this.rng as { position?: () => number };
+    const n = typeof r.position === "function" ? r.position() : 0;
+    return n > 0 ? n : undefined;
+  }
+
+  /** ORW-730: put a freshly built command stream back where the saved season left it (so a restart does not reroll the next folds). */
+  restoreRngPosition(position: number | undefined): void {
+    const r = this.rng as { seekTo?: (n: number) => void };
+    if (position !== undefined && typeof r.seekTo === "function") r.seekTo(position);
+  }
+
+  restoreFoldMeter(state: { key: string; counts: Record<string, number> } | undefined): void {
+    this.meterCounts.clear();
+    this.meterKey = state?.key ?? "";
+    // A persisted count must be a non-negative safe integer: NaN, negatives or fractions would corrupt the shrink factor.
+    for (const [k, v] of Object.entries(state?.counts ?? {})) {
+      if (typeof v === "number" && Number.isSafeInteger(v) && v >= 0) this.meterCounts.set(k, v);
+    }
+  }
+
   private rollBeatWindow(): void {
+    const mk = this.foldWindowProvider?.() ?? null;
+    if (mk !== null) {
+      if (mk !== this.meterKey) { this.meterKey = mk; this.meterCounts.clear(); }
+    }
     const key = this.currentBeatKey();
     if (key !== this.foldBeatKey) {
       this.foldBeatKey = key;
@@ -610,11 +734,27 @@ export class EngineCommandsAdapter implements EngineCommands {
   }
 
   /**
+   * ORW-401 / ORW-1091: wear the played-game meter for the directed edge `from -> to` (a player edge in a played game): this scene's fold on it lands at METER_RATIO^n, n = the
+   * window's earlier folds on that edge. False (nothing counted) when the meter does not apply. Used for every metered fold: the partner and bystander edges, the player's own
+   * reciprocal edge, and the edge a backfired pitch lands on (Ryne 2026-11-27: "Yes, both sides").
+   */
+  private wearMeter(from: EntityId, to: EntityId): boolean {
+    if (this.foldWindowProvider?.() == null || (from !== PLAYER && to !== PLAYER)) return false;
+    const pair = `${from}->${to}`;
+    if (this.meterPending.has(pair)) return true; // one scene folds an edge at one factor (two folds on the same edge in one scene do not double-count)
+    const n = this.meterCounts.get(pair) ?? 0;
+    this.meterCounts.set(pair, n + 1);
+    this.meterPending.set(pair, Math.pow(METER_RATIO, n));
+    return true;
+  }
+
+  /**
    * E21: take one unit of the current beat window's fold budget for the directed edge
    * `from → initiator`; false once that edge's budget for the beat is spent.
    */
   private spendFoldBudget(from: EntityId, initiator: EntityId): boolean {
     const pair = `${from}->${initiator}`;
+    if (this.wearMeter(from, initiator)) return true; // player edges only: NPC-to-NPC house life keeps the legacy cap
     const spent = this.foldCounts.get(pair) ?? 0;
     if (spent >= MAX_FOLDS_PER_PAIR_PER_BEAT) return false;
     this.foldCounts.set(pair, spent + 1);
@@ -660,6 +800,7 @@ export class EngineCommandsAdapter implements EngineCommands {
     // witness set is the player alone, and deriveNpcKnowledge filters the diary-room pathway —
     // so the house can never learn it. The player's strategy may inform the engine, never NPCs.
     this.knowledge.recordDiaryRoom(req.entry, req.subjectId);
+    this.diaryVisitSink?.(); // ORW-668: the house sees the player go; never what was said
     this.onPersist?.(); // durable save (0030): the player's DR is their persisted knowledge
     return { recorded: true };
   }
@@ -678,7 +819,10 @@ export class EngineCommandsAdapter implements EngineCommands {
     // of an already-portrayed houseguest is metered against the per-turn + per-week caps so a looping
     // model / button-masher / public-exposure abuser has an engine-side spend ceiling. Refused past the
     // cap with a typed `EngineRefusal` (HTTP 400) so the FE generation loop can stop re-shooting.
-    if (!IMAGE_BUDGET.moveInPortraitExempt || this.hasPriorImageFor(req.houseguestId)) {
+    // ORW-1386: before the first competition, a houseguest's FIRST re-shoot (the face redone once their authored look landed) is exempt too: casting has no player turns,
+    // so the per-turn cap would count the whole cast's re-shoots as one turn and lose their "shown" records. At most one per houseguest; the image is already made and paid for.
+    const priorShown = this.priorImagesFor(req.houseguestId);
+    if (!IMAGE_BUDGET.moveInPortraitExempt || (priorShown > 0 && !(priorShown === 1 && this.beforeFirstCompetition()))) {
       const turnKey = this.currentBeatKey();
       if (turnKey !== this.imageTurnKey) { this.imageTurnKey = turnKey; this.imageTurnCount = 0; }
       const weekKey = String((this.boardProvider?.() as { week?: number } | undefined)?.week ?? "");
@@ -706,13 +850,18 @@ export class EngineCommandsAdapter implements EngineCommands {
   }
 
   /**
-   * IMG-NEW-1 exemption: has this houseguest ALREADY had an image shown? The first image per
-   * houseguest is the move-in/season-start portrait (exempt from the budget); a second or later one is
-   * a metered RE-generation. Reads the persisted `image-shown` log (the same `content` `recordImageBeat`
-   * writes), so the exemption stays correct across a restart even though the in-memory tallies reset.
+   * IMG-NEW-1 exemption: how many images of this houseguest have been shown. The first per houseguest is the move-in/season-start portrait (exempt from the budget); a later one is
+   * a metered RE-generation (but see ORW-1386 above). Reads the persisted `image-shown` log (the same `content` `recordImageBeat` writes), so the exemption stays correct across a
+   * restart even though the in-memory tallies reset.
    */
-  private hasPriorImageFor(houseguestId: EntityId): boolean {
+  private priorImagesFor(houseguestId: EntityId): number {
     const marker = `image shown to the player: ${houseguestId} (`;
-    return this.events.query({ type: "image-shown" }).some((e) => e.content.startsWith(marker));
+    return this.events.query({ type: "image-shown" }).filter((e) => e.content.startsWith(marker)).length;
+  }
+
+  /** ORW-1386: week 1 with no head of household yet. Unknown board (no provider) counts as not before. */
+  private beforeFirstCompetition(): boolean {
+    const board = this.boardProvider?.() as { week?: number; hoh?: unknown } | undefined;
+    return board?.week === 1 && !board.hoh;
   }
 }

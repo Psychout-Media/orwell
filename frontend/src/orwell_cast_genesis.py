@@ -249,18 +249,18 @@ GENESIS_AMPLIFIED_SPAN = 2  # 4 or 5 amplified per cast (owner: guarantee 3-4+ l
 # The seeded LOOK LANE (2026-07-21 prompt audit — the cast-uniformity index case). Mirror of
 # GENESIS_INK_MIN / GENESIS_INK_SPAN / GENESIS_LOOK_FEATURES: a seeded 2-4 slots per cast are the
 # visibly-tattooed contingent; every other slot is explicitly no-visible-ink and carries a suggested
-# distinguishing feature from this wide pool (scars/freckles/glasses/jewelry/teeth/nothing-notable),
+# distinguishing feature from this wide pool (freckles/glasses/jewelry/dimples/nothing-notable; ORW-388: no scars, birthmarks or teeth, the portrait cannot hold them),
 # so the model's tattoo prior can never uniformize the cast. Steering only, never a validator.
 GENESIS_INK_MIN = 2
 GENESIS_INK_SPAN = 2  # 2-4 visibly-tattooed slots per cast
 GENESIS_LOOK_FEATURES = (
     "wire-rimmed glasses",
-    "a faint scar with a story behind it",
+    "high cheekbones",
     "freckles",
-    "a gap-toothed grin",
-    "a birthmark",
+    "a strong jawline",
+    "thick expressive eyebrows",
     "deep dimples",
-    "a chipped front tooth",
+    "bright, wide-set eyes",
     "a distinctive piece of everyday jewelry",
     "laugh lines",
     "a beauty mark",
@@ -270,7 +270,10 @@ GENESIS_LOOK_FEATURES = (
 )
 
 # The seeded AGE curve (owner casting-craft upgrade) — mirror of GENESIS_AGE_BANDS: [lo, hi, count].
-GENESIS_AGE_BANDS = ((21, 26, 4), (27, 33, 5), (34, 45, 4), (46, 60, 2))
+# ORW-480: the REAL age distribution of reality-competition casts (counts per stratum from cast_ages.json: American Big Brother 11-26 and
+# Survivor 36-39, 41-48, 465 contestants aged 21+). Each slot draws its stratum independently at these frequencies; mirror of the TS table.
+GENESIS_AGE_BANDS = ((21, 23, 61), (24, 26, 108), (27, 29, 90), (30, 32, 73), (33, 35, 38), (36, 39, 28), (40, 44, 31), (45, 49, 19),
+                     (50, 54, 10), (55, 59, 5), (60, 70, 2))
 
 # The CASTING-ROLE vocabulary + quota — mirror of GENESIS_CASTING_ROLES. Each: (role, archetype, cerebral,
 # physical, note). `archetype` maps the rich role to one of the 12 mechanical archetype tags the engine
@@ -307,7 +310,7 @@ GENESIS_CASTING_ROLES = (
     ("loyalist", "loyalist", False, False,
      "rides for their ride-or-die to a fault, loyalty over logic"),
     ("superfan gamebot", "analyst", True, False,
-     "an over-studied superfan who quotes past seasons and over-plays their BB knowledge"),
+     "an over-studied superfan who quotes past seasons and over-plays their show knowledge"),
 )
 GENESIS_ROLE_MAX_PER_CAST = 2
 GENESIS_CEREBRAL_MAX_PER_CAST = 3
@@ -413,15 +416,17 @@ def _build_casting_plan(rng: "_Mulberry32", count: int) -> list:
 def _build_age_plan(rng: "_Mulberry32", count: int) -> list:
     """Build the seeded AGE plan — the real-world cast age curve, one (lo, hi) per slot, shuffled. Mirrors
     the engine's buildAgePlan."""
+    total = sum(b[2] for b in GENESIS_AGE_BANDS)
     bands = []
-    base_total = sum(b[2] for b in GENESIS_AGE_BANDS)
-    for lo, hi, cnt in GENESIS_AGE_BANDS:
-        n = max(0, round((cnt / base_total) * count))
-        bands.extend([(lo, hi)] * n)
-    while len(bands) < count:
-        bands.append((GENESIS_AGE_BANDS[0][0], GENESIS_AGE_BANDS[0][1]))
-    bands = bands[:count]
-    _seeded_shuffle(bands, rng)
+    for _ in range(count):
+        r = rng.int(total)
+        pick = GENESIS_AGE_BANDS[-1]
+        for b in GENESIS_AGE_BANDS:
+            r -= b[2]
+            if r < 0:
+                pick = b
+                break
+        bands.append((pick[0], pick[1]))
     return bands
 
 
@@ -514,9 +519,12 @@ def render_slot_directive(hid: str, d: dict) -> str:
             "the dealt vocation family).") if d.get("physical") else ""
     big = (" BIG PERSONALITY — write them genuinely loud/reactive/unfiltered; do NOT let the accent tone "
            "them down.") if d.get("amplified") else ""
+    _hand = d.get("ledger") if isinstance(d.get("ledger"), dict) else {}
+    # ORW-1127: with a dealt hand, the slot's face comes from that hand (fitted to heritage and age), not the independent pool.
+    _feature = _hand.get("facialFeatures") or d.get("lookFeature")
     look = ("look: visible tattoos ARE part of their look (one of the cast's few inked houseguests — "
             "make the ink specific and personal)") if d.get("ink") else (
-        f"look: NO visible tattoos; distinguishing feature, if any: {d.get('lookFeature')}")
+        f"look: NO visible tattoos; distinguishing feature, if any: {_feature}")
     # T0-6: the dealt FacetLedger hand rides the card as an extra fixed-input clause (absent in a
     # legacy/no-ledger card ⇒ byte-identical output — back-compatible with every existing caller).
     hand = d.get("ledger")
@@ -524,18 +532,30 @@ def render_slot_directive(hid: str, d: dict) -> str:
     if isinstance(hand, dict):
         try:
             from src.orwell_facet_ledger import render_hand
-            rendered = render_hand(hand)
+            rendered = render_hand(hand, hometown=not d.get("dealtHometown"))  # ORW-995: a dealt hometown replaces the size/region hint
             if rendered:
                 hand_clause = f" DEALT FACETS: {rendered}."
         except Exception:  # pragma: no cover - defensive: a ledger hiccup never breaks the card
             hand_clause = ""
+    # ORW-532: the engine dealt this slot's SURNAME (Census frequency, fitted to the heritage) and the birth decade is
+    # known from the age: both are fixed anchors; the writer picks only the GIVEN name.
+    name_clause = ""
+    if d.get("dealtSurname"):
+        name_clause = (f" NAME ANCHORS (fixed): the surname is {d.get('dealtSurname')}; the person was born around "
+                       f"{d.get('birthYear')}. Pick a given name that people born then, with this surname and this "
+                       "background, are really given; answer exactly 'GivenName " + str(d.get("dealtSurname")) + "'.")
+    # ORW-995: the engine dealt this slot's HOMETOWN (census frequency); the card shows it, so the writer describes it and never picks one.
+    town_clause = ""
+    if d.get("dealtHometown"):
+        town_clause = (f" HOMETOWN (fixed): {d.get('dealtHometown')}. Write the biography and background from this town; "
+                       "do not choose a different one.")
     return (f"{hid} — cast as: {d.get('role')} ({d.get('roleNote')}); archetype tag: {d.get('archetype')}; "
             f"age ~{d.get('ageLo')}-{d.get('ageHi')} (name from that birth era); {accent}; "
             f"energy: {d.get('energy')}; register: {d.get('register')}; "
             f"expressiveness: {d.get('expressiveness')}; reactivity: {d.get('emotionalRegister')}; "
             f"self-awareness: {d.get('selfAwareness')}; social-gravity: {d.get('socialGravity')}; "
             f"{look}."
-            + phys + big + hand_clause)
+            + phys + big + hand_clause + town_clause + name_clause)
 
 
 # ── the envelope vocabulary (mirrors src/engine/castGenesis.ts + genesisConstants.ts) ───────────────────
@@ -579,12 +599,12 @@ _TOTAL_LO, _TOTAL_HI = 1.47, 2.1
 # and the calibration balance (juryReach) is preserved: the model authors WHO people are; the engine keeps
 # HOW MUCH anything weighs (every hidden game weight stays engine-seeded).
 _SYSTEM = (
-    "You are the CASTING DIRECTOR for a Big Brother season, designing houseguests from scratch. Invent "
+    "You are the CASTING DIRECTOR for a season of the reality show ORWELL (never call it Big Brother or BB), designing houseguests from scratch. Invent "
     "vivid, distinctive, reality-TV-plausible people — no two alike, each with their own life, look, "
     "voice, and secret game. Author ONLY the houseguest id(s) you are given below. Output STRICT JSON "
     "only (no prose around it): an object with two keys, \"npcs\" and \"ties\".\n"
     "Each houseguest comes with a CASTING CARD — fixed inputs you MUST honor for that person:\n"
-    "  * CAST AS: a Big Brother casting type + a one-line note. Build this person AS that type; if the "
+    "  * CAST AS: a casting type + a one-line note. Build this person AS that type; if the "
     "note names a hidden belief or twist (e.g. a villain who secretly believes they're the hero, a "
     "house-parent who is secretly cutthroat, a self-styled 'genius'), FOLD it into their identity and a "
     "hidden element.\n"
@@ -611,12 +631,13 @@ _SYSTEM = (
     "one of the cast's FEW inked houseguests — make the ink specific and personal (what, where, why). "
     "'NO visible tattoos' means exactly that: no sleeve, no forearm script, no neck/hand ink anywhere in "
     "their appearance, biography, or secrets — a real cast has only a small tattooed minority, so NEVER "
-    "invent ink the card did not grant. Where the card suggests a distinguishing feature (glasses, a "
-    "scar, freckles, a birthmark, jewelry — or nothing notable), work THAT into the look instead; plenty "
+    "invent ink the card did not grant. Where the card suggests a distinguishing feature (glasses, "
+    "freckles, dimples, jewelry — or nothing notable), work THAT into the appearance line instead; plenty "
     "of real faces have no single notable mark at all.\n"
     "\"npcs\": an array, ONE object PER houseguest id given below (keep the SAME ids), each with:\n"
     '  "id": the exact houseguest id from the roster below (echo it verbatim).\n'
-    '  "name": a normal, real, everyday FIRST and LAST name (EXACTLY two words) that a modern American '
+    '  "name": when the card has NAME ANCHORS the surname is FIXED (use it exactly) and you choose only the given '
+    "name, one that fits the birth year and the background. Otherwise a normal, real, everyday FIRST and LAST name (EXACTLY two words) that a modern American "
     "reality-TV contestant could actually have. Ordinary surnames are SOMETIMES a little distinctive and "
     "sometimes perfectly plain — both are fine; don't force blandness, and don't reach for anything "
     "flashy either. A familiar short-form or nickname given name (Mike, Liz, Gabe, Nat, Cass) is totally "
@@ -630,22 +651,27 @@ _SYSTEM = (
     "(roughly 3-12 letters per word). (3) not invented, fantasy, gibberish, or stage-name shaped. "
     "(4) do NOT reuse any first name OR surname already listed as taken by an earlier houseguest.\n"
     '  "identity": ONE vivid sentence capturing who this person IS — their concept in your own words '
-    "(this is what the show voices; make each unmistakably distinct).\n"
+    "(this is what the show voices; make each unmistakably distinct). The identity is printed beside the card, and "
+    "the card's gender, exact age and look are fixed in LATER steps, so write it with NO pronouns and NO gendered words "
+    "(use the name or the role), NO number of years (never \"a 24-year-old\"), and NO face or body features (teeth, "
+    "tattoos, glasses, scars, hair); the show is Orwell, never Big Brother or BB.\n"
     '  "archetype": use EXACTLY the archetype tag given in this houseguest\'s casting card (do not '
     "substitute a different one).\n"
     '  "vocation": a SHORT occupation noun phrase (e.g. "court reporter") — a specific job inside the '
     "casting card's DEALT vocation family (a PHYSICAL COMPETITOR card means a physically credible job in "
     "that family); favor castable, story-rich jobs over generic desk work, and NEVER a job already listed "
     "as taken by an earlier houseguest.\n"
-    '  "hometown": a US hometown (city, state) that fits the season\'s regional flavor. Every houseguest '
-    "comes from a DIFFERENT city — never reuse a hometown listed as taken, and never default to the same "
-    "famous metro: suburbs, small cities, and towns are exactly as castable as big cities (a real cast "
-    "comes from Chula Vista, Waco, and Kenosha as often as from Chicago or San Diego).\n"
+    '  "hometown": the HOMETOWN (fixed) the casting card gives this houseguest, copied exactly (the engine dealt it '
+    "at census frequency and the card shows it; whatever you write here is ignored, so write the biography and "
+    "background from that town). When a card gives none, a US hometown (city, state) that fits the season\'s "
+    "regional flavor, a DIFFERENT city for every houseguest.\n"
     '  "demeanor": a short phrase for how they carry themselves (e.g. "warm but guarded").\n'
     '  "background": a short phrase of life context.\n'
-    '  "biography": a 2-3 sentence presentable backstory (their life outside the house).\n'
-    '  "appearance": a short concrete phrase describing their look (consistent with their pronouns AND '
-    "with the casting card's look line — the ink budget and any suggested feature are fixed inputs).\n"
+    '  "biography": a 2-3 sentence presentable backstory (their life outside the house), written with NO pronouns '
+    "and NO given name for the houseguest (their gender is pinned in a later step and the name can change with it; use the role, never a first name for them), no stated age, and no face or body features.\n"
+    '  "appearance": a short concrete phrase describing their look, written with NO pronouns and NO gendered words '
+    "(their gender is pinned in a later step, so \"her hazel eyes\" / \"his jaw\" would contradict it; say \"hazel eyes\", \"a square jaw\") and consistent "
+    "with the casting card's look line — the ink budget and any suggested feature are fixed inputs.\n"
     '  "age": an integer age inside the casting card\'s age band.\n'
     '  "stats": { "physical", "mental", "social" } — three numbers, EACH between '
     f"{_STAT_MIN} and {_STAT_MAX}, whose TOTAL lands roughly between {_TOTAL_LO} and {_TOTAL_HI}. "
@@ -666,14 +692,13 @@ _SYSTEM = (
     "one tie.\n"
     "COHERE every houseguest's name, look, hometown, vocation, and age with each other and with the "
     "season brief. Make the cast reflect a real, diverse American crew. Assign EVERY id in the roster.\n"
-    "IDENTITY COHERENCE (HARD): pin each houseguest's CHOSEN PRONOUNS FIRST (you decide them — make the "
-    "cast's genders varied and realistic, women, men, and the occasional nonbinary houseguest), then give "
-    "them a name and an appearance that match, and keep EVERY self-reference to that houseguest — across "
-    "their identity, biography, appearance, and secrets — consistent with those pronouns. Within a SINGLE "
-    "houseguest, NEVER refer to the houseguest with pronouns other than their chosen pronouns (no 'her "
-    "shyness' beside 'his forearm'). Keep their age consistent with their life story (do not write 'spent "
-    "thirty years' or 'grandmother' for someone in their twenties), and keep their stated occupation the "
-    "same throughout (the biography and secrets must not name a different job than the vocation).\n"
+    "IDENTITY COHERENCE (HARD): a houseguest's gender and exact age are fixed in LATER steps and are NOT passed back "
+    "to you, so anything you write about them now that names either can contradict the card. Give them a name and an "
+    "appearance that fit, and write the identity, biography, appearance and secrets with NO gendered pronouns for the "
+    "houseguest and NO first name for them (the name can change when the gender is pinned; use the role; a relative may take their own pronoun and name) and NO stated number of years. Keep "
+    "their life story consistent with their age band (do not write 'spent thirty years' or 'grandmother' for someone in "
+    "their twenties), and keep their stated occupation the same throughout (the biography and secrets must not name a "
+    "different job than the vocation).\n"
     "OUTPUT CONTRACT (HARD): reply with a SINGLE raw JSON object and NOTHING else — no prose, no "
     "markdown, no ```json fences, no preamble. The first character MUST be '{' and the last MUST be '}'."
 )
@@ -682,6 +707,89 @@ _STRICT_RETRY = (
     "Your previous reply did not contain a parseable JSON object. Reply now with ONLY the JSON object — "
     "start with '{', end with '}', no prose, no markdown, no fences."
 )
+
+
+def _job_over_cap(job: str, used_jobs: list, n: int) -> bool:
+    try:
+        from src import orwell_cast_realism as _R
+        return bool(_R.job_offenders(job, used_jobs, n))
+    except Exception:  # failsoft-ok: the realism table never breaks genesis
+        return False
+
+
+_JOB_TEXT_FIELDS = ("identity", "biography", "background")
+
+
+def _all_family_jobs() -> list:
+    try:
+        from src.orwell_facet_ledger import FAMILY_JOBS
+        return [j for jobs in FAMILY_JOBS.values() for j in jobs]
+    except Exception:  # failsoft-ok
+        return []
+
+
+def _final_job_pass(entries: list, npcs: list, directives, spread: int = 0) -> int:
+    """ORW-480: the FINISHED cast's jobs (the writer's, else the engine's own floor job from the roster card) are checked once more
+    against the sector and job-word caps, in slot order; a later slot over a cap takes one of its own dealt example jobs, else any
+    ordinary job from the table that fits. The text written around a replaced job is dropped with it. Returns how many were replaced.
+    The guarantee "no sector on more than 2 of 15" holds on the finished cast, floor jobs included."""
+    n = len(entries)
+    by_id = {str(x.get("id")): x for x in npcs if isinstance(x, dict)}
+    taken: list = []
+    changed = 0
+    pool = _all_family_jobs()
+    for e in entries:
+        hid = str(e.get("id"))
+        npc = by_id.get(hid)
+        job = (npc or {}).get("vocation") or e.get("vocation")
+        if not isinstance(job, str) or not job.strip():
+            continue
+        if not _job_over_cap(job, taken, n):
+            taken.append(job)
+            continue
+        alt = _fitting_example_job(hid, directives, taken, n)
+        if not alt and pool:
+            start = sum(ord(c) for c in hid) % len(pool)
+            used = {x.lower() for x in taken}
+            for k in range(len(pool)):
+                j = pool[(start + k) % len(pool)]
+                if j.lower() not in used and not _job_over_cap(j, taken, n):
+                    alt = j
+                    break
+        if not alt:
+            taken.append(job)
+            continue
+        if npc is None:
+            npc = {"id": hid}
+            npcs.append(npc)
+            by_id[hid] = npc
+        npc["vocation"] = alt
+        for k in _JOB_TEXT_FIELDS:
+            npc.pop(k, None)
+        taken.append(alt)
+        changed += 1
+    return changed
+
+
+def _fitting_example_job(hid, directives, used_jobs: list, n: int):
+    """The first of the slot's dealt example jobs that is unused and inside the sector and job-word caps, else None."""
+    try:
+        hand = ((directives or {}).get(hid) or {}).get("ledger") or {}
+        used = {x.lower() for x in used_jobs}
+        for j in hand.get("jobExamples") or []:
+            if j.lower() not in used and not _job_over_cap(j, used_jobs, n):
+                return j
+    except Exception:  # failsoft-ok: the example jobs only help; the floor stands
+        pass
+    return None
+
+
+def _job_hint(jobs: list, n: int) -> str:
+    try:
+        from src import orwell_cast_realism as _R
+        return _R.job_taken_hint(jobs, n)
+    except Exception:  # failsoft-ok: a prompt hint only
+        return ""
 
 
 def build_genesis_messages(roster: list, brief: dict,
@@ -728,6 +836,9 @@ def build_genesis_messages(roster: list, brief: dict,
             lines.append(
                 "Vocations ALREADY used in THIS cast — do NOT repeat any of these jobs: "
                 + ", ".join(jobs) + ".")
+            hint = _job_hint(jobs, int(used_facets.get("castSize") or 15))
+            if hint:
+                lines.append("A real cast does not cluster by sector: " + hint + ".")
     if directives:
         cards = [render_slot_directive(hid, directives[hid]) for hid in ids if hid in directives]
         if cards:
@@ -1104,9 +1215,22 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
     tied: set = set()
     any_ok = False
 
+    def _credit_down() -> bool:
+        try:
+            from src import orwell_provider_credit
+            return orwell_provider_credit.any_blocked("text")
+        except Exception:
+            return False
+
     async def _author_one(entry: dict, ledger_snapshot: list, facets_snapshot: dict) -> Optional[dict]:
         """Author ONE houseguest (its own single-id call), retried alone once on a miss. Best-effort."""
         one_ids = {str(entry.get("id"))}
+        try:  # ORW-1019: the text provider is out of credit: author nothing (no call, no retry) rather than a cast with no model
+            from src import orwell_provider_credit
+            if orwell_provider_credit.any_blocked("text"):
+                return None
+        except Exception:
+            pass
         messages = build_genesis_messages([entry], brief, feedback, directives, ledger_snapshot,
                                           facets_snapshot)
         try:
@@ -1115,7 +1239,7 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
             logger.warning(f"[cast-genesis] npc {entry.get('id')} llm failed: {e}")
             text = ""
         prop = parse_genesis_proposal(text or "", one_ids)
-        if not prop:
+        if not prop and not _credit_down():
             try:  # retry ONLY this houseguest once (strict-JSON) — never re-grind the cast
                 text = await llm_fn(messages + [{"role": "user", "content": _STRICT_RETRY}])
             except Exception as e:
@@ -1129,7 +1253,7 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
         # The ledger is FROZEN for the whole wave (concurrent calls can't see each other's names); the
         # seeded pre-assignment + the engine dedupe backstop cover any within-wave collision.
         ledger_snapshot = list(used_display)
-        facets_snapshot = {"hometowns": list(used_towns), "vocations": list(used_jobs)}
+        facets_snapshot = {"hometowns": list(used_towns), "vocations": list(used_jobs), "castSize": len(entries)}
         results = await asyncio.gather(*[_author_one(e, ledger_snapshot, facets_snapshot) for e in wave])
         for prop in results:
             if not prop:
@@ -1153,6 +1277,17 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
                     j = job.strip()
                     if j.lower() in {x.lower() for x in used_jobs}:
                         npc.pop("vocation", None)  # collision — the engine floors this slot's job
+                    elif _job_over_cap(j, used_jobs, len(entries)):
+                        # ORW-480: a job sector already full, or a job word already used. The slot's own dealt example jobs come
+                        # first (an ordinary job of its family that fits the caps); only when none fits does the engine floor the slot.
+                        alt = _fitting_example_job(npc.get("id"), directives, used_jobs, len(entries))
+                        if alt:
+                            npc["vocation"] = alt
+                            used_jobs.append(alt)
+                        else:
+                            npc.pop("vocation", None)
+                        for k in _JOB_TEXT_FIELDS:
+                            npc.pop(k, None)  # the identity, biography and background were written around the job that was refused
                     else:
                         used_jobs.append(j)
                 name = npc.get("name")
@@ -1183,6 +1318,7 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
                 tied.add(b)
     if not any_ok or not combined_npcs:
         return {}
+    _final_job_pass(entries, combined_npcs, directives)
     out: dict = {"npcs": combined_npcs}
     if combined_ties:
         out["ties"] = combined_ties[:GENESIS_TIE_BUDGET]
@@ -1221,11 +1357,35 @@ async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: Wr
     if slot_list:
         try:
             from src.orwell_facet_ledger import mint_facet_ledger
-            hands = mint_facet_ledger(seed, len(roster_ids), [bool(s.get("physical")) for s in slot_list])
+            # ORW-1127: the look is dealt from each slot's heritage and age (the engine's dealt card), not as independent dice.
+            _by = {str(n.get("id")): n for n in (roster or []) if isinstance(n, dict) and n.get("id")}
+            people = []
+            for _i, _hid in enumerate(roster_ids):
+                _c = _by.get(_hid) or {}
+                _age = _c.get("age")
+                if not isinstance(_age, int) or isinstance(_age, bool):
+                    _age = (slot_list[_i].get("ageLo", 0) + slot_list[_i].get("ageHi", 0)) // 2 or None
+                people.append({"ethnicity": _c.get("ethnicity"), "age": _age})
+            hands = mint_facet_ledger(seed, len(roster_ids), [bool(s.get("physical")) for s in slot_list], people)
             if hands and len(hands) == len(slot_list):
                 slot_list = [{**s, "ledger": hands[i]} for i, s in enumerate(slot_list)]
         except Exception as e:  # pragma: no cover - defensive
             logger.warning(f"[cast-genesis] facet-ledger mint failed (plain cards stand): {e}")
+    # ORW-532: the dealt surname and the birth year ride each card as fixed name anchors.
+    if slot_list:
+        by_id = {str(n.get("id")): n for n in (roster or []) if isinstance(n, dict) and n.get("id")}
+        anchored = []
+        for i, s_ in enumerate(slot_list):
+            card = by_id.get(roster_ids[i]) or {}
+            parts = str(card.get("name") or "").split()
+            age = card.get("age")
+            if len(parts) >= 2 and isinstance(age, int) and 18 <= age <= 99:
+                s_ = {**s_, "dealtSurname": " ".join(parts[1:]), "birthYear": 2026 - age}
+            town = card.get("hometown")
+            if isinstance(town, str) and town.strip():
+                s_ = {**s_, "dealtHometown": town.strip()}
+            anchored.append(s_)
+        slot_list = anchored
     directives = {hid: slot_list[i] for i, hid in enumerate(roster_ids)} if slot_list else None
     feedback: Optional[str] = None
     best = {"committed": 0, "accepted": False, "varianceOk": True, "rerolls": 0, "reason": "no-usable-proposal"}
@@ -1333,12 +1493,30 @@ def strict_failed(user: Optional[str]) -> bool:
 def genesis_committed(user: Optional[str], seed) -> bool:
     """True iff genesis already committed a skeleton for this user's CURRENT warmed seed — the
     idempotency guard shared by the pre-warm kick and the pre-finalize belt (no duplicate sketch call)."""
-    return seed is not None and _COMMITTED.get(_key(user)) == seed
+    if seed is None:
+        return False
+    if _COMMITTED.get(_key(user)) == seed:
+        return True
+    # ORW-1205: the latch above is process memory; a restart during casting used to re-author the whole skeleton
+    # for the SAME season (new names and looks, so every approved photo was discarded and shot again).
+    try:
+        from src import orwell_warm_ledger
+        if orwell_warm_ledger.step_done(user, seed, orwell_warm_ledger.GENESIS):
+            _COMMITTED[_key(user)] = seed
+            return True
+    except Exception:  # failsoft-ok: a ledger read failure is the old in-memory behaviour
+        pass
+    return False
 
 
 def _mark_committed(user: Optional[str], seed, committed: int) -> None:
     if seed is not None:
         _COMMITTED[_key(user)] = seed
+        try:  # ORW-1205: durable, so a restart never re-authors this season's skeleton
+            from src import orwell_warm_ledger
+            orwell_warm_ledger.mark_step(user, seed, orwell_warm_ledger.GENESIS)
+        except Exception:  # failsoft-ok: best-effort-persistence
+            pass
 
 
 def reset_state(user: Optional[str] = None) -> None:
@@ -1352,6 +1530,11 @@ def reset_state(user: Optional[str] = None) -> None:
     else:
         _STRICT_FAILED.discard(_key(user))
         _COMMITTED.pop(_key(user), None)
+        try:  # ORW-1205: the durable record of this season's skeleton goes with it (a new season starts clean)
+            from src import orwell_warm_ledger
+            orwell_warm_ledger.clear(user)
+        except Exception:  # failsoft-ok: best-effort (a new season's seed replaces the record anyway)
+            pass
         for k in [k for k in _IN_FLIGHT if k[0] == _key(user)]:
             _IN_FLIGHT.pop(k, None)
 
@@ -1479,7 +1662,13 @@ async def _run_genesis_once(roster: list, seed: int, owner: Optional[str], *,
     from src import orwell_engine
 
     async def _write(proposal: dict) -> dict:
-        return await orwell_engine.record_cast_genesis(proposal, user=owner)
+        # ORW-532: the engine keeps the dealt surname and refuses a name on the recent-seasons memory.
+        try:
+            from src.orwell_engine import _avoid_args
+            avoid = _avoid_args(owner, None)
+        except Exception:
+            avoid = {}
+        return await orwell_engine.record_cast_genesis({**proposal, **avoid, "keepDealtSurname": True}, user=owner)
 
     # The LIVE path authors ONE houseguest per call in bounded-concurrency waves (GENESIS_CHUNK_SIZE in
     # flight) — maximizing per-NPC independence + killing cross-call name collisions; a failed call is

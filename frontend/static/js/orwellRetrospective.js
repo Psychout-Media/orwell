@@ -57,6 +57,27 @@
     return r.json();
   }
 
+  // ORW-320: the nightly reflections are written AFTER the crown by the utility model (background), so a freshly opened Vault may lack them. Re-read the
+  // retrospective a few times (45s apart, at most 8) while any houseguest still has a night without one; the engine's story stands if none ever arrives.
+  let _reflTries = 0, _reflTimer = null;
+  function _reflectionCount(u) {
+    return ((u && u.houseYouNeverSaw) || []).reduce((n, h) => n + ((h.reflections || []).length), 0);
+  }
+  function _reflectionsPending(u) {
+    return ((u && u.houseYouNeverSaw) || []).some((h) => (h.reflectionNights || []).length > (h.reflections || []).length);
+  }
+  function _watchReflections() {
+    if (_reflTimer || !unsealed || !_reflectionsPending(unsealed) || _reflTries >= 8) return;
+    _reflTimer = setTimeout(async () => {
+      _reflTimer = null; _reflTries += 1;
+      try {
+        const data = await getJSON("/api/orwell/retrospective");
+        if (data && data.retrospective) { unsealed = data.retrospective; if (_lastRecap) render(_lastRecap); }
+      } catch (_) { /* fail-open: the story stands without them */ }
+      _watchReflections();
+    }, 45000);
+  }
+
   function el(tag, css, text) {
     const e = document.createElement(tag);
     if (css) e.style.cssText = css;
@@ -155,9 +176,11 @@
     // SR focus to <body>. Skip the rebuild when nothing changed; only a real change (the Vault
     // unseal) re-renders. The full body teardown then happens at most twice (recap, then unsealed).
     const sig = JSON.stringify({ w: recap.winner && recap.winner.name, wk: recap.weeksPlayed,
-      h: (recap.highlights || []).length, u: !!unsealed, p: recap.placement, m: recap.margin });
+      h: (recap.highlights || []).length, u: !!unsealed, p: recap.placement, m: recap.margin, rf: _reflectionCount(unsealed) });
     if (sig === _lastSig && _body.childNodes.length) { showPanel(true); return; }
     _lastSig = sig;
+    // ORW-320: a rebuild (the post-crown reflections arriving) must not snap the reader's opened houseguest sections shut.
+    const _openHouse = new Set([..._body.querySelectorAll("details.oretro-house[open]")].map((d) => d.getAttribute("data-houseguest")));
     _body.replaceChildren();
 
     // J5-09: the winner is the panel's apex — give it real typographic weight, not the same
@@ -255,6 +278,201 @@
         }
         vaultWrap.appendChild(juryList);
       }
+      // ORW-98 (#1934): three things the engine already supplies at this one sanctioned unseal (0048) that
+      // the panel never rendered - each evictee's exit interview (0130), the weekly Diary-Room pull-quote reel
+      // (#1396) and the player's OWN confessionals (0115). Render-only, textContent, NAMES only (the engine
+      // pairs id+name / speaker display names; a raw id is never shown). Each section is skipped when empty.
+      // ORW-285 (#2412 note): a model-authored quote or message can carry a raw `npc:<id>`; never show it (names only).
+      const clean = (t) => String(t).replace(/npc:\d+/g, "someone");
+      const section = (title, items) => {
+        const hd = el("h3", "display:block;margin:12px 0 4px;font-size:inherit", title);
+        vaultWrap.appendChild(hd);
+        const ul = el("ul", "margin:6px 0;padding-left:18px;opacity:0.85;font-size:12.5px");
+        for (const t of items) ul.appendChild(el("li", "", t));
+        vaultWrap.appendChild(ul);
+      };
+      const exits = (unsealed.exitInterviews || []).filter((x) => x && x.evictee && x.evictee.name);
+      if (exits.length) {
+        section("The exit interviews", exits.map((x) =>
+          `Week ${x.week}: ${x.evictee.name} left ${x.stance || "quietly"}` + (x.message ? ` — “${clean(x.message)}”` : "") + "."));
+      }
+      if (unsealed.finaleInterview && unsealed.finaleInterview.stance) {
+        section("Your finale-night interview", [`You were ${unsealed.finaleInterview.stance}` +
+          (unsealed.finaleInterview.message ? ` — “${clean(unsealed.finaleInterview.message)}”` : "") + "."]);
+      }
+      const reel = [];
+      for (const wk of (unsealed.pullQuoteReel || [])) {
+        for (const q of (wk.quotes || [])) {
+          if (q && q.quote && q.speaker) {
+            reel.push(`Week ${wk.week} — ${q.source === "player-diary" ? "your Diary Room" : q.speaker + " (confessional)"}: “${clean(q.quote)}”`);
+          }
+        }
+      }
+      if (reel.length) section("The Diary Room reel", reel);
+      const mine = (unsealed.playerConfessionals || []).filter((c) => typeof c === "string" && c.trim()).map(clean);
+      if (mine.length) section("Your own confessionals", mine);
+      // ORW-320 (spec 0146 slice 7): "the house you never saw" - one COLLAPSED section per houseguest (a native <details>: phone-readable, tap-to-open,
+      // keyboard + SR friendly, inside this kit window). Render-only, textContent, names + days only (the engine pairs id+name and scrubs every sentence;
+      // a raw id is never shown). A lie is MARKED beside what they said; a secret ballot says it was never aired. Absent/empty => skipped (fail-open).
+      const house = (unsealed.houseYouNeverSaw || []).filter((h) => h && h.houseguest && h.houseguest.name);
+      if (house.length) {
+        const _houseHd = el("h3", "display:block;margin:12px 0 2px;font-size:inherit", "The house you never saw");
+        vaultWrap.appendChild(_houseHd);
+        vaultWrap.appendChild(el("div", "opacity:0.7;font-size:11.5px;margin-bottom:4px", "Who they really were, house guest by house guest. Tap a name to open."));
+        for (const h of house) {
+          const d = el("details", "margin:4px 0;border-radius:8px;background:var(--surface-2, rgba(127,127,127,0.10))");
+          d.className = "oretro-house";
+          if (_openHouse.has(h.houseguest.name)) d.open = true;
+          d.setAttribute("data-houseguest", h.houseguest.name);
+          const sum = el("summary", "cursor:pointer;min-height:44px;padding:10px;display:flex;align-items:center;font-weight:600;list-style-position:inside",
+            h.houseguest.name + (h.leftWeek ? " (out in week " + h.leftWeek + ")" : ""));
+          d.appendChild(sum);
+          const inner = el("div", "padding:0 10px 10px;font-size:12.5px;line-height:1.5");
+          const sub = (t) => inner.appendChild(el("div", "margin:8px 0 2px;font-weight:600", t));
+          const list = (items) => { const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9"); for (const t of items) ul.appendChild(el("li", "", clean(t))); inner.appendChild(ul); };
+          if (h.seasonAim) {
+            sub("Their season aim: " + clean(h.seasonAim.aim));
+            if ((h.seasonAim.why || []).length) list(["Why: " + h.seasonAim.why.map(clean).join("; ")]);
+          }
+          if ((h.goals || []).length) {
+            sub("Their goals, in order");
+            list(h.goals.map((g) => `${g.from}: ${g.aim} - ${g.ended}.` + ((g.why || []).length ? ` Because ${g.why.map(clean).join("; ")}.` : "")));
+          }
+          if ((h.decisions || []).length) {
+            sub("What they did, and what they said");
+            const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9");
+            for (const x of h.decisions) {
+              const li = el("li", "", `Week ${x.week}, day ${x.day}: ${clean(x.act)}. Real reason: ${clean(x.real)}. `
+                + (x.aired === false ? "Secret ballot, never said aloud; the line they would have given: " : "They said: ") + clean(x.said));
+              if (x.honesty === "lie" || x.honesty === "part-truth") {
+                const tag = el("strong", "margin-left:4px;color:var(--danger, #c0392b)", x.honesty === "lie" ? "(a lie)" : "(only part of the truth)");
+                tag.className = "oretro-lie";
+                li.appendChild(tag);
+              }
+              ul.appendChild(li);
+            }
+            inner.appendChild(ul);
+          }
+          if (h.longCon) {
+            sub("Their long con");
+            list([`Kept ${clean(h.longCon.mark)} close from ${h.longCon.from}: ${clean(h.longCon.plan)}. ${clean(h.longCon.ended)}.`
+              + ((h.longCon.why || []).length ? ` Because ${h.longCon.why.map(clean).join("; ")}.` : "")]);
+          }
+          if ((h.reflections || []).length) {
+            sub("Their nights");
+            list(h.reflections.map((r) => `Day ${r.night}: “${clean(r.text)}”`));
+          }
+          d.appendChild(inner);
+          vaultWrap.appendChild(d);
+        }
+      }
+      // ORW-525 (spec 0157, theme 2 slice 8): the rumor mill. Render-only, textContent, plain sentences (the engine sends names, never truth or intent;
+      // every row is a lie by construction). Absent => skipped (fail-open).
+      const _mill = unsealed.rumorMill;
+      const _millRows = (rows) => (rows || []).filter((r) => r && r.claim && r.starter && r.starter.name).map((r) =>
+        `${clean(r.starter.name)} started it (week ${r.startedWeek}): ${clean(r.claim)}. Believed by ${(r.believers || []).map((b) => clean(b.name)).join(", ") || "no one in the house"}`
+        + ((r.passedOn || []).length ? `; passed on by ${r.passedOn.map((b) => clean(b.name)).join(", ")}` : "") + (r.toldToYou ? "; you heard it too" : "") + ".");
+      if (_mill && (_millRows(_mill.biggest).length || _millRows(_mill.aboutYou).length)) {
+        vaultWrap.appendChild(el("h3", "display:block;margin:12px 0 2px;font-size:inherit", "The rumor mill"));
+        const mk = (title, items) => {
+          if (!items.length) return;
+          vaultWrap.appendChild(el("div", "margin:6px 0 2px;font-weight:600", title));
+          const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9;font-size:12.5px");
+          for (const t of items) ul.appendChild(el("li", "", t));
+          vaultWrap.appendChild(ul);
+        };
+        mk("The biggest lies the house believed", _millRows(_mill.biggest));
+        mk("What they got wrong about you", _millRows(_mill.aboutYou));
+      }
+      // 0200 / ORW-632: your edit - the season as TV would have cut it. Render-only, textContent, plain sentences from the engine's FACTS and composed floor lines
+      // (the narrator voices live titles in the chat; this is the window's own floor). Never a number. Absent => skipped (fail-open).
+      // ORW-807: an episode the narrator titled after the crown shows its authored title (written back to the engine); the floor otherwise.
+      const _edit = unsealed.yourEdit;
+      if (_edit && typeof _edit === "object") {
+        const _epTitle = (e) => (e && typeof e.authoredTitle === "string" && e.authoredTitle.trim() ? e.authoredTitle : e && e.title);
+        const _eps = (_edit.episodes || []).filter((e) => typeof _epTitle(e) === "string" && _epTitle(e).trim()).map((e) => clean(_epTitle(e)));
+        const _cut = [...(_edit.heroes || []), ...(_edit.villains || [])].filter((h) => h && typeof h.line === "string" && h.line.trim()).map((h) => clean(h.line));
+        const _you = _edit.you && typeof _edit.you.line === "string" ? clean(_edit.you.line) : "";
+        if (_eps.length || _cut.length || _you) {
+          vaultWrap.appendChild(el("h3", "display:block;margin:12px 0 2px;font-size:inherit", "Your edit"));
+          const mkEdit = (title, items) => {
+            if (!items.length) return;
+            vaultWrap.appendChild(el("div", "margin:6px 0 2px;font-weight:600", title));
+            const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9;font-size:12.5px");
+            for (const t of items) ul.appendChild(el("li", "", t));
+            vaultWrap.appendChild(ul);
+          };
+          mkEdit("The episodes", _eps);
+          mkEdit("Who the cut made a hero or a villain", _cut);
+          mkEdit("How you came across", _you ? [_you] : []);
+        }
+      }
+      // 0211 / ORW-649 + ORW-648: the reunion and the story of you and each houseguest. Render-only, textContent, the engine's composed floor lines (the narrator
+      // voices them live in the chat). Names, kinds and weeks only, never an id or a number. Absent => skipped (fail-open).
+      const _reLines = ((unsealed.reunion && unsealed.reunion.threads) || []).filter((t) => t && typeof t.line === "string" && t.line.trim()).map((t) => clean(t.line));
+      if (_reLines.length) {
+        vaultWrap.appendChild(el("h3", "display:block;margin:12px 0 2px;font-size:inherit", "The reunion"));
+        const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9;font-size:12.5px");
+        for (const t of _reLines) ul.appendChild(el("li", "", t));
+        vaultWrap.appendChild(ul);
+      }
+      const _stLines = ((unsealed.yourStories && unsealed.yourStories.stories) || []).filter((t) => t && typeof t.line === "string" && t.line.trim()).map((t) => clean(t.line));
+      if (_stLines.length) {
+        vaultWrap.appendChild(el("h3", "display:block;margin:12px 0 2px;font-size:inherit", "You and them"));
+        const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9;font-size:12.5px");
+        for (const t of _stLines) ul.appendChild(el("li", "", t));
+        vaultWrap.appendChild(ul);
+      }
+      // 0183 part d / ORW-566: the groups the season held (alliances and close-pair habits, hidden ones included). Render-only, textContent, the engine's composed floor lines
+      // (the narrator voices them live in the chat). Names and weeks only, never an id or a number. Absent => skipped (fail-open).
+      const _gl = unsealed.groupLife;
+      const _glRows = ((_gl && _gl.groups) || []).filter((g) => g && typeof g.line === "string" && g.line.trim()).map((g) => clean(g.line));
+      if (_glRows.length) {
+        vaultWrap.appendChild(el("h3", "display:block;margin:12px 0 2px;font-size:inherit", "The groups of the house"));
+        const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9;font-size:12.5px");
+        for (const t of _glRows) ul.appendChild(el("li", "", t));
+        vaultWrap.appendChild(ul);
+      }
+      // ORW-656: what the houseguests said drove a decision against what really did. Render-only, textContent, the engine's composed floor lines. Absent => skipped (fail-open).
+      const _dr = unsealed.decisionReveal;
+      const _drRows = ((_dr && _dr.decisions) || []).filter((d) => d && typeof d.line === "string" && d.line.trim()).map((d) => clean(d.line));
+      if (_drRows.length) {
+        vaultWrap.appendChild(el("h3", "display:block;margin:12px 0 2px;font-size:inherit", "What they said, and what drove it"));
+        const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9;font-size:12.5px");
+        for (const t of _drRows) ul.appendChild(el("li", "", t));
+        vaultWrap.appendChild(ul);
+      }
+      // ORW-551 (spec 0168): the house culture, in plain texture words (one phrase per lean; the engine sends words only). Render-only, textContent. Absent => skipped.
+      const _cult = unsealed.houseCulture;
+      const _cultWords = ((_cult && _cult.leans) || []).filter((t) => typeof t === "string" && t.trim()).map((t) => clean(t));
+      if (_cultWords.length) {
+        vaultWrap.appendChild(el("h3", "display:block;margin:12px 0 2px;font-size:inherit", "The house you lived in"));
+        const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9;font-size:12.5px");
+        for (const t of _cultWords) ul.appendChild(el("li", "", t));
+        vaultWrap.appendChild(ul);
+      }
+      // ORW-747 (spec 0203): coming clean. Render-only, textContent, plain sentences from the engine's facts (names, the engine's own claim wording, weeks). Absent => skipped.
+      const _cc = unsealed.comingClean;
+      const _ccRows = ((_cc && _cc.stories) || []).filter((st) => st && st.liar && Array.isArray(st.versions)).map((st) =>
+        `${clean(st.liar)} about ${clean(st.about)}: ` + st.versions.filter((v) => v && v.to).map((v) =>
+          `told ${clean(v.to)} ${clean(v.said || "")} in week ${v.week}${v.true ? "" : " (a lie)"}`
+          + ((v.confessedTo || []).length ? `, then came clean to ${v.confessedTo.map(clean).join(", ")}` : "")
+          + ((v.loopedIn || []).length ? `, and let ${v.loopedIn.map(clean).join(", ")} in on it` : "")).join("; ") + ".");
+      if (_ccRows.length) {
+        vaultWrap.appendChild(el("h3", "display:block;margin:12px 0 2px;font-size:inherit", "Who came clean"));
+        const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9;font-size:12.5px");
+        for (const t of _ccRows) ul.appendChild(el("li", "", t));
+        vaultWrap.appendChild(ul);
+      }
+      // ORW-747 (spec 0176 part 2): where the house gathered, as crowd words (the engine sends words only, never a count). Render-only, textContent. Absent => skipped.
+      const _terr = unsealed.territory;
+      const _crowds = ((_terr && _terr.crowds) || []).filter((t) => typeof t === "string" && t.trim()).map((t) => clean(t));
+      if (_crowds.length) {
+        vaultWrap.appendChild(el("h3", "display:block;margin:12px 0 2px;font-size:inherit", "Where the house gathered"));
+        const ul = el("ul", "margin:2px 0;padding-left:18px;opacity:0.9;font-size:12.5px");
+        for (const t of _crowds) ul.appendChild(el("li", "", t));
+        vaultWrap.appendChild(ul);
+      }
       // ENDGAME-1: the full hidden story, not just the latest 40 — a completed season with off-screen
       // sim, gossip diffusion, confessionals, threads, and seeded ties easily runs to hundreds of rows,
       // and dropping the early/mid season silently guts the "you were blindsided, and it was real all
@@ -293,20 +511,27 @@
     }
     _body.appendChild(vaultWrap);
     showPanel(true);
+    _watchReflections();
   }
 
   async function tick() {
     if (document.hidden) { timer = setTimeout(tick, _pollDelay()); return; }
-    if (_win && _win.setLoading) _win.setLoading(true); // non-blocking refresh hint over the last recap
+    if (_win && _win.setLoading) _win.setLoading(true, { label: "Writing the recap..." }); // non-blocking refresh hint over the last recap
+    const _retry = () => { if (timer) { clearTimeout(timer); timer = null; } tick(); };
     try {
       const state = await getJSON("/api/orwell/state");
-      if (!state || !state.started) { _lastRecap = null; render(null); unsealed = null; _failures = 0; return; }
+      if (!state || !state.started) { _lastRecap = null; render(null); unsealed = null; _failures = 0; if (_win && _win.clearLoadError) _win.clearLoadError(); return; }
       const data = await getJSON("/api/orwell/recap");
-      _lastRecap = data ? data.recap : null;
+      // ORW-1204: the server's recap stage event: an error names itself (with Retry); otherwise the line clears.
+      const stg = data && data.stage;
+      if (stg && stg.type === "stage" && stg.state === "error" && _win && _win.setFailed) _win.setFailed(typeof stg.message === "string" && stg.message ? stg.message : "The recap could not be written.", _retry);
+      else if (_win && _win.clearLoadError) _win.clearLoadError();
+      if (!(stg && stg.state === "error" && _lastRecap)) _lastRecap = data ? data.recap : null;
       render(_lastRecap);
       _failures = 0;
     } catch (_) {
       _failures += 1;
+      if ((_failures >= 2 || !_lastRecap) && _win && _win.setFailed) _win.setFailed("The recap didn't load.", _retry); // ORW-1204
       if (window.OrwellReport) window.OrwellReport.fail("retrospective", "recap-poll", _); // G11: fail open, never silent
       // Reuse the last-good recap so a transient blip never blanks an open retrospective; only an
       // honest "no game / not finished" (the try-branch above) clears it. A new game clears it via
@@ -320,6 +545,7 @@
 
   // Seam for the headless gate (mirrors the other panels): build + show on demand.
   window._orwellRetroEnsure = () => { ensurePanel(); return true; };
+  window._orwellRetroTick = () => tick(); // ORW-1204: headless seam, one poll now (the browser test drives a slow / failed recap read)
 
   ready(() => {
     if (document.body && document.body.dataset.gameBuild !== "1") return;

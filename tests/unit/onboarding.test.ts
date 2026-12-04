@@ -61,7 +61,7 @@ describe("onboarding — the Vault-free projection (no hidden houseguest detail 
       // fallback only), so the picture and the narrated body can never contradict.
       // I6 distinct-voices fix (2026-07-05): `voice` (the 0084 fingerprint) now rides the roster card too
       // — PUBLIC, byte-stable, Vault-free, the same facet npcVoice exposes.
-      ["age", "archetype", "background", "biography", "demeanor", "ethnicity", "genderPresentation", "hometown", "id", "name", "outOrientation", "physicalCharacteristics", "presentation", "status", "strategyStyle", "vocation", "voice"].sort());
+      ["age", "archetype", "background", "biography", "castingType", "demeanor", "ethnicity", "genderPresentation", "hometown", "id", "name", "outOrientation", "physicalCharacteristics", "presentation", "status", "strategyStyle", "vocation", "voice"].sort());
   });
 });
 
@@ -73,7 +73,7 @@ describe("moment prompts — the managed per-moment injection (so the LLM is the
     expect(moment).toBe("nominations");
     expect(systemPrompt).toContain("Big Brother");
     expect(systemPrompt.toLowerCase()).toContain("never say you are"); // anti generic-assistant framing
-    expect(systemPrompt).toContain("Nomination ceremony");
+    expect(systemPrompt).toMatch(/nomination ceremony/i); // ORW-249: before the engine runs it, the moment names the ceremony and says it has NOT happened (commit before voice)
     expect(systemPrompt).toContain(PLAYER_NAME); // Vault-free context woven in
   });
 

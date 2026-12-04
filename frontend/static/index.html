@@ -350,7 +350,10 @@
     } catch(e){}
   })();
   </script>
-  <script defer src="/static/lib/highlight.min.js"></script>
+  <!-- ORW-1472: follows a 202 "still working" answer to the real result (the 45 s limit no longer turns finished work into a 504); loaded first so every later fetch wrapper sits on top of it -->
+  <script src="/static/js/orwellPendingResult.js"></script>
+  <!-- ORW-160: highlight.js loads on demand (first code block), not at boot -->
+  <script defer src="/static/js/hljsLazy.js"></script>
   <!-- Inter font — self-hosted, no Google dependencies -->
   <style>
     @font-face { font-family: 'Inter'; font-weight: 400; font-style: normal; font-display: swap; src: url('/static/fonts/Inter-Regular.woff2') format('woff2'); }
@@ -436,7 +439,10 @@
       // skip). Nothing else reads window.__ORWELL_NO_AUTH__ / 'orwell-no-auth'.
       try { if (sessionStorage.getItem('orwell-no-auth') === '1') window.__ORWELL_NO_AUTH__ = true; } catch(_){}
       fetch('/api/auth/status', { credentials: 'same-origin' })
-        .then(function(r){ return r.json(); })
+        .then(function(r){ return r.json(); }, function(e){ // ORW-1204: only a network failure of THIS request fails the boot (a bad body or a later handler error does not)
+          try { window.__orwellBootFailed = "Couldn't reach the server."; if (window.OrwellBoot) window.OrwellBoot.fail(window.__orwellBootFailed); } catch(_){}
+          throw e;
+        })
         .then(function(d){
           var u = (d && d.username) ? String(d.username) : '';
           // auth_enabled === false ⇒ the single-user / no-auth posture ⇒ the helper's ":local".
@@ -472,7 +478,7 @@
         i++;
       },150);
     }
-    setTimeout(function(){var l=document.getElementById('app-loader');if(l){l.style.opacity='0';setTimeout(function(){l.remove()},300)}},5000);
+    setTimeout(function(){var l=document.getElementById('app-loader');if(l&&window.OrwellBoot&&window.OrwellBoot.failed()){return}if(l){try{if(window.OrwellBoot&&window.OrwellBoot.done)window.OrwellBoot.done()}catch(_){}l.style.opacity='0';setTimeout(function(){l.remove()},300)}},5000);
   })();
   </script>
   <!-- Memory Management Modal -->
@@ -1337,7 +1343,7 @@
     <div class="chat-input-bar">
       <div class="chat-input-top">
         <div id="message-ghost" class="ghost-text-overlay" aria-hidden="true"></div>
-        <textarea id="message" placeholder="Message Orwell..." data-default-placeholder="Message Orwell..." required autocomplete="off" aria-label="Message input" rows="1" maxlength="50000" autofocus></textarea>
+        <textarea id="message" placeholder="Message Orwell..." data-default-placeholder="Message Orwell..." autocomplete="off" aria-label="Message input" rows="1" maxlength="50000" autofocus></textarea>
         <!-- Model picker (inside chatbox, top-right) -->
         <div class="model-picker-wrap" id="model-picker-wrap">
           <button type="button" class="model-picker-btn ow-btn ow-btn-compact" id="model-picker-btn" title="Switch model"><span id="model-picker-label">Select model</span> <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 15 12 9 18 15"/></svg></button>
@@ -1445,7 +1451,7 @@
       <input type="checkbox" id="bash-toggle" style="display:none;">
       <input type="checkbox" id="plan-toggle" style="display:none;">
     </div>
-    <form id="chat-form" autocomplete="off" action="javascript:void(0);" style="display:none;"></form>
+    <form id="chat-form" novalidate autocomplete="off" action="javascript:void(0);" style="display:none;"></form>
 
     <!-- Character (custom preset) modal -->
     <div id="custom-preset-modal" class="modal hidden">
@@ -1603,6 +1609,8 @@
        drag / z-authority / focus-trap / F5 cross-session geometry. The kit titlebar replaces the old
        .modal-header; the "Peek" toggle is re-hosted into the kit titlebar. -->
   <div id="settings-host" hidden>
+    <!-- ORW-161: the Settings DOM (~half the page's elements) is INERT here and stamped into #settings-host by settings.js initKitWindow() on first open. -->
+    <template id="settings-template">
     <div class="modal-content settings-modal-content" role="dialog" aria-label="Settings">
       <div class="modal-header">
         <h4><span style="vertical-align:-1px;margin-right:6px;font-size:var(--fs-md)">&#x2699;</span>Settings</h4>
@@ -1845,6 +1853,10 @@
           <div class="admin-card">
             <h2 style="display:flex;align-items:center;gap:6px;"><span aria-hidden="true" style="opacity:0.6;flex-shrink:0">🌙</span>In-Game Time &amp; Sleep<span style="flex:1"></span><label class="ow-switch"><input type="checkbox" id="set-timeOfDayToggle" checked><span class="ow-switch-track"></span></label></h2>
             <div class="admin-toggle-sub" style="margin-bottom:8px">A live in-game clock (morning to late night): the house thins as houseguests turn in for the night, staying up late dulls the next competition, and a "Nightfall" gadget shows who's still up. Applies to the live game immediately - no restart.</div>
+          </div>
+          <div class="admin-card">
+            <h2 style="display:flex;align-items:center;gap:6px;"><span aria-hidden="true" style="opacity:0.6;flex-shrink:0">🕰</span>Zero clocks in the house<span style="flex:1"></span><label class="ow-switch"><input type="checkbox" id="set-zeroClocksToggle" checked><span class="ow-switch-track"></span></label></h2>
+            <div class="admin-toggle-sub" style="margin-bottom:8px">Zero clocks in the house (times shown as parts of the day). Like the real show, the narrator and houseguests say "late night" or "the small hours", never "3:15am", and clock-time wording is removed on a best-effort basis (a bare "at eight" or "noon" can still get through). The game still keeps its internal clock for the schedule and sleep. Applies immediately - no restart.</div>
           </div>
           <div class="admin-card">
             <h2 style="display:flex;align-items:center;gap:6px;"><span aria-hidden="true" style="opacity:0.6;flex-shrink:0">📊</span>Token Economy<span style="flex:1"></span></h2>
@@ -2715,6 +2727,7 @@
       </div>
       </div>
     </div>
+    </template>
   </div>
 
   <!-- Search overlay (Ctrl+K command palette) -->
@@ -2772,10 +2785,14 @@
 <script src="/static/js/orwellSessionGuard.js"></script>  <!-- A6: the "New Chat hazard" guard — window._orwellConfirmLeaveGame() gates every session-detach entry point (logo/New Chat/rail +) behind a live-game confirm. Loaded early so app.js's deferred handlers can call it. -->
 <script src="/static/js/orwellChatGate.js"></script>  <!-- P1 OOBE: the "secure your cast photo first" HARD GATE — locks chat send pre-game until an image is secured (fails open) -->
 <script type="module" src="/static/js/orwellOnboarding.js"></script>  <!-- BB onboarding: one guided flow — model gate → welcome modal → image step → producers reach out first -->
+<script src="/static/js/orwellProgress.js"></script>  <!-- ORW-1204: THE shared status component (working / stage / slow / queued / reconnecting / error + Retry) every wait uses -->
+<script src="/static/js/orwellBootStatus.js"></script>  <!-- ORW-1204: the boot wait (#app-loader) on the shared status component: "Loading the house", slow note, and a plain error + Reload if the page cannot finish loading -->
+<script src="/static/js/orwellProgressWire.js"></script>  <!-- ORW-1204: observes the live turn (send, ack, stage frames, drops) and drives the status line; changes nothing sent or rendered -->
 <script src="/static/js/orwellFinalizing.js"></script>  <!-- P1 OOBE: inline "Production is finalizing your casting…" indicator across the createCharacter → house-entry cutover (fails open) -->
 <script src="/static/js/orwellSlots.js"></script>  <!-- BB anchor slots: floaters position by slot, never coordinate (E91/S11) -->
 <script src="/static/js/orwellPwReveal.js"></script>  <!-- #1638 G3: the .ow-pw-field / .ow-pw-reveal kit toggle wiring (window.OrwellPwReveal.attach). Login-only this lane; loaded so a field CAN adopt it later. -->
 <script type="module" src="/static/js/orwellWindow.js"></script>  <!-- THE window kit (Lane F): one window class + .ow-* family every surface composes -->
+<script src="/static/js/orwellWhen.js"></script>  <!-- ORW-1162: the one "when is it" source every sidebar panel reads -->
 <script src="/static/js/orwellGadgetRail.js"></script>  <!-- 0054: control-room gadget rail (hosts the HUD gadgets; collapse/side-swap/mobile drawer) -->
 <script src="/static/js/orwellGadget.js"></script>  <!-- #640: THE gadget kit — one card class + .og-* family every rail gadget composes (sibling to OrwellWindow) -->
 <script src="/static/js/orwellSettingsCard.js"></script>  <!-- #658: THE settings-card kit — one card class + .osc-* family every Settings section composes (sibling to OrwellWindow/OrwellGadget). Loaded before settings.js's initAppearance migrates the Appearance tab onto it. -->
@@ -2785,6 +2802,7 @@
 <script src="/static/js/orwellNotice.js"></script>  <!-- #642: THE notice kit — one card class + .on-* family every ABOVE-COMPOSER affordance composes (guide/decision/system-notice/continue); sibling to OrwellWindow/OrwellGadget -->
 <script src="/static/js/orwellSheet.js"></script>  <!-- #753: THE iOS bottom-sheet kit — one sheet class + .ow-sheet family with detents (medium/large), opaque-up, grabber + swipe-dismiss; drives the decision action-sheets (anchored, non-blocking — keep reading the room). NOTE: the cast-photo/casting surface deliberately stays a modal OrwellWindow (hard aria-modal/scrim/focus-trap a11y contract, P1/J1-23/J1-25), NOT a peek-through sheet. Loads AFTER orwellNotice so the anchored host can reuse the notice zone; sibling to OrwellWindow/OrwellGadget/OrwellNotice -->
 <script type="module" src="/static/js/orwellMenu.js"></script>  <!-- #1638 / KM-W10: THE menu/popover kit — OrwellPopoverKit (one anchored-surface flip/shift engine, escMenuStack dismiss, focus-trap/return) + OrwellMenuKit (declarative item model, role=menu/menuitem roving-tabindex nav, danger/disabled/checkbox/submenu/description, aria-haspopup/aria-expanded on the trigger). Anchored on EVERY viewport (owner ruling 2026-07-15: no sheet reflow). Sibling to OrwellWindow/OrwellSheet; loads AFTER escMenuStack + platform (its module imports). -->
+<script src="/static/js/orwellGameStore.js"></script>  <!-- ORW-165: the ONE client game-state store (state/status/roster): single-flight + 400ms freshness, LISTENS to orwell:gamechanged -->
 <script type="module" src="/static/js/orwellStatusPanel.js"></script>  <!-- BB status HUD: week/phase/HOH/noms/veto (Vault-free) -->
 <!-- NPC "wants a word" approaches are NOT a player-facing panel (owner ruling 2026-06-18): an NPC
      wanting to connect is in-fiction intent that must reach the player through CHAT (the GM voices
@@ -2794,10 +2812,13 @@
 <script src="/static/js/orwellMonogram.js"></script>  <!-- M2-2: the designed monogram + role-badge kit (ONE component for cast window / rail chips / decision cards) -->
 <script src="/static/js/orwellFactLine.js"></script>  <!-- M4-1: the shared fact-line renderer (fact text + pathway/source line) — consumed by the dossier window here and the M4-2 Memory Wall later -->
 <script src="/static/js/orwellDossier.js"></script>  <!-- M4-1: the houseguest dossier (public persona + met/last-seen + witnessed history + public deals/alliances, Vault-free) — composes the OrwellWindow kit -->
+<script src="/static/js/orwellPortraitViewer.js"></script>  <!-- ORW-359: full-size photo viewer (one modal kit window; opened from the dossier photo and the cast-tile expand button) -->
 <script src="/static/js/orwellCast.js"></script>  <!-- BB cast roster: portrait + name + status sidebar panel (Vault-free, 0051) -->
 <script src="/static/js/orwellCastPin.js"></script>  <!-- L12: pin the cast roster into the control-room gadget rail as a compact two-portrait gadget -->
 <script src="/static/js/orwellMemoryWall.js"></script>  <!-- M4-2: the Memory Wall (knowledge journal) — what the player knows, grouped by houseguest, each fact with its pathway (Vault-free; no number ever crosses) -->
+<script src="/static/js/orwellHallOfFame.js"></script>  <!-- 0208 B3: the Hall of Fame (finished seasons, readable outside any game; Vault-free) -->
 <script src="/static/js/orwellAvatar.js"></script>  <!-- BB account avatar: paints the finalized headshot into the user circle(s) (G27) -->
+<script src="/static/js/orwellChatNames.js"></script>  <!-- ORW-359: tap a name or face in the transcript to open that houseguest's cast card (ONE delegated listener + a settled-row name pass; game build only) -->
 <script src="/static/js/orwellChatFaces.js"></script>  <!-- OWN-8: transcript sender faces — player headshot / NPC roster portrait / Production monogram beside every chat row's role label (game build only; ONE observer seam covers history/live/resume/mirror) -->
 <script src="/static/js/orwellHeadshot.js"></script>  <!-- BB casting headshot studio: pre-game portrait upload + 3-option AI flow (G26/G27) -->
 <script src="/static/js/orwellRoomStrip.js"></script>  <!-- M3-1: the room strip — portrait chips for who's in your CURRENT room, mounted above the composer (Vault-free; idea 1) -->
@@ -2807,6 +2828,7 @@
 <script src="/static/js/orwellSeasonProgress.js"></script>  <!-- 0057: season progress bar (≤5px, bottom-of-viewport, accent, cadence-driven) + "Season N" chip (≥2) -->
 <script src="/static/js/orwellNewSeason.js"></script>  <!-- 0057: persistent post-season "New season" surface (keep/recreate + portrait), settings red-zone reset-progress -->
 <script type="module" src="/static/js/orwellFinale.js"></script>  <!-- BB finale: staged jury-vote reveal (Vault-free, 0037/C11) -->
+<script src="/static/js/orwellReadCoalesce.js"></script>  <!-- ORW-143: single-flight + 1s TTL for the shared /api/orwell/* reads -->
 <script type="module" src="/static/js/orwellEngineStatus.js"></script>  <!-- BB engine-down banner: visible OOC error reporting -->
 <script type="module" src="/static/js/orwellDecision.js"></script>  <!-- BB decisions: confirm-on-binding guardrail (Vault-free, C20) -->
 <script src="/static/js/orwellComposerDraft.js"></script>  <!-- BB composer draft: {text, drMode, pendingApproachId} survives refresh; DR mode restores BEFORE text (G17, audit F3/F5/F7) -->
@@ -2845,16 +2867,35 @@ window.orwellShellStale = function (shell, live, store, now) {
     .then(function (d) {
       if (timer) clearTimeout(timer);
       // Never yank a page out from under the player: skip when they have typed something or a reply is streaming.
-      var box = document.getElementById('message');
-      if ((box && box.value) || document.querySelector('.send-btn[data-mode="streaming"]')) return;
-      if (!window.orwellShellStale(shell, d && d.build, window.sessionStorage)) return;
+      var busy = function () {
+        var box = document.getElementById('message');
+        return !!((box && box.value) || document.querySelector('.send-btn[data-mode="streaming"]'));
+      };
+      if (busy()) return;
+      var store = window.sessionStorage, saved = null;
+      try { saved = [store.getItem('orwell-shell-reload'), store.getItem('orwell-shell-reload-log')]; } catch (e) { saved = null; }
+      if (!window.orwellShellStale(shell, d && d.build, store)) return;
       var purge = window.caches && caches.keys
         ? caches.keys().then(function (ks) {
             return Promise.all(ks.filter(function (k) { return k.indexOf('orwell-') === 0; })
               .map(function (k) { return caches.open(k).then(function (c) { return c.delete('/'); }); }));
           })
         : Promise.resolve();
-      purge.catch(function () {}).then(function () { window.location.reload(); });
+      purge.catch(function () {}).then(function () {
+        // The player may have started typing or a reply while the cache calls ran: check again right before reloading, and give the
+        // reload guard back when we do not reload (it is only spent on a real reload; review of #2237).
+        if (busy()) {
+          try {
+            if (saved) {
+              [['orwell-shell-reload', saved[0]], ['orwell-shell-reload-log', saved[1]]].forEach(function (kv) {
+                if (kv[1] === null) store.removeItem(kv[0]); else store.setItem(kv[0], kv[1]);
+              });
+            }
+          } catch (e) { /* storage blocked: the guard simply stays spent */ }
+          return;
+        }
+        window.location.reload();
+      });
     })
     .catch(function () {});
 })();

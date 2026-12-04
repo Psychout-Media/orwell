@@ -30,6 +30,30 @@ _SET_THEME_PRESETS_STR = ", ".join(known_theme_names_ordered())
 # ---------------------------------------------------------------------------
 # OpenAI-compatible function tool schemas
 # ---------------------------------------------------------------------------
+# ORW-951: the engine keeps a strategy style only if it is one of the archetype's two
+# (ARCHETYPES in src/engine/characterFactory.ts, drift-tested); the model must see the pairs.
+ARCHETYPE_STYLE_PAIRS = {
+    "comp-beast": ("aggressive", "strategic"),
+    "mastermind": ("strategic", "under-the-radar"),
+    "social-butterfly": ("social", "emotional"),
+    "floater": ("under-the-radar", "social"),
+    "villain": ("aggressive", "strategic"),
+    "underdog": ("emotional", "loyal"),
+    "flirt": ("social", "emotional"),
+    "loyalist": ("loyal", "social"),
+    "wildcard": ("emotional", "aggressive"),
+    "analyst": ("strategic", "under-the-radar"),
+    "hothead": ("aggressive", "emotional"),
+    "peacemaker": ("loyal", "social"),
+}
+_ARCHETYPE_STYLE_PAIRS_STR = "; ".join(f"{a}: {x}/{y}" for a, (x, y) in ARCHETYPE_STYLE_PAIRS.items())
+# Carried once per schema (on strategyStyle only): these schemas ride every turn's prefix, so the text stays short.
+_STYLE_PAIRING_RULE = (
+    "MUST be one of the chosen archetype's two styles, or the engine replaces it. Pairs: "
+    + _ARCHETYPE_STYLE_PAIRS_STR
+    + ". If the player's way of playing is not in their archetype's pair, pick the archetype that offers it."
+)
+
 FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
@@ -1289,6 +1313,16 @@ FUNCTION_TOOL_SCHEMAS = [
                         },
                         "required": ["kind"],
                     },
+                    "pact": {
+                        "type": "object",
+                        "description": "Optional. Set ONLY when, in the scene, someone explicitly put a vote pact to the others present: 'let's all vote out <nominee> this week'. `target` is the nominee's id; `by` is 'player' (default) when the player proposed it, else the id of the houseguest in the scene who proposed it to the player. Never for hints, hopes or a lone opinion. The engine decides who agrees and whether anyone keeps it.",
+                        "properties": {
+                            "target": {"type": "string", "description": "The id of the nominee the pact would vote out."},
+                            "by": {"type": "string", "description": "'player', or the houseguest id (in withIds) who proposed it."},
+                        },
+                        "required": ["target"],
+                    },
+                    "actor": {"type": "string", "description": "Optional. Set ONLY when a houseguest, not the player, did the act `kind` names to the player: that houseguest's id (it must be in withIds). Omit it when the player did it."},
                     "heardAboutMe": {
                         "type": "object",
                         "description": "Optional. Set ONLY when a houseguest in the scene TOLD the other houseguests present something about the player: that the player is gunning for them (targeting) or has betrayed someone (betrayal). `by` is the teller's id (in withIds, never the player). The engine decides how far each listener believes it.",
@@ -1394,7 +1428,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "submitDecision",
-            "description": "Resolve the player's pending game decision and continue — ONLY for the competition approach (comp-intent / comp-round) and the in-chat deal-offer answer, using the `kind` from the pending decision. Every other binding choice (nominations, vetoes, votes, goodbye messages, finale picks, self-evict…) is committed ONLY by the player's own confirm on its decision card: present it and WAIT; submitting it here is refused. The engine validates legality server-side.",
+            "description": "Resolve the player's pending game decision and continue — ONLY for the competition approach (comp-intent / comp-round), the in-chat deal-offer answer, the player's own answer to an accusation at a house meeting (meeting-answer) and the player saying first, in their own words, what the house is talking about about them (say-it-first), using the `kind` from the pending decision. Every other binding choice (nominations, vetoes, votes, goodbye messages, finale picks, self-evict…) is committed ONLY by the player's own confirm on its decision card: present it and WAIT; submitting it here is refused. The engine validates legality server-side.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1402,8 +1436,10 @@ FUNCTION_TOOL_SCHEMAS = [
                         "type": "string",
                         # ONE source of truth with the REST/WS relays (orwell_engine.DECISION_KINDS);
                         # the hand-copied enum drifted (exit-interview / deal-offer / secret-veto missing).
-                        "enum": sorted(_DECISION_KINDS),
-                        "description": "Only comp-intent / comp-round (send `intent`) and deal-offer (send `vote`: accept | decline) "
+                        "enum": sorted(_DECISION_KINDS - {"ceremony-step"}),  # a watch step is answered by advanceGame; the engine always refuses it here, so never offer it to the model (ORW-281 4a)
+                        "description": "Only comp-intent / comp-round (send `intent`), deal-offer (send `vote`: accept | decline) and meeting-answer "
+                                       "(send `vote`: deny | admit | redirect, and `statement`: the player's own words, as they wrote them) "
+                                       "and say-it-first (send `statement`: the player's own words to the room, exactly; only when the player chose to say it) "
                                        "are submittable here. deal-offer answers a houseguest's STANDING offer in the "
                                        "chat — it is not a pending decision card. Every other kind is committed ONLY by "
                                        "the player's own confirm on its decision card and is refused by this tool.",
@@ -1413,8 +1449,8 @@ FUNCTION_TOOL_SCHEMAS = [
                     "use": {"type": "boolean", "description": "Card-only kinds (veto-decision, secret-veto): committed on the player's card; refused here."},
                     "save": {"type": "string", "description": "Card-only (veto-decision): committed on the player's card; refused here."},
                     "replacement": {"type": "string", "description": "Card-only (replacement): committed on the player's card; refused here."},
-                    "vote": {"type": "string", "description": "deal-offer: accept | decline. Every other vote kind (eviction-vote, juror-vote, goodbye-message, exit-interview…) is card-only and refused here."},
-                    "statement": {"type": "string", "description": "Card-only (finale-statement, juror-question, goodbye-message text): committed on the player's card; refused here."},
+                    "vote": {"type": "string", "description": "deal-offer: accept | decline. meeting-answer: deny | admit | redirect. Every other vote kind (eviction-vote, juror-vote, goodbye-message, exit-interview…) is card-only and refused here."},
+                    "statement": {"type": "string", "description": "meeting-answer / say-it-first: the player's own words, kept as given. Card-only (finale-statement, juror-question, goodbye-message text): committed on the player's card; refused here."},
                     "appeal": {"type": "string", "enum": ["own-game", "mend", "connect", "discredit-rival"], "description": "Card-only (finale-answer): committed on the player's card; refused here."},
                     "intent": {"type": "string", "enum": ["compete", "throw", "play-safe"], "description": "comp-intent / comp-round: the player's declared approach for the competition, asked ONCE up front (round 1) — committed before the competition resolves and locked. The elimination rounds then play out as drama; the player is NOT re-asked each round (the up-front approach is the binding one)."},
                 },
@@ -1486,6 +1522,14 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "nap",
+            "description": "The player's daytime nap (0148). Call it when the player says they nap / lie down / rest for a while (\"I take a nap\", \"I'll rest an hour\"): pass `hours` as THEIR words (0.5-3, half-hour steps; omit for one hour). The game moves the clock by the slept span (an event always wakes them, and the evening cuts it), lives the house while they sleep, and eases their sleep debt. Morning or afternoon only. If it is refused the result carries an in-fiction `why` - voice that; never narrate a nap the game did not run. A nap is not a bed: it never ends the night.",
+            "parameters": {"type": "object", "properties": {"hours": {"type": "number", "description": "How long the player sleeps, in hours (0.5-3). Omit for one hour."}}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "worldSnapshotView",
             "description": "The move-in zeitgeist snapshot (0062): public flavor from the real world on the approximate move-in date — what's trending in screen/music/sports/news/internet, plus a mood. Vault-free flavor only, never a game input. Returns {screen: [str], music: [str], sports: [str], news: [str], internet: [str], mood: str, offscreenPrompt: str} or {}. Call to enrich the off-screen texture when writing social-scene prose so the zeitgeist flavor colors the narration.",
             "parameters": {"type": "object", "properties": {}},
@@ -1529,7 +1573,7 @@ FUNCTION_TOOL_SCHEMAS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "room": {"type": "string", "description": "The room the player walks to (e.g. kitchen, living-room, backyard, bedroom, storage-room, hoh-room)."},
+                    "room": {"type": "string", "description": "The room the player walks to (e.g. kitchen, living-room, backyard, bedroom, storage-room, landing, hoh-room)."},
                 },
                 "required": ["room"],
             },
@@ -1538,8 +1582,23 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "searchForHouseguest",
+            "description": "ORW-934: the player is LOOKING FOR a named houseguest. The game walks the player through the house leg by leg on a sensible route (the last recorded sighting first, then nearby rooms); each leg costs clock time and the houseguest may move meanwhile. Nobody is teleported. It ends when the houseguest is found, is somewhere the player cannot go (the Diary Room, a shut door), a house event comes due, the player walks in on a private talk, or it is bedtime. Returns the ordered legs (room, who was there) and the outcome. Voice the legs as ONE compressed passage and invent no sighting that is not in the legs. When the turn's facts already carry a PLAYER SEARCH line the walk is done: voice it, do not call this again.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "The houseguest the player is looking for, as the player said the name."},
+                    "maxLegs": {"type": "integer", "description": "Optional: stop after this many legs (the player said to stop or to just check nearby)."},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "premiereIntros",
-            "description": "PREMIERE ONLY (#380): the meet-everyone progress — who the player has met and who is STILL to introduce (the stragglers are met in motion), each with their OBSERVABLE public persona (archetype/strategy/background/age/presentation/demeanor — never the soul, a number, or how the player feels). This is a READ, never a checklist — the champagne circle already met the whole house (0111), so NEVER run a meet-everyone roll-call from it; use it to pick who deserves a DEEPER scene. First power is REACHABLE once a couple of hot reads form and nobody is invisible, WITHOUT every formal introduction first; returns null outside the premiere.",
+            "description": "PREMIERE ONLY (#380): the meet-everyone progress — who the player has met and who is STILL to introduce (the stragglers are met in motion), each with their OBSERVABLE public persona (archetype/strategy/background/age/presentation/demeanor — never the soul, a number, or how the player feels). This is a READ, never a checklist — with the entrances OFF the champagne circle already met the whole house (0111); with the staged entrances ON, `complete` is false and `remaining` lists anonymous placeholders only until the last arrival. NEVER run a meet-everyone roll-call from it; use it to pick who deserves a DEEPER scene. First power is REACHABLE once a couple of hot reads form and nobody is invisible, WITHOUT every formal introduction first; returns null outside the premiere.",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -1582,6 +1641,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "with": {"type": "string", "description": "The houseguest id the deal is made with (from the roster)."},
                     "kind": {"type": "string", "enum": ["safety", "vote", "final-two", "target-other"], "description": "The deal's nature."},
                     "terms": {"type": "string", "description": "The terms as spoken in the scene, briefly."},
+                    "countersOffer": {"type": "string", "description": "Only when the player is answering a standing offer from this houseguest with terms of their own: that offer's id. The offer closes as countered; the houseguest's own read of the player decides."},
                     "term": {
                         "type": "object",
                         "description": "Feature 0109 — OPTIONAL negotiated term, only when the scene actually named one. {weeks} = how many weeks the promise runs counting THIS week ('this week only' = 1, 'for two weeks' = 2); {vague: true} = the term was deliberately left unspoken. The ENGINE bounds it and decides how hard a later break hurts. Omit for an ordinary deal.",
@@ -1597,6 +1657,7 @@ FUNCTION_TOOL_SCHEMAS = [
                             "factId": {"type": "string", "description": "The id of a secret the player has actually LEARNED about the deal partner. Omit only for a bluff."},
                             "bluff": {"type": "boolean", "description": "Set true to press a secret the player does NOT hold (a gamble); then 'subject' is required."},
                             "subject": {"type": "string", "description": "For a bluff: the houseguest id the invented secret is about (usually the deal partner)."},
+                            "manner": {"type": "string", "enum": ["blunt", "sneaky"], "description": "Feature 0202 - how the pressure is applied. blunt (the default) is an explicit demand; sneaky is quiet pressure (letting them know you know, a favour that becomes a debt). The ENGINE decides whether it lands and whether it is noticed."},
                         },
                     },
                     "tradedSecret": {
@@ -1631,7 +1692,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "confide",
-            "description": "Feature 0075 — when the player presses an ALLY they're already in a 1:1 scene with to open up ('what's really going on with you?', 'you can tell me'), call confide({npcId}). The ENGINE decides whether they actually open up, how much of their secret they share, and whether it's the truth or a lie — never invent a confession. Returns {disclosed, tier, content}: voice the returned content as that houseguest confiding; if disclosed is false, play the deflection (they're not ready / change the subject). Never state a tier or whether it's true — judging that is the player's alone.",
+            "description": "Feature 0075 — when the player presses an ALLY they're already in a 1:1 scene with to open up ('what's really going on with you?', 'you can tell me'), call confide({npcId}). The ENGINE decides whether they actually open up, how much of their secret they share — never invent a confession. Returns {disclosed, tier, content}: voice the returned content as that houseguest confiding; if disclosed is false, play the deflection (they're not ready / change the subject). Never state a tier — judging what was said is the player's alone.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1660,13 +1721,15 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "joinAlliance",
-            "description": "Feature 0107 — when an NPC has PITCHED the player into a named alliance and the player accepts in the scene, call joinAlliance({allianceId}) so they're enrolled. Only a live pitch the player is close enough to the founder for takes; a cold 'add me' is refused — voice the refusal. Pitches and their allianceId surface on gameStatus.alliancePitches.",
+            "description": "Feature 0107 — when an NPC has PITCHED the player into a named alliance and the player accepts in the scene, call joinAlliance({allianceId}) (or joinAlliance({inviter}) when the invitation was voiced in the scene and no pitch id is on gameStatus) so they're enrolled. Only a live pitch the player is close enough to the founder for takes; a cold 'add me' is refused — voice the refusal. Pitches and their allianceId surface on gameStatus.alliancePitches.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "allianceId": {"type": "string", "description": "The id of the alliance the player was pitched (from gameStatus.alliancePitches)."},
+                    "allianceId": {"type": "string", "description": "The id of the alliance the player was pitched (from gameStatus.alliancePitches). Omit only when you pass `inviter`."},
+                    "inviter": {"type": "string", "description": "ORW-1188. Instead of allianceId: the id of the houseguest who invited the player and heard the yes in the scene. The engine joins the alliance that houseguest is really in, or founds one with them; a cold 'add me' is still refused."},
+                    "name": {"type": "string", "description": "Optional. The name THIS group would give itself, invented from who they are and how they came together (never a houseguest's name, not one already in use). The engine accepts it only under its naming rules; otherwise its own name stands."},
                 },
-                "required": ["allianceId"],
+                "required": [],
             },
         },
     },
@@ -1683,6 +1746,37 @@ FUNCTION_TOOL_SCHEMAS = [
                     "subject": {"type": "string", "description": "For a bluff: the houseguest id the invented secret is about."},
                 },
                 "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "askToTalkAlone",
+            "description": "ORW-727b — when the player asks a houseguest for a private word, or to come over, call askToTalkAlone({ npcId, room?, private? }). Asking for a private word (the default): the game picks the room (the one the player named when it is private and empty, else the nearest private one), moves the player and the houseguest there, and nobody else can come in; set room only when the player named a place. Asking the houseguest to come to them or to find them: set private to false; the houseguest goes to room (the player's own room when none is named) and the player does not move. The houseguest may DECLINE on their own read of the player: returns { outcome, room?, roomName? } with outcome accepted, declined, occupied or gathered. Voice only that result: on accepted, the two are in that room now and the scene that follows is theirs alone; on declined, they stay where they are and say no in character, never a reason; on occupied or gathered, nothing moved. When the state shows openTalkAsk, that houseguest asked the player for a private word: call this lever the moment the player says yes.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "npcId": {"type": "string", "description": "The houseguest the player is asking (from the roster)."},
+                    "room": {"type": "string", "description": "The room the player named, only when they named one; for a houseguest coming to the player, the player's own room is the default."},
+                    "private": {"type": "boolean", "description": "True (the default) for a private word; false when the player asks the houseguest to come to them or find them."},
+                },
+                "required": ["npcId"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "callInFavor",
+            "description": "Feature 0142 — when the player CALLS IN a favor a houseguest owes them (the state's owedFavors lists who: they kept a deal with the player), call callInFavor({npcId, ask}) with ask a deal kind (default vote: 'you owe me a vote'). The ENGINE decides whether they honor it; you never invent the outcome. Returns {honored}. Voice the houseguest honoring it, or brushing it off, accordingly; never state why.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "npcId": {"type": "string", "description": "The houseguest who owes the favor (from owedFavors)."},
+                    "ask": {"type": "string", "enum": ["safety", "vote", "final-two", "target-other", "comp-throw", "veto-save"], "description": "The deal kind being asked for (default vote)."},
+                },
+                "required": ["npcId"],
             },
         },
     },
@@ -1728,7 +1822,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "factId": {"type": "string", "description": "The id of a secret the player has actually LEARNED about a THIRD party. Omit only for a bluff."},
                     "bluff": {"type": "boolean", "description": "Set true to offer a secret the player does NOT hold; then 'subject' is required."},
                     "subject": {"type": "string", "description": "For a bluff: the houseguest id the invented secret is about."},
-                    "askKind": {"type": "string", "description": "A short label for what the player asked for in return, as spoken in the scene (e.g. 'safety this week', 'a comp throw'). Never an outcome lever — the engine still decides whether the recipient bites."},
+                    "askKind": {"type": "string", "description": "A short label, in the player's own words from this scene, for what they asked for in return (name the concrete thing asked, never a stock phrase). Never an outcome lever — the engine still decides whether the recipient bites."},
                 },
                 "required": ["toNpcId"],
             },
@@ -1829,7 +1923,7 @@ FUNCTION_TOOL_SCHEMAS = [
                     "strategyStyle": {
                         "type": "string",
                         "enum": ["aggressive", "social", "strategic", "under-the-radar", "emotional", "loyal"],
-                        "description": "Your canonical mapping of how they plan to play.",
+                        "description": "Your canonical mapping of how they plan to play. " + _STYLE_PAIRING_RULE,
                     },
                     "personaArchetype": {"type": "string", "description": "The player's OWN words for who they are / how they'll come across."},
                     "personaStrategyStyle": {"type": "string", "description": "The player's OWN words for how they'll play."},
@@ -1856,8 +1950,10 @@ FUNCTION_TOOL_SCHEMAS = [
                             "winner was crowned — the post-season reunion) and the player asks to run it "
                             "back in chat. This ends the finished season and starts a fresh one; the front "
                             "end advances their season counter. Omit it during a normal first-time casting "
-                            "(it no-ops/refuses on a started game). Never use it to reset a LIVE season — "
-                            "a mid-season restart is a settings 'red zone' action, never a chat one."
+                            "(it no-ops/refuses on a started game). Over a LIVE season it is the player's own confirmed act: when they ask in chat "
+                            "to end it and start over, say once, out of fiction, that this ends the current season, and on their yes call this with "
+                            "confirmRestart=true. Never set it without that yes, and never refuse the request: the in-chat restart and the app's "
+                            "New Season button are the same door."
                         ),
                     },
                     "keepCharacter": {
@@ -1866,6 +1962,24 @@ FUNCTION_TOOL_SCHEMAS = [
                             "With confirmRestart, carry the SAME houseguest (their name + authored "
                             "character) into the next season instead of casting a new one (0056). Use it "
                             "when the player wants to keep playing as who they are; omit to recreate fresh."
+                        ),
+                    },
+                    "start": {
+                        "type": "string",
+                        "enum": ["new", "return"],
+                        "description": (
+                            "With confirmRestart, how the player starts the next season, THEIR choice (0208): \"new\" is a clean slate "
+                            "(no reputation, no returning houseguest); \"return\" brings their reputation into the house and a houseguest "
+                            "from a season they played may be cast back. The game hands you the player's own previous characters as facts "
+                            "at a season's end: offer the choice in your own words, never choose for them."
+                        ),
+                    },
+                    "returnAs": {
+                        "type": "integer",
+                        "description": (
+                            "With confirmRestart, return as one of the player's OWN previous characters, named by the season number the game "
+                            "lists them under (it restores that character exactly as they authored them, and counts as a return). "
+                            "A season the game did not list is refused."
                         ),
                     },
                 },
@@ -1912,16 +2026,24 @@ FUNCTION_TOOL_SCHEMAS = [
                     "strategyStyle": {
                         "type": "string",
                         "enum": ["aggressive", "social", "strategic", "under-the-radar", "emotional", "loyal"],
-                        "description": "Your canonical mapping of how they plan to play.",
+                        "description": "Your canonical mapping of how they plan to play. " + _STYLE_PAIRING_RULE,
                     },
                     "genderPresentation": {
                         "type": "string",
-                        "enum": ["man", "woman", "nonbinary"],
+                        "enum": ["man", "woman", "nonbinary", "unstated"],
                         "description": (
                             "OPTIONAL — if they mention their pronouns or how they present, map it to the "
-                            "closest of these three (never required, never re-asked if they'd rather skip it). "
+                            "closest of these (never required; \"unstated\" records that they chose not to say, and is never re-asked). "
                             "Never inferred from their name — only record this from what they actually said."
                         ),
+                    },
+                    "playerAge": {
+                        "type": "string",
+                        "description": "Their age as a number, from what they said (ORW-1176). \"unstated\" records that they chose not to say. Never guessed.",
+                    },
+                    "playerAppearance": {
+                        "type": "string",
+                        "description": "Their look in their own words: build, hair, what they usually wear (ORW-1176). \"unstated\" records that they chose not to say. Never guessed from a name or a photo.",
                     },
                 },
                 "required": [],
@@ -2001,8 +2123,8 @@ _apply_game_build_schemas()
 # `with_deal_depth_kinds` swaps in the extended enum at SEND time when the flag is on (a deep copy, never
 # mutating the shared base). Off (the default) ⇒ the same list ⇒ byte-identical.
 BASE_DEAL_KINDS = ["safety", "vote", "final-two", "target-other"]
-ACTIVE_DEAL_KINDS = ["comp-throw", "veto-save"]
-_ACTIVE_DEAL_KIND_DESC = "comp-throw = throw a competition for them; veto-save = use the veto to save them"
+ACTIVE_DEAL_KINDS = ["comp-throw", "veto-save", "protect-third", "conditional", "information", "package"]
+_ACTIVE_DEAL_KIND_DESC = "comp-throw = throw a competition for them; veto-save = use the veto to save them; protect-third = they swear not to move against a named THIRD houseguest (pass `third`); conditional = a mutual pact that only binds if one of you lands on the block (each votes to keep the other); information = they promise to tell you what they hear, passed one fact at a time and only while you are together; package = TWO promises bundled in one deal (pass `parts`), each kept or broken on its own, a break of either costing the whole bundle's reliability"
 
 
 def current_deal_kinds() -> list:
@@ -2029,7 +2151,26 @@ def with_deal_depth_kinds(schemas: list) -> list:
             if isinstance(kind, dict) and isinstance(kind.get("enum"), list):
                 kind["enum"] = BASE_DEAL_KINDS + ACTIVE_DEAL_KINDS
                 kind["description"] = f"The deal's nature. {_ACTIVE_DEAL_KIND_DESC}."
+            props["third"] = {"type": "string", "description": "protect-third only: the id of the THIRD houseguest the deal partner swears not to nominate, replace or vote out (from the roster)."}
+            props["parts"] = {"type": "array", "minItems": 2, "maxItems": 2, "description": "package only: exactly TWO promises to bundle, each {kind, third?, terms?} where kind is one of safety / vote / final-two / target-other / protect-third / conditional / information (third as for protect-third).", "items": {"type": "object", "properties": {"kind": {"type": "string"}, "third": {"type": "string"}, "terms": {"type": "string"}}, "required": ["kind"]}}
             props["direction"] = {"type": "string", "enum": ["offer", "ask"], "description": "comp-throw / veto-save only: 'offer' (default) = the player promises to do it for them; 'ask' = the player asks THEM to throw / save for the player."}
+        out.append(s)
+    return out
+
+
+def without_felt_minutes(schemas: list) -> list:
+    """World first (TC-2.2): under ``ORWELL_WORLD_FIRST`` the model is not offered `feltMinutes` on any tool (the clock is the engine's alone). OFF (default) => the SAME list object, so every
+    setting-off request is byte-identical; ON => a copy with the property removed from a deep copy of each tool that has it; the shared base is never mutated."""
+    from src.settings import world_first_enabled
+    if not world_first_enabled():
+        return schemas
+    import copy
+    out = []
+    for s in schemas:
+        props = s.get("function", {}).get("parameters", {}).get("properties") if isinstance(s, dict) else None
+        if isinstance(props, dict) and "feltMinutes" in props:
+            s = copy.deepcopy(s)
+            s["function"]["parameters"]["properties"].pop("feltMinutes", None)
         out.append(s)
     return out
 
@@ -2074,10 +2215,16 @@ ORWELL_GAME_TOOLS = frozenset({
     "exposeSecret", "tradeSecret",
     # 0094/0095: confront a houseguest over a learned fact / accuse a pre-show tie (engine-decided).
     "confront", "accuseTie",
+    # 0142: call in a favor a houseguest owes the player (engine-decided).
+    "callInFavor",
+    # ORW-727b: a private word with a houseguest, or asking one to come over (engine-decided consent and room).
+    "askToTalkAlone",
     # B64/0049: the Vault-free presence read (who's here, who's one room over).
     "whereabouts",
     # L21/L24: the player directs their own movement (the engine never auto-relocates a person).
     "moveTo",
+    # ORW-934: looking for a houseguest walks the house leg by leg (the engine plays it out; nobody is teleported).
+    "searchForHouseguest",
     # PREMIERE meet-everyone (#380): the premiere-only meet-everyone tracker — the read + the mark.
     "premiereIntros", "markHouseguestMet",
     # B56/0048: the reunion reads — the public recap + the post-season Vault unsealing.
@@ -2091,6 +2238,7 @@ ORWELL_GAME_TOOLS = frozenset({
     # ADR 0006 (#1385): the player's bedtime lever — ends their night, rolls the house to morning,
     # folds the hidden rest penalty in the ENGINE, and delivers the dailyRecap (0102) inline on its result.
     "turnIn",
+    "nap",
     # B65: the knowledge-bounded per-NPC voicing projection.
     "npcVoice",
 })

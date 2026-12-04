@@ -188,6 +188,13 @@ function ensureCss() {
     .ow-window {
       position: fixed; z-index: ${Z_BASE};
       min-width: 180px; max-width: 64vw;
+      /* ORW-993: never taller / wider than the visible viewport. The slot engine and _reclamp refine
+         max-height in px (minus the banner and the account bar); these dvh caps are the floor for the
+         first paint and for windows outside the slot engine. A flex column so a capped window scrolls
+         its .ow-body instead of overflowing; vw/vh first as the fallback for engines without dvh. */
+      max-height: calc(100vh - 8px); max-height: var(--ow-cap-h, calc(100dvh - 8px));
+      max-width: min(64vw, calc(100vw - 8px)); max-width: min(64vw, calc(100dvw - 8px));
+      display: flex; flex-direction: column;
       background: var(--win-bg, var(--panel, #111)); color: var(--fg, #9cdef2);
       border: 1px solid var(--win-border, var(--border, #355a66));
       border-radius: var(--win-radius, 10px);
@@ -324,11 +331,22 @@ function ensureCss() {
     /* R4 (audit resp-F2): dvh tracks the dynamic (keyboard/URL-bar-shrunk) mobile viewport so a
        window's lowest controls don't fall below the fold when the soft keyboard opens; vh first
        as the fallback for engines without dvh. */
-    .ow-body { padding: .4rem .7rem .6rem; overflow: auto; max-height: min(70vh, 560px); max-height: min(70dvh, 560px); }
+    /* ORW-993: text-only bodies never scroll sideways (overflow-x hidden + wrapping, min-width:0 so a flex
+       child can shrink) and an image never outgrows the content box (max-width:100%, aspect kept). */
+    .ow-body { padding: .4rem .7rem .6rem; overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere;
+      min-width: 0; min-height: 0; flex: 0 1 auto; max-height: min(70vh, 560px); max-height: min(70dvh, 560px); }
+    .ow-titlebar { flex: 0 0 auto; }
+    .ow-body :where(img, video, canvas) { max-width: 100%; }
+    .ow-body :where(img:not([height]), video) { height: auto; }
     /* WCAG 2.1.1 (Keyboard): the scroll body is focusable (tabindex=0, set in _build) so a
        keyboard/SR user can Tab to it and use arrows/PageDown/Space to read non-interactive
        content below the fold. Ring matches the kit's neutral iOS-blue focus ring (titlebar). */
     .ow-body:focus-visible { outline: 2px solid var(--ow-ios-blue, #0a84ff); outline-offset: -2px; }
+    /* ORW-1466: a scroll area never ends with a line sliced through the middle - while there is more below (or above) its edge fades
+       out (set by _watchScrollFade from the live scroll position). Applies to every kit window, floating, docked or sheet. */
+    .ow-body[data-ow-fade~="bottom"] { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+    .ow-body[data-ow-fade~="top"] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px); mask-image: linear-gradient(to bottom, transparent, #000 28px); }
+    .ow-body[data-ow-fade~="top"][data-ow-fade~="bottom"] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
     /* ── A7 [ruling #19] — the Windows-7 fly-out family ───────────────────────
        The animation CONTRACT exposes DISTINCT minimize vs. close keyframes, both
        DRIVEN (not pure transitions) so the CSS itself names the two motions; the
@@ -522,8 +540,10 @@ function ensureCss() {
       background-size: 240% 100%; animation: ow-load-sweep 1.1s linear infinite;
       pointer-events: none; z-index: 2;
     }
+    /* The hint is visible UI text, so it keeps the --fs-2xs floor (~11px): .7em of a 13px title was 9.1px, and the responsive
+       matrix's crowding sweep failed whenever a slow fill (>200ms, TRANS-10) put the hint on screen at capture time (ORW-229). */
     .ow-title .ow-load-hint {
-      margin-left: .4rem; font-size: .7em; font-weight: 400; opacity: .55;
+      margin-left: .4rem; font-size: max(.7em, var(--fs-2xs, .6875rem)); font-weight: 400; opacity: .55;
       letter-spacing: 0; white-space: nowrap;
     }
     @keyframes ow-load-sweep {
@@ -550,6 +570,9 @@ function bannerInset() {
     return Number.isFinite(v) && v > 0 ? v : 0;
   } catch (_) { return 0; }
 }
+
+// ORW-993: a custom property, never inline max-height (the `[style*="height"]` rule would match it).
+function capH(el, px) { const st = el.style; if (st.setProperty) st.setProperty('--ow-cap-h', px + 'px'); }
 
 // Explicit viewport clamp (audit note on norm c: never rely on cursor physics).
 function clampPos(left, top, w, h) {
@@ -720,6 +743,7 @@ function seedLayout(windows) {
 try { window._orwellSeedLayout = seedLayout; } catch (_) {}
 
 export class OrwellWindow {
+  static _waitSeq = 0; // ORW-1204: unique status-line ids per window
   /**
    * opts: { id, title, icon, slot='top-right', slotKey=null, role='complementary',
    *         draggable=true, minimizable=true, closable=true, resizable=true,
@@ -952,6 +976,7 @@ export class OrwellWindow {
     }
     el.appendChild(tb); el.appendChild(body);
     this.el = el; this.titlebar = tb; this.body = body;
+    this._watchScrollFade(body);
 
     // 0054 Phase 2: a docked window opts OUT of drag, resize, slot geometry, the
     // raise/z-band, and the keyboard-move handler — it is static rail flow, and the
@@ -1074,18 +1099,51 @@ export class OrwellWindow {
   //   2. a floating/dragged window clamps its raw left/top via clampPos;
   //   3. a window now LARGER than the viewport shrinks to fit (viewport − 8),
   //      respecting its own minWidth/minHeight, then re-clamps its position.
+  // ORW-1466: keep data-ow-fade on a scroll body in step with its scroll position and size: "bottom" while content is below the
+  // visible edge, "top" while scrolled down, nothing when it all fits. Observers die with the window (this.ac).
+  _watchScrollFade(body) {
+    const upd = () => {
+      const more = body.scrollHeight - body.clientHeight > 2;
+      const v = !more ? '' : ((body.scrollTop > 2 ? 'top ' : '') + (body.scrollTop + body.clientHeight < body.scrollHeight - 2 ? 'bottom' : '')).trim();
+      if ((body.getAttribute('data-ow-fade') || '') !== v) { if (v) body.setAttribute('data-ow-fade', v); else body.removeAttribute('data-ow-fade'); }
+    };
+    try {
+      body.addEventListener('scroll', upd, { passive: true, signal: this.ac.signal });
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(upd);
+        ro.observe(body);
+        for (const c of Array.from(body.children)) ro.observe(c);
+        this.ac.signal.addEventListener('abort', () => ro.disconnect());
+        // content swapped in later (a dossier fetch, a re-render): re-observe new children and re-check
+        if (typeof MutationObserver === 'function') {
+          const mo = new MutationObserver(() => { for (const c of Array.from(body.children)) ro.observe(c); upd(); });
+          mo.observe(body, { childList: true, subtree: true, characterData: true });
+          this.ac.signal.addEventListener('abort', () => mo.disconnect());
+        }
+      }
+      upd();
+    } catch (_) {}
+  }
+
   _reclamp() {
-    // #893: sheet geometry is CSS-owned (bottom-pinned, dvh detent heights track the
-    // viewport natively) — nothing to re-clamp.
+    // #893: sheet geometry is CSS-owned.
     if (!this.el || this._docked || this._sheet || this.isMinimized()) return;
     if (this.el.style.display === 'none') return;
     // 3. Shrink-to-fit FIRST so the post-shrink size drives the position clamp.
     const r0 = this.el.getBoundingClientRect();
-    const inset = bannerInset();  // #758: subtract a top banner so a tall window COMPRESSES to fit
-    // #896: width ceiling = the shared max cap min(content, viewport−margin) (not a bare viewport−8).
+    const inset = bannerInset();  // #758
+    // #896: width ceiling = the shared max cap.
     const maxW = window.innerWidth - 8;
-    const maxH = window.innerHeight - inset - 8;
-    const widthCeil = windowMaxWidth(this.el, this.o.minWidth);
+    // ORW-993: floor = viewport bottom or the account bar's top.
+    const vb = window.OrwellSlots && window.OrwellSlots.visibleBottom;
+    const bottomLimit = vb ? vb(r0.left, r0.width) : window.innerHeight;
+    const maxH = Math.min(window.innerHeight - inset - 8, bottomLimit - inset - 8);
+    // ORW-993: the ceiling is the VIEWPORT only. It used to be windowMaxWidth() (the content's
+    // max-content width), which is tiny while a window's content is still loading (the dossier's
+    // fetch lands after open): the window was shrunk to its 240px minimum and the photo then sat wider
+    // than the window's body. A window never shrinks below what it was given just because its content is
+    // briefly short; a pointer/keyboard resize still bounds by content (windowResize.js).
+    const widthCeil = Math.max(this.o.minWidth, maxW);
     if (r0.width > widthCeil) {
       this.el.style.maxWidth = 'none';
       this.el.style.width = Math.max(this.o.minWidth, widthCeil) + 'px';
@@ -1093,19 +1151,20 @@ export class OrwellWindow {
     if (r0.height > maxH) {
       this.el.style.height = Math.max(this.o.minHeight, maxH) + 'px';
       this.el.style.maxHeight = 'none';
+    } else if (!this.el.style.height) {
+      capH(this.el, Math.max(this.o.minHeight, maxH));
     }
     // 1. Slotted: let the slot engine re-anchor + clamp (it runs clampPos itself).
     if (this._slot) { this._slot.restack(); }
     // 2. Clamp this window's own position into the viewport. clampPos only guarantees a
-    //    SLIVER stays on-screen; on a viewport SHRINK we want the WHOLE window in view when
-    //    it fits, so pull left/top back so right/bottom land inside the margin.
+    //    SLIVER stays on-screen; pull right/bottom inside the margin.
     const m = 4;
     const topFloor = m + inset;  // #758: the top floor clears the banner
     const r = this.el.getBoundingClientRect();
     let left = Math.max(m, Math.min(window.innerWidth - r.width - m, r.left));
-    let top = Math.max(topFloor, Math.min(window.innerHeight - r.height - m, r.top));
-    if (left < m) left = m;            // wider than the viewport (already min-clamped above) — pin left
-    if (top < topFloor) top = topFloor; // taller than the viewport — pin just below the banner
+    let top = Math.max(topFloor, Math.min(window.innerHeight - r.height - m, bottomLimit - r.height - m, r.top));
+    if (left < m) left = m;
+    if (top < topFloor) top = topFloor;
     if (Math.abs(left - r.left) > 0.5 || Math.abs(top - r.top) > 0.5) {
       this.el.style.left = left + 'px'; this.el.style.top = top + 'px';
       this.el.style.right = 'auto'; this.el.style.bottom = 'auto'; this.el.style.transform = 'none';
@@ -1608,8 +1667,9 @@ export class OrwellWindow {
    *  flight the body shows a thin top sliver and the titlebar a quiet "·refreshing" hint —
    *  the underlying content is NEVER hidden, so a reused last-good snapshot stays readable.
    *  Idempotent and safe before/after open() (it no-ops if the chrome isn't built yet). */
-  setLoading(on) {
+  setLoading(on, opts) {
     if (!this.el) return;
+    this._waitLine(on ? 'start' : 'done', opts); // ORW-1204: the same wait on the shared status line (after the same 200 ms threshold)
     this.el.classList.toggle('ow-loading', !!on);
     const title = this.titlebar && this.titlebar.querySelector('.ow-title');
     if (!title) return;
@@ -1638,6 +1698,51 @@ export class OrwellWindow {
       dropHint();
     }
   }
+
+  // ORW-1204: THE shared status line for a window's wait (OrwellProgress), hosted at the top of the window body. `setLoading(true, {label, onRetry})`
+  // starts it after the 200 ms threshold (a fast poll never flashes it), a slow load says so, `setLoading(false)` clears it, and `setFailed(text,
+  // onRetry)` shows a plain error with Retry that stays until the next successful load. The window's content is never hidden by it.
+  _waitCtrl() {
+    const P = typeof window !== 'undefined' && window.OrwellProgress;
+    if (!P || !this.body) return null;
+    if (!this._waitHost) { this._waitHost = document.createElement('div'); this._waitHost.className = 'ow-wait-host'; }
+    if (!this._waitC) {
+      const host = this._waitHost, body = this.body;
+      this._waitC = P.create({ id: 'win-' + this.o.id + '-' + (++OrwellWindow._waitSeq), slowMs: 8000,
+        host: () => { if (host.parentNode !== body || body.firstChild !== host) body.insertBefore(host, body.firstChild); return host; } });
+    }
+    return this._waitC;
+  }
+
+  _waitLine(what, opts) {
+    try {
+      if (what === 'start') {
+        if (this._waitTimer) return;
+        const label = (opts && opts.label) || this.o.loadingLabel || 'Loading...';
+        this._waitTimer = setTimeout(() => {
+          this._waitTimer = null;
+          const c = this._waitCtrl();
+          if (c && this.el && this.el.classList.contains('ow-loading') && c.state() !== 'error') c.start(label);
+        }, 200);
+      } else {
+        if (this._waitTimer) { clearTimeout(this._waitTimer); this._waitTimer = null; }
+        const c = this._waitC;
+        if (c && c.state() !== 'error') c.done();
+      }
+    } catch (_) {}
+  }
+
+  /** A load that failed: a plain error + Retry in the window, kept until the next load succeeds (clearLoadError). Fail-open. */
+  setFailed(text, onRetry) {
+    try {
+      if (this._waitTimer) { clearTimeout(this._waitTimer); this._waitTimer = null; }
+      const c = this._waitCtrl();
+      if (c) c.fail(text || "That didn't load.", { onRetry: onRetry || null });
+    } catch (_) {}
+  }
+
+  /** The load worked: drop any error line. */
+  clearLoadError() { try { if (this._waitC) this._waitC.done(); } catch (_) {} }
 
   /** Toggle docked↔floating: persist the flag, tear down, and re-open in the new
    *  mode. ONE position system (F5) — a mode change is a rebuild, never a live

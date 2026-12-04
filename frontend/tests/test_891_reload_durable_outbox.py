@@ -46,7 +46,6 @@ Run: cd frontend && .venv/bin/python -m pytest tests/test_891_reload_durable_out
 
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
@@ -268,12 +267,7 @@ def test_confirm_seam_and_single_send_path():
 # Runtime — drive the REAL chat.js in headless chromium.
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+from _ports import free_port as _free_port  # ORW-414: one shared free-port helper
 
 
 def _log_tail(port, lines=40):
@@ -293,7 +287,7 @@ def _boot(env, port):
         stdout=open(f"/tmp/fe-891-{port}.log", "w"), stderr=subprocess.STDOUT,
     )
     base = f"http://127.0.0.1:{port}"
-    for _ in range(120):
+    for _ in range(600):  # ORW-414: poll every 0.2 s (same 120 s budget) so a ready server is noticed at once
         if proc.poll() is not None:
             raise RuntimeError(
                 f"uvicorn exited early (exit status {proc.returncode}); log tail:\n{_log_tail(port)}"
@@ -302,7 +296,7 @@ def _boot(env, port):
             urllib.request.urlopen(base + "/openapi.json", timeout=2)
             return proc, base
         except Exception:
-            time.sleep(1)
+            time.sleep(0.2)
     proc.terminate()
     raise RuntimeError(f"server never became ready; log tail:\n{_log_tail(port)}")
 
@@ -528,7 +522,7 @@ def test_restored_item_already_on_server_never_double_sends(_app):
         "v": 1,
         "items": [{
             "clientMsgId": "c-891-dup", "text": "already delivered turn",
-            "sessionId": "sess-891-dup", "ts": 1, "retries": 0, "state": "inflight",
+            "sessionId": "sess-891-dup", "ts": int(time.time() * 1000) - 5000, "retries": 0, "state": "inflight",  # ORW-1223: a reload seconds after the send (older in-flight records go to Retry)
         }],
     })
     init = (
@@ -657,7 +651,7 @@ def test_restored_item_never_bleeds_into_another_session(_app):
             {"clientMsgId": "c-a-pending", "text": "turn for session A",
              "sessionId": "sess-a-891", "ts": 1, "retries": 0, "state": "queued"},
             {"clientMsgId": "c-a-delivered", "text": "already delivered in A",
-             "sessionId": "sess-a-891", "ts": 2, "retries": 0, "state": "inflight"},
+             "sessionId": "sess-a-891", "ts": int(time.time() * 1000) - 5000, "retries": 0, "state": "inflight"},  # ORW-1223: recent (older in-flight records go to Retry)
         ],
     })
     init = (

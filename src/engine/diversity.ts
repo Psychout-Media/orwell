@@ -1,4 +1,5 @@
 import type { EntityId } from "../domain/ids";
+import { COMMON_WORD_NAMES } from "./commonWordNames";
 import type { RandomnessSource } from "../ports/RandomnessSource";
 import { SeededRandom } from "../adapters/random/SeededRandom";
 import { hashSeed } from "./characterFactory";
@@ -9,7 +10,7 @@ import {
   MIN_BIPOC, MIN_QUEER, MIN_PER_BINARY_GENDER, MIN_PER_AGE_BAND, MAX_PER_AGE_BAND,
   AGE_BANDS, AGE_ELIGIBILITY_FLOOR, ageBandOf,
   BIPOC_ETHNICITIES, NON_BIPOC_ETHNICITIES, ALL_ETHNICITIES, MAX_PER_ETHNICITY,
-  GENDER_PRESENTATIONS, MAX_NONBINARY,
+  GENDER_PRESENTATIONS, MAX_NONBINARY, nonbinaryRateForAge,
   ORIENTATIONS, QUEER_ORIENTATIONS, PUBLICLY_OUT_PROB,
 } from "./diversityConstants";
 import type { EthnicityIdentity, GenderPresentation, Orientation } from "./diversityConstants";
@@ -67,6 +68,13 @@ export interface PublicDiversityFacets {
    * standing invariant the tests assert: `nameGenderOf(name)` agrees with `genderPresentation` for everyone.
    */
   nameCoheres: boolean;
+  /**
+   * ORW-1471 — PRESENT (true) only for a NONBINARY houseguest whose given name reads as a man's or a woman's
+   * (not a unisex one). Allowed on purpose (owner ruling 2026-12-04: a nonbinary houseguest with a traditionally
+   * gendered name is fine and is not "corrected"), so it is a RECORDED, deliberate outcome, never an accident of
+   * a skipped rename. Engine-internal provenance; never folded onto the Character.
+   */
+  nonbinaryKeepsGenderedName?: true;
   /** A PUBLICLY-OUT orientation (the house knows it) — a public facet; ABSENT when held privately. */
   outOrientation?: Orientation;
 }
@@ -118,6 +126,10 @@ interface Draft {
   ethnicity: EthnicityIdentity;
   genderPresentation: GenderPresentation;
   orientation: Orientation;
+  /** ORW-893: the orientation was a recognized model proposal (kept as proposed; only the seeded deal is fitted to gender). */
+  orientationProposed?: boolean;
+  /** ORW-1471: the engine's own nonbinary roll (real age-specific rate) allows THIS houseguest to be nonbinary. */
+  nbAllowed: boolean;
   /** True when the orientation is public (out); false when held privately (Vault-sealed). */
   out: boolean;
   /** True when the balance repair had to flip a clearly-gendered name (a bounded, documented exception). */
@@ -125,6 +137,12 @@ interface Draft {
   /** #1140 — the RE-PICKED display name when the drawn name disagreed with the final gender presentation
    * (given-name token swapped to the target gender, surname kept). Absent ⇒ the drawn name already cohered. */
   renamed?: string;
+}
+
+/** gay/lesbian fitted to the gender presentation: a man is gay, a woman is lesbian, a nonbinary houseguest is queer. Every other orientation stands. */
+export function coherentOrientation(o: Orientation, g: GenderPresentation): Orientation {
+  if (o !== "gay" && o !== "lesbian") return o;
+  return g === "man" ? "gay" : g === "woman" ? "lesbian" : "queer";
 }
 
 const orientationSpec = (o: Orientation) => ORIENTATIONS.find((s) => s.orientation === o)!;
@@ -212,8 +230,8 @@ export function generateDiversityLayer(
     const want = proposed?.[n.id];
     const nameGender = nameGenderOf(n.name);
     // Gender presentation defaults to the name's typical gender; unisex names get a seeded pick (man/
-    // woman here — nonbinary is assigned later, only among unisex names, capped). Keeps name+presentation
-    // coherent: a clearly-gendered name always presents that way at the deal. A PROPOSED presentation (when
+    // woman here — nonbinary is decided later by the engine's own real-rate roll, step 2.5/4). A clearly-gendered
+    // name presents that way at the deal. A PROPOSED presentation (when
     // recognized) overrides the deal; the seeded pick is still consumed off the sub-stream above it.
     const dealtGender: GenderPresentation =
       nameGender === "man" ? "man"
@@ -248,7 +266,7 @@ export function generateDiversityLayer(
     // still guarantees the spread). Below the floor / absent ⇒ the seed-stable Character age stands.
     const age = want && typeof want.age === "number" && want.age >= AGE_ELIGIBILITY_FLOOR
       ? Math.floor(want.age) : n.character.age;
-    return { id: n.id, name: n.name, nameGender, age, ethnicity, genderPresentation, orientation, out: true };
+    return { id: n.id, name: n.name, nameGender, age, ethnicity, genderPresentation, orientation, nbAllowed: false, out: true, ...(want && isKnownOrientation(want.orientation) ? { orientationProposed: true } : {}) };
   });
 
   // ── 2. Repair — BIPOC floor (swap non-BIPOC drafts up to BIPOC heritages, respecting the cap) ────
@@ -263,18 +281,47 @@ export function generateDiversityLayer(
     }
   }
 
-  // ── 2.5. Repair — nonbinary CAP DOWN (issue #544): a proposal can over-supply nonbinary, which the deal
-  //     never does on its own (nonbinary is assigned ONLY by step 4 below, capped). Convert the surplus
-  //     beyond MAX_NONBINARY back to a coherent binary BEFORE the gender-balance repair, so the cap holds
-  //     and the converted drafts can satisfy the binary floors. Deterministic + RNG-free (resolve to the
-  //     name-gender when clear, else to the currently under-represented binary) — so the no-proposal path,
-  //     where no draft is nonbinary yet, runs this as a pure no-op and stays byte-identical.
+  // ── 2.4. Repair — age-band spread (ORW-1471: moved up from the old step 5, code unchanged, so the nonbinary roll
+  //     below reads each houseguest's FINAL age; it touches only ages and `ageRng`, so no other output changes).
+  //     The AGES are byte-stable; the floor only VALIDATES and, when a band is short, BUMPS a surplus-band draft's
+  //     age into the short band on the DEDICATED sub-stream — age is NOT a competition input, so this never
+  //     perturbs outcomes. ────────────────────────────────────────────────────────────────────────────
+  const ageRng = new SeededRandom(hashSeed(`${seed}:diversity:age`));
+  const bandCount = (id: string) => drafts.filter((d) => ageBandOf(d.age) === id).length;
+  for (const band of AGE_BANDS) {
+    let guard = 0;
+    while (bandCount(band.id) < MIN_PER_AGE_BAND && guard++ < 100) {
+      // Pull from the most-overfull band (one with > MIN_PER_AGE_BAND), so the spread evens out.
+      const donorBand = [...AGE_BANDS]
+        .filter((b) => b.id !== band.id && bandCount(b.id) > MIN_PER_AGE_BAND)
+        .sort((a, b) => bandCount(b.id) - bandCount(a.id))[0];
+      if (!donorBand) break;
+      const donor = drafts.find((d) => ageBandOf(d.age) === donorBand.id);
+      if (!donor) break;
+      // A concrete in-band age (deterministic): the band floor + a seeded offset within the band.
+      const span = Math.min(band.maxExclusive, 70) - band.min;
+      donor.age = Math.max(AGE_ELIGIBILITY_FLOOR, band.min + ageRng.int(Math.max(1, span)));
+    }
+  }
+
+  // ── 2.5. Nonbinary — the ENGINE rolls who MAY be nonbinary (ORW-1471) ─────────────────────────────────
+  // Real U.S. rates, by age (`nonbinaryRateForAge`, Pew 2022 — see diversityConstants.ts), not a coin flip and
+  // not whatever a model proposes. Every houseguest is rolled exactly ONCE, in cast order, on a DEDICATED
+  // `${seed}:diversity:nonbinary` sub-stream (no other stream's consumption changes), so the roll is the same with
+  // or without a proposal. A houseguest the roll does not allow can never be nonbinary: a model's proposal of
+  // nonbinary is accepted only where the roll allows it (and at most MAX_NONBINARY). A refused or surplus
+  // proposal is converted back to a coherent binary BEFORE the gender-balance repair (the name's gender when
+  // clear, else the currently under-represented binary) — RNG-free, so the no-proposal path (no draft is
+  // nonbinary yet) runs this as a pure no-op apart from the roll.
+  const nbRng = new SeededRandom(hashSeed(`${seed}:diversity:nonbinary`));
+  for (const d of drafts) d.nbAllowed = nbRng.next() < nonbinaryRateForAge(d.age);
   const nbCountNow = (): number => drafts.filter((d) => d.genderPresentation === "nonbinary").length;
-  if (nbCountNow() > MAX_NONBINARY) {
+  {
     const countBinary = (g: GenderPresentation): number => drafts.filter((d) => d.genderPresentation === g).length;
+    let kept = 0;
     for (const d of drafts) {
-      if (nbCountNow() <= MAX_NONBINARY) break;
       if (d.genderPresentation !== "nonbinary") continue;
+      if (d.nbAllowed && kept < MAX_NONBINARY) { kept++; continue; }
       d.genderPresentation = d.nameGender === "man" ? "man"
         : d.nameGender === "woman" ? "woman"
         : countBinary("man") <= countBinary("woman") ? "man" : "woman";
@@ -305,39 +352,29 @@ export function generateDiversityLayer(
     }
   }
 
-  // ── 4. Nonbinary — assign a sparse few among UNISEX names (counts toward MIN_QUEER), capped ───────
-  // Done after the binary floor so it never undercuts it: only flip a unisex draft to nonbinary while
-  // BOTH binaries stay at/above their floor.
-  let nb = drafts.filter((d) => d.genderPresentation === "nonbinary").length;
-  for (const d of drafts) {
-    if (nb >= MAX_NONBINARY) break;
-    if (d.nameGender !== "unisex" || d.genderPresentation === "nonbinary") continue;
-    if (discRng.next() >= 0.5) continue; // sparse + seeded — often not
-    const from = d.genderPresentation;
-    if (countGender(from) <= MIN_PER_BINARY_GENDER) continue; // never drop a binary below its floor
-    d.genderPresentation = "nonbinary";
-    nb++;
-  }
-
-  // ── 5. Repair — age-band spread (the AGES are byte-stable; the floor only VALIDATES + repairs the
-  //     stored ages would re-baseline the stream, so instead we ASSERT via the report and, when a band
-  //     is short, BUMP a surplus-band draft's age into the short band on the DEDICATED sub-stream — the
-  //     age is NOT a competition input, so this never perturbs outcomes). ────────────────────────────
-  const ageRng = new SeededRandom(hashSeed(`${seed}:diversity:age`));
-  const bandCount = (id: string) => drafts.filter((d) => ageBandOf(d.age) === id).length;
-  for (const band of AGE_BANDS) {
-    let guard = 0;
-    while (bandCount(band.id) < MIN_PER_AGE_BAND && guard++ < 100) {
-      // Pull from the most-overfull band (one with > MIN_PER_AGE_BAND), so the spread evens out.
-      const donorBand = [...AGE_BANDS]
-        .filter((b) => b.id !== band.id && bandCount(b.id) > MIN_PER_AGE_BAND)
-        .sort((a, b) => bandCount(b.id) - bandCount(a.id))[0];
-      if (!donorBand) break;
-      const donor = drafts.find((d) => ageBandOf(d.age) === donorBand.id);
-      if (!donor) break;
-      // A concrete in-band age (deterministic): the band floor + a seeded offset within the band.
-      const span = Math.min(band.maxExclusive, 70) - band.min;
-      donor.age = Math.max(AGE_ELIGIBILITY_FLOOR, band.min + ageRng.int(Math.max(1, span)));
+  // ── 4. Nonbinary — when the roll allows one and a model has not already placed one, the engine does ────
+  // ORW-1471: the houseguest is the first in cast order whom the step-2.5 roll allowed, on ANY given name (the
+  // owner's ruling 2026-12-04: a nonbinary houseguest with a traditionally gendered name is fine and is not
+  // "corrected"; the old rule gave nonbinary only to a unisex name). Done after the binary floor so it never
+  // undercuts it: a draft converts only while its binary stays above its floor.
+  //
+  // LEGACY DISCLOSURE BURN: the old step 4 drew from the DISCLOSURE stream (`discRng`) to decide who was
+  // nonbinary. The disclosure roll in step 7 reads that same stream later, so dropping those draws would shift
+  // every out/private flag of every seed. To keep each houseguest's out/private roll exactly where it was, the old
+  // loop's consumption is replayed here WITHOUT applying its result (it mutates nothing until its first success,
+  // and the draft state it read is the one the new step reads), only when it would have run (no nonbinary yet).
+  if (nbCountNow() < MAX_NONBINARY) {
+    for (const d of drafts) {
+      if (d.nameGender !== "unisex" || d.genderPresentation === "nonbinary") continue;
+      if (discRng.next() >= 0.5) continue;
+      if (countGender(d.genderPresentation) <= MIN_PER_BINARY_GENDER) continue;
+      break;
+    }
+    for (const d of drafts) {
+      if (nbCountNow() >= MAX_NONBINARY) break;
+      if (!d.nbAllowed || d.genderPresentation === "nonbinary") continue;
+      if (countGender(d.genderPresentation) <= MIN_PER_BINARY_GENDER) continue; // never drop a binary below its floor
+      d.genderPresentation = "nonbinary";
     }
   }
 
@@ -351,6 +388,9 @@ export function generateDiversityLayer(
       d.orientation = QUEER_ORIENTATIONS[orRng.int(QUEER_ORIENTATIONS.length)]!.orientation;
     }
   }
+
+  // ── 6b. Coherence — gay/lesbian name the houseguest's own gender (ORW-893): "man, lesbian" and "woman, gay" never stand. A man or woman is relabelled to the matching word; a nonbinary houseguest holds the open "queer". A model's proposed orientation is left as proposed.
+  for (const d of drafts) if (!d.orientationProposed) d.orientation = coherentOrientation(d.orientation, d.genderPresentation);
 
   // ── 7. Disclosure — character-driven: some queer houseguests are OUT (public), some PRIVATE ───────
   // A seeded per-houseguest roll (NOT a uniform rule). Only NON-straight orientations can be "private";
@@ -401,7 +441,9 @@ export function generateDiversityLayer(
   const usedGiven = new Set(drafts.map((d) => d.name.split(" ")[0]!));
   for (const d of drafts) {
     const g = d.genderPresentation;
-    if (g !== "man" && g !== "woman") continue; // nonbinary keeps its (unisex-coherent) name
+    // A nonbinary houseguest keeps the drawn given name, WHATEVER it reads as (ORW-1471: the owner's ruling is that a
+    // gendered name on a nonbinary houseguest is fine, so it is not re-picked). Step 8 records the case.
+    if (g !== "man" && g !== "woman") continue;
     if (nameGenderOf(d.name) === g) continue; // name already reads UNAMBIGUOUSLY as the final gender
     const parts = d.name.split(" ");
     const oldGiven = parts[0]!;
@@ -418,14 +460,14 @@ export function generateDiversityLayer(
   for (const d of drafts) {
     // #1140 — the FINAL name (the re-pick when one happened, else the drawn name). Coherence is now a
     // GUARANTEE the step-7.5 pass establishes, so we compute `nameCoheres` against the FINAL name as a
-    // standing self-check: a gendered presentation reads its own name-gender, and nonbinary keeps a unisex
-    // name. (The `coherenceFlipped` provenance is retained on the draft but no longer makes a name incohere.)
+    // standing self-check: a gendered presentation reads its own name-gender. A nonbinary houseguest coheres with
+    // ANY given name (owner ruling 2026-12-04); one whose name reads as a man's or a woman's is RECORDED as
+    // `nonbinaryKeepsGenderedName`, a deliberate outcome rather than a skipped step.
+    // (The `coherenceFlipped` provenance is retained on the draft but no longer makes a name incohere.)
     const finalName = d.renamed ?? d.name;
     const finalNameGender = nameGenderOf(finalName);
-    const nameCoheres =
-      d.genderPresentation === "nonbinary"
-        ? finalNameGender === "unisex"
-        : finalNameGender === d.genderPresentation;
+    const nameCoheres = d.genderPresentation === "nonbinary" ? true : finalNameGender === d.genderPresentation;
+    const keepsGenderedName = d.genderPresentation === "nonbinary" && finalNameGender !== "unisex";
     pub[d.id] = {
       ethnicity: d.ethnicity.heritage,
       bipoc: d.ethnicity.bipoc,
@@ -436,6 +478,7 @@ export function generateDiversityLayer(
       ...(d.renamed !== undefined ? { name: d.renamed } : {}),
       age: d.age,
       nameCoheres,
+      ...(keepsGenderedName ? { nonbinaryKeepsGenderedName: true as const } : {}),
       ...(d.out && isQueer(d.orientation) ? { outOrientation: d.orientation } : {}),
     };
     if (isQueer(d.orientation) && !d.out) privateOrientations[d.id] = d.orientation;
@@ -466,6 +509,18 @@ export const PRIVATE_ORIENTATION_KIND = "hidden-attribute" as const;
 /** Stable Vault id for one NPC's sealed private orientation (idempotent re-seal on restore). */
 export function privateOrientationVaultId(sourceId: EntityId): string {
   return `private-orientation:${sourceId}`;
+}
+
+/** ORW-261 / spec 0141: placeholder tuning for a houseguest choosing to tell the player a private orientation. Trust bar guards it; risk = their own stakes; pressure sits below a straight confidence press. */
+export const ORIENTATION_DISCLOSURE = {
+  trustBar: 0.5, risk: 0.55, pressure: 0.6,
+  /** the UNPROMPTED variant (nobody pressed): a higher trust bar, no press, and a further rarity draw - far rarer than the pressed path (spec 0141). */
+  unpromptedTrustBar: 0.75, unpromptedPressure: 0, unpromptedRarity: 0.12,
+} as const;
+
+/** ORW-261: the houseguest's own words when they choose to tell. Roles only; no label shown on any panel - the narrator voices it as speech. */
+export function orientationDisclosureText(orientation: Orientation): string {
+  return `They tell you, in confidence and in their own words, that they are ${orientation}.`;
 }
 
 /** Serialize a private orientation to ONE engine-only Vault record content string (never projected). */
@@ -516,3 +571,90 @@ export function showmancePlausible(a: ShowmanceIdentity, b: ShowmanceIdentity): 
 
 // re-export so the cap is a single source of truth in tests/imports
 export { MAX_PER_AGE_BAND };
+
+/** A word before the name that makes a common-word reading ("in May", "the will", "her faith", "last summer") the likelier one. */
+const COMMON_USE_BEFORE: ReadonlySet<string> = new Set([
+  "in", "of", "on", "last", "next", "this", "every", "each", "since", "until", "during", "early", "late", "mid", "the", "a", "an",
+  "her", "his", "their", "my", "our", "your", "its", "free", "good", "bad", "ill", "some", "no", "any",
+]);
+const MONTH_NAMES: ReadonlySet<string> = new Set(["may", "june", "april", "august"]);
+const DETERMINERS: ReadonlySet<string> = new Set(["the", "a", "an"]);
+const PREPOSITIONS: ReadonlySet<string> = new Set(["of", "in", "on"]);
+/** After a determiner, a name followed by one of these starts a clause about a person ("the Mark she grew up with"). */
+const CLAUSE_STARTERS: ReadonlySet<string> = new Set(["she", "he", "they", "who", "whom", "that", "i", "we", "you"]);
+/** "friend of Grace", "daughter of Hope": a person relation before the preposition makes the name a person. */
+const RELATIONS: ReadonlySet<string> = new Set([
+  "friend", "daughter", "son", "sister", "brother", "mother", "father", "cousin", "wife", "husband", "partner", "boyfriend",
+  "girlfriend", "roommate", "rival", "ally", "aunt", "uncle", "niece", "nephew", "grandmother", "grandfather", "grandma", "grandpa",
+  "mom", "dad", "mum", "mother-in-law", "father-in-law", "stepmother", "stepfather", "boss", "mentor", "coach", "neighbour",
+  "neighbor", "student", "teacher", "care",
+]);
+
+/** ORW-463: capitalised words that start a sentence rather than name a person when they follow a given name at a sentence start. */
+const NOT_A_SURNAME: ReadonlySet<string> = new Set([
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+  "january", "february", "july", "september", "october", "november", "december",   // (March, April, May, June, August are also surnames or given names: not listed)
+  "she", "he", "they", "it", "we", "i", "you", "now", "then", "later", "today", "tonight", "tomorrow", "yesterday", "still", "always", "never", "often", "also", "just", "only", "even", "once",
+  "when", "while", "after", "before", "because", "since", "if", "but", "and", "so", "as", "at", "in", "on", "with", "from", "for", "by", "every", "each", "some", "all", "no",
+  "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky",
+  "louisiana", "maine", "maryland", "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada", "ohio", "oklahoma", "oregon", "pennsylvania",
+  "tennessee", "texas", "utah", "vermont", "wisconsin", "wyoming",   // (Georgia, Virginia, Washington are also names: not listed)
+]);
+/** True when `offset` starts a sentence: the start of the text, a line start, or after . ! ? (and any closing quote) plus blanks, or after an opening quote at such a position. */
+function atSentenceStart(text: string, offset: number): boolean {
+  return /(?:^|[.!?\n][)"'\u201d\u2019]*[ \t]*["'\u201c\u2018(]?)$/.test(text.slice(0, offset));
+}
+
+/**
+ * ORW-430: carry a given-name change into a public prose string. Swaps the old FIRST name (whole word, with its
+ * possessive) for the new first name, only when the first name changed. Pure; a no-op otherwise.
+ *
+ * Name-shaped occurrences only (review of #2748). The match is case-sensitive, so a lower-case use ("free will",
+ * "the mark") is never touched. When the old given name is also an everyday word or a month (May, Will, Grace, Hope,
+ * Summer, Faith, Mark, Art, Rose ...), a capitalised occurrence right after a preposition ("in", "of", "on"), article,
+ * possessive or time word ("last", "next", "every") is left alone ("in May", "last Summer", "the Art"), EXCEPT a
+ * possessive ("May's"), which is always a person. Sentence-initial uses and uses after a verb, comma, "and",
+ * "named", "with" or "by" are renamed. Two overrides keep real names: after the/a/an, a name followed by a
+ * pronoun or relative ("the Mark she grew up with") is a person; after of/in/on, a non-month name whose preceding word
+ * is a person relation ("friend of Grace", "daughter of Hope") is a person. Months (May, June, April, August) after
+ * in/of/last/next/this/every always stay. Any other given name is renamed everywhere.
+ *
+ * An occurrence followed by a capitalised word that is not the card's own surname is another person's full name
+ * ("Lola Other" when the card is "Lola Lawrence") and is never renamed.
+ */
+export function renameGivenNameInProse(text: string, priorName: string, nextName: string): string {
+  const oldGiven = priorName.trim().split(/\s+/)[0] ?? "";
+  const newGiven = nextName.trim().split(/\s+/)[0] ?? "";
+  if (!oldGiven || !newGiven || oldGiven === newGiven) return text;
+  const esc = oldGiven.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const common = COMMON_WORD_NAMES.has(oldGiven.toLowerCase());
+  // ORW-437: a hyphen or an apostrophe-prefix keeps a longer name whole ("Nia-Lee", "D'Nia" are other people); the card
+  // name's own possessive ("Nia's") is still swapped because only a following word character or hyphen blocks a match.
+  const ownSurname = new Set(priorName.trim().split(/\s+/).slice(1));
+  return text.replace(new RegExp(`(?<![\\p{L}\\p{N}_'\u2019-])${esc}(?![\\p{L}\\p{N}_-])`, "gu"), (m, offset: number) => {
+    const rest = text.slice(offset + m.length);
+    const sur = /^[ \t]+([A-Z][\p{L}'\u2019-]*)/u.exec(rest); // spaces and tabs only: a capitalised word on the NEXT line is not a surname (review of #2775)
+    if (sur && !ownSurname.has(sur[1]!.replace(/['\u2019]s$/i, ""))) {
+      // ORW-463: at a sentence start the capitalised word is often just the next sentence word, not a surname ("Lola Monday mornings are slow", "Lola Now sings", "Lola She says", "Lola Texas born"):
+      // a day, month, pronoun, common sentence opener or state name that continues into lower-case text is not another person's name.
+      const after = rest.slice(sur[0].length);
+      if (!(NOT_A_SURNAME.has(sur[1]!.toLowerCase()) && atSentenceStart(text, offset) && /^[ \t]+[a-z]/.test(after))) return m; // another person's full name ("Lola Other")
+    }
+    if (!common) return newGiven;
+    if (/^['\u2019]s\b/i.test(rest)) return newGiven; // a possessive is a person
+    const before = text.slice(0, offset);
+    const words = before.match(/[A-Za-z]+(?:-[A-Za-z]+)*/g) ?? []; // keep a hyphenated relation whole ("mother-in-law", review of #2775)
+    const prevWord = /([A-Za-z]+)\s*$/.exec(before)?.[1]?.toLowerCase();
+    if (prevWord === undefined || !COMMON_USE_BEFORE.has(prevWord)) return newGiven;
+    if (DETERMINERS.has(prevWord)) {
+      const next = /^\s+([A-Za-z]+)/.exec(rest)?.[1]?.toLowerCase();
+      return next !== undefined && CLAUSE_STARTERS.has(next) ? newGiven : m;
+    }
+    if (MONTH_NAMES.has(oldGiven.toLowerCase())) return m;
+    if (PREPOSITIONS.has(prevWord)) {
+      const rel = words.length >= 2 ? words[words.length - 2]!.toLowerCase() : "";
+      return RELATIONS.has(rel) ? newGiven : m;
+    }
+    return m;
+  });
+}

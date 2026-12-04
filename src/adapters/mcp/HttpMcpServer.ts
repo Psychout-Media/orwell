@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { stallTimer } from "../stallTiming";
 import type { Server } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { McpServer } from "./McpServer";
@@ -90,6 +91,17 @@ export interface HttpMcpOptions {
    * actually running.
    */
   timeOfDayStatus?: () => boolean;
+  /** ORW-406: boot warm-up readiness for `/health` (`warmed` + how long it took). Unset => reported warmed. */
+  warmStatus?: () => { warmed: boolean; warmMs: number | null };
+  /** ORW-404: the save-fsync backlog for `/health` (latest vs durable version, oldest un-synced age). */
+  saveStatus?: () => { saveLatestVersion: number; saveDurableVersion: number; saveOldestUnsyncedAgeMs: number; saveUnsyncedUsers: number; saveDurabilityPending?: boolean };
+  /**
+   * ORW-404: true once the process has begun a graceful shutdown. While true, every NEW tool call
+   * (player/admin `/call` and `/rpc`) is refused with a retryable 503 (`code: "engine-restarting"`) so
+   * nothing is accepted that the exit could kill; requests already running finish (a save is
+   * synchronous inside its request). `/health` and the static `GET /tools` keep answering. Unset => never.
+   */
+  shuttingDown?: () => boolean;
   /**
    * #1713 — the per-request RESPONSE BUDGET (ms): the hard bound on how long a queued tool call may
    * go unanswered before the transport answers a typed 503 (`code: "engine-busy"`) instead of holding
@@ -102,6 +114,46 @@ export interface HttpMcpOptions {
    * via `ORWELL_ENGINE_RESPONSE_BUDGET_MS`; this option (tests) wins over the env.
    */
   responseBudgetMs?: number;
+  /**
+   * ORW-1475: which engine may serve the games on this data dir (see EngineOwnership). When wired, a NEW game call is refused with a
+   * retryable 503 (`code: "engine-restarting"`, plus `retry-after-ms`) unless this process is the recorded owner and is not handing
+   * over. Unset (a plain engine) => no gate, nothing changes.
+   */
+  engineOwner?: { admits(): boolean; isOwner(): boolean; refusal(): "standby" | "handing-over"; id: string };
+  /** ORW-1475: the hand-over operations behind `/ops/*` (the update switch drives them). Needs `engineOwner`. */
+  ops?: EngineSwitchOps;
+}
+
+/** ORW-1475: what the update switch can ask of an engine (composition/handover.ts builds this). Every answer is operational data only: counts, versions, ids. */
+export interface EngineSwitchOps {
+  state(): Record<string, unknown>;
+  /** Old engine: close intake, let running calls finish, flush their saves, stop owning. */
+  quiesce(): Promise<Record<string, unknown>>;
+  /** Old engine: abandon a hand-over that did not complete (the record still names it). */
+  resume(): Promise<Record<string, unknown>>;
+  /** New engine: bring every game up to the newest save (read only). */
+  catchUp(): Promise<Record<string, unknown>>;
+  /** New engine: final catch-up, then take ownership. */
+  adopt(): Promise<Record<string, unknown>>;
+}
+
+/** ORW-406: `/health` warm-up fields; a broken probe reports warmed so it can never wedge an updater. */
+function warmFields(probe?: () => { warmed: boolean; warmMs: number | null }): { warmed: boolean; warmMs: number | null } {
+  try {
+    return probe?.() ?? { warmed: true, warmMs: null };
+  } catch {
+    return { warmed: true, warmMs: null };
+  }
+}
+
+/** ORW-404: `/health` save-backlog fields; a broken probe reports zeros plus `saveStatusUnknown: true` so it can never fail the liveness answer or look like a clean backlog. */
+function saveFields(probe?: HttpMcpOptions["saveStatus"]): NonNullable<ReturnType<NonNullable<HttpMcpOptions["saveStatus"]>>> & { saveStatusUnknown?: true } {
+  try {
+    return probe?.() ?? { saveLatestVersion: 0, saveDurableVersion: 0, saveOldestUnsyncedAgeMs: 0, saveUnsyncedUsers: 0, saveDurabilityPending: false };
+  } catch {
+    // Liveness still answers, but the zeros must not read as "nothing unsynced": say the status is unknown (review of #2732).
+    return { saveLatestVersion: 0, saveDurableVersion: 0, saveOldestUnsyncedAgeMs: 0, saveUnsyncedUsers: 0, saveDurabilityPending: false, saveStatusUnknown: true };
+  }
 }
 
 /** #1713 — default per-request response budget (see `HttpMcpOptions.responseBudgetMs`). */
@@ -171,7 +223,16 @@ function presentedToken(headers: Record<string, string | string[] | undefined>):
  */
 const MAX_USER_ID_CHARS = 64;
 
-export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options: HttpMcpOptions = {}): Server {
+/** ORW-404: the HTTP server plus a bounded wait for tool requests in flight (used by the graceful shutdown). */
+export type DrainableServer = Server & {
+  /** Resolves when no tool request is in flight, or after `timeoutMs`; never rejects. */
+  drainInflight(timeoutMs: number): Promise<void>;
+  inflightCount(): number;
+  /** Requests and queued jobs still running (shutdown notice). */
+  pendingDetail(): { requests: number; jobs: number };
+};
+
+export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options: HttpMcpOptions = {}): DrainableServer {
   // A request's MCP server is resolved per (channel, asserted user). Single-tenant deps ignore the
   // user; the registry-backed resolver routes each call into that user's isolated sandbox.
   const pick = (channel: "player" | "admin", user: string): McpServer =>
@@ -194,7 +255,17 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
   // closing the sandbox-swap race (a reset racing a player action) and future-proofing an async
   // narrator. Different users still run fully concurrently (isolation, 0021).
   const queues = new Map<string, Promise<void>>();
+  // Review of #2747: the shutdown drain waits for the JOBS, not only for responses. A response closes early
+  // (the response-budget 503, a client abort) while its job keeps running and can still write a save, so
+  // each enqueued job is counted until it settles and the drain waits for requests AND jobs.
+  let inflight = 0;
+  let jobsPending = 0;
+  let idleWaiters: Array<() => void> = [];
+  const notifyIdle = (): void => {
+    if (inflight === 0 && jobsPending === 0) { const w = idleWaiters; idleWaiters = []; for (const f of w) f(); }
+  };
   const enqueue = (user: string, job: () => Promise<void>): void => {
+    jobsPending++;
     // Audit E30: a rejecting job on a drained queue (e.g. `send` racing a timeout-destroyed
     // socket) had no `.catch` — an unhandled rejection exits the process on modern Node. Every
     // job body is wrapped so the chain can NEVER reject; the request's own structured error
@@ -204,6 +275,9 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
         await job();
       } catch {
         /* swallowed by design — the per-request handlers own error responses */
+      } finally {
+        jobsPending--;
+        notifyIdle();
       }
     };
     const tail = (queues.get(user) ?? Promise.resolve()).then(run, run);
@@ -244,6 +318,21 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
     return { refused: () => refused, clear: () => clearTimeout(timer) };
   };
 
+  const isShuttingDown = (): boolean => {
+    try { return options.shuttingDown?.() === true; } catch { return false; }
+  };
+
+  // ORW-404: tool requests in flight (passed the shutdown gate, response not yet finished / socket not closed).
+  const enterInflight = (res: import("node:http").ServerResponse): void => {
+    inflight++;
+    let done = false;
+    res.once("close", () => {
+      if (done) return;
+      done = true;
+      inflight--;
+      notifyIdle();
+    });
+  };
   const server = createServer((req, res) => {
     const send = (code: number, body: unknown): void => {
       // E30: the socket may be gone (request timeout, client abort) by the time a queued job
@@ -278,6 +367,11 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
           ok: true,
           ...metrics.snapshot(),
           embeddings,
+          ...warmFields(options.warmStatus),
+          stalls: stallTimer.snapshot(),
+          ...saveFields(options.saveStatus),
+          shuttingDown: isShuttingDown(),
+          ...(options.engineOwner ? { owner: { slot: options.engineOwner.id, isOwner: options.engineOwner.isOwner(), admits: options.engineOwner.admits() } } : {}),
           flags: (() => {
             const f = bootFlags();
             try {
@@ -291,6 +385,26 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
           // without shelling in — never a secret, just a boolean.
           security: { adminTokenMissing: adminTokenCollapseRisk },
         });
+      }
+
+      // ORW-1475: the update switch's operations. Admin-secret only (the player token must not move a game between engines), and only when this
+      // engine runs in a slot (an owner record exists); a plain engine has no /ops at all.
+      if (url.pathname.startsWith("/ops/")) {
+        const ops = options.ops;
+        if (!ops) return send(404, { error: "not found" });
+        const secret = options.adminToken ?? options.token;
+        if (adminTokenCollapseRisk) return send(503, { error: "ops disabled: ORWELL_ENGINE_ADMIN_TOKEN is not set" });
+        if (secret && !secretsMatch(presentedToken(req.headers), secret)) return send(401, { error: "unauthorized" });
+        const opName = url.pathname.slice("/ops/".length);
+        const runOp = (fn: () => Promise<Record<string, unknown>>): void => {
+          fn().then((out) => send(200, out), (e: unknown) => send(500, { error: "ops failed", detail: e instanceof Error ? e.message.slice(0, 200) : "unknown" }));
+        };
+        if (req.method === "GET" && opName === "state") return send(200, ops.state());
+        if (req.method === "POST" && opName === "quiesce") return runOp(() => ops.quiesce());
+        if (req.method === "POST" && opName === "resume") return runOp(() => ops.resume());
+        if (req.method === "POST" && opName === "catchup") return runOp(() => ops.catchUp());
+        if (req.method === "POST" && opName === "adopt") return runOp(() => ops.adopt());
+        return send(404, { error: "not found" });
       }
 
       const match = url.pathname.match(/^\/(player|admin)\/(tools|call|rpc)$/);
@@ -337,6 +451,21 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
         // the B34 anti-spray gate.
         return send(200, { tools: toolsFor(channel === "player" ? "player" : "admin/God Mode") });
       }
+
+      // ORW-404: once shutdown has begun, refuse NEW mutating work before reading the body or queueing it.
+      if (req.method === "POST" && (match[2] === "call" || match[2] === "rpc") && isShuttingDown()) {
+        try { res.setHeader("retry-after", "3"); } catch { /* headers already sent */ }
+        return send(503, { error: "engine restarting: retry shortly", code: "engine-restarting", retryable: true });
+      }
+
+      // ORW-1475: only the recorded owner serves game calls, and not while it hands over: a standby engine, or one past its hand-over, answers a retryable 503 (the caller's
+      // client re-reads where the engine is and tries again), and no state changes.
+      if (req.method === "POST" && (match[2] === "call" || match[2] === "rpc") && options.engineOwner && !options.engineOwner.admits()) {
+        try { res.setHeader("retry-after", "1"); res.setHeader("retry-after-ms", "150"); } catch { /* headers already sent */ }
+        return send(503, { error: "engine handing over: retry shortly", code: "engine-restarting", retryable: true, reason: options.engineOwner.refusal() });
+      }
+
+      if (req.method === "POST" && (match[2] === "call" || match[2] === "rpc")) enterInflight(res);
 
       if (req.method === "POST" && match[2] === "call") {
         let body = "";
@@ -395,6 +524,8 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
               try {
                 const result = await server.callTool(name, (args as Record<string, unknown>) ?? {});
                 metrics.recordSuccess(name, Date.now() - dispatchStart);
+                const refused = name === "noteMessage" && result !== null && typeof result === "object" ? (result as { accepted?: unknown; reason?: unknown }) : null;
+                if (refused && refused.accepted === false && typeof refused.reason === "string") metrics.recordRefusal(`noteMessage:${refused.reason}`); // counted on /health: pre-game chat announced to the in-game clock
                 send(200, { result });
               } catch (e) {
                 // G1: the ring records the sanitized class only — never e.message (it can quote
@@ -411,7 +542,7 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
                 if (e instanceof StaleBeatError) {
                   return send(409, { error: e.message, code: e.code, beatSeq: e.beatSeq, board: e.board });
                 }
-                if (e instanceof TurnRefusedError) return send(409, { error: e.message });
+                if (e instanceof TurnRefusedError) return send(409, { error: e.message, code: "turn-refused", kinds: e.kinds, ...(e.invariants.length ? { invariant: e.invariants.join(",") } : {}) });
                 if (e instanceof PersistFailureError) return send(500, { error: e.message });
                 // E9/E7: a DELIBERATE refusal — `EngineRefusal`, or (back-compat) a plain Error
                 // thrown by the engine's validation (illegal nominee, unknown tool) — is the
@@ -524,7 +655,19 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
     server.on("close", () => clearInterval(collapseWarnTimer));
   }
 
-  return server;
+  // ORW-404: resolves once no tool request is in flight, or after `timeoutMs` (whichever first); never rejects.
+  // New tool requests are refused by the 503 gate once `shuttingDown` is set (listening stays open so /health
+  // keeps answering), so during a drain the count can only fall.
+  const drain = (timeoutMs: number): Promise<void> => {
+    if (inflight === 0 && jobsPending === 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const t = setTimeout(() => { idleWaiters = idleWaiters.filter((f) => f !== fin); resolve(); }, timeoutMs);
+      t.unref?.();
+      const fin = (): void => { clearTimeout(t); resolve(); };
+      idleWaiters.push(fin);
+    });
+  };
+  return Object.assign(server, { drainInflight: drain, inflightCount: (): number => inflight, pendingDetail: () => ({ requests: inflight, jobs: jobsPending }) });
 }
 
 /**
@@ -537,6 +680,6 @@ export function startHttpMcp(
   port: number,
   options: HttpMcpOptions = {},
   host = "127.0.0.1",
-): Server {
+): DrainableServer {
   return createHttpMcpServer(deps, options).listen(port, host);
 }

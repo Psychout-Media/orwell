@@ -1,12 +1,14 @@
 # 0103 — Edit-bay foreshadowing (the show is telling you something)
 
+> **RETIRED 2026-11-11 (owner ruling, "retire and remove").** This feature is not planned and its unused code and tests are removed (card ORW-267). The text below is history only.
+
 > **Status:** ❄️ **FROZEN** (owner-parked "not planned" 2026-06-27; reaffirmed by the owner 2026-11-03; [`docs/features/README.md`](./README.md) is the authoritative status index). It is **not reopened**. A pure engine core built 2026-07-12 is preserved but unwired (only a test imports it): the pure fit/eligibility/budget/hint core is
 > built & unit-green — `src/engine/foreshadow.ts` (`foreshadowFit`, `rankForeshadowCandidates` dropping
 > `dormant` + no-public-surface + below-floor, `hintBudget` weekly+season caps, the Vault-safe `buildHint`,
 > `leadTimeFromWeeksOut`) + `src/engine/foreshadowConstants.ts`, `tests/unit/foreshadow.test.ts` (12 cases:
 > in-motion-only, needs-a-public-observation, cadence caps, the Vault-premise sentinel sweep, determinism).
 > GOLDEN-NEUTRAL (the base narrator prompt is untouched — the `editBayHint` context field ships with the
-> adapter wiring). **Follow-up lane (LARGE — not yet built):** the `GameSessionAdapter` off-screen-tick wiring
+> adapter wiring). **Follow-up lane (LARGE — not yet built):** the `GameSessionAdapter` off-screen-tick wiring (ORW-823)
 > on a dedicated side-rng behind `ORWELL_FORESHADOW` (byte-identical when off), the read-only `editBayHint`
 > `momentPrompts` field, persistence of the cadence counters + hint→pathway link, the 0092/0102 coordination
 > (R3), and BDD wiring. *(Previously: ❄️ FROZEN — parked 2026-06-27; #885 closed not planned; a 2026-07-12

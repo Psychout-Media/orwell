@@ -7,6 +7,8 @@ import type { NominationStyle } from "./decisionConstants";
 import type { NominationTactic } from "./decisionConstants";
 import type { RelationshipDisposition } from "./relationshipConstants";
 import { RELATIONSHIP_CONSTANTS } from "./relationshipConstants";
+import { sumVals, whyOption, runnerUp, type WhySink } from "./decisionWhy";
+import { REASONS } from "./agendaConstants";
 
 /**
  * Shared season primitives (feature 0011). The weekly loop itself lives in `liveSeason.ts` — the
@@ -48,8 +50,33 @@ export const NOMINATION_PARANOIA_WEIGHT = DECISION.nomination.paranoiaWeight;
  * Exposed so layered reads (the 0043 bloc term) can ADD to the same base instead of forking it.
  */
 export function nominationScore(hoh: EntityId, target: EntityId, rel: RelationshipModel, mood: number): number {
+  return sumVals(nominationBaseVals(hoh, target, rel, mood));
+}
+
+/** ORW-305: the two named terms `nominationScore` sums - the threat read and the rattled-paranoia term (one pass; the score is their sum). */
+export function nominationBaseVals(hoh: EntityId, target: EntityId, rel: RelationshipModel, mood: number, paranoiaMult = 1): [number, number] { // ORW-551 slice 3: `paranoiaMult` is the house culture's paranoia dial (1 = none, byte-identical)
   const paranoia = Math.max(0, (0.5 - mood) * 2); // 0 when calm … 1 when fully rattled
-  return rel.edge(hoh, target).threat + paranoia * NOMINATION_PARANOIA_WEIGHT * (1 - rel.edge(hoh, target).trust);
+  return [rel.edge(hoh, target).threat, paranoia * (NOMINATION_PARANOIA_WEIGHT * paranoiaMult) * (1 - rel.edge(hoh, target).trust)];
+}
+
+/** ORW-305: the term names of the strategic nomination score, in the exact order the score adds them. */
+export const NOMINATION_TERM_NAMES = ["threat", "paranoia", "bloc", "floater", "duo", "campaign", "memory", "mood", "drive", "belief", "deals", "lobbying", "agenda", "feeling", "endgame", "couple", "standing"] as const;
+/** The target-oriented read (no pawn-seat floater / duo pull): the same terms minus those two. */
+export const NOMINATION_TARGET_TERM_NAMES = ["threat", "paranoia", "bloc", "campaign", "memory", "mood", "drive", "belief", "deals", "lobbying", "agenda", "feeling", "endgame", "couple", "standing"] as const;
+
+/**
+ * ORW-305: the named terms of a candidate's strategic nomination score, in score order. `shape` carries the (already
+ * pressure-scaled) floater / duo weights and the house for the pawn-seat reads; absent => the target-oriented read.
+ */
+export function nominationTermVals(
+  hoh: EntityId, t: EntityId, rel: RelationshipModel, mood: number, blocs: readonly Bloc[], read: NominationRead,
+  shape?: { floaterWeight: number; duoWeight: number; active: readonly EntityId[] },
+): number[] {
+  const [threat, paranoia] = nominationBaseVals(hoh, t, rel, mood, read.paranoiaMult);
+  const out = [threat, paranoia, blocTerm(blocs, hoh, t)];
+  if (shape) out.push(shape.floaterWeight * floaterRead(t, shape.active, rel, read.bondOf), shape.duoWeight * duoRead(t, hoh, shape.active, rel, read.bondOf));
+  out.push(read.campaignPush?.(t) ?? 0, read.memoryPush?.(t) ?? 0, read.moodPush?.(t) ?? 0, read.drivePush?.(t) ?? 0, read.beliefPush?.(t) ?? 0, read.dealPush?.(t) ?? 0, read.pitchPush?.(t) ?? 0, read.agendaPush?.(t) ?? 0, read.feelingPush?.(t) ?? 0, read.endgamePush?.(t) ?? 0, read.couplePush?.(t) ?? 0, read.standingPush?.(t) ?? 0);
+  return out;
 }
 
 /**
@@ -58,11 +85,12 @@ export function nominationScore(hoh: EntityId, target: EntityId, rel: Relationsh
  * the gap between the scariest read and the median. A big gap ⇒ a runaway threat ⇒ a "hot" week
  * where every HOH plays direct; a flat distribution ⇒ a quiet week that frees the tactical games.
  */
-export function politicalTemperature(active: readonly EntityId[], rel: RelationshipModel): { spread: number; runaway: boolean } {
+export function politicalTemperature(active: readonly EntityId[], rel: RelationshipModel, threatOf?: ThreatReader): { spread: number; runaway: boolean } {
+  const read = threatOf ?? ((r: EntityId, id: EntityId) => rel.edge(r, id).threat);
   const menace = (id: EntityId): number => {
     const readers = active.filter((x) => x !== id);
     if (readers.length === 0) return 0;
-    return readers.reduce((sum, r) => sum + rel.edge(r, id).threat, 0) / readers.length;
+    return readers.reduce((sum, r) => sum + read(r, id), 0) / readers.length;
   };
   const reads = active.map(menace).sort((a, b) => a - b);
   if (reads.length === 0) return { spread: 0, runaway: false };
@@ -75,15 +103,21 @@ export function politicalTemperature(active: readonly EntityId[], rel: Relations
   return { spread, runaway: spread > DECISION.nomination.runawaySpread };
 }
 
+/** 0163 / ORW-539: the bond between two OTHER houseguests as a decider can see it (absent = the hidden truth, `rel.bondStrength`). */
+export type BondReader = (from: EntityId, to: EntityId) => number;
+/** ORW-574 (Fable T1-6): how much `from` reads `to` as a threat, as the decider can see it (absent = the hidden truth, `rel.edge(from, to).threat`). */
+export type ThreatReader = (from: EntityId, to: EntityId) => number;
+
 /**
  * How much of a FLOATER a houseguest is (PO ruling 2026-11-02): 1 when nobody in the house holds a
  * bond toward them above the edge baseline, 0 once someone's bond reaches baseline +
  * `floaterBondSpan`. Hidden, engine-only — never crosses to the player.
  */
-export function floaterRead(t: EntityId, active: readonly EntityId[], rel: RelationshipModel): number {
+export function floaterRead(t: EntityId, active: readonly EntityId[], rel: RelationshipModel, bondOf?: BondReader): number {
   const base = (RELATIONSHIP_CONSTANTS.baseline.trust + RELATIONSHIP_CONSTANTS.baseline.affinity) / 2;
+  const bond = bondOf ?? ((a: EntityId, b: EntityId) => rel.bondStrength(a, b));
   let maxBond = base;
-  for (const o of active) if (o !== t) maxBond = Math.max(maxBond, rel.bondStrength(o, t));
+  for (const o of active) if (o !== t) maxBond = Math.max(maxBond, bond(o, t));
   return Math.max(0, Math.min(1, 1 - (maxBond - base) / DECISION.nomination.floaterBondSpan));
 }
 
@@ -92,21 +126,23 @@ export function floaterRead(t: EntityId, active: readonly EntityId[], rel: Relat
  * the strongest MUTUAL bond they share with anyone but the HOH, 0 at the edge baseline → 1 at baseline
  * + `floaterBondSpan`. A tight pair is a threat to an outside HOH. Hidden, engine-only.
  */
-export function duoRead(t: EntityId, hoh: EntityId, active: readonly EntityId[], rel: RelationshipModel): number {
+export function duoRead(t: EntityId, hoh: EntityId, active: readonly EntityId[], rel: RelationshipModel, bondOf?: BondReader): number {
   const base = (RELATIONSHIP_CONSTANTS.baseline.trust + RELATIONSHIP_CONSTANTS.baseline.affinity) / 2;
+  const bond = bondOf ?? ((a: EntityId, b: EntityId) => rel.bondStrength(a, b));
   let best = base;
-  for (const o of active) if (o !== t && o !== hoh) best = Math.max(best, Math.min(rel.bondStrength(o, t), rel.bondStrength(t, o)));
+  for (const o of active) if (o !== t && o !== hoh) best = Math.max(best, Math.min(bond(o, t), bond(t, o)));
   return Math.max(0, Math.min(1, (best - base) / DECISION.nomination.floaterBondSpan));
 }
 
 /** The target's tight-pair partner (mutual bond ≥ half the duo span above baseline), if any — not the HOH. */
-export function duoPartner(t: EntityId, hoh: EntityId, active: readonly EntityId[], rel: RelationshipModel): EntityId | undefined {
+export function duoPartner(t: EntityId, hoh: EntityId, active: readonly EntityId[], rel: RelationshipModel, bondOf?: BondReader): EntityId | undefined {
   const base = (RELATIONSHIP_CONSTANTS.baseline.trust + RELATIONSHIP_CONSTANTS.baseline.affinity) / 2;
+  const bond = bondOf ?? ((a: EntityId, b: EntityId) => rel.bondStrength(a, b));
   let best: EntityId | undefined;
   let bestBond = base + DECISION.nomination.floaterBondSpan / 2;
   for (const o of active) {
     if (o === t || o === hoh) continue;
-    const b = Math.min(rel.bondStrength(o, t), rel.bondStrength(t, o));
+    const b = Math.min(bond(o, t), bond(t, o));
     if (b > bestBond) { bestBond = b; best = o; }
   }
   return best;
@@ -118,6 +154,8 @@ export interface NominationRead {
   blocs?: readonly Bloc[];
   /** The HOH's live soul emotional state (0041); rattled ⇒ the paranoia term bends the ranking. */
   mood?: number;
+  /** ORW-551 slice 3: the house culture's paranoia multiplier on the rattled-HOH term (absent = 1, byte-identical). */
+  paranoiaMult?: number;
   /** The HOH's static disposition — gates WHICH tactic they play (a loyalist ≠ a schemer). */
   disposition?: RelationshipDisposition;
   /** The HOH's own nomination style (PO 2026-11-02) — weights the floater / duo reads. Absent ⇒ threat hunter. */
@@ -149,12 +187,28 @@ export interface NominationRead {
    * B3 / #2017 — the HOH's BELIEF that `target` is targeting them (`targets-me` claims; can be wrong), as a bounded nomination tilt. Reads claims only, never the edge. Absent ⇒ +0, byte-identical.
    */
   beliefPush?: (target: EntityId) => number;
+  /** 0163 / ORW-539: the bond between two OTHER houseguests as THIS HOH sees it (witnessed bonding + allied-with beliefs). Absent => the hidden truth, byte-identical. */
+  bondOf?: BondReader;
+  /** ORW-574 (Fable T1-6): the house's threat reads as THIS HOH sees them, for the week's political temperature. Absent => the hidden edges, byte-identical. */
+  threatOf?: ThreatReader;
   /** B7 M3 (ORWELL_DEAL_NOMS): the HOH's open PROTECTIVE deal (safety / final-two) with `target` lowers their nomination score (a bounded, negative push). Absent => +0, byte-identical. */
   dealPush?: (target: EntityId) => number;
   /** B6 slice 2 (ORWELL_LOBBYING): the bounded, credibility-weighted tilt from the pitches NPCs made to this HOH (`lobbying.ts`). Absent => +0, byte-identical. */
   pitchPush?: (target: EntityId) => number;
+  /** ORW-314 (ORW-253 slice 2): the HOH's AGENDA pull on this candidate (`goalPull`: revenge / get-them-out / a long-con mark after its stage push; keep-them-safe / protect / pull-them-in / a long-con mark before its stage shield). FULL STRENGTH, same 0..1 scale as the threat read - NOT clamped. Supplied only for a played game; absent => +0, byte-identical. */
+  agendaPush?: (target: EntityId) => number;
+  /** ORW-568 / 0181 (ORWELL_BOND_FEELINGS): the HOH's real feeling for this candidate keeps them off the block (a bounded NEGATIVE push). Played games only; absent => +0, byte-identical. */
+  feelingPush?: (target: EntityId) => number;
+  /** 0193 (ORW-623): at four left or fewer, the HOH's own "can I beat you?" read (+ = they can't beat `target`). Absent => 0 => byte-identical. */
+  endgamePush?: (target: EntityId) => number;
+  /** 0207 A2 (ORW-659, ORWELL_SHOWMANCES): an HOH outside a pair it READS as a couple (from what it saw or was told, never the truth) wants one of them on the block: the push on that one (+). Played games only; absent => 0 => byte-identical. */
+  couplePush?: (target: EntityId) => number;
+  /** ORW-694 / B1-9 (0173 status): the house's informal leader is a bigger target (+). Played games with the court on only; absent => 0 => byte-identical. */
+  standingPush?: (target: EntityId) => number;
   /** B4 slice 3 (ORWELL_ASSURANCES): the HOH holds a KEPT casual assurance toward `target` ("you're safe with me") - kept off the block while two legal others remain. Absent => byte-identical. */
   protectedByAssurance?: (target: EntityId) => boolean;
+  /** ORW-305: receives the decision's WHY breakdown (a record only; absent => nothing built, the decision is byte-identical either way). */
+  why?: WhySink;
 }
 
 /** A nomination pair plus the HOH's actual TARGET (a backdoor leaves the target OFF the block). */
@@ -189,20 +243,37 @@ export function nominationPlan(
   const mates = blocFor(blocs, hoh)?.members ?? [];
   const nonMates = cands.filter((c) => !mates.includes(c));
   if (nonMates.length >= 2) cands = nonMates;
+  if (read.agendaPush) { const free = cands.filter((c) => read.agendaPush!(c) > -REASONS.shieldFloor); if (free.length >= 2) cands = free; } // ORW-314: someone the HOH vowed to protect (or is conning) stays off the block while two legal others remain
   if (read.protectedByAssurance) { const free = cands.filter((c) => !read.protectedByAssurance!(c)); if (free.length >= 2) cands = free; } // B4: a kept assurance shields the assured
   const N = DECISION.nomination;
-  const score = (t: EntityId): number =>
-    nominationScore(hoh, t, rel, mood) + blocTerm(blocs, hoh, t) + W.floaterWeight * floaterRead(t, active, rel) +
-    W.duoWeight * duoRead(t, hoh, active, rel) + (read.campaignPush?.(t) ?? 0) + (read.memoryPush?.(t) ?? 0) + (read.moodPush?.(t) ?? 0) + (read.drivePush?.(t) ?? 0) + (read.beliefPush?.(t) ?? 0) + (read.dealPush?.(t) ?? 0) + (read.pitchPush?.(t) ?? 0);
+  // ORW-305: one pass - each candidate's named terms are computed once (memoised for this call) and the score is their sum.
+  const memo = new Map<EntityId, number[]>();
+  const vals = (t: EntityId): number[] => { let v = memo.get(t); if (!v) { v = nominationTermVals(hoh, t, rel, mood, blocs, read, { floaterWeight: W.floaterWeight, duoWeight: W.duoWeight, active }); memo.set(t, v); } return v; };
+  const score = (t: EntityId): number => sumVals(vals(t));
   const ranked = [...cands].sort((a, b) => score(b) - score(a));
-  const tactic: NominationTactic = politicalTemperature(active, rel).runaway
+  const tactic: NominationTactic = politicalTemperature(active, rel, read.threatOf).runaway
     ? "direct" // a runaway threat ends the tactical games — the house moves on them now
     : DECISION.nomination.tacticFor[disposition];
-  if (tactic === "backdoor" && ranked.length >= 3) return { nominees: [ranked[1]!, ranked[2]!], target: ranked[0]! };
+  const why = read.why;
+  const NN = NOMINATION_TERM_NAMES;
+  const opt = (id: EntityId, role: "chosen" | "runner-up") => whyOption(id, role, NN, vals(id), score(id));
+  // The TARGET record: the top read and the next one; the SEAT record is filled per branch below.
+  const recordTarget = (): void => { if (why) why({ kind: "nomination-target", tactic, options: ranked.length > 1 ? [opt(ranked[0]!, "chosen"), opt(ranked[1]!, "runner-up")] : [opt(ranked[0]!, "chosen")] }); };
+  if (tactic === "backdoor" && ranked.length >= 3) {
+    recordTarget();
+    if (why) why({ kind: "nomination-seat", tactic, rule: "backdoor-ranks-2-3", options: [opt(ranked[1]!, "chosen"), opt(ranked[2]!, "runner-up")] });
+    return { nominees: [ranked[1]!, ranked[2]!], target: ranked[0]! };
+  }
   if (tactic === "pawn" && ranked.length >= 3) {
     // The pawn is the biggest FLOATER (nobody fights for them); ties keep the lowest-ranked read.
     const pool = ranked.slice(1).reverse();
-    const pawn = pool.reduce((best, c) => (floaterRead(c, active, rel) > floaterRead(best, active, rel) ? c : best), pool[0]!);
+    const pawn = pool.reduce((best, c) => (floaterRead(c, active, rel, read.bondOf) > floaterRead(best, active, rel, read.bondOf) ? c : best), pool[0]!);
+    recordTarget();
+    if (why) {
+      const ru = runnerUp(pool, pawn, (c) => floaterRead(c, active, rel, read.bondOf));
+      const fo = (id: EntityId, role: "chosen" | "runner-up") => whyOption(id, role, ["floater"], [floaterRead(id, active, rel, read.bondOf)], floaterRead(id, active, rel, read.bondOf));
+      why({ kind: "nomination-seat", tactic, rule: "pawn-is-biggest-floater", options: ru !== undefined ? [fo(pawn, "chosen"), fo(ru, "runner-up")] : [fo(pawn, "chosen")] });
+    }
     return { nominees: [ranked[0]!, pawn], target: ranked[0]! };
   }
   // The SECOND seat is where pawns come from (PO ruling 2026-11-02, "pawns go home"): the HOH pairs
@@ -210,10 +281,16 @@ export function nominationPlan(
   const rest = ranked.slice(1);
   // Break up the duo (PO 2026-11-02): when the target is locked in a tight pair, the HOH puts the
   // PARTNER up beside them — one of the two goes home unless the veto saves them.
-  const partner = duoPartner(ranked[0]!, hoh, active, rel);
-  const seat2 = (c: EntityId): number =>
-    score(c) + W.pawnSeatFloaterBonus * floaterRead(c, active, rel) + (c === partner ? W.duoPartnerBonus : 0);
+  const partner = duoPartner(ranked[0]!, hoh, active, rel, read.bondOf);
+  const seat2Vals = (c: EntityId): number[] => [...vals(c), W.pawnSeatFloaterBonus * floaterRead(c, active, rel, read.bondOf), c === partner ? W.duoPartnerBonus : 0];
+  const seat2 = (c: EntityId): number => sumVals(seat2Vals(c));
   const pawn = rest.reduce((best, c) => (seat2(c) > seat2(best) ? c : best), rest[0]!);
+  recordTarget();
+  if (why) {
+    const ru = runnerUp(rest, pawn, seat2);
+    const so = (id: EntityId, role: "chosen" | "runner-up") => whyOption(id, role, [...NN, "pawn-seat-floater", "duo-partner"], seat2Vals(id), seat2(id));
+    why({ kind: "nomination-seat", tactic, options: ru !== undefined ? [so(pawn, "chosen"), so(ru, "runner-up")] : [so(pawn, "chosen")] });
+  }
   return { nominees: [ranked[0]!, pawn], target: ranked[0]! };
 }
 
@@ -229,27 +306,41 @@ export function replacementPick(
   read: NominationRead = {},
 ): EntityId {
   const { blocs = [], mood = 0.5, style = "threat-hunter", target } = read;
+  if (read.agendaPush) { const free = options.filter((c) => read.agendaPush!(c) > -REASONS.shieldFloor); if (free.length > 0 && free.length < options.length) options = free; } // ORW-314: a shielded houseguest is not named the replacement while a legal alternative remains. NOTE the thresholds differ on purpose: a nomination needs TWO unshielded candidates left (it names two seats), the replacement needs only ONE (it names one seat), hence `free.length > 0` here against `>= 2` in `nominationPlan`.
+  if (read.protectedByAssurance) { const free = options.filter((c) => !read.protectedByAssurance!(c)); if (free.length > 0 && free.length < options.length) options = free; } // ORW-639: a kept assurance shields the assured as a replacement too (one seat, so ONE unshielded candidate is enough, as for the agenda shield above)
   const S = NOMINATION_STYLES[style];
   const P = NOMINATION_PRESSURE;
-  const score = (t: EntityId): number =>
-    nominationScore(hoh, t, rel, mood) + blocTerm(blocs, hoh, t) +
-    S.floaterWeight * P * floaterRead(t, active, rel) + S.duoWeight * P * duoRead(t, hoh, active, rel) +
-    (read.campaignPush?.(t) ?? 0) + (read.memoryPush?.(t) ?? 0) + (read.moodPush?.(t) ?? 0) + (read.drivePush?.(t) ?? 0) + (read.beliefPush?.(t) ?? 0) + (read.dealPush?.(t) ?? 0) + (read.pitchPush?.(t) ?? 0);
+  // ORW-305: one pass - the named terms per candidate are computed once (memoised for this call); each score is their sum.
+  const shape = { floaterWeight: S.floaterWeight * P, duoWeight: S.duoWeight * P, active };
+  const memo = new Map<EntityId, number[]>();
+  const vals = (t: EntityId): number[] => { let v = memo.get(t); if (!v) { v = nominationTermVals(hoh, t, rel, mood, blocs, read, shape); memo.set(t, v); } return v; };
+  const score = (t: EntityId): number => sumVals(vals(t));
+  const tmemo = new Map<EntityId, number[]>();
+  const tvals = (t: EntityId): number[] => { let v = tmemo.get(t); if (!v) { v = nominationTermVals(hoh, t, rel, mood, blocs, read); tmemo.set(t, v); } return v; };
   const ranked = [...options].sort((a, b) => score(b) - score(a));
+  const why = read.why;
+  const record = (rule: string, tactic: string, names: readonly string[], vf: (c: EntityId) => number[], sc: (c: EntityId) => number, pick: EntityId): void => {
+    if (!why) return;
+    const ru = runnerUp(options, pick, sc);
+    why({ kind: "replacement", tactic, rule, options: ru !== undefined ? [whyOption(pick, "chosen", names, vf(pick), sc(pick)), whyOption(ru, "runner-up", names, vf(ru), sc(ru))] : [whyOption(pick, "chosen", names, vf(pick), sc(pick))] });
+  };
   // #1948: branch on the HOH's stored target when we have it; otherwise infer it from the scores (legacy).
   const targetStillUp = target !== undefined ? remaining === target : score(remaining) >= score(ranked[0]!);
-  if (!targetStillUp && target === undefined) return ranked[0]!; // legacy no-stored-target inference: unchanged (a human HOH's nominations, an old save)
+  if (!targetStillUp && target === undefined) { record("legacy-score-inference", "target", NOMINATION_TERM_NAMES, vals, score, ranked[0]!); return ranked[0]!; } // legacy no-stored-target inference: unchanged (a human HOH's nominations, an old save)
   if (!targetStillUp) {
     // #1971: the HOH is naming the REAL target again, so rank by the target-oriented read (threat + bloc + mood + the
     // campaign/memory pushes) WITHOUT the pawn-seat floater/duo pull — a pawn or duo partner must not outrank the HOH's top read.
-    const targetScore = (t: EntityId): number =>
-      nominationScore(hoh, t, rel, mood) + blocTerm(blocs, hoh, t) + (read.campaignPush?.(t) ?? 0) + (read.memoryPush?.(t) ?? 0) + (read.moodPush?.(t) ?? 0) + (read.drivePush?.(t) ?? 0) + (read.beliefPush?.(t) ?? 0) + (read.dealPush?.(t) ?? 0) + (read.pitchPush?.(t) ?? 0);
-    return [...options].reduce((best, c) => (targetScore(c) > targetScore(best) ? c : best), options[0]!);
+    const targetScore = (t: EntityId): number => sumVals(tvals(t));
+    const pick = [...options].reduce((best, c) => (targetScore(c) > targetScore(best) ? c : best), options[0]!);
+    record("target-came-down-new-target", "target", NOMINATION_TARGET_TERM_NAMES, tvals, targetScore, pick);
+    return pick;
   }
-  const partner = duoPartner(remaining, hoh, active, rel);
-  const pawnScore = (c: EntityId): number =>
-    score(c) + S.pawnSeatFloaterBonus * P * floaterRead(c, active, rel) + (c === partner ? S.duoPartnerBonus * P : 0);
-  return ranked.reduce((best, c) => (pawnScore(c) > pawnScore(best) ? c : best), ranked[0]!);
+  const partner = duoPartner(remaining, hoh, active, rel, read.bondOf);
+  const pawnVals = (c: EntityId): number[] => [...vals(c), S.pawnSeatFloaterBonus * P * floaterRead(c, active, rel, read.bondOf), c === partner ? S.duoPartnerBonus * P : 0];
+  const pawnScore = (c: EntityId): number => sumVals(pawnVals(c));
+  const pick = ranked.reduce((best, c) => (pawnScore(c) > pawnScore(best) ? c : best), ranked[0]!);
+  record("target-still-up-new-pawn", "pawn", [...NOMINATION_TERM_NAMES, "pawn-seat-floater", "duo-partner"], pawnVals, pawnScore, pick);
+  return pick;
 }
 
 /** Tally a jury vote: most votes wins; a tie is broken by the last-evicted juror. */

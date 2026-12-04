@@ -7,7 +7,7 @@
 //     corrupt-save 500 or a failing action). The player sees ONE production-voiced line either way;
 //     the raw tool name + backend error (the actionable operator detail) goes to console + OrwellReport
 //     (the /admin/status failure ring), never into the player-visible banner body (MICRO-14/15).
-// Fail-open (if its own fetch fails, it shows the warning), no deps beyond the notice kit.
+// Fail-open (if its own FRONT-END health fetch fails, it shows the warning once the 10 s release grace has passed; an engine outage the front end reports, and the browser's offline event, show at once), no deps beyond the notice kit.
 //
 // #642 (owner add-on): the banner is a first-class OrwellNotice kit consumer — a "system-notice"
 // kind at the "top-banner" placement, so it shares the kit's chrome, ONE dismiss affordance (the
@@ -59,6 +59,26 @@
 
   let _lastReason = "";
 
+  // ORW-406 slice 2 (non-interrupting releases): a front-end restart blips every request for ~5-8 s. A gap that short is not an
+  // outage the player should see, so a FRONT-END failure (non-ok / network error on the health fetch) shows the banner only once it
+  // has lasted GAP_GRACE_MS; the first success clears the clock. An ENGINE outage the front end itself reports (200 + engine:false)
+  // and the browser's own offline event stay immediate - those are real, not a release.
+  const GAP_GRACE_MS = 10000;
+  let _gapSince = 0;       // when the current run of failed health fetches began (0 = healthy)
+  let _gapTimer = null;    // re-probe at the end of the grace so a persisting gap shows without waiting a whole poll
+  // Monotonic clock: a wall-clock step back (NTP, VM resume) must not make a real outage look newer than it is and hold the banner back (review of #2719). `|| 1` keeps 0 meaning healthy.
+  function _monoNow() { try { return (typeof performance !== 'undefined' && performance.now) ? (performance.now() || 1) : Date.now(); } catch (_) { return Date.now(); } }
+  function _gapQuiet() {
+    // true = still inside the grace window: show nothing, and make sure we look again when it ends.
+    const now = _monoNow();
+    if (!_gapSince) _gapSince = now;
+    const left = GAP_GRACE_MS - (now - _gapSince);
+    if (left <= 0) return false;
+    if (!_gapTimer) _gapTimer = setTimeout(() => { _gapTimer = null; refresh(); }, left + 50);
+    return true;
+  }
+  function _gapClear() { _gapSince = 0; if (_gapTimer) { clearTimeout(_gapTimer); _gapTimer = null; } }
+
   // MICRO-14/15/16 — the outage copy stays an HONEST signal but in ONE production voice: no bare
   // "engine"/"app"/"game service" nouns (register break, I9), and NEVER a raw tool name or backend
   // error string in the player-visible body (the sharpest leak — a `recordInteraction: <stack>` in a
@@ -69,6 +89,9 @@
   const _OUTAGE_BODY = "We've lost the live feeds — the show comes back the moment the connection does.";
   const _DEGRADED_TITLE = "Big Brother's having a technical moment.";
   const _DEGRADED_BODY = "Production's on it — hang tight.";
+  // ORW-1083: a paid model provider is out of credit or running low. One plain line for whoever runs the game; the provider and amounts stay on the admin page.
+  const _PROVIDER_TITLE = "Production's running low on credit.";
+  const _PROVIDER_BODY = "A model provider is out of credit or nearly so, so replies may pause until the account is topped up.";
   // AXE-6: a browser-offline event is NOT a production-side outage — reusing the
   // _OUTAGE_* copy told the player "the show is down" when the real, actionable fact is
   // "your own connection dropped." Distinct, correctly-scoped copy for that case.
@@ -131,7 +154,8 @@
     if (_isOffline()) { show("down", _OFFLINE_TITLE, _OFFLINE_BODY); return; }
     try {
       const r = await fetch("/api/orwell/health", { credentials: "same-origin" });
-      if (!r.ok) { show("down", _OUTAGE_TITLE, _OUTAGE_BODY); return; }
+      if (!r.ok) { if (_gapQuiet()) return; show("down", _OUTAGE_TITLE, _OUTAGE_BODY); return; }
+      _gapClear();
       const d = await r.json();
       const busy = !!(d && d.busy === "creating"); // G8: createCharacter in flight
       const reconnecting = !!(d && d.reconnecting); // Issue 1: transient outage being retried
@@ -143,12 +167,14 @@
         // health payload (this banner just mirrors that health poll), so it is not re-beaconed here —
         // and the g11 failure ring is reserved for the fail-open CATCH below, per its contract.
         show("down", _OUTAGE_TITLE, _OUTAGE_BODY);
-      } else if (d.lastError && d.lastError.error) {
+      } else if ((d.lastError && d.lastError.error) || d.integrityRefusal) { // ORW-321: a standing integrity-checkpoint refusal is the same honest 'degraded' signal
         if (busy) { showHolding(); return; } // mid-creation hiccups hold in-fiction too
         // Engine reachable, but a recent call failed — an honest signal in one production voice; the raw
         // tool name + backend error string (MICRO-15) never reach the player banner (they remain on the
         // engine health payload / /admin/status for the operator).
         show("degraded", _DEGRADED_TITLE, _DEGRADED_BODY);
+      } else if (d.providerAlert) {
+        show("degraded", _PROVIDER_TITLE, _PROVIDER_BODY);
       } else {
         hide();
       }
@@ -157,6 +183,7 @@
       if (_isOffline()) { show("down", _OFFLINE_TITLE, _OFFLINE_BODY); return; }
       // The FE route itself failed — surface the most likely truth rather than going silent.
       if (window.OrwellReport) window.OrwellReport.fail("engine-status", "health-fetch", _); // G11: fail open, never silent
+      if (_gapQuiet()) return; // ORW-406: a release-sized gap shows nothing (the failure above is still recorded)
       show("down", _OUTAGE_TITLE, _OUTAGE_BODY);
     }
   }

@@ -80,6 +80,15 @@ export const CASTING_COVERAGE: ReadonlyArray<{ field: keyof CastingIntake; ask: 
 ];
 
 /**
+ * ORW-1176: the player's own age and look. Recorded, merged and echoed like a coverage field, but kept OUT of `CASTING_COVERAGE`
+ * (so `missing`/`next` and every older intake are unchanged). Neither gates `ready` or `finalizable`; both gate `identityOnFile`,
+ * which the front end's automatic finalize waits for, so a season never opens on a player aged 0 with a blank look. The producer
+ * is told to ask (see `renderGameContext`); a player who declines records "unstated" and is never re-asked.
+ */
+export const CASTING_IDENTITY_FIELDS: ReadonlyArray<keyof CastingIntake> = ["playerAge", "playerAppearance"] as const;
+const ALL_SCALAR_FIELDS: ReadonlyArray<keyof CastingIntake> = [...CASTING_COVERAGE.map(({ field }) => field), ...CASTING_IDENTITY_FIELDS];
+
+/**
  * Common synonyms the narration model actually emits for a casting field (issue #1033 / F-1). The
  * model proposes e.g. `name` when the engine field is `playerName`; without an alias the value lands
  * under an unrecognized key and is SILENTLY DROPPED (the intake stays empty, `createCharacter` never
@@ -117,6 +126,13 @@ const CASTING_KEY_ALIASES: Readonly<Record<string, keyof UpdateCastingReq>> = {
   pronouns: "genderPresentation",
   gender: "genderPresentation",
   gender_presentation: "genderPresentation",
+  // ORW-1176: the obvious synonyms for the player's age and look.
+  age: "playerAge",
+  player_age: "playerAge",
+  appearance: "playerAppearance",
+  look: "playerAppearance",
+  looks: "playerAppearance",
+  player_appearance: "playerAppearance",
 } as const;
 
 /**
@@ -159,7 +175,7 @@ export function aliasCastingKeys(req: object): UpdateCastingReq {
 export function mergeCastingUpdate(intake: CastingIntake, rawReq: UpdateCastingReq): CastingIntake {
   const req = aliasCastingKeys(rawReq);
   const next: CastingIntake = { ...intake, interviewNotes: [...intake.interviewNotes] };
-  for (const { field } of CASTING_COVERAGE) {
+  for (const field of ALL_SCALAR_FIELDS) {
     if (field === "interviewNotes") continue;
     const v = req[field];
     if (typeof v === "string" && v.trim().length > 0) next[field] = v.trim().slice(0, CASTING_LIMITS.scalarMax);
@@ -182,7 +198,7 @@ export function mergeCastingUpdate(intake: CastingIntake, rawReq: UpdateCastingR
 export function overwrittenScalars(intake: CastingIntake, rawReq: UpdateCastingReq): string[] {
   const req = aliasCastingKeys(rawReq);
   const hits: string[] = [];
-  for (const { field } of CASTING_COVERAGE) {
+  for (const field of ALL_SCALAR_FIELDS) {
     if (field === "interviewNotes") continue;
     const v = req[field];
     if (typeof v !== "string" || v.trim().length === 0) continue;
@@ -194,7 +210,7 @@ export function overwrittenScalars(intake: CastingIntake, rawReq: UpdateCastingR
 }
 
 /** The recognized casting fields — exactly the `UpdateCastingReq` keys (the coverage set). */
-const CASTING_FIELDS: ReadonlySet<string> = new Set<string>(CASTING_COVERAGE.map(({ field }) => field));
+const CASTING_FIELDS: ReadonlySet<string> = new Set<string>(ALL_SCALAR_FIELDS as readonly string[]);
 
 /**
  * Keys the caller passed that the engine did NOT merge (audit R4-01). A recognized synonym (`name`,
@@ -220,7 +236,7 @@ function captured(intake: CastingIntake, field: keyof CastingIntake): boolean {
  * Where the interview stands. `ready` is the hard gate (a name exists); `missing`/`next` are the
  * engine-ordered coverage still to acquire — the producer follows the engine, not its own memory.
  */
-export function castingStatusOf(intake: CastingIntake, overwrote: string[] = []): CastingStatusView {
+export function castingStatusOf(intake: CastingIntake, overwrote: string[] = [], opts: { askPronouns?: boolean } = {}): CastingStatusView {
   const known: Record<string, string> = {};
   const missing: string[] = [];
   let next: string | null = null;
@@ -234,20 +250,25 @@ export function castingStatusOf(intake: CastingIntake, overwrote: string[] = [])
       if (next === null) next = ask;
     }
   }
+  for (const field of CASTING_IDENTITY_FIELDS) if (captured(intake, field)) known[field] = intake[field] as string;
   const status: CastingStatusView = {
     known,
     missing,
     next,
     ready: captured(intake, "playerName"),
     finalizable: castingFinalizable(intake),
+    identityOnFile: captured(intake, "playerAge") && captured(intake, "playerAppearance"),
   };
   if (overwrote.length > 0) status.overwrote = overwrote;
+  // The player's own pronouns: nothing on file (not even a recorded "unstated" skip) means the producer asks once. Any recorded value,
+  // including the skip, ends the ask for good. Never inferred; the producer asks and the player answers or declines.
+  if (opts.askPronouns && !captured(intake, "genderPresentation")) status.askPronouns = true;
   return status;
 }
 
 /** True when nothing has been captured yet (a fresh interview — nothing to persist or resume). */
 export function intakeIsEmpty(intake: CastingIntake): boolean {
-  return CASTING_COVERAGE.every(({ field }) => !captured(intake, field));
+  return ALL_SCALAR_FIELDS.every((field) => !captured(intake, field));
 }
 
 /**
@@ -312,7 +333,7 @@ export interface DossierForCoherence {
   demeanor?: string;
   distinguishingMark?: string;
   /** The structured physical facet — its free-text members are self-referential too. */
-  physicalCharacteristics?: { distinguishingMark?: string; facialFeatures?: string; hair?: string; heightBuild?: string };
+  physicalCharacteristics?: { distinguishingMark?: string; facialFeatures?: string; hair?: string; heightBuild?: string; photoHair?: string; onCamera?: string };
   /** Third-party-prone prose — scanned only for age/year-span coherence, NOT hard pronoun rejection. */
   biography?: string;
   background?: string;
@@ -349,23 +370,108 @@ const TENS_WORDS: Readonly<Record<string, number>> = {
   ten: 10, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
 };
 
-/** Extract every year-span count a biography states ("spent thirty years", "3 years", "a decade"). */
-function statedYearSpans(text: string): number[] {
+/**
+ * ORW-145 — a sentence whose SUBJECT is a relative ("His parents spent thirty years building a company", "Her
+ * family has lived on the same street for decades") states the relative's span, not the houseguest's.
+ */
+const RELATIVE_SUBJECT_RE =
+  /^\W*(?:(?:and|but|so|then)\s+)?(?:her|his|their|my|our)\s+(?:[a-z'-]+\s+){0,2}?(?:parents|family|mother|father|mom|mum|dad|grandparents|grandmother|grandfather|grandma|grandpa|uncles?|aunts?|brothers?|sisters?|siblings|husband|wife|partner|cousins?|relatives)\b/i;
+
+/**
+ * Extract every year-span count a biography states about the HOUSEGUEST ("spent thirty years", "3 years", "a
+ * decade"). ORW-145: an attributive age ("a 40-year-old diner", "decades-old") describes a thing, and a sentence
+ * whose subject is a relative states the relative's span, so neither counts. A predicative "40 years old" still
+ * counts (it is usually the houseguest's own age).
+ */
+function statedYearSpans(text: string, vocation?: string): number[] {
   const spans: number[] = [];
-  const lower = text.toLowerCase();
-  const digitRe = /(\d{1,3})[\s-]+years?\b/g;
-  for (let m = digitRe.exec(lower); m; m = digitRe.exec(lower)) spans.push(parseInt(m[1]!, 10));
-  const wordRe = /\b(ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+years?\b/g;
-  for (let m = wordRe.exec(lower); m; m = wordRe.exec(lower)) spans.push(TENS_WORDS[m[1]!]!);
-  const decadeRe = /\b(a|one)\s+decade\b/g;
-  for (let m = decadeRe.exec(lower); m; m = decadeRe.exec(lower)) spans.push(10);
-  const decadesRe = /\bdecades\b/g;
-  if (decadesRe.test(lower)) spans.push(20);
+  for (const sentence of splitSentences(text)) spans.push(...sentenceYearSpans(sentence, vocation));
   return spans;
 }
 
-/** A grandparent self-reference implausible for a young houseguest. */
-const GRANDPARENT_RE = /\bgrand(mother|father|ma|pa|parent|kids?|children)\b/i;
+/**
+ * ORW-430: a sentence names another person or role (a relative, a boss, a customer), so a span in it is that
+ * person's, not the houseguest's ("her father has run the diner for thirty years"). Mirrors the front end's
+ * `_OTHER_PERSON_RE`; the houseguest's OWN vocation words do not count as another person (a "coach" who is a coach).
+ */
+const OTHER_PERSON_WORD_RE =
+  /\b(?:mother|mom|mum|mama|father|dad|papa|sister|brother|sibling|wife|husband|spouse|partner|fianc[eé]e?|boyfriend|girlfriend|ex|daughter|son|kids?|child|children|aunt|uncle|cousin|niece|nephew|grandmother|grandfather|grandma|grandpa|grandparents?|parents?|twin|friend|best friend|roommate|neighbou?r|boss|manager|coach|mentor|teacher|professor|student|clients?|customers?|patients?|crew|team|colleagues?|coworkers?|rivals?|family|someone|girls|boys|men|women|guys)\b/i;
+/** A span count: digits, a tens word or "a decade". */
+const SPAN_COUNT = "(?:\\d{1,3}|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|a\\s+decade|one\\s+decade|decades)";
+/**
+ * A span that measures a THING's age ("a diner open thirty years", "in business thirty years", "thirty years of
+ * history"). The thing wording must sit right next to the count, so a houseguest's "thirty years standing at the
+ * counter" or a stray "history" elsewhere in the clause does not hide a real contradiction (review of #2742).
+ */
+const THING_SPAN_RE = new RegExp(
+  `\\b(?:open|opened|founded|established|in\\s+business|been\\s+around|operated|operating|standing)\\s+(?:for\\s+)?(?:about\\s+|nearly\\s+|almost\\s+|over\\s+|more\\s+than\\s+)?${SPAN_COUNT}\\b`
+  + `|\\b${SPAN_COUNT}[\\s-]+years?\\s+(?:of\\s+(?:history|tradition)|in\\s+business)\\b`
+  + `|\\b(?:founded|established|opened)\\s+(?:\\w+\\s+){0,3}?${SPAN_COUNT}[\\s-]+years?\\s+ago\\b`,
+  "i",
+);
+/** "all 22 years of her life": the span IS the houseguest's age, said as a lifetime. */
+const LIFETIME_RE = /\byears?\s+of\s+(?:her|his|their|my)\s+(?:whole\s+)?life\b|\b(?:her|his|their)\s+whole\s+life\b|\ball\s+(?:her|his|their)\s+life\b/i;
+
+function splitSentences(text: string): string[] {
+  return text.split(/(?<=[.!?])\s+/);
+}
+
+function plainlyAboutHouseguest(sentence: string, vocation?: string): boolean {
+  let s = sentence;
+  // The houseguest's OWN vocation words are not another person, except after a possessive ("her teacher" is someone
+  // else even when she is a teacher herself; review of #2742).
+  for (const w of (vocation ?? "").toLowerCase().match(/[a-z']{3,}/g) ?? []) {
+    s = s.replace(new RegExp(`(\\b(?:her|his|their|my|our|your)\\s+(?:[a-z'-]+\\s+)?)?\\b${w}\\b`, "gi"), (m, poss) => (poss ? m : " "));
+  }
+  return !OTHER_PERSON_WORD_RE.test(s) && !RELATIVE_SUBJECT_RE.test(sentence);
+}
+
+function sentenceYearSpans(sentence: string, vocation?: string): number[] {
+  // Clause by clause: "After her parents divorced, she spent thirty years in Ohio" has the houseguest's own span in
+  // its second clause, while "her father has run the diner for thirty years" is one clause about someone else.
+  const spans: number[] = [];
+  for (const clause of sentence.split(/[,;\u2014]/)) {
+    if (!plainlyAboutHouseguest(clause, vocation) || THING_SPAN_RE.test(clause) || LIFETIME_RE.test(clause)) continue;
+    const lower = clause.toLowerCase();
+    const digitRe = /(\d{1,3})[\s-]+years?\b(?!-old)/g;
+    for (let m = digitRe.exec(lower); m; m = digitRe.exec(lower)) spans.push(parseInt(m[1]!, 10));
+    const wordRe = /\b(ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-]+years?\b(?!-old)/g;
+    for (let m = wordRe.exec(lower); m; m = wordRe.exec(lower)) spans.push(TENS_WORDS[m[1]!]!);
+    const decadeRe = /\b(a|one)\s+decade\b(?!-old)/g;
+    for (let m = decadeRe.exec(lower); m; m = decadeRe.exec(lower)) spans.push(10);
+    const decadesRe = /\bdecades\b(?!-old)/g;
+    if (decadesRe.test(lower)) spans.push(20);
+  }
+  return spans;
+}
+
+/**
+ * A grandparent SELF-reference implausible for a young houseguest. ORW-145: a grandparent word after a possessive
+ * ("her grandmother", "his grandfather's farm", "her great-grandmother") names a RELATIVE, so it is not one;
+ * "grandkids" / "grandchildren" always make the houseguest the grandparent.
+ */
+const GRANDPARENT_WORD_RE =
+  /\b((?:her|his|their|my|our|your)\s+(?:(?:late|beloved|own|dear)\s+|great-)*(?:(?!(?:as|of|to|and|for|with|a|an|the|is|was)\b)[a-z'-]+\s+){0,2})?grand(mother|father|ma|pa|parent|kids?|children)\b/gi;
+function grandparentSelfReference(text: string): boolean {
+  for (const m of text.matchAll(GRANDPARENT_WORD_RE)) {
+    const kind = m[2]!.toLowerCase();
+    if (kind === "kid") {
+      // ORW-356: a SINGULAR "grandkid" in the "the only grandkid of a piano teacher" shape names the houseguest as
+      // the GRANDCHILD (the grandparent is the other party), not as a grandparent. The plural ("grandkids" /
+      // "grandchildren") and a bare "has a grandkid" still make the houseguest the grandparent.
+      const at = m.index ?? 0;
+      const after = text.slice(at + m[0].length);
+      const before = text.slice(Math.max(0, at - 40), at + (m[1]?.length ?? 0));
+      // ORW-501 (review 4576094204): "has a grandkid of his own" and "spoils the only grandkid" still make the houseguest the grandparent; only the grandchild shapes pass.
+      if (/^\s+of\s+(?:his|her|their|my|our|your)\s+own\b/i.test(after) || /\b(?:has|have|had|spoils?|dotes?\s+on|raises?|babysits?|adores?|loves?)\s+(?:a\s+|an\s+|the\s+)?(?:\w+\s+)?$/i.test(before)) return true;
+      if (/^\s+of\b/i.test(after) || /\bthe\s+(?:only|youngest|eldest|oldest|first|favou?rite|last)\s+$/i.test(before)) continue;
+      return true;
+    }
+    if (kind === "kids" || kind === "children") return true;
+    if (!m[1]) return true;
+  }
+  return false;
+}
 /** Below this age a grandparent self-reference is treated as a hard contradiction. */
 const GRANDPARENT_MIN_AGE = 34;
 
@@ -376,6 +482,34 @@ function significantWords(s: string): Set<string> {
     s.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter((w) => w.length > 2 && !stop.has(w)),
   );
 }
+
+/** The indexes of the sentences that break the age rules, and the first offending span. Pure. */
+function offendingStorySentences(text: string, age: number, vocation?: string): { indexes: number[]; span?: number; grandparent: boolean } {
+  const indexes: number[] = [];
+  let span: number | undefined;
+  let grandparent = false;
+  splitSentences(text).forEach((sentence, i) => {
+    const over = sentenceYearSpans(sentence, vocation).find((n) => n >= age);
+    const grand = age < GRANDPARENT_MIN_AGE && grandparentSelfReference(sentence);
+    if (over !== undefined && span === undefined) span = over;
+    if (grand) grandparent = true;
+    if (over !== undefined || grand) indexes.push(i);
+  });
+  return { indexes, span, grandparent };
+}
+
+/**
+ * ORW-430: mend a biography or background that broke an age rule by dropping ONLY the offending sentences (the rest
+ * is a correct story). Returns undefined when too little is left to be a story (the caller clears the field and the
+ * card counts as not authored). No text is invented.
+ */
+export function dropOffendingStorySentences(text: string, age: number, vocation?: string): string | undefined {
+  const { indexes } = offendingStorySentences(text, age, vocation);
+  if (indexes.length === 0) return text;
+  const kept = splitSentences(text).filter((_, i) => !indexes.includes(i)).join(" ").trim();
+  return kept.length >= STORY_MIN_KEPT_CHARS ? kept : undefined;
+}
+const STORY_MIN_KEPT_CHARS = 40;
 
 /**
  * Validate one assembled dossier for INTERNAL coherence against the pinned `genderPresentation` spine
@@ -402,6 +536,9 @@ export function validateDossierCoherence(d: DossierForCoherence): DossierCoheren
     ["physicalCharacteristics.facialFeatures", d.physicalCharacteristics?.facialFeatures],
     ["physicalCharacteristics.hair", d.physicalCharacteristics?.hair],
     ["physicalCharacteristics.heightBuild", d.physicalCharacteristics?.heightBuild],
+    // ORW-380 look lines the portrait prompt reads: a wrong-gender pronoun here reaches the portrait (review of #2665)
+    ["physicalCharacteristics.photoHair", d.physicalCharacteristics?.photoHair],
+    ["physicalCharacteristics.onCamera", d.physicalCharacteristics?.onCamera],
   ];
   let anyMasc = false;
   let anyFem = false;
@@ -454,17 +591,14 @@ export function validateDossierCoherence(d: DossierForCoherence): DossierCoheren
     contradictions.push({ field, rule: "self-referential binary pronoun contradicts genderPresentation 'nonbinary'", severity: "soft" });
   }
 
-  // (ii) Age vs biography year-spans + grandparent self-reference.
-  const bioText = [d.biography, d.background].filter((s): s is string => typeof s === "string" && s.length > 0).join(" ");
-  if (bioText && typeof d.age === "number" && Number.isFinite(d.age)) {
-    for (const span of statedYearSpans(bioText)) {
-      if (span >= d.age) {
-        contradictions.push({ field: "biography", rule: `states a ${span}-year span at age ${d.age}`, severity: "hard" });
-        break;
-      }
-    }
-    if (d.age < GRANDPARENT_MIN_AGE && GRANDPARENT_RE.test(bioText)) {
-      contradictions.push({ field: "biography", rule: `grandparent self-reference at age ${d.age}`, severity: "hard" });
+  // (ii) Age vs biography year-spans + grandparent self-reference. ORW-430: judged per field (biography,
+  // background), and only on sentences plainly about the houseguest, so a correct biography is never flagged.
+  if (typeof d.age === "number" && Number.isFinite(d.age)) {
+    for (const [field, text] of [["biography", d.biography], ["background", d.background]] as const) {
+      if (typeof text !== "string" || !text) continue;
+      const bad = offendingStorySentences(text, d.age, d.vocation);
+      if (bad.span !== undefined) contradictions.push({ field, rule: `states a ${bad.span}-year span at age ${d.age}`, severity: "hard" });
+      if (bad.grandparent) contradictions.push({ field, rule: `grandparent self-reference at age ${d.age}`, severity: "hard" });
     }
   }
 
@@ -580,6 +714,11 @@ export function repairDossierCoherence<T extends DossierForCoherence>(d: T): { r
       if (pc && typeof pc === "object") {
         out.physicalCharacteristics = { ...(pc as Record<string, unknown>), distinguishingMark: undefined };
       }
+      continue;
+    }
+    // ORW-430: a biography or background that broke an age rule keeps its correct sentences.
+    if ((field === "biography" || field === "background") && typeof out[field] === "string" && typeof d.age === "number") {
+      out[field] = dropOffendingStorySentences(out[field] as string, d.age, d.vocation);
       continue;
     }
     if (field.includes(".")) {

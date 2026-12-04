@@ -36,7 +36,6 @@ Run: cd frontend && .venv/bin/python -m pytest tests/test_985_render_order_and_e
 """
 
 import os
-import socket
 import subprocess
 import sys
 import tempfile
@@ -44,6 +43,8 @@ import time
 import urllib.request
 
 import pytest
+
+from _settle import app_ready
 
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -124,12 +125,7 @@ def test_stall_watchdog_stays_disabled():
 # Runtime — drive the REAL helpers in headless chromium.
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+from _ports import free_port as _free_port  # ORW-414: one shared free-port helper
 
 
 def _boot(env, port):
@@ -139,14 +135,14 @@ def _boot(env, port):
         stdout=open(f"/tmp/fe-985-{port}.log", "w"), stderr=subprocess.STDOUT,
     )
     base = f"http://127.0.0.1:{port}"
-    for _ in range(120):
+    for _ in range(600):  # ORW-414: poll every 0.2 s (same 120 s budget) so a ready server is noticed at once
         if proc.poll() is not None:
             raise RuntimeError(f"uvicorn exited early; see /tmp/fe-985-{port}.log")
         try:
             urllib.request.urlopen(base + "/openapi.json", timeout=2)
             return proc, base
         except Exception:
-            time.sleep(1)
+            time.sleep(0.2)
     proc.terminate()
     raise RuntimeError("server never became ready")
 
@@ -185,7 +181,7 @@ def _new_page(pw, app):
         pytest.skip(f"chromium unavailable: {e}")
     page = browser.new_page()
     page.goto(app + "/", wait_until="load", timeout=30000)
-    page.wait_for_timeout(3500)  # module graph + async init
+    app_ready(page, names=("chatModule", "sessionModule"))
     return browser, page
 
 
@@ -382,3 +378,25 @@ def test_bug2_clean_empty_turn_renders_retry(_app):
     assert result["hasRetryBtn"], "the empty-turn recourse must include a clickable Retry button"
     assert result["retryBtnText"] == "Retry", f"the button must read 'Retry', got {result['retryBtnText']!r}"
     assert "retry" in (result["noteText"] or "").lower(), "the empty-turn note must invite a retry"
+
+
+def test_orw502_retry_holder_is_dropped_once_the_server_answered():
+    """ORW-502 (retro thread 4535725357): a dropped stream's Retry holder is carried across a rebuild only while the server log still ends on the player's message; once it ends on an assistant answer the
+    holder is stale. Source-pinned (the repo convention for this seam); the rule itself is the exported pure helper."""
+    js = _read("static/js/chatReconcile.js")
+    assert "export function _retryHolderSuperseded(el, visible)" in js
+    assert "!_retryHolderSuperseded(el, visible)" in js and "last.role === 'assistant'" in js
+    # review of #2839: run the real helper, not just grep it
+    import json as _json, re as _re, shutil as _shutil, subprocess as _sp
+    node = _shutil.which("node")
+    if node is None:
+        return
+    m = _re.search(r"export function _retryHolderSuperseded\(el, visible\) \{.*?\n  \}\n", js, _re.S)
+    assert m, "the helper must stay a plain top-level function"
+    prog = ("const f = (" + m.group(0).replace("export function _retryHolderSuperseded", "function") + ");"
+            "const holder = { querySelector: () => ({}) };"
+            "const ans = f(holder, [{role:'user'},{role:'assistant'}]), asked = f(holder, [{role:'user'}]), plain = f({ querySelector: () => null }, [{role:'assistant'}]);"
+            "process.stdout.write(JSON.stringify([ans, asked, plain]));")
+    res = _sp.run([node, "-e", prog], capture_output=True, text=True, timeout=60)
+    assert res.returncode == 0, res.stderr
+    assert _json.loads(res.stdout) == [True, False, False]

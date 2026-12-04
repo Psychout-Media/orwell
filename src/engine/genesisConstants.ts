@@ -243,17 +243,26 @@ export const GENESIS_AMPLIFIED_SPAN = 2; // 4 or 5 amplified per cast (owner: gu
 
 // ── The seeded AGE CURVE (owner casting-craft upgrade — a real-world cast age distribution) ──────────
 /**
- * A believable BB age spread: a young-skewing cast that EXPLICITLY fills the 27–45 middle (the zone the
- * un-tuned cast left empty). Each band is `[lo, hi]` with a target `count` for a 15-NPC cast; the counts
- * sum to the cast size (padded/trimmed for other sizes), then shuffled onto slots. The model picks the
- * exact integer age inside the band AND a given name from that birth ERA.
+ * ORW-480: the REAL age distribution of reality-competition casts. Each stratum is `[lo, hi]` with the number of contestants in it, counted
+ * from the Wikipedia season pages of American Big Brother (seasons 11 to 26) and Survivor (36 to 39, 41 to 48): 28 casts, 465 contestants
+ * aged 21 or more (the engine's eligibility floor; 8 younger left out). The counts are the file `castAges.json` (sources listed there; a test
+ * pins this table to it). Every slot DRAWS its stratum independently at those frequencies (not a fixed count per band), so the oldest person
+ * of a cast varies the way real casts do: mostly the forties, often the fifties, now and then the sixties. The exact age is then drawn
+ * uniformly inside the stratum (the writer's age proposal never moves it) and the writer picks a given name from that birth ERA.
  */
 export interface GenesisAgeBand { lo: number; hi: number; count: number; }
 export const GENESIS_AGE_BANDS: readonly GenesisAgeBand[] = [
-  { lo: 21, hi: 26, count: 4 },
-  { lo: 27, hi: 33, count: 5 },
-  { lo: 34, hi: 45, count: 4 },
-  { lo: 46, hi: 60, count: 2 },
+  { lo: 21, hi: 23, count: 61 },
+  { lo: 24, hi: 26, count: 108 },
+  { lo: 27, hi: 29, count: 90 },
+  { lo: 30, hi: 32, count: 73 },
+  { lo: 33, hi: 35, count: 38 },
+  { lo: 36, hi: 39, count: 28 },
+  { lo: 40, hi: 44, count: 31 },
+  { lo: 45, hi: 49, count: 19 },
+  { lo: 50, hi: 54, count: 10 },
+  { lo: 55, hi: 59, count: 5 },
+  { lo: 60, hi: 70, count: 2 },
 ];
 
 // ── The CASTING-ROLE vocabulary + quota (owner casting-craft upgrade) ────────────────────────────────
@@ -311,7 +320,7 @@ export const GENESIS_CASTING_ROLES: readonly GenesisCastingRole[] = [
   { role: "loyalist", archetype: "loyalist", cerebral: false, physical: false,
     note: "rides for their ride-or-die to a fault, loyalty over logic" },
   { role: "superfan gamebot", archetype: "analyst", cerebral: true, physical: false,
-    note: "an over-studied superfan who quotes past seasons and over-plays their BB knowledge" },
+    note: "an over-studied superfan who quotes past seasons and over-plays their show knowledge" },
 ];
 
 /** Cap for ANY single casting role across the cast (owner: cap any archetype at 2). */
@@ -339,7 +348,7 @@ export const GENESIS_ACCENT_FRACTION: { min: number; max: number } = { min: 0.2,
  * seeded, deterministic LOOK LANE per slot — a small minority of slots (`GENESIS_INK_MIN`..`+SPAN`)
  * are the cast's visibly-tattooed contingent (a real BB cast has ~2-4/16), every other slot is
  * explicitly no-visible-ink and carries a suggested distinguishing feature drawn from a wide pool
- * (scars / freckles / glasses / jewelry / teeth / nothing-notable). Dealt on its own dedicated
+ * (freckles / glasses / jewelry / dimples / nothing-notable; ORW-388: no scars, birthmarks or teeth, the portrait cannot hold them). Dealt on its own dedicated
  * side-stream (`:genesis:looks` — the #338 RNG-isolation lesson), mirrored byte-for-byte by the FE.
  * Steering only (open set — the model may write the feature in its own words); never a validator.
  */
@@ -347,12 +356,12 @@ export const GENESIS_INK_MIN = 2;
 export const GENESIS_INK_SPAN = 2; // 2-4 visibly-tattooed slots per cast
 export const GENESIS_LOOK_FEATURES: readonly string[] = [
   "wire-rimmed glasses",
-  "a faint scar with a story behind it",
+  "high cheekbones",
   "freckles",
-  "a gap-toothed grin",
-  "a birthmark",
+  "a strong jawline",
+  "thick expressive eyebrows",
   "deep dimples",
-  "a chipped front tooth",
+  "bright, wide-set eyes",
   "a distinctive piece of everyday jewelry",
   "laugh lines",
   "a beauty mark",

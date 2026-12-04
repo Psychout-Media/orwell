@@ -39,7 +39,10 @@
   let _pollDelay = POLL_MS; // recomputed from the freshest roster counters after every render
   let _imagesAvailable = false;
 
+  // ORW-165: roster/status come from the shared game-state store (one fetch + one snapshot for every panel).
   async function getJSON(url) {
+    const kind = { "/api/orwell/roster": "roster", "/api/orwell/status": "status", "/api/orwell/state": "state" }[url];
+    if (kind) return window.OrwellGame.get(kind);
     const r = await fetch(url, { credentials: "same-origin" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     return r.json();
@@ -81,13 +84,11 @@
     const btn = ensureButton();
     if (!btn) return;
     try {
-      const r = await fetch("/api/orwell/state", { credentials: "same-origin" });
+      const st = await window.OrwellGame.get("state"); // ORW-165: the shared store's snapshot (non-ok rejects => the catch leaves the button as is)
       // L15: a 5xx/non-ok is a TRANSIENT engine hiccup (e.g. the per-user queue is busy
       // committing portraits) — leave the button as it is. Only a definitive, parseable
       // state answers the live/not-live question; an unreadable one never hides the cast or
       // closes an open panel (which is what made generation look like a dropped connection).
-      if (!r.ok) return;
-      const st = await r.json();
       if (!st || typeof st.started !== "boolean") return; // ambiguous → leave as-is
       const live = !!st.started;
       btn.style.display = live ? "" : "none";
@@ -157,6 +158,24 @@
           text-align: center; cursor: pointer; border-radius: 10px; padding: .1rem;
           transition: background-color .15s ease;
         }
+        /* ORW-359: the small expand button in the photo's top-right corner (opens the full-size
+           viewer without opening the dossier). The button is the 44px tap target; the visible
+           chip inside it is smaller. */
+        #orwell-cast .oc-hg { position: relative; }
+        #orwell-cast .oc-expand {
+          position: absolute; top: 2px; right: 2px; z-index: 2; width: 44px; height: 44px;
+          min-width: 44px; min-height: 44px; padding: 0; margin: 0; border: 0; background: transparent;
+          display: flex; align-items: flex-start; justify-content: flex-end; cursor: zoom-in;
+          color: #fff; -webkit-tap-highlight-color: transparent;
+        }
+        #orwell-cast .oc-expand[hidden] { display: none; }
+        #orwell-cast .oc-expand .oc-expand-chip {
+          width: 26px; height: 26px; margin: 5px; border-radius: 8px; display: flex;
+          align-items: center; justify-content: center; background: rgba(0,0,0,.55);
+          box-shadow: 0 0 0 1px rgba(255,255,255,.35);
+        }
+        #orwell-cast .oc-expand:hover .oc-expand-chip { background: rgba(0,0,0,.75); }
+        #orwell-cast .oc-expand:focus-visible { outline: 2px solid var(--ow-ios-blue, #0a84ff); outline-offset: -2px; border-radius: 10px; }
         #orwell-cast .oc-hg:hover, #orwell-cast .oc-hg:focus-visible {
           background: rgba(255,255,255,.06);
         }
@@ -227,11 +246,23 @@
         @media (max-width: 768px) {
           #orwell-cast .oc-portrait.oc-portrait-ph { max-width: min(88px, 26vw); margin-inline: auto; }
         }
+        /* ORW-1337 (casting in the background, stage 2): a face still being shot reads as IN PROGRESS, not broken:
+           the designed monogram stays, softly pulsing, with a small "Developing" tag. Reduced motion: no pulse. */
+        #orwell-cast .oc-portrait.oc-developing .oc-monogram { animation: ocDeveloping 2.4s ease-in-out infinite; }
+        @keyframes ocDeveloping { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
+        @media (prefers-reduced-motion: reduce) { #orwell-cast .oc-portrait.oc-developing .oc-monogram { animation: none; } }
+        #orwell-cast .oc-developing-tag {
+          position: absolute; left: 50%; bottom: .35rem; transform: translateX(-50%);
+          padding: .05rem .4rem; border-radius: 999px; font-size: .62rem; letter-spacing: .04em;
+          background: rgba(0, 0, 0, .55); color: #fff; white-space: nowrap; pointer-events: none;
+        }
         #orwell-cast .oc-name { margin-top: .35rem; font-size: .78rem; line-height: 1.25; word-break: break-word; }
         #orwell-cast .oc-name b { color: var(--fg, #9cdef2); }
         #orwell-cast .oc-status {
           margin-top: .15rem; font-size: var(--fs-2xs); letter-spacing: .04em; opacity: .65; text-transform: uppercase;
         }
+        /* ORW-343: the mood word as the player LAST SAW it - small, plain, never a number or a cause. */
+        #orwell-cast .oc-mood { margin-top: .1rem; font-size: var(--fs-2xs); font-style: italic; opacity: .75; }
         #orwell-cast .oc-hg.oc-out { opacity: .5; }
         /* L16: the ONLY monochrome state is EVICTION. An active OR jury houseguest
            keeps full-color portrait; an evicted one renders grayscale/monotone.
@@ -423,6 +454,34 @@
 
   const _cards = new Map(); // roster id → { el, holder, nameB, statusEl, name, status, portrait }
 
+  // ORW-641 ORDER-BEGIN — the cast wall's order, a PURE function of public facts only (the roster
+  // card's status + public eviction place, and the ceremony roles from the status board). In the house:
+  // HOH, then the veto holder, then the nominees, then everyone else A-Z by first name. A houseguest
+  // holding two roles is placed once, at the highest. Departed (jury or evicted) go last, the most
+  // recently evicted first. The DOM order is the order (no CSS reordering).
+  function orderRoster(roster, roles) {
+    const rank = { hoh: 0, veto: 1, nominee: 2 };
+    const key = (hg) => (hg && hg.id != null && hg.id !== "" ? String(hg.id) : String((hg && hg.name) || ""));
+    const first = (hg) => String((hg && hg.name) || "").trim().split(/\s+/)[0].toLowerCase();
+    const gone = (hg) => !!(hg && hg.status && hg.status !== "active");
+    const roleOf = (hg) => { const r = roles || {}; return r[key(hg)] || r[hg && hg.name] || null; };
+    const seq = (hg) => (hg && Number.isFinite(hg.evictedSeq) ? hg.evictedSeq : -1);
+    const tier = (hg) => (gone(hg) ? 4 : (rank[roleOf(hg)] ?? 3));
+    return (Array.isArray(roster) ? roster : []).map((hg, i) => ({ hg, i })).sort((a, b) => {
+      const ta = tier(a.hg), tb = tier(b.hg);
+      if (ta !== tb) return ta - tb;
+      if (ta === 4) { const d = seq(b.hg) - seq(a.hg); if (d) return d; }
+      else if (ta === 3) {
+        const f = first(a.hg).localeCompare(first(b.hg));
+        if (f) return f;
+        const n = String(a.hg.name || "").toLowerCase().localeCompare(String(b.hg.name || "").toLowerCase());
+        if (n) return n;
+      }
+      return a.i - b.i;
+    }).map((x) => x.hg);
+  }
+  // ORW-641 ORDER-END
+
   // J2-15: a stable hue (0–359) from the houseguest's NAME only — public, Vault-free, and the
   // same on every render so a card's placeholder tint never flickers between polls. A small FNV-ish
   // string hash keeps it deterministic without pulling in any dependency.
@@ -436,6 +495,8 @@
     return h % 360;
   }
 
+
+
   function cardKey(hg) {
     // The roster route always sets a stable `id` (player → engine id or "player";
     // NPC → engine id or name); the name fallback here is purely defensive.
@@ -448,6 +509,7 @@
     // the same src is never re-assigned, so a loaded face never reloads.
     entry.portrait = url || null;
     entry.holder.textContent = "";
+    if (entry.expandBtn) entry.expandBtn.hidden = true; // ORW-359: nothing to enlarge without a photo; ORW-437: nor before it has decoded (shown in reveal())
     // J2-15: until a portrait (0051) backfills, a single shared 👤 silhouette made the
     // "meet 15 distinct people" payoff read as interchangeable placeholders. Render a
     // per-houseguest monogram instead — the name's initial over a deterministic tint
@@ -494,6 +556,7 @@
     // shows through) and turns visible only once its bytes decoded, so neither the empty
     // pending box, the alt text, nor the broken-image glyph ever paints as the tile.
     img.className = "oc-img-pending";
+    entry.portraitImg = img; // ORW-437: the img now in the holder; a stale img of an earlier url (A to B to A) must not unhide the expand button
     // Photo decoded ⇒ the monogram loading-base retires (one face per card — the
     // browser-smoke "no placeholder glyph on provider-on cards" gate). Idempotent:
     // a url re-transition may have already wiped the holder before a timer fires.
@@ -502,6 +565,7 @@
     const reveal = () => {
       if (revealed) return; // load can follow a synchronous cache-hot reveal — run once
       revealed = true;
+      if (entry.expandBtn && entry.portrait === url && entry.portraitImg === img) entry.expandBtn.hidden = false; // ORW-437: the photo is on screen now
       img.classList.remove("oc-img-pending");
       if (justLanded) {
         // The G22 arrival fade (reduced-motion guarded in the CSS above); drop the
@@ -534,6 +598,22 @@
     syncBadge(entry); // M2-2: the role badge composites on portraits and monograms alike
   }
 
+  // ORW-1337: the "developing" state. A houseguest with no photo yet, while the cast's photos are still being shot,
+  // keeps the designed monogram with a "Developing" tag (in progress, never a broken image). It is DOM-only state the
+  // render loop re-syncs every poll; setPortrait clears the holder, so the tag never outlives the photo landing.
+  function syncDeveloping(entry, on) {
+    if (!entry || !entry.holder) return;
+    const tag = entry.holder.querySelector(".oc-developing-tag");
+    const want = !!on && !entry.portrait;
+    entry.holder.classList.toggle("oc-developing", want);
+    if (!want) { if (tag) tag.remove(); return; }
+    if (tag) return;
+    const t = document.createElement("span");
+    t.className = "oc-developing-tag";
+    t.textContent = "Developing";
+    entry.holder.appendChild(t);
+  }
+
   // M2-2: one badge slot per card, bottom-right of the portrait holder. Role precedence and
   // markup come from the shared kit; this only reconciles the DOM to entry.role.
   function syncBadge(entry) {
@@ -548,6 +628,14 @@
       window.OrwellMonogram.ensureCss();
       entry.holder.insertAdjacentHTML("beforeend", window.OrwellMonogram.badgeSvg(role));
     }
+  }
+
+  /** ORW-343: show the last-seen mood word, or hide the row. A word only (the engine never sends a number or a cause); anything else is ignored, never rendered. */
+  function setMood(row, word) {
+    const w = typeof word === "string" ? word.trim() : "";
+    row.textContent = w && w.length <= 40 ? w : "";
+    row.hidden = !row.textContent;
+    row.title = row.textContent ? "Last seen: " + row.textContent : "";
   }
 
   function makeCard(hg) {
@@ -570,11 +658,24 @@
     statusEl.className = "oc-status";
     statusEl.textContent = statusLabel(hg.status);
     statusEl.hidden = !statusEl.textContent; // M2-2: no empty caption row
+    // ORW-343: the mood word as the player last saw it (the engine sends it only for an active houseguest the player has shared a room with); nothing renders without it.
+    const moodEl = document.createElement("div");
+    moodEl.className = "oc-mood";
+    setMood(moodEl, hg.lastSeenMood);
     card.appendChild(holder);
+    // ORW-359: the expand button. Its own tap opens the full-size photo viewer and is stopped
+    // here, so a plain tile tap (anywhere else) still opens the dossier.
+    const expandBtn = document.createElement("button");
+    expandBtn.type = "button";
+    expandBtn.className = "oc-expand";
+    expandBtn.hidden = true;
+    expandBtn.innerHTML = "<span class='oc-expand-chip' aria-hidden='true'><svg width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><polyline points='15 3 21 3 21 9'/><polyline points='9 21 3 21 3 15'/><line x1='21' y1='3' x2='14' y2='10'/><line x1='3' y1='21' x2='10' y2='14'/></svg></span>";
+    card.appendChild(expandBtn);
     card.appendChild(nameEl);
     card.appendChild(statusEl);
+    card.appendChild(moodEl);
     const entry = {
-      el: card, holder, nameB, statusEl,
+      el: card, holder, nameB, statusEl, moodEl, expandBtn,
       id: cardKey(hg),
       name: hg.name == null ? "" : String(hg.name),
       status: hg.status || "active",
@@ -594,7 +695,15 @@
     };
     card.addEventListener("click", openDossier);
     card.addEventListener("keydown", (e) => {
+      if (e.target !== card) return; // ORW-359: Enter/Space on the nested expand button is its own
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDossier(); }
+    });
+    const syncExpandLabel = () => expandBtn.setAttribute("aria-label", "View photo of " + (entry.name || "houseguest"));
+    syncExpandLabel();
+    entry.syncExpandLabel = syncExpandLabel;
+    expandBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (window.OrwellPortraitViewer) window.OrwellPortraitViewer.open(entry.id, expandBtn, { name: entry.name, portrait: entry.portrait, status: entry.status });
     });
     // First paint of a brand-new card: no fade — the fade marks a portrait ARRIVING
     // on a card the player is already looking at.
@@ -611,10 +720,12 @@
       entry.statusEl.textContent = statusLabel(hg.status);
       entry.statusEl.hidden = !entry.statusEl.textContent; // M2-2
     }
+    if (entry.moodEl) setMood(entry.moodEl, hg.lastSeenMood);
     const name = hg.name == null ? "" : String(hg.name);
     if (name !== entry.name) {
       entry.name = name; entry.nameB.textContent = name;
       entry.el.setAttribute("aria-label", "Open " + (name || "houseguest") + "'s dossier");
+      if (entry.syncExpandLabel) entry.syncExpandLabel();
     }
     const url = hg.portrait || null;
     if (url !== entry.portrait) setPortrait(entry, url, !!url); // the stream moment
@@ -695,12 +806,9 @@
       }
     }
 
-    // Active first (player flagged), then jury, then evicted — keeps the live house
-    // on top. sort() is stable, so within a tier the server's order (player first)
-    // holds across polls: the grid order is keyed and deterministic.
-    const order = { active: 0, jury: 1, evicted: 2 };
-    const sorted = roster.slice().sort((a, b) =>
-      (order[a.status] ?? 3) - (order[b.status] ?? 3));
+    // ORW-641: the week's order (HOH, veto holder, nominees, the rest A-Z, then the departed, latest
+    // out first). Public facts only; the keyed upsert below MOVES live nodes, so no portrait reloads.
+    const sorted = orderRoster(roster, _roles);
 
     // The keyed upsert: add new ids, upgrade changed cards in place, drop vanished
     // ids (defensive), and keep the tier order by MOVING live nodes when it drifts —
@@ -715,6 +823,8 @@
       let entry = _cards.get(key);
       if (entry) updateCard(entry, hg);
       else { entry = makeCard(hg); _cards.set(key, entry); }
+      // ORW-1337: a face still being shot (photos in progress for an active houseguest) shows the developing state.
+      syncDeveloping(entry, generating && !hg.isPlayer && !hg.portrait && (!hg.status || hg.status === "active"));
       desired.push(entry.el);
     }
     for (const [key, entry] of Array.from(_cards)) {
@@ -842,6 +952,7 @@
   // Public hooks (mirrors the other orwell panels): refresh on a game change — and
   // re-arm the poll so a cadence change (say, a fresh season that is generating its
   // portraits) takes effect NOW, not at the old timer's next tick.
+  window.OrwellCastOrder = { orderRoster };
   window.orwellRefreshCast = () => { if (_open) refreshRoster().then(scheduleNextPoll); };
   window.addEventListener("orwell:gamechanged", () => {
     refreshGate();

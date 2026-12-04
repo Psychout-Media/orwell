@@ -8,7 +8,7 @@ from fastapi import APIRouter, Form, HTTPException, Response, Request
 import logging
 
 from core.session_manager import SessionManager
-from core.models import ChatMessage
+from core.models import ChatMessage, public_metadata
 from src.request_models import SessionResponse
 from core.database import Session as DbSession, SessionLocal, Document, GalleryImage
 from src.auth_helpers import get_current_user, effective_user, _auth_disabled
@@ -195,6 +195,20 @@ def _reject_raw_endpoint_url_for_non_admin(
     # endpoint validation have already happened.
     if user and not _current_user_is_admin(request, user):
         raise HTTPException(403, "Choose a registered model endpoint")
+
+
+def _persist_session_endpoint_id(session_id: str, endpoint_id: str | None) -> None:
+    """ORW-512: remember which registered endpoint the session uses (None = a raw URL), so a same-URL tie never leaves it without its key."""
+    db = SessionLocal()
+    try:
+        db_session = db.query(DbSession).filter(DbSession.id == session_id).first()
+        if db_session:
+            db_session.endpoint_id = (endpoint_id or "").strip() or None
+            db.commit()
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
 
 
 def _persist_session_headers(session_id: str, headers: dict | None) -> None:
@@ -522,6 +536,8 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
             rag=str(rag).lower() == "true" if rag else False,
             owner=user,
         )
+        if endpoint_id and endpoint_id.strip():
+            _persist_session_endpoint_id(sid, endpoint_id)  # ORW-512
         # Set auth headers for custom API-key endpoints
         resolved_key = request_api_key
         resolved_base = endpoint_url
@@ -600,6 +616,7 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
                 if db_session:
                     db_session.model = model
                     db_session.endpoint_url = endpoint_url
+                    db_session.endpoint_id = (endpoint_id or "").strip() or None  # ORW-512: a switch to a raw URL clears it
                     from src.endpoint_resolver import persistable_session_headers
                     db_session.headers = persistable_session_headers(
                         endpoint_url, session.headers or {}, getattr(db_session, "owner", None),
@@ -624,7 +641,7 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
         messages = body.get("messages", [])
         from core.models import ChatMessage
         for m in messages:
-            sess.add_message(ChatMessage(m["role"], m["content"], metadata=m.get("metadata")))
+            sess.add_message(ChatMessage(m["role"], m["content"], metadata=public_metadata(m.get("metadata"))))
         session_manager.save_sessions()
         return {"ok": True, "count": len(messages)}
 
@@ -857,7 +874,10 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
             session = session_manager.get_session(sid)
         except KeyError:
             raise HTTPException(404, f"Session {sid} not found")
-        return {"history": [msg.to_dict() for msg in session.history]}
+        # R-VLT-2 (ORW-230): a game or casting session's reload never carries the narrator's reasoning. This
+        # handler is registered before history_routes' `/api/history/{session_id}`, so it is the one served.
+        from routes.chat_helpers import player_visible_history
+        return {"history": player_visible_history(session, [msg.to_dict() for msg in session.history])}
     
     @router.get("/session/{sid}/export")
     def export_session(request: Request, sid: str, fmt: str = "md", filename: str = ""):
@@ -976,7 +996,7 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
             rag=str(rag).lower() == "true",
             owner=user,
         )
-        session.headers = {"Authorization": f"Bearer {OPENAI_API_KEY}"}
+        # ORW-200: no key on the row; the server key is supplied at call time (resolve_session_headers).
         session_manager.save_sessions()
         from src.event_bus import fire_event
         fire_event("session_created", user)
@@ -1382,8 +1402,8 @@ def setup_session_routes(session_manager: SessionManager, config: dict, webhook_
         if not session.endpoint_url or not session.model:
             return {"context_length": None}
         try:
-            from src.model_context import get_context_length
-            ctx = get_context_length(session.endpoint_url, session.model)
+            from src.model_context import get_context_length_async  # ORW-177: memoised, coalesced, off the event loop
+            ctx = await get_context_length_async(session.endpoint_url, session.model)
             return {"context_length": ctx, "model": session.model}
         except Exception:
             return {"context_length": None}

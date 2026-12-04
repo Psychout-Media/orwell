@@ -34,6 +34,7 @@ _ROWS = [
     ("x2", "custom", "node", '["@playwright/mcp@latest"]', True),
     ("memory", "memory", "uvx", '["mcp-memory"]', True),
     ("rag", "RAG", "uvx", '["mcp-rag"]', True),
+    ("email", "Email", "uvx", '["mcp-email"]', True),
     ("keep1", "weather", "uvx", '["mcp-weather"]', False),
     ("keep2", "github", "npx", '["@modelcontextprotocol/server-github"]', False),
 ]
@@ -122,8 +123,8 @@ def test_inherited_rows_are_removed_with_no_sqlite3_cli_on_path(tmp_path):
     path = _bin(tmp_path)
     app, db = _app(tmp_path)
     out = run_cleanup(tmp_path, path, app)
-    assert _ids(db) == _kept(), "the browser / playwright / RAG / Memory rows go, the operator's own servers stay"
-    assert "removed 5 inherited MCP-server config row(s) from app.db" in out
+    assert _ids(db) == _kept(), "the browser / playwright / RAG / Memory / Email rows go, the operator's own servers stay"
+    assert "removed 6 inherited MCP-server config row(s) from app.db" in out
 
 
 @not_root
@@ -147,6 +148,18 @@ def test_a_busy_db_is_left_alone_and_never_fails_the_update(tmp_path):
         holder.close()
     assert len(_ids(db)) == len(_ROWS)
     assert "the next update retries" in out
+    assert "database is locked" in out, "the note carries the reason, not just 'busy or unreadable'"
+
+
+@not_root
+def test_a_corrupt_db_is_left_alone_and_the_note_says_why(tmp_path):
+    path = _bin(tmp_path)
+    app, db = _app(tmp_path)
+    db.write_bytes(b"this is not a sqlite database" * 50)
+    before = db.read_bytes()
+    out = run_cleanup(tmp_path, path, app)
+    assert "could not clean inherited MCP-server rows" in out and "file is not a database" in out
+    assert db.read_bytes() == before, "left alone means byte for byte"
 
 
 @not_root
@@ -180,8 +193,9 @@ def test_as_root_without_a_usable_service_user_the_db_is_never_written(tmp_path)
     _fake(path, "id", f'if [[ "$*" == "-u" ]]; then echo 0; else exec {real_id} "$@"; fi\n')   # root, and no runuser on PATH
     app, db = _app(tmp_path)
     before = db.read_bytes()
-    run_cleanup(tmp_path, path, app, {"SVC_USER": "no-such-user-xyz"})
+    out = run_cleanup(tmp_path, path, app, {"SVC_USER": "no-such-user-xyz"})
     assert db.read_bytes() == before, "never write the front end's DB as root (root-owned sidecars break it)"
+    assert "cruft cleanup skipped: cannot drop to a non-root service user (check ORWELL_SERVICE_USER and runuser)" in out, "a skip is said out loud, never silent"
 
 
 @needs_sqlite_cli
@@ -191,7 +205,47 @@ def test_a_box_without_python3_falls_back_to_the_sqlite3_cli(tmp_path):
     app, db = _app(tmp_path)
     out = run_cleanup(tmp_path, path, app)
     assert _ids(db) == _kept()
-    assert "removed 5 inherited MCP-server config row(s) from app.db" in out
+    assert "removed 6 inherited MCP-server config row(s) from app.db" in out
+
+
+# ── ORW-495: the CLI fallback never runs as root, and never fails silently ───────────────────────────────
+_CLI_LOG_STUB = 'echo "sqlite3 $*" >> "$STUB_LOG"\n'
+
+
+def _as_root(path):
+    real_id = shutil.which("id")
+    _fake(path, "id", f'if [[ "$*" == "-u" ]]; then echo 0; else exec {real_id} "$@"; fi\n')
+
+
+@not_root
+def test_cli_fallback_as_root_without_runuser_never_runs_sqlite3(tmp_path):
+    path = _bin(tmp_path, without=("python3",))
+    _as_root(path)
+    _fake(path, "sqlite3", _CLI_LOG_STUB)
+    app, db = _app(tmp_path)
+    before = db.read_bytes()
+    out = run_cleanup(tmp_path, path, app, {"STUB_LOG": str(tmp_path / "cli.log")})
+    assert not (tmp_path / "cli.log").exists(), "sqlite3 must never be invoked as root"
+    assert db.read_bytes() == before
+    assert "cannot drop to a non-root service user (check ORWELL_SERVICE_USER and runuser)" in out
+
+
+@not_root
+def test_cli_fallback_failed_delete_is_noted_not_silent(tmp_path):
+    path = _bin(tmp_path, without=("python3",))
+    _fake(path, "sqlite3", 'case "$*" in *"DELETE"*) exit 1;; *"sqlite_master"*) echo 1;; *) echo 3;; esac\n')
+    app, db = _app(tmp_path)
+    out = run_cleanup(tmp_path, path, app)
+    assert "could not clean inherited MCP-server rows" in out and "sqlite3 CLI DELETE failed" in out
+    assert "removed" not in out
+
+
+@not_root
+def test_no_python3_and_no_cli_is_noted_not_silent(tmp_path):
+    path = _bin(tmp_path, without=("python3", "sqlite3"))
+    app, db = _app(tmp_path)
+    out = run_cleanup(tmp_path, path, app)
+    assert "no python3 sqlite3 module and no sqlite3 CLI" in out
 
 
 # ── the whole updater, end to end: the python path runs; the CLI is never needed ─────────────────────────
@@ -216,5 +270,5 @@ def test_a_full_update_cleans_the_rows_without_ever_calling_the_sqlite3_cli(tmp_
     r = box.run_update(ORWELL_SERVICE_USER=getpass.getuser())
     assert r.returncode == 0, _combined(r)
     assert _ids(db) == _kept()
-    assert "removed 5 inherited MCP-server config row(s) from app.db" in r.stdout
+    assert "removed 6 inherited MCP-server config row(s) from app.db" in r.stdout
     assert not [c for c in box.calls() if c.startswith("sqlite3 ")], "the sqlite3 CLI was never needed"

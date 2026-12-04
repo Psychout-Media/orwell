@@ -224,6 +224,55 @@ async def _live_research_fn(owner: Optional[str]) -> ResearchFn:
     return _run
 
 
+# ── ORW-1205: the move-in snapshot is captured DURING the casting interview ───────────────────
+# The capture is player-independent (the real world is the same for everyone), so its slow part (web research plus
+# the synthesis call) runs in the background while the player is still being cast. The result waits in the durable
+# warm ledger and season start only writes it to the engine (one fast call). A capture for another move-in date
+# (an interview that spanned midnight) is ignored and the live path runs as before.
+
+async def prefetch_capture(owner: Optional[str]) -> dict:
+    """Capture the move-in zeitgeist now and keep it for season start. Fail-soft and silent: season start still runs
+    the full capture (with its strict-policy retry and failure ledger) when this produced nothing."""
+    captured_for, captured_at = captured_dates()
+    try:
+        from src import orwell_warm_ledger
+        held = orwell_warm_ledger.take_zeitgeist(owner)
+        if held and held.get("capturedFor") == captured_for:
+            return {"accepted": True, "reason": "already-held"}
+        from src.orwell_cast_authoring import _resolve_llm_fn
+        llm_fn = await _resolve_llm_fn(owner)
+        if llm_fn is None:
+            return {"accepted": False, "reason": "no-model"}
+        research_fn = await _live_research_fn(owner)
+
+        async def _hold(snapshot: dict) -> dict:
+            orwell_warm_ledger.put_zeitgeist(owner, snapshot)
+            return {"accepted": True, "held": True}
+
+        return await capture_zeitgeist(research_fn, llm_fn, _hold, captured_for=captured_for, captured_at=captured_at)
+    except Exception as e:  # failsoft-ok: season start runs the live capture (with its own loud failure path)
+        logger.info("[zeitgeist] interview-time capture skipped: %s", e)
+        return {"accepted": False, "reason": "error"}
+
+
+async def _apply_held(owner: Optional[str]) -> Optional[dict]:
+    """Season start: write the snapshot captured during the interview, when there is one for today's move-in date."""
+    try:
+        from src import orwell_warm_ledger
+        held = orwell_warm_ledger.take_zeitgeist(owner)
+        if not held or held.get("capturedFor") != captured_dates()[0]:
+            return None
+        from src import orwell_engine
+        res = await orwell_engine.record_world_snapshot(held, user=owner)
+        if isinstance(res, dict) and res.get("accepted"):
+            orwell_warm_ledger.drop_zeitgeist(owner)
+            logger.info("[zeitgeist] move-in snapshot applied from the casting-time capture")
+            return res
+    except Exception as e:  # failsoft-ok: the live capture below runs instead
+        logger.info("[zeitgeist] held snapshot not applied: %s", e)
+    return None
+
+
 async def run_capture(owner: Optional[str]) -> dict:
     """Resolve the live deps and capture the zeitgeist. Under the `soft` enrichment policy a missing
     model / failed capture is the legacy silent no-op (not accepted) — the engine's deterministic
@@ -231,6 +280,14 @@ async def run_capture(owner: Optional[str]) -> dict:
     the failure is LOUD: a missing model records an ERROR + a failure-ledger entry, and a failed /
     unusable capture is RETRIED once before being ledgered. The capture is player-INDEPENDENT
     (the real world is the same for everyone); the player's identity is never threaded in."""
+    held = await _apply_held(owner)  # ORW-1205: captured during the interview
+    if held is not None:
+        try:
+            from src import orwell_game_session
+            orwell_game_session.publish_game_updated(owner)
+        except Exception:
+            pass
+        return held
     strict = False
     try:
         from src import enrichment_policy
@@ -293,7 +350,8 @@ def kickoff_capture(owner: Optional[str]) -> None:
 
     async def _runner():
         try:
-            await run_capture(owner)
+            from src.orwell_season_checklist import tracked, WORLD_SNAPSHOT  # ORW-970: records owed/running/done/failed
+            await tracked(owner, WORLD_SNAPSHOT, run_capture, owner)
         except Exception as e:  # pragma: no cover - defensive
             logger.warning("[zeitgeist] background capture failed: %s", e)
         finally:

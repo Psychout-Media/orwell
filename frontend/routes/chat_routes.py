@@ -10,10 +10,11 @@ from types import SimpleNamespace
 from typing import Dict, Any, AsyncGenerator, List, Optional
 
 from fastapi import APIRouter, Request, HTTPException, Form, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
-from core.models import ChatMessage
+from core.models import ChatMessage, public_metadata
+from src import stage_events as _stage_events  # ORW-1204: the shared status line's stage-event schema
 from src.request_models import ChatRequest
 from src.llm_core import llm_call_async, stream_llm, stream_llm_with_fallback
 from src.agent_loop import stream_agent_loop
@@ -40,6 +41,7 @@ from routes.chat_helpers import (
     save_assistant_response,
     run_post_response_tasks,
     clean_thinking_for_save,
+    save_stopped_partial,
     _enforce_chat_privileges,
     auto_escalation_withhold,
     ensure_turn_recorded,
@@ -50,14 +52,21 @@ from routes.chat_helpers import (
     unmark_session_framed,
     _last_message_ts,
     current_game_moment,
+    refresh_framed_game_stamps,
+    note_reply_delivered,
+    current_game_week,
+    current_game_day,
 )
 from src.action_intents import classify_tool_intent as _classify_tool_intent
 from src.tool_policy import build_effective_tool_policy
+from src.orwell_show_brief import served_seen as _served_brief_seen
 
 logger = logging.getLogger(__name__)
 
 # Track active streams for partial-save safety net
-_active_streams: Dict[str, dict] = {}
+from src.turn_inflight import InflightRegistry as _InflightRegistry  # ORW-406
+from src import turn_inflight as _turn_inflight  # ORW-461
+_active_streams: Dict[str, dict] = _InflightRegistry()
 _IMAGE_MODEL_PREFIXES = ("gpt-image", "dall-e", "chatgpt-image")
 
 # Strong refs to fire-and-forget background tasks (e.g. the post-turn recordInteraction
@@ -94,6 +103,32 @@ def _session_url_matches_endpoint(session_url: str, endpoint_base: str) -> bool:
 # token-stream (`chat_stream`) and resume (`chat_resume`) responses were missing it. Applied to the
 # OUTER StreamingResponse of each token stream.
 SSE_STREAM_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
+def _game_build_ws_only() -> bool:
+    """ORW-44 S4b2: the game build is WebSocket-only. The SSE/poll chat routes (chat_stream, events, resume) refuse there with a typed error;
+    the non-game build keeps them."""
+    try:
+        from src.settings import ws_transport_enabled
+        return bool(ws_transport_enabled())
+    except Exception:  # failsoft-ok: settings unreadable -> behave as the non-game build (routes stay available), never lock chat out
+        return False
+
+
+def _game_build_on() -> bool:
+    """ORW-1359: True in the game build, where the player's line is speech to the house (settings unreadable -> False: ordinary chat rules)."""
+    try:
+        from src.settings import game_build_enabled
+        return bool(game_build_enabled())
+    except Exception:  # failsoft-ok: settings unreadable -> the ordinary chat rules, which are the old behaviour
+        return False
+
+
+WS_ONLY_ERROR = {"error": "ws-only", "reason": "this network blocks the live connection", "detail": "The game runs over a live (WebSocket) connection only."}
+
+
+def _ws_only_json() -> JSONResponse:
+    return JSONResponse(WS_ONLY_ERROR, status_code=426)
 
 
 def _sse_error_response(message: str, status: int = 400) -> StreamingResponse:
@@ -661,6 +696,81 @@ class _WsChatRequest:
         raise ValueError("no json body on a WS turn")
 
 
+# ORW-1222: a turn that reaches its run while the house-entry hold is up (createCharacter committed the season, the cast is still
+# being written) waits here, BEFORE the chat pipeline runs, so it is never played as a game turn on a half-written house. The hold
+# is the in-process marker the /state overlay already reads (src/orwell_cast_authoring.house_entry_gate_status); it clears when the
+# cast is authored, and the queued turn then runs as the first game turn. A stage line every few seconds tells the player the
+# message is queued (and keeps the page's idle guard fed). Past the cap the turn ends with a plain "send it again" answer.
+_HOUSE_HOLD_POLL_S = float(os.environ.get("ORWELL_TURN_HOUSE_HOLD_POLL_S", "1.0") or 1.0)
+_HOUSE_HOLD_NOTE_S = float(os.environ.get("ORWELL_TURN_HOUSE_HOLD_NOTE_S", "10.0") or 10.0)
+_HOUSE_HOLD_MAX_S = float(os.environ.get("ORWELL_TURN_HOUSE_HOLD_MAX_S", "900.0") or 900.0)
+HOUSE_HOLD_LABEL = "The house is still being written. Your message is queued and plays the moment it's ready"
+
+
+def _house_hold(user: Optional[str]) -> Optional[dict]:
+    """The active house-entry hold for `user`, or None (fail-open: no marker readable means no hold)."""
+    try:
+        from src.orwell_cast_authoring import house_entry_gate_status
+        hold = house_entry_gate_status(user)
+    except Exception:
+        return None
+    return hold if isinstance(hold, dict) else None
+
+
+def _house_hold_event(hold: dict, state: str = "running") -> dict:
+    n, of = hold.get("authored"), hold.get("total")
+    try:
+        return _stage_events.stage_event("turn", "house", n=n, of=of, state=state, label=HOUSE_HOLD_LABEL)
+    except (ValueError, TypeError):  # no usable counts: the line without them
+        return _stage_events.stage_event("turn", "house", state=state, label=HOUSE_HOLD_LABEL)
+
+
+async def wait_out_house_entry_hold(user: Optional[str]) -> AsyncGenerator[str, None]:
+    """ORW-1222: yield SSE stage lines while the house-entry hold is up; return when it clears. On the cap, yield a terminal
+    error + [DONE] and raise `_HouseHoldGaveUp` so the caller ends without running the turn. No hold: yields nothing (byte-identical)."""
+    hold = _house_hold(user)
+    if hold is None:
+        return
+    logger.info("[orwell] ORW-1222: a turn arrived during the house-entry hold; queued until the cast is written (user=%s)", user)
+    started = time.monotonic()
+    last_note = None
+    while hold is not None:
+        now = time.monotonic()
+        if last_note is None or now - last_note >= _HOUSE_HOLD_NOTE_S:
+            yield f"data: {json.dumps(_house_hold_event(hold))}\n\n"
+            last_note = now
+        if now - started >= _HOUSE_HOLD_MAX_S:
+            logger.warning("[orwell] ORW-1222: the house-entry hold outlasted the turn's wait (%ss); the turn was not played (user=%s)",
+                           int(_HOUSE_HOLD_MAX_S), user)
+            msg = "The house is still being written. Send your message again in a minute."
+            yield f"data: {json.dumps(_stage_events.stage_event('turn', 'house', state='error', message=msg, label=HOUSE_HOLD_LABEL))}\n\n"
+            yield f'event: error\ndata: {json.dumps({"error": msg, "code": "house-holding", "status": 503, "terminal": True})}\n\n'
+            yield "data: [DONE]\n\n"
+            raise _HouseHoldGaveUp()
+        await asyncio.sleep(_HOUSE_HOLD_POLL_S)
+        hold = _house_hold(user)
+    logger.info("[orwell] ORW-1222: the house-entry hold cleared after %.1fs; the queued turn plays now (user=%s)",
+                time.monotonic() - started, user)
+    yield f"data: {json.dumps(_stage_events.stage_event('turn', 'house', state='done', label=HOUSE_HOLD_LABEL))}\n\n"
+
+
+class _HouseHoldGaveUp(Exception):
+    """Raised after the terminal frames when the hold outlasted the wait, so the producer ends without running the turn."""
+
+
+def season_player_words(sess, game_active: bool) -> Optional[str]:
+    """ORW-1214: on a game turn, every word the player typed this season, the casting interview included (the narrator's window
+    drops it), for the ORW-476 gender heal. None off a game turn or when the history can't be read (the heal then does nothing)."""
+    if not game_active:
+        return None
+    try:
+        from src.agent_loop import _player_own_words
+        return _player_own_words(sess.get_context_messages(current_season_only=True), cap=None)
+    except Exception as e:  # failsoft-ok: no words means no heal, never a wrong clear
+        logger.debug("ORW-1214: season player words unavailable: %s", e)
+        return None
+
+
 def make_ws_turn_stream_factory(prepare_chat_stream):
     """Build the WS ``turn`` producer factory over a chat pipeline ``prepare_chat_stream`` (the
     ``_prepare_chat_stream`` closure ``setup_chat_routes`` owns). A WS ``turn`` up-frame reuses the
@@ -689,6 +799,11 @@ def make_ws_turn_stream_factory(prepare_chat_stream):
             form["attachments"] = json.dumps([str(x) for x in atts])
 
         async def _producer() -> AsyncGenerator[str, None]:
+            try:  # ORW-1222: never a game turn on a half-written house; the turn waits for the hold to clear, then runs
+                async for chunk in wait_out_house_entry_hold(user):
+                    yield chunk
+            except _HouseHoldGaveUp:
+                return
             try:
                 prepared = await prepare_chat_stream(_WsChatRequest(user, form))
             except HTTPException as e:
@@ -749,7 +864,7 @@ def setup_chat_routes(
         _verify_session_owner(request, session)
 
         try:
-            sess = session_manager.get_session(session)
+            sess = await asyncio.to_thread(session_manager.get_session, session)  # ORW-171: blocking DB work off the event loop
         except KeyError:
             raise HTTPException(404, f"Session '{session}' not found")
         owner = get_current_user(request)
@@ -770,16 +885,8 @@ def setup_chat_routes(
         # non-streaming path can't be used to bypass).
         _enforce_chat_privileges(request, sess)
 
-        tool_policy = build_effective_tool_policy(last_user_message=message)
-        allow_tool_preprocessing = not tool_policy.block_all_tool_calls
-
-        # Inline memory command
-        memory_response = None
-        if not tool_policy.blocks("manage_memory"):
-            memory_response = await chat_handler.handle_memory_command(sess, message)
-        if memory_response:
-            return {"response": memory_response}
-
+        # ORW-1359 (row 16): the player's line in a game is speech to the house, so the game refusal runs BEFORE the
+        # inline memory command and the guide-only tool policy: "remember ..." / "note ..." / "save ..." is never swallowed.
         # E25: refuse a game turn BEFORE build_chat_context persists the user message —
         # the old post-context 409 left an orphaned transcript row (duplicated on retry).
         # Engine unreachable / no game ⇒ fall through (framing handles feeds-down honestly).
@@ -795,6 +902,16 @@ def setup_chat_routes(
             _pre_state = None
         if isinstance(_pre_state, dict) and _pre_state.get("started"):
             raise HTTPException(409, _game_409)
+
+        tool_policy = build_effective_tool_policy(last_user_message=message)
+        allow_tool_preprocessing = not tool_policy.block_all_tool_calls
+
+        # Inline memory command
+        memory_response = None
+        if not tool_policy.blocks("manage_memory"):
+            memory_response = await chat_handler.handle_memory_command(sess, message)
+        if memory_response:
+            return {"response": memory_response}
 
         # Build shared context (preset, preprocess, preface, compact)
         ctx = await build_chat_context(
@@ -852,7 +969,10 @@ def setup_chat_routes(
             max_tokens=ctx.preset.max_tokens,
             prompt_type=preset_id,
         )
-        _clean_reply, _clean_md = clean_thinking_for_save(reply, {"model": sess.model})
+        # ORW-230: a framed turn here is the casting interview or the feeds-down framing (a live game turn was
+        # refused above). Its think blocks never become the saved reply, and the caller is sent that same
+        # narration, not the raw reply (R-VLT-2).
+        _clean_reply, _clean_md = clean_thinking_for_save(reply, {"model": sess.model}, game=bool(ctx.framed))
         sess.add_message(ChatMessage("assistant", _clean_reply, metadata=_clean_md))
 
         from core.database import update_session_last_accessed
@@ -869,7 +989,7 @@ def setup_chat_routes(
             allow_background_extraction=not tool_policy.block_all_tool_calls,
         )
 
-        return {"response": reply}
+        return {"response": _clean_reply if ctx.framed else reply}
 
     # ------------------------------------------------------------------ #
     # The shared narration pipeline behind POST /api/chat_stream. Extracted as
@@ -991,7 +1111,7 @@ def setup_chat_routes(
         # (return / raise) releases via the context manager. Mirrors the engine's per-user enqueue.
         async with session_manager.session_lock(session):
             try:
-                sess = session_manager.get_session(session)
+                sess = await asyncio.to_thread(session_manager.get_session, session)  # ORW-171: blocking DB work off the event loop
             except KeyError:
                 return _sse_error_response(f"Session '{session}' not found", status=404)
             owner = get_current_user(request)
@@ -1050,6 +1170,7 @@ def setup_chat_routes(
             no_memory = str(form_data.get("no_memory", "")).lower() == "true"
             pre_context_tool_policy = build_effective_tool_policy(
                 last_user_message=message,
+                game_turn=_game_build_on(),  # ORW-1359: a game-build line is speech, never a guide-only request
             )
             allow_tool_preprocessing = not pre_context_tool_policy.block_all_tool_calls
 
@@ -1288,6 +1409,7 @@ def setup_chat_routes(
         tool_policy = build_effective_tool_policy(
             disabled_tools=disabled_tools,
             last_user_message=message,
+            game_turn=bool(ctx.framed),  # ORW-1359 (row 15): a game or casting turn's line is speech, not a tool instruction
         )
         disabled_tools = tool_policy.all_disabled_names()
         research_blocked_by_policy = bool(
@@ -1310,8 +1432,10 @@ def setup_chat_routes(
             research_sources = None
             web_sources = ctx.web_sources
 
-            # Register active stream for partial-save safety net
-            _active_streams[session] = {"status": "streaming", "partial": "", "query": message, "is_research": effective_do_research, "mode": _effective_mode}
+            # Register active stream for partial-save safety net. ORW-243: `framed` notes a game, casting or
+            # feeds-down turn, whose streamed `partial` stream_status never returns (R-VLT-2).
+            _active_streams[session] = {"status": "streaming", "partial": "", "query": message, "is_research": effective_do_research, "mode": _effective_mode, "framed": bool(ctx.framed)}
+            _turn_inflight.admit_end(client_msg_id)   # ORW-461: registered now, so the admission count hands over to the registry with no gap
 
             # Early SSE keepalive (E): flush the connection — commit the 200 + a byte — BEFORE the
             # model's first token, which can be many seconds out on a cold/loaded provider. An
@@ -1349,6 +1473,8 @@ def setup_chat_routes(
             # (F-PY-4), off-loaded/cached model-context probes (F-PY-3), and non-blocking compaction
             # (F-PY-2). See the commit message for the deferral rationale.
             yield f"data: {json.dumps({'type': 'status', 'stage': 'thinking'})}\n\n"
+            # ORW-1204: the same moment as a stage event on the shared schema (src/stage_events.py), so the player's status line can name it.
+            yield f"data: {json.dumps(_stage_events.stage_event('turn', 'thinking'))}\n\n"
 
             if ctx.preprocessed.attachment_meta:
                 yield f"data: {json.dumps({'type': 'attachments', 'data': ctx.preprocessed.attachment_meta})}\n\n"
@@ -1499,6 +1625,10 @@ def setup_chat_routes(
                 yield f"data: {json.dumps({'type': 'compacted', 'context_length': ctx.context_length})}\n\n"
 
             full_response = ""
+            # ORW-293b: set once the turn's FINAL assistant row has been saved at [DONE]. The disconnect/cancel branches below save a "stopped partial" for a cut-short
+            # turn; if the consumer closes this generator at the final `yield chunk` (right AFTER the [DONE] save), that branch used to save the SAME reply a second time
+            # (two assistant rows with identical text, e.g. seq 3 and seq 5: the intermittent doubled reply).
+            _final_saved = False
             # Reasoning ("thinking:true") deltas are kept OUT of the public reply but must
             # still be PERSISTED so the collapsed "Thinking" accordion survives a reload and
             # renders the same in a second browser session. Accumulated separately here and
@@ -1670,6 +1800,8 @@ def setup_chat_routes(
                             if full_response:
                                 # M2-6: the beat's IN-WORLD moment (from this turn's framing state)
                                 # stamps the transcript timestamp; None pre-game (casting) ⇒ neutral.
+                                if ctx.game_active:
+                                    await refresh_framed_game_stamps(ctx.user)  # ORW-445: post-tool state
                                 _game_moment = current_game_moment(ctx.user) if ctx.game_active else None
                                 _saved_id = save_assistant_response(
                                     sess, session_manager, session, full_response, last_metrics,
@@ -1685,7 +1817,20 @@ def setup_chat_routes(
                                     # reply is stamped so the in-game narrator never receives it.
                                     phase=("casting" if (ctx.framed and not ctx.game_active) else None),
                                     game_moment=_game_moment,
+                                    game_week=(current_game_week(ctx.user) if ctx.game_active else None),
+                                    game_day=(current_game_day(ctx.user) if ctx.game_active else None),
+                                    # ORW-230: a game turn's think blocks never become the reply
+                                    # (the token cap inside a think saves the reasoning as thinking).
+                                    game=bool(ctx.framed),
+                                    # Showrunner memory (ORWELL_SHOW_BRIEF, default OFF ⇒ None, the row is unchanged):
+                                    # what the narrator last saw rides on its reply's row, so a restart or another
+                                    # window briefs "changed since your last turn" from here (K6 §5.1).
+                                    brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
+                                    owner=ctx.user,  # ORW-1259: the cut ledger keys its counts by the owner
                                 )
+                                _final_saved = True
+                                if _saved_id and ctx.game_active:
+                                    await note_reply_delivered(ctx.user, full_response)  # ORW-1160: the moves this delivered reply names are now shown
                                 if _saved_id:
                                     # ADR 0012 §2.2/§3.3: carry the SERVER-MINTED message timestamp so
                                     # every window renders the identical time string (the sender no
@@ -1711,26 +1856,31 @@ def setup_chat_routes(
                             _stream_set(session, status="done")
                             yield chunk
                 except (asyncio.CancelledError, GeneratorExit):
-                    if full_response:
+                    if full_response and not _final_saved:
                         logger.info("Client disconnected mid-stream (chat mode) for session %s, saving partial (%d chars)", session, len(full_response))
-                        _stopped_content, _stopped_md = clean_thinking_for_save(
-                            full_response,
+                        # M2-6: a partial beat is still an in-game beat — stamp the in-world moment so a
+                        # disconnect/stopped save reloads with the game moment, not the wall clock (the
+                        # exact bug M2-6 removes). Same source + casting gate as the [DONE] save above.
+                        # ORW-230: a game turn cut off inside an open <think> saves its reasoning to
+                        # metadata.thinking, never as the reply (the one shared disconnect save).
+                        if ctx.game_active:
+                            await refresh_framed_game_stamps(ctx.user)  # ORW-445
+                        _stopped_moment = current_game_moment(ctx.user) if ctx.game_active else None
+                        save_stopped_partial(
+                            sess, session_manager, full_response,
                             {
                                 "stopped": True,
                                 "model": _actual_model or _answered_by or _requested_model,
                                 "requested_model": _requested_model,
                             },
                             reasoning=full_reasoning,
+                            game=bool(ctx.framed),
+                            game_moment=_stopped_moment,
+                            game_week=(current_game_week(ctx.user) if ctx.game_active else None),
+                            game_day=(current_game_day(ctx.user) if ctx.game_active else None),
+                            incognito=incognito,
+                            owner=ctx.user, session_id=session,  # ORW-1259: the cut ledger keys its counts by owner and session
                         )
-                        # M2-6: a partial beat is still an in-game beat — stamp the in-world moment so a
-                        # disconnect/stopped save reloads with the game moment, not the wall clock (the
-                        # exact bug M2-6 removes). Same source + casting gate as the [DONE] save above.
-                        _stopped_moment = current_game_moment(ctx.user) if ctx.game_active else None
-                        if _stopped_moment:
-                            _stopped_md["game_moment"] = _stopped_moment
-                        sess.add_message(ChatMessage("assistant", _stopped_content, metadata=_stopped_md))
-                        if not incognito:
-                            session_manager.save_sessions()
                     raise
                 finally:
                     _active_streams.pop(session, None)
@@ -1739,9 +1889,17 @@ def setup_chat_routes(
                 _agent_rounds = 0
                 _agent_tool_calls = 0
                 _agent_tools_called: List[str] = []  # E22: which tools actually ran this turn
+                _agent_tools_failed: List[str] = []  # ORW-706: the ones among them whose result was a refusal/error (exit_code != 0)
                 # 0064 §B/D / F5: snapshot the user's last-seen engine beatSeq BEFORE the turn so the
                 # end-of-turn HUD-parity push can tell a committed mutation from a no-op/OOC turn.
                 _beat_seq_before = last_beat_seq(ctx.user)
+                _narrator_paused_turn = False  # ORW-133: set when the agent loop reports the show paused (outage / account fault)
+                _no_row_pause = False  # ORW-1249: the one check could not judge the reply (game state unreadable): the pause line is shown, no narrator row is saved
+                try:  # ORW-507: a stale "nobody engaged" verdict from an earlier turn whose E22 guard never ran must not stand down THIS turn's genuine under-call
+                    from src import fold_ledger as _fl_ts
+                    _fl_ts.consume_scene_nobody(ctx.user)
+                except Exception:
+                    pass
                 _answered_by = None  # set if the selected model failed and a fallback answered
                 _requested_model = sess.model
                 _actual_model = None
@@ -1786,6 +1944,7 @@ def setup_chat_routes(
                         workspace=workspace or None,
                         plan_mode=plan_mode,
                         approved_plan=approved_plan or None,
+                        season_player_words=season_player_words(sess, ctx.game_active),  # ORW-1214
                     ):
                         if chunk.startswith("data: ") and not chunk.startswith("data: [DONE]"):
                             try:
@@ -1813,7 +1972,11 @@ def setup_chat_routes(
                                     "rounds_exhausted",
                                     "ask_user",
                                     "plan_update",
+                                    "narrator_away", "narrator_paused",  # ORW-133 outage notices (review of #2367): the chain had no branch, so the client never saw the retry/pause toast
                                 ):
+                                    if data.get("type") == "narrator_paused":
+                                        _narrator_paused_turn = True  # the failed scene aired nothing: the [DONE] fallback must not record it
+                                        _no_row_pause = _no_row_pause or bool(data.get("no_row"))
                                     if data.get("type") == "agent_step":
                                         _agent_rounds = max(_agent_rounds, data.get("round", 1))
                                         # ORW-153: each round's text arrives as its own deltas, so the
@@ -1828,6 +1991,9 @@ def setup_chat_routes(
                                         _agent_tool_calls += 1
                                         if data.get("tool"):
                                             _agent_tools_called.append(str(data["tool"]))
+                                    elif (data.get("type") == "tool_output" and data.get("tool")
+                                          and data.get("exit_code") not in (None, 0)):
+                                        _agent_tools_failed.append(str(data["tool"]))  # ORW-706: a refused call is not a write
                                     elif (data.get("type") == "tool_output" and ctx.game_active
                                           and data.get("exit_code") == 0
                                           and str(data.get("tool") or "") in GAME_ENGINE_WRITE_TOOLS):
@@ -1842,6 +2008,10 @@ def setup_chat_routes(
                                             _ogs_mid.publish_game_updated(ctx.user)
                                         except Exception:
                                             pass
+                                    yield chunk
+                                elif data.get("type") == "keepalive":
+                                    # ORW-408: the agent loop's "still working" beat while a withheld sentence is waited out. The chain used to have no branch for it (the old SSE comment line
+                                    # was dropped here), so both the SSE and the WS leg starved. Relay it as is: a `data:` event of a type the client ignores (never saved, never text).
                                     yield chunk
                                 elif "announcements" in data and "delta" not in data:
                                     # F-2/F-4 owed chyron: the agent loop emits `{"announcements":[…]}` for a beat the FE
@@ -1866,7 +2036,7 @@ def setup_chat_routes(
                                     _reported_model = last_metrics.get("model")
                                     last_metrics["requested_model"] = last_metrics.get("requested_model") or _requested_model
                                     last_metrics["model"] = _reported_model or _actual_model or _answered_by or _requested_model
-                                    yield f'data: {json.dumps({"type": "metrics", "data": last_metrics})}\n\n'
+                                    yield f'data: {json.dumps({"type": "metrics", "data": public_metadata(last_metrics)})}\n\n'  # ORW-187: the stream/mirror/resume replay never carries engine_result
                                 elif data.get("type") == "realign_body":
                                     # S2a in-turn realignment (RC2 / #1664): the mid-stream guard missed
                                     # an ungrounded closed-set claim — EXCISE the phantom sentence(s) from
@@ -1907,6 +2077,8 @@ def setup_chat_routes(
                             if _upstream_dropped:
                                 logger.warning("[orwell] upstream dropped mid-reply (stream_dropped): the partial narration is NOT saved as a complete turn and records no consequence fallback user=%s", ctx.user)
                                 full_response = ""  # A57c: an interrupted turn leaves no saved narrator message (the client shows the interruption + retry)
+                            if _no_row_pause:
+                                full_response = ""  # ORW-1249: the pause line was shown live and is not saved as a narrator reply (nothing stored, nothing recorded)
                             if ctx.game_active and full_response:
                                 # 0064 §B/D / ship-gate F5 (status/gadget half): when THIS turn already
                                 # committed a mutation (a game-engine write tool ran, or the beatSeq
@@ -1929,17 +2101,22 @@ def setup_chat_routes(
                                     except Exception:
                                         pass
 
-                                _rec_task = asyncio.create_task(ensure_turn_recorded(
-                                    ctx.user, message, full_response, _agent_tools_called,
-                                    beat_seq_before=_beat_seq_before,
-                                ))
-                                # Retain a strong ref until the task finishes (weak-ref GC guard).
-                                _BG_TASKS.add(_rec_task)
-                                _rec_task.add_done_callback(_BG_TASKS.discard)
-                                _rec_task.add_done_callback(_push_after_fallback)
+                                if not _narrator_paused_turn:  # a paused turn (ORW-133) changed nothing: the pause line is not a scene to fold
+                                    _rec_task = asyncio.create_task(ensure_turn_recorded(
+                                        ctx.user, message, full_response, _agent_tools_called,
+                                        beat_seq_before=_beat_seq_before,
+                                        session_id=session, failed_tools=_agent_tools_failed,
+                                    ))
+                                    # Retain a strong ref until the task finishes (weak-ref GC guard).
+                                    _turn_inflight.track_tail(_rec_task)  # ORW-1355: the record is part of the turn: the updater's "in flight" stays up until it ends
+                                    _BG_TASKS.add(_rec_task)
+                                    _rec_task.add_done_callback(_BG_TASKS.discard)
+                                    _rec_task.add_done_callback(_push_after_fallback)
                             if full_response:
                                 # M2-6: the beat's IN-WORLD moment (from this turn's framing state)
                                 # stamps the transcript timestamp; None pre-game (casting) ⇒ neutral.
+                                if ctx.game_active:
+                                    await refresh_framed_game_stamps(ctx.user)  # ORW-445: post-tool state
                                 _game_moment = current_game_moment(ctx.user) if ctx.game_active else None
                                 if _owed_anns:
                                     last_metrics = {**(last_metrics or {}), "announcements": _owed_anns}
@@ -1955,7 +2132,20 @@ def setup_chat_routes(
                                     # reply is stamped so the in-game narrator never receives it.
                                     phase=("casting" if (ctx.framed and not ctx.game_active) else None),
                                     game_moment=_game_moment,
+                                    game_week=(current_game_week(ctx.user) if ctx.game_active else None),
+                                    game_day=(current_game_day(ctx.user) if ctx.game_active else None),
+                                    # ORW-230: a game turn's think blocks never become the reply
+                                    # (the token cap inside a think saves the reasoning as thinking).
+                                    game=bool(ctx.framed),
+                                    # Showrunner memory (ORWELL_SHOW_BRIEF, default OFF ⇒ None, the row is unchanged):
+                                    # what the narrator last saw rides on its reply's row, so a restart or another
+                                    # window briefs "changed since your last turn" from here (K6 §5.1).
+                                    brief_seen=(_served_brief_seen(ctx.user) if ctx.game_active else None),
+                                    owner=ctx.user,  # ORW-1259: the cut ledger keys its counts by the owner
                                 )
+                                _final_saved = True
+                                if _saved_id and ctx.game_active:
+                                    await note_reply_delivered(ctx.user, full_response)  # ORW-1160: the moves this delivered reply names are now shown
                                 if _saved_id and ctx.game_active:
                                     # #1728 (B2, PR #1825 fix #2): the SAME row id `dataset.dbId`
                                     # (#1751) stamps client-side also anchors any fold THIS turn
@@ -1996,28 +2186,32 @@ def setup_chat_routes(
                     # outer finally from running and left _active_streams
                     # with a stale entry).
                     try:
-                        if full_response:
+                        if full_response and not _final_saved:
                             logger.info("Client disconnected mid-stream for session %s, saving partial response (%d chars)", session, len(full_response))
-                            _stopped_content2, _stopped_md2 = clean_thinking_for_save(
-                                full_response,
+                            # M2-6: stamp the in-world moment on a partial/stopped beat too (same source +
+                            # casting gate as the [DONE] save), so a disconnect reloads with the game
+                            # moment instead of the wall clock. The cards the player was shown survive a
+                            # cut-short turn. ORW-230: a game turn cut off inside an open <think> saves its
+                            # reasoning to metadata.thinking, never as the reply (the one shared save).
+                            if ctx.game_active:
+                                await refresh_framed_game_stamps(ctx.user)  # ORW-445
+                            _stopped_moment2 = current_game_moment(ctx.user) if ctx.game_active else None
+                            save_stopped_partial(
+                                sess, session_manager, full_response,
                                 {
                                     "stopped": True,
                                     "model": _actual_model or _answered_by or _requested_model,
                                     "requested_model": _requested_model,
                                 },
                                 reasoning=full_reasoning,
+                                game=bool(ctx.framed),
+                                game_moment=_stopped_moment2,
+                                game_week=(current_game_week(ctx.user) if ctx.game_active else None),
+                                game_day=(current_game_day(ctx.user) if ctx.game_active else None),
+                                announcements=_owed_anns,
+                                incognito=incognito,
+                                owner=ctx.user, session_id=session,  # ORW-1259
                             )
-                            # M2-6: stamp the in-world moment on a partial/stopped beat too (same source +
-                            # casting gate as the [DONE] save), so a disconnect reloads with the game
-                            # moment instead of the wall clock.
-                            _stopped_moment2 = current_game_moment(ctx.user) if ctx.game_active else None
-                            if _stopped_moment2:
-                                _stopped_md2["game_moment"] = _stopped_moment2
-                            if _owed_anns:
-                                _stopped_md2["announcements"] = _owed_anns  # the cards the player was shown survive a cut-short turn
-                            sess.add_message(ChatMessage("assistant", _stopped_content2, metadata=_stopped_md2))
-                            if not incognito:
-                                session_manager.save_sessions()
                     except Exception:
                         logger.exception("Failed to save partial response on disconnect (session %s)", session)
                     raise
@@ -2036,31 +2230,16 @@ def setup_chat_routes(
             puppeteering the composer with a "stream dropped" retry. Terminating the stream cleanly
             here removes that trigger at the source: the client's in-band error path renders it and
             never enters auto-recovery."""
-            saw_done = False
+            # ORW-1143: the wrapper itself lives in src/orwell_stream_failure.py (testable without the route): neutral retryable error frame, one failed ledger row, one alert per session per 15 min.
+            from src import orwell_stream_failure as _sf
+            _guarded = _sf.guard_stream(stream_with_save, session=session, user=ctx.user, live_game=bool(getattr(ctx, "game_active", False)),
+                                        on_finish=lambda: _active_streams.pop(session, None))
             try:
-                async for chunk in stream_with_save():
-                    if chunk == "data: [DONE]\n\n":
-                        saw_done = True
+                async for chunk in _guarded:
                     yield chunk
-            except (asyncio.CancelledError, GeneratorExit):
-                # A genuine client disconnect — the mode-specific excepts already saved the partial.
-                # Don't synthesize a terminal: the client is gone, and the detached run lives on.
-                raise
-            except Exception as e:  # noqa: BLE001 — convert ANY generator failure into a surfaced error
-                logger.exception("chat_stream generator failed (session %s)", session)
-                if not saw_done:
-                    yield (f'event: error\ndata: '
-                           f'{json.dumps({"error": str(e) or "Stream failed.", "status": 500, "terminal": True})}\n\n')
-                    yield "data: [DONE]\n\n"
-                    saw_done = True
             finally:
+                await _guarded.aclose()
                 _active_streams.pop(session, None)
-            if not saw_done:
-                # The generator returned without ever emitting [DONE] (an empty/dropped upstream stream).
-                # Close the body with a typed terminal so the client never sees a bare transport drop.
-                yield (f'event: error\ndata: '
-                       f'{json.dumps({"error": "The stream ended without a reply.", "status": 502, "terminal": True})}\n\n')
-                yield "data: [DONE]\n\n"
 
         # _prepare_chat_stream ends here: hand the built producer + the turn metadata the tail needs
         # (session / ctx / compare_mode) back to the caller. The WS `turn` relay reuses `producer` only;
@@ -2070,9 +2249,20 @@ def setup_chat_routes(
 
     @router.post("/api/chat_stream")
     async def chat_stream(request: Request) -> StreamingResponse:
+        if _game_build_ws_only():
+            # ORW-44 S4b3: a typed refusal the client turns into the "this network blocks the live connection" notice (the WS `turn` frame reuses _prepare_chat_stream, not this route).
+            return _sse_error_response("ws-only", 426)
         # Thin HTTP wrapper over the shared `_prepare_chat_stream` pipeline (unchanged behavior): build
         # the producer, then run the ADR 0012 run-keying / casting single-flight / subscribe tail. An
         # early pre-stream guard returns an `_sse_error_response` (a StreamingResponse) — forward it as-is.
+        # ORW-461: while an update holds new turns, refuse before anything starts (a typed, retryable answer; nothing was written, so a re-send cannot double). A turn that passes
+        # is counted in flight until its stream registers (the SSE route has no clientMsgId at this point, so that count simply expires after a few seconds).
+        _held_until = _turn_inflight.check_and_admit(None)
+        if _held_until is not None:
+            return _sse_error_response("update-holding: the game is restarting for an update; send again in a moment", 503)
+        # ORW-1222: the SSE rollback path (WS transport off) refuses a turn during the house-entry hold rather than play it on a half-written house.
+        if _house_hold(get_current_user(request)) is not None:
+            return _sse_error_response("house-holding: the house is still being written; send your message again in a moment", 503)
         prepared = await _prepare_chat_stream(request)
         if not isinstance(prepared, _PreparedChatTurn):
             return prepared
@@ -2199,7 +2389,9 @@ def setup_chat_routes(
     # fetches the authoritative state itself.
     # ------------------------------------------------------------------ #
     @router.get("/api/chat/events/{session_id}")
-    async def chat_events(request: Request, session_id: str) -> StreamingResponse:
+    async def chat_events(request: Request, session_id: str):
+        if _game_build_ws_only():
+            return _ws_only_json()   # ORW-44 S4b2: the game build mirrors over the socket only
         # W2: same owner guard as every sibling session endpoint — without it any
         # authenticated user could subscribe to another user's activity stream
         # (a metadata side-channel + an unbounded subscriber slot).
@@ -2215,7 +2407,9 @@ def setup_chat_routes(
     # (e.g. after reopening a session whose agent kept running in the background)
     # ------------------------------------------------------------------ #
     @router.get("/api/chat/resume/{session_id}")
-    async def chat_resume(request: Request, session_id: str, from_seq: int = Query(0)) -> StreamingResponse:
+    async def chat_resume(request: Request, session_id: str, from_seq: int = Query(0)):
+        if _game_build_ws_only():
+            return _ws_only_json()   # ORW-44 S4b2: the socket's replay-then-tail replaces resume
         _verify_session_owner(request, session_id)
         # ADR 0012 — allow resuming a run that EXISTS (running OR terminal-but-still-buffered within
         # the evict grace), not only an actively-running one. A short turn finishes before a peer's
@@ -2233,10 +2427,10 @@ def setup_chat_routes(
     # no longer stops it (it's detached), so the Stop button must call this.
     # ------------------------------------------------------------------ #
     @router.post("/api/chat/stop/{session_id}")
-    async def chat_stop(request: Request, session_id: str) -> Dict[str, Any]:
+    async def chat_stop(request: Request, session_id: str, run_id: Optional[str] = None) -> Dict[str, Any]:
         _verify_session_owner(request, session_id)
-        stopped = agent_runs.stop(session_id)
-        return {"stopped": stopped}
+        queued = agent_runs.is_queued(session_id, run_id)  # ORW-1379: the Stop button names the run it means
+        return {"stopped": agent_runs.stop(session_id, run_id), "queued": queued}
 
     # ------------------------------------------------------------------ #
     # GET /api/chat/stream_status — check if a stream is active for a session
@@ -2258,7 +2452,13 @@ def setup_chat_routes(
             # exact path sessions.js polls each turn. Both client consumers already branch on
             # `status !== 'streaming'`, so the idle payload is drop-in compatible.
             return {"status": "idle"}
-        return rec
+        # ORW-243 (R-VLT-2): `partial` is the raw streamed text, any open <think> included, so a framed (game,
+        # casting, feeds-down) turn never returns it. Fail closed: only a record registered as unframed does. No
+        # client reads it (sessions.js reads status/mode/is_research). The internal flag is never echoed.
+        status = {k: v for k, v in rec.items() if k != "framed"}
+        if rec.get("framed") is not False:
+            status.pop("partial", None)
+        return status
 
     # ------------------------------------------------------------------ #
     # POST /api/inject_context
@@ -2414,9 +2614,9 @@ def setup_chat_routes(
         return StreamingResponse(stream_rewrite(), media_type="text/event-stream", headers=SSE_STREAM_HEADERS)
 
     # ── WebSocket Phase-1 (ADR 0017 §3.5): register the `turn` producer ──────────────────────────
-    # Build the factory over THIS closure's `_prepare_chat_stream` and hand it to ws_routes. Dormant
-    # behind ORWELL_WS_TRANSPORT (client-gated) — registering it is inert until a socket relays a
-    # `turn`; the HTTP path is untouched.
+    # Build the factory over THIS closure's `_prepare_chat_stream` and hand it to ws_routes.
+    # The game build's only turn path (ORW-44: WebSocket-only) — registering it is inert until a socket relays a
+    # `turn`.
     try:
         from routes.ws_routes import set_turn_stream_factory
         set_turn_stream_factory(make_ws_turn_stream_factory(_prepare_chat_stream))

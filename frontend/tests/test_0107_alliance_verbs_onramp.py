@@ -75,7 +75,8 @@ def test_join_alliance_schema_matches_the_engine_signature():
     props = fn["parameters"]["properties"]
     assert set(props.keys()) >= {"allianceId"}
     assert props["allianceId"]["type"] == "string"
-    assert fn["parameters"]["required"] == ["allianceId"]
+    assert "inviter" in props  # ORW-1188: the invitation voiced in the scene, instead of a pitch id
+    assert fn["parameters"]["required"] == []  # ORW-1188: allianceId or inviter; the FE tool refuses a call with neither
 
 
 # ============================================================================================

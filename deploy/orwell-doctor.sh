@@ -9,7 +9,7 @@
 #
 # From the PROXMOX HOST (same bridge as orwell-update.sh / orwell-factory-reset.sh — it
 # locates the orwell LXC by hostname "orwell", override with CTID=<id> / CT_HOSTNAME=<name>,
-# and re-runs itself inside, forwarding the flag). Run a LOCAL copy — the repo is private and
+# and re-runs itself inside, forwarding the flag). Run a LOCAL copy — the deploy path authenticates with a token (the repo is public, ORW-426) and
 # no script fetches branch tips from GitHub (A4/ruling #17):
 #   bash /opt/orwell/deploy/orwell-doctor.sh            # or any local checkout's copy
 #   bash deploy/orwell-doctor.sh --status
@@ -17,7 +17,7 @@
 #
 # For the systemd install (orwell-install.sh): units orwell-engine / orwell-frontend
 # (legacy bbai-* detected automatically), app in /opt/orwell or legacy /opt/bbai
-# (override: ORWELL_HOME), config in <app>/data/.env. Exit 0 = healthy at the end;
+# (override: ORWELL_HOME), config in <app>/data/.env. Exit 0 = healthy at the end (a failed orwell-* unit or mostly out-of-sync turns is "degraded", non-zero);
 # non-zero = still broken (the script prints the failing unit's recent journal so you
 # can see why).
 #
@@ -91,7 +91,7 @@ if command -v pct >/dev/null 2>&1 && ! find_app >/dev/null 2>&1; then
     printf '%s\n' "$BASH_EXECUTION_STRING" > "$TMP_DOC"
   else
     # Last resort (e.g. `curl | bash`): run the container's own CHECKED-OUT copy — never a raw
-    # branch-tip fetch from GitHub (A4/ruling #17 — closes audit E84; works on a private repo).
+    # branch-tip fetch from GitHub (A4/ruling #17 — closes audit E84; works with the token the deploy path uses).
     rm -f "$TMP_DOC"
     pct exec "$CTID" -- bash -c "for d in /opt/orwell /opt/bbai; do
         [ -f \"\$d/deploy/orwell-doctor.sh\" ] && exec bash \"\$d/deploy/orwell-doctor.sh\" '$MODE'
@@ -108,6 +108,7 @@ APP_DIR="$(find_app || echo "${ORWELL_HOME:-/opt/orwell}")"
 ENV_FILE="${APP_DIR}/data/.env"
 
 fails=0
+DEGRADED_REASONS=()   # ORW-1207: warn-level findings that still stop the verdict from saying healthy (one line each at the end)
 pass() { echo "  ok   — $*"; }
 warn() { echo "  warn — $*"; }
 fail() { echo "  FAIL — $*"; fails=$((fails + 1)); }
@@ -207,6 +208,101 @@ embeddings_check() {
   fi
 }
 
+# ORW-1018: the engine logs `[orwell] SLOW step=<name> ms=<n>` for a step past its line. The line for save.fsync (the BACKGROUND disk hardening of a save already renamed complete, off the request path since ORW-404) is a
+# real outlier (5 s); embed.call and the rest keep the base line. Count them per day and step (3 days) so a creeping disk shows as a trend instead of a log nobody reads. `save.persist` is the part the turn waits on: any
+# slow one is worth a warning. Never fails the run; journalctl unavailable (not root) is one info line.
+slow_steps_check() {
+  local raw counts persist
+  raw="$(journalctl -u "${ENGINE_SVC}" --since "3 days ago" --no-pager -o short-iso 2>/dev/null | grep -F '[orwell] SLOW step=')" || { info "slow steps: none logged in the last 3 days (or journalctl unavailable: run as root)"; return 0; }
+  counts="$(printf '%s\n' "$raw" | sed -n 's/^\([0-9-]\{10\}\)T.*SLOW step=\([a-z._A-Z]*\).*/\1 \2/p' | sort | uniq -c | awk '{printf "%s %s=%s; ", $2, $3, $1}')"
+  persist="$(printf '%s\n' "$raw" | grep -c 'SLOW step=save.persist' || true)"
+  if [[ "${persist:-0}" -gt 0 ]]; then
+    warn "slow saves on the request path: ${persist} 'save.persist' lines in the last 3 days (the turn waits on these); per day: ${counts}"
+  else
+    info "slow steps per day (3 days): ${counts:-none}"
+  fi
+}
+
+# ORW-1207: "healthy" said nothing about a failed orwell-* unit or about how the game's turns went. Any orwell-* unit in the systemd
+# failed state is a warning that names it (a stale one is cleared with `systemctl reset-failed <unit>`).
+failed_units_check() {
+  local failed core="" aux="" u b
+  failed="$(systemctl list-units 'orwell-*' --state=failed --no-legend --plain 2>/dev/null | awk 'NF {print $1}' | paste -sd' ' -)"
+  # ORW-1207: the core services (front end, engine) failing is "still broken"; a failed auxiliary one-shot unit (an update runner, a backup) alone is "degraded", one named reason per unit
+  for u in $failed; do
+    # ORW-1354: a core unit with a suffix (a socket, an instance: orwell-engine.socket, orwell-engine@1.service) is still core; and in a mixed legacy install the new names count beside the detected ones
+    b="${u%.service}"; b="${b%.socket}"; b="${b%%@*}"
+    case "$b" in
+      "${ENGINE_SVC:-orwell-engine}"|"${FRONTEND_SVC:-orwell-frontend}"|orwell-engine|orwell-frontend) core+="${core:+ }${u}" ;;
+      *) aux+="${aux:+ }${u}"; DEGRADED_REASONS+=("auxiliary unit failed: ${u}") ;;
+    esac
+  done
+  [[ -z "$core" ]] || fail "core service in failed state: ${core} (check: systemctl status <unit>; journalctl -u <unit>)"
+  [[ -z "$aux" ]] || warn "auxiliary systemd unit(s) in failed state: ${aux} (check: systemctl status <unit>; journalctl -u <unit>; clear a stale one: systemctl reset-failed <unit>)"
+}
+
+# ORW-1207: one line from the front end's sync ledger (rows keyed by user): of the last 20 game turns, how many desynced, how many
+# were re-grounded, had an unvoiced beat, had a forced advance, or had no narrator tool call. Warn when more than half desynced.
+# Read with python3 (no sqlite3 on the box); a missing or unreadable ledger is one info line.
+turn_health_check() {
+  local f="${ORWELL_SYNC_LEDGER:-${APP_DIR}/frontend/data/orwell_sync_ledger.json}" line
+  [[ -r "$f" ]] || { info "turn health: no sync ledger yet (${f##*/})"; return 0; }
+  line="$(python3 - "$f" 2>/dev/null <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+rows = [r for v in d.values() if isinstance(v, list) for r in v if isinstance(r, dict)]
+rows.sort(key=lambda r: r.get("ts") if isinstance(r.get("ts"), (int, float)) else 0)
+rows = rows[-20:]
+def belts(r):
+    b = r.get("beltsFired")
+    return [str(k).lower() for k in b] if isinstance(b, dict) else []
+def tools(r):
+    t = r.get("toolsCalled")
+    return len(t) if isinstance(t, list) else 0
+n = len(rows)
+des = sum(1 for r in rows if r.get("desyncDetected") is True)
+rg = sum(1 for r in rows if any("reground" in k for k in belts(r)))
+unv = sum(1 for r in rows if any("unvoiced" in k for k in belts(r)))
+fa = sum(1 for r in rows if any(k.startswith("forced-") for k in belts(r)))
+nt = sum(1 for r in rows if tools(r) == 0)
+print("%d %d %d %d %d %d" % (n, des, rg, unv, fa, nt))
+PY
+)" || line=""
+  [[ -n "$line" ]] || { info "turn health: sync ledger unreadable (${f##*/})"; return 0; }
+  local n des rg unv fa nt
+  read -r n des rg unv fa nt <<<"$line"
+  local msg="turn health (last 20 game turns): desync ${des}, re-grounded ${rg}, unvoiced beats ${unv}, forced advances ${fa}, turns with no narrator tool call ${nt} (of ${n} turns)"
+  if (( n > 0 && des * 2 > n )); then DEGRADED_REASONS+=("turn health: ${des} of the last ${n} game turns out of sync (more than half)"); fi
+  if (( n > 0 && des * 2 > n )); then warn "$msg"; else info "$msg"; fi
+}
+
+# ORW-1252: the turn contract's accuracy numbers, one line per user and season, numbers only, no thresholds. The numbers come from frontend/src/orwell_accuracy_report.py
+# (the same module `accuracy_report` in orwell_sync_ledger.py and the admin health report use): nothing is re-derived here, this only prints what it returns.
+# That module imports nothing from the app, so it is run BY FILE PATH with an isolated interpreter (`-I`: no site, no current directory, no environment): the doctor must
+# never import the app package or open the application database (root-owned database side files can lock the service out of its own database). When run as root the
+# call drops to the ledger file's owner (the service user) if `runuser` exists. A hung interpreter is cut at 20 s and the line says so; the verdict never changes.
+accuracy_report_check() {
+  local f="${ORWELL_SYNC_LEDGER:-${APP_DIR}/frontend/data/orwell_sync_ledger.json}" py="${ORWELL_PYTHON:-${APP_DIR}/venv/bin/python}" out mod owner
+  local tf="${ORWELL_TTFW_FILE:-$(dirname "$f")/ttfw.jsonl}"
+  mod="${APP_DIR}/frontend/src/orwell_accuracy_report.py"
+  [[ -r "$f" ]] || return 0
+  [[ -x "$py" ]] || py="$(command -v python3 || true)"
+  [[ -n "$py" ]] || return 0
+  local -a drop=()
+  if [[ $EUID -eq 0 ]] && command -v runuser >/dev/null 2>&1; then
+    owner="$(stat -c %U "$f" 2>/dev/null || true)"
+    [[ -n "$owner" && "$owner" != "root" ]] && drop=(runuser -u "$owner" --)
+  fi
+  out="$(timeout "${ORWELL_ACCURACY_TIMEOUT_S:-20}" ${drop[@]+"${drop[@]}"} "$py" -I "$mod" "$f" "$tf" 2>/dev/null)"
+  case $? in
+    0) ;;
+    124) info "accuracy: report unavailable"; return 0 ;;
+    *) out="" ;;
+  esac
+  [[ -n "$out" ]] || { info "accuracy: report unavailable (python or ledger unreadable)"; return 0; }
+  while IFS= read -r line; do info "$line"; done <<<"$out"
+}
+
 # DEPLOY-10: nothing anywhere warned about disk pressure on the (12 GB default) LXC disk — it
 # accumulates saves, generated portraits, the fastembed model cache, and (per DEPLOY-9/13/14)
 # backups/logs. A plain `df`-based threshold check, same pass/warn idiom as everything else here.
@@ -225,12 +321,60 @@ disk_space_check() {
   fi
 }
 
+# ORW-1047: the scheduled backup must never fail silently. orwell-backup.sh records every run in
+# <app>/backups/.backup-status.json; a failed last run, a missing record, or a record older than the
+# limit (default 26 h: a daily timer plus its random delay) is a FAILING verdict, because a unit that
+# dies before the script starts (a namespace failure) leaves no record and only the age shows it.
+BACKUP_MAX_AGE_H="${ORWELL_BACKUP_MAX_AGE_HOURS:-26}"
+# A restart does not cure a failed backup, so it is counted in SEASON_HOLD_FAILS (the verdict-only counter): it fails the verdict but never triggers a bounce.
+bfail() { fail "$@"; SEASON_HOLD_FAILS=$((SEASON_HOLD_FAILS + 1)); }
+backup_status_check() {
+  local f="${APP_DIR}/backups/.backup-status.json" st fin age_s msg warn_txt
+  if [[ ! -f "$f" ]]; then
+    if ls "${APP_DIR}"/backups/orwell-backup-*.tar.gz >/dev/null 2>&1; then
+      bfail "backup: no run record in ${f} (an archive exists from before records were kept; check: systemctl status orwell-backup.timer, journalctl -u orwell-backup.service)"
+    else
+      bfail "backup: no backup has ever run here (no archive, no run record); check: systemctl list-timers orwell-backup.timer, journalctl -u orwell-backup.service"
+    fi
+    return 0
+  fi
+  st="$(sed -n 's/.*"status": *"\([^"]*\)".*/\1/p' "$f" | head -1)"
+  fin="$(sed -n 's/.*"finishedAt": *\([0-9]*\).*/\1/p' "$f" | head -1)"
+  msg="$(sed -n 's/.*"message": *"\([^"]*\)".*/\1/p' "$f" | head -1)"
+  warn_txt="$(sed -n 's/.*"warning": *"\([^"]*\)".*/\1/p' "$f" | head -1)"
+  if [[ -z "$fin" ]]; then
+    bfail "backup: run record ${f} is unreadable"
+    return 0
+  fi
+  age_s=$(( $(date +%s) - fin ))
+  local age_h=$(( age_s / 3600 ))
+  if [[ "$st" != "ok" ]]; then
+    bfail "backup: the last run FAILED ${age_h} h ago (${msg:-no message}); see journalctl -u orwell-backup.service"
+  elif [[ "$age_s" -gt $(( BACKUP_MAX_AGE_H * 3600 )) ]]; then
+    bfail "backup: last good backup is ${age_h} h old (limit ${BACKUP_MAX_AGE_H} h); the timer is not producing backups: systemctl status orwell-backup.timer orwell-backup.service"
+  else
+    pass "backup: last run ok ${age_h} h ago (limit ${BACKUP_MAX_AGE_H} h)${warn_txt:+; note: ${warn_txt}}"
+  fi
+}
+
 # DEPLOY-17: the deploy PAT (A4/ruling #17) is a fine-grained token capped at ONE YEAR — its
 # expiry is mentioned once, in orwell-update.sh's rotation echo, and never re-checked. An expired
 # token breaks the web-triggered auto-update path (orwell-ops-update.service) silently — it just
 # appends an auth error to data/ops-update.log with no other signal. Reuse the git credential
 # helper orwell.sh already installed (`git config --system credential.helper`) via a lightweight
 # `git ls-remote`; only meaningful when a token-based (private-repo) install is in play.
+# ORW-1465: the HTTP status the GitHub API gives the deploy PAT on a repo call (200 accepted, 401 rejected, anything else = could not tell).
+# The token goes to curl on stdin, never in argv or output. ORWELL_CI_API / ORWELL_CI_REPO exist for the tests.
+git_token_api_code() {
+  local tok repo
+  tok="$(sed -n 's/^GIT_TOKEN=//p' "$ENV_FILE" 2>/dev/null | tail -1)"
+  [[ -n "$tok" ]] || return 0
+  repo="${ORWELL_CI_REPO:-$(git -C "${APP_DIR}" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"
+  [[ -n "$repo" ]] || return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -sS -K - --max-time 10 -o /dev/null -w '%{http_code}' \
+    -H 'Accept: application/vnd.github+json' "${ORWELL_CI_API:-https://api.github.com}/repos/${repo}" 2>/dev/null || true
+}
 git_remote_check() {
   command -v git >/dev/null 2>&1 || return 0
   # `-e`, not `-d`: a plain checkout's .git is a directory, but a git WORKTREE's .git is a file
@@ -241,7 +385,14 @@ git_remote_check() {
   out="$(cd "${APP_DIR}" 2>/dev/null && timeout 10 git ls-remote --exit-code origin HEAD 2>&1)"
   rc=$?
   if [[ $rc -eq 0 ]]; then
-    pass "git remote auth (deploy PAT still valid)"
+    # ORW-1465: `git ls-remote` succeeds on a PUBLIC repo whatever the token is, so it proves nothing about the token. Ask the API itself.
+    local api_code
+    api_code="$(git_token_api_code)"
+    case "$api_code" in
+      200) pass "git remote auth (deploy PAT accepted by the GitHub API)" ;;
+      401) warn "git remote auth: token rejected by the GitHub API (401 Bad credentials); the repo is public so updates still work; rotate with: bash ${APP_DIR}/deploy/orwell-update.sh --set-token" ;;
+      *)   info "git remote auth: origin reachable; could not test the deploy PAT against the GitHub API (answer: ${api_code:-none})" ;;
+    esac
   elif grep -Eiq 'authentication|401|403|invalid[- ]?(credentials|token)|could not read (username|password)|terminal prompts disabled|access denied' <<<"$out"; then
     warn "git remote auth FAILED (PAT-expiry-shaped error) — the web-triggered auto-update path is likely broken; rotate with: bash ${APP_DIR}/deploy/orwell-update.sh --set-token"
   else
@@ -283,6 +434,12 @@ token_security_check() {
   else
     info "engine tokens not set (ORWELL_ENGINE_TOKEN/ORWELL_ENGINE_ADMIN_TOKEN) — trusted-loopback-only posture"
   fi
+}
+
+# ORW-1173: ORWELL_INTERNAL_TOKEN unset => no ops script can authenticate to /api/admin/ops/*. The check lives in deploy/ensure-internal-token.sh (never prints the value).
+internal_token_check() {
+  [[ -f "$ENV_FILE" && -r "${APP_DIR}/deploy/ensure-internal-token.sh" ]] || return 0
+  bash "${APP_DIR}/deploy/ensure-internal-token.sh" --check "$ENV_FILE" || true
 }
 
 # The HTTP status of the FE health probe ("000" = no answer at all). Any real status — even a
@@ -334,7 +491,7 @@ journal_tail() {
 }
 
 # ORW-206: an update held back because a game is live (orwell-update.sh writes data/ops/update-deferred
-# while it waits; it proceeds by itself once the game is idle, or at the max-defer limit).
+# while it waits; it proceeds by itself once the game is idle; the max-defer limit only raises an alert, ORW-1074).
 update_deferred_check() {
   local f="${ORWELL_RUN_DIR:-/run/orwell}/update-deferred" until_epoch now text
   [[ -f "$f" && ! -L "$f" ]] || return 0
@@ -344,7 +501,111 @@ update_deferred_check() {
   if [[ -n "$until_epoch" ]] && (( now > until_epoch + 600 )); then return 0; fi
   text="$(tr -cd '[:print:]\n' < "$f" | tr '\n' ' ' | sed 's/ *$//')"
   warn "an update is DEFERRED (a game is live) — it runs on its own once the game is idle: ${text}"
-  info "to run it now (cuts any live game): bash ${APP_DIR}/deploy/orwell-update.sh --force"
+  info "to run it without waiting for the game to go idle (it still waits for the turn in flight to finish): bash ${APP_DIR}/deploy/orwell-update.sh --force"
+  info "emergency only, to cut a stuck turn that never ends (a turn in flight may be lost): bash ${APP_DIR}/deploy/orwell-update.sh --force-now"
+}
+
+# ORW-1014: the narrator forces a tool call (ceremony beat, stall advance) only because DeepSeek's own API honors tool_choice with thinking off. One forced call (a fraction of a
+# cent) proves it still does; a rejection is a FAIL. Opt-in (it spends a token or two): DOCTOR_FORCE_CANARY=1.
+force_canary_check() {
+  [[ "${DOCTOR_FORCE_CANARY:-0}" == "1" ]] || return 0
+  local py="${APP_DIR}/venv/bin/python"; [[ -x "$py" ]] || py="$(command -v python3 || true)"
+  [[ -n "$py" ]] || { info "force canary: python3 not found - skipping"; return 0; }
+  local out
+  if out="$(cd "${APP_DIR}/frontend" 2>/dev/null && timeout 60 "$py" -m src.deepseek_force_canary 2>&1)"; then
+    pass "force canary: ${out}"
+  else
+    fail "force canary: DeepSeek forced tool_choice is NOT honored - set ORWELL_DEEPSEEK_FORCE=0 and open an ORW card: ${out}"
+  fi
+}
+
+# ORW-971: a season HELD at house entry is a failure the unit and /health probes cannot see (the units are up and the engine answers, yet the player has no Cast button and no
+# decision card). Read the held seasons and the owed or failed season-start steps off the front-end over loopback (GET /api/admin/season-holds, direct loopback connections
+# only) and report them. A hold older than its window (the watch's timeout, 1800 s) is a FAIL: the verdict is not healthy. It is counted apart in SEASON_HOLD_FAILS, because a
+# restart cannot release it (a restart re-holds): --fix must not bounce for it. A failed start step is a warn; an owed one is info.
+SEASON_HOLD_FAILS=0
+season_hold_check() {
+  [[ -n "$FE_BASE" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || { info "season holds: python3 not found - skipping"; return 0; }
+  local body line kind a b c d e g
+  body="$(curl -fsS -m 5 "${FE_BASE}/api/admin/season-holds" 2>/dev/null)" || { info "season holds: the front-end did not answer /api/admin/season-holds (an older build?) - skipping"; return 0; }
+  # One line per item, fields separated by a tab: HOLD owner age authored total window overdue | STEP owner step status attempts. Only [A-Za-z0-9._:-] survives in a field.
+  line="$(printf '%s' "$body" | python3 -c '
+import json, re, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(3)
+def f(v):
+    return re.sub(r"[^A-Za-z0-9._:-]", "_", str(v if v is not None else "?"))[:48] or "?"
+for h in d.get("holds") or []:
+    print("\t".join(["HOLD", f(h.get("owner")), f(h.get("ageS")), f(h.get("authored")), f(h.get("total")), f(h.get("windowS")), "1" if h.get("overdue") else "0"]))
+for s in d.get("steps") or []:
+    print("\t".join(["STEP", f(s.get("owner")), f(s.get("step")), f(s.get("status")), f(s.get("attempts"))]))
+' 2>/dev/null)" || { info "season holds: could not read the front-end's answer - skipping"; return 0; }
+  if [[ -z "$line" ]]; then pass "season holds: none held, no season-start step owed or failed"; return 0; fi
+  while IFS=$'\t' read -r kind a b c d e g; do
+    case "$kind" in
+      HOLD)  # a=owner b=age (s) c=authored d=total e=window (s) g=overdue (1/0)
+        if [[ "$g" == "1" ]]; then
+          fail "season HELD at house entry past its window: owner=${a} held ${b}s (window ${e}s), cast ${c}/${d} authored - release it on the status page (SEASON START CHECKLIST) or POST /api/admin/ops/release-season-hold; a restart re-holds"
+          SEASON_HOLD_FAILS=$((SEASON_HOLD_FAILS + 1))
+        else
+          info "season held at house entry: owner=${a} held ${b}s (window ${e}s), cast ${c}/${d} authored"
+        fi ;;
+      STEP)  # a=owner b=step c=status d=attempts
+        if [[ "$c" == "failed" ]]; then
+          warn "season-start step FAILED: owner=${a} step=${b} attempts=${d} - see SEASON START CHECKLIST on the status page"
+        else
+          info "season-start step owed: owner=${a} step=${b} (${c})"
+        fi ;;
+    esac
+  done <<<"$line"
+}
+
+# ORW-1019: a paid provider that answered HTTP 402 (out of credit). Read over loopback (GET /api/admin/provider-credit); hosts and counts only.
+provider_credit_check() {
+  [[ -n "$FE_BASE" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || { info "provider credit: python3 not found - skipping"; return 0; }
+  local body line
+  body="$(curl -fsS -m 5 "${FE_BASE}/api/admin/provider-credit" 2>/dev/null)" || { info "provider credit: the front-end did not answer /api/admin/provider-credit (an older build?) - skipping"; return 0; }
+  line="$(printf '%s' "$body" | python3 -c '
+import json, re, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(3)
+f = lambda v: re.sub(r"[^A-Za-z0-9._:-]", "_", str(v))[:60]
+print(" ".join(f(t.get("host")) + "(" + f(t.get("kind")) + ")" for t in d.get("tripped") or []))
+' 2>/dev/null)" || { info "provider credit: could not read the front-end's answer - skipping"; return 0; }
+  if [[ -z "$line" ]]; then pass "provider credit: no provider has answered HTTP 402"; else fail "provider OUT OF CREDIT (HTTP 402): ${line} - calls to it are paused; top up the account (the app re-probes every 5 min and resumes by itself)"; fi
+}
+
+# ORW-1019: the hourly provider balance check (read-only), from the same loopback endpoint. WARN when a balance is under the configured line,
+# info when a provider's balance is unknown. Provider names and dollars only.
+provider_balance_check() {
+  [[ -n "$FE_BASE" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  local body line kind a b c
+  body="$(curl -fsS -m 5 "${FE_BASE}/api/admin/provider-credit" 2>/dev/null)" || return 0
+  line="$(printf '%s' "$body" | python3 -c '
+import json, re, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(3)
+f = lambda v: re.sub(r"[^A-Za-z0-9._:-]", "_", str(v if v is not None else "?"))[:40]
+for x in d.get("balances") or []:
+    print("\t".join([f(x.get("status")), f(x.get("provider")), f(x.get("balanceUsd")), f(x.get("warnUsd"))]))
+' 2>/dev/null)" || return 0
+  if [[ -z "$line" ]]; then info "provider balance: not checked yet (hourly, read-only)"; return 0; fi
+  while IFS=$'\t' read -r kind a b c; do
+    case "$kind" in
+      low) warn "provider balance LOW: ${a} has \$${b}, under the \$${c} line - top up before it runs out" ;;
+      unknown) info "provider balance unknown: ${a} (last known \$${b}); the check backs off and retries" ;;
+      ok) pass "provider balance: ${a} \$${b}" ;;
+    esac
+  done <<<"$line"
 }
 
 diagnose() {
@@ -357,6 +618,7 @@ diagnose() {
   fi
   [[ -f "${APP_DIR}/dist/main.js" ]] && pass "build artifact: dist/main.js" || fail "build artifact missing — run: bash ${APP_DIR}/deploy/orwell-update.sh"
   update_deferred_check
+  internal_token_check
   token_security_check
   engine_http_ok       && pass "engine /health answers"        || fail "engine /health answers (${ENGINE_BASE}/health)"
   # DEPLOY-12 (B2): report which opt-in "living house" behavioral-fidelity layers are live, so an
@@ -365,6 +627,10 @@ diagnose() {
   behavioral_flags_line
   # DEPLOY-11: surface a silent fastembed→deterministic degradation.
   embeddings_check
+  slow_steps_check
+  failed_units_check
+  turn_health_check
+  accuracy_report_check
   engine_serves_tools  && pass "engine serves player tools"    || fail "engine serves player tools"
   # An engine that ANSWERS while its unit is inactive/missing is running OUTSIDE systemd (a stray
   # manual process). Restarting the unit would fight it for the port — name the situation instead.
@@ -385,9 +651,16 @@ diagnose() {
   fi
   # DEPLOY-10: disk pressure on the (often 12 GB default) LXC disk.
   disk_space_check
+  backup_status_check
   # DEPLOY-17: catch a PAT-expiry-shaped auth failure before the update path breaks silently.
   git_remote_check
+  # ORW-971: a held season, and any owed or failed season-start step.
+  # ORW-1019: an out-of-credit provider.
+  provider_credit_check
+  provider_balance_check
+  season_hold_check
   systemd_security_floor
+  force_canary_check
 }
 
 # ---- systemd hardening floor (audit E85) -------------------------------------------------
@@ -443,6 +716,40 @@ bounce() {
   return 0
 }
 
+# ORW-1207: the verdict is computed from the checks, never printed as a constant. A failing check is "still broken"; a warn-level reason
+# collected in DEGRADED_REASONS (a failed orwell-* unit, mostly out-of-sync turns) is "degraded". Only neither is "healthy". Returns the exit code.
+final_verdict() {
+  local nreasons=${#DEGRADED_REASONS[@]} r
+  if [[ $fails -eq 0 && $nreasons -eq 0 ]]; then
+    echo "VERDICT: healthy."
+    return 0
+  fi
+  if [[ $fails -gt 0 ]]; then
+    echo "VERDICT: still broken (${fails} failing check(s) — journals above)."
+  else
+    echo "VERDICT: degraded (${nreasons} reason(s) below; nothing is failing hard)."
+  fi
+  if [[ $nreasons -gt 0 ]]; then
+    for r in "${DEGRADED_REASONS[@]}"; do echo "  reason: ${r}"; done
+  fi
+  if [[ $fails -gt 0 ]]; then
+    echo "Next steps:"
+    echo "  journalctl -u ${ENGINE_SVC} -n 100 --no-pager     # engine crash reason"
+    echo "  journalctl -u ${FRONTEND_SVC} -n 100 --no-pager   # front-end crash reason"
+    echo "  bash ${APP_DIR}/deploy/orwell-update.sh            # rebuild + restart from git"
+  fi
+  return $((fails + nreasons))
+}
+
+# ORW-1207: after a repair action the verdict comes from the state AFTER it: the reasons collected before the restart are dropped and the checks that produce them run again
+# (`fails` already holds the post-bounce picture: a failed wait inside bounce counted itself).
+recheck_after_repair() {
+  echo "==> re-checking after the repair"
+  DEGRADED_REASONS=()
+  failed_units_check
+  turn_health_check
+}
+
 # ---- main ------------------------------------------------------------------------------
 case "$MODE" in
   --status)
@@ -450,15 +757,17 @@ case "$MODE" in
     ;;
   --bounce)
     diagnose
-    fails=0  # the pre-bounce picture is informational; the verdict is post-bounce health
+    fails=$SEASON_HOLD_FAILS  # the pre-bounce picture is informational; the verdict is post-bounce health, plus a stuck season hold (a restart re-holds)
     bounce || true
+    recheck_after_repair
     ;;
   --fix|*)
     diagnose
-    if [[ $fails -gt 0 ]]; then
-      echo "==> ${fails} problem(s) found — bouncing"
-      fails=0
+    if [[ $((fails - SEASON_HOLD_FAILS)) -gt 0 ]]; then
+      echo "==> $((fails - SEASON_HOLD_FAILS)) problem(s) found — bouncing"
+      fails=$SEASON_HOLD_FAILS   # a stuck season hold is not cured by a restart (it re-holds); it stays in the verdict
       bounce || true
+      recheck_after_repair
     else
       echo "==> everything healthy — nothing to fix (use --bounce to force a restart)"
     fi
@@ -466,13 +775,5 @@ case "$MODE" in
 esac
 
 echo
-if [[ $fails -eq 0 ]]; then
-  echo "VERDICT: healthy."
-else
-  echo "VERDICT: still broken (${fails} failing check(s) — journals above)."
-  echo "Next steps:"
-  echo "  journalctl -u ${ENGINE_SVC} -n 100 --no-pager     # engine crash reason"
-  echo "  journalctl -u ${FRONTEND_SVC} -n 100 --no-pager   # front-end crash reason"
-  echo "  bash ${APP_DIR}/deploy/orwell-update.sh            # rebuild + restart from git"
-fi
-exit "$fails"
+final_verdict
+exit $?

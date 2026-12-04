@@ -136,7 +136,8 @@ def test_img_src_is_assigned_only_on_a_real_transition():
 def test_reorder_moves_live_nodes_instead_of_rebuilding():
     body = _render_body()
     # The status tiers + stable ordering survive…
-    assert "order = { active: 0, jury: 1, evicted: 2 }" in body
+    # ORW-641: the order is the week's (HOH, veto holder, nominees, the rest A-Z, the departed latest-out first), a pure function
+    assert "orderRoster(roster, _roles)" in body
     # …and re-ordering appends EXISTING elements (appendChild MOVES a live node —
     # no re-mount, so loaded images do not reload).
     assert "grid.appendChild(node)" in body
@@ -208,5 +209,6 @@ def test_render_only_touches_roster_fields_the_route_returns():
     start = js.index("function cardKey(")
     end = js.index("async function refreshRoster")
     fields = set(re.findall(r"\bhg\.([A-Za-z_$][\w$]*)", js[start:end]))
-    assert fields <= {"id", "name", "status", "isPlayer", "portrait"}, \
+    # ORW-343: `lastSeenMood` is a public roster card field too (a short mood WORD the roster route carries through only when it is a short string; never a number or a cause).
+    assert fields <= {"id", "name", "status", "isPlayer", "portrait", "lastSeenMood"}, \
         f"render must only read public roster card fields, found {sorted(fields)}"

@@ -55,10 +55,26 @@ _current_db_url = os.environ.get("DATABASE_URL", "")
 import atexit as _atexit
 import shutil as _shutil
 
+import _run_tmp  # test temp footprint
+
+_REAL_TMP = tempfile.gettempdir()
 _RUN_TMP = tempfile.mkdtemp(prefix="orwell-run-")
 os.environ["TMPDIR"] = _RUN_TMP
 tempfile.tempdir = _RUN_TMP
-_atexit.register(_shutil.rmtree, _RUN_TMP, ignore_errors=True)
+# Every process (the controller and each xdist worker) removes ITS OWN folder when it ends, on a normal exit and on SIGTERM (a killed run skipped atexit and stranded 2-5 GB); ORWELL_KEEP_TEST_TMP=1 keeps it.
+_atexit.register(_run_tmp.remove_run_folder, _RUN_TMP)
+_run_tmp.install_sigterm_cleanup(_RUN_TMP)
+_run_tmp.start_heartbeat(_RUN_TMP)
+if not os.environ.get("PYTEST_XDIST_WORKER"):  # the controller sweeps folders an earlier killed run left behind (same owner, older than 20 minutes, not in use); workers never do
+    _run_tmp.sweep_stale(_REAL_TMP, keep=_RUN_TMP)
+
+# ORW-1378: the LLM I/O archive (src/llm_trace.py: `llm-io.jsonl`), the bg-job files and every other `DATA_DIR`-relative log or ring the suite writes go to a
+# per-process dir INSIDE the private run folder (removed at exit with it), never <checkout>/frontend/data (0.4-1.5 GB per run filled the server's /data).
+# Set unconditionally: a DATA_DIR inherited from a dev shell or the xdist controller must not be shared or point at real data. Tests that need their own
+# data dir still monkeypatch `DATA_DIR` themselves. Production is unchanged (the code reads the same env var).
+_TEST_DATA_DIR = os.path.join(_RUN_TMP, "data")
+os.makedirs(_TEST_DATA_DIR, exist_ok=True)
+os.environ["DATA_DIR"] = _TEST_DATA_DIR
 
 if not _current_db_url or _AUTO_TEST_DB_MARKER in _current_db_url:
     os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(
@@ -73,6 +89,10 @@ if not _current_db_url or _AUTO_TEST_DB_MARKER in _current_db_url:
 # exercise the gate explicitly.
 os.environ.setdefault("ORWELL_ALLOW_FLOOR_START", "1")
 
+# ORW-166: the HUD-poller read cache (src/engine_read_cache.py) is OFF for the suite - many tests monkeypatch the engine reads and re-poll within
+# its 400 ms window, and a cache would serve one test the previous test's state. The dedicated cache tests (test_orw166_engine_read_cache.py) set a TTL explicitly.
+os.environ.setdefault("ORWELL_STATE_CACHE_TTL_MS", "0")
+
 # Owner directive 2026-07-11 — the enrichment policy defaults to STRICT in production (loud failures,
 # creation refusals on an unwired class; src/enrichment_policy.py). The FE suite stubs the LLM
 # everywhere and its many fail-soft contracts ("absent ⇒ byte-identical deterministic floor") must
@@ -80,6 +100,8 @@ os.environ.setdefault("ORWELL_ALLOW_FLOOR_START", "1")
 # like the floor-start hatch above. The dedicated strict tests (test_enrichment_policy.py) set the
 # `enrichment_policy` setting / env explicitly to exercise `strict`.
 os.environ.setdefault("ORWELL_ENRICHMENT_POLICY", "soft")
+os.environ.setdefault("ORWELL_PREGAME_BUFFER", "0")  # ORW-1212: the interview-time producer/habits jobs are OFF for the suite (no stray background model resolve); ORW-1212 tests switch it on
+os.environ.setdefault("ORWELL_CAST_GATE", "0")  # ORW-431: the end-of-creation gate is ON in product; the older stub-writer fixtures are minimal, ORW-431 tests switch it on
 
 # Replace `core` with a lightweight package stub pointing at the real core/ dir, so
 # `import core.auth` / `import core.middleware` load those files WITHOUT executing
@@ -90,6 +112,18 @@ if _existing is None or not getattr(_existing, "_orwell_test_stub", False):
     pkg.__path__ = [CORE_DIR]
     pkg._orwell_test_stub = True
     sys.modules["core"] = pkg
+
+
+# ── ORW-229 flaky-test rule (docs/CI.md) ─────────────────────────────────────────────
+# Two small plugins: `_quarantine` (the `quarantine(card=..., added=...)` marker: such tests are DESELECTED unless ORWELL_RUN_QUARANTINED=1, the
+# nightly run) and `_flaky_report` (lists every test that passed only on CI's `--reruns 1` in the job summary). Registered here, not via
+# `pytest_plugins` (only allowed in a rootdir conftest). The quarantine deselection runs inside the modifyitems wrapper below, so before the shard split.
+def pytest_configure(config):
+    import _flaky_report
+    import _quarantine
+    for plugin, name in ((_quarantine, "orwell-quarantine"), (_flaky_report, "orwell-flaky-report")):
+        if not config.pluginmanager.has_plugin(name):
+            config.pluginmanager.register(plugin, name)
 
 
 # ── CI lane split: auto-mark the real headless-browser tests as `browser` ────────────
@@ -109,12 +143,28 @@ def _module_launches_browser(path: str) -> bool:
         return False
 
 
+# One file alone was the longest leg of the lane (about 30 s per case, 13 independent cases, each in its own chat session): let its cases spread over the workers.
+_BROWSER_SPREAD_FILES = frozenset({"test_a58_golden_render_live_vs_reload.py"})
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_collection_modifyitems(config, items):
     for item in items:
         if _module_launches_browser(str(item.fspath)):
             item.add_marker("browser")
+        # ORW-414: the CI browser lane runs `-n 2 --dist loadgroup`. A file's tests share ONE worker (an xdist_group named by the file) so its module-scoped stack boots once,
+        # except the files in _BROWSER_SPREAD_FILES, whose tests are independent and slow: those carry no group, so xdist spreads them over the workers (each worker boots
+        # its own stack on its own free ports and data dir; nothing is shared). The marker only matters under `--dist loadgroup`; every other run ignores it.
+        # Every browser file is grouped, including the real-stack files marked `browser` by their own `pytestmark` that never name sync_playwright (review of #2785).
+        if item.get_closest_marker("browser") is not None and item.fspath.basename not in _BROWSER_SPREAD_FILES and item.get_closest_marker("xdist_group") is None:
+            item.add_marker(pytest.mark.xdist_group(name=item.fspath.basename))
     yield  # every other modifyitems hook (notably `-m` deselection) has run once we resume
+    # ORW-797: the `nightly` marker (a season walk of minutes) is deselected unless ORWELL_RUN_NIGHTLY=1 (ci-nightly), here, before the shard split, so no PR leg pays for it.
+    if os.environ.get("ORWELL_RUN_NIGHTLY") != "1":
+        nightly = [i for i in items if i.get_closest_marker("nightly") is not None]
+        if nightly:
+            config.hook.pytest_deselected(items=nightly)
+            items[:] = [i for i in items if i.get_closest_marker("nightly") is None]
     # ORW-193: optional CI sharding (ORWELL_CI_SHARD="i/n"), by test file, so each shard balances exactly the lane being run. Done here (not later in
     # pytest_collection_finish) because xdist workers report their collected ids from that later hook. Deselects (never skips) the other shards' files.
     raw = os.environ.get("ORWELL_CI_SHARD")
@@ -125,11 +175,39 @@ def pytest_collection_modifyitems(config, items):
     # The shard applies to THIS session only: drop the variable now so a pytest launched by a test (a child process) is not sharded again (ORW-193 regression:
     # a nested run over another file collected 0 tests, exit 5). Belt and braces with _ci_shard.nested_env() at the call sites.
     os.environ.pop("ORWELL_CI_SHARD", None)
-    keep_files = select_shard([str(i.fspath) for i in items], idx, total)
+    browser_files = frozenset(str(i.fspath) for i in items if i.get_closest_marker("browser"))
+    keep_files = select_shard([str(i.fspath) for i in items], idx, total, browser_files=browser_files)
     dropped = [i for i in items if str(i.fspath) not in keep_files]
     if dropped:
         config.hook.pytest_deselected(items=dropped)
     items[:] = [i for i in items if str(i.fspath) in keep_files]
+
+
+# ── ORW-414: every browser test module gets its OWN front-end data directory ───────────
+#
+# The real-stack browser tests boot `uvicorn app:app` subprocesses. The app keeps settings.json, the game-session binding, the layout file and
+# sessions under one data dir, which used to be the shared <checkout>/frontend/data, so two stacks at once overwrote each other's settings
+# (the reason the browser lane had to be serial). `src/constants.py` honours the opt-in ORWELL_DATA_DIR_FE; this hook points it at a fresh
+# temp dir per browser module (per xdist worker, so `-n 2` shares nothing) BEFORE any fixture boots a stack, and removes it for every
+# other test so an in-process test never sees it. A stack that sets its own ORWELL_DATA_DIR_FE in the env it builds (m0_3, f3, h2b, h2h3) wins.
+_FE_DATA_DIRS: dict[str, str] = {}
+
+
+def _fe_data_dir_for(path: str) -> str:
+    d = _FE_DATA_DIRS.get(path)
+    if d is None:
+        d = tempfile.mkdtemp(prefix="orwell-fe-data-")
+        _FE_DATA_DIRS[path] = d
+        _atexit.register(_shutil.rmtree, d, ignore_errors=True)
+    return d
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    if item.get_closest_marker("browser") is not None:
+        os.environ["ORWELL_DATA_DIR_FE"] = _fe_data_dir_for(str(item.fspath))
+    else:
+        os.environ.pop("ORWELL_DATA_DIR_FE", None)
 
 
 # ── cross-file isolation: the M1-10 cast-authoring ledger is process-global ──────────
@@ -164,6 +242,63 @@ def _run_fixture() -> Callable[..., Any]:
 
 
 @pytest.fixture(autouse=True)
+def _engine_client_no_retry_backoff(request, monkeypatch) -> None:
+    """The FE engine client retries a transient failure (refused / 5xx / empty body) twice with an exponential backoff (0.25 s, 0.5 s ...). Tests that drive a game turn have no engine
+    behind them, so EVERY engine read in the loop (whereabouts, status, ...) hit a closed port and slept through the whole backoff: ~7 s of pure waiting per turn-driving test
+    (measured 2026-11-12 with a sleep spy: 8.3 s -> 1.4 s per drive), which is what pushed fe-unit shards toward their cap. Default the retry OFF; a test that exercises the retry or
+    backoff itself opts back in with `@pytest.mark.engine_retry` (module-level `pytestmark` works)."""
+    try:
+        from src import orwell_engine
+        monkeypatch.setattr(orwell_engine, "_ENGINE_UNREACHABLE_SINCE", None)  # ORW-404: the "unreachable since" stamp never leaks between tests
+        monkeypatch.setattr(orwell_engine, "_ENGINE_UNREACHABLE_LAST", None)
+    except Exception:
+        pass
+    if request.node.get_closest_marker("engine_retry"):
+        return
+    try:
+        from src import orwell_engine
+        monkeypatch.setattr(orwell_engine, "_RETRY_ATTEMPTS", 0)
+        monkeypatch.setattr(orwell_engine, "_RESTART_WAIT_BUDGET_S", 0.0)  # ORW-404: no ~20 s restart wait either
+    except Exception:
+        pass
+
+
+@pytest.fixture(autouse=True)
+def _reset_portrait_billing_breaker() -> None:
+    """ORW-397: the image-provider billing breaker is module state; a test that fakes a 402 must not leave it open for the next one."""
+    try:
+        from src import orwell_portraits
+        orwell_portraits.reset_billing_breaker()
+    except Exception:  # failsoft-ok: test-hygiene (module may be unimportable in a narrow test)
+        pass
+    try:  # ORW-1019: the text-provider credit breaker is module state too
+        from src import orwell_provider_credit
+        orwell_provider_credit.reset()
+        from src import orwell_provider_balance
+        orwell_provider_balance.reset()
+    except Exception:  # failsoft-ok: test-hygiene
+        pass
+    yield
+    # Casting in the background: the per-photo retry timers, the opening-scene order, the image gates and the cast-warm retry tasks are
+    # process state too; a test that fakes a failed shot must not leave a timer that fires inside the next test.
+    try:
+        from src import orwell_portraits, orwell_prewarm
+        for _u in list(orwell_portraits._FACE_RETRY):
+            orwell_portraits.cancel_face_retries(_u)
+        orwell_portraits._OPENING_IDS.clear()
+        orwell_portraits._IMAGE_GATES.clear()
+        orwell_portraits._STUDIO_GATES.clear()
+        orwell_portraits._STUDIO_RUNS.clear()
+        orwell_portraits._STUDIO_JOBS.clear()
+        for _st in list(orwell_prewarm._STATE.values()):
+            orwell_prewarm._cancel_retry(_st)
+        from src import orwell_pregame_buffer
+        orwell_pregame_buffer.reset(None)
+    except Exception:  # failsoft-ok: test-hygiene
+        pass
+
+
+@pytest.fixture(autouse=True)
 def _ensure_current_event_loop() -> None:
     """Py3.12 guard: `asyncio.get_event_loop()` RAISES ("There is no current event loop in thread
     'MainThread'") when no loop is set for the thread — unlike 3.11, which silently auto-created one.
@@ -190,6 +325,15 @@ def _ensure_current_event_loop() -> None:
         asyncio.set_event_loop(asyncio.new_event_loop())
 
 
+@pytest.fixture
+def non_game_text_routing(monkeypatch) -> None:
+    """ORW-287: the text-routing guard (src/text_routing.py) is ON in the suite, like prod's game build. The few test modules that
+    pin the OpenRouter wire/payload shape drive llm_core with an OpenRouter-style URL on purpose (that format is still real for the
+    non-game build); they opt out at module level with ``pytestmark = pytest.mark.usefixtures("non_game_text_routing")``."""
+    import src.text_routing as _tr
+    monkeypatch.setattr(_tr, "active", lambda: False)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_game_session_store(tmp_path, monkeypatch) -> None:
     """The canonical game-session binding (feature 0064) persists to a JSON file at a MODULE-CONSTANT
@@ -213,6 +357,63 @@ def _isolate_game_session_store(tmp_path, monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_sync_ledger_store(tmp_path, monkeypatch) -> None:
+    """The sync ledger (`orwell_sync_ledger.LEDGER_PATH`, under the non-overridable `DATA_DIR`) is a module-constant JSON file read-modify-written on
+    every recorded turn, so under `pytest-xdist` every WORKER shares ONE file and a concurrent worker's write overwrote another's entry (a lost update):
+    `test_orw294_merged_extraction::test_belt_fires_are_counted_per_applied_correction_not_per_call` read `{}` for its own unique owner purely by
+    co-run timing (passes alone, passes serially, fails in parallel). Redirect it per test, like the game-session store above. Tests that need a
+    specific path still monkeypatch it themselves (their patch runs after this fixture and wins)."""
+    try:
+        import src.orwell_sync_ledger as _led
+    except Exception:
+        return
+    monkeypatch.setattr(_led, "LEDGER_PATH", tmp_path / "orwell_sync_ledger.json")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_recent_seasons_store(tmp_path, monkeypatch) -> None:
+    """ORW-508: the recent-seasons ledger (`orwell_recent_seasons.LEDGER_PATH`, under the non-overridable `DATA_DIR`) is read on every cast warm and
+    written when a season starts, so without a redirect a test that fakes `createCharacter` with a `house` would write the real data dir and feed
+    `avoid` into the next test (and xdist workers would share one file). Redirect it per test, like the stores above; a test that needs a specific
+    path monkeypatches it itself (its patch runs after this fixture and wins)."""
+    try:
+        import src.orwell_recent_seasons as _rs
+    except Exception:
+        return
+    monkeypatch.setattr(_rs, "LEDGER_PATH", tmp_path / "orwell_recent_seasons.json")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_season_checklist_store(tmp_path, monkeypatch) -> None:
+    """ORW-970: the season-start checklist (`orwell_season_checklist.CHECKLIST_PATH`, under `DATA_DIR`) is written when a season starts, so redirect it per
+    test like the stores above (a test that fakes `createCharacter` must not write the real data dir or share a file across xdist workers). In-process
+    task state is cleared too."""
+    try:
+        import src.orwell_season_checklist as _sc
+    except Exception:
+        return
+    monkeypatch.setattr(_sc, "CHECKLIST_PATH", tmp_path / "orwell_season_checklist.json")
+    _sc._ACTIVE.clear()
+    _sc._RETRY_TASKS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_warm_ledger_store(tmp_path, monkeypatch) -> None:
+    """ORW-1205: the durable warm + photo ledger (`orwell_warm_ledger.LEDGER_PATH`, under `DATA_DIR`) remembers which
+    casting steps ran and how many cast photos a season paid for, so a shared file would carry one test's season into
+    the next (a "genesis already committed" or a spent image budget). Redirect it per test, with the cast-activity
+    marker the updater reads."""
+    try:
+        import src.orwell_warm_ledger as _wl
+        import src.orwell_prewarm as _pw
+    except Exception:
+        return
+    monkeypatch.setattr(_wl, "LEDGER_PATH", tmp_path / "orwell_warm_ledger.json")
+    monkeypatch.setattr(_pw, "activity_marker_path", lambda: str(tmp_path / "cast-activity"))
+    _pw._WORLD.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_cast_authoring_ledger() -> None:
     mod = sys.modules.get("src.orwell_cast_authoring")
     if mod is not None:
@@ -225,6 +426,38 @@ def _reset_cast_authoring_ledger() -> None:
     if ep is not None:
         with contextlib.suppress(AttributeError):
             ep._FAILURES.clear()
+    # ORW-251b: the 0065 prewarm gate (`_STATE`, keyed by owner) is process-global too. A test that warms owner "bob" left authorStarted=True, so a later test_orwell_portraits case took the PREWARMED branch
+    # (authoring before portraits: "assert 1 < 0") - an order-dependent red under xdist. Reset it per test when loaded.
+    pw = sys.modules.get("src.orwell_prewarm")
+    if pw is not None:
+        with contextlib.suppress(Exception):
+            pw.reset(None)
+
+
+@pytest.fixture(autouse=True)
+def _reset_player_line_stash():
+    """ORW-1336: the player line for getMomentPrompt is process-global state keyed by user. A chat-flow test stashes it for its user, and a later test that pins the
+    exact getMomentPrompt args for the SAME user then sees playerLine/previousReply ride along. Reset it per test."""
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
+        oe._PLAYER_LINE.clear()
+    yield
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
+        oe._PLAYER_LINE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_zone_aware_marker():
+    """ORW-1357: `orwell_engine._ZONE_AWARE_NEXT` (users whose next noteMessage opts into the zone-aware reading) is process-global and is consumed only by the real note_message.
+    A test that stubs note_message after the web tier marks a user leaves the mark set, and a later test that pins the exact noteMessage request for the same user then sees zoneAware ride along. Reset it per test."""
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_ZONE_AWARE_NEXT"):
+        oe._ZONE_AWARE_NEXT.clear()
+    yield
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is not None and hasattr(oe, "_ZONE_AWARE_NEXT"):
+        oe._ZONE_AWARE_NEXT.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -238,6 +471,20 @@ def _reset_scene_cut_streak():
     ch = sys.modules.get("routes.chat_helpers")
     if ch is not None and hasattr(ch, "_CUT_STREAK"):
         ch._CUT_STREAK.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_veto_draw_holds():
+    """ORW-515: the ORW-505 veto-draw hold (`chat_helpers._VETO_DRAW_HOLDS`) is process-global, keyed per owner, and only cleared when that
+    owner's next framed turn begins. A test that commits a draw for the auth-off owner (None/"") left the hold set, so a later owner=None
+    test in the same xdist worker lost its forced advanceGame (`test_tool_choice_force::test_loop_forces_under_no_auth_owner_none`). Reset it per test."""
+    ch = sys.modules.get("routes.chat_helpers")
+    if ch is not None and hasattr(ch, "_VETO_DRAW_HOLDS"):
+        ch._VETO_DRAW_HOLDS.clear()
+    yield
+    ch = sys.modules.get("routes.chat_helpers")
+    if ch is not None and hasattr(ch, "_VETO_DRAW_HOLDS"):
+        ch._VETO_DRAW_HOLDS.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -315,7 +562,10 @@ def pytest_sessionfinish(session, exitstatus):
         return
     lane = os.environ.get("ORWELL_SKIP_LANE", "unit")
     skipped = []
+    report_browser_ids = set()  # ORW-414: under xdist the controller's session.items is EMPTY (the workers collect), so read the marker off each skip report itself
     for rep in tr.stats.get("skipped", []):
+        if "browser" in (getattr(rep, "keywords", None) or {}):
+            report_browser_ids.add(rep.nodeid)
         lr = getattr(rep, "longrepr", None)
         reason = lr[2] if isinstance(lr, tuple) and len(lr) >= 3 else str(lr)
         skipped.append((rep.nodeid, str(reason)))
@@ -324,7 +574,7 @@ def pytest_sessionfinish(session, exitstatus):
             ceiling = json.load(f).get(lane)
     except Exception:
         ceiling = None
-    browser_ids = {i.nodeid for i in session.items if i.get_closest_marker("browser")}
+    browser_ids = {i.nodeid for i in session.items if i.get_closest_marker("browser")} | report_browser_ids
     from _skip_guard import evaluate
     problems = evaluate(skipped, lane=lane, ceiling=ceiling, browser_ids=browser_ids)
     tr.write_sep("=", f"A41 skip guard (lane={lane}): {len(skipped)} skipped, ceiling={ceiling}")
@@ -334,3 +584,74 @@ def pytest_sessionfinish(session, exitstatus):
         tr.write_line(f"  VIOLATION: {p}", red=True)
     if problems and session.exitstatus == 0:
         session.exitstatus = 1
+
+
+@pytest.fixture
+def zero_clocks_off(monkeypatch) -> None:
+    """ORW-377: `zero_clocks` ships ON; the tests that pin the PRE-zero-clocks clock wording (the engine clock quoted to the narrator, minute counts, a stated clock time left in the stream) opt out per module with
+    ``pytestmark = pytest.mark.usefixtures("zero_clocks_off")``. ON is pinned in test_orw377_zero_clocks.py."""
+    import src.settings as _st
+    _real = _st.get_setting
+    monkeypatch.setattr(_st, "get_setting", lambda k, d=None: False if k == "zero_clocks" else _real(k, d))
+
+
+@pytest.fixture(autouse=True)
+def _portrait_photo_check_off(monkeypatch) -> None:
+    """ORW-384: the automatic photo check adds awaits (a DeepSeek endpoint lookup) to every NPC portrait
+    task. Tests of the generation pipeline stub `_generate_one` and drain with a fixed number of loop turns,
+    so the check is OFF by default here; test_orw384_photo_check.py puts the real one back."""
+    from src import orwell_portrait_check as _c
+    monkeypatch.setattr(_c, "check_enabled", lambda user: False)
+
+
+# ── ORW-867: a rerun of a browser test gets a FRESH stack, and the first attempt's failure is not hidden ──────────────────────────────────────────────────────────────────────────────
+# The browser lane runs with `--reruns 1`. A module-scoped stack fixture (`_stack`, `_casting_stack`: a real engine + FE + stub narrator, see test_m0_3_midgen_join._boot_stack) survives between a
+# failed first attempt and its rerun, so any state the first attempt consumed (the first-writer-wins canonical game chat, an ended season) is still there: the rerun failed BY CONSTRUCTION and
+# only that second failure was printed (CI showed `R.F`). Fix: when a test that uses one of these stack fixtures fails and a rerun is coming, finish the stack before the rerun so its setup boots a
+# new one; CI also prints the rerun tracebacks (`-rR --rerun-show-tracebacks`), so the first attempt's own failure is in the log whether or not the rerun passes.
+_RERUN_FRESH_FIXTURES = ("_stack", "_casting_stack")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    rep = outcome.get_result()
+    if rep.when == "call" and rep.failed:
+        item._orw_call_failed = True
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item, nextitem):
+    if not getattr(item, "_orw_call_failed", False):
+        return
+    item._orw_call_failed = False
+    try:
+        reruns = int(item.config.getoption("reruns", 0) or 0)
+    except Exception:
+        reruns = 0
+    marker = item.get_closest_marker("flaky")
+    if marker is not None and marker.kwargs.get("reruns") is not None:
+        reruns = int(marker.kwargs["reruns"])
+    # pytest-rerunfailures numbers the attempts from 1 (`execution_count`); a rerun follows only while attempts <= reruns
+    if getattr(item, "execution_count", 1) > reruns:
+        return
+    request = item._request
+    for name in _RERUN_FRESH_FIXTURES:
+        for fd in item._fixtureinfo.name2fixturedefs.get(name, ()):
+            if fd.scope in ("module", "class") and fd.cached_result is not None:
+                try:
+                    fd.finish(request)  # runs the fixture's teardown (stops the stack) and clears its cached result: the rerun's setup boots a new one
+                except Exception:  # a stack that will not stop cleanly must not hide the test's own failure
+                    pass
+
+
+@pytest.fixture(autouse=True)
+def _season_boundary_marker_never_leaks_between_tests():
+    """ORW-1051: a season created or reset for an owner leaves a one-shot marker that the owner's NEXT chat turn consumes (routes.chat_helpers._PENDING_SEASON_BOUNDARY).
+    A test that creates a season must not hand its marker to a later test that happens to use the same owner name."""
+    try:
+        from routes import chat_helpers
+        chat_helpers._PENDING_SEASON_BOUNDARY.clear()
+    except Exception:
+        pass
+    yield

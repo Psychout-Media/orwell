@@ -26,18 +26,15 @@ import { onNarrowChange } from './platform.js';
   let timer = null;
 
   async function fetchStatus() {
-    const r = await fetch("/api/orwell/status", { credentials: "same-origin" });
-    if (!r.ok) throw new Error("status " + r.status);
-    return r.json();
+    // ORW-165: the shared game-state store (one fetch + one snapshot for every panel); a catch-up refetch forces.
+    return window.OrwellGame.get("status", { force: _catchupTries > 0 });
   }
 
   // The roster (C21): names + status only — Vault-free, exactly what a houseguest sees on
   // the memory wall. Best-effort: if /state fails the panel still shows the ceremony rows.
   async function fetchState() {
     try {
-      const r = await fetch("/api/orwell/state", { credentials: "same-origin" });
-      if (!r.ok) return null;
-      return await r.json();
+      return await window.OrwellGame.get("state", { force: _catchupTries > 0 });
     } catch (_) { return null; }
   }
 
@@ -133,7 +130,10 @@ import { onNarrowChange } from './platform.js';
     if (idOf(status.hoh) === me) return "You break ties";
     const noms = Array.isArray(status.nominees) ? status.nominees.map(idOf) : [];
     if (noms.includes(me)) return "The House votes on you";
-    return "You vote tonight";
+    // ORW-728 (W1-11): the voter cue lasts only while the player's own vote is open. The phase stays "eviction" through the staged reveal after they voted, and the cue kept reading "You vote tonight". The ballot
+    // is open exactly while the pending decision is the eviction vote; with nothing pending (voted, or the card is not up yet) there is nothing for the player to do, so no cue.
+    const pk = status.pending && typeof status.pending === "object" ? status.pending.kind : "";
+    return pk === "eviction-vote" ? "You vote tonight" : "";
   }
 
   // M2-3 (audit B2): pre-HOH board state — before the very first HOH exists (week 1, no HOH crowned
@@ -143,12 +143,66 @@ import { onNarrowChange } from './platform.js';
     return !!(st && !st.hoh && st.week === 1 && !st.finished);
   }
 
-  // M2-3: the premiere's NOT-yet-met ids (the unlit tiles) — derived from the Vault-free premiere
-  // projection's `remaining` set, keyed by houseguest id (name fallback). Pure + node-testable; reads
-  // ONLY the public NamedRef (id/name), never a soul, number, or hidden field.
-  function premiereUnmetIds(prem) {
+  // ORW-363 (Ryne, playtest 11-15: "One of the wigits says the first HOH is tonight. But it's day 1. Isn't the first HOH comp on day 2?"): the pre-HOH line
+  // follows the engine's schedule instead of a fixed "tonight". Day 1 is the premiere, so the first HOH comp is TOMORROW; from Day 2 it is today. The time of day
+  // is the schedule's own phase for the HOH comp (`daySchedule.phase`, from the game state) when the engine reports it, else the ruled comp slot, the afternoon.
+  // Pure + Vault-free (public day number + public schedule), node-testable.
+  function preHohLabel(st) {
+    const gs = (st && st._state) || {};
+    const ds = gs.daySchedule;
+    const phase = (ds && ds.next === "hoh-competition" && typeof ds.phase === "string" && ds.phase) || "afternoon";
+    const day = Number.isInteger(st && st.dayNumber) ? st.dayNumber : (Number.isInteger(gs.dayNumber) ? gs.dayNumber : null);
+    return "First HOH: " + (day !== null && day >= 2 ? "this " : "tomorrow ") + phase;
+  }
+
+  // ORW-363, widened (Ryne, 11-15: "Those tools should be a guide to player on what to expect. Next. For example, when we wake up the tool should say, Nominations this
+  // evening."): the panel always names the NEXT scheduled event and when it happens, straight from the engine's `daySchedule` (next / phase / due / tomorrow) - never fixed
+  // text. Without a schedule (the premiere, before the clock runs) the pre-HOH line above stands; otherwise nothing is shown. Pure + Vault-free (the public schedule).
+  const NEXT_EVENT_NAME = {
+    "hoh-competition": "HOH competition", nominations: "Nominations", "veto-draw": "Veto player draw", "veto-competition": "Veto competition",
+    "veto-ceremony": "Veto meeting", eviction: "Eviction", "final-eviction": "Final eviction", finale: "Finale",
+  };
+  function nextEventWhen(ds) {
+    if (ds.due) return "now";
+    const p = ds.phase === "late-night" ? "night" : String(ds.phase || "");
+    if (ds.tomorrow) return "tomorrow " + p;
+    return p === "night" ? "tonight" : "this " + p;
+  }
+  function nextEventLabel(st) {
+    const ds = st && st._state && st._state.daySchedule;
+    if (ds && ds.next && NEXT_EVENT_NAME[ds.next] && ds.phase) {
+      const part = ds.next === "hoh-competition" && Number.isInteger(ds.finalHohPart) && ds.finalHohPart >= 1 && ds.finalHohPart <= 3 ? ds.finalHohPart : null; // ORW-370: the three-part Final HOH
+      const name = part ? "Final HOH part " + part : (ds.next === "hoh-competition" && isPreHoh(st) ? "First HOH" : NEXT_EVENT_NAME[ds.next]);
+      return name + ": " + nextEventWhen(ds);
+    }
+    return isPreHoh(st) ? preHohLabel(st) : null;
+  }
+
+  // M2-3: the premiere's NOT-yet-met ids (the unlit tiles). ORW-196: during the staged ENTRANCES the engine's `remaining` lists the not-yet-arrived houseguests as ANONYMOUS ordinal
+  // placeholders (`unarrived:N`, no name), so they can't be matched to roster tiles by id. When the caller passes the roster (`rosterKeys`: [{id,name}]) and the projection carries `met`,
+  // the unmet set is the roster minus the met houseguests (by id or name); otherwise (older payloads / no roster) it falls back to the `remaining` ids. Pure + node-testable; reads ONLY the
+  // public NamedRef (id/name), never a soul, number, or hidden field. Visible effect: while arrivals are staged, the tiles of houseguests who have not walked in yet are dimmed.
+  function premiereUnmetIds(prem, rosterKeys) {
     const out = [];
-    if (!prem || typeof prem !== "object" || !Array.isArray(prem.remaining)) return out;
+    if (!prem || typeof prem !== "object") return out;
+    if (Array.isArray(rosterKeys) && Array.isArray(prem.met)) {
+      const metKeys = new Set();
+      for (const fi of prem.met) {
+        const hg = fi && fi.houseguest;
+        if (hg && hg.id != null) metKeys.add(String(hg.id));
+        if (hg && hg.name != null) metKeys.add(String(hg.name));
+      }
+      for (const r of rosterKeys) {
+        if (!r) continue;
+        const id = r.id != null ? String(r.id) : null;
+        const nm = r.name != null ? String(r.name) : null;
+        if ((id != null && metKeys.has(id)) || (nm != null && metKeys.has(nm))) continue;
+        const k = id != null ? id : nm;
+        if (k != null) out.push(k);
+      }
+      return out;
+    }
+    if (!Array.isArray(prem.remaining)) return out;
     for (const fi of prem.remaining) {
       const hg = fi && fi.houseguest;
       const k = hg && (hg.id != null ? hg.id : hg.name);
@@ -347,14 +401,14 @@ import { onNarrowChange } from './platform.js';
     body.innerHTML = `
         <div class="os-done" id="os-done" hidden><span id="os-done-label"></span><span id="os-done-winner"></span></div>
         <div class="os-premiere" id="os-premiere" hidden>
-          <div class="os-prem-obj">Move-in night<span class="os-prem-count" id="os-prem-count"></span></div>
+          <div class="os-prem-obj"><span id="os-prem-obj-title">Move-in night</span><span class="os-prem-count" id="os-prem-count"></span></div>
           <div class="os-prem-strip" id="os-prem-strip" role="group" aria-label="The premiere cast — tap a face to talk in chat" hidden></div>
           <div class="os-prem-left" id="os-prem-left" hidden></div>
         </div>
         <div class="os-ceremony" id="os-ceremony">
           <div class="os-you" id="os-you">You<span class="os-badge" id="os-you-badge" hidden></span><span class="os-rest" id="os-you-rest" hidden title="How rested you are — your own read"></span><span class="os-hint" id="os-you-hint" hidden></span></div>
           <button type="button" class="os-skip" id="os-skip" hidden title="Re-open the skip-or-keep-watching card. Skipping is one-way: you confirm it on the card.">Skip ahead to the finale</button>
-          <div class="os-prehoh" id="os-prehoh" hidden>First HOH tonight</div>
+          <div class="os-prehoh" id="os-prehoh" hidden>First HOH</div>
           <div id="os-board">
             <div class="os-row"><span class="os-k">HOH</span><span class="os-v" id="os-hoh">—</span></div>
             <div class="os-row"><span class="os-k">Noms</span><span class="os-v os-noms" id="os-noms">—</span></div>
@@ -363,6 +417,10 @@ import { onNarrowChange } from './platform.js';
           <div class="os-row" id="os-last-evict-row" hidden><span class="os-k">Last out</span><span class="os-v" id="os-last-evict">—</span></div>
         </div>
         <div class="os-roster-h" id="os-roster-h" role="heading" aria-level="3">The House</div>
+        <section class="os-couch" id="os-couch" hidden aria-labelledby="os-couch-h">
+          <div class="os-roster-h os-couch-h" id="os-couch-h" role="heading" aria-level="3"></div>
+          <ol class="os-couch-list" id="os-couch-list"></ol>
+        </section>
         <div id="os-announce" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);"></div>`;
 
     // Collapse persistence stays E71 per user+game — the kit drives the DOM (class + chevron +
@@ -401,12 +459,30 @@ import { onNarrowChange } from './platform.js';
   };
   const phaseLabel = (p) => PHASE_LABELS[p] || String(p || "").replace(/-/g, " ");
 
+  // ORW-775: the phase row names the event the ENGINE says the header names (`daySchedule.headerPhase`, the ORW-258 / ORW-705 rules applied once, in the engine), the same value the reply stamp reads
+  // (`_format_game_moment`, routes/chat_helpers.py). No schedule (the clock off) => the plain phase.
+  let _heldHeader = null; // ORW-775: the last header the two reads agreed on
+  function headerPhase(st) {
+    // ORW-1162: one source for "when is it" (orwellWhen.js): before the first HOH starts the header names the premiere, not the comp that is hours away.
+    if (window.OrwellWhen) return window.OrwellWhen.headerPhase(st);
+    const ds = st && st._state && st._state.daySchedule;
+    return (ds && typeof ds.headerPhase === "string" && ds.headerPhase) || (st && st.phase);
+  }
+
+  // ORW-1448: the phase row. While today's event is over and the next waits behind its night, it reads "<event> done · <next> tomorrow" (the same words the reply stamp uses, routes/chat_helpers.py).
+  function phaseHeaderLabel(st) {
+    const label = phaseLabel(headerPhase(st));
+    const next = window.OrwellWhen && window.OrwellWhen.headerNextTomorrow ? window.OrwellWhen.headerNextTomorrow(st) : null;
+    return next ? label + " done \u00b7 " + phaseLabel(next).toLowerCase() + " tomorrow" : label;
+  }
+
   // ADR 0006 — the in-game clock. A simple time-of-day graphic (no 12/24h), morning → late night.
   const TOD_LABELS = {
     "morning": "🌅 Morning", "afternoon": "🌞 Afternoon", "evening": "🌆 Evening",
     "night": "🌙 Night", "late-night": "🌌 Late night",
   };
-  const todLabel = (t) => TOD_LABELS[t] || "";
+  // ORW-392: past 2am, before the house's wake-up call, the engine's `earlyMorning` flag turns "Late night" into "Early morning" (the mirror of it).
+  const todLabel = (t, early) => ((t === "late-night" || t === "morning") && early === true) ? "\u{1F305} Early morning" : (TOD_LABELS[t] || "");
 
   // A3: announce only what CHANGED, in show terms — never a full re-read per poll.
   let _last = { phase: null, hoh: null, noms: null, veto: null, tod: null };
@@ -445,9 +521,9 @@ import { onNarrowChange } from './platform.js';
     if (!a) return;
     const msgs = [];
     const cur = {
-      phase: phaseLabel(st.phase),
+      phase: phaseLabel(headerPhase(st)),
       hoh: names.hoh, noms: names.noms, veto: names.veto,
-      tod: TOD_SPOKEN[st.timeOfDay] || null,
+      tod: ((st.timeOfDay === "late-night" || st.timeOfDay === "morning") && st.earlyMorning === true ? "Early morning" : TOD_SPOKEN[st.timeOfDay]) || null,
     };
     if (_last.phase !== null) {
       if (cur.tod && _last.tod && cur.tod !== _last.tod) { msgs.push(cur.tod + "."); flashRow(el, "#os-tod"); }
@@ -516,9 +592,9 @@ import { onNarrowChange } from './platform.js';
     if (doneEl) doneEl.hidden = true;
 
     setText(el.querySelector("#os-week"), "Week " + st.week);
-    setText(el.querySelector("#os-phase"), phaseLabel(st.phase));
+    setText(el.querySelector("#os-phase"), phaseHeaderLabel(st));
     // ADR 0006: the in-game clock (ORWELL_TIME_OF_DAY is default-ON engine side and the FE setting time_of_day_enabled is True; absent timeOfDay ⇒ the chip simply stays hidden).
-    { const todEl = el.querySelector("#os-tod"); const tod = todLabel(st.timeOfDay) + (todLabel(st.timeOfDay) && Number.isInteger(st.dayNumber) && st.dayNumber > 0 ? ", Day " + st.dayNumber : ""); // ORW-115: "Morning, Day 1" (time of day only, not minutes)
+    { const todEl = el.querySelector("#os-tod"); const tod = todLabel(st.timeOfDay, st.earlyMorning) + (todLabel(st.timeOfDay, st.earlyMorning) && Number.isInteger(st.dayNumber) && st.dayNumber > 0 ? ", Day " + st.dayNumber : ""); // ORW-115: "Morning, Day 1" (time of day only, not minutes)
       if (todEl) { if (tod) { setText(todEl, tod); todEl.hidden = false; } else todEl.hidden = true; } }
     setText(el.querySelector("#os-hoh"), name(st.hoh));
     const idOf = (c) => (c && typeof c === "object" ? c.id : c);
@@ -552,13 +628,15 @@ import { onNarrowChange } from './platform.js';
         ? "used" + (veto.holder ? " · " + veto.holder.name : "")
         : (veto.holder ? veto.holder.name : "—");
     setText(el.querySelector("#os-veto"), vetoText);
-    // M2-3: pre-HOH board reframe — swap the three dead em-dash rows for a single "First HOH tonight"
+    // M2-3: pre-HOH board reframe — swap the three dead em-dash rows for a single "First HOH: tomorrow afternoon" (ORW-363: from the schedule)
     // line until the first HOH is crowned (the rows still exist + update underneath, just hidden).
     { const preHoh = isPreHoh(st);
       const boardEl = el.querySelector("#os-board");
       const preHohEl = el.querySelector("#os-prehoh");
       if (boardEl) boardEl.hidden = preHoh;
-      if (preHohEl) preHohEl.hidden = !preHoh; }
+      // ORW-363 widened: the same line names the NEXT scheduled event all season ("Nominations: this evening"), not only before the first HOH.
+      const nextLine = nextEventLabel(st);
+      if (preHohEl) { preHohEl.hidden = !nextLine; if (nextLine) setText(preHohEl, nextLine); } }
     announceDeltas(el, st, {
       hoh: name(st.hoh),
       noms: noms.length ? noms.join(", ") : "—",
@@ -597,8 +675,14 @@ import { onNarrowChange } from './platform.js';
     // Present iff the engine is in the premiere moment — no `complete` gate (the roster shows throughout
     // the premiere, even though the whole house is met at the toast).
     if (!prem || typeof prem !== "object") { clearPremiereStrip(el); wrap.hidden = true; return; }
-    // No progress count and no still-to-meet list — everyone is met at the toast. Keep the elements in the
-    // DOM but empty/hidden; the roster strip is the only content now.
+    // ORW-1162: the title follows the day ("Move-in night" only on the move-in night) and the face strip retires once everyone is met and the circle has closed.
+    const W = window.OrwellWhen;
+    const objEl = el.querySelector("#os-prem-obj-title");
+    if (objEl) objEl.textContent = (W && W.premiereTitle(state)) || "Move-in night";
+    if (W && !W.showCastStrip(state)) { clearPremiereStrip(el); wrap.hidden = false; return; }
+    // No progress count and no still-to-meet list. Keep the elements in the DOM but empty/hidden; the roster
+    // strip is the only content now. (ORW-196: while the staged entrances run, tiles of houseguests who have
+    // not walked in yet are dimmed; from the toast on every tile is lit.)
     const countEl = el.querySelector("#os-prem-count");
     if (countEl) countEl.textContent = "";
     const leftEl = el.querySelector("#os-prem-left");
@@ -608,10 +692,10 @@ import { onNarrowChange } from './platform.js';
   }
 
   // M2-3 (audit B2): the PREMIERE CAST STRIP — a Vault-free row of sixteen monogram tiles (the shared
-  // OrwellMonogram kit). Since the champagne circle meets the WHOLE house at the toast (feature 0111,
-  // owner ruling 2026-07-14), this is now a pure cast ROSTER (every tile lit) — NOT a still-to-meet
-  // tracker: the premiere projection's `remaining` set is empty, so the met-flag machinery below simply
-  // lights every face. Each tile carries ONLY the public roster card (id/name/status) — no soul, number,
+  // OrwellMonogram kit). This is a cast ROSTER, not a still-to-meet checklist: with the entrances OFF the
+  // whole house is met at the toast so every tile is lit; with the staged entrances ON (default) the tiles of
+  // houseguests who have not arrived yet are dimmed until they walk in (the met-flag machinery below reads
+  // the projection's `met` list, ORW-196). Each tile carries ONLY the public roster card (id/name/status) — no soul, number,
   // or hidden field. Clicking a tile FOCUSES the chat (ADR 0003: augments, never replaces). It lives
   // inside #os-premiere, so it appears throughout the premiere and retires the moment the first HOH
   // begins (the engine drops the `premiere` field). Keyed, idempotent upsert (no flicker).
@@ -649,16 +733,28 @@ import { onNarrowChange } from './platform.js';
       cardKeys.add(hk);
       cards.push({ id: h.id || h.name, name: h.name, status: h.status || "active", isPlayer: false });
     }
+    // ORW-710 (Vault Wall): a houseguest who has not walked in is NOT in `house` (the engine ships no name or card for them); the engine's `remaining` carries one anonymous placeholder each
+    // (an ordinal id and its own neutral label). Each becomes an unlit tile with no name and no portrait, so the strip still counts the cast without naming anyone who is still outside.
+    if (Array.isArray(prem.remaining)) {
+      for (const fi of prem.remaining) {
+        const hg = fi && fi.houseguest;
+        if (!hg || hg.id == null || cards.length >= 16) continue;
+        const pk = String(hg.id);
+        if (cardKeys.has(pk)) continue;
+        cardKeys.add(pk);
+        cards.push({ id: pk, name: "", label: hg.name != null ? String(hg.name) : "", status: "active", isPlayer: false, placeholder: true });
+      }
+    }
     if (!cards.length) {
       clearPremiereStrip(el);
       return;
     }
-    const unmet = new Set(premiereUnmetIds(prem)); // the not-yet-lit tiles
+    const unmet = new Set(premiereUnmetIds(prem, cards.filter((c) => !c.isPlayer).map((c) => ({ id: c.id, name: c.name })))); // the not-yet-lit tiles (ORW-196: un-arrived houseguests during the entrances)
     const seen = new Set();
     for (const card of cards) {
       const key = String(card.id);
       seen.add(key);
-      const met = card.isPlayer || (!unmet.has(key) && !unmet.has(String(card.name))); // player always met; honor premiereUnmetIds' id-or-name key
+      const met = !card.placeholder && (card.isPlayer || (!unmet.has(key) && !unmet.has(String(card.name)))); // player always met; a placeholder is never lit; honor premiereUnmetIds' id-or-name key
       let tile = _stripTiles.get(key);
       if (!tile) {
         tile = document.createElement("button");
@@ -671,7 +767,7 @@ import { onNarrowChange } from './platform.js';
       // #1324: a real persisted portrait when the shared OrwellMonogram cache (id→portrait,
       // refreshed off the ONE `orwell:gamechanged` dispatcher) has one on file, the designed
       // monogram otherwise (face()'s own sanctioned fallback) — never forced to monogram-only.
-      const cached = window.OrwellMonogram.portraitFor ? window.OrwellMonogram.portraitFor(card.id) : null;
+      const cached = !card.placeholder && window.OrwellMonogram.portraitFor ? window.OrwellMonogram.portraitFor(card.id) : null;
       // Repaint only when identity/status/met/portrait changed — a loaded tile is never rebuilt
       // (no flicker), but a portrait landing OR being regenerated mid-premiere DOES change the
       // sig so the tile upgrades (the URL itself is in the sig — portrait_ref cache-busts with a
@@ -686,8 +782,8 @@ import { onNarrowChange } from './platform.js';
         tile.classList.toggle("os-tile-unmet", !met); // the unlit gate (CSS pin)
         tile.classList.toggle("ow-portrait--muted-grey", !met); // #1638: the shared dim+desaturate modifier
         const you = card.isPlayer ? " (you)" : "";
-        tile.setAttribute("aria-label", card.name + you + (met ? " — met" : " — not yet met") + ". Tap to talk in chat.");
-        tile.title = card.name + (met ? "" : " — not yet met");
+        tile.setAttribute("aria-label", card.placeholder ? card.label : card.name + you + (met ? " — met" : " — not yet met") + ". Tap to talk in chat.");
+        tile.title = card.placeholder ? card.label : card.name + (met ? "" : " — not yet met");
       }
     }
     // Drop vanished ids (defensive) and reconcile order (player first, then house order).
@@ -700,6 +796,29 @@ import { onNarrowChange } from './platform.js';
       for (const n of desired) strip.appendChild(n);
     }
     strip.hidden = false;
+  }
+
+  // ORW-650 (0133 watch mode): the engine's own public moment strings for a WATCHING evictee, oldest first, shown verbatim.
+  // Pure: absent/empty/non-array (an active player, skip mode, a juror) -> [].
+  function couchMoments(state) {
+    const w = state && state.watching;
+    const list = w && Array.isArray(w.moments) ? w.moments : [];
+    return list.filter((m) => typeof m === "string" && m.trim()).map((m) => m.trim());
+  }
+
+  // Heading composed from the HUD's own roster heading + the player's own status word (no phrase menu).
+  function renderCouch(el, state) {
+    const sec = el.querySelector("#os-couch");
+    if (!sec) return;
+    const moments = couchMoments(state);
+    if (!moments.length) { sec.hidden = true; return; }
+    const pl = state.player || {};
+    const base = ((el.querySelector("#os-roster-h") || {}).textContent || "The House").split(" · ")[0];
+    setText(el.querySelector("#os-couch-h"), pl.status ? base + " · " + pl.status : base);
+    const ol = el.querySelector("#os-couch-list");
+    ol.textContent = "";
+    for (const m of moments) { const li = document.createElement("li"); li.textContent = m; ol.appendChild(li); }
+    sec.hidden = false;
   }
 
   // The head-count tally + the player's own public role badge. From getGameState().house[] + the
@@ -733,6 +852,8 @@ import { onNarrowChange } from './platform.js';
         });
       }
     }
+
+    renderCouch(el, state); // ORW-650: refreshed on every render (poll + orwell:gamechanged); hidden when absent
 
     // SG-15: the phase-conditional eviction-night seat cue.
     const hintEl = el.querySelector("#os-you-hint");
@@ -790,6 +911,10 @@ import { onNarrowChange } from './platform.js';
   // C18: a hidden tab polls nothing; consecutive failures back the poll off (max 2 min).
   // E68: a SUCCESS resets the backoff — one blip must not degrade a live game to 2-minute polls.
   let _failures = 0;
+  let _failSince = 0;       // ORW-406: when the current run of failed polls began (0 = healthy)
+  let _staleCheck = null;
+  try { window.addEventListener('offline', () => { if (_shown) markStale(true); }); } catch (_) { /* no window (node test) */ }
+  function _scheduleStaleCheck() { if (!_staleCheck) _staleCheck = setTimeout(() => { _staleCheck = null; if ((typeof document !== 'undefined' && document.hidden) || !_failSince) return; refresh(); }, 10100 - (Date.now() - _failSince)); }
   function _pollDelay() { return Math.min(POLL_MS * Math.pow(2, _failures), 120000); }
 
   // 4.1.3: false = feed believed connected (the default). Announce on a genuine FLIP only.
@@ -827,11 +952,15 @@ import { onNarrowChange } from './platform.js';
       // values up and flag the feed as reconnecting — don't blink the readout out.
       if (window.OrwellReport) window.OrwellReport.fail("status-panel", "status-poll", _); // G11: fail open, never silent
       _failures += 1;
-      if (_shown) markStale(true);
+      if (!_failSince) _failSince = Date.now();
+      // ORW-406: the amber "feed offline" dot waits out a release-sized gap (10 s); the last-known readout stays up either way.
+      if (_shown && ((typeof navigator !== 'undefined' && !navigator.onLine) || Date.now() - _failSince >= 10000)) markStale(true);
+      else if (_shown) _scheduleStaleCheck();
       else hidePanel();
       return;
     }
     _failures = 0; // E68: recovered — poll at full cadence again
+    _failSince = 0;
     // G11 follow-up: a successful status poll is a confirmed engine contact — latch it so
     // any LATER fetch failure is reported as a genuine outage (INFO), not a startup race.
     if (window.OrwellReport && window.OrwellReport.markConnected) window.OrwellReport.markConnected();
@@ -852,6 +981,21 @@ import { onNarrowChange } from './platform.js';
       if (_catchupTimer) clearTimeout(_catchupTimer);
       _catchupTimer = setTimeout(() => refresh(want), 1000);
       return; // known-stale: don't paint; wait for the catch-up read to land
+    }
+    // review of #2648: /status and /state are two reads; the next-event label comes from /state's daySchedule, so when the two carry DIFFERENT beatSeq values a commit landed between them.
+    // Retry (bounded, same counter) and, once the retries are spent, drop the schedule line rather than print an event label beside a board from another beat.
+    const stBeat = Number(st && st.beatSeq), stateBeat = Number(st && st._state && st._state.beatSeq);
+    if (Number.isFinite(stBeat) && Number.isFinite(stateBeat) && stBeat !== stateBeat) {
+      if (_catchupTries < 3) {
+        _catchupTries += 1;
+        if (_catchupTimer) clearTimeout(_catchupTimer);
+        _catchupTimer = setTimeout(() => refresh(Math.max(stBeat, stateBeat)), 1000);
+        return;
+      }
+      // ORW-775: hold the last header both reads agreed on, rather than fall back to the raw phase (which names the NEXT event); the schedule's other lines stay hidden.
+      st._state = Object.assign({}, st._state, { daySchedule: _heldHeader ? { headerPhase: _heldHeader } : undefined });
+    } else {
+      _heldHeader = headerPhase(st) || null;
     }
     render(st);
     _catchupTries = 0;

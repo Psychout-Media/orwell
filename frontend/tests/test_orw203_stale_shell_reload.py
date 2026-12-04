@@ -11,7 +11,6 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -104,12 +103,7 @@ console.log(JSON.stringify(out));
     }
 
 
-def _free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
+from _ports import free_port as _free_port  # ORW-414: one shared free-port helper
 
 
 def _boot(build, port, db):
@@ -122,14 +116,14 @@ def _boot(build, port, db):
         [sys.executable, "-m", "uvicorn", "app:app", "--host", "127.0.0.1", "--port", str(port)],
         cwd=FRONTEND, env=env, stdout=open(f"/tmp/fe-orw203-{port}.log", "w"), stderr=subprocess.STDOUT)
     base = f"http://127.0.0.1:{port}"
-    for _ in range(120):
+    for _ in range(600):  # ORW-414: poll every 0.2 s (same 120 s budget) so a ready server is noticed at once
         if proc.poll() is not None:
             raise RuntimeError("uvicorn exited early")
         try:
             urllib.request.urlopen(base + "/openapi.json", timeout=2)
             return proc
         except Exception:
-            time.sleep(1)
+            time.sleep(0.2)
     proc.terminate()
     raise RuntimeError("server never became ready")
 
@@ -143,9 +137,12 @@ def _stop(proc):
 
 
 def test_old_shell_after_deploy_self_corrects_once_in_a_real_browser():
-    """Build A is served and cached by the SW; the app 'redeploys' as build B on the SAME origin;
-    the next load must end on the B shell after exactly one extra navigation, and a further
-    load must not reload again."""
+    """Build A's shell is served after the app 'redeploys' as build B on the SAME origin; the load must end on the B shell after
+    EXACTLY one corrective navigation, and a further load must not reload again.
+
+    Review of #2237: the service worker is registered at /static/sw.js, so its scope is /static/ and it never controls "/"; a plain
+    second goto simply fetched build B and `len(nav) <= 2` passed with no recovery at all. The stale shell is now served on purpose
+    (the build-A HTML captured before the restart, answered once for "/"), so the test fails if the purge-and-reload breaks."""
     try:
         from playwright.sync_api import sync_playwright
     except Exception:
@@ -158,41 +155,93 @@ def test_old_shell_after_deploy_self_corrects_once_in_a_real_browser():
         pytest.skip(str(e))
     base = f"http://127.0.0.1:{port}"
     try:
+        shell_a = urllib.request.urlopen(base + "/", timeout=10).read().decode("utf-8")
+        assert 'content="buildAAA"' in shell_a
+        _stop(proc)
+        proc = _boot("buildBBB", port, db)
         with sync_playwright() as pw:
             try:
                 browser = pw.chromium.launch()
             except Exception as e:
                 pytest.skip(f"chromium unavailable: {e}")
+            meta = "document.querySelector('meta[name=orwell-build]').content"
+
+            def _stale_once(page, served):
+                def handler(route):
+                    if route.request.resource_type == "document" and not served:
+                        served.append(route.request.url)
+                        return route.fulfill(status=200, content_type="text/html; charset=utf-8", body=shell_a)
+                    return route.continue_()
+                page.route(base + "/", handler)
+
+            # (1) the stale A shell self-corrects with exactly one reload
             ctx = browser.new_context()
             page = ctx.new_page()
             page.set_default_timeout(20000)
-            page.set_default_navigation_timeout(20000)
             nav = []
             page.on("framenavigated", lambda fr: nav.append(fr.url) if fr == page.main_frame else None)
-            meta = "document.querySelector('meta[name=orwell-build]').content"
-
+            served = []
+            _stale_once(page, served)
             page.goto(base + "/", wait_until="load")
-            assert page.evaluate(meta) == "buildAAA"
-            # Let the SW install and precache '/' (the old shell); bounded, never an unbounded evaluate.
-            page.wait_for_timeout(3000)
-
-            # --- 'deploy': same origin, new build ---
-            _stop(proc)
-            proc = _boot("buildBBB", port, db)
-            nav.clear()
-            page.goto(base + "/", wait_until="load")
+            assert served, "the stale build-A shell was served"
             page.wait_for_function(f"{meta} === 'buildBBB'", timeout=15000)
             page.wait_for_timeout(1000)
-            # one goto + exactly one corrective reload (never a loop)
-            assert len(nav) <= 2, nav
-            assert page.evaluate(meta) == "buildBBB"
-
-            # A further load is a match: no corrective reload.
+            assert len(nav) == 2, f"one goto + exactly one corrective reload: {nav}"
+            assert page.evaluate("() => sessionStorage.getItem('orwell-shell-reload')") == "buildBBB"
+            # a further load is a match: no corrective reload
             nav.clear()
             page.goto(base + "/", wait_until="load")
             page.wait_for_timeout(1500)
             assert len(nav) == 1, nav
             assert page.evaluate(meta) == "buildBBB"
+            ctx.close()
+
+            # (2) the player starts typing WHILE the cache purge runs: no reload, and the one-shot guard is given back
+            ctx = browser.new_context()
+            page = ctx.new_page()
+            page.set_default_timeout(20000)
+            page.add_init_script("""(() => {
+              if (!window.caches || !caches.keys) return;
+              const keys = caches.keys.bind(caches);
+              window.__purgeGate = new Promise((r) => { window.__releasePurge = r; });
+              caches.keys = () => window.__purgeGate.then(() => keys());
+            })();""")
+            nav = []
+            page.on("framenavigated", lambda fr: nav.append(fr.url) if fr == page.main_frame else None)
+            served = []
+            _stale_once(page, served)
+            page.goto(base + "/", wait_until="load")
+            for _ in range(100):  # the guard is taken just before the purge starts
+                if page.evaluate("() => sessionStorage.getItem('orwell-shell-reload')") == "buildBBB":
+                    break
+                page.wait_for_timeout(100)
+            else:
+                raise AssertionError("the stale check never started its purge")
+            # The player types into a page that has finished starting up: the app's own start-up (a fresh composer, the first session
+            # selection) empties the box once, and under CI load that can land after an early keystroke (two merge-queue drops of #3642).
+            # So type, and keep typing until the text has stayed put through two checks, THEN let the purge finish.
+            for _ in range(60):
+                page.evaluate("() => { const b = document.getElementById('message'); if (b && !b.value) b.value = 'half a sentence'; }")
+                page.wait_for_timeout(250)
+                if page.evaluate("() => (document.getElementById('message') || {}).value === 'half a sentence'"):
+                    page.wait_for_timeout(250)
+                    if page.evaluate("() => (document.getElementById('message') || {}).value === 'half a sentence'"):
+                        break
+            else:
+                raise AssertionError("the composer never kept the player's text")
+            # ORW-1307: the purge's cache calls are real async I/O, so the app's own start-up could still empty the box between the last check and the
+            # shell's second look. Pin the typed text on this box (the app's empty assignments are ignored, as if the player's keys had landed after
+            # them) and release the purge in the same step, so the shell's second look reads the typed text on every run, not by timing.
+            page.evaluate("""() => {
+              const b = document.getElementById('message');
+              const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value') || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+              Object.defineProperty(b, 'value', { configurable: true, get() { return proto.get.call(b); }, set(v) { if (v !== '') proto.set.call(b, v); } });
+              window.__releasePurge();
+            }""")
+            page.wait_for_timeout(1500)
+            assert len(nav) == 1, f"a reload interrupted the player's typing: {nav}"
+            assert page.evaluate(meta) == "buildAAA"
+            assert page.evaluate("() => sessionStorage.getItem('orwell-shell-reload')") is None, "the unused reload guard is given back"
             browser.close()
     finally:
         _stop(proc)

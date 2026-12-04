@@ -1,5 +1,7 @@
 # 0066 — In-game time of day & the nightly sleep economy
 
+> **Superseded in part by [ADR 0024](../decisions/0024-the-game-clock-flat-five-minutes-per-message.md) (2026-12-01):** the "felt minutes" text (Extensions 5 and 6, and the conversation-duration paragraph of section 10) no longer governs the clock; every player message costs a flat 5 minutes (owner ruling 2026-11-04).
+
 > **Current default (AMEND 2026-11-04):** `ORWELL_TIME_OF_DAY` is now **default ON** in code
 > (`src/featureFlags.ts`, `defaultOn`) as well as in the FE session default and the deploy profile
 > (`deploy/orwell-env-defaults.sh`). The "code default off" wording below is the original rollout history, kept as written;
@@ -46,7 +48,7 @@ bedtime** (never auto-slept). A simple time-of-day graphic surfaces in the HUD.
 - Vault-free `timeOfDay` + player `restStatus` projections; the HUD clock + rest cue.
 - **Flag-gated** via `ORWELL_TIME_OF_DAY`: the engine's code default is off, so the seeded calibration spine stays byte-identical, but the **deploy profile boots it ON** (`deploy/orwell-env-defaults.sh`) and the FE session default is ON, so real play runs with the clock on.
 
-**Out (clean follow-ups):**
+**Out (Phase 2, for Ryne: ORW-821):**
 - NPC fatigue bleeding into **next-day social volatility**; a compounding fatigue meter (ADR 0006
   Phase-2 extensions).
 - Per-social-turn clock advance (today the clock moves on each `advanceGame`).
@@ -273,3 +275,27 @@ the §10 DoD "final magnitudes set" is **done**. The settled values:
 
 Only fine adjustment remains open (not new scope): the per-beat / per-conversation hour steps and the
 conversation/event duration tables — all in `src/engine/sleepConstants.ts`.
+
+## 11. Amendment 2026-11-19 — dozing back to bed before the house wakes (ORW-705 PT-10)
+
+*(PR #3097's note recording this gap was not on `main` when this was written, so this section stands on its own.)*
+
+**Premise.** A player who bedded before midnight wakes at their own early hour (bed + 8h, the P4d "early riser"; the clock reads 0-8, phase "morning"). The `turnIn` lever refused that as "not bedtime" (morning band) and `nap` is daytime-only, so the player could not go back to sleep until the house woke.
+
+**Ruling (PO-backed, approved by the Coordinator).** While the clock is before the house's wake-up call (`WAKE_HOUR`, 8am), in a played game, the player's own `turnIn` puts them back to bed. It is **capped at that hour**: the clock moves to the wake-up call and no later. The player still CHOOSES it; the engine only allows it.
+
+- Same day carries on: no recap, no new night, no new-day roll. Rest bookkeeping is left exactly as the first bed wrote it (`lastSleepDepth`, the multi-night meters); a bed before midnight carries no debt, so there is nothing for the extra hours to ease and nothing can go negative.
+- The house lives the slept span unseen on the nap machinery; the next moment prompt carries a one-shot third-person "you woke before the house and went back to sleep" read (no numbers). Refused as today when a decision is pending or an event is due; after the call, or in the evening, the lever behaves as before.
+- **NPC parity.** An early-waking houseguest whose own hidden rest deficit (`restDeficitOf`: the multi-night fatigue meter on top of the night's deficit; `DOZE.tiredDeficit` in `sleepConstants.ts`) is still tired dozes back off and is out of the awake set until the call; a rested one stays up. Pure and deterministic: no draw, no list, no archetype; nothing is shown to the player (they only see who is up).
+- Flag `ORWELL_DOZE_BACK_TO_BED` (default ON; `=0` restores the refusal and the old awake set). Played games only.
+## Amendment 2026-11-19 (ORW-705, PT-10 / PT-11, dev playtest)
+
+- **One message-step in the premiere too.** In a played game the entrance and toast releases no longer add the 9-minute premiere step (`PREMIERE_STEP_HOURS`) on top of the player's message-step: a premiere message costs exactly `MINUTES_PER_MESSAGE` like every other (the playtest measured 14 minutes a message). Flag `ORWELL_PREMIERE_ONE_STEP`, default ON; `=0` restores the double bill. Headless drivers (no announced message) are byte-identical. Test: `tests/unit/premiereOneStep705.test.ts`.
+- **Known gap - NOW BUILT (see section 11 above; PO-approved by the Coordinator, flag `ORWELL_DOZE_BACK_TO_BED`).** A player who turned in early wakes at their own early hour (P4d) and, at 4-5am, "sleeps until the house wakes" - there is no lever for it: `turnIn` is held as "not bedtime" in the morning band and `nap` is a daytime lever. Recommendation: let `turnIn` go back to bed while the clock is before the house's wake-up call (cap = that wake hour), rather than a new lever.
+- **Status.** `PublicGameStatus.lastEviction` ({ evictee }, name only) now feeds the panel's "Last out" row; the Day-2 pre-HOH bubble stamp names the HOH competition instead of "Premiere".
+
+## Amendment 2026-11-20 (ORW-740a - the House panel header names today's event, same as the reply stamp; ORW-425 / ORW-705 / ORW-713 "came back")
+
+- **The rule, unchanged (ORW-258 / ORW-705 / ORW-713):** the header names the event that belongs to the CURRENT day/time. While the next event waits behind its night, `daySchedule.todaysEvent` is that event (the HOH day reads HOH, the eviction night reads Eviction night after the eviction); from Day 2 a `premiere` phase whose next event is the HOH competition reads HOH.
+- **What came back:** the reply stamp (`_format_game_moment`, re-stamped after the turn's tools by `refresh_framed_game_stamps`) followed that rule, but the panel's "phase" row (`orwellStatusPanel.js`) printed the engine's raw `phase`, which is the NEXT event. After the HOH, the nominations, the veto competition and the eviction the panel therefore read one event ahead of the reply (HOH day: panel "Nominations", stamp "HOH competition"; Day 2 morning: panel "Premiere", stamp "HOH competition") until the day rolled. Earlier cards fixed the stamp or ruled the stamp correct and never compared the two surfaces.
+- **Fix:** the panel computes its phase row (and its announce deltas) through `headerPhase(st)`, the same two rules over `st._state.daySchedule`. Pinned through the real stack by `frontend/tests/test_orw740a_header_after_ceremony.py` (every message of a real week 1, expected header derived from the engine's own state).

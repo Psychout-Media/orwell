@@ -1,0 +1,205 @@
+name: ci-nightly
+
+# ORW-229 flaky-test rule (docs/CI.md): a QUARANTINED test is skipped in PR, merge-queue and main runs and runs HERE, every night, so it is still
+# watched while its Plane card is open. ORWELL_RUN_QUARANTINED=1 turns the quarantine off for every test step below; there is no automatic retry, so
+# a still-flaky test shows up red. A failing night opens or updates ONE GitHub issue (label `ci-nightly`) naming the run and each quarantine's Plane
+# card (the Plane instance is not reachable from GitHub-hosted runners). Both quarantine guards also run here every night, so a quarantine past
+# its 7 days turns the night red even when no PR touches that lane. Never a required check; no secrets.
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+  # A PR that edits this workflow runs it once, so the change is proven before it merges (no issue is filed from a PR run).
+  pull_request:
+    paths:
+      - ".github/workflows/ci-nightly.yml"
+
+permissions:
+  contents: read
+
+# Serialize without cancelling: a scheduled and a manual run must not both see "no open issue" and each create one.
+concurrency:
+  group: ci-nightly-${{ github.event_name == 'pull_request' && github.ref || 'scheduled' }}
+  cancel-in-progress: false
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: "skip"
+  NPM_CONFIG_FETCH_RETRIES: "5"
+  NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "10000"
+  NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "60000"
+  ORWELL_RUN_QUARANTINED: "1"
+
+jobs:
+  quarantined:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      cards: ${{ steps.which.outputs.cards }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: which tests are quarantined
+        id: which
+        run: |
+          set -euo pipefail
+          engine="$(grep -rlE "from ['\"][./]*([[:alnum:]_-]+/)*support/quarantine['\"]" tests --include='*.ts' \
+            | grep -vE '^tests/(support/quarantine\.ts|unit/ciQuarantineGuard\.test\.ts)$' | sort | tr '\n' ' ' || true)"
+          frontend="$(grep -rlE 'mark\.quarantine' frontend/tests --include='*.py' \
+            | grep -vE '/(_quarantine|test_ci_quarantine_guard)\.py$' | sort | tr '\n' ' ' || true)"
+          cards="$(grep -rhoE 'card[=:] *"[A-Z][A-Z0-9]*-[0-9]+"' $engine $frontend /dev/null | grep -oE '[A-Z][A-Z0-9]*-[0-9]+' | sort -u | tr '\n' ' ' || true)"
+          {
+            echo "engine=$engine"
+            echo "frontend=$frontend"
+            echo "cards=$cards"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Quarantined tests tonight"
+            echo
+            echo "- engine files: ${engine:-none}"
+            echo "- front-end files: ${frontend:-none}"
+            echo "- Plane cards: ${cards:-none}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: build the engine (unit tests and the real-stack browser tests use dist/)
+        id: build
+        run: |
+          npm ci
+          npm run build
+      # Every night, whatever changed: a quarantine older than 7 days (or without a card or a date) turns this run red, even when no PR touches
+      # that lane (ORW-229 review).
+      - name: quarantine guard (engine)
+        run: npx vitest run tests/unit/ciQuarantineGuard.test.ts
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.which.outputs.engine != '' }}
+        name: engine quarantined tests (no retry)
+        env:
+          FILES: ${{ steps.which.outputs.engine }}
+        run: npx vitest run $FILES
+      # `!cancelled()` on every step below: one expected failure (a quarantine past its 7 days) must not skip the rest of the night; each step also needs the setup it depends on (build, python, pip) to have succeeded, so a broken setup is one red, not a pile of misleading ones.
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: py
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - if: ${{ !cancelled() && steps.py.outcome == 'success' }}
+        id: pip
+        run: pip install -r frontend/requirements.lock.txt
+      - if: ${{ !cancelled() && steps.pip.outcome == 'success' }}
+        name: quarantine guard (front end)
+        run: cd frontend && python3 -m pytest tests/test_ci_quarantine_guard.py -q
+      - if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.which.outputs.frontend != '' }}
+        uses: ./.github/actions/setup-playwright
+      - if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.which.outputs.frontend != '' }}
+        name: front-end quarantined tests, browser and non-browser (serial, no rerun)
+        run: |
+          cd frontend
+          rc=0; python3 -m pytest tests/ -m quarantine -q -rfEs || rc=$?
+          # exit 5 = no test carried the marker after all (e.g. it is only mentioned in a comment): nothing to run is not a failure.
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]
+      - if: ${{ !cancelled() && steps.pip.outcome == 'success' && steps.which.outputs.frontend != '' }}
+        name: "front-end season walks (the nightly marker, minutes each, never on a PR)"
+        run: |
+          cd frontend
+          rc=0; ORWELL_RUN_NIGHTLY=1 python3 -m pytest tests/ -m nightly -n 0 -q -rfEs --timeout=1500 || rc=$?
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]
+
+  # ORW-433 (Ryne: "deep testing on how the turn over going to bed/waking up goes. As well as crossovers from week to week"): the engine-level bed / wake / week-crossover
+  # probe (the BDD Auditor's N/W checklist lines), 12 seeds over 3 legs, no model. Nightly only - never on a PR (Ryne: PRs stay fast). A leg fails with the checklist line(s)
+  # that broke; "INFO" lines are information, never a failure. If a FAIL looks odd, check the probe's pacing first (notes in the probe and on the ORW-433 card).
+  bed-wake-probe:
+    if: github.event_name != 'pull_request'   # nightly / manual only: never on a PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        first_seed: [1, 5, 9]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: bed / wake / week-crossover probe (4 seeds from ${{ matrix.first_seed }})
+        run: |
+          set -uo pipefail
+          npx tsx scripts/probes/bedWakeWeek.ts 3000 4 ${{ matrix.first_seed }} 2>&1 | grep -v "SLOW step=save.fsync" > probe.txt
+          rc=${PIPESTATUS[0]}
+          cat probe.txt
+          { echo "### Bed / wake / week crossover, seeds ${{ matrix.first_seed }}+"; echo; echo '```'; grep -E "^(PASS|FAIL)" probe.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$rc" -eq 0 ] || { echo "::error::the probe itself exited $rc"; exit 1; }
+          if grep -E "^FAIL" probe.txt | grep -vqE "^FAIL +INFO"; then
+            grep -E "^FAIL" probe.txt | grep -vE "^FAIL +INFO" | while IFS= read -r l; do echo "::error::${l:0:300}"; done
+            exit 1
+          fi
+
+  # ORW-1401: the extra seeds of the two whole-season sweeps (activeInHouse1084 seed 1; noHiddenLineHasAVisibleTwin792 seeds 2 to 4) run HERE, not in the PR gate: each plays a full season
+  # (300 to 500 s). The PR gate keeps one seed of each (seed 10 and seed 1), so the invariant is still checked on every PR; these widen it every night. No model calls, no secrets.
+  season-sweeps:
+    if: github.event_name != 'pull_request'   # nightly / manual only: never on a PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        file:
+          - tests/realpath/activeInHouse1084.seed1.test.ts
+          - tests/realpath/noHiddenLineHasAVisibleTwin792.seed2.test.ts
+          - tests/realpath/noHiddenLineHasAVisibleTwin792.seed3.test.ts
+          - tests/realpath/noHiddenLineHasAVisibleTwin792.seed4.test.ts
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: season sweep (${{ matrix.file }})
+        env:
+          ORWELL_SWEEP_EXTRA_SEEDS: "1"
+          ORWELL_TEST_TIMEOUT_MS: "60000"
+        run: npx vitest run ${{ matrix.file }}
+
+  # Open or update the ONE tracking issue on a failing night. Plane is not reachable from GitHub-hosted runners, so the issue names each quarantine's
+  # Plane card and the rule's card (ORW-229); whoever triages updates those cards.
+  report:
+    needs: [quarantined, bed-wake-probe, season-sweeps]
+    # A cancelled run (a manual dispatch stopped by hand) is not a failing night: file only on a real failure.
+    if: always() && (needs.quarantined.result == 'failure' || needs.bed-wake-probe.result == 'failure' || needs.season-sweeps.result == 'failure') && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULT: ${{ needs.quarantined.result }}
+          PROBE: ${{ needs.bed-wake-probe.result }}
+          SWEEPS: ${{ needs.season-sweeps.result }}
+          CARDS: ${{ needs.quarantined.outputs.cards }}
+        run: |
+          set -euo pipefail
+          label=ci-nightly
+          gh label create "$label" --color B60205 --description "The nightly CI run failed (docs/CI.md)" 2>/dev/null || true
+          body="The nightly CI run failed: $RUN_URL
+
+          - quarantined tests: \`$RESULT\` (Plane cards: ${CARDS:-none})
+          - bed / wake / week-crossover probe: \`$PROBE\` (Plane ORW-433; the failing checklist lines are in the run's summary)
+          - whole-season sweeps, extra seeds: \`$SWEEPS\` (Plane ORW-1401; the failing file is the matrix leg's name)
+
+          Rule and triage: docs/CI.md (Plane ORW-229). Fix the test and close its card, or delete it; a quarantine expires after 7 days."
+          n="$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$n" ]; then gh issue comment "$n" --body "$body"; else gh issue create --title "Nightly CI failed" --label "$label" --body "$body"; fi

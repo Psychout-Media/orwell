@@ -6,6 +6,7 @@
 
 import uiModule from './ui.js';
 import { splitTableRow } from './markdown/tableRow.js';
+import { frameBatched, liveAddedElements } from './frameBatch.js';
 import { replaceEmojiShortcodes, hasEmojiShortcode } from './emojiShortcodes.js';
 
 var escapeHtml = uiModule.esc;
@@ -143,6 +144,12 @@ export function hasUnclosedThinkTag(text) {
     (text.match(/<\/(?:think(?:ing)?|thought)>/gi) || []).length
     + (text.match(/<channel\|>/gi) || []).length;
   return openCount > closeCount;
+}
+
+// Pinned to the server's `_GAME_REASONING_LABEL_RE` (routes/chat_helpers.py) by tests/test_orw1361_game_bubble_verbatim.py.
+const _GAME_REASONING_LABEL_RE = /^\s*thinking(?:\s+process)?\s*:/i;
+export function startsWithReasoningLabel(text) {
+  return _GAME_REASONING_LABEL_RE.test(text || '');
 }
 
 export function startsWithReasoningPrefix(text) {
@@ -317,13 +324,59 @@ function _collapseRestatedReply(text) {
   return dropped ? kept.join('\n\n') : text;
 }
 
-export function redactRawIds(text) {
+// ORW-156: the streaming renderer freezes finished paragraphs and renders the live tail on its own, so the tail cannot see the earlier
+// paragraphs F-6's collapse needs (a later `@[Name]` block that restates an earlier block by the same speaker is dropped). This watch answers
+// "would the whole-reply render collapse a restatement here?" for a growing, append-only text, folding each finished paragraph in ONCE (the
+// per-call work is O(new text)). It mirrors _collapseRestatedReply exactly; the still-growing last paragraph is checked but
+// not folded in. Once it says yes it stays yes: the caller renders the whole reply (the pre-ORW-156 path) for the rest of that stream, which
+// is always correct. A false yes only costs speed. Only the game build collapses restatements, so elsewhere it always says no.
+const _RESTATED_COLLAPSE_ENABLED = false;
+export function createRestatementWatch() {
+  // the SAME rules as _collapseRestatedReply above (kept self-contained there; tests/js/orw156_stream_render_harness.mjs proves the two agree)
+  const words = (s) => s.toLowerCase().replace(/@\[[^\]]*\]/g, ' ').replace(/[^a-z0-9']+/g, ' ').trim().split(' ').filter(Boolean);
+  const shingles = (w, n) => { const out = new Set(); for (let i = 0; i + n <= w.length; i++) out.add(w.slice(i, i + n).join(' ')); return out; };
+  const speakerOf = (p) => { const m = /^\s*@\[([^\]]+)\]/.exec(p); return m ? m[1].trim().toLowerCase() : null; };
+  const isRestated = (prior, sh) => { if (!prior || !sh.size) return false; let hit = 0; for (const x of sh) { if (prior.has(x)) hit++; } return hit / sh.size >= 0.35; };
+  const seen = new Map();
+  let scanned = 0;   // text before this offset is whole paragraphs already folded into `seen`
+  let prefix = '';   // text.slice(0, scanned) at the previous call (append-only check)
+  let hit = false;
+  const restates = (p, commit) => {
+    const sp = speakerOf(p);
+    if (!sp) return false;
+    const sh = shingles(words(p), 8);
+    if (isRestated(seen.get(sp), sh)) return true;
+    if (commit) { const acc = seen.get(sp) || new Set(); sh.forEach((s) => acc.add(s)); seen.set(sp, acc); }
+    return false;
+  };
+  return function wouldCollapse(text) {
+    if (hit) return true;
+    // ORW-1361: the game build no longer collapses a restated reply (it renders what the server delivered), so no build needs the whole-reply render for it.
+    if (!text || text.indexOf('@[') < 0 || !_RESTATED_COLLAPSE_ENABLED) return false;
+    if (scanned > text.length || text.slice(0, scanned) !== prefix) { seen.clear(); scanned = 0; }   // not an extension: start over
+    const sep = /\n{2,}/g;
+    sep.lastIndex = scanned;
+    let m;
+    while ((m = sep.exec(text)) !== null) {
+      if (restates(text.slice(scanned, m.index), true)) { hit = true; return true; }
+      scanned = m.index + m[0].length;
+    }
+    prefix = text.slice(0, scanned);
+    if (restates(text.slice(scanned), false)) { hit = true; return true; }
+    return false;
+  };
+}
+
+// ORW-1361: `opts.lines === false` (the game build) replaces raw engine ids only; no line is dropped (a story line that opens
+// "I'll ..." or "Looking at ..." is narration).
+export function redactRawIds(text, opts) {
   if (!text) return text;
+  const dropLines = !(opts && opts.lines === false);
   const lines = String(text).split('\n');
   const kept = [];
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed && _REASONING_LINE_RE.test(line) && !/["“]/.test(trimmed)) continue;
+    if (dropLines && trimmed && _REASONING_LINE_RE.test(line) && !/["“]/.test(trimmed)) continue;
     kept.push(line);
   }
   // Redact any raw engine id token left in the body (keeps the trailing name).
@@ -499,6 +552,20 @@ export function scrubMachineryAsides(text) {
 }
 
 /**
+ * ORW-540: cut the tail of a half-formed tool call echoed as prose (stray `</parameter>` / `</invoke>` closers, a DSML tag with ASCII or full-width bars) and unwrap a
+ * tool-result content envelope (`{"content":[{"type":"text","text":"..."}]`) to its text. Mirrors the server `_scrub_game_leak` additions; tag-only, prose is untouched.
+ */
+export function scrubToolMarkupTail(text) {
+  if (!text) return text;
+  let t = text.replace(/[ \t]*(?:<\/\s*(?:parameter|invoke)\s*>|<\s*\/?\s*[\uff5c|]+\s*DSML\s*[\uff5c|]*[^<>\n]{0,40}>)[ \t]*/gi, ' ');
+  const env = t.match(/^\s*\{\s*"content"\s*:\s*\[\s*\{\s*"type"\s*:\s*"text"\s*,\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)"\s*\}\s*\]\s*\}?\s*$/);
+  if (env) {
+    try { return JSON.parse('"' + env[1] + '"').trim(); } catch (_) { return env[1].trim(); }
+  }
+  return t.trim();
+}
+
+/**
  * Real-world denylist scrub (#1784 F9) — structural defense.
  * Drops sentences that name a real host, network, or real-season continuity.
  * "Big Brother" is ALLOWED — the product's own name.
@@ -540,10 +607,56 @@ export function normalizeThinkingMarkup(text) {
   return normalized;
 }
 
+// ORW-1361 (review T, R4-D13): the game build folds an explicit reasoning label at EXACTLY the boundary the server's save-time
+// split uses, or not at all, so what the player sees is what the server stores. This is a port of the label branch of
+// `_normalize_thinking` + `_extract_thinking_meta` (routes/chat_helpers.py): first a clean `\n\n` boundary (note Python's
+// IGNORECASE makes [A-Z] match any letter), else the last paragraph that is not a list/number/paren line and longer than
+// 5 characters, else a quoted line of 10+ characters inside the text, else no reply: the text stays whole. The reasoning
+// and the reply must both be non-empty (the server keeps the text whole otherwise). Pinned case by case against the Python
+// function by tests/test_orw1361_game_bubble_verbatim.py.
+const _LABEL_PREFIX_RE = /^thinking(?:\s+process)?\s*:\s*/i;
+const _LABEL_CLEAN_BOUNDARY_RE = /^(Thinking(?:\s+Process)?:[\s\S]*?)(\n\n(?=[A-Z]|Hey|Yo|Hi|Sure|I |What|Here|Let|The |This |OK|Ok|Yes|No |So |Well |Thank|Alright|Of course|Absolutely|Great|Hello|As ))/imy;
+function _foldLabelledReasoning(text) {
+  let think = null;
+  let reply = null;
+  if (_LABEL_PREFIX_RE.test(text.trimStart())) {
+    _LABEL_CLEAN_BOUNDARY_RE.lastIndex = 0;
+    const m = _LABEL_CLEAN_BOUNDARY_RE.exec(text);
+    if (m) {
+      think = m[1].replace(_LABEL_PREFIX_RE, '').trim();
+      reply = text.slice(m.index + m[0].length - 2).trim();
+    } else {
+      const parts = text.split('\n\n');
+      for (let i = parts.length - 1; i > 0; i -= 1) {
+        const line = parts[i].trim();
+        if (line && !/^[\d*\-\s(]/.test(line) && [...line].length > 5) {
+          think = parts.slice(0, i).join('\n\n').replace(_LABEL_PREFIX_RE, '').trim();
+          reply = parts.slice(i).join('\n\n').trim();
+          break;
+        }
+      }
+      if (reply === null) {
+        const quotes = [...text.matchAll(/["“]([^"”]{10,})["”]/gu)];
+        if (quotes.length) {
+          reply = quotes[quotes.length - 1][1].trim();
+          think = text.replace(_LABEL_PREFIX_RE, '').trim();
+        }
+      }
+    }
+  }
+  if (!think || !reply) return text;   // the server keeps the whole text: so does the browser
+  return `<think>${think}</think>\n\n${reply}`;
+}
+
 function normalizePlainThinking(text) {
   if (!text) return text;
   text = normalizeThinkingMarkup(text);
   if (/<think/i.test(text)) return text;
+  // ORW-1361: in the game build the browser renders what the server delivered. A narrator reply that happens to open with
+  // "They are", "I can", "The question" ... is story, not a model thinking aloud; only explicit think markup folds there,
+  // plus an explicit reasoning LABEL opening the text ("Thinking:" / "Thinking Process:"), which can never be narration
+  // (the server splits the same label at save: `_GAME_REASONING_LABEL_RE`).
+  if (_inGameBuild()) return _GAME_REASONING_LABEL_RE.test(text) ? _foldLabelledReasoning(text) : text;
 
   const trimmed = text.trimStart();
   if (!startsWithReasoningPrefix(trimmed)) return text;
@@ -872,10 +985,11 @@ export function scrubMachineryForPersistence(text) {
   if (!text) return text;
   if (!gameBuildSuppressesThinking()) return text;
   let cleaned = String(text);
-  cleaned = (scrubReasoningPreamble(cleaned) || '').trim();
-  cleaned = (redactRawIds(cleaned) || '').trim();
-  cleaned = (scrubMachineryAsides(cleaned) || '').trim();
-  cleaned = (scrubRealWorldDeny(cleaned) || '').trim();
+  // ORW-1361: the cache holds the text AS RENDERED (ids redacted, literal tool markup cut), nothing else removed.
+  // an explicit reasoning label folds in the bubble, so Copy / read-aloud leave it out too (it is not narration, and the server stores the reply only)
+  if (_GAME_REASONING_LABEL_RE.test(cleaned)) cleaned = (extractThinkingBlocks(cleaned).content || '').trim();
+  cleaned = (redactRawIds(cleaned, { lines: false }) || '').trim();
+  cleaned = (scrubToolMarkupTail(cleaned) || '').trim();
   return cleaned;
 }
 
@@ -1045,9 +1159,16 @@ function _speakerChipHtml(id, name) {
     }
   } catch (_) { face = ''; }
   if (!face) face = `<span class="ow-speaker-chip-ini">${escapeHtml(_speakerInitials(nm))}</span>`;
+  // ORW-359: the chip carries the id as data-hg (the chat's delegated click opens the dossier);
+  // an unresolved speaker has no roster id, so it stays inert.
+  const _seed = _resolveSpeakerSeed(id, nm);
+  const rid = _seed && _seed !== nm ? _seed : null; // seed === name means the roster could not resolve it
   const idAttr = id ? ` data-hg-id="${escapeHtml(String(id))}"` : '';
-  return `<span class="ow-speaker-chip"${idAttr} data-hg-name="${safe}" title="${safe}" `
-    + `aria-label="${safe}" role="img">${face}</span>`;
+  const hgAttr = rid ? ` data-hg="${escapeHtml(String(rid))}"` : '';
+  // A resolved chip opens the dossier on click, so it must be reachable and operable from the keyboard too (orwellChatNames.js activates role="button" on Enter/Space); an unresolved one stays an inert image.
+  const roleAttr = rid ? ' role="button" tabindex="0"' : ' role="img"';
+  return `<span class="ow-speaker-chip"${idAttr}${hgAttr} data-hg-name="${safe}" title="${safe}" `
+    + `aria-label="${safe}"${roleAttr}>${face}</span>`;
 }
 
 // CodeRabbit fix: the speaker pass below runs on RAW markdown (before mdToHtml extracts fenced
@@ -1250,19 +1371,38 @@ function _scanTopLevelBlocks(html) {
 // Idempotent: only ow-speaker-line <p>s (already carrying the placeholder-derived class) start a
 // run, and a continuation <p> is only ever marked, never re-scanned as a fresh start — a second
 // pass over already-processed HTML finds the same speaker lines and produces the same runs.
-function _extendSpeakerContinuations(html) {
+//
+// ORW-156 `ctx` (streaming only; omitted everywhere else, which is the unchanged behaviour): the streaming renderer renders a reply in
+// pieces (frozen paragraphs + the live tail), so a speech can cross a piece boundary. `ctx.runOpen` says a speech is still open where this
+// piece starts (its leading untagged <p>s continue it); `ctx.handOff` says the block right after this piece is a NEW speaker line (so a run
+// reaching this piece's end is stopped there, and its last paragraph is the hand-off). `ctx.runOpenAtEnd` is set to whether a speech is
+// open at this piece's end, for the next piece. Each piece then carries exactly the classes the whole-reply render gives it.
+function _extendSpeakerContinuations(html, ctx) {
   const nodes = _scanTopLevelBlocks(html);
-  for (let i = 0; i < nodes.length; i++) {
-    if (nodes[i].kind !== 'p' || !nodes[i].isSpeakerLine) continue;
+  const handOffAtEnd = !!(ctx && ctx.handOff);
+  const markRun = (start) => {
     const run = [];
-    let j = i + 1;
+    let j = start;
     while (j < nodes.length && nodes[j].kind === 'p' && !nodes[j].isSpeakerLine) {
       run.push(j);
       j++;
     }
-    const stoppedByNewSpeaker = j < nodes.length && nodes[j].kind === 'p' && nodes[j].isSpeakerLine;
+    const stoppedByNewSpeaker = j < nodes.length ? (nodes[j].kind === 'p' && nodes[j].isSpeakerLine) : handOffAtEnd;
     if (stoppedByNewSpeaker && run.length) run.pop(); // the hand-off paragraph stays unindented
     for (const k of run) nodes[k].continuation = true;
+  };
+  if (ctx && ctx.runOpen) markRun(0); // a speech carried in from the frozen text before this piece
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].kind !== 'p' || !nodes[i].isSpeakerLine) continue;
+    markRun(i + 1);
+  }
+  if (ctx) {
+    let open = !!ctx.runOpen;
+    for (const node of nodes) {
+      if (node.kind !== 'p') open = false;
+      else if (node.isSpeakerLine) open = true;
+    }
+    ctx.runOpenAtEnd = open;
   }
   let out = html;
   for (let i = nodes.length - 1; i >= 0; i--) {
@@ -1279,8 +1419,20 @@ function _extendSpeakerContinuations(html) {
 // line (chip in the gutter, dialogue beside it), and the treatment extends to the rest of that
 // same speech (see _extendSpeakerContinuations); any other leftover placeholder gets an inline
 // chip. Pure apart from the one-time CSS injection.
-export function restoreSpeakerChips(html, chips) {
-  if (!html || !chips || !chips.length) return html;
+//
+// ORW-156 `ctx` (streaming only; see _extendSpeakerContinuations): `{ runs: 'skip' }` renders WITHOUT the continuation pass (the streaming
+// cut check compares structure; the speech classes are given to each piece through the context instead); `{ runOpen, handOff }` renders
+// one piece of a reply in its speech context and reports `runOpenAtEnd`. No `ctx` = the unchanged whole-reply render.
+export function restoreSpeakerChips(html, chips, ctx) {
+  const sctx = ctx && typeof ctx === 'object' && ctx.runs !== 'skip' ? ctx : null;
+  if (!html || !chips || !chips.length) {
+    // no speaker line in this piece, but a speech carried in from the frozen text before it still continues into its paragraphs
+    if (sctx) {
+      if (html && sctx.runOpen) return _extendSpeakerContinuations(html, sctx);
+      sctx.runOpenAtEnd = !html && !!sctx.runOpen;
+    }
+    return html;
+  }
   ensureSpeakerCss();
   const chipFor = (i) => {
     const c = chips[+i];
@@ -1289,21 +1441,31 @@ export function restoreSpeakerChips(html, chips) {
     // so the sentence it started stays complete. Bold-name-pass chips (#1638) never set
     // showName: their `**Name**` is still in the prose.
     const label = c.showName
-      ? `<strong class="ow-speaker-name">${escapeHtml(String(c.name || '').trim())}</strong>${c.colon ? ':' : ''} `
+      ? `<strong class="ow-speaker-name"${(() => { const nm = String(c.name || '').trim(); const sd = _resolveSpeakerSeed(c.id, nm); return sd && sd !== nm ? ` data-hg="${escapeHtml(String(sd))}"` : ''; })()}>${escapeHtml(String(c.name || '').trim())}</strong>${c.colon ? ':' : ''} `
       : '';
     return _speakerChipHtml(c.id, c.name) + label;
   };
   let out = String(html).replace(
     /<p>(\s*)___OWSPK_(\d+)___[ \t]*/g,
     (_m, _ws, i) => `<p class="ow-speaker-line">${chipFor(i)}`);
-  out = _extendSpeakerContinuations(out);
+  if (!(ctx && typeof ctx === 'object' && ctx.runs === 'skip')) out = _extendSpeakerContinuations(out, sctx);
   // Fallback: any placeholder mdToHtml did NOT wrap in its own <p> (a list item, an inline
   // position) gets a bare inline chip so the tag never renders as raw text.
   out = out.replace(/___OWSPK_(\d+)___[ \t]*/g, (_m, i) => chipFor(i));
   return out;
 }
 
-export function processWithThinking(text) {
+// ORW-156 `ctx` (optional; only the streaming renderer passes it, every other caller renders the whole reply exactly as before):
+//   { runs: 'skip' }                 render without the speech-continuation pass (the streaming cut check compares structure only);
+//   { runOpen, lookahead }           render one PIECE of a reply in its speech context: `runOpen` = a speech is open where this piece starts,
+//                                    `lookahead` = the complete block right after it ('' = the piece ends the text). Sets `ctx.runOpenAtEnd`.
+export function processWithThinking(text, ctx) {
+  const sctx = ctx && typeof ctx === 'object' && ctx.runs !== 'skip' ? ctx : null;
+  if (sctx) {
+    // the piece's last speech paragraph is a hand-off exactly when the next block starts a new speaker line
+    sctx.handOff = !!sctx.lookahead && /^\s*<p class="ow-speaker-line"/.test(processWithThinking(sctx.lookahead, { runs: 'skip' }));
+    sctx.runOpenAtEnd = !!sctx.runOpen; // nothing below renders a speaker paragraph: the speech state passes through unchanged
+  }
   const { thinkingBlocks, content, thinkingTime } = extractThinkingBlocks(text);
 
   // Game build: the public bubble shows ONLY the clean reply; the reasoning goes
@@ -1319,8 +1481,9 @@ export function processWithThinking(text) {
     // HTML below. A bare/malformed raw id is untouched here and still scrubs as today.
     let spk = { text: reply, chips: [] };
     if (reply) {
-      // F-6: drop a second rendition of the same speaker's answer BEFORE the tags become inert chips.
-      reply = _collapseRestatedReply(reply);
+      // ORW-1361: no restated-reply collapse, no plain-text thinking detection, no reasoning-line, machinery or real-world
+      // sentence scrub here: the game build renders exactly what the server delivered (the server's one check ran before
+      // delivery). Kept below: raw-id redaction (ids only), the literal tool-markup strip, the out-of-character asides.
       spk = extractSpeakerTags(reply);
       reply = spk.text;
       const stripped = normalizePlainThinking(reply);
@@ -1331,19 +1494,10 @@ export function processWithThinking(text) {
       // plain-content reasoning preamble (operator openers / raw npc:<id> ids)
       // that never got tagged as thinking — scrub it before render so engine
       // machinery + the cast roster never reach the player.
-      reply = (scrubReasoningPreamble(reply) || '').trim();
-      // NARR-10: the preamble scrub only catches a LEADING run. A mid-body
-      // operator aside or a raw npc:<id> echoed from a tool result survives it,
-      // so run the whole-body pass too (drop standalone operator lines anywhere,
-      // redact raw ids everywhere). Belt-and-suspenders, content channel only.
-      reply = (redactRawIds(reply) || '').trim();
-      // #1047: the line passes above only drop a STANDALONE operator line. A
-      // tool-process clause MID-PARAGRAPH ("Let me call advanceGame and see what
-      // surfaces", "Let me advance the game", "let me walk through it") rides
-      // inside otherwise-clean prose and survives them — run the sentence-level
-      // machinery-aside scrub so it never reaches the public bubble.
-      reply = (scrubMachineryAsides(reply) || '').trim();
-      reply = (scrubRealWorldDeny(reply) || '').trim();
+      // ORW-1361: only raw engine id TOKENS are redacted (ids only, no line or sentence is dropped); the line and
+      // sentence scrubs that used to run here (NARR-10, #1047) are gone: the server's check is the one check.
+      reply = (redactRawIds(reply, { lines: false }) || '').trim();
+      reply = (scrubToolMarkupTail(reply) || '').trim();
     }
     // NARR-9: the GM marks an OUT-OF-CHARACTER answer by wrapping its WHOLE reply
     // in `((...))` (the momentPrompts contract). The reload renderer reclassifies
@@ -1408,7 +1562,7 @@ export function processWithThinking(text) {
       });
     }
     // #970: emit the leading OOC block as its OWN styled aside bubble, THEN the in-character prose
-    // as a separate normal bubble below it. Both halves go through mdToHtml (the prose already ran
+    // as a separate normal bubble below it. Both halves go through mdToHtml (ORW-1361: the prose is rendered as delivered; no scrub ran
     // the machinery/reasoning scrubs above), so reasoning can never reach either public bubble.
     if (leadingAsideText) {
       // M3-2: restore any speaker chips extracted from inside the leading OOC block too, so a
@@ -1420,7 +1574,7 @@ export function processWithThinking(text) {
       // M3-2: restore the extracted speaker tags into face chips on the rendered HTML — a
       // `___OWSPK_N___` placeholder mdToHtml wrapped as its own paragraph becomes a flex
       // speaker line (chip in the gutter beside the dialogue). No-op when there were no tags.
-      const replyHtml = restoreSpeakerChips(mdToHtml(reply), spk.chips);
+      const replyHtml = restoreSpeakerChips(mdToHtml(reply), spk.chips, ctx);
       gbHtml += oocAside ? `<div class="ooc-producer-aside">${replyHtml}</div>` : replyHtml;
     }
     for (const a of inlineAsides) {
@@ -1529,7 +1683,7 @@ export function mdToHtml(src, opts) {
   // from being a general image-injection vector; a non-matching ![..](..) falls through
   // to the link handler below (becomes a plain link), so play is unaffected when absent.
   // <img> survives the HTML sanitizer (onerror stripped, dangerous schemes neutralized).
-  s = s.replace(/!\[([^\]]*)\]\((\/api\/(?:orwell\/portrait|generated-image)\/[A-Za-z0-9_./-]+)\)/g,
+  s = s.replace(/!\[([^\]]*)\]\((\/api\/(?:orwell\/portrait|generated-image)\/[A-Za-z0-9_./-]+(?:\?v=[A-Za-z0-9]+)?)\)/g,  // ORW-1206: + the per-cast `?v=` version
     (match, alt, url) => {
       const a = escapeHtml(alt || 'Houseguest');
       const u = escapeHtml(url);
@@ -1690,7 +1844,7 @@ export function mdToHtml(src, opts) {
   s = s.replace(/^(?:---|\*\*\*|___)\s*$/gm, '<hr>');
 
   // Bold, italic, strikethrough
-  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*(?=[^\s*])([^*]*[^\s*])\*/g, '<em>$1</em>'); // ORW-1362: italic needs a non-space just inside both stars, so "4 * 3 * 2" keeps its stars
   s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
 
   // Headers
@@ -1702,8 +1856,13 @@ export function mdToHtml(src, opts) {
        .replace(/^# (.*)$/gm, '<h1>$1</h1>');
 
   // Ordered lists (1. 2. 3. etc.)
-  s = s.replace(/^(\d+)\. (.*)$/gm, '<oli>$2</oli>');
-  s = s.replace(/(?:^|\n)(<oli>[\s\S]*?)(?=\n(?!<oli>)|$)/g, m => `<ol>${m.trim().replace(/<\/?oli>/g, (t) => t === '<oli>' ? '<li>' : '</li>')}</ol>`);
+  s = s.replace(/^(\d+)\. (.*)$/gm, '<oli n="$1">$2</oli>');
+  // ORW-1362: the list starts at the number the text gave ("3. Third wheel" stays 3, it does not renumber to 1)
+  s = s.replace(/(?:^|\n)(<oli\b[\s\S]*?)(?=\n(?!<oli\b)|$)/g, m => {
+    const first = /^<oli n="(\d+)">/.exec(m.trim());
+    const start = first && first[1] !== '1' ? ` start="${first[1]}"` : '';
+    return `<ol${start}>${m.trim().replace(/<oli n="\d+">|<\/oli>/g, (t) => t === '</oli>' ? '</li>' : '<li>')}</ol>`;
+  });
 
   // GitHub-style task lists (- [ ] / - [x]) → checkbox items. Must run before
   // the generic unordered-list rule so the "- " prefix isn't consumed first.
@@ -1726,7 +1885,7 @@ export function mdToHtml(src, opts) {
     `<blockquote>${m.trim().replace(/<\/?bq>/g, (t) => t === '<bq>' ? '<p>' : '</p>')}</blockquote>`);
 
   // Paragraphs - but NOT for code block placeholders or allowed HTML
-  s = s.replace(/^(?!<h\d|<ul>|<ol>|<li|<oli>|<\/li>|<pre>|<blockquote>|<bq>|<hr>|___CODE_BLOCK_|___ALLOWED_HTML_|___MATH_BLOCK_|___MERMAID_BLOCK_)([^\n]+)$/gm, '<p>$1</p>');
+  s = s.replace(/^(?!<h\d|<ul>|<ol\b|<li|<oli\b|<\/li>|<pre>|<blockquote>|<bq>|<hr>|___CODE_BLOCK_|___ALLOWED_HTML_|___MATH_BLOCK_|___MERMAID_BLOCK_)([^\n]+)$/gm, '<p>$1</p>');
 
   // Line breaks within paragraphs
   s = s.replace(/<p>([\s\S]*?)<\/p>/g, (match, content) => {
@@ -1831,13 +1990,16 @@ const markdownModule = {
   extractThinkingBlocks,
   normalizeThinkingMarkup,
   startsWithReasoningPrefix,
+  startsWithReasoningLabel,
   scrubReasoningPreamble,
   redactRawIds,
   scrubMachineryAsides,
+  scrubToolMarkupTail,
   scrubMachineryForPersistence,
   composeThinkSource,
   extractSpeakerTags,
   restoreSpeakerChips,
+  createRestatementWatch,
   renderMermaid
 };
 
@@ -1953,13 +2115,10 @@ document.addEventListener('keydown', function(e) {
     const root = document.body;
     if (!root) return;
     _apply(root);
-    new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        for (const node of m.addedNodes) {
-          if (node.nodeType === 1) _apply(node);
-        }
-      }
-    }).observe(root, { childList: true, subtree: true });
+    // ORW-157: once per frame over the nodes still attached (a streamed reply replaces its tail every token).
+    new MutationObserver(frameBatched((mutations) => {
+      for (const node of liveAddedElements(mutations)) _apply(node);
+    })).observe(root, { childList: true, subtree: true });
   };
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', start, { once: true });

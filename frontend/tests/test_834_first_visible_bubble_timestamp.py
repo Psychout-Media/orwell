@@ -24,13 +24,14 @@ Run: cd frontend && .venv/bin/python -m pytest tests/test_834_first_visible_bubb
 """
 
 import os
-import socket
 import subprocess
 import sys
 import time
 import urllib.request
 
 import pytest
+
+from _settle import app_ready
 
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -74,8 +75,13 @@ def test_live_path_keeps_the_turn_header_on_the_one_coalesced_bubble():
     # construction — the header can never be lost because the bubble is never replaced.
     js = _read("static/js/chat.js")
     # The one turn bubble carries the role + timestamp header at creation.
-    assert '<span class="role-timestamp">${roleTs}</span>' in js, (
+    # ORW-259: the creation-time stamp comes from `_stampSpanHtml(roleTs)`, which always emits a `.role-timestamp` span (the in-world moment when
+    # a game bubble is on screen, the neutral wall clock otherwise).
+    assert '${_stampSpanHtml(roleTs)}</div><div class="body"></div>`;\n      holder._requestedModel' in js, (
         "#834/#829: the ONE turn bubble must carry a .role-timestamp header at creation."
+    )
+    assert "return '<span class=\"role-timestamp\">' + wallClock + '</span>';" in js and 'class="role-timestamp role-timestamp-moment"' in js, (
+        "ORW-259: the stamp helper must always emit a .role-timestamp span."
     )
     # Rounds coalesce into that bubble (no per-round bubble, no promotion machinery).
     assert "_turnCoalesced" in js and "_commitRoundSegment" in js, (
@@ -97,12 +103,7 @@ def test_live_path_keeps_the_turn_header_on_the_one_coalesced_bubble():
 # Runtime — drive the REAL chatRenderer.addMessage reload path in headless chromium.
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    port = s.getsockname()[1]
-    s.close()
-    return port
+from _ports import free_port as _free_port  # ORW-414: one shared free-port helper
 
 
 def _boot(env, port):
@@ -112,14 +113,14 @@ def _boot(env, port):
         stdout=open(f"/tmp/fe-834-{port}.log", "w"), stderr=subprocess.STDOUT,
     )
     base = f"http://127.0.0.1:{port}"
-    for _ in range(120):
+    for _ in range(600):  # ORW-414: poll every 0.2 s (same 120 s budget) so a ready server is noticed at once
         if proc.poll() is not None:
             raise RuntimeError(f"uvicorn exited early; see /tmp/fe-834-{port}.log")
         try:
             urllib.request.urlopen(base + "/openapi.json", timeout=2)
             return proc, base
         except Exception:
-            time.sleep(1)
+            time.sleep(0.2)
     proc.terminate()
     raise RuntimeError("server never became ready")
 
@@ -178,7 +179,7 @@ def test_first_visible_bubble_gets_timestamp_when_round0_is_hidden_toolcall():
                 pytest.skip(f"chromium unavailable: {e}")
             page = browser.new_page()
             page.goto(base + "/", wait_until="load", timeout=30000)
-            page.wait_for_timeout(3500)  # module graph + async init
+            app_ready(page)
             result = page.evaluate(_HARNESS)
             browser.close()
     finally:

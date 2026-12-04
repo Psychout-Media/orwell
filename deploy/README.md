@@ -25,8 +25,9 @@ fails clearly instead of half-installing). One Proxmox LXC runs both tiers as sy
 > and `docs/INSTALL.md → Public deployment (any domain)`. Enabling local HTTPS (`orwell https`) also
 > re-pins `ORWELL_BIND_HOST=127.0.0.1` (the terminator becomes the only LAN entrypoint).
 >
-> **WebSocket transport is ON by default.** WS Phase-1 (ADR 0017, `GET /api/ws/session`) is active
-> while `ORWELL_WS_TRANSPORT=1` is set in `data/.env` (the default). Every terminator here (direct uvicorn, Caddy,
+> **The game runs over a WebSocket, and only a WebSocket.** WS Phase-1 (ADR 0017, `GET /api/ws/session`) is the game build's only transport (ORW-44, 2026-11-12:
+> the `ORWELL_WS_TRANSPORT` flag is gone; setting it does nothing, and there is no SSE/poll fallback). A network that blocks the live connection shows
+> the player a clear "this network blocks the live connection" message and cannot play. Every terminator here (direct uvicorn, Caddy,
 > Cloudflare Tunnel, Pangolin/Newt) passes the WebSocket `Upgrade` transparently — no extra config.
 > **LAN / loopback turn-on is safe today; PUBLIC turn-on is not yet** — the WS handshake lacks the
 > `Origin`/CSRF guard (a CSWSH surface on a public terminator; guard in flight on
@@ -44,7 +45,7 @@ hung-feeling turn and a brief front-end 502 while the engine catches up.
 
 ## Usage
 
-The repo is **private** (ruling #17, 2026-06-10). You authenticate **once, ever**: the
+The repo is **public** (it was private under ruling #17, 2026-06-10; the deploy path still uses a token). You authenticate **once, ever**: the
 first-install one-liner carries a fine-grained PAT (scope: this repo, **Contents: Read-only**,
 nothing else). The installer persists it to the container's `data/.env` (`GIT_TOKEN=…` — the one
 file every reset preserves) and wires a git **credential helper** that reads it at use time, so
@@ -98,29 +99,41 @@ it reads, plus the node/npm/python versions) and what it left on disk (npm's
 
 | What changed since the last successful update | Engine (`node_modules` + `dist/`) | Front-end venv |
 |---|---|---|
-| Nothing the engine reads (front end, deploy scripts, docs, tests, CI) | kept as is: no `npm ci`, no rebuild | kept if `frontend/requirements*.txt` are unchanged |
+| Nothing the engine reads: only the top-level `frontend/`, `deploy/` (other than `orwell-update.sh`), `docs/`, `tests/`, `features/`, `.github/`, `.claude/` and top-level `*.md` files (the updater's `_ENGINE_NOT_INPUTS`); any other top-level path, `scripts/` included, counts as an engine input | kept as is: no `npm ci`, no rebuild | kept if `frontend/requirements*.txt`, the venv's Python and `orwell-update.sh` are unchanged |
 | Engine code only (`src/`, …), same `package.json` / `package-lock.json` / `patches/` | only the build tools that `npm prune` removed come back, from the local npm cache (`npm install --include=dev --no-save --prefer-offline`), then build + prune | same as above |
-| `package.json`, `package-lock.json`, `patches/`, or the node/npm version | full `npm ci` (as before) | same as above |
+| `package.json`, `package-lock.json`, `patches/`, the node/npm version, or the npm environment (`npm_config_*` / `NPM_CONFIG_*` such as the registry, `ONNXRUNTIME_NODE_INSTALL`, `NODE_ENV`, the user or global npmrc) | full `npm ci` (as before) | same as above |
 | `frontend/requirements.lock.txt` / `requirements.txt`, or the venv's Python | (per the rows above) | `pip install` (as before) |
 
 Everything is reinstalled in full when there is no record: the first update with this updater, a
 fresh install, or right after an update or rollback that failed, was reverted or was interrupted (the
 record is deleted when a run starts and written only at its commit point). It is also redone:
 - when the disk no longer matches the record, for example after someone ran `npm` or `pip` by hand on
-  the box;
+  the box, or edited a file inside `node_modules` or the venv (every file's path, size and modification
+  time is part of the record; Python bytecode caches are not);
 - once after `orwell-update.sh` itself changes (its own text is part of the record);
 - when the record, `dist/`, `node_modules` or `frontend/.venv` is not owned by root, or is writable by
   anyone else (the ownership pass then fixes the tree, and the next update can skip again).
 
 To force a full reinstall, delete `dist/.orwell-deps-stamp`.
 
+Every `npm ci` / `npm install` the updater and the installer run sets `ONNXRUNTIME_NODE_INSTALL=skip` (an
+explicit value in the environment wins): onnxruntime-node then skips downloading its GPU (CUDA / TensorRT)
+execution providers, which the engine never loads (fastembed runs on the CPU runtime that ships in the
+package). A full `npm ci` takes about 8 s instead of about 56 s on the dev box, and embeddings are unchanged
+(`orwell-doctor.sh --status`: `embeddings: provider=fastembed, degraded=false`).
+
 The React `/play` app (`frontend/web`, when the commit has it) is built by the update too, and never
 fails it: a failed build logs a warning and `/play` keeps its current build (or its "not built yet"
 page). It builds from a clean export of the commit in a temp dir (`npm ci --prefer-offline
---ignore-scripts && npm run build`; no dependency install scripts run) and is swapped into
+--ignore-scripts && npm run build`; no dependency install scripts run). As root, the build runs as an
+unprivileged account (`ORWELL_PLAY_BUILD_USER`, default `nobody`) in a clean environment, with its own npm
+cache (`ORWELL_PLAY_NPM_CACHE`, default `/var/cache/orwell/play-npm`); root then takes the output back,
+refuses it if it holds anything but plain files and directories, and copies it in as root's own. If
+privileges cannot be dropped, `/play` is not built at all (a warning). The build is swapped into
 `frontend/web/dist` only after the update commits, so `/play` keeps serving the old build while the new
-one builds, and a failed update never changes it. It is skipped when nothing under `frontend/web` or
-`frontend/static/js` (the classic markdown module it imports) changed. The previous build is kept in
+one builds, and a failed update never changes it. It is skipped only when its inputs match the last build:
+the files under `frontend/web` and `frontend/static/js` (the classic markdown module it imports), the node/npm
+versions and npm environment, and the text of `orwell-update.sh`. The previous build is kept in
 `frontend/web/dist.prev`, which `--rollback` puts back when it matches the commit it rolls back to.
 
 ## Control panel — the `orwell` menu
@@ -171,9 +184,8 @@ Returns the box to a fresh first-run state — every game sandbox (saves, souls,
 layer) **and** the whole front-end store (accounts, chats/sessions, memory, MCP configs, uploads,
 **every cast portrait / avatar / headshot**, presets, and every other user setting) — while
 **keeping your LLM credentials**: the **API keys** + the **provider endpoint**. The **selected
-models reset to the OOB defaults** (the ADR 0016 two-tier pair: narrator `z-ai/glm-4.7` + utility
-`qwen/qwen3.6-flash` on OpenRouter, portrait `gemini-3.1-flash-image`) — a stale/placeholder pick
-never rides across a reset (issue #860).
+models reset to the OOB defaults** (narrator and utility `deepseek-flash` on DeepSeek's own API, portrait `openai/gpt-image-2.6-sunburst` on OpenRouter; ADR 0016 as amended, and `frontend/scripts/oobe_reset.py` is the source of truth) — a stale/placeholder pick
+never rides across a reset (issue #860). Exception: a box that keeps endpoints but none on DeepSeek gets its prior pair (`z-ai/glm-4.7` + `qwen/qwen3.6-27b`) back at the next start (`pin_legacy_model_defaults`; ADR 0016), so it does not flip onto a model its provider may not serve.
 Run it either **on the Proxmox host** (it bridges into the LXC, like `orwell-update.sh`) or
 **inside the container as root**:
 
@@ -313,6 +325,12 @@ It resolves the engine save dir exactly the way the factory reset does (all thre
 generations), stops the services while it scrubs, and restarts them after. Use the **factory
 reset** instead when you also want accounts/settings gone (full OOBE).
 
+**Saves are archived, not deleted (ORW-783).** The game reset moves each user's saves, and the engine's own
+`<user>.retired-*` rotations, into `<save dir>/save-archive/<user>/<UTC date>`; the engine's season restart (a player's
+new season) does the same through the one restart door. The archive is engine-side files only (no tool or read shows it),
+per user (never across users), and capped per user by `ORWELL_SAVE_ARCHIVE_MAX_MB` (default 512, `0` = no cap), oldest
+pruned first, newest always kept. The OOBE / factory reset still wipes everything, the archive included.
+
 ### Rebuild (destroy + re-provision, keep only the deploy token)
 
 The heaviest "nuke and pave" tier: **destroy the orwell LXC and re-provision a fresh one** (fresh
@@ -390,6 +408,14 @@ priority order — and never silently 403s on `systemctl`:
 1. **The flag trigger (default, recommended).** When `data/ops/` exists (the installer creates
    it), the endpoint just drops the existence-only flag above and the root path unit runs the
    script. **The web tier holds zero privilege; nothing extra is required.**
+**Live-game guard (ORW-1074).** An update waits until no player message has arrived for
+`ORWELL_UPDATE_IDLE_MINUTES` (default 30), however long that takes, then runs once (queued runs
+coalesce: the first to proceed supersedes the rest). `ORWELL_UPDATE_MAX_DEFER_MINUTES` (default
+240) only raises an alert (log, `/run/orwell/update-deferred`, the web Update page); it never
+restarts a live game. `orwell-update.sh --force` skips the wait only when a human runs it at a
+terminal (`ssh -t`); from a script, bot or `ssh` without a tty it is ignored and the run waits
+like any other. The web Update page's force button, `--rollback` and `REF=` still work.
+
 2. **The detached direct run (opt-in).** Set `ORWELL_UPDATE_DIRECT=1` to force, and
    `ORWELL_UPDATE_SUDO=1` to wrap the run as `sudo -n bash orwell-update.sh`. This path runs the
    fixed script with `subprocess.Popen(start_new_session=True)` (its own session, so the restart
@@ -520,8 +546,8 @@ On a TTY the installer shows a **whiptail menu** with every field pre-populated:
   `ANTHROPIC_API_KEY` below).
 
 **The OS template is resolved and downloaded automatically** (`pveam update` → newest
-`debian-12-standard` → `pveam download`, with an offline fallback to one already on disk). This
-is the fix for the common `volume 'local:vztmpl/debian-12-standard_…' does not exist` error —
+`debian-13-standard` → `pveam download`, with an offline fallback to one already on disk). This
+is the fix for the common `volume 'local:vztmpl/debian-13-standard_…' does not exist` error —
 templates are no longer hard-pinned or assumed pre-downloaded.
 
 Non-interactive (piped, or `--default` / `USE_DEFAULTS=1` / `ORWELL_NONINTERACTIVE=1`) uses
@@ -534,12 +560,12 @@ defaults. **Every setting is also an env override**, so the same run is fully sc
 | `CORES` / `RAM_MB` / `DISK_GB` | `4` / `8192` / `12` | resources (recommended baseline 4 vCPU / 8 GB — see **Recommended specs**) |
 | `STORAGE` | first `rootdir` storage → `local-lvm` | CT rootfs |
 | `TEMPLATE_STORAGE` | first `vztmpl` storage → `local` | where the template is stored |
-| `TEMPLATE_NAME` / `TEMPLATE` | newest `debian-12-standard` | pin a specific template |
+| `TEMPLATE_NAME` / `TEMPLATE` | newest `debian-13-standard` | pin a specific template |
 | `BRIDGE` / `NET` / `GATEWAY` | `vmbr0` / `dhcp` / — | network (`NET` = `dhcp` or a CIDR) |
 | `ORWELL_PORT` | `8080` | front-end UI port — ports **below 1024 (e.g. 80) are supported**: the installer/updater grant the hardened unit `CAP_NET_BIND_SERVICE` via a systemd drop-in (removed again when the port moves ≥1024) |
 | `CT_ROOT_PASSWORD` | — | optional container **root password for console login** (≥5 chars; fed via stdin, never on a command line). Without it the LXC console rejects every login — use `pct enter <CTID>` from the host, or set one later with `pct exec <CTID> -- passwd` |
 | `BRANCH` / `REPO` | `main` / this repo | source to install |
-| `GIT_TOKEN` | — | the deploy PAT (private repo; → `data/.env`, never committed) |
+| `GIT_TOKEN` | — | the deploy PAT (→ `data/.env`, never committed) |
 | `OLLAMA_HOST` | — | LLM provider (→ `data/.env`, never committed) |
 
 `ANTHROPIC_API_KEY` is **not** an `orwell.sh`/`orwell-install.sh` env var — `write_config()` never

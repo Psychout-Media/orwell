@@ -206,7 +206,18 @@ def test_mirror_call_wired_at_both_scrub_call_sites_before_cleaned_round_derives
     ) == 1
     # ...and both mirror calls must appear BEFORE `cleaned_round` is derived from round_response,
     # so the persisted/reload text reflects the mirrored drop.
-    cleaned_round_at = src.index("cleaned_round = strip_tool_blocks(round_response).strip()")
+    # ORW-453: the stored round text is derived in ONE place from `_store_src`, which is `round_response` itself (normal path) or `round_response[:_oi]` (the opener-cut path). Pin all three so
+    # neither path can derive the stored text before the mirrors ran, and no second derivation can appear unpinned. (Behaviour tests of the order: test_orw408_sentence_rewrite.py
+    # test_orw453_*, which drive the real loop and compare shown with stored.)
+    assert src.count("cleaned_round = strip_tool_blocks(") == 1
+    assert src.count("cleaned_round = strip_tool_blocks(_store_src).strip()") == 1
+    normal_src_at = src.index("_store_src = round_response\n")
+    opener_src_at = src.index("_store_src = round_response[:_oi]")
+    derive_at = src.index("cleaned_round = strip_tool_blocks(_store_src).strip()")
+    assert normal_src_at < opener_src_at < derive_at
+    assert src.index("_oi = tool_call_opener_index(round_response)") > src.index(
+        "round_response = _mirror_wall_drop(\n                round_response, _pre_scrub_tail, _clean")  # the cut index is read after the mirrors too (review of #2784)
+    cleaned_round_at = normal_src_at  # the earliest point either path reads round_response for the stored text
     mid_loop_mirror_at = src.index(
         "round_response = _mirror_wall_drop(\n                                    round_response, _complete, _clean")
     flush_mirror_at = src.index(
@@ -263,3 +274,20 @@ def test_mirror_without_semicolon_aware_pattern_would_over_delete_survivors():
         "pins the pre-fix behavior: without the semicolon-aware split_pattern the whole sentence "
         "is wiped from round_response, not just the dropped clause"
     )
+
+
+# ── ORW-541: "get a read on the room" planning opener ─────────────────────────
+
+def test_orw541_get_a_read_planning_line_dropped_narration_survives():
+    text = ("Let me get a real read on the room before I put words in their mouths. "
+            "Delia sets down her mug and looks up.")
+    out = _scrub_inline_planning_leak(text, reasoning_empty=True, at_bubble_start=True)
+    assert "get a real read" not in out
+    assert "Delia sets down her mug and looks up." in out
+
+
+def test_orw541_get_a_read_inside_dialogue_or_mid_bubble_untouched():
+    quoted = '"Let me get a read on you first," the HOH says.'
+    assert _scrub_inline_planning_leak(quoted, reasoning_empty=True, at_bubble_start=True) == quoted
+    mid = "Let me get a real read on the room."
+    assert _scrub_inline_planning_leak(mid, reasoning_empty=True, at_bubble_start=False) == mid

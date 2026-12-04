@@ -1,5 +1,7 @@
 # A9 - Premiere entrances + the champagne toast (`ORWELL_PREMIERE_ENTRANCES`, default OFF)
 
+> **Superseded in part by [ADR 0025](../decisions/0025-the-premiere-order.md) (2026-12-01):** the premiere order, the toast batch of two and the walk-in bed claims here are replaced by the single order in ADR 0025.
+
 PO (Ryne 2026-11-04, brief: orwell-playtest/bdd-audit/design/premiere-entrances-and-toast-brief.md). Coordinator rulings: ONE houseguest at a time (15 individual entrances, no groups); each entrance a SHORT vignette; the next arrival comes after 1-2 player messages of lull, or immediately on "next"/watching; NEVER gate on talking to them; the player's own toast speech is chat-authored, never forced. Old premiere (0111 champagne circle) stays BYTE-IDENTICAL when the flag is off (nothing new written to live state).
 
 ## Engine contract (H1)
@@ -37,3 +39,5 @@ Shipped DEFAULT ON (`ORWELL_PREMIERE_ENTRANCES`, #2086 / #2113; `=0` restores th
 - **Test lanes.** The unit and BDD lanes pin the flag OFF per file (they test other features through the old premiere; entrance tests opt IN); property / UAT / calibration run the shipped default ON. juryReach + calibrationGradient held their bands ON. The reactive-twist secret-veto floor moved 12 -> 11 under ON (approved).
 
 Known gaps: only `event-due` of the hang-out stops was seen on screen; the other four are unit-proven. The 300-seed PO-band gate with entrances ON was not run (juryReach + gradient is the bar the three-part-HOH flip used).
+
+**Amendment 2026-11-19 (ORW-705, PT-10).** In a played game an entrance / toast release bills the player's one message-step only; the extra `PREMIERE_STEP_HOURS` (0.15 h) no longer stacks on it (flag `ORWELL_PREMIERE_ONE_STEP`, default ON). Headless / unannounced drivers keep the old step.

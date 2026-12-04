@@ -17,6 +17,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from typing import Optional
 
 import anyio
@@ -138,6 +139,13 @@ def _last_good_roster(user: Optional[str]) -> Optional[list]:
 
 def _forget_roster(user: Optional[str]) -> None:
     _LAST_ROSTER.pop(user or "", None)
+
+
+try:  # ORW-1206: the last-good roster is last season's cast; a new season never serves it as "stale" (old names and faces)
+    from src import orwell_engine as _oe_roster_reset
+    _oe_roster_reset.on_season_reset(_forget_roster)
+except Exception:  # failsoft-ok: the cache's own 90 s TTL still ends it
+    logging.getLogger(__name__).debug("ORW-1206: roster season-reset listener not registered", exc_info=True)
 
 
 def _current_user(request: Request) -> Optional[str]:
@@ -270,6 +278,8 @@ async def _advance_through_eviction_night(res: dict, user: Optional[str], dec_ik
             logger.warning(f"[orwell] post-goodbye follow-up advance skipped: {_adv_e}")
             return res
         res = nxt
+        if isinstance(res, dict) and res.get("held") and not res.get("event"):
+            break  # ORW-97: a held advance committed nothing - re-calling it would only spin
         if _eviction_night_over(res):
             break
     return res
@@ -319,6 +329,13 @@ async def _post_decision_tail(
         orwell_engine.remember_pending(res, user=user)
     _publish_game_updated(user)  # 0064: instant cross-device HUD reconcile
     _clear_decision_failure(user, decision)  # DB1/DB2: a success retires any prior refusal
+    try:  # ORW-919: a successful submit arms ONE hidden decision-beat cue (the page sends it right after; HTTP and WS share this tail)
+        from routes.chat_helpers import arm_decision_beat_cue
+        arm_decision_beat_cue(user)
+        if isinstance(res, dict):
+            res["decisionBeatCue"] = True
+    except Exception:  # failsoft-ok: the beat is texture; a submit never fails on it
+        pass
     return res
 
 
@@ -453,6 +470,23 @@ async def _capture_season_outcome(user: Optional[str]) -> bool:
         return False
 
 
+def _roster_story_flags(hg: dict) -> dict:
+    """`storyMissing` (blank biography or identity, or genesis's draft) and `lookMissing` (a photo-sheet look field absent; non-blocking, only the look backfill reads it)."""
+    # An entry that carries any story key is a full card even without a look block (the key is then None); a thin stub with none stays unflagged.
+    full = {**hg, "physicalCharacteristics": hg.get("physicalCharacteristics")} if ("biography" in hg or "identityConcept" in hg) else hg
+    story = orwell_cast_authoring.card_missing_story(full)
+    out = {"storyMissing": True} if story else {}
+    if not story and orwell_cast_authoring.card_missing_story(full, look=True):
+        out["lookMissing"] = True
+    return out
+
+
+def _roster_evicted_seq(hg: dict) -> dict:
+    """ORW-641: the engine's public 1-based eviction place, carried only when it is a positive int (never a bool)."""
+    seq = hg.get("evictedSeq")
+    return {"evictedSeq": seq} if isinstance(seq, int) and not isinstance(seq, bool) and seq > 0 else {}
+
+
 def _roster_cards(state: dict, user: Optional[str]) -> list:
     """The Vault-free roster cards (0051) from the engine's public projection: id, name,
     status, isPlayer, the persisted portrait ref (or null), and the engine's deep-profile
@@ -474,6 +508,7 @@ def _roster_cards(state: dict, user: Optional[str]) -> list:
             "isPlayer": True,
             "portrait": orwell_portraits.portrait_ref(user, pid),
             "authored": bool(player.get("authored")),
+            **_roster_evicted_seq(player),
         })
     house = state.get("house") if isinstance(state.get("house"), list) else []
     for hg in house:
@@ -487,6 +522,12 @@ def _roster_cards(state: dict, user: Optional[str]) -> list:
             "isPlayer": False,
             "portrait": orwell_portraits.portrait_ref(user, hid),
             "authored": bool(hg.get("authored")),
+            **_roster_evicted_seq(hg),  # ORW-641: the public eviction place, so the cast wall orders the departed
+            # ORW-438: the roster card is thin (no biography text), so the story check runs here on the FULL state card and rides as booleans the backfill reads
+            # (the ONE story mechanism). A house entry with no look block still counts as a full card, so the key is normalised to None before the check.
+            **_roster_story_flags(hg),
+            # ORW-343: the engine's last-seen mood WORD (active houseguests the player has shared a room with); carried only when it is a short string, so nothing else can ride this field.
+            **({"lastSeenMood": hg["lastSeenMood"]} if isinstance(hg.get("lastSeenMood"), str) and 0 < len(hg["lastSeenMood"]) <= 40 else {}),
         })
     return cards
 
@@ -496,6 +537,26 @@ def roster_cards(state: dict, user: Optional[str]) -> list:
     derives authoring completeness (and the house-entry gate's readiness) from the SAME cards the
     routes serve; exported here so callers stop importing the private `_roster_cards` helper."""
     return _roster_cards(state, user)
+
+
+def _etag_json_response(request: Request, body):
+    """ORW-166 slice 4 - conditional GET for the HUD poller. The ETag hashes the WHOLE serialized body (not
+    the engine's beatSeq alone), because the house-entry and casting-finalize overlays can change the body
+    without a beat bump. A matching `If-None-Match` answers 304 with no body; otherwise a normal 200 whose
+    JSON bytes are exactly what FastAPI would have sent for the same dict. `no-cache` makes the browser
+    revalidate every poll (the 304 is what saves the payload), never serve a stale state."""
+    import hashlib
+    from fastapi.encoders import jsonable_encoder
+    resp = JSONResponse(content=jsonable_encoder(body))
+    etag = 'W/"' + hashlib.sha1(resp.body).hexdigest() + '"'  # nosec B324 - a cache validator, not a security hash
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    inm = request.headers.get("if-none-match")
+    if inm:
+        wanted = {t.strip() for t in inm.split(",")}
+        if "*" in wanted or etag in wanted or etag[2:] in wanted:
+            return Response(status_code=304, headers=headers)
+    resp.headers.update(headers)
+    return resp
 
 
 def _house_entry_overlay(user: Optional[str], st):
@@ -522,6 +583,205 @@ def _house_entry_overlay(user: Optional[str], st):
         "missing": hold.get("missing"),
     }
     return out
+
+
+# ORW-707 (PT-13, Vault Wall): what the BROWSER may receive about a houseguest from `/state`. The panels read only who is in the house and whether they are still playing
+# (the tile strip, the head count, the cast wall's departure order and mood word); the full public card (biography, archetype, strategy, identity line, voice, orientation, look)
+# is the NARRATOR's material, not the player's, and it covers houseguests who have not walked in yet. The browser gets this closed set and nothing else, so a facet added to the
+# engine's card later cannot ride to the browser by default.
+# ORW-733 (Vault Wall): the browser receives a CLOSED SHAPE of `/api/orwell/state`, walked key by key at EVERY level (top level and nested), never a copy of the engine's read with a few keys
+# removed. A key not named here is dropped by construction, so a field the engine adds later (a facet, a cue, a planned id) never reaches the browser until a screen needs it and it is added
+# here. `T` = keep this key (a scalar only: a dict or list under a `T` key is dropped), `{...}` = a closed object, `[spec]` = a list of that spec. What each key is for (the screen that reads it):
+#   started / beatSeq / finished / week / phase / moment / timeOfDay / earlyMorning / dayNumber / unarrivedCount: the HUD, season progress, the session guard, the new-season gate, the premiere tutorial.
+#   player: id/name/status/spectator/restStatus (the HUD badge, the couch card, the rest cue); evictedSeq with the cast wall. The player's casting card / archetype / style are NOT read by any screen.
+#   house[] (ORW-707): the cast wall's tiles. asleep[] / awake[]: the night widget and the room strip's "turned in" marks. deals[]: the deal tracker (the player's OWN deals only).
+#   premiere: only `met[]`/`remaining[]` (id + name) light the cast-strip tiles; the counts are harmless flags kept for the HUD. The entrance order, `hotReads` and `powerReachable` are narrator material.
+#   daySchedule: the HUD's "next event" line. watching: the couch card. casting: only `missing` (the photo box). castingHouse / enterHouse: this front end's own overlays.
+#   ceremony / eviction / pending: NO screen reads them from /state (the HUD and the decision card read /api/orwell/status), so they are cut to the public board facts a tool or script may still poll
+#   (who holds what; the stage; the card's kind): no vote attribution, no options, no prompt, no round state, no planned ids.
+#   `whereabouts` is NOT sent: the presence strip reads /api/orwell/whereabouts, which serves the per-turn FROZEN view (ADR 0009), and the live read here would hand the browser positions the
+#   player has not been shown (who is where right now, who was seen heading off, the conspicuous pairs).
+_T = True
+_NAMED = {"id": _T, "name": _T}
+_MET_ROW = {"houseguest": _NAMED, "met": _T}
+_DEAL = {"id": _T, "parties": [_NAMED], "kind": _T, "terms": _T, "status": _T, "term": {"expiresWeek": _T, "vague": _T}, "packageId": _T}
+_DEAL["parts"] = [dict(_DEAL)]
+_BROWSER_STATE_SHAPE = {
+    "started": _T, "beatSeq": _T, "finished": _T, "week": _T, "phase": _T, "moment": _T, "timeOfDay": _T, "earlyMorning": _T, "dayNumber": _T, "unarrivedCount": _T,
+    "player": {"id": _T, "name": _T, "status": _T, "evictedSeq": _T, "spectator": _T, "restStatus": _T},
+    "house": [{"id": _T, "name": _T, "status": _T, "evictedSeq": _T, "lastSeenMood": _T}],
+    "asleep": [_NAMED], "awake": [_NAMED], "deals": [_DEAL],
+    "premiere": {"met": [_MET_ROW], "remaining": [_MET_ROW], "complete": _T, "metCount": _T, "total": _T, "champagneCircle": _T},
+    "daySchedule": {"headerPhase": _T, "next": _T, "phase": _T, "due": _T, "minutesUntil": _T, "todaysEvent": _T, "tomorrow": _T, "finalHohPart": _T},
+    "watching": {"moments": [_T]},
+    "casting": {"missing": [_T]},
+    "castingHouse": {"state": _T, "authored": _T, "total": _T, "missing": _T},
+    "enterHouse": {"available": _T, "label": _T, "reason": _T},
+    "ceremony": {"hoh": _NAMED, "nominees": [_NAMED], "veto": {"holder": _NAMED, "used": _T, "players": [_NAMED]}},
+    "eviction": {"stage": _T, "evictee": _NAMED, "nominees": [_NAMED]},
+    "pending": {"kind": _T},
+}
+_BROWSER_STATE_KEYS = frozenset(_BROWSER_STATE_SHAPE)
+_BROWSER_HOUSEGUEST_KEYS = tuple(_BROWSER_STATE_SHAPE["house"][0])
+_SCALAR = (str, int, float, bool, type(None))
+
+
+def _cut(value, spec):
+    """Project `value` onto the closed `spec` (see `_BROWSER_STATE_SHAPE`). Anything outside the spec, or of the wrong kind, is dropped (never forwarded)."""
+    if spec is True:
+        return value if isinstance(value, _SCALAR) else None
+    if isinstance(spec, dict):
+        if not isinstance(value, dict):
+            return None
+        if "*" in spec:  # an open MAP of one value kind (e.g. room id -> this season's room name): every key stays, every value is cut to the spec
+            return {k: _cut(v, spec["*"]) for k, v in value.items() if isinstance(k, str)}
+        return {k: _cut(value[k], sub) for k, sub in spec.items() if k in value}
+    if isinstance(spec, list):
+        if not isinstance(value, list):
+            return None
+        return [_cut(v, spec[0]) for v in value]
+    return None
+
+
+def _browser_state_projection(st):
+    """Project the engine's `getGameState` for the browser onto `_BROWSER_STATE_SHAPE`: a closed shape at every nesting level. Pure and non-mutating (the engine read cache hands the same
+    dict to every caller). A non-dict read passes through untouched (the fail-open shape); content never does."""
+    if not isinstance(st, dict):
+        return st
+    out = {k: _cut(st[k], sub) for k, sub in _BROWSER_STATE_SHAPE.items() if k in st}
+    # a null where the spec expects an object/list (e.g. `pending: null`, `eviction: null`, `ceremony.veto.holder: null`) stays null; a dropped wrong-kind value never becomes content
+    return out
+
+
+# ORW-768 (Vault Wall): the same closed-shape technique for every OTHER route a screen polls. Each shape below names only what a screen reads (the JS that reads each key is cited); a key not named is
+# dropped by construction at every level, so a field the engine adds later never reaches the browser until a screen needs it and it is added here.
+#   /status: the HUD (orwellStatusPanel: week, phase, timeOfDay, dayNumber, earlyMorning, beatSeq, hoh, nominees, veto, winner, finished, lastEviction), the season bar (week, phase, finished), the monogram roles
+#     (hoh, nominees, veto, winner) and the decision card (orwellDecision: the `pending` card below). NOT read by any screen: day, asleep/awake (the night widget reads /state), the narrator's flavourSeed
+#     (random anchor words + the lines already used), openDealOffer, openVotePitch, openTalkAsk, owedFavors, alliances, alliancePitches, and the card's `by`, `stances`, `stepId`, `finalHohPart`.
+#   the decision card (`pending`): kind, prompt/text, pick, binding, round, options, stillIn, appeals, juror, finalist, jurorBrief, evictee, offer, ceremony{kind,step,of}: exactly what orwellDecision renders.
+_CARD = {"kind": _T, "prompt": _T, "text": _T, "pick": _T, "binding": _T, "round": _T, "options": [_NAMED], "stillIn": [_NAMED], "appeals": [_T], "juror": _NAMED, "finalist": _NAMED,
+         "jurorBrief": [{"finalist": _NAMED, "heard": [_T]}], "evictee": _NAMED, "offer": {"from": _NAMED, "kind": _T, "terms": _T}, "ceremony": {"kind": _T, "step": _T, "of": _T}}
+_BROWSER_STATUS_SHAPE = {
+    "started": _T, "beatSeq": _T, "week": _T, "phase": _T, "timeOfDay": _T, "earlyMorning": _T, "dayNumber": _T, "finished": _T, "winner": _NAMED, "lastEviction": {"evictee": _NAMED},
+    "hoh": _NAMED, "nominees": [_NAMED], "veto": {"holder": _NAMED, "used": _T, "players": [_NAMED]}, "pending": _CARD,
+    "castingHouse": {"state": _T, "authored": _T, "total": _T, "missing": _T},
+}
+#   /whereabouts: the presence gadget (orwellPresence: room, roomNames, zone, present[id,name,tell], nearby[room, present[id,name]], tracked[id,name,room,stale], conspicuous) and the room strip (room, present, privateTalk.with[id,name]: ORW-1169, the chip's "talking privately" title).
+#     NOT read by any screen: counts, companions, turnsHere, roomLook, roomCard, search, houseEvent, sinceSend, and a tracked sighting's confidence / pathway / sinceTurns (a belief's number never crosses).
+_BROWSER_WHEREABOUTS_SHAPE = {
+    "whereabouts": {"room": _T, "roomNames": {"*": _T}, "zone": _T, "present": [{"id": _T, "name": _T, "tell": _T}], "nearby": [{"room": _T, "present": [_NAMED]}],
+                    "tracked": [{"id": _T, "name": _T, "room": _T, "stale": _T}], "conspicuous": [_T], "privateTalk": {"with": _NAMED}},
+    "unavailable": _T,
+}
+#   /recap (the retrospective panel: finished, winner, weeksPlayed, highlights, placement, margin), /finale (the finale panel: stage, finalists, asking, reveals; NOT the `bearing` of the asker, NOT the winner).
+#   /retrospective (ORW-976; the post-crown unseal, the ONE place the hidden story is told): exactly what the window (orwellRetrospective.js) reads and nothing it does not - so a field the engine adds to the retrospective
+#     later (dealPlans, socialMap, americasFavorite, a count such as `tellings`, a raw id inside a view) never reaches the page until a screen reads it and it is added here. Everything the window does not read is dropped at every level
+#     (the winner / finished / placement top-level echo, which /recap carries; dealPlans; socialMap; americasFavorite; the tellings count).
+_NAMED_NAME = {"id": _T, "name": _T}
+_RUMOR_ROW = {"claim": _T, "starter": _NAMED_NAME, "startedWeek": _T, "passedOn": [_NAMED_NAME], "believers": [_NAMED_NAME], "toldToYou": _T}
+_LINE_ROW = {"line": _T}
+_BROWSER_RETROSPECTIVE_SHAPE = {"retrospective": {
+    "twists": [{"kind": _T, "firedWeek": _T}],
+    "evictionVotes": [{"week": _T, "evictee": _NAMED_NAME, "votes": [{"voter": _NAMED_NAME, "votedFor": _NAMED_NAME}]}],
+    "juryVotes": {"votes": [{"juror": _NAMED_NAME, "votedFor": _NAMED_NAME}]},
+    "exitInterviews": [{"week": _T, "evictee": _NAMED_NAME, "stance": _T, "message": _T}],
+    "finaleInterview": {"stance": _T, "message": _T},
+    "pullQuoteReel": [{"week": _T, "quotes": [{"quote": _T, "speaker": _T, "source": _T}]}],
+    "playerConfessionals": [_T],
+    "houseYouNeverSaw": [{
+        "houseguest": _NAMED_NAME, "leftWeek": _T, "reflectionNights": [_T],
+        "seasonAim": {"aim": _T, "why": [_T]},
+        "goals": [{"from": _T, "aim": _T, "ended": _T, "why": [_T]}],
+        "decisions": [{"week": _T, "day": _T, "act": _T, "real": _T, "said": _T, "aired": _T, "honesty": _T}],
+        "longCon": {"mark": _T, "from": _T, "plan": _T, "ended": _T, "why": [_T]},
+        "reflections": [{"night": _T, "text": _T}],
+    }],
+    "rumorMill": {"biggest": [_RUMOR_ROW], "aboutYou": [_RUMOR_ROW]},
+    "yourEdit": {"episodes": [{"title": _T, "authoredTitle": _T}], "heroes": [_LINE_ROW], "villains": [_LINE_ROW], "you": _LINE_ROW},
+    "reunion": {"threads": [_LINE_ROW]},
+    "yourStories": {"stories": [_LINE_ROW]},
+    "groupLife": {"groups": [_LINE_ROW]},
+    "decisionReveal": {"decisions": [_LINE_ROW]},
+    "houseCulture": {"leans": [_T]},
+    "comingClean": {"stories": [{"liar": _T, "about": _T, "versions": [{"to": _T, "said": _T, "week": _T, "true": _T, "confessedTo": [_T], "loopedIn": [_T]}]}]},
+    "territory": {"crowds": [_T]},
+    "hiddenStory": [{"type": _T, "content": _T}],
+}}
+_STAGE_EVENT_SHAPE = {"type": _T, "v": _T, "job": _T, "stage": _T, "state": _T, "label": _T, "n": _T, "of": _T, "message": _T}  # ORW-1204: the stage event (src/stage_events.py), counts and plain words only
+_BROWSER_RECAP_SHAPE = {"recap": {"finished": _T, "winner": _NAMED, "weeksPlayed": _T, "highlights": [_T], "placement": _T, "margin": _T}, "stage": _STAGE_EVENT_SHAPE}
+
+
+def _recap_stage(ok: bool) -> dict:
+    from src import stage_events  # ORW-1204
+    return stage_events.recap_stage(ok)
+_BROWSER_FINALE_SHAPE = {"finale": {"stage": _T, "finalists": [_NAMED], "asking": _NAMED, "reveals": [{"juror": _NAMED, "votedFor": _NAMED}]}}
+#   /roster (the cast wall, pin and monogram: id, name, status, isPlayer, portrait, evictedSeq, lastSeenMood; the portrait counters and generation progress). NOT read by any screen: the per-card
+#     `authored` and `storyMissing` pipeline flags (they feed the FE's own backfill, which reads the raw cards, never this copy). KEPT although no screen reads it yet: `playerAwaitingUpload`, a public
+#     boolean about the player's OWN photo that the roster contract promises the panel (tests pin it).
+_BROWSER_ROSTER_SHAPE = {
+    "roster": [{"id": _T, "name": _T, "status": _T, "isPlayer": _T, "portrait": _T, "evictedSeq": _T, "lastSeenMood": _T}],
+    "portraitLastRun": {"generated": _T, "attempted": _T, "failing": _T}, "imagesAvailable": _T, "playerAwaitingUpload": _T, "portraitsPresent": _T, "portraitsTotal": _T,
+    "generation": {"total": _T, "done": _T, "active": _T}, "stale": _T,
+}
+#   /health (the engine banner reads `engine`, `busy`, `reconnecting`, `integrityRefusal` (a bare true) and the truthiness of `lastError.error`; it never shows the engine's address, the raw error text or a tool name, which stay on /admin/status).
+_BROWSER_HEALTH_SHAPE = {"integrityRefusal": _T, "engine": _T, "reconnecting": _T, "busy": _T, "lastError": {"error": _T}, "providerAlert": _T}
+#   /dossier (orwellDossier): already built field by field (`_public_persona`, `_public_deal`, `_public_alliance`, `_public_beat`); the shape holds the whole payload to it.
+_BROWSER_DOSSIER_SHAPE = {
+    "found": _T, "id": _T, "name": _T, "status": _T, "isPlayer": _T, "portrait": _T, "met": _T,
+    "persona": {"background": _T, "vocation": _T, "hometown": _T, "bornAbroad": _T, "age": _T, "demeanor": _T, "biography": _T},
+    "history": [{"id": _T, "ts": _T, "type": _T, "content": _T}],
+    "deals": [{"id": _T, "parties": [_NAMED], "kind": _T, "terms": _T, "status": _T}],
+    "alliances": [{"id": _T, "name": _T, "members": [_NAMED], "youAreFounder": _T}],
+}
+_BROWSER_SEASON_SHAPE = {"season": _T}
+#   ORW-965 (wall audit 3c): the three small routes outside the ORW-768 audit.
+#   /cast-progress (orwellOnboarding `_castCueText`): reads `phase`, `total`, `faces` and `facesRetrying`; ORW-1205 adds `readiness` {stage, done, total, pending} for the casting status component (ORW-1204); NOT read: `authored` and `attempts` (the warm's own bookkeeping).
+#   /hall-of-fame (orwellHallOfFame): each season's season, placement, result, castSize, winnerName, runnerUpName, compWins and the bestMove / worstBetrayal facts (kind, actor, subject names).
+#   /knowledge (orwellMemoryWall): started, and each item's content, its qualitative source (kind, who, firsthand) and the houseguest it is about; never a number or the undistorted origin of a belief.
+_BROWSER_CAST_PROGRESS_SHAPE = {"phase": _T, "total": _T, "faces": _T, "facesRetrying": _T,
+                                "stage": {"type": _T, "v": _T, "job": _T, "stage": _T, "state": _T, "label": _T, "n": _T, "of": _T, "message": _T},  # ORW-1204: the stage event (src/stage_events.py), counts and plain words only
+                                "readiness": {"stage": _T, "done": _T, "total": _T, "pending": [_T]}}  # ORW-1205: the named move-in stage (counts only)
+_HALL_FACT = {"kind": _T, "actor": _T, "subject": _T}
+_BROWSER_HALL_SHAPE = {"seasons": [{"season": _T, "placement": _T, "result": _T, "castSize": _T, "winnerName": _T, "runnerUpName": _T, "compWins": _T, "bestMove": _HALL_FACT, "worstBetrayal": _HALL_FACT}]}
+_BROWSER_KNOWLEDGE_SHAPE = {"started": _T, "items": [{"content": _T, "source": {"kind": _T, "who": _T, "firsthand": _T}, "subject": _NAMED}]}
+#   POST /decision and POST /ceremony-continue (ORW-769): the response the card's own script reads. orwellDecision.js reads, off a Continue press: `beatSeq` (the panels' freshness token), `announcements` (the chyron renders
+#     only `id`, `kind` and `headline` of each), the three hidden-cue markers `voteBeatCue` / `drawBeatCue` / `ceremonyResultBeatCue`, `eviction.voteBeat.sealed`, a truthy `vetoDrawBeat`, and `pending` (the next card: the
+#     same `_CARD` /status serves); off a decision POST: `beatSeq` only. A stale-beat reconcile answers with the current state, so the /state shape is the base. NOT read by any script: the engine's own result
+#     fields (a vote's tally, a ballot's voter, a veto's reason, the ceremony's planned outcome, the announcements' `subjects` / `detail`), which the shape drops by construction.
+_BROWSER_ADVANCE_SHAPE = {
+    **_BROWSER_STATE_SHAPE,
+    "pending": _CARD,
+    "eviction": {"stage": _T, "evictee": _NAMED, "nominees": [_NAMED], "voteBeat": {"sealed": _T}},
+    "announcements": [{"id": _T, "kind": _T, "headline": _T}],
+    "vetoDrawBeat": {"step": _T},
+    "voteBeatCue": _T, "drawBeatCue": _T, "ceremonyResultBeatCue": _T, "decisionBeatCue": _T,  # the server-set hidden-cue markers (a boolean each); the page fires the decision cue on a successful submit without reading its marker
+}
+#   The model's own advanceGame / submitDecision call (ORW-964): the same advance view reaches the page as that tool's `tool_output` (live) and as the stored tool event (reload, the WS mirror). The page reads, beyond the
+#     card keys above: `finished` + `winner.name` and `event.beat` / `event.content` (the beat chip's outcome line and the ceremony slate's headline), `event.participants[]` ({id, name}: the slate's faces),
+#     `status.week` and `status.veto.holder` (the slate's kicker and the veto winner), `eviction.votesRevealed[].votedFor` (the ANONYMIZED ballot count, never a voter), and `correction` (the control-room card).
+#     NOT read: the engine's own result fields (a vote's tally, a voter, a planned outcome, the event's consequences, the status's other fields).
+#   Every OTHER game tool's output (ORW-975: makeDeal, confide, confront, recordInteraction, runCompetition, createCharacter and the rest of the non-silent game keep-set): the page reads `beatSeq` and `correction` off any
+#     mutating tool (the G15 dispatcher), `started` / `createRefused` off createCharacter, and the beat chip's outcome line (`finished`, `winner.name`, `event.beat` / `content`, and the anonymized ballot
+#     count `eviction.votesRevealed[].votedFor`) for the beat tools. Nothing else of a tool's result is read, so nothing else is kept (the expandable raw-output block a non-beat tool used to show is now empty).
+_BROWSER_GAME_TOOL_SHAPE = {
+    "beatSeq": _T, "correction": _T, "started": _T, "createRefused": _T, "finished": _T, "winner": _NAMED,
+    "event": {"beat": _T, "content": _T, "participants": [_NAMED]},
+    "eviction": {"votesRevealed": [{"votedFor": _NAMED}]},
+}
+_BROWSER_TOOL_ADVANCE_SHAPE = {
+    **_BROWSER_ADVANCE_SHAPE,
+    "finished": _T, "winner": _NAMED, "correction": _T,
+    "event": {"beat": _T, "content": _T, "participants": [_NAMED]},
+    "status": {"week": _T, "veto": {"holder": _NAMED}},
+    "eviction": {**_BROWSER_ADVANCE_SHAPE["eviction"], "votesRevealed": [{"votedFor": _NAMED}]},
+}
+
+
+def _project_for_browser(payload, shape):
+    """Project a route payload onto its closed shape. A non-dict passes through untouched (the fail-open shape); content never does."""
+    if not isinstance(payload, dict):
+        return payload
+    return {k: _cut(payload[k], sub) for k, sub in shape.items() if k in payload}
 
 
 def _casting_finalize_overlay(st):
@@ -560,7 +820,15 @@ def _casting_finalize_overlay(st):
         return st
 
 
-def _roster_payload(user: Optional[str], cards: list, *, stale: bool) -> dict:
+async def _images_available(user: Optional[str]) -> bool:
+    """ORW-1461: the image-provider check, off the event loop (it can probe a /models catalog); never raises."""
+    try:
+        return bool(await orwell_portraits.image_generation_available_async(user))
+    except Exception:  # failsoft-ok: expected-empty (unknown means no images, as before)
+        return False
+
+
+def _roster_payload(user: Optional[str], cards: list, *, stale: bool, images_available: bool = False) -> dict:
     """The /roster response body from a set of roster cards: the cards plus the portrait-set
     counters, whether an image provider is configured, the live generation progress (L15), and a
     `stale` flag when these cards came from the last-good cache (a transient read failure). Every
@@ -571,11 +839,7 @@ def _roster_payload(user: Optional[str], cards: list, *, stale: bool) -> dict:
         counts = orwell_portraits.completeness(user, cards)
     except Exception:
         pass
-    images_available = False
-    try:
-        images_available = orwell_portraits.image_generation_available(user)
-    except Exception:
-        images_available = False
+    # ORW-1461: `images_available` is checked by the async caller, off the event loop
     # L15: the live run progress (counts only, never a name) so the panel reports honest
     # "Generating N of M…" and stays on the fast cadence ONLY while a run is genuinely active.
     progress = None
@@ -607,7 +871,7 @@ def _roster_payload(user: Optional[str], cards: list, *, stale: bool) -> dict:
         payload["generation"] = progress
     if stale:
         payload["stale"] = True
-    return payload
+    return _project_for_browser(payload, _BROWSER_ROSTER_SHAPE)   # ORW-768: the browser's copy; the FE's own backfill reads the raw cards, not this
 
 
 # ── M4-2: the Memory Wall (knowledge journal) projection ─────────────────────────────────────────
@@ -695,6 +959,46 @@ def _sanitize_knowledge(visible: dict, state: dict) -> list:
         items.append({"content": content, "source": source, "subject": subject})
     return items
 
+# 0208 B3 (ORW-665): the hall of fame - the player's finished seasons, outside any game. Public facts only, shaped server-side
+# to a fixed whitelist (no ids, no event ids): season, placement, result, cast size, winner / runner-up NAMES, the player's own
+# competition-win count, and the best-move / worst-betrayal facts (kind, actor, subject names).
+def _hall_fact(f) -> dict | None:
+    if not isinstance(f, dict) or not f.get("kind"):
+        return None
+    out = {"kind": str(f["kind"])}
+    for k in ("actor", "subject"):
+        if isinstance(f.get(k), str) and f[k].strip():
+            out[k] = f[k].strip()
+    return out
+
+
+def _sanitize_hall(view) -> dict:
+    seasons: list = []
+    for r in (view.get("seasons") if isinstance(view, dict) else None) or []:
+        if not isinstance(r, dict) or not isinstance(r.get("season"), int) or isinstance(r.get("season"), bool):
+            continue
+        row: dict = {"season": r["season"]}
+        if isinstance(r.get("placement"), int):
+            row["placement"] = r["placement"]
+        if isinstance(r.get("result"), str):
+            row["result"] = r["result"]
+        if isinstance(r.get("castSize"), int):
+            row["castSize"] = r["castSize"]
+        for k in ("winnerName", "runnerUpName"):
+            if isinstance(r.get(k), str) and r[k].strip():
+                row[k] = r[k].strip()
+        counts = r.get("counts")
+        if isinstance(counts, dict) and isinstance(counts.get("compWins"), int):
+            row["compWins"] = counts["compWins"]
+        for src, dst in (("bestMove", "bestMove"), ("worstBetrayal", "worstBetrayal")):
+            fact = _hall_fact(r.get(src))
+            if fact:
+                row[dst] = fact
+        seasons.append(row)
+    seasons.sort(key=lambda x: x["season"], reverse=True)  # newest first
+    return {"seasons": seasons}
+
+
 # ── M4-1: the houseguest dossier (audit C4 + idea 12) ──────────────────────────────────────────
 # Content contract (DoR, fixed by the road-to-market backlog): public persona + met/last-seen +
 # WITNESSED history beats + public alliances/deals with the player — facts and sources ONLY,
@@ -743,6 +1047,19 @@ def _refs_include(refs, houseguest_id: str, name: Optional[str]) -> bool:
     return any(_entity_matches(r, houseguest_id, name) for r in refs)
 
 
+def _dossier_unarrived(state: dict, card: dict) -> bool:
+    """ORW-707 (PT-13): True while the premiere's staged entrances are still running and this houseguest is not among those the engine counts as met (the engine already
+    drops the not-yet-arrived from `premiere.met`). The player cannot open a dossier for someone who has not walked in, whatever id the request carries."""
+    if card.get("isPlayer"):
+        return False
+    prem = state.get("premiere") if isinstance(state.get("premiere"), dict) else None
+    ent = prem.get("entrance") if prem and isinstance(prem.get("entrance"), dict) else None
+    if not ent or ent.get("stage") != "entrances":
+        return False
+    met = {str((r.get("houseguest") or {}).get("id")) for r in (prem.get("met") or []) if isinstance(r, dict)}
+    return str(card.get("id")) not in met
+
+
 def _dossier_card(state: dict, houseguest_id: str) -> Optional[dict]:
     """Resolve the ONE public card (player or house) this dossier is for — the SAME id-or-name
     resolution `_roster_cards` uses, so a dossier id built from a roster card always matches."""
@@ -772,13 +1089,32 @@ def _dossier_card(state: dict, houseguest_id: str) -> Optional[dict]:
 # the whole HouseguestCard dict), so a future Vault-adjacent field added to the card can never
 # silently reach this surface without a deliberate edit here.
 _PERSONA_FIELDS = (
-    "archetype", "strategyStyle", "background", "vocation", "hometown",
+    # ORW-458 / ORW-466 (Kevin and Ryne): the archetype and the strategy style are game-mechanic labels the player never sees;
+    # the engine keeps both internally.
+    "background", "vocation", "hometown",
     "age", "demeanor", "biography",
 )
 
 
 def _public_persona(card: dict) -> dict:
-    return {k: card.get(k) for k in _PERSONA_FIELDS if card.get(k) not in (None, "")}
+    out = {k: card.get(k) for k in _PERSONA_FIELDS if card.get(k) not in (None, "")}
+    # ORW-1423: the born-abroad facet, as its plain line (absent for someone born in the 50 states).
+    born = orwell_cast_authoring.born_abroad_line(card.get("bornAbroad"))
+    if born:
+        out["bornAbroad"] = born.removeprefix("born in ")  # under the label "Born": "Mexico, came to the US at 9"
+    # Review of #2788: a card saved before ORW-458 can carry the generated suffix "a nurse who plays as a villain" in its background; the dossier never shows the label.
+    bg = out.get("background")
+    if isinstance(bg, str):
+        stripped = re.sub(r"\s+who plays as an? [^.]*\.?$", "", bg).strip()
+        if stripped:
+            out["background"] = stripped
+    # ORW-438: genesis writes its first biography without the houseguest's name ("Runs compliance for a regional credit
+    # union..."). While the engine marks the stored biography as that draft (`biographyDraft`), it is not shown; the
+    # card keeps its identity line and structured facts, and the real biography appears when the writer's lands.
+    bio = out.get("biography")
+    if isinstance(bio, str) and orwell_cast_authoring.is_genesis_draft_biography(card):
+        out.pop("biography", None)
+    return out
 
 
 def _public_ref(r) -> dict:
@@ -858,23 +1194,34 @@ def setup_orwell_routes() -> APIRouter:
     router = APIRouter(prefix="/api/orwell", tags=["orwell"])
 
     @router.get("/health")
-    async def orwell_health():
-        """Engine reachability for the visible status banner. `engine` (bool) is kept for back-compat;
-        `error` carries the concrete reason (refused / timeout / wrong URL) when it is down, and
-        `lastError` reports a recent failed tool call while the engine is otherwise up."""
+    async def orwell_health(request: Request):
+        """Engine reachability for the visible status banner: `engine` (bool), `busy`, `reconnecting`, and `lastError.error` (true when a recent call failed while the engine is up). The concrete
+        reason, the address and the failed tool stay on /admin/status (ORW-768)."""
         detail = await orwell_engine.engine_health_detail()
-        return {
+        # ORW-768: the browser banner reads `engine`, `busy`, `reconnecting` and only WHETHER a recent call failed. The engine's address, the raw error text and the failed tool's name stay on the
+        # operator's /admin/status health payload, never here.
+        _last = detail.get("lastError")
+        # ORW-770: the banner reads whether THIS player's turn was refused by the integrity checkpoint (a bare true: no tool, kinds or invariant name, which stay on /admin/status); never another player's.
+        _refused = {"integrityRefusal": True} if orwell_engine.integrity_refusal(_current_user(request)) else {}
+        # ORW-1083: a bare true while a paid provider is out of credit or its balance is low (the banner says so in one line; the provider, host and amounts stay on /admin/status and the status file).
+        try:
+            from src import orwell_provider_credit as _pcr
+            _snap = _pcr.snapshot()
+            _prov = bool(_snap.get("degraded") or _snap.get("lowBalance"))
+        except Exception:  # failsoft-ok: a failed read shows no extra banner
+            _prov = False
+        return _project_for_browser({
+            **_refused,
+            **({"providerAlert": True} if _prov else {}),
             "engine": bool(detail.get("ok")),
-            "engineUrl": detail.get("engineUrl"),
-            "error": detail.get("error"),
-            "lastError": detail.get("lastError"),
+            "lastError": {"error": True} if isinstance(_last, dict) and _last.get("error") else None,
             # Issue 1: a brief, soft "reconnecting…" while a transient outage is being retried —
             # the banner shows a recover-in-progress line instead of a hard red outage.
             "reconnecting": bool(detail.get("reconnecting")),
             # G8: "creating" while createCharacter is in flight — the banner holds in-fiction
             # (casting being finalized) instead of flashing a false "engine unavailable".
             "busy": detail.get("busy"),
-        }
+        }, _BROWSER_HEALTH_SHAPE)
 
     @router.get("/state")
     async def orwell_state(request: Request):
@@ -883,7 +1230,7 @@ def setup_orwell_routes() -> APIRouter:
             # chat-blocking frame — so it uses the wider POLL timeout, not the tight framing default.
             # A generation-busy engine briefly slowed this read enough to ReadTimeout at 3s (prod
             # bundle 2026-06-22); the poll bound lets the transient resolve instead of 502-ing.
-            st = await orwell_engine.get_game_state(
+            st = await orwell_engine.get_game_state_polled(
                 user=_current_user(request), timeout=orwell_engine._POLL_TIMEOUT)
             _clear_warn("state")
             # #1313: while the house-entry gate holds, report the casting/holding state, never a
@@ -891,8 +1238,11 @@ def setup_orwell_routes() -> APIRouter:
             # S2-1: the casting-finalize affordance is composed on the RAW engine truth FIRST (so it
             # reads the real `started`), then the house-entry latch wraps it — the two phases are
             # mutually exclusive, so `enterHouse` never survives into a house-entry hold.
-            return _house_entry_overlay(
-                _current_user(request), _casting_finalize_overlay(st))
+            def _project():
+                return _house_entry_overlay(
+                    _current_user(request), _casting_finalize_overlay(st))
+            # ORW-707 (PT-13): the browser gets the closed panel set, never the engine's full houseguest cards (applied last, over the overlays).
+            return _etag_json_response(request, _browser_state_projection(_project()))
         except Exception as e:
             detail = _err_detail(e)
             _warn_throttled("state", f"[orwell] state failed: {detail}")
@@ -913,13 +1263,25 @@ def setup_orwell_routes() -> APIRouter:
             _warn_throttled("moment", f"[orwell] moment failed: {detail}")
             return JSONResponse(status_code=502, content={"error": f"engine unreachable: {detail}"})
 
+    @router.post("/admin/reading-corpus")
+    async def orwell_admin_reading_corpus(request: Request, limit: int = 0):
+        """ORW-1289 (TC-3.1 criteria 2 and 4): ADMIN-GATED. Runs the real model through the reading call over the labelled corpus INSIDE this app (its own model, endpoint and auth). Returns counts and
+        latencies only (no message text, no key). 200 real calls: run once."""
+        from core.middleware import require_admin
+        require_admin(request)
+        from src.reading_corpus_run import run
+        try:
+            return await run(max(0, min(int(limit), 500)))
+        except Exception as e:  # failsoft-ok: an admin diagnostic; the reason is returned, nothing else changes
+            return JSONResponse(status_code=500, content={"error": type(e).__name__})
+
     @router.get("/status")
     async def orwell_status(request: Request):
         """Vault-free public ceremony status for the status panel (week/phase/HOH/nominees/veto).
         Pre-game ("no active game") is an honest 200 {started:false} — NOT a fake 502 outage
         (field bug: the panel's poll logged a 502 per refresh on a healthy, game-less box)."""
         try:
-            st = await orwell_engine.game_status(user=_current_user(request))
+            st = await orwell_engine.game_status_polled(user=_current_user(request))
             # D3/E66: the current pending decision rides along so the decision card can re-arm after
             # a reload. The engine's own `pending` (now on gameStatus, persisted 0030) is AUTHORITATIVE
             # — a present value, INCLUDING null, is engine truth and is trusted as-is. Only fall back to
@@ -932,7 +1294,8 @@ def setup_orwell_routes() -> APIRouter:
             _clear_warn("status")
             # #1313: while the house-entry gate holds, report the casting/holding state, never a
             # started game (the engine season is live internally; the overlay is the player truth).
-            return _house_entry_overlay(_current_user(request), st)
+            # ORW-768: the HUD and the decision card get the closed `_BROWSER_STATUS_SHAPE`, never the engine's whole status view.
+            return _project_for_browser(_house_entry_overlay(_current_user(request), st), _BROWSER_STATUS_SHAPE)
         except orwell_engine.EngineToolError as e:
             if e.no_game:
                 return {"started": False}
@@ -992,10 +1355,10 @@ def setup_orwell_routes() -> APIRouter:
                 except Exception as e:  # never let the player-payoff enrichment break the recap route
                     logger.info(f"[orwell] recap placement enrichment skipped: {e}")
             _clear_warn("recap")
-            return {"recap": recap}
+            return _project_for_browser({"recap": recap, "stage": _recap_stage(True)}, _BROWSER_RECAP_SHAPE)
         except Exception as e:
             _warn_throttled("recap", f"[orwell] recap failed: {_err_detail(e)}")
-            return {"recap": None}
+            return {"recap": None, "stage": _recap_stage(False)}
 
     @router.get("/retrospective")
     async def orwell_retrospective(request: Request):
@@ -1018,7 +1381,19 @@ def setup_orwell_routes() -> APIRouter:
             return JSONResponse(status_code=502, content={"error": f"engine unreachable: {detail}"})
         if retro is None:
             return JSONResponse(status_code=404, content={"error": "The season is still live — the Vault opens only after a winner is crowned."})
-        return {"retrospective": retro}
+        # ORW-320: the post-crown nightly reflections (utility model; background, fail-soft, retry-once-then-skip + alert). The engine's own story stands without them.
+        try:
+            from src import orwell_house_reflections
+            orwell_house_reflections.kickoff_house_reflections(_current_user(request), retro)
+        except Exception as e:  # never let the enrichment break the retrospective route
+            logger.info(f"[orwell] house reflections kickoff skipped: {e}")
+        # ORW-807: the narrator's own episode titles for "your edit" (utility model; background, fail-soft). The floor titles stand without them.
+        try:
+            from src import orwell_episode_titles
+            orwell_episode_titles.kickoff_episode_titles(_current_user(request), retro)
+        except Exception as e:  # never let the enrichment break the retrospective route
+            logger.info(f"[orwell] episode titles kickoff skipped: {e}")
+        return _project_for_browser({"retrospective": retro}, _BROWSER_RETROSPECTIVE_SHAPE)  # ORW-976: the closed shape the window reads (raw `retro` still feeds the two background enrichments above)
 
     @router.get("/whereabouts")
     async def orwell_whereabouts(request: Request):
@@ -1035,13 +1410,17 @@ def setup_orwell_routes() -> APIRouter:
             _user = _current_user(request)
             _live = await orwell_engine.whereabouts(user=_user)
             try:
-                from routes.chat_helpers import freeze_view
-                return {"whereabouts": freeze_view(_user, _live)}
+                from routes.chat_helpers import freeze_view, _TURN_WHEREABOUTS, _TURN_NPC_MOVES
+                from src import whereabouts_source
+                _picked = freeze_view(_user, _live)
+                # ORW-1141: latch the source so two reads with no turn and no engine move between never flip live <-> frozen
+                _picked = whereabouts_source.choose(_user, _live, _picked, _TURN_WHEREABOUTS.get(_user or ""), len(_TURN_NPC_MOVES.get(_user or "") or []))
+                return _project_for_browser({"whereabouts": _picked}, _BROWSER_WHEREABOUTS_SHAPE)   # ORW-768: the presence gadget's closed shape
             except Exception:
-                return {"whereabouts": _live}
+                return _project_for_browser({"whereabouts": _live}, _BROWSER_WHEREABOUTS_SHAPE)
         except Exception as e:
             logger.warning(f"[orwell] whereabouts failed: {e}")
-            return {"whereabouts": None}
+            return {"whereabouts": None, "unavailable": True}  # a failed read, not "no room": the strip keeps its last valid view
 
     @router.get("/finale")
     async def orwell_finale(request: Request):
@@ -1055,7 +1434,7 @@ def setup_orwell_routes() -> APIRouter:
             # the finale is still staging (it vanishes once the season flips to `finished`).
             _remember_finale_tally(user, finale if isinstance(finale, dict) else None)
             _clear_warn("finale")
-            return {"finale": finale}
+            return _project_for_browser({"finale": finale}, _BROWSER_FINALE_SHAPE)
         except orwell_engine.EngineToolError as e:
             # Issue 2: pre-game ("no active game") is a NORMAL state, not a finale failure — the
             # panel just isn't staging yet. Return {finale: null} quietly (no log spam) so polling
@@ -1087,14 +1466,14 @@ def setup_orwell_routes() -> APIRouter:
         # L15: a roster read tolerates a busier engine than a chat-framing read — use the wider
         # POLL timeout (still bounded) so a generation-busy queue doesn't blank the cast on every poll.
         try:
-            state = await orwell_engine.get_game_state(user=user, timeout=orwell_engine._POLL_TIMEOUT)
+            state = await orwell_engine.get_game_state_polled(user=user, timeout=orwell_engine._POLL_TIMEOUT)
         except Exception as e:
             # Transient read failure (e.g. the per-user queue is busy committing portraits): keep
             # the cast on screen by serving the last roster we built, never an empty one.
             cached = _last_good_roster(user)
             if cached is not None:
                 _warn_throttled("roster", f"[orwell] roster read failed — serving last-good roster: {_err_detail(e)}")
-                return _roster_payload(user, cached, stale=True)
+                return _roster_payload(user, cached, stale=True, images_available=await _images_available(user))
             _warn_throttled("roster", f"[orwell] roster failed: {_err_detail(e)}")
             return {"roster": [], "imagesAvailable": False}
 
@@ -1110,8 +1489,9 @@ def setup_orwell_routes() -> APIRouter:
         # portraits — once a provider IS configured, generate the missing set in the background
         # via the engine's live `getPortraitPrompt` tool. Debounced per user in orwell_portraits
         # (one attempt per process per window); fire-and-forget, NEVER blocks this response.
+        images_available = await _images_available(user)
         try:
-            if orwell_portraits.image_generation_available(user):
+            if images_available:
                 missing = orwell_portraits.missing_portrait_ids(user, cards)
                 if missing:
                     orwell_portraits.kickoff_backfill(missing, user)
@@ -1123,13 +1503,13 @@ def setup_orwell_routes() -> APIRouter:
         # forever (mandate #1, anti-"sameness"). Debounced per user in orwell_cast_authoring;
         # fire-and-forget, NEVER blocks this response. A missing utility model is a silent no-op.
         try:
-            unauthored = orwell_cast_authoring.unauthored_ids(user, cards)
+            unauthored = orwell_cast_authoring.unauthored_ids(user, cards, include_look=True)
             if unauthored:
                 orwell_cast_authoring.kickoff_authoring_backfill(unauthored, user)
         except Exception as e:
             logger.info(f"[orwell] cast-authoring backfill kick failed: {e}")
 
-        return _roster_payload(user, cards, stale=False)
+        return _roster_payload(user, cards, stale=False, images_available=images_available)
 
     @router.get("/knowledge")
     async def orwell_knowledge(request: Request):
@@ -1161,14 +1541,29 @@ def setup_orwell_routes() -> APIRouter:
         # often under load.
         state: dict = {}
         try:
-            got = await orwell_engine.get_game_state(user=user, timeout=orwell_engine._POLL_TIMEOUT)
+            got = await orwell_engine.get_game_state_polled(user=user, timeout=orwell_engine._POLL_TIMEOUT)
             if isinstance(got, dict):
                 state = got
         except Exception as e:
             logger.info(f"[orwell] knowledge name-map read skipped: {_err_detail(e)}")
         items = _sanitize_knowledge(visible, state)
         _clear_warn("knowledge")
-        return {"started": True, "items": items}
+        return _project_for_browser({"started": True, "items": items}, _BROWSER_KNOWLEDGE_SHAPE)  # ORW-965: the sanitizer's whitelist, held to a closed shape
+
+    @router.get("/hall-of-fame")
+    async def orwell_hall_of_fame(request: Request):
+        """0208 B3 - the hall of fame: finished seasons filed per user, readable between games. Fails SOFT to an empty
+        hall: no game / no save for this user (the engine refuses an unknown user rather than minting a sandbox), the
+        tool absent, or any hiccup. Public facts only (`_sanitize_hall`)."""
+        user = _current_user(request)
+        try:
+            view = await orwell_engine.hall_of_fame(user=user)
+        except Exception as e:
+            if not getattr(e, "no_game", False):
+                _warn_throttled("hall-of-fame", f"[orwell] hall of fame failed: {_err_detail(e)}")
+            return {"seasons": []}
+        _clear_warn("hall-of-fame")
+        return _project_for_browser(_sanitize_hall(view), _BROWSER_HALL_SHAPE)  # ORW-965: the sanitizer's whitelist, held to a closed shape
 
     @router.get("/dossier/{houseguest_id}")
     async def orwell_dossier(houseguest_id: str, request: Request):
@@ -1179,7 +1574,7 @@ def setup_orwell_routes() -> APIRouter:
         Vault-freedom argument."""
         user = _current_user(request)
         try:
-            state = await orwell_engine.get_game_state(user=user, timeout=orwell_engine._POLL_TIMEOUT)
+            state = await orwell_engine.get_game_state_polled(user=user, timeout=orwell_engine._POLL_TIMEOUT)
         except Exception as e:
             _warn_throttled("dossier", f"[orwell] dossier state read failed: {_err_detail(e)}")
             return {"found": False}
@@ -1187,8 +1582,8 @@ def setup_orwell_routes() -> APIRouter:
             return {"found": False}
 
         card = _dossier_card(state, houseguest_id)
-        if card is None:
-            return {"found": False}
+        if card is None or _dossier_unarrived(state, card):
+            return {"found": False}  # ORW-707: a houseguest who has not walked in yet has no card to open (no persona, no id probing)
         name = card.get("name")
 
         # The player's OWN visible projection (witness-filtered by the engine already) —
@@ -1217,7 +1612,7 @@ def setup_orwell_routes() -> APIRouter:
             if isinstance(a, dict) and _refs_include(a.get("members"), houseguest_id, name)
         ]
 
-        return {
+        return _project_for_browser({
             "found": True,
             "id": card.get("id"),
             "name": name,
@@ -1230,7 +1625,7 @@ def setup_orwell_routes() -> APIRouter:
             "history": history[:20],
             "deals": deals,
             "alliances": alliances,
-        }
+        }, _BROWSER_DOSSIER_SHAPE)
 
     @router.post("/portraits/backfill")
     async def orwell_portraits_backfill(request: Request):
@@ -1240,10 +1635,7 @@ def setup_orwell_routes() -> APIRouter:
         debounce with the roster-driven backfill (a failing provider is never hammered).
         Returns {kicked, missing, available}; fail-open shapes, never a 5xx to the player."""
         user = _current_user(request)
-        try:
-            available = orwell_portraits.image_generation_available(user)
-        except Exception:
-            available = False
+        available = await _images_available(user)
         try:
             state = await orwell_engine.get_game_state(user=user)
         except Exception as e:
@@ -1277,7 +1669,7 @@ def setup_orwell_routes() -> APIRouter:
             return {"kicked": False, "missing": []}
         if not isinstance(state, dict) or state.get("started") is False:
             return {"kicked": False, "missing": []}
-        missing = orwell_cast_authoring.unauthored_ids(user, _roster_cards(state, user))
+        missing = orwell_cast_authoring.unauthored_ids(user, _roster_cards(state, user), include_look=True)
         kicked = False
         if missing:
             # The MANUAL lever — a deliberate click runs now, bypassing the auto-poll debounce
@@ -1294,10 +1686,34 @@ def setup_orwell_routes() -> APIRouter:
         user = _current_user(request)
         try:
             from src import orwell_prewarm
-            return await orwell_prewarm.prewarm_cast(user)
+            res = await orwell_prewarm.prewarm_cast(user)
+            if isinstance(res, dict) and res.get("warmed"):
+                orwell_prewarm.start_world_capture(user)  # ORW-1205: the move-in snapshot starts with the cast
+            return res
         except Exception as e:  # never block onboarding on a pre-warm hiccup
             logger.info(f"[orwell] prewarm-cast failed: {e}")
             return {"warmed": False, "count": 0}
+
+    @router.get("/cast-progress")
+    async def orwell_cast_progress(request: Request):
+        """Counts-only progress of the cast behind the casting interview (what is ready, what is being made), for the
+        interview's honest progress cue. Player-channel, Vault-free; fail-open."""
+        user = _current_user(request)
+        try:
+            from src import orwell_prewarm
+            raw = orwell_prewarm.cast_progress(user)
+            try:
+                from src import stage_events  # ORW-1204: the shared status line's stage event (counts and plain words only)
+                ev = stage_events.cast_stage(raw)
+                if ev and isinstance(raw, dict):
+                    raw = dict(raw, stage=ev)
+            except Exception as e:  # failsoft-ok: observability (no stage line, the counts still ship)
+                logger.info(f"[orwell] cast stage event failed: {e}")
+            out = _project_for_browser(raw, _BROWSER_CAST_PROGRESS_SHAPE)  # ORW-965
+            return out
+        except Exception as e:
+            logger.info(f"[orwell] cast-progress failed: {e}")
+            return {"phase": "none"}
 
     @router.post("/warm-portraits")
     async def orwell_warm_portraits(request: Request):
@@ -1412,18 +1828,24 @@ def setup_orwell_routes() -> APIRouter:
             return JSONResponse(status_code=502, content={"error": f"engine unreachable: {e}"})
 
     @router.post("/portrait/studio/generate")
-    async def orwell_portrait_studio_generate(request: Request):
-        """Generate up to 3 AI studio OPTIONS off the uploaded photo (image-to-image). Call it
-        again for a fresh set (back-and-forth, indefinitely)."""
+    async def orwell_portrait_studio_generate(request: Request, reuse: bool = False, more: bool = False,
+                                              seen: Optional[int] = None, rid: str = ""):
+        """Start (or join) the studio job and answer within STUDIO_HOLD_S (ORW-1455): the page then polls
+        GET /portrait/intake. `more=1&seen=<n>` is the player's explicit "Generate 3 more"; every other call (the first
+        make, a retry, `reuse=1`) buys nothing while options for this photo exist (ORW-1463). `rid` is the page's request
+        id: a repeat of a request already served never starts a second job."""
         user = _current_user(request)
         try:
-            res = await orwell_portraits.generate_studio_candidates(user, 3)
+            orwell_portraits.start_studio_job(user, orwell_portraits.STUDIO_OPTIONS, more=more and not reuse,
+                                              seen=seen, rid=(rid or "")[:64])
+            await orwell_portraits.wait_studio_job(user)
+            snap = orwell_portraits.studio_snapshot(user)
         except Exception as e:
             logger.warning(f"[orwell] studio generate failed: {e}")
-            return {"generated": 0, "reason": "the photo service is offline"}
-        cands = [{"index": i, "ref": f"/api/orwell/portrait/studio/candidate/{i}"}
-                 for i in range(res.get("generated", 0))]
-        return {"generated": res.get("generated", 0), "candidates": cands, "reason": res.get("reason")}
+            return {"generated": 0, "state": "failed", "reason": "the photo service is offline"}
+        if snap["state"] != "running" and not snap["generated"] and not snap.get("reason"):
+            snap["reason"] = "generation failed — see the portrait log"
+        return snap
 
     @router.get("/portrait/studio/candidate/{index}")
     async def orwell_portrait_studio_candidate(index: int, request: Request):
@@ -1442,9 +1864,16 @@ def setup_orwell_routes() -> APIRouter:
         except Exception:
             body = {}
         index = body.get("index")
-        p = orwell_portraits._candidate_path(user, int(index)) if index is not None else None
+        try:
+            p = orwell_portraits._candidate_path(user, int(index)) if index is not None else None
+        except (TypeError, ValueError):
+            p = None
         if p is None or not p.exists():
             return JSONResponse(status_code=400, content={"error": "no such candidate — generate options first"})
+        # ORW-1463: the pick names the image the player saw; a different file at that index is never saved in its place.
+        v = body.get("v")
+        if v and str(v) != orwell_portraits.candidate_version(user, int(index)):
+            return JSONResponse(status_code=409, content={"error": "that option changed — pick again"})
         try:
             png = p.read_bytes()
         except OSError:
@@ -1646,7 +2075,7 @@ def setup_orwell_routes() -> APIRouter:
             res = await _post_decision_tail(decision, res, user, body.kind, _dec_ik)
             if _refresh_beat_seq is not None:
                 _refresh_beat_seq(user, res if isinstance(res, dict) else {})
-            return res
+            return _project_for_browser(res, _BROWSER_ADVANCE_SHAPE)  # ORW-769: the card's script reads beatSeq; nothing else of the engine's result reaches the page
         except orwell_engine.EngineToolError as e:
             # A stale decision-card POST after the game has ended (or pre-game) — the engine refused
             # because there is no active game. Benign 409, not a false "engine unreachable" 502.
@@ -1660,11 +2089,11 @@ def setup_orwell_routes() -> APIRouter:
             try:
                 from routes.chat_helpers import _is_stale_beat_error, _handle_stale_beat
                 if _is_stale_beat_error(e):
-                    await _handle_stale_beat(user, e)
+                    await _handle_stale_beat(user, e, caller="http_decision")
                     _cur = await orwell_engine.get_game_state(user=user)
                     orwell_engine.remember_pending(_cur, user=user)
                     _publish_game_updated(user)
-                    return _cur
+                    return _project_for_browser(_cur, _BROWSER_ADVANCE_SHAPE)  # ORW-769
             except Exception:
                 pass  # reconcile failed — fall through to the normal error handling below
             # DB1/DB2 (#1025): the engine ANSWERED with a structured error — it is reachable. Propagate
@@ -1683,6 +2112,66 @@ def setup_orwell_routes() -> APIRouter:
             # (the engine client's own backoff already throttles the wire); only an engine-ANSWERED
             # refusal (above) is a permanent verdict worth suppressing on an identical repeat.
             _warn_throttled(f"decision-fail:{user or ''}", f"[orwell] decision failed: {e}")
+            return JSONResponse(status_code=502, content={"error": f"engine unreachable: {e}"})
+
+    @router.post("/ceremony-continue")
+    async def orwell_ceremony_continue(request: Request):
+        """ORW-281 4b: the player pressed Continue on a staged-ceremony WATCH step (pending kind
+        `ceremony-step`). That kind is NOT a decision (the engine refuses submitDecision for it): it is
+        answered by advanceGame, which moves the ceremony exactly one step. Stale-beat safe (CAS on the
+        last-seen beatSeq) and idempotent per press; Vault-free (returns the engine's AdvanceView)."""
+        user = _current_user(request)
+        try:
+            from routes.chat_helpers import last_beat_seq as _lbs, _refresh_beat_seq, _mint_idempotency_key
+            ebs, ik = _lbs(user), _mint_idempotency_key()
+        except Exception:  # failsoft-ok: sync-spine token unavailable; the engine call stands un-CAS'd, as an un-wired caller would
+            _refresh_beat_seq = None  # type: ignore
+            ebs = ik = None
+        try:
+            res = await orwell_engine.advance_game(expected_beat_seq=ebs, idempotency_key=ik, user=user)
+            if _refresh_beat_seq is not None:
+                _refresh_beat_seq(user, res if isinstance(res, dict) else {})
+            if isinstance(res, dict):
+                orwell_engine.remember_pending(res, user=user)
+                try:  # ORW-771: a press through a played eviction vote carries the sealed `eviction.voteBeat`: arm the hidden beat cue the page will send (the server recognizes only an armed one)
+                    if isinstance((res.get("eviction") or {}).get("voteBeat"), dict):
+                        from routes.chat_helpers import arm_vote_beat_cue
+                        arm_vote_beat_cue(user)
+                        res["voteBeatCue"] = True  # the page sends the cue ONLY on this marker: a press the engine refused as stale (the reconcile branch below) committed nothing and has no beat to voice
+                except Exception:  # failsoft-ok: the beat is texture; a press never fails on it
+                    pass
+                try:  # ORW-924: a press through the veto draw carries the engine's `vetoDrawBeat` facts: arm the same kind of hidden cue for the draw
+                    if isinstance(res.get("vetoDrawBeat"), dict):
+                        from routes.chat_helpers import arm_draw_beat_cue
+                        arm_draw_beat_cue(user)
+                        res["drawBeatCue"] = True
+                except Exception:  # failsoft-ok: the beat is texture; a press never fails on it
+                    pass
+                try:  # ORW-919: a press that committed a ceremony's public result (the veto's use, the replacement, the eviction result) arms the same kind of hidden cue - not when this press already armed the vote beat (one beat per press)
+                    from routes.chat_helpers import carries_ceremony_result_fact, arm_ceremony_result_beat_cue
+                    if carries_ceremony_result_fact(res) and not res.get("voteBeatCue"):
+                        arm_ceremony_result_beat_cue(user)
+                        res["ceremonyResultBeatCue"] = True
+                except Exception:  # failsoft-ok: the beat is texture; a press never fails on it
+                    pass
+            _publish_game_updated(user)
+            return _project_for_browser(res, _BROWSER_ADVANCE_SHAPE)  # ORW-769: the closed shape of what the card's script reads
+        except orwell_engine.EngineToolError as e:
+            if e.no_game:
+                return JSONResponse(status_code=409, content={"started": False, "error": "no active game"})
+            try:
+                from routes.chat_helpers import _is_stale_beat_error, _handle_stale_beat
+                if _is_stale_beat_error(e):
+                    await _handle_stale_beat(user, e, caller="ceremony_continue")
+                    cur = await orwell_engine.get_game_state(user=user)
+                    orwell_engine.remember_pending(cur, user=user)
+                    _publish_game_updated(user)
+                    return _project_for_browser(cur, _BROWSER_ADVANCE_SHAPE)  # ORW-769
+            except Exception:  # failsoft-ok: reconcile failed; fall through to the typed error below
+                pass
+            status = e.status if isinstance(e.status, int) and 400 <= e.status < 600 else 502
+            return JSONResponse(status_code=status, content={"error": str(e)})
+        except Exception as e:
             return JSONResponse(status_code=502, content={"error": f"engine unreachable: {e}"})
 
     @router.post("/self-eviction/request")
@@ -1945,7 +2434,7 @@ def setup_orwell_routes() -> APIRouter:
         """Feature 0057: the user's current season number ('level', 1-based). Vault-free; a count
         carries no game secret, and the store always answers (a corrupt/missing store ⇒ season 1)."""
         from src import orwell_seasons
-        return {"season": orwell_seasons.get_season(_current_user(request))}
+        return _project_for_browser({"season": orwell_seasons.get_season(_current_user(request))}, _BROWSER_SEASON_SHAPE)
 
     @router.post("/next-season")
     async def orwell_next_season(body: NextSeasonRequest, request: Request):
@@ -2071,15 +2560,48 @@ def setup_orwell_routes() -> APIRouter:
     # ring. Always answers 204 — the reporter never reads the response (sendBeacon
     # can't), and a misbehaving client gets silence, never an error to chase.
     _fe_report_limiter = RateLimiter(max_requests=30, window_seconds=60)
+    #: ORW-1023: per-process tally of benign counted client events (surface -> count), e.g. speculative holders torn down.
+    _FE_BENIGN_COUNTS: dict = {}
+    _FE_COUNT_SURFACES = frozenset({"ws:resync-heal-benign"})  # allowlist: a beacon cannot grow the tally with arbitrary surface names
     _FE_REPORT_CAPS = {"surface": 80, "errorClass": 120, "detail": 300}
     #: A42: the client fail-soft sites allowed to raise a RED health event (each is a real anomaly the client auto-corrects, or a refusal it degrades around).
     _FE_RED_SURFACES = frozenset({"ws:resync-heal", "ws:resync-reconcile-failed", "ws:beat-backwards", "ws:reconnect-run-gone", "ws:chat-subscribe-refused"})
 
+    def _fe_report_session_user(request: Request) -> Optional[str]:
+        """The logged-in user behind a beacon on the auth-exempt /fe-report, or None (logged out / invalid cookie)."""
+        try:
+            user = _current_user(request)
+            if user:
+                return user
+            from routes.auth_routes import SESSION_COOKIE
+            am = getattr(request.app.state, "auth_manager", None)
+            token = request.cookies.get(SESSION_COOKIE)
+            if am is not None and token and am.validate_token(token):
+                return am.get_username_for_token(token)
+        except Exception:
+            pass
+        return None
+
     @router.post("/fe-report")
     async def orwell_fe_report(request: Request):
         # Manual parse: sendBeacon may land as text/plain — content-type is no gate.
+        # ORW-396: size cap now that the beacon is reachable logged-out (three short strings never need more). Decide on the Content-Length header BEFORE reading: a missing or oversize length is dropped unread.
         try:
-            data = json.loads((await request.body()).decode("utf-8", "replace") or "{}")
+            declared = int(request.headers.get("content-length", ""))
+        except ValueError:
+            declared = -1
+        if declared < 0 or declared > 16384:
+            return Response(status_code=204)
+        raw = bytearray()
+        try:
+            async for part in request.stream():  # cap the read too: a lying header cannot make us buffer more than the cap
+                if len(raw) + len(part) > 16384:  # refuse BEFORE extending: no oversize chunk is ever buffered or recopied
+                    return Response(status_code=204)
+                raw.extend(part)
+        except Exception:
+            return Response(status_code=204)  # a client abort mid-upload is silence, never a 500
+        try:
+            data = json.loads(raw.decode("utf-8", "replace") or "{}")
         except Exception:
             return Response(status_code=204)  # malformed body: drop silently
         if not isinstance(data, dict):
@@ -2092,7 +2614,9 @@ def setup_orwell_routes() -> APIRouter:
             fields[key] = " ".join(v.split())[:cap]  # one ring line: collapse whitespace, clip
         if not fields["surface"]:
             return Response(status_code=204)
-        who = _current_user(request) or (request.client.host if request.client else "anon")
+        # #2700: this path is auth-exempt, so AuthMiddleware never sets request.state: resolve the session user from the cookie here.
+        session_user = _fe_report_session_user(request)
+        who = session_user or (request.client.host if request.client else "anon")
         if not _fe_report_limiter.check(f"fe-report:{who}"):
             return Response(status_code=204)  # over the window: drop silently
         # A `startup`-tagged report is a benign boot race: a HUD poll fired before the
@@ -2102,18 +2626,54 @@ def setup_orwell_routes() -> APIRouter:
         # (post-connect) failure is untagged and still logs at INFO, staying observable.
         # A42 (#1599, no silent fail-soft): an ALLOWLISTED client fail-soft site (a real anomaly the client auto-corrected, or a subscribe refusal) raises the same RED-eligible health event the
         # server-side swallows do. Allowlist only - a player-context beacon must never be able to light the God-Mode alarm with an arbitrary surface name.
-        if data.get("red") is True and fields["surface"] in _FE_RED_SURFACES:
+        # ORW-396: the beacon is reachable logged-out, so only a logged-in user may raise RED; an anonymous `red` is just logged below.
+        if data.get("red") is True and fields["surface"] in _FE_RED_SURFACES and session_user:
             try:
                 from src import log_rings as _lr
                 corrected = data.get("corrected")
                 _lr.record_soft_failure("client:" + fields["surface"], f'{fields["errorClass"]} - {fields["detail"]}',
                                         corrected=(" ".join(corrected.split())[:80] if isinstance(corrected, str) and corrected.strip() else None),
-                                        user=_current_user(request))
+                                        user=session_user)
             except Exception:
                 pass
         level = logging.DEBUG if data.get("startup") is True else logging.INFO
+        if data.get("count") is True and fields["surface"] in _FE_COUNT_SURFACES:
+            # ORW-1023: a benign counted event (never a failure): tallied per surface, logged at DEBUG, no fe-fail line.
+            _FE_BENIGN_COUNTS[fields["surface"]] = _FE_BENIGN_COUNTS.get(fields["surface"], 0) + 1
+            logger.debug("[fe-count] %s: %s — %s (total %d)", fields["surface"], fields["errorClass"], fields["detail"], _FE_BENIGN_COUNTS[fields["surface"]])
+            return Response(status_code=204)
         logger.log(level, "[fe-fail] %s: %s — %s",
                    fields["surface"], fields["errorClass"], fields["detail"])
+        return Response(status_code=204)
+
+    # ORW-270: the player sees the "technical interlude" line on a stream error; this beacon makes the
+    # CLIENT side of that attributable in journalctl. Same posture as /fe-report (player-context JS,
+    # not admin-gated, always 204, shape-validated, rate-limited per process), but logs at WARNING.
+    _client_error_limiter = RateLimiter(max_requests=30, window_seconds=60)
+
+    @router.post("/client-error")
+    async def orwell_client_error(request: Request):
+        try:
+            data = json.loads((await request.body()).decode("utf-8", "replace") or "{}")
+        except Exception:
+            return Response(status_code=204)
+        if not isinstance(data, dict):
+            return Response(status_code=204)
+        if not _client_error_limiter.check("client-error:process"):
+            return Response(status_code=204)
+        try:
+            from src.llm_core import _redact_for_log
+
+            def _clean(v, cap):
+                v = "" if v is None else str(v)
+                v = "".join(ch if (ch.isprintable() or ch == " ") else " " for ch in v)
+                return _redact_for_log(v, cap)
+            logger.warning(
+                "[orwell] client stream error: kind=%s status=%s session=%s message=%r",
+                _clean(data.get("kind"), 40), _clean(data.get("status"), 20),
+                _clean(data.get("sessionId"), 64), _clean(data.get("message"), 200))
+        except Exception:
+            pass
         return Response(status_code=204)
 
     return router

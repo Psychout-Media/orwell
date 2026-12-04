@@ -1,3 +1,4 @@
+import type { GameStateView } from "../../src/ports/GameSession";
 import { describe, it, expect } from "vitest";
 import {
   momentForPhase, momentFragment, buildSystemPrompt, renderGameContext, physicalLook,
@@ -211,7 +212,8 @@ describe("0018 — narrative & moment orchestration", () => {
   it("buildSystemPrompt is base + fragment + context (a pure read; mutates nothing)", () => {
     const game = new GameSessionAdapter();
     game.createCharacter({ playerName: "P", seed: 1 });
-    const view = game.getGameState();
+    // ORW-249: the ceremony script rides once the engine has committed the nominees (commit before voice) - give the pure prompt builder a committed board
+    const view = { ...game.getGameState(), ceremony: { hoh: null, nominees: [{ id: "npc:1", name: "A" }, { id: "npc:2", name: "B" }], veto: { holder: null, used: false, players: [] } } } as GameStateView;
     const before = view.phase;
     const prompt = buildSystemPrompt("nominations", view);
     expect(prompt).toContain(MOMENT_PROMPTS["nominations"]!.slice(0, 20));
@@ -248,12 +250,23 @@ describe("L29 — narration and portrait share ONE appearance source", () => {
 
     // Consumer #2 — the portrait prompt: built from the SAME facet (the live cast portrait path).
     const pp = game.getPortraitPrompt(npc.id as EntityId)!;
-    expect(pp.prompt).toContain(npc.physicalCharacteristics!.hair);
+    expect(pp.prompt).toContain(npc.physicalCharacteristics!.skinTone); // the hair line is trimmed and neatened in v3
     expect(pp.prompt).toContain(npc.physicalCharacteristics!.heightBuild);
 
-    // The hinge: the EXACT physical clause the portrait builds is present verbatim in the narrator
-    // context — there is one description, voiced once and pictured once, never two that can diverge.
-    expect(pp.prompt).toContain(sharedLook);
+    // The hinge, as it stands since ORW-380: the portrait carries the facet's own fields verbatim as the clause "skin, build, face" (asserted against the portrait prompt only: the narrator context
+    // voices build and hair through `physicalFacetToAppearance`, in a different order, so that clause never occurs there). The shared-source claim is the two `toContain` pairs above.
+    // ORW-361: the portrait line drops the mark (said once, faint, on its own line) and keeps the rest.
+    const f = npc.physicalCharacteristics!;
+    // ORW-380: the portrait line is "skin, build, face" (+ age-look unless it says worn); hair has its own line.
+    // ORW-480 (on purpose): the portrait line is now "skin, build" and the face is the dealt face card (seven concrete features, a feature the written face line names is kept as a pin), so the written face line is no longer sent verbatim.
+    expect(pp.prompt).toContain([f.skinTone, f.heightBuild].join(", "));
+    expect(pp.prompt).toContain("Face: ");
+    // the written face line still reaches the prompt: the face card pins a feature the line names. Only a distinctive word counts (a descriptor), never a bare body-part word such as "eyes" or "nose".
+    const faceSentence = /Face: [^.]*\./.exec(pp.prompt)?.[0]?.toLowerCase() ?? "";
+    const GENERIC = new Set(["eyes", "eye", "nose", "jaw", "face", "mouth", "lips", "brows", "brow", "cheeks", "cheekbones", "chin", "forehead", "ears", "with", "and", "that", "a", "the", "set", "wide", "narrow", "long", "short", "high", "low", "full", "thin", "round", "square"]);
+    const distinctive = (String(f.facialFeatures ?? "").toLowerCase().match(/[a-z]{4,}/g) ?? []).filter((w) => !GENERIC.has(w));
+    expect(distinctive.length).toBeGreaterThan(0);
+    expect(distinctive.some((w) => faceSentence.includes(w)), `${f.facialFeatures} -> ${faceSentence}`).toBe(true);
     expect(ctx).toContain(sharedLook);
   });
 

@@ -4,7 +4,7 @@ import { PLAYER } from "../../src/domain/ids";
 import type { DealView, DealRefusal, MakeDealReq } from "../../src/ports/GameSession";
 
 /**
- * ORW-82 - the consent CHAIN, through the real adapter and the real break path (no hand-planted grudge): the player makes a deal with a warm NPC (accepted), the engine's own
+ * ORW-82 - the consent CHAIN (unit, state set by hand: the warm edge is assigned; the REAL PATH is tests/realpath/dealConsentChain.test.ts, ORW-811): the player makes a deal with a warm NPC (accepted), the engine's own
  * reconcile path breaks it (the player nominates the protected NPC: `reconcileDeals`, the same call every recorded event goes through), the wronged NPC now remembers the break, and a SECOND
  * proposal to the same NPC is refused. The chain is mutation-checked: dropping the consent check makes the second proposal succeed. Roles only.
  */
@@ -24,7 +24,7 @@ function setup(seed: number): { s: Sess; npc: string; other: string; p: Priv } {
 /** Moderately warm: enough for a cheap ask to be accepted, not so warm that one betrayal is simply forgiven. */
 const warm = (p: Priv, npc: string): void => { Object.assign(p.rel.edge(npc, PLAYER), { trust: 0.5, affinity: 0.45, threat: 0.15 }); };
 
-describe("ORW-82 consent chain: break a deal, then propose to the same NPC", () => {
+describe("unit, state set by hand: ORW-82 consent chain, break a deal, then propose to the same NPC", () => {
   it("a warm NPC accepts; the player breaks the deal through the real reconcile path; the SAME NPC then refuses a new proposal and no second deal is recorded", () => {
     const { s, npc, other, p } = setup(5);
     warm(p, npc);
@@ -39,7 +39,7 @@ describe("ORW-82 consent chain: break a deal, then propose to the same NPC", () 
     // nothing is reset: the break's own consequences (the betrayal fold on the edge + the remembered grudge) are what the engine now reads
     const second = s.makeDeal(req(npc, "vote"));
     expect(isRefusal(second), "a new proposal to the NPC the player just betrayed is refused").toBe(true);
-    expect(isRefusal(second) && ["grudge", "distrust", "threat"].includes(second.reason), "refused for the break's own consequence").toBe(true);
+    expect(isRefusal(second) && ["grudge", "distrust", "threat", "targeted"].includes((s as unknown as { refusalReal: WeakMap<object, string> }).refusalReal.get(second as object) ?? ""), "refused for the break's own consequence").toBe(true); // ORW-545: the betrayed NPC now also holds a lied-to-me belief about the breaker, and the player has just put them on the block: "targeted" ("believes you are already coming after them") is the same consequence read through the belief layer
     expect(JSON.stringify(second), "the refusal carries no numbers").not.toMatch(/\d\.\d/);
     expect((s.getGameState().deals ?? []).filter((d) => d.status === "open"), "no new open deal was recorded").toHaveLength(0);
   });

@@ -5,6 +5,11 @@ This module only SERVES that build: index.html with ``no-cache`` (so a deploy is
 next load) and the content-hashed files under ``/play/assets/`` with a one-year immutable cache.
 It touches no other route, shares the existing session cookie/auth middleware, and changes no
 game behaviour. Remove the ``setup_play_routes`` include in app.py to roll it back.
+
+ORW-1331: /play is DARK unless ``ORWELL_PLAY_UI=1`` (read per request). The prod updater already builds
+frontend/web whenever it exists (ORW-229 ``build_play_app``), so without this gate a merge to main would put
+/play live on prod. Off: /play answers the 503 page and /play/assets/* answers 404, whether or not a build
+exists. Ryne's team turns it on per box when they say yes on ORW-1331.
 """
 from __future__ import annotations
 
@@ -26,6 +31,17 @@ _NOT_BUILT = """<!doctype html><meta charset="utf-8"><title>Orwell</title>
 <p>This server has no <code>frontend/web/dist</code>. The classic interface is unaffected.</p>
 <p><a href="/">Open the classic interface</a></p>"""
 
+_NOT_OPEN = """<!doctype html><meta charset="utf-8"><title>Orwell</title>
+<body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem">
+<h1>The new interface is not open on this server</h1>
+<p>It is still being built. The classic interface is the game.</p>
+<p><a href="/">Open the classic interface</a></p>"""
+
+
+def play_ui_enabled() -> bool:
+    """ORW-1331: /play is served only when ``ORWELL_PLAY_UI`` is 1/true/yes/on (default off: dark)."""
+    return os.getenv("ORWELL_PLAY_UI", "").strip().lower() in ("1", "true", "yes", "on")
+
 
 def default_dist_dir() -> str:
     return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "dist")
@@ -39,6 +55,8 @@ def setup_play_routes(dist_dir: str | None = None) -> APIRouter:
     gz_cache: Dict[Tuple[str, int], bytes] = {}
 
     def _index() -> Response:
+        if not play_ui_enabled():
+            return HTMLResponse(_NOT_OPEN, status_code=503, headers={"Cache-Control": "no-store"})
         path = os.path.join(dist, "index.html")
         if not os.path.isfile(path):
             return HTMLResponse(_NOT_BUILT, status_code=503, headers={"Cache-Control": "no-store"})
@@ -57,6 +75,8 @@ def setup_play_routes(dist_dir: str | None = None) -> APIRouter:
 
     @router.get("/play/assets/{name:path}", include_in_schema=False)
     async def play_asset(name: str, request: Request) -> Response:
+        if not play_ui_enabled():
+            raise HTTPException(404, "Not found")
         try:
             full = os.path.realpath(os.path.join(dist, "assets", name))
         except ValueError:  # e.g. an embedded NUL byte (%00)

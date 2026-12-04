@@ -60,13 +60,17 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              # Big Brother game engine (Vault-free): the model drives the game by
              # calling these, then narrates the engine-decided results.
              "getGameState", "runCompetition", "recordInteraction", "surfaceInformationTo",
-             "socialInitiatives", "diaryRoom", "makeDeal", "confide", "askJuror", "whereabouts", "moveTo",
+             "socialInitiatives", "diaryRoom", "makeDeal", "confide", "askJuror", "whereabouts", "moveTo", "searchForHouseguest",
              # 0107: named alliances — the player names a pact / accepts an NPC's pitch.
              "formAlliance", "joinAlliance",
              # 0093/0099: out a learned secret to the house / trade it to a houseguest for a favor.
              "exposeSecret", "tradeSecret",
              # 0094/0095: confront over a learned fact / accuse a pre-show tie (engine-decided).
              "confront", "accuseTie",
+             # 0142: call in a favor a houseguest owes the player (engine-decided).
+             "callInFavor",
+             # ORW-727b: a private word with a houseguest, or asking one to come over (engine-decided).
+             "askToTalkAlone",
              "premiereIntros", "markHouseguestMet",
              "seasonRecap", "seasonRetrospective", "npcVoice",
              # #1800 / #1793: the player's OWN Diary-Room record (receipts mirror + per-houseguest dossier).
@@ -86,6 +90,8 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              # ADR 0006 (#1385): the player's bedtime lever — the engine ends their night, folds the
              # hidden rest penalty, rolls the house to morning, and delivers the 0102 dailyRecap inline.
              "turnIn",
+             # 0148: the player's daytime nap (the engine moves the clock, lives the house, eases the deficit).
+             "nap",
              # Generic loopback to any UI-button endpoint (cookbook,
              # gallery, email folders, etc.) — agent uses this when
              # there's no named tool wrapper for the action.
@@ -121,10 +127,16 @@ GAME_TOOL_KEEP = frozenset({
     "exposeSecret", "tradeSecret",
     # 0094/0095: confront a houseguest over a learned fact / accuse a pre-show tie (engine-decided, Vault-free).
     "confront", "accuseTie",
+    # 0142: call in a favor a houseguest owes the player.
+    "callInFavor",
+    # ORW-727b: a private word with a houseguest, or asking one to come over (engine-decided).
+    "askToTalkAlone",
     # B64/0049: the Vault-free presence read (lingering play has engine ground truth).
     "whereabouts",
     # L21/L24: the player walks where they choose; the engine never auto-relocates a person.
     "moveTo",
+    # ORW-934: looking for a houseguest is an engine action that walks the house leg by leg (no teleport).
+    "searchForHouseguest",
     # PREMIERE meet-everyone (#380): the premiere-only meet-everyone tracker — the read + the mark
     # (the engine guarantees all 15 NPCs are met before the first HOH; the model drives it from here).
     "premiereIntros", "markHouseguestMet",
@@ -145,6 +157,8 @@ GAME_TOOL_KEEP = frozenset({
     "requestSelfEviction",
     # ADR 0006 (#1385): the player's bedtime lever (the engine folds the hidden rest penalty; delivers the 0102 recap).
     "turnIn",
+    # 0148: the player's daytime nap.
+    "nap",
     # God Mode (0016): admin-gated non-Vault levers.
     "inspectNonVaultState", "overrideMechanic", "configureGame", "manageSandbox", "sandboxHealth",
     # In-fiction real-world lookups (C32, amends 0032): the model quietly searches when the
@@ -252,6 +266,7 @@ from src.tool_schemas import (  # noqa: E402, F401
     function_call_to_tool_block,
     with_deal_depth_kinds,
     without_flagged_off_diary_tools,
+    without_felt_minutes,
     current_deal_kinds,
 )
 

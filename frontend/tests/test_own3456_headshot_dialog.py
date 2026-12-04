@@ -217,7 +217,8 @@ def test_own3_every_headshot_surface_rule_is_frosted_scoped_only():
 def test_studio_buttons_are_the_kit_no_legacy_pill():
     js = _js()
     # primary actions → prominent
-    assert 'class="ow-btn ow-btn-prominent" id="hs-use"' in js
+    # ORW-1463: "Use this one" is gone: one tap on an option saves it (the tiles are the primary action)
+    assert 'id="hs-use"' not in js
     assert 'class="ow-btn ow-btn-prominent" id="hs-studio"' in js
     # skip/cancel → plain
     assert 'class="ow-btn ow-btn-plain" id="hs-skip"' in js, "Skip for now → .ow-btn-plain"
@@ -239,11 +240,11 @@ def test_studio_buttons_are_the_kit_no_legacy_pill():
 def test_ids_and_handlers_preserved():
     """Migration-only: every element id + its click handler is byte-identical."""
     js = _js()
-    for sid in ("hs-use", "hs-more", "hs-new", "hs-studio", "hs-exact", "hs-skip",
+    for sid in ("hs-more", "hs-new", "hs-studio", "hs-exact", "hs-skip",
                 "hs-redo", "hs-remove", "hs-file"):
         assert 'id="' + sid + '"' in js, f"element id #{sid} must be preserved"
-    # handler wirings unchanged
-    assert '#hs-use").addEventListener("click", finalizeSelected)' in js
+    # handler wirings unchanged; ORW-1463: an option tile saves itself (the old #hs-use step is gone)
+    assert 'st.selected = parseInt(d.dataset.i, 10); finalizeSelected();' in js
     assert '#hs-remove").addEventListener("click", removeAll)' in js
     assert '#hs-studio").addEventListener("click", studioGenerate)' in js
     assert '#hs-exact").addEventListener("click", useExact)' in js

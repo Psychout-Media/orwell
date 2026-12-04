@@ -44,12 +44,25 @@ BRANCH="${BRANCH:-main}"
 #                                 by the composed Update + Reset tier (orwell-update-reset.sh) so the
 #                                 OOBE reset that follows owns the single final restart.
 REF="${REF:-}"
+# ORW-1459 — CI gate: the default (no REF) update deploys the newest commit on BRANCH whose `ci-gate` check is GREEN, never the bare
+# branch tip. A tip that is running, failed, cancelled or whose state cannot be read is not deployed; the script says which commit and
+# which state, and falls back to the newest green commit among the last ORWELL_CI_GATE_DEPTH (default 15). An unknown state is never
+# green. A deliberate override: `--skip-ci-gate` or ORWELL_UPDATE_SKIP_CI_GATE=1 (operator at the box; logged). REF=<sha|tag> pins as before.
+SKIP_CI_GATE=0; [[ "${ORWELL_UPDATE_SKIP_CI_GATE:-}" == "1" ]] && SKIP_CI_GATE=1
+CI_GATE_PICKED=""; UPDATE_REFUSED=""
 ROLLBACK=0; SET_TOKEN=0; NO_RESTART=0
 # ORW-206 — live-game guard: before the build/restart the updater DEFERS while a player has chatted in the
-# last ORWELL_UPDATE_IDLE_MINUTES (default 15), polling until idle, then runs by itself; it gives up waiting
-# after ORWELL_UPDATE_MAX_DEFER_MINUTES (default 240). `--force` (or ORWELL_UPDATE_FORCE=1) skips the check.
+# last ORWELL_UPDATE_IDLE_MINUTES (default 30), polling until idle, then runs by itself. ORW-1074: it NEVER gives up and
+# restarts a live game; after ORWELL_UPDATE_MAX_DEFER_MINUTES (default 240) it only ALERTS and keeps waiting. `--force` (or
+# ORWELL_UPDATE_FORCE=1) skips the check ONLY when a human runs it at a terminal (stdin a tty, e.g. `ssh -t`); from a
+# script, cron or an ssh without a tty it is downgraded to a normal deferring run (see update_force_honored).
+# ORW-406: "force" means "do not wait for the player to go idle", NOT "cut a turn": a forced run (and the web-side
+# force request) still waits, bounded by ORWELL_UPDATE_TURN_WAIT_SECONDS (default 120, max 300), for no player turn
+# to be in flight before it restarts. Emergencies only: `--force-now` (or ORWELL_UPDATE_FORCE_NOW=1) also skips that
+# turn wait and may cut a turn mid-reply. The mode used (normal|force|force-now) is logged on the invocation line.
 # Status: /run/orwell/update-deferred (root-owned; also the web Update page via update-status.json; also shown by `orwell-doctor.sh --status`). See deploy/orwell-live-game.sh.
 FORCE=0; [[ "${ORWELL_UPDATE_FORCE:-}" == "1" ]] && FORCE=1
+FORCE_NOW=0; [[ "${ORWELL_UPDATE_FORCE_NOW:-}" == "1" ]] && { FORCE_NOW=1; FORCE=1; }
 # --no-restart: do the full update (pull → rebuild → refresh deps → reconcile units) but SKIP the
 # final `systemctl restart`. Added for the composed Update + Reset tier (orwell-update-reset.sh),
 # which runs the update with restart suppressed and lets the OOBE reset perform the SINGLE final
@@ -60,6 +73,9 @@ for __a in "$@"; do
     --set-token)  SET_TOKEN=1 ;;
     --no-restart) NO_RESTART=1 ;;
     --force)      FORCE=1 ;;
+    --ignore-hold) export ORWELL_UPDATE_IGNORE_HOLD=1 ;;
+    --force-now)  FORCE=1; FORCE_NOW=1 ;;
+    --skip-ci-gate) SKIP_CI_GATE=1 ;;
   esac
 done
 CT_HOSTNAME_SET="${CT_HOSTNAME:+1}"   # explicit override disables the legacy-name fallback
@@ -71,24 +87,52 @@ CT_HOSTNAME="${CT_HOSTNAME:-orwell}"
 # tui_active is false and the plain-text prompts below run unchanged. The lib is searched beside
 # this file first, then the installed checkout, so even the pushed copy finds it.
 __here="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || true)"
-for __lib in "${__here}/orwell-tui.sh" /opt/orwell/deploy/orwell-tui.sh /opt/bbai/deploy/orwell-tui.sh; do
-  if [[ -n "${__lib:-}" && -r "$__lib" ]]; then . "$__lib"; break; fi
-done
+# ORW-484: this script runs as root, and the host bridge pushes it to /tmp (world-writable) in the container, so
+# "beside this file" is /tmp there. A library is sourced from beside this file ONLY when the file and its directory are
+# regular, non-symlink, owned by root (or by whoever runs this) and not other-writable (and, as root, not group-writable); /tmp (mode 1777) never
+# qualifies, so a file a local user plants at /tmp/orwell-live-game.sh is never sourced as root. The installed
+# checkout copies (a root-owned code tree) are the fallback and the normal source for the pushed copy.
+__lib_trusted() {
+  local f="$1" p m o
+  [[ -f "$f" && ! -L "$f" && -r "$f" ]] || return 1
+  for p in "$f" "$(dirname "$f")"; do
+    o="$(stat -c %u "$p" 2>/dev/null)" || return 1
+    [[ "$o" == "0" || "$o" == "$(id -u)" ]] || return 1
+    m="$(stat -c %a "$p" 2>/dev/null)" || return 1
+    (( (8#$m & 8#002) == 0 )) || return 1                                 # never writable by everyone (so never /tmp)
+    [[ "$(id -u)" != "0" ]] || (( (8#$m & 8#020) == 0 )) || return 1      # as root: nor by a group
+  done
+}
+__source_lib() {
+  local name="$1" d
+  for d in "$__here" /opt/orwell/deploy /opt/bbai/deploy; do
+    [[ -n "$d" ]] || continue
+    if [[ "$d" == "$__here" ]]; then __lib_trusted "${d}/${name}" || continue
+    else [[ -r "${d}/${name}" ]] || continue; fi
+    . "${d}/${name}"; return 0
+  done
+  return 1
+}
+__source_lib orwell-tui.sh || true
 type tui_active >/dev/null 2>&1 || tui_active() { return 1; }
 
 # ── live-game guard lib (ORW-206). Missing ⇒ the check is simply skipped (fail open: an update must never
 # be blocked by its own guard). Searched like the libs above, so the pushed /tmp copy finds it too.
-for __lg in "${__here}/orwell-live-game.sh" /opt/orwell/deploy/orwell-live-game.sh /opt/bbai/deploy/orwell-live-game.sh; do
-  if [[ -n "${__lg:-}" && -r "$__lg" ]]; then . "$__lg"; break; fi
-done
+__source_lib orwell-live-game.sh || true
+__source_lib orwell-deploy-hold.sh || true   # ORW-1145: the dev live-check deploy hold (data/.deploy-hold)
+
+# ORW-1074: a --force that no human typed (no terminal on stdin, not forwarded by our own bridge from one) is NOT a force.
+if [[ $FORCE -eq 1 ]] && type update_force_honored >/dev/null 2>&1 \
+   && [[ "$(update_force_honored 1 "$([[ -t 0 ]] && echo 1 || echo 0)" "${ORWELL_UPDATE_FORCE_FROM_TTY:-0}")" == downgraded ]]; then
+  echo "==> --force ignored: no terminal on stdin (a script/bot/ssh without -t). Running as a normal update that WAITS for the game to be idle; a human who must cut a live game uses a terminal (ssh -t)."
+  FORCE=0; FORCE_NOW=0
+fi
 
 # ── ops-progress lane: step-by-step progress to data/ops/<action>-status.json (sourced helper) ──
 # Lets the admin health page render a live timeline for THIS update (fetching → rebuilding →
 # refreshing deps → restarting → updated). Best-effort; missing helper ⇒ no-op stubs. The
 # in-container run is the one that does the work, so the steps fire there (the host bridge exits).
-for __pf in "${__here}/orwell-ops-progress.sh" /opt/orwell/deploy/orwell-ops-progress.sh /opt/bbai/deploy/orwell-ops-progress.sh; do
-  if [[ -n "${__pf:-}" && -r "$__pf" ]]; then . "$__pf"; break; fi
-done
+__source_lib orwell-ops-progress.sh || true
 type ops_progress_init >/dev/null 2>&1 || { ops_progress_init() { :; }; ops_progress_step() { :; }; ops_progress_done() { :; }; ops_progress_fail() { :; }; }
 
 # Interactive front door: with no action chosen and a TTY, offer the same actions as the flags.
@@ -166,12 +210,20 @@ if command -v pct >/dev/null 2>&1 && ! find_app >/dev/null 2>&1; then
   FWD_FLAG=""; [[ $ROLLBACK -eq 1 ]] && FWD_FLAG="--rollback"; [[ $SET_TOKEN -eq 1 ]] && FWD_FLAG="--set-token"
   [[ $NO_RESTART -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--no-restart"
   [[ $FORCE -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--force"
+  [[ $FORCE_NOW -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--force-now"
+  [[ "${ORWELL_UPDATE_IGNORE_HOLD:-0}" == 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--ignore-hold"
   # Live-game guard tunables ride along (digits only, so nothing can inject into the quoted string).
   FWD_LG=""
-  for __k in ORWELL_UPDATE_IDLE_MINUTES ORWELL_UPDATE_MAX_DEFER_MINUTES ORWELL_UPDATE_DEFER_POLL_SECONDS; do
-    [[ "${!__k:-}" =~ ^[0-9]+$ ]] && FWD_LG="${FWD_LG} ${__k}='${!__k}'"
+  for __k in ORWELL_UPDATE_IDLE_MINUTES ORWELL_UPDATE_MAX_DEFER_MINUTES ORWELL_UPDATE_DEFER_POLL_SECONDS ORWELL_UPDATE_TURN_WAIT_SECONDS ORWELL_UPDATE_WARM_WAIT_SECONDS ORWELL_UPDATE_LOCK_WAIT; do
+    [[ "${!__k:-}" =~ ^[0-9]+$ ]] || continue
+    # The wait bounds are capped (24 h): a huge value would make flock fail and be reported as "another update is running".
+    case "$__k" in ORWELL_UPDATE_TURN_WAIT_SECONDS|ORWELL_UPDATE_WARM_WAIT_SECONDS|ORWELL_UPDATE_LOCK_WAIT)
+      __v="${!__k}"; __v="${__v#"${__v%%[!0]*}"}"; __v="${__v:-0}"   # ORW-465: leading zeros do not count against the length ("000000090" is 90)
+      if (( ${#__v} > 6 )) || (( 10#$__v > 86400 )); then echo "==> ${__k}=${__v} ignored (more than 86400); the default applies"; continue; fi ;;
+    esac
+    case "$__k" in ORWELL_UPDATE_TURN_WAIT_SECONDS|ORWELL_UPDATE_WARM_WAIT_SECONDS|ORWELL_UPDATE_LOCK_WAIT) FWD_LG="${FWD_LG} ${__k}='${__v}'" ;; *) FWD_LG="${FWD_LG} ${__k}='${!__k}'" ;; esac
   done
-  FWD_ENV="export ${APP_DIR_EXPLICIT:+APP_DIR='${APP_DIR_EXPLICIT}' }BRANCH='${BRANCH}' REF='${REF}'${FWD_LG};"
+  FWD_ENV="export ${APP_DIR_EXPLICIT:+APP_DIR='${APP_DIR_EXPLICIT}' }BRANCH='${BRANCH}' REF='${REF}'$([[ $SKIP_CI_GATE -eq 1 ]] && echo " ORWELL_UPDATE_SKIP_CI_GATE='1'")${FWD_LG}$([[ $FORCE -eq 1 ]] && echo " ORWELL_UPDATE_FORCE_FROM_TTY='1'");"
   if [[ -n "${BASH_SOURCE[0]:-}" && -r "${BASH_SOURCE[0]:-}" ]]; then
     TMP_UPDATE="$(mktemp /tmp/orwell-update-XXXXXX.sh)"
     cp "${BASH_SOURCE[0]}" "$TMP_UPDATE"
@@ -195,6 +247,14 @@ fi
 # ── In-container (or direct) update ────────────────────────────────────────────────────────────
 APP_DIR="$(find_app || true)"; APP_DIR="${APP_DIR:-/opt/orwell}"
 
+# ORW-229: onnxruntime-node's postinstall downloads its GPU (CUDA / TensorRT) execution providers from nuget on
+# every `npm ci` (about 45 s of a 55 s install on the dev box). The engine never loads them: fastembed runs
+# onnxruntime on the CPU, and the CPU runtime ships inside the npm package. So every npm ci / npm install this
+# script runs (build, build-tools restore, revert, rollback) skips that download; an operator's explicit value
+# still wins. Proven on the dev box: after a clean `npm ci` with the skip the engine boots with fastembed and
+# `orwell-doctor.sh --status` reports `embeddings: provider=fastembed, degraded=false`. (Same in orwell-install.sh.)
+export ONNXRUNTIME_NODE_INSTALL="${ONNXRUNTIME_NODE_INSTALL:-skip}"
+
 # ── ORW-206: don't restart the app in the middle of a live game. Runs BEFORE the update lock on purpose:
 # a deferred run holds nothing, so `--force`, --rollback and a manual run are never blocked behind it.
 # Only a plain update is guarded: --rollback / --set-token are operator actions, and --no-restart is the
@@ -207,9 +267,84 @@ update_defer_notify() {
   fi
   ops_progress_step 0 "$1"
 }
-update_defer_cancelled() { [[ -n "${__UD_PROGRESS:-}" ]] && ops_progress_fail "update deferral was cancelled before it started" || true; }
+update_defer_cancelled() {
+  if [[ -n "${__UD_PROGRESS:-}" ]]; then
+    if declare -F ops_progress_cancel >/dev/null; then ops_progress_cancel "update deferral was cancelled before it started; nothing was changed"
+    else ops_progress_fail "update deferral was cancelled before it started"; fi
+  fi
+  RUN_RESULT=cancelled; RUN_DEFER_S=$(( $(date +%s) - RUN_T0 )); ops_run_record 0
+  return 0
+}
+# ORW-398: who/how this run started, in the ops update log (a deferred run is otherwise anonymous there).
+# Flags only: tokens travel in the environment, never argv.
+ops_log_invocation() {
+  local log="${APP_DIR%/}/data/ops-update.log"
+  { printf '== orwell-update.sh invoked %s: user=%s uid=%s ssh=%s argv=[%s] force=%s mode=%s rollback=%s set-token=%s no-restart=%s ref=%s pid=%s ==\n' \
+      "$(date -Is)" "$(id -un 2>/dev/null || echo '?')" "$(id -u)" "${SSH_CONNECTION:-none}" "$*" \
+      "$FORCE" "$([[ $FORCE_NOW -eq 1 ]] && echo force-now || { [[ $FORCE -eq 1 ]] && echo force || echo normal; })" "$ROLLBACK" "$SET_TOKEN" "$NO_RESTART" "${REF:-none}" "$$"
+  } >> "$log" 2>/dev/null || true
+}
+# ORW-1048: every run (any entry point: web trigger, ssh, pinned ref) leaves ONE complete, timestamped record in ops-update.log:
+# ref from and to, result, deferral and revert. Written by the EXIT trap, so a run killed mid-way still records itself.
+# The run's own output is also copied into the log when it is not already going there (a run started by hand over ssh).
+RUN_T0="$(date +%s)"; RUN_RESULT=""; RUN_REVERT="none"; RUN_DEFER_S=0; RUN_RECORDED=0
+RUN_FROM="$(git -C "${APP_DIR}" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+ops_run_tee_output() {
+  local log="${APP_DIR%/}/data/ops-update.log"
+  [[ -e "$log" ]] || return 0
+  [[ /proc/self/fd/1 -ef "$log" || /proc/self/fd/2 -ef "$log" ]] && return 0
+  command -v tee >/dev/null 2>&1 || return 0
+  exec > >(tee -a -p "$log") 2> >(tee -a -p "$log" >&2) || true   # stdout and stderr stay separate streams
+}
+ops_run_record() {
+  [[ "$RUN_RECORDED" -eq 0 ]] || return 0
+  RUN_RECORDED=1
+  local rc="${1:-0}" log="${APP_DIR%/}/data/ops-update.log" res="$RUN_RESULT" to deferral=none
+  [[ -n "$res" ]] || { [[ "$rc" -eq 0 ]] && res=ok || res=failed; }
+  to="$(git -C "${APP_DIR}" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+  if [[ "${UPDATE_WAIT_OVERDUE:-0}" == 1 ]]; then deferral=overdue-waited
+  elif [[ "${UPDATE_WAIT_DEFERRED:-0}" == 1 || "$RUN_DEFER_S" -gt 0 ]]; then deferral=waited; fi
+  [[ "$res" == cancelled ]] && deferral=cancelled
+  { printf '== orwell-update.sh run record %s: result=%s exit=%s from=%s to=%s requested_ref=%s deferral=%s deferred_seconds=%s revert=%s duration_seconds=%s pid=%s ==\n' \
+      "$(date -Is)" "$res" "$rc" "$RUN_FROM" "$to" "${REF:-branch-tip}" "$deferral" "$RUN_DEFER_S" "$RUN_REVERT" "$(( $(date +%s) - RUN_T0 ))" "$$"
+  } >> "$log" 2>/dev/null || true
+}
+ops_run_record_exit() { local rc=$?; ops_run_record "$rc"; exit "$rc"; }
+# The helper sourced above may be the OLDER installed copy (a host-pushed first update): give the newer helpers a safe stand-in.
+declare -F update_fe_db_path >/dev/null || update_fe_db_path() { printf '%s' "$3"; }
+declare -F _update_abs_path >/dev/null || _update_abs_path() { local p="$1"; [[ -n "$p" && "$p" != /* ]] && p="$(pwd)/${p#./}"; printf '%s' "$p"; }
+ops_log_invocation "$@"
+ops_run_tee_output
+trap ops_run_record_exit EXIT
+__UD_WAITED=0; __UD_SUPERSEDED=0
+# ORW-1145: a dev live check holds the deploy (data/.deploy-hold, bounded: see deploy/orwell-deploy-hold.sh). A held run changes nothing and exits 0.
+if [[ $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && "${ORWELL_UPDATE_IGNORE_HOLD:-0}" != 1 ]] && type update_deploy_hold_active >/dev/null 2>&1; then
+  if __hold_until="$(update_deploy_hold_active "${APP_DIR}/data/.deploy-hold")"; then
+    echo "==> deploy HELD until ${__hold_until} (a live check holds this box: data/.deploy-hold). Nothing was changed; the next update after the hold ends deploys the tip. Skip the hold: bash orwell-update.sh --ignore-hold"
+    exit 0
+  fi
+fi
 if [[ $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && $NO_RESTART -eq 0 ]] && type update_wait_for_idle_game >/dev/null 2>&1; then
-  update_wait_for_idle_game "${ORWELL_FE_DATA_DIR:-${APP_DIR}/frontend/data}/app.db" "${APP_DIR%/}/data/ops" "$FORCE" "${APP_DIR}/data/.env"
+  __ud_rc=0; __ud_superseded=0
+  update_wait_for_idle_game "$(update_fe_db_path "$APP_DIR" "${APP_DIR}/data/.env" "${ORWELL_FE_DATA_DIR:-${APP_DIR}/frontend/data}/app.db")" "${APP_DIR%/}/data/ops" "$FORCE" "${APP_DIR}/data/.env" || __ud_rc=$?
+  if [[ $__ud_rc -eq 10 ]]; then
+    # ORW-398/406: a later run went ahead. It may have FAILED and reverted, so do not assume it did this update:
+    # the under-lock check below exits only if HEAD is at the requested ref AND the services were restarted on it.
+    echo "==> a later update run went ahead; checking under the lock that it finished this update"
+    __ud_rc=0; __ud_superseded=1; __UD_SUPERSEDED=1
+  fi
+  trap ops_run_record_exit EXIT   # the wait cleared its own EXIT trap; the run record must still be written
+  [[ "${UPDATE_WAIT_DEFERRED:-0}" == 1 ]] && RUN_DEFER_S=$(( $(date +%s) - RUN_T0 ))
+  [[ $__ud_rc -eq 0 ]] || exit "$__ud_rc"
+  # ORW-488: a --rollback that ran while this update was deferred is an operator decision to leave the tip it rejected: a waiter that
+  # wakes up must not fetch and redeploy that tip (the under-lock "already at the ref" check would fail, HEAD being the rolled-back commit).
+  if [[ $__ud_superseded -eq 1 ]] && type update_superseded_by_rollback >/dev/null 2>&1 && update_superseded_by_rollback; then
+    echo "==> a --rollback ran after this update was deferred; not redeploying the tip it rejected. Run the update again to deploy."
+    exit 0
+  fi
+  # A run that actually waited (or was superseded) must not redo work another run finished (checked after the lock, below). A run that never deferred
+  # (--force, an idle game, no signal) keeps the full update and reconcile even when HEAD already equals the target (review of #2689).
+  if [[ "${UPDATE_WAIT_DEFERRED:-0}" == 1 || $__ud_superseded -eq 1 ]]; then __UD_WAITED=1; fi
 fi
 
 # ── ONE shared lock for every run in this tree: the web Update, Update + Reset, a manual update,
@@ -221,7 +356,7 @@ fi
 # lock across BOTH its phases and runs this script as a child — hands the open fd down via
 # ORWELL_UPDATE_LOCK_FD, and an inherited fd is honoured only when it really is this lock file (a stale
 # exported variable cannot bypass the lock). Non-blocking by design: a second run refuses (75) rather
-# than queueing a redundant build; it never touches the running run's ops status. Released when the
+# than queueing a redundant build (except a deferred run that woke after a later run went ahead: it waits, bounded); it never touches the running run's ops status. Released when the
 # process exits (the fd dies with it). orwell-update-reset.sh takes the same file — keep them in sync.
 UPDATE_LOCK="${ORWELL_UPDATE_LOCK:-/run/orwell-update.lock}"
 acquire_update_lock() {
@@ -236,7 +371,19 @@ acquire_update_lock() {
   command -v flock >/dev/null 2>&1 || { echo "ERROR: flock (util-linux) is required to serialize updates." >&2; exit 1; }
   exec {ORWELL_UPDATE_LOCK_FD}>>"$UPDATE_LOCK" \
     || { echo "ERROR: cannot open the update lock ${UPDATE_LOCK}." >&2; exit 1; }
-  if ! flock -n "$ORWELL_UPDATE_LOCK_FD"; then
+  # A deferred run that was told a later run went ahead (__UD_SUPERSEDED=1: the rc-10 path only, never a run that merely waited or never deferred) must WAIT for that run to finish: the under-lock check below then decides whether
+  # the later run really did this update. Failing fast here (75) would drop the update if the later run failed and reverted (review of #2702).
+  # Every other run stays non-blocking. The wait is bounded (ORWELL_UPDATE_LOCK_WAIT seconds, default 3600).
+  local _flock_args=(-n)
+  if [[ "${__UD_SUPERSEDED:-0}" == 1 ]]; then
+    local _w="${ORWELL_UPDATE_LOCK_WAIT:-3600}"
+    [[ "$_w" =~ ^[0-9]+$ ]] && { _w="${_w#"${_w%%[!0]*}"}"; _w="${_w:-0}"; }   # ORW-465: leading zeros do not count against the length
+    if ! [[ "$_w" =~ ^[0-9]{1,6}$ ]] || (( 10#$_w > 86400 )); then echo "==> ORWELL_UPDATE_LOCK_WAIT=${ORWELL_UPDATE_LOCK_WAIT:-} ignored (not 0 to 86400); using 3600"; _w=3600; fi
+    _w=$((10#$_w))
+    _flock_args=(-w "$_w")
+    echo "==> waiting (up to ${_w}s) for the run that holds the update lock, then re-checking whether it finished this update"
+  fi
+  if ! flock "${_flock_args[@]}" "$ORWELL_UPDATE_LOCK_FD"; then
     echo "ERROR: another orwell update / rollback / Update + Reset is already running in this tree (lock ${UPDATE_LOCK})." >&2
     echo "       Refusing to run two at once. Watch it with: tail -f ${APP_DIR}/data/ops-update.log — then retry." >&2
     exit 75
@@ -244,6 +391,11 @@ acquire_update_lock() {
   export ORWELL_UPDATE_LOCK_FD
 }
 acquire_update_lock
+# ORW-488: EVERY run that takes the lock writes a fresh run token, so a deferred update sees that something else changed the box. A plain
+# update already wrote one when it went ahead of the wait; the runs that skip the wait (--rollback, --set-token, --no-restart) write theirs here.
+if [[ $ROLLBACK -eq 1 || $SET_TOKEN -eq 1 || $NO_RESTART -eq 1 ]] && type update_run_supersede >/dev/null 2>&1; then
+  update_run_supersede "$([[ $ROLLBACK -eq 1 ]] && echo rollback || true)" || true
+fi
 
 # Service names follow the install: prefer orwell-*, fall back to the legacy bbai-* units when
 # that's what is registered (a container provisioned before the rename).
@@ -314,14 +466,15 @@ if [[ "$SET_TOKEN" -eq 1 ]]; then
   # Rotate in place: drop any previous GIT_TOKEN line, then append the new one. The temp file holds
   # the token, so it is removed on any exit.
   TMP_ENV="$(mktemp "${APP_DIR}/data/.env.XXXXXX")"
-  trap 'rm -f "$TMP_ENV"' EXIT
+  # ORW-1048: the temp-file cleanup must not displace the run record: the trap removes the file, then records.
+  trap 'rm -f "$TMP_ENV"; ops_run_record_exit' EXIT
   trap 'exit 130' INT TERM
   grep -v '^GIT_TOKEN=' "$ENV_FILE" > "$TMP_ENV" || true
   printf 'GIT_TOKEN=%s\n' "$TOKEN" >> "$TMP_ENV"
   chmod 600 "$TMP_ENV"
   chown --reference="$OWNER_REF" "$TMP_ENV" 2>/dev/null || true
   mv "$TMP_ENV" "$ENV_FILE"
-  trap - EXIT
+  trap ops_run_record_exit EXIT
   wire_credential_helper
   echo "==> deploy token saved to ${ENV_FILE} and git credential helper wired."
   echo "    Rotation: re-run 'orwell-update.sh --set-token' (fine-grained PATs cap at one year)."
@@ -347,6 +500,94 @@ install_frontend_deps() {   # cwd = frontend/
   else
     ./.venv/bin/pip install -q -r requirements.txt
   fi
+}
+
+# ORW-1459 — the CI gate. ci_gate_state <sha> prints green | running | failed:<conclusion> | none | unknown:<why>. Only `green` (the newest
+# `ci-gate` check run on that commit completed with conclusion success) lets a commit deploy; every other word, including an API error or
+# a token that may not read checks (HTTP 403/404), means NOT green. The token goes to curl on stdin (never argv, never printed).
+ci_gate_api() {   # <path> -> the body on stdout; on any HTTP/network failure returns 1 and prints "ERR <what>" instead
+  local tok="${GIT_TOKEN:-}" out rc code body anon=0
+  [[ -n "$tok" ]] || tok="$(sed -n 's/^GIT_TOKEN=//p' "${APP_DIR}/data/.env" 2>/dev/null | tail -1)"
+  [[ -n "$tok" ]] || anon=1          # no token: go anonymous at once (the repo is public)
+  while :; do
+    if [[ $anon -eq 1 ]]; then tok=""; fi
+    out="$( { [[ -z "$tok" ]] || printf 'header = "Authorization: Bearer %s"\n' "$tok"; } | curl -sS -K - --max-time 20 \
+        -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -w '\n%{http_code}' \
+        "${ORWELL_CI_API:-https://api.github.com}$1" 2>/dev/null)"; rc=$?
+    code="${out##*$'\n'}"; body="${out%$'\n'*}"
+    # A rejected token (401 Bad credentials, or 403) says nothing about the commit: ask again with no token; the public repo answers.
+    if [[ $anon -eq 0 && ( "$code" == "401" || "$code" == "403" ) ]]; then anon=1; continue; fi
+    break
+  done
+  if [[ $rc -eq 0 && "$code" == "200" ]]; then printf '%s' "$body"; return 0; fi
+  if [[ "$code" == "429" || ( "$code" == "403" && "$body" == *[Rr]ate\ limit* ) ]]; then
+    printf 'ERR HTTP %s: the GitHub API rate limit is exhausted (anonymous calls are limited to 60 an hour per address); retry later' "$code"
+  else
+    printf 'ERR HTTP %s (curl rc %s)' "${code:-none}" "$rc"
+  fi
+  return 1
+}
+ci_gate_repo() { printf '%s' "${ORWELL_CI_REPO:-$(git -C "$APP_DIR" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"; }
+ci_gate_state() {
+  local repo body; repo="$(ci_gate_repo)"
+  [[ -n "$repo" ]] || { echo "unknown:no repository"; return 0; }
+  body="$(ci_gate_api "/repos/${repo}/commits/$1/check-runs?check_name=ci-gate&filter=latest&per_page=10")" \
+    || { echo "unknown:${body#ERR } reading the ci-gate check"; return 0; }
+  printf '%s' "$body" | python3 -c '
+import json, sys
+try:
+    runs = json.load(sys.stdin).get("check_runs") or []
+except Exception:
+    print("unknown:unreadable reply"); sys.exit(0)
+runs = [r for r in runs if r.get("name") == "ci-gate"]
+if not runs:
+    print("none"); sys.exit(0)
+r = max(runs, key=lambda x: (x.get("started_at") or "", x.get("id") or 0))
+if r.get("status") != "completed":
+    print("running")
+elif r.get("conclusion") == "success":
+    print("green")
+else:
+    print("failed:%s" % (r.get("conclusion") or "unknown"))
+' 2>/dev/null || echo "unknown:parser failed"
+}
+# Sets TARGET to the newest green commit on BRANCH, or returns 1 with a plain message naming the tip and its CI state.
+ci_gate_refuse() { UPDATE_REFUSED="refusing to update: $1"; echo "ERROR: ${UPDATE_REFUSED}" >&2; }
+ci_gate_pick() {
+  local repo list sha st tip="" tip_st="" depth="${ORWELL_CI_GATE_DEPTH:-15}" seen=0
+  if [[ -n "${CI_GATE_PICKED:-}" ]]; then   # the early already-live check picked it; do not spend more API calls
+    git -C "$APP_DIR" fetch --depth 1 origin "$CI_GATE_PICKED" || { echo "ERROR: cannot fetch the green commit ${CI_GATE_PICKED}" >&2; return 1; }
+    TARGET="$(git -C "$APP_DIR" rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)"; [[ -n "$TARGET" ]]; return
+  fi
+  repo="$(ci_gate_repo)"
+  if list="$(ci_gate_api "/repos/${repo}/commits?sha=${BRANCH}&per_page=${depth}")"; then
+    list="$(printf '%s' "$list" | python3 -c 'import json,sys
+for c in json.load(sys.stdin): print(c["sha"])' 2>/dev/null)" || list="ERR unreadable reply"
+  fi
+  if [[ -z "$list" || "$list" == ERR* ]]; then
+    ci_gate_refuse "cannot list the recent ${BRANCH} commits to check their CI (${list#ERR }). An unknown CI state is never treated as green. Run with --skip-ci-gate (or ORWELL_UPDATE_SKIP_CI_GATE=1) to override on purpose, or REF=<sha> to pin."
+    return 1
+  fi
+  for sha in $list; do
+    st="$(ci_gate_state "$sha")"
+    if [[ $seen -eq 0 ]]; then tip="$sha"; tip_st="$st"; seen=1; fi
+    echo "==> ci-gate ${sha:0:12}: ${st}"
+    case "$st" in
+      green)
+        if [[ "$sha" != "$tip" ]]; then
+          echo "==> the ${BRANCH} tip ${tip:0:12} is not green (ci-gate: ${tip_st}); deploying the newest green commit ${sha:0:12} instead"
+        fi
+        git -C "$APP_DIR" fetch --depth 1 origin "$sha" || { echo "ERROR: cannot fetch the green commit ${sha}" >&2; return 1; }
+        TARGET="$(git -C "$APP_DIR" rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)"
+        [[ -n "$TARGET" ]] || return 1
+        CI_GATE_PICKED="$TARGET"
+        return 0 ;;
+      unknown:*) ci_gate_refuse "cannot verify the CI state of ${sha:0:12} (${st#unknown:}). An unknown CI state is never treated as green. Override on purpose with --skip-ci-gate or ORWELL_UPDATE_SKIP_CI_GATE=1, or pin REF=<sha>."
+                 return 1 ;;
+    esac
+  done
+  ci_gate_refuse "no green ci-gate among the last ${depth} ${BRANCH} commits. The tip ${tip:0:12} has ci-gate state: ${tip_st}. Wait for CI, or override on purpose with --skip-ci-gate / ORWELL_UPDATE_SKIP_CI_GATE=1, or pin REF=<sha>."
+  return 1
 }
 
 # Sets TARGET to what to reset to. `git fetch origin <tag>` lands the ref in FETCH_HEAD ONLY (no local
@@ -378,7 +619,107 @@ fetch_target() {
     echo "==> REF ${REF} -> ${TARGET}"
   else
     git -C "$APP_DIR" fetch --depth 1 origin "$BRANCH"
-    TARGET="origin/${BRANCH}"
+    if [[ $SKIP_CI_GATE -eq 1 ]]; then
+      echo "WARNING: CI GATE OVERRIDDEN (--skip-ci-gate / ORWELL_UPDATE_SKIP_CI_GATE=1): deploying origin/${BRANCH} ($(git -C "$APP_DIR" rev-parse --short=12 "origin/${BRANCH}" 2>/dev/null || echo '?')) without checking its ci-gate." >&2
+      TARGET="origin/${BRANCH}"
+    else
+      ci_gate_pick || return 1
+    fi
+  fi
+}
+
+# ORW-1473: how the target commit relates to what is deployed (the checkout HEAD). Prints one word:
+#   same     the target IS the deployed commit
+#   behind   the target is an ANCESTOR of the deployed commit (the deployed one contains it: an update to it would move prod back)
+#   ahead    the deployed commit is an ancestor of the target (a normal forward update)
+#   unknown  neither (diverged), or the history needed to tell is not in the checkout. Never treated as "behind".
+# The checkout is shallow, so an ancestry question needs both histories deepened first (bounded: ORWELL_UPDATE_ANCESTRY_DEPTH, default 300).
+update_target_relation() {   # $1 = the full target sha
+  local t="$1" h d
+  h="$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" || { echo unknown; return 0; }
+  [[ -n "$t" ]] || { echo unknown; return 0; }
+  [[ "$t" == "$h" ]] && { echo same; return 0; }
+  d="${ORWELL_UPDATE_ANCESTRY_DEPTH:-300}"; [[ "$d" =~ ^[0-9]{1,5}$ ]] || d=300
+  if [[ "$(git -C "$APP_DIR" rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+    git -C "$APP_DIR" fetch -q --depth="$d" origin "$h" >/dev/null 2>&1 || true
+    git -C "$APP_DIR" fetch -q --depth="$d" origin "$t" >/dev/null 2>&1 || true
+  elif ! git -C "$APP_DIR" cat-file -e "${t}^{commit}" 2>/dev/null; then
+    git -C "$APP_DIR" fetch -q origin "$t" >/dev/null 2>&1 || true   # a full clone that does not hold the target yet
+  fi
+  if git -C "$APP_DIR" merge-base --is-ancestor "$t" "$h" 2>/dev/null; then echo behind
+  elif git -C "$APP_DIR" merge-base --is-ancestor "$h" "$t" 2>/dev/null; then echo ahead
+  else echo unknown; fi
+  return 0
+}
+
+# ── Release version (decision record 0026): day-numbered version MAJOR.DAY.N, computed HERE from enough real
+# history and stamped into frontend/BUILD_INFO.json, which the app reports on /api/version. The checkout is
+# shallow (--depth 1), so N (the commit's position among main's first-parent commits that day) needs the day's
+# history fetched first: widen --shallow-since until an earlier day is visible, last resort --unshallow.
+# Fail open like the other guards: no python3 / no git history => no stamp, the app falls back (never blocks an update).
+ORWV_TMP=""
+release_tool() {   # the version module OF THE TARGET commit (the checkout still holds the old one until the reset)
+  [[ -n "$ORWV_TMP" && -s "$ORWV_TMP" ]] && return 0
+  command -v python3 >/dev/null 2>&1 || return 1
+  ORWV_TMP="$(mktemp /tmp/orwell-version.XXXXXX.py)" || return 1
+  if ! git -C "$APP_DIR" show "$1:frontend/src/orwell_version.py" > "$ORWV_TMP" 2>/dev/null; then
+    rm -f "$ORWV_TMP"; ORWV_TMP=""; return 1
+  fi
+}
+release_cleanup() { [[ -z "$ORWV_TMP" ]] || rm -f "$ORWV_TMP"; ORWV_TMP=""; }
+# release_compute <rev>: prints the JSON record, deepening history as needed. rc 0 exact, 1 unavailable.
+release_compute() {
+  local rev="$1" days json rc
+  release_tool "$rev" || return 1
+  for days in 2 7 31 366 unshallow; do
+    json="$(python3 "$ORWV_TMP" compute "$APP_DIR" "$rev" 2>/dev/null)" && rc=0 || rc=$?
+    [[ $rc -eq 0 ]] && { printf '%s' "$json"; return 0; }
+    [[ "$(git -C "$APP_DIR" rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]] || break
+    if [[ "$days" == "unshallow" ]]; then
+      git -C "$APP_DIR" fetch --unshallow origin >/dev/null 2>&1 || break
+    else
+      git -C "$APP_DIR" fetch --shallow-since="$(date -u -d "-${days} days" +%Y-%m-%dT%H:%M:%SZ)" origin "${BRANCH}" >/dev/null 2>&1 || true
+    fi
+  done
+  return 1
+}
+# Plan the release before anything is touched: print version + the PRs merged since the build that is live now,
+# and refuse a version LOWER than the live one unless this is an explicit rollback / pin / ORWELL_ALLOW_DOWNGRADE=1.
+release_plan() {
+  local rev="$1" json new live live_v cmp
+  REL_JSON=""
+  json="$(release_compute "$rev")" || { echo "NOTE: release version not computed (no python3 or no usable history) — the app derives it itself."; return 0; }
+  REL_JSON="$json"
+  new="$(printf '%s' "$json" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')"
+  live="$(python3 "$ORWV_TMP" live "$APP_DIR" 2>/dev/null)"; live_v="${live%% *}"
+  echo "==> release ${new} (commit ${rev})${live_v:+ — live is ${live_v}}"
+  if [[ -n "$live_v" ]]; then
+    cmp="$(python3 "$ORWV_TMP" cmp "$new" "$live_v" 2>/dev/null || true)"
+    if [[ "$cmp" == "-1" ]]; then
+      if [[ $ROLLBACK -eq 1 || -n "${REF:-}" || "${ORWELL_ALLOW_DOWNGRADE:-}" == "1" ]]; then
+        echo "NOTE: ${new} is LOWER than the live ${live_v} — allowed (explicit rollback / pinned REF / ORWELL_ALLOW_DOWNGRADE=1)."
+      else
+        echo "ERROR: refusing to deploy ${new}: it is LOWER than the live ${live_v}. Use --rollback, REF=<sha>, or ORWELL_ALLOW_DOWNGRADE=1 if this is intended." >&2
+        return 1
+      fi
+    fi
+  fi
+  echo "==> merged since ${live_v:-the previous build}:"
+  if git -C "$APP_DIR" cat-file -e "${PREV_SHA}^{commit}" 2>/dev/null && git -C "$APP_DIR" merge-base --is-ancestor "$PREV_SHA" "$rev" 2>/dev/null; then
+    git -C "$APP_DIR" log --first-parent --format='    %s' "${PREV_SHA}..${rev}" | head -60
+  else
+    echo "    (the previous build is not an ancestor in the fetched history — no notes)"
+  fi
+}
+# Write the stamp for the checkout now at HEAD (best effort; no stamp => the app falls back by itself).
+release_stamp() {
+  local out="${APP_DIR}/frontend/BUILD_INFO.json"
+  release_compute HEAD >/dev/null || { rm -f "$out"; return 0; }   # deepens the history until N is exact
+  if python3 "$ORWV_TMP" write "$APP_DIR" HEAD "$out" >/dev/null 2>&1; then
+    chmod 644 "$out" 2>/dev/null || true
+    echo "==> stamped $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' "$out") into frontend/BUILD_INFO.json"
+  else
+    rm -f "$out"   # history too shallow to be exact: never leave a stamp that belongs to another commit
   fi
 }
 
@@ -453,9 +794,25 @@ engine_inputs_fp() {
   { node -v || true; npm -v || true; awk -F'\t' -v re="$_ENGINE_NOT_INPUTS" '$2 !~ re' <<<"$tree"; } 2>/dev/null | _fp_sum
 }
 # What `npm ci` itself consumes, plus this updater's own text (how it installs).
+# The npm environment and config that change what an install produces: npm_config_* / NPM_CONFIG_* (registry,
+# omit/include, ignore-scripts, ...), ONNXRUNTIME_NODE_INSTALL*, NODE_ENV, and the user + global npmrc files.
+# Only ever hashed (an npmrc or an npm_config_ value can hold a registry token). Computed once per run.
+_NPM_ENV_FP=""
+npm_env_fp() {
+  local f
+  if [[ -z "$_NPM_ENV_FP" ]]; then
+    _NPM_ENV_FP="$( {
+      env | LC_ALL=C grep -E '^(npm_config_|NPM_CONFIG_|ONNXRUNTIME_NODE_INSTALL|NODE_ENV=)' | LC_ALL=C sort || true
+      for f in "${HOME:-/root}/.npmrc" "$(npm config get userconfig 2>/dev/null || true)" "$(npm config get globalconfig 2>/dev/null || true)"; do
+        if [[ -n "$f" && -f "$f" ]]; then printf 'npmrc %s %s\n' "$f" "$(_fp_sum < "$f")"; fi
+      done
+    } 2>/dev/null | _fp_sum )"
+  fi
+  printf '%s' "$_NPM_ENV_FP"
+}
 engine_deps_fp() {
   local tree; tree="$(git -C "$APP_DIR" ls-tree HEAD -- package.json package-lock.json npm-shrinkwrap.json patches .npmrc 2>/dev/null)" || { echo none; return 0; }
-  { node -v || true; npm -v || true; printf 'updater=%s\n%s\n' "$__UPDATER_FP" "$tree"; } 2>/dev/null | _fp_sum
+  { node -v || true; npm -v || true; printf 'updater=%s\nnpmenv=%s\n%s\n' "$__UPDATER_FP" "$(npm_env_fp)" "$tree"; } 2>/dev/null | _fp_sum
 }
 # What install_frontend_deps consumes, plus the venv's interpreter and this updater's own text.
 frontend_deps_fp() {
@@ -466,23 +823,36 @@ frontend_deps_fp() {
 # classic markdown module /play imports through its `@classic` alias), plus node + npm and this updater's text.
 play_inputs_fp() {
   local tree; tree="$(git -C "$APP_DIR" ls-tree HEAD -- frontend/web frontend/static/js 2>/dev/null)" || { echo none; return 0; }
-  { node -v || true; npm -v || true; printf 'updater=%s\n%s\n' "$__UPDATER_FP" "$tree"; } 2>/dev/null | _fp_sum
+  { node -v || true; npm -v || true; printf 'updater=%s\nnpmenv=%s\n%s\n' "$__UPDATER_FP" "$(npm_env_fp)" "$tree"; } 2>/dev/null | _fp_sum
 }
-engine_tree_witness() {
-  local f="${APP_DIR}/node_modules/.package-lock.json"
-  if [[ -f "$f" && ! -L "$f" ]]; then _fp_sum < "$f"; else echo none; fi
+# ORW-498: the same inputs WITHOUT the updater's own text: what a --rollback matches a kept build on (the new updater's hash can never equal the old one's).
+play_source_fp() {
+  local tree; tree="$(git -C "$APP_DIR" ls-tree HEAD -- frontend/web frontend/static/js 2>/dev/null)" || { echo none; return 0; }
+  { node -v || true; npm -v || true; printf 'npmenv=%s\n%s\n' "$(npm_env_fp)" "$tree"; } 2>/dev/null | _fp_sum
+}
+# Every entry under a tree: directories by name, files and links by name + size + mtime (+ link target), so a file
+# edited in place shows even when npm's / pip's own records stay the same. Bytecode caches are not package content.
+_tree_listing() {
+  find "$1" -xdev -name __pycache__ -prune -o -type d -printf 'd %P\n' -o ! -name '*.pyc' -printf '%y %P %s %T@ %l\n' 2>/dev/null \
+    | LC_ALL=C sort
+}
+engine_tree_witness() {   # npm's hidden lockfile (rewritten by every npm ci / install / prune) + the whole tree
+  local d="${APP_DIR}/node_modules"
+  if [[ -f "${d}/.package-lock.json" && ! -L "${d}/.package-lock.json" ]]; then
+    { _fp_sum < "${d}/.package-lock.json"; _tree_listing "$d"; } | _fp_sum
+  else
+    echo none
+  fi
 }
 dist_witness() {
   local d="${APP_DIR}/dist"
   if [[ -f "${d}/main.js" && -f "${d}/embedWorker.js" ]]; then cat "${d}/main.js" "${d}/embedWorker.js" | _fp_sum; else echo none; fi
 }
-frontend_tree_witness() {   # the installed distributions (name + version) in the venv's site-packages
-  local sp f
+frontend_tree_witness() {   # the venv's site-packages: installed distributions and every package file
+  local sp
   for sp in "${APP_DIR}/frontend/.venv/lib"/python*/site-packages; do
     [[ -d "$sp" ]] || continue
-    for f in "$sp"/*.dist-info "$sp"/*.egg-info; do
-      if [[ -e "$f" ]]; then printf '%s\n' "${f##*/}"; fi
-    done | LC_ALL=C sort | _fp_sum
+    _tree_listing "$sp" | _fp_sum
     return 0
   done
   echo none
@@ -533,16 +903,56 @@ write_deps_stamp() {
 # inputs (PLAY_STAMP).
 play_build_fp() {   # the inputs fingerprint a /play build dir was made from; "" unless it is a complete build
   [[ -f "${1}/index.html" && -f "${1}/${PLAY_STAMP}" && ! -L "${1}/${PLAY_STAMP}" ]] || return 0
+  # ORW-497: believed only when the dir and its stamp belong to whoever runs this updater (root) and no group/other can write them
+  _owned_by_us "$1" && _owned_by_us "${1}/${PLAY_STAMP}" || return 0
   head -c 64 "${1}/${PLAY_STAMP}" | tr -cd '0-9a-f'
 }
+play_build_src_fp() {   # ORW-498: the SOURCE fingerprint kept beside the stamp (no updater text in it), under the same trust rule; "" for a build without one
+  [[ -n "$(play_build_fp "$1")" && -f "${1}/${PLAY_STAMP}.src" ]] || return 0
+  _owned_by_us "${1}/${PLAY_STAMP}.src" || return 0
+  head -c 64 "${1}/${PLAY_STAMP}.src" | tr -cd '0-9a-f'
+}
 # Copy a finished /play build to dist.next. dist.next must not exist when the copy starts (removed, then
-# checked), so a leftover — or anything planted there — is never merged into or nested under.
+# checked), so a leftover — or anything planted there — is never merged into or nested under. A build is plain
+# files and directories only: one with a symlink, device or FIFO in it is refused, and the copy belongs to root
+# like the rest of the code tree (the build account's ownership is not kept).
 _stage_play_build() {
   rm -rf "$PLAY_NEXT"
   [[ ! -e "$PLAY_NEXT" && ! -L "$PLAY_NEXT" ]] || return 1
-  cp -aT "$1" "$PLAY_NEXT" && return 0
+  if [[ -n "$(find "$1" ! -type f ! -type d -print -quit 2>/dev/null)" ]]; then
+    echo "WARN: the /play build contains something other than files and directories — refusing it"
+    return 1
+  fi
+  cp -RT --preserve=mode,timestamps "$1" "$PLAY_NEXT" && return 0
   rm -rf "$PLAY_NEXT"
   return 1
+}
+# Who runs the /play build: never root. Building /play runs its dependencies' code (tsc, vite, plugins), so as root
+# it runs as an unprivileged account (ORWELL_PLAY_BUILD_USER, default `nobody`) that can neither write the code tree
+# nor read the service user's data/.env, in a clean environment (nothing of this script's environment reaches it),
+# with its own npm cache (ORWELL_PLAY_NPM_CACHE). Root takes the output back before reading it, so nothing the build
+# left running can change it afterwards. If privileges cannot be dropped, /play is not built at all.
+ORWELL_PLAY_BUILD_USER="${ORWELL_PLAY_BUILD_USER:-nobody}"
+ORWELL_PLAY_NPM_CACHE="${ORWELL_PLAY_NPM_CACHE:-/var/cache/orwell/play-npm}"
+_PLAY_BUILD_CMD='cd "$1" && npm ci --prefer-offline --ignore-scripts --no-audit --no-fund && npm run build'
+_play_run_build() {   # $1 = the exported frontend/web dir, inside $PLAY_TMP
+  local u="$ORWELL_PLAY_BUILD_USER" g rc=0
+  if [[ "$(id -u)" -ne 0 ]]; then
+    bash -c "$_PLAY_BUILD_CMD" _ "$1"
+    return
+  fi
+  if ! command -v runuser >/dev/null 2>&1 || ! id "$u" >/dev/null 2>&1 || [[ "$u" == root ]]; then
+    echo "WARN: no way to drop privileges for the /play build (runuser or the '${u}' account is missing) — not building it as root"
+    return 1
+  fi
+  g="$(id -gn "$u" 2>/dev/null)" || return 1
+  install -d -m 755 "${ORWELL_PLAY_NPM_CACHE%/*}" && install -d -m 700 -o "$u" -g "$g" "$ORWELL_PLAY_NPM_CACHE" || return 1
+  chown -R "${u}:${g}" "$PLAY_TMP" || return 1
+  runuser -u "$u" -- env -i PATH="$PATH" HOME="$PLAY_TMP" LANG=C.UTF-8 npm_config_cache="$ORWELL_PLAY_NPM_CACHE" \
+    npm_config_update_notifier=false ONNXRUNTIME_NODE_INSTALL="${ONNXRUNTIME_NODE_INSTALL:-skip}" \
+    bash -c "$_PLAY_BUILD_CMD" _ "$1" || rc=$?
+  chown -R -h root:root "$PLAY_TMP" || return 1
+  return "$rc"
 }
 build_play_app() {
   local fp out
@@ -564,12 +974,14 @@ build_play_app() {
     return 0
   fi
   out="${PLAY_TMP}/frontend/web"
-  # --ignore-scripts: building /play needs no package install script, so none of its dependencies' scripts
-  # run (as root). The build itself is the commit's own `npm run build`, as for the engine.
+  # --ignore-scripts: building /play needs no package install script, so none of its dependencies' scripts run.
+  # The build itself (the commit's own `npm run build`) runs unprivileged — see _play_run_build.
   if git -C "$APP_DIR" archive --format=tar HEAD frontend/web frontend/static/js | tar -x --no-same-owner -C "$PLAY_TMP" \
-     && ( cd "$out" && npm ci --prefer-offline --ignore-scripts --no-audit --no-fund && npm run build ) \
-     && [[ -f "${out}/dist/index.html" ]] \
+     && _play_run_build "$out" \
+     && [[ -f "${out}/dist/index.html" && ! -L "${out}/dist" ]] \
+     && rm -f "${out}/dist/${PLAY_STAMP}" \
      && printf '%s\n' "$fp" > "${out}/dist/${PLAY_STAMP}" \
+     && printf '%s\n' "$(play_source_fp)" > "${out}/dist/${PLAY_STAMP}.src" \
      && _stage_play_build "${out}/dist"; then
     echo "==> /play built — it goes live when the update commits"
   else
@@ -601,9 +1013,10 @@ swap_play_app() {
 play_follow_rollback() {
   local fp
   [[ -f "${PLAY_DIR}/package.json" ]] || return 0
-  fp="$(play_inputs_fp)"
-  if _same "$(play_build_fp "$PLAY_DIST")" "$fp"; then return 0; fi
-  if _same "$(play_build_fp "$PLAY_PREV")" "$fp" && _stage_play_build "$PLAY_PREV"; then
+  fp="$(play_source_fp)"   # ORW-498: source only; a build stamped by an older updater (no .src file) matches on its full fingerprint instead
+  _play_src_match() { _same "$(play_build_src_fp "$1")" "$fp" || _same "$(play_build_fp "$1")" "$(play_inputs_fp)"; }
+  if _play_src_match "$PLAY_DIST"; then return 0; fi
+  if _play_src_match "$PLAY_PREV" && _stage_play_build "$PLAY_PREV"; then
     swap_play_app
     return 0
   fi
@@ -616,6 +1029,7 @@ play_follow_rollback() {
 restore_build() {
   local sha="$1" dist_src="${2:-}" rebuild=0
   git -C "$APP_DIR" reset --hard "$sha" || return 1
+  release_stamp || true; release_cleanup   # the stamp must describe the commit now checked out
   if [[ "$DIST_DIRTY" -eq 1 && ! -d "$dist_src" ]]; then rebuild=1; fi
   if [[ "$rebuild" -eq 1 ]]; then
     # No copy of that build: rebuild it (needs the dev chain, then prune like the update does).
@@ -743,6 +1157,7 @@ revert_failed_update() {
     # second engine beside the live one could only add a false alarm.
     rm -rf "$STAGED_DIST"
     echo "==> nothing had been changed yet (${PREV_SHA} is still checked out, dependencies and build untouched); services were NOT restarted."
+    RUN_REVERT="not-needed"
     ops_progress_fail "update failed during ${PHASE} — nothing had been changed (previous build untouched), services NOT restarted"
     return 1
   fi
@@ -752,10 +1167,12 @@ revert_failed_update() {
     if [[ "$HOST_TOUCHED" -eq 1 ]]; then
       echo "NOTE: unit files / log policy installed from the new checkout before the failure are NOT reverted (they are idempotent; the next update re-applies them)." >&2
     fi
+    RUN_REVERT="reverted"
     ops_progress_fail "update failed during ${PHASE} — reverted to ${PREV_SHA} (restored build verified to start), services NOT restarted"
     echo "Hint: retry with REF=<known-good sha|tag>, or run 'orwell-update.sh --rollback' later." >&2
     return 1
   fi
+  RUN_REVERT="revert-FAILED"
   echo "ERROR: the revert FAILED — ${PREV_SHA}'s dependencies/build could NOT be restored and verified; the app may not start." >&2
   echo "       Fix the cause above, then recover with: REF=<known-good sha|tag> bash ${APP_DIR}/deploy/orwell-update.sh" >&2
   if [[ -d "$STAGED_DIST" ]]; then
@@ -771,12 +1188,16 @@ revert_failed_update() {
 on_update_exit() {
   local rc=$? rrc=0
   trap - EXIT
-  [[ "$rc" -ne 0 ]] || return 0
+  ! declare -F update_force_flag_clear >/dev/null || update_force_flag_clear "${APP_DIR%/}/data/ops"   # ORW-485: a force request made after the wait must not outlive this run
+  [[ "${__HOLD_ON:-0}" != 1 ]] || { ! declare -F update_turn_hold_end >/dev/null || update_turn_hold_end; }   # ORW-461: never leave new turns held when the update fails or is killed
+  [[ "$rc" -ne 0 ]] || { ops_run_record 0; return 0; }
   if [[ "$UPDATE_ARMED" -eq 1 ]]; then
     revert_failed_update "$rc" || rrc=$?
+    ops_run_record "$rrc"   # ORW-1048: written after the revert, so from/to/revert tell what really happened
     exit "$rrc"
   fi
-  ops_progress_fail "update exited with code $rc — see ops-update.log"
+  ops_progress_fail "${UPDATE_REFUSED:-update exited with code $rc — see ops-update.log}"
+  ops_run_record "$rc"
 }
 
 # ── Rollback (B71/ops A4): return to the recorded previous SHA + ITS build, then restart. ─────
@@ -817,6 +1238,7 @@ if [[ "$ROLLBACK" -eq 1 ]]; then
   if restore_build "$RB_SHA" "$RB_DIST" && verify_runnable; then
     play_follow_rollback || true
     systemctl restart "$ENGINE_SVC" "$FRONTEND_SVC"
+    type update_restarted_sha_write >/dev/null 2>&1 && update_restarted_sha_write "$(git -C "$APP_DIR" rev-parse HEAD)"
     echo "==> rollback complete (now on ${RB_SHA}; the restored build was verified to start)."
     exit 0
   fi
@@ -835,6 +1257,51 @@ UPDATE_ARMED=0; PHASE="starting"
 trap on_update_exit EXIT
 trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP   # route signals through the EXIT trap
 
+# ORW-398: a run that waited out a live game and woke up must not redo work another run finished. Under the lock
+# (so any run that went ahead has finished), if the checkout is already at the requested ref there is nothing to
+# build and nothing to restart: exit 0 before anything is touched. ORW-406: "already at the ref" also needs the
+# restart marker to equal HEAD (the services run it); otherwise carry on, and the restart scope falls back to both.
+if [[ "${__UD_WAITED:-0}" == 1 && $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && $NO_RESTART -eq 0 ]]; then
+  if fetch_target >/dev/null 2>&1; then
+    __ud_head="$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null || true)"
+    __ud_tgt="$(git -C "$APP_DIR" rev-parse --verify --quiet "${TARGET}^{commit}" 2>/dev/null || true)"
+    __ud_ran="$(type update_restarted_sha_read >/dev/null 2>&1 && update_restarted_sha_read || true)"
+    __ud_rel="$(update_target_relation "$__ud_tgt")"
+    # ORW-1473: "a later run did this update" means the deployed commit IS the requested one or CONTAINS it (a newer commit), and the services run it.
+    # Any other deployed commit used to count as "not finished", and the deferred run then moved prod BACK to its own older pin (12-04: dda2215d1 over a54b4385d, a second restart 17 s later).
+    case "$__ud_rel" in
+      same|behind)
+        if [[ -n "$__ud_head" && "$__ud_head" == "$__ud_ran" ]]; then
+          if [[ "$__ud_rel" == same ]]; then
+            echo "==> the code is already at the requested ref (${__ud_head:0:12}) — a deferred run has nothing to do; not restarting"
+          else
+            echo "==> this deferred run asked for ${__ud_tgt:0:12}; a later update already deployed ${__ud_head:0:12}, which contains it (superseded by ${__ud_head:0:12}); nothing was changed and nothing was restarted"
+          fi
+          [[ -z "${__UD_PROGRESS:-}" ]] || ops_progress_done "already up to date"
+          exit 0
+        fi
+        if [[ "$__ud_rel" == behind ]]; then
+          # The newer run checked its code out but the services are not on it yet: finish THAT, never go back to this run's older pin.
+          echo "==> the checkout is at ${__ud_head:0:12}, newer than this run's ${__ud_tgt:0:12}; finishing the update on ${__ud_head:0:12} (never moving back)"
+          REF="$__ud_head"
+        fi ;;
+    esac
+  fi
+fi
+
+# ORW-1459: the CI gate runs BEFORE anything is touched. If the newest green commit is the one already running (and the services run it), there is
+# nothing to deploy and nothing to restart (a restart would cut a live game): exit 0. A refusal is recorded plainly in the status file.
+if [[ $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && -z "${REF:-}" && $SKIP_CI_GATE -eq 0 ]]; then
+  PHASE="checking the CI state of ${BRANCH}"
+  ci_gate_pick || exit 1
+  if [[ "$CI_GATE_PICKED" == "$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" ]] \
+     && { ! type update_restarted_sha_read >/dev/null 2>&1 || [[ "$CI_GATE_PICKED" == "$(update_restarted_sha_read)" ]]; }; then
+    echo "==> already on the newest green commit (${CI_GATE_PICKED:0:12}); nothing to deploy, not restarting"
+    [[ -z "${__UD_PROGRESS:-}" ]] || ops_progress_done "already on the newest green commit"
+    exit 0
+  fi
+fi
+
 echo "==> updating orwell in ${APP_DIR} (save in ${APP_DIR}/data is preserved)"
 PREV_SHA="$(git -C "$APP_DIR" rev-parse HEAD)"
 # ORW-229: take the record of the last successful update, then delete it BEFORE anything changes (and before
@@ -851,6 +1318,22 @@ UPDATE_ARMED=1
 PHASE="fetching the target"
 ops_progress_step 1 "fetching latest code"
 fetch_target
+# ORW-1473: an update never moves prod to an ANCESTOR of what is deployed on its own: going back is --rollback. Two kinds of run may still do it, because a person asked for exactly that
+# commit just now: a pin (REF=<sha>) run at once, and ORWELL_UPDATE_ALLOW_OLDER=1. A run that is not such a request is refused: the follow-main run (it picks the newest GREEN commit, which can be an
+# ancestor), and a pinned run that DEFERRED and woke later (the 12-04 incident; the under-lock check above normally exits it first).
+if [[ $ROLLBACK -eq 0 ]]; then
+  __rel_tgt="$(git -C "$APP_DIR" rev-parse --verify --quiet "${TARGET}^{commit}" 2>/dev/null || true)"
+  if [[ "$(update_target_relation "$__rel_tgt")" == behind ]]; then
+    if [[ "${ORWELL_UPDATE_ALLOW_OLDER:-0}" == 1 || ( -n "$REF" && "${__UD_WAITED:-0}" != 1 ) ]]; then
+      echo "WARNING: moving this install BACK: ${__rel_tgt:0:12} is an ancestor of the deployed $(git -C "$APP_DIR" rev-parse --short=12 HEAD) (an explicit pin or ORWELL_UPDATE_ALLOW_OLDER=1). --rollback is the usual way back." >&2
+    else
+      echo "ERROR: refusing to move this install back: ${__rel_tgt:0:12} is an ancestor of the deployed $(git -C "$APP_DIR" rev-parse --short=12 HEAD). Nothing was changed. To return to the previous build use: orwell-update.sh --rollback; to deploy an older commit on purpose pin it (REF=<sha>) at a terminal, or set ORWELL_UPDATE_ALLOW_OLDER=1." >&2
+      UPDATE_ARMED=0; exit 1   # only the fetch has run
+    fi
+  fi
+fi
+PHASE="planning the release version"
+release_plan "$TARGET" || { UPDATE_ARMED=0; release_cleanup; exit 1; }   # nothing but the fetch has changed yet
 git -C "$APP_DIR" reset --hard "$TARGET"
 ENGINE_INPUTS_FP="$(engine_inputs_fp)"; ENGINE_DEPS_FP="$(engine_deps_fp)"; FRONTEND_DEPS_FP="$(frontend_deps_fp)"
 
@@ -924,8 +1407,14 @@ fi
 # "database is locked". Drop privileges with runuser when we are root and the user resolves; otherwise
 # (already unprivileged, or no runuser) run in-process. The service user owns the DB in normal
 # operation, and the chown below re-affirms it.
+_svc_sqlite3_can_drop() {
+  [[ "$(id -u)" -ne 0 ]] && return 0
+  command -v runuser >/dev/null 2>&1 && id "${SVC_USER:-orwell}" >/dev/null 2>&1 && [[ "${SVC_USER:-orwell}" != root ]]
+}
+# ORW-495: as root with no way to drop privileges this REFUSES (returns 4) instead of running sqlite3 as root.
 _svc_sqlite3() {
-  if [[ "$(id -u)" -eq 0 ]] && command -v runuser >/dev/null 2>&1 && id "${SVC_USER:-orwell}" >/dev/null 2>&1; then
+  _svc_sqlite3_can_drop || return 4
+  if [[ "$(id -u)" -eq 0 ]]; then
     runuser -u "${SVC_USER:-orwell}" -- sqlite3 "$@"
   else
     sqlite3 "$@"
@@ -973,7 +1462,8 @@ _svc_cleanup_mcp_rows_py() {
       return 4
     fi
   fi
-  # `cd /`: the service user may not be able to enter the directory the updater was started in.
+  # `cd /`: the service user may not be able to enter the directory the updater was started in. ORW-496: so the path is made absolute first.
+  ! declare -F _update_abs_path >/dev/null || db="$(_update_abs_path "$db")"
   ( cd / && timeout 20 "${runner[@]}" python3 -I -c "$_CRUFT_MCP_PY" "$db" "$_CRUFT_MCP_WHERE" )
 }
 
@@ -1036,6 +1526,9 @@ if [[ -f "$ENV_FILE" && -r "$ENV_DEFAULTS_LIB" ]]; then
     rm -f "$RECON_TMP"      # every key already present ⇒ a true no-op (idempotent re-run)
   fi
 fi
+
+# ORW-1173: ORWELL_INTERNAL_TOKEN minted once when absent (never overwritten, never printed): see deploy/ensure-internal-token.sh.
+[[ -f "$ENV_FILE" && -r "${APP_DIR}/deploy/ensure-internal-token.sh" ]] && { bash "${APP_DIR}/deploy/ensure-internal-token.sh" "$ENV_FILE" || echo "==> warning: could not ensure ORWELL_INTERNAL_TOKEN"; }
 
 # Resolve the embedding-model cache dir the ENGINE will actually read, so the prefetch below warms the
 # SAME dir. A box installed with a custom DATA_DIR pins ORWELL_EMBED_CACHE off it — hardcoding
@@ -1156,27 +1649,55 @@ cleanup_inherited_cruft() {
   # unprivileged FE hit "readonly database" / "database is locked"; the DELETE is the same hazard.
   # Running as the DB's owner keeps every sidecar owned by that user. python3's sqlite3 module first
   # (the production box has no sqlite3 CLI); the CLI path only on a box without python3.
-  local db="${ORWELL_FE_DATA_DIR:-${APP_DIR}/frontend/data}/app.db"   # the FE store (frontend/data), not engine data/
-  local removed="" rc=0
+  local db="${ORWELL_FE_DATA_DIR:-${APP_DIR}/frontend/data}/app.db"; ! declare -F update_fe_db_path >/dev/null || db="$(update_fe_db_path "$APP_DIR" "${APP_DIR}/data/.env" "$db")"   # the FE store (frontend/data, or its DATABASE_URL), not engine data/
+  local removed="" rc=0 errf="" why=""
   if [[ -f "$db" ]]; then
-    removed="$(_svc_cleanup_mcp_rows_py "$db" 2>/dev/null)" || rc=$?
+    # Keep the writer's stderr so a failure note can say WHY (locked, corrupt, permission): its first line,
+    # printable characters only, capped.
+    errf="$(mktemp 2>/dev/null)" || errf=""
+    removed="$(_svc_cleanup_mcp_rows_py "$db" 2>"${errf:-/dev/null}")" || rc=$?
+    if [[ -n "$errf" ]]; then
+      IFS= read -r why < "$errf" 2>/dev/null || true
+      why="${why//[^[:print:]]/}"; why="${why:0:160}"
+      rm -f "$errf"
+    fi
     if (( rc == 5 )); then
-      if command -v sqlite3 >/dev/null 2>&1 \
-         && _svc_sqlite3 "$db" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_servers' LIMIT 1;" 2>/dev/null | grep -q 1; then
-        local before after
-        before="$(_svc_sqlite3 "$db" "SELECT count(*) FROM mcp_servers;" 2>/dev/null || echo 0)"
-        _svc_sqlite3 "$db" "DELETE FROM mcp_servers WHERE ${_CRUFT_MCP_WHERE};" 2>/dev/null || true
-        after="$(_svc_sqlite3 "$db" "SELECT count(*) FROM mcp_servers;" 2>/dev/null || echo 0)"
-        if [[ "$before" =~ ^[0-9]+$ && "$after" =~ ^[0-9]+$ ]] && (( before > after )); then
-          removed=$(( before - after ))
+      # ORW-495: the CLI fallback (a box without python3). Never as root; rc stays nonzero unless it confirmed it ran.
+      if ! command -v sqlite3 >/dev/null 2>&1; then
+        why="no python3 sqlite3 module and no sqlite3 CLI"
+      elif ! _svc_sqlite3_can_drop; then
+        rc=4
+      else
+        local before after has
+        if has="$(_svc_sqlite3 "$db" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='mcp_servers' LIMIT 1;" 2>/dev/null)"; then
+          if [[ "$has" != *1* ]]; then
+            rc=0   # no mcp_servers table: nothing to clean (confirmed)
+          else
+            before="$(_svc_sqlite3 "$db" "SELECT count(*) FROM mcp_servers;" 2>/dev/null)" || before=""
+            if _svc_sqlite3 "$db" "DELETE FROM mcp_servers WHERE ${_CRUFT_MCP_WHERE};" 2>/dev/null; then
+              after="$(_svc_sqlite3 "$db" "SELECT count(*) FROM mcp_servers;" 2>/dev/null)" || after=""
+              if [[ "$before" =~ ^[0-9]+$ && "$after" =~ ^[0-9]+$ ]]; then
+                rc=0
+                (( before > after )) && removed=$(( before - after ))
+              else
+                why="sqlite3 CLI could not confirm the row count"
+              fi
+            else
+              why="sqlite3 CLI DELETE failed"
+            fi
+          fi
+        else
+          why="sqlite3 CLI could not read app.db"
         fi
       fi
-      rc=0
     fi
     if (( rc == 0 )) && [[ "$removed" =~ ^[0-9]+$ ]] && (( removed > 0 )); then
       echo "    removed ${removed} inherited MCP-server config row(s) from app.db"
-    elif (( rc != 0 && rc != 4 )); then
-      echo "    note: could not clean inherited MCP-server rows from app.db this time (busy or unreadable); the next update retries"
+    elif (( rc == 4 )); then
+      # Never silent: the cleanup did not run because the front end's DB is never written as root.
+      echo "    note: cruft cleanup skipped: cannot drop to a non-root service user (check ORWELL_SERVICE_USER and runuser); the DB is never written as root"
+    elif (( rc != 0 )); then
+      echo "    note: could not clean inherited MCP-server rows from app.db this time (${why:-busy or unreadable}); the next update retries"
     fi
   fi
 
@@ -1336,14 +1857,19 @@ if [[ "$APP_DIR" == "/opt/orwell" ]]; then
   install -m 644 "${APP_DIR}/deploy/logrotate/orwell" /etc/logrotate.d/orwell
   ORWELL_JOURNAL_CAP="${ORWELL_JOURNAL_MAX_USE:-300M}"
   mkdir -p /etc/systemd/journald.conf.d
-  cat > /etc/systemd/journald.conf.d/orwell.conf <<EOF
+  JOURNALD_DROPIN="$(cat <<EOF
 # Written by orwell-update.sh (DEPLOY-14, mirrors orwell-install.sh's log_management): cap persistent
 # journal storage so orwell-engine / orwell-frontend's continuous logging can't slow-burn toward disk
 # exhaustion on a small LXC disk. Override by editing this file and: systemctl restart systemd-journald
 [Journal]
 SystemMaxUse=${ORWELL_JOURNAL_CAP}
 EOF
-  systemctl restart systemd-journald 2>/dev/null || true
+)"
+  # ORW-398: restart journald only when the drop-in's content actually changed (a restart on every update is noise).
+  if [[ ! -f /etc/systemd/journald.conf.d/orwell.conf ]] || [[ "$(cat /etc/systemd/journald.conf.d/orwell.conf)" != "$JOURNALD_DROPIN" ]]; then
+    printf '%s\n' "$JOURNALD_DROPIN" > /etc/systemd/journald.conf.d/orwell.conf
+    systemctl restart systemd-journald 2>/dev/null || true
+  fi
 else
   # Legacy /opt/bbai box: ONE warning (the shipped units + logrotate config hard-code /opt/orwell).
   echo "WARN: app dir is ${APP_DIR} — the shipped systemd/logrotate units hard-code /opt/orwell, so the"
@@ -1484,6 +2010,9 @@ fi
 PHASE="recording the rollback pair"
 commit_rollback_pair
 UPDATE_ARMED=0
+PHASE="stamping the release version (non-fatal)"
+release_stamp || true
+release_cleanup
 
 # ORW-229: the update has committed — record what it installed (so the next update can skip what did not
 # change), and put a freshly built /play live. Neither can fail the update.
@@ -1498,13 +2027,73 @@ if [[ "$NO_RESTART" -eq 1 ]]; then
   # --no-restart: the composed Update + Reset tier owns the SINGLE final restart, so the OOBE reset
   # that runs next will publish its own restart/OOBE-ready progress. Mark the update phase done.
   echo "==> --no-restart: build is in place but services were NOT restarted (the caller restarts)."
+  ops_run_record 0   # ORW-1048: the success paths clear the EXIT trap, so they write the run record themselves
   trap - EXIT
+  ! declare -F update_force_flag_clear >/dev/null || update_force_flag_clear "${APP_DIR%/}/data/ops"   # ORW-485
   ops_progress_done "updated — handing off to the reset for the final restart"
 else
-  echo "==> restart services (${ENGINE_SVC}, ${FRONTEND_SVC})"
-  ops_progress_step 4 "restarting services"
-  systemctl restart "$ENGINE_SVC" "$FRONTEND_SVC"
-  trap - EXIT
-  ops_progress_done "updated — services restarting"
+  # ORW-406: restart only what changed, and swap between turns.
+  RESTART_SCOPE=both
+  if type update_restart_scope >/dev/null 2>&1; then
+    # Scope from what the services are RUNNING (the marker), not from the previous checkout.
+    RESTART_SCOPE="$(update_scope_since_restart "$APP_DIR")"
+  fi
+  if true; then
+    # ORW-406: --force still waits for the turn (bounded); only --force-now skips it.
+    if type update_wait_for_no_turn >/dev/null 2>&1; then
+      # The same directory the front end publishes to (frontend/src/turn_inflight.py: ORWELL_INFLIGHT_DIR, else its data dir); the service's .env is read when the updater's own environment lacks it.
+      # Mirrors the front end's order: ORWELL_INFLIGHT_DIR, else ORWELL_DATA_DIR_FE (frontend/src/constants.py DATA_DIR), else its data dir.
+      # Only the surrounding blanks and quotes come off the .env value: a path with a space inside stays whole.
+      __envval() {
+        local v="${!1:-}"
+        [[ -n "$v" ]] || v="$(sed -n "s/^$1=[[:space:]]*//p" "$ENV_FILE" 2>/dev/null | tail -n1 || true)"
+        v="${v%"${v##*[![:space:]]}"}"; v="${v#[\"\']}"; v="${v%[\"\']}"
+        printf '%s' "$v"
+      }
+      INFLIGHT_DIR="$(__envval ORWELL_INFLIGHT_DIR)"
+      [[ -n "$INFLIGHT_DIR" ]] || INFLIGHT_DIR="$(__envval ORWELL_DATA_DIR_FE)"
+      # The helper sourced at the top may be the OLDER installed copy (a host-pushed first update runs the new script
+      # against the pre-update /opt/orwell helper), whose one-argument form ignores $2. So --force-now is decided HERE, never left to the helper.
+      # ORW-461: hold new turns FIRST, then wait for the ones already running. Without the hold a turn could start between the wait's "0 in flight" and the restart and be cut.
+      # The hold is lifted after the restart and warm-up (or by the exit trap on any failure) and expires by itself if this script is killed. The helper may be the older installed
+      # copy (a host-pushed first update), which has no hold: then the update runs as before.
+      __HOLD_ON=0
+      if [[ $FORCE_NOW -ne 1 ]] && declare -F update_turn_hold_begin >/dev/null; then
+        # ORW-490: turn wait + warm-up wait + restart allowance, from the same shared clamp the waits use (the page's HOLD_MAX_WAIT_MS must stay at or above the maximum, 750 s)
+        __hold="$(update_hold_seconds 2>/dev/null || echo 450)"
+        __HOLD_ON=1
+        update_turn_hold_begin "$__hold" || true
+      fi
+      if [[ $FORCE_NOW -eq 1 ]]; then
+        echo "==> --force-now: not waiting for an in-flight turn (a turn may be cut)."
+      else
+        update_wait_for_no_turn "${INFLIGHT_DIR:-${ORWELL_FE_DATA_DIR:-${APP_DIR}/frontend/data}}/turns-in-flight" "$FORCE_NOW"
+      fi
+    fi
+    ops_progress_step 4 "restarting services"
+    if [[ "$RESTART_SCOPE" == frontend ]]; then
+      echo "==> restart ${FRONTEND_SVC} only (the engine is unchanged)"
+      systemctl restart "$FRONTEND_SVC"
+    else
+      echo "==> restart services (${ENGINE_SVC}, ${FRONTEND_SVC})"
+      systemctl restart "$ENGINE_SVC" "$FRONTEND_SVC"
+    fi
+    type update_restarted_sha_write >/dev/null 2>&1 && update_restarted_sha_write "$(git -C "$APP_DIR" rev-parse HEAD)"
+    # ORW-406 slice 3: warm before reporting complete (bounded; a timeout is logged and never fails the update).
+    if type update_wait_for_warm >/dev/null 2>&1; then
+      WARM_ENG_PORT="$(sed -n 's/^ORWELL_ENGINE_PORT=//p' "$ENV_FILE" 2>/dev/null | tail -n1 | tr -d '"'"'"' ')"
+      WARM_FE_PORT="$(sed -n 's/^ORWELL_PORT=//p' "$ENV_FILE" 2>/dev/null | tail -n1 | tr -d '"'"'"' ')"
+      [[ "$WARM_ENG_PORT" =~ ^[0-9]+$ ]] || WARM_ENG_PORT=8765
+      ops_progress_step 4 "warming the new build" 2>/dev/null || true
+      update_wait_for_warm "http://127.0.0.1:${WARM_ENG_PORT}/health" \
+        "${WARM_FE_PORT:+http://127.0.0.1:${WARM_FE_PORT}/api/orwell/health}" "${APP_DIR}/data/ops-update.log" \
+        "$(! declare -F update_probe_host >/dev/null || update_probe_host "${ALLOWED_HOSTS:-$(sed -n 's/^ALLOWED_HOSTS=//p' "$ENV_FILE" 2>/dev/null | tail -n1 || true)}")" || true
+    fi
+    [[ "${__HOLD_ON:-0}" != 1 ]] || { ! declare -F update_turn_hold_end >/dev/null || update_turn_hold_end; }   # ORW-461: the new build is warm: let the held turns through
+    ops_run_record 0   # ORW-1048: see the --no-restart branch
+    trap - EXIT
+    ! declare -F update_force_flag_clear >/dev/null || update_force_flag_clear "${APP_DIR%/}/data/ops"   # ORW-485
+    ops_progress_done "updated — services restarting"
+  fi
 fi
 echo "==> update complete ($(git -C "$APP_DIR" rev-parse --short HEAD)); previous build kept for --rollback."
