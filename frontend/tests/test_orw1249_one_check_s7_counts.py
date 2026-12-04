@@ -89,3 +89,40 @@ def test_the_guard_skips_the_wall_only_for_a_promoted_rule_the_check_is_judging(
     from pathlib import Path
     src = Path(__file__).resolve().parents[1].joinpath("src", "agent_loop.py").read_text()
     assert 'not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("headcount-wall"))' in src
+
+
+# ---- asides --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+def _veto_board():
+    from test_one_check_scene import _state
+    st = _state(phase="veto-ceremony")
+    st["ceremony"] = {"hoh": {"id": "b", "name": "Bo Lane"}, "nominees": [{"id": "a", "name": "Ana Reed"}, {"id": "c", "name": "Cy Moss"}], "veto": {"holder": {"id": "c", "name": "Cy Moss"}}}
+    return st
+
+
+def test_an_aside_that_restates_the_board_wrongly_is_counted_and_a_true_one_is_not():
+    from src.one_check_rules import counts
+    from src import one_check
+    counts.register()
+    ctx = one_check.CheckContext(OWNER, "game", reader=lambda o: _veto_board())
+    res = asyncio.run(one_check.run_check(ctx, "Bo Lane chats. ((You're the veto holder - you won it.)) He nods. ((Ana Reed holds the veto.))"))
+    assert [c.rule for c in res.counted] == ["aside-board-claim", "aside-board-claim"] and not res.findings
+    ctx2 = one_check.CheckContext(OWNER, "game", reader=lambda o: _veto_board())
+    assert not asyncio.run(one_check.run_check(ctx2, "((Cy Moss holds the veto.)) Bo Lane chats.")).counted
+
+
+@pytest.mark.parametrize("oc_defer,promote,kept", [(False, False, False), (True, False, False), (True, True, True)])
+def test_the_aside_screen_leaves_a_claim_only_to_a_promoted_rule_the_check_is_judging(monkeypatch, oc_defer, promote, kept):
+    from src import agent_loop, one_check
+    from src.one_check_rules import counts
+    counts.register()
+    if promote:
+        one_check.RULE_MODES[counts.ASIDE] = one_check.MODE_FINDING
+
+    async def no_board(user):
+        return None  # unreadable: the screen drops an aside's board claim (fail-closed)
+    from routes import chat_helpers as ch
+    monkeypatch.setattr(ch, "_capture_beat_signature", no_board)
+    seg = "((Ana Reed holds the veto.))"
+    out = asyncio.run(agent_loop._screen_aside_text(seg, OWNER, **({"oc_defer": True} if oc_defer else {})))
+    assert (out == seg) is kept

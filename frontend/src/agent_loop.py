@@ -8936,7 +8936,7 @@ def _ooc_segments(chunk: str, in_aside: bool) -> "tuple[list[tuple[str, bool]], 
     return segs, in_aside
 
 
-async def _screen_aside_text(text: str, owner) -> str:
+async def _screen_aside_text(text: str, owner, oc_defer: bool = False) -> str:
     """N-6: truth-check the sentences of one `((...))` aside segment against the LIVE board STATE (`chat_helpers._aside_claim_contradicts_board`).
     A sentence that makes a closed-set claim the board contradicts is DROPPED (never replaced by the cutaway line); a true restatement passes.
     If the engine is unreadable, a sentence carrying a closed-set claim is dropped (an unverifiable outcome must not stream); claim-free
@@ -8948,8 +8948,8 @@ async def _screen_aside_text(text: str, owner) -> str:
     try:
         from routes import chat_helpers
         parts = re.split(r"(?<=[.!?\n])", text)
-        board = any(chat_helpers._aside_sentence_makes_board_claim(p) for p in parts)
-        count = any(chat_helpers._sentence_has_headcount_claim(p) for p in parts)  # ORW-205
+        board = any(chat_helpers._aside_sentence_makes_board_claim(p) for p in parts) and not (oc_defer and _oc_defers("aside-board-claim"))  # ORW-1249 S7: a promoted rule judges it in the check
+        count = any(chat_helpers._sentence_has_headcount_claim(p) for p in parts) and not (oc_defer and _oc_defers("headcount-wall"))  # ORW-205; ORW-1249 S7 (the count rule reads the asides too)
         if not board and not count:
             return text
         live = await chat_helpers._capture_beat_signature(owner) if board else None
@@ -9056,7 +9056,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
             else:
                 raw_seg = seg
             consumed.append(seg)
-            kept = await _screen_aside_text(seg, owner)
+            kept = await _screen_aside_text(seg, owner, **({"oc_defer": True} if (oc_report or _OC_REWRITE_PASS.get()) else {}))  # ORW-1249 S7
             if kept == seg:
                 out.append(seg)
                 shown = shown or bool(seg.strip())
