@@ -85,6 +85,7 @@ _RULES = [
 
 
 @pytest.mark.parametrize("rule,drive", _RULES, ids=[r for r, _ in _RULES])
+@pytest.mark.usefixtures("engine_contradicts_zero_clock")
 def test_each_cutting_rule_writes_one_ledger_line_and_one_count(rule, drive, caplog):
     caplog.set_level(logging.INFO)
     drive()

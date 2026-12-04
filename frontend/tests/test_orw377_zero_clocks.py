@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.usefixtures("non_game_text_routing")
+pytestmark = pytest.mark.usefixtures("non_game_text_routing", "engine_contradicts_zero_clock")
 
 CLOCK_RE = re.compile(r"\b\d{1,2}:\d{2}\b|\b\d{1,2}\s?(?:am|pm)\b", re.IGNORECASE)
 
