@@ -36,7 +36,6 @@ BASELINE = {
     "left-for-backfill": 1,                                    # authoring (ORW-1483)
     "left-unauthored": 2,                                      # authoring (ORW-1481); the gate's own left-unauthored now carries an outcome and a retry-list item
     "photo-kept-unchecked": 1,                                 # portrait check timeout / exception (ORW-1456)
-    "seeded-brief": 1,                                         # authoring look fallback (ORW-1389, ORW-1457, ORW-1469)
     "seeded-voice-dial": 1,                                    # authoring (ORW-1481)
 }
 
