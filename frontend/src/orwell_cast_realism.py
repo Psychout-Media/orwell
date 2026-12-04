@@ -126,6 +126,61 @@ def hair_signature_conflict(signature: str, hair_text: str) -> list:
     return out
 
 
+# ORW-1469 (Kevin's playtest 12-04, npc:2): hair "shoulder-length salt-and-pepper", signature "A plain black beanie pulled down over a neat
+# dark-brown side part". The signature was tagged headwear, so the hair check never ran, and the wardrobe had no beanie. A signature that gives
+# the hair a colour the card's hair lines do not carry, or names a clothing item no wardrobe piece carries, contradicts the card.
+_HAIR_COLOURS = (
+    ("grey", r"grey|gray|silver|salt[- ]and[- ]pepper|white"),
+    ("blond", r"blond|blonde|platinum|honey|golden|sandy|strawberry[- ]blond"),
+    ("red", r"red|auburn|ginger|copper|strawberry"),
+    ("brown", r"brown|brunette|chestnut|chocolate|mousy|light[- ]brown|dark[- ]brown"),
+    ("black", r"black|jet[- ]black|raven|inky"),
+)
+_HAIR_NOUN = (r"(?:hair|part|parting|ponytail|bun|braid|braids|plait|plaits|curls|waves|locs|dreadlocks|afro|bob|pixie|crop|fade|"
+              r"undercut|mohawk|fringe|bangs|topknot|cornrows|twists|mullet|pompadour|quiff|crew ?cut|buzz ?cut)")
+_HAIR_COLOUR_RE = re.compile(r"\b(" + "|".join(v for _, v in _HAIR_COLOURS) + r"|dark|light)(?:[- ][a-z]+){0,3}?[- ]" + _HAIR_NOUN + r"\b", re.I)
+
+
+def _colour_families(word: str) -> set:
+    w = (word or "").lower()
+    if w == "dark":
+        return {"brown", "black"}
+    if w == "light":
+        return {"blond", "brown", "grey"}
+    return {fam for fam, pat in _HAIR_COLOURS if re.fullmatch(pat, w, re.I)}
+
+
+def hair_colour_conflict(signature: str, hair_text: str) -> list:
+    """The hair colours a signature gives the hair ("a dark-brown side part", "a black ponytail") that the card's hair and photoHair lines do
+    not carry: [] when they agree or when the hair lines name no colour."""
+    hair_fams = set()
+    for fam, pat in _HAIR_COLOURS:
+        if re.search(r"\b(?:" + pat + r")\b", hair_text or "", re.I):
+            hair_fams.add(fam)
+    if not hair_fams:
+        return []
+    out = []
+    for m in _HAIR_COLOUR_RE.finditer(signature or ""):
+        fams = _colour_families(m.group(1))
+        if fams and not (fams & hair_fams):
+            out.append(m.group(1).lower())
+    return out
+
+
+_WORN_GROUPS = ("top", "knit", "outer", "bottom", "dress", "shoes", "hat")
+
+
+def signature_unworn(signature: str, wardrobe: list) -> list:
+    """The clothing groups (top, knit, outer, bottom, dress, shoes, hat) a signature names that no wardrobe piece carries: [] when the wardrobe
+    carries it (jewellery, glasses, a belt or a scarf may sit outside the 2-3 pieces)."""
+    if not isinstance(wardrobe, list) or not wardrobe:
+        return []
+    worn = set()
+    for piece in wardrobe:
+        worn.update(garment_groups(str(piece)))
+    return [g for g in garment_groups(signature or "") if g in _WORN_GROUPS and g not in worn]
+
+
 def signature_categories() -> list:
     """The signature categories of the table (everything but the open "other" bucket), in table order."""
     return [v for v in table()["kinds"]["signature"]["values"] if v != "other"]
