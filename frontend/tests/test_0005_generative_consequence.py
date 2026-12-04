@@ -184,6 +184,7 @@ def test_do_record_interaction_with_no_consequence_forwards_none(monkeypatch):
 
 
 def test_do_record_interaction_forwards_felt_minutes(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: felt minutes exist only with world first off (on, messages run the clock); this pins the off path
     # Phase 2 (duration-based clock): a positive feltMinutes forwards; a missing / non-positive one is None.
     seen = _capture_record_interaction(monkeypatch)
     import json

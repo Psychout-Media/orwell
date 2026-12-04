@@ -17,7 +17,12 @@ from typing import List, Optional
 TAG_RE = re.compile(r"@\[[^\]]+\]")
 # ORW-1208: guards whose cut says nothing about WHO may speak (a clock idiom, a count, a vote word, a leaked word): when one of them cuts a turn's head sentence, the rest of the turn is still that
 # speaker's and stays under a re-issued tag. A guard that cut the SPEAKER (presence wall, knowledge wall, player voice ...) is not in this set: its turn still goes whole.
-REHEAD_GUARDS = frozenset({"zero-clock", "chyron-rail", "headcount-wall", "engine-count-wall", "leak-scrub", "fourth-wall", "scene-breaker", "scene-breaker-absence"})
+REHEAD_GUARDS = frozenset({"zero-clock", "chyron-rail", "headcount-wall", "engine-count-wall", "leak-scrub", "fourth-wall", "scene-breaker", "scene-breaker-absence",
+                          # ORW-1277 (TC-1.3, ADR 0023 step 5): closed-fact claim guards. What they cut is a claim about the board, the day or the count, never who may speak, so one removed
+                          # sentence must not delete the rest of the houseguest's turn. NOT here: "house-awake" and "unbacked-sleep" (they also fire on a SLEEPER speaking or acting: the speaker is wrong, the turn goes
+                          # whole, pinned by test_orw1028's asleep-speaker case), and every guard that cut the speaker (presence wall, knowledge wall, player voice, evicted placement).
+                          "role-claim", "outcome-guard", "nominee-status", "met-everyone", "unbacked-morning", "clock-claim",
+                          "wrong-tally-sentence", "early-claim-sentence", "refusal", "recital", "inline-planning", "comp-repeat"})
 _SENT_SPLIT = re.compile(r"(?<=[.!?\n])")
 _OPENER_PREV = " \t\n\u00a0-\u2013\u2014:([{*_"
 _LEAD_CLOSER_RE = re.compile(r"^[ \t]*[\"\u201d\u2019']+")
