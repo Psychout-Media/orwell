@@ -73,6 +73,13 @@ The measurements say the house feels flat because the engine's living world is n
 - off-screen events leave traces the player can see or hear (a conversation that stops, a shut door, an unexpected pair), and houseguests sometimes pass on what they noticed;
 - the player can go anywhere, call anyone, listen in, interrupt; the engine answers by its rules, and a refusal is content.
 
+## Casting is outside this contract
+The turn contract covers game turns. The casting interview keeps its own path, and Ryne's rule of 2026-11-11 stands for it: "if it fails, it fails. I don't want a fallback." A casting failure is shown as a failure; it is never covered by a fallback line, and the engine-facts plain line of the one check (step 5) never runs in casting.
+
+The casting path, named by what it is rather than by line numbers: the narrator with `createCharacter` and `updateCasting`; the front end's casting extraction (`_auto_record_casting`, which records only when the narrator did not call `updateCasting` on that turn, so an answer is recorded once); the intake in `src/engine/castingIntake.ts` and `src/domain/castingTypes.ts`; and the casting belts (the finalize fallback, the substance steer, the stall ladder, the post-photo cue). None of it moves onto the reading step, and no game guard (the one check, the re-ground notes, the fact judge) runs on a casting turn. The code carries this as `one_check_active` returning False for any mode but a game turn, and `plain_line` returning nothing outside a game.
+
+The casting files belong to the Estate Coordinator; changes inside casting code are that lane's. Cast authoring and portraits are also that lane's. (Card ORW-1301, TC-3.13.)
+
 ## What goes away, once each replacement is measured
 Pattern gates that guess the player's intent; optional tool calls mid-prose (the required first-step calls replace them); after-the-fact extraction of closed facts; mid-reply cuts and stitched replies; carry-over correction notes; the overseer's model call (rule table instead; ORW-1238); the separate after-the-fact faithfulness judge (its checks move into step 5; ORW-1239 until then); movement and releases keyed to the message counter (the 5-minute clock per message stays).
 
