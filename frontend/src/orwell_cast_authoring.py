@@ -2330,12 +2330,38 @@ async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int =
         card = by_id[hid]
         phys = _pc(card)
         free = [_R.plain_label("signature", c) for c in _R.signature_categories() if len([h for h in held.get(c, []) if h != hid]) < cap]
-        ask = (f"A casting director found a problem with this look: {reason}. " + FIT_AUDIT_RULE
-               + " Rewrite the wardrobe (2-3 pieces, one garment each; keep the current one when it is fine) and the lookSignature (ONE memorable thing about "
-               f"how they look or dress, from their own life, never a whole outfit; its kind must be one of: {', '.join(free)}; when it is about hair it names "
-               "only the cut, length and texture that the card's own hair lines already carry). "
-               'Reply with ONLY {"wardrobe": [...], "lookSignature": "..."}.')
+        full = [_R.plain_label("signature", c) for c in _R.signature_categories() if len([h for h in held.get(c, []) if h != hid]) >= cap]
+        # ORW-1457 (prod 12-04: 2 of 6 rewrites "carried nothing usable"): a card that only lacks a signature keeps its clothes, so it is asked for
+        # the signature alone (the wardrobe it used to be asked for was thrown away), and the kinds already full are named (both replies chose hair, full).
+        sig_only = bool(_wd(card)) and "signature" in reason.lower() and "wardrobe" not in reason.lower() and "fit" not in reason.lower()
+        sig_rule = (f"the lookSignature (ONE memorable thing about how they look or dress, from their own life, never a whole outfit; its kind must be one "
+                    f"of: {', '.join(free)}"
+                    + (f"; these kinds are already taken by other cards, never use them: {', '.join(full)}" if full else "")
+                    + "; when it is about hair it names only the cut, length and texture that the card's own hair lines already carry)")
+        if sig_only:
+            ask = (f"A casting director found a problem with this look: {reason}. Keep the wardrobe as it is and write {sig_rule}. "
+                   'Reply with ONLY {"lookSignature": "..."}.')
+        else:
+            ask = (f"A casting director found a problem with this look: {reason}. " + FIT_AUDIT_RULE
+                   + f" Rewrite the wardrobe (2-3 pieces, one garment each; keep the current one when it is fine) and {sig_rule}. "
+                   'Reply with ONLY {"wardrobe": [...], "lookSignature": "..."}.')
         fresh = _extract_json(await llm_fn(compact_rewrite_messages(card, ask))) or {}
+
+        def _full_kinds(sig_text):
+            cats = [c for c in _R.tag_card({"physicalCharacteristics": {"lookSignature": str(sig_text or "")}}).get("signature", []) if c != "other"]
+            return [c for c in cats if len([h for h in held.get(c, []) if h != hid]) >= cap]
+        _taken = _full_kinds(fresh.get("lookSignature")) if isinstance(fresh.get("lookSignature"), str) else []
+        if _taken and "signature" in reason.lower():
+            # ORW-1457: ONE more ask naming the full kind the reply chose; the rest of the reply stands
+            again_ask = (f"Your lookSignature is about {', '.join(_R.plain_label('signature', c) for c in _taken)}, which other cards already have. "
+                         f"Write a different {sig_rule}. " 'Reply with ONLY {"lookSignature": "..."}.')
+            try:
+                again = _extract_json(await llm_fn(compact_rewrite_messages(card, again_ask))) or {}
+            except Exception as e:  # failsoft-ok: best-effort-enrichment (the first reply is judged as it is)
+                logger.info(f"[fit-audit] signature re-ask failed for {hid}: {type(e).__name__}")
+                again = {}
+            if isinstance(again.get("lookSignature"), str) and again["lookSignature"].strip():
+                fresh = {**fresh, "lookSignature": again["lookSignature"]}
         wd = fresh.get("wardrobe")
         wd = [" ".join(str(x).split()) for x in wd if isinstance(x, (str, int)) and str(x).strip()] if isinstance(wd, list) else []
         new: dict = {}
