@@ -66,7 +66,7 @@ def _plain(snap_facts: dict, outcomes=()) -> Optional[str]:
     return one_check.plain_line(facts, "game")
 
 
-async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="") -> Verdict:
+async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="", player_msg="") -> Verdict:
     """The verdict for the whole held `draft`. `rewrite(messages) -> text` is the caller's model call (no tools, temperature 0, non-streaming; "" when it failed or asked for a tool); it is
     bounded here by REWRITE_TIMEOUT_S. The caller's `rewrite` also runs the text through the still-deleting per-chunk rules. `commit(relevant)` (ORW-1156, decision L2) is awaited BEFORE the
     check when the draft claims a bed or a room: the engine runs the player's own request, and the state is read after it (the claim facts are never findings). A Stop (cancellation) is never swallowed. pause = the game state could not be read (decision O3) or no plain line can be composed: the caller gives the
@@ -78,6 +78,7 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
     def new_ctx():
         c = one_check.CheckContext(owner, "game", reader=reader, tools_called=tools_called)
         c.alt_state, c.skip_facts = alt_state, tuple(skip_facts or ())
+        c.player_msg = str(player_msg or "")  # ORW-1249 S11: the player's own message, for the player-voice rule
         return c
     ctx = new_ctx()
     t0 = time.monotonic()
