@@ -114,6 +114,27 @@ export interface HttpMcpOptions {
    * via `ORWELL_ENGINE_RESPONSE_BUDGET_MS`; this option (tests) wins over the env.
    */
   responseBudgetMs?: number;
+  /**
+   * ORW-1475: which engine may serve the games on this data dir (see EngineOwnership). When wired, a NEW game call is refused with a
+   * retryable 503 (`code: "engine-restarting"`, plus `retry-after-ms`) unless this process is the recorded owner and is not handing
+   * over. Unset (a plain engine) => no gate, nothing changes.
+   */
+  engineOwner?: { admits(): boolean; isOwner(): boolean; refusal(): "standby" | "handing-over"; id: string };
+  /** ORW-1475: the hand-over operations behind `/ops/*` (the update switch drives them). Needs `engineOwner`. */
+  ops?: EngineSwitchOps;
+}
+
+/** ORW-1475: what the update switch can ask of an engine (composition/handover.ts builds this). Every answer is operational data only: counts, versions, ids. */
+export interface EngineSwitchOps {
+  state(): Record<string, unknown>;
+  /** Old engine: close intake, let running calls finish, flush their saves, stop owning. */
+  quiesce(): Promise<Record<string, unknown>>;
+  /** Old engine: abandon a hand-over that did not complete (the record still names it). */
+  resume(): Promise<Record<string, unknown>>;
+  /** New engine: bring every game up to the newest save (read only). */
+  catchUp(): Promise<Record<string, unknown>>;
+  /** New engine: final catch-up, then take ownership. */
+  adopt(): Promise<Record<string, unknown>>;
 }
 
 /** ORW-406: `/health` warm-up fields; a broken probe reports warmed so it can never wedge an updater. */
@@ -350,6 +371,7 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
           stalls: stallTimer.snapshot(),
           ...saveFields(options.saveStatus),
           shuttingDown: isShuttingDown(),
+          ...(options.engineOwner ? { owner: { slot: options.engineOwner.id, isOwner: options.engineOwner.isOwner(), admits: options.engineOwner.admits() } } : {}),
           flags: (() => {
             const f = bootFlags();
             try {
@@ -363,6 +385,26 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
           // without shelling in — never a secret, just a boolean.
           security: { adminTokenMissing: adminTokenCollapseRisk },
         });
+      }
+
+      // ORW-1475: the update switch's operations. Admin-secret only (the player token must not move a game between engines), and only when this
+      // engine runs in a slot (an owner record exists); a plain engine has no /ops at all.
+      if (url.pathname.startsWith("/ops/")) {
+        const ops = options.ops;
+        if (!ops) return send(404, { error: "not found" });
+        const secret = options.adminToken ?? options.token;
+        if (adminTokenCollapseRisk) return send(503, { error: "ops disabled: ORWELL_ENGINE_ADMIN_TOKEN is not set" });
+        if (secret && !secretsMatch(presentedToken(req.headers), secret)) return send(401, { error: "unauthorized" });
+        const opName = url.pathname.slice("/ops/".length);
+        const runOp = (fn: () => Promise<Record<string, unknown>>): void => {
+          fn().then((out) => send(200, out), (e: unknown) => send(500, { error: "ops failed", detail: e instanceof Error ? e.message.slice(0, 200) : "unknown" }));
+        };
+        if (req.method === "GET" && opName === "state") return send(200, ops.state());
+        if (req.method === "POST" && opName === "quiesce") return runOp(() => ops.quiesce());
+        if (req.method === "POST" && opName === "resume") return runOp(() => ops.resume());
+        if (req.method === "POST" && opName === "catchup") return runOp(() => ops.catchUp());
+        if (req.method === "POST" && opName === "adopt") return runOp(() => ops.adopt());
+        return send(404, { error: "not found" });
       }
 
       const match = url.pathname.match(/^\/(player|admin)\/(tools|call|rpc)$/);
@@ -414,6 +456,13 @@ export function createHttpMcpServer(deps: HttpMcpDeps | HttpMcpResolver, options
       if (req.method === "POST" && (match[2] === "call" || match[2] === "rpc") && isShuttingDown()) {
         try { res.setHeader("retry-after", "3"); } catch { /* headers already sent */ }
         return send(503, { error: "engine restarting: retry shortly", code: "engine-restarting", retryable: true });
+      }
+
+      // ORW-1475: only the recorded owner serves game calls, and not while it hands over: a standby engine, or one past its hand-over, answers a retryable 503 (the caller's
+      // client re-reads where the engine is and tries again), and no state changes.
+      if (req.method === "POST" && (match[2] === "call" || match[2] === "rpc") && options.engineOwner && !options.engineOwner.admits()) {
+        try { res.setHeader("retry-after", "1"); res.setHeader("retry-after-ms", "150"); } catch { /* headers already sent */ }
+        return send(503, { error: "engine handing over: retry shortly", code: "engine-restarting", retryable: true, reason: options.engineOwner.refusal() });
       }
 
       if (req.method === "POST" && (match[2] === "call" || match[2] === "rpc")) enterInflight(res);
