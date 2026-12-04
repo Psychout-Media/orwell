@@ -312,6 +312,10 @@ describe("ORW-1492 a public footing word for a pair of houseguests here", () => 
     expect(pairFooting(["x", "y"], { hoh: "h", nominees: ["n1", "n2"] })).toEqual([]);
     expect(pairFooting(["h", "x"], { hoh: "h", nominees: ["n1", "n2"] })).toEqual([]);
   });
+  it("two members of an alliance the player is in are easy, never overriding a public tense or guarded word", () => {
+    expect(pairFooting(["a", "b", "c"], { alliances: [["a", "b", "z"]] })).toEqual([{ a: "a", b: "b", word: "easy" }]);
+    expect(pairFooting(["n1", "n2"], { nominees: ["n1", "n2"], alliances: [["n1", "n2"]] })).toEqual([{ a: "n1", b: "n2", word: "guarded" }]);
+  });
   it("is one world-block line naming the pair, and nothing when there is no pair", () => {
     const withPair = renderWorldBlock(buildWorldBlock(base({ here: [person(0), person(1)], pairs: [{ a: "Wren Alder", b: "Bo Kestrel", word: "tense" }] })));
     expect(withPair).toContain("How two here get on (public record): Wren Alder and Bo Kestrel: tense.");
