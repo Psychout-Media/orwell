@@ -8593,6 +8593,43 @@ async def screen_streamed_clock_time(user, sentence: str, status_in: Optional[di
         return True
 
 
+_ZC_AMPM_RE = re.compile(r"(?<![\w:.])(\d{1,2})(?::([0-5]\d))?\s?(a|p)\.?m\.?(?![\w])", re.IGNORECASE)
+
+
+async def screen_streamed_zero_clock(user, sentence: str, status_in: Optional[dict] = None, report: Optional[list] = None) -> bool:
+    """ORW-1303 (TC-4.3): the zero-clock pattern only NOMINATES a sentence; the engine clock answers "does the stated time contradict the engine's time?". Returns False (cut) ONLY for a
+    yes: an am/pm reading the engine clock contradicts beyond the tolerance. A stated time that agrees, that cannot be read as a time, or an engine that cannot be read, changes nothing in
+    the text (True) and instead raises the next-turn re-ground (the remedy): an unanswerable question never becomes a cut."""
+    try:
+        from src import orwell_engine
+        status = status_in if isinstance(status_in, dict) else await orwell_engine.game_status(user=user)
+        lab = status.get("clockLabel") if isinstance(status, dict) else None
+        mm = _CLOCK_LABEL_RE.match(lab.strip()) if isinstance(lab, str) else None
+        if not mm:
+            _hold_or_report(user, report, "RE-GROUND ON THE CLOCK - the narration stated a clock time and the engine clock could not be read to check it. Name no clock time; speak of the part of the day.")
+            return True
+        eng = _clock_minutes(int(mm.group(1)), int(mm.group(2)), mm.group(3))
+        readable = False
+        for cand in _ZC_AMPM_RE.finditer(sentence or ""):
+            readable = True
+            said = _clock_minutes(int(cand.group(1)), int(cand.group(2) or 0), cand.group(3) + "m")
+            diff = abs(said - eng)
+            diff = min(diff, 1440 - diff)
+            if diff > _CLOCK_TOLERANCE_MIN:
+                _hold_or_report(user, report, "RE-GROUND ON THE CLOCK - you stated the time as " + cand.group(0).strip() + ", but the engine clock reads " + _zc_narrator_clock(lab) + ". Name no other hour.")
+                return False
+        if not readable:
+            _hold_or_report(user, report, "RE-GROUND ON THE CLOCK - the narration stated a clock time that could not be checked against the engine clock (" + _zc_narrator_clock(lab) + "). Name no clock time; speak of the part of the day.")
+        return True
+    except Exception as e:  # failsoft-ok: an unanswerable question is not a cut: the sentence stands and the re-ground carries the remedy
+        logger.warning("[orwell] zero-clock question unanswerable for user=%s: %s", user, _exc_detail(e))
+        try:
+            _hold_or_report(user, report, "RE-GROUND ON THE CLOCK - the narration stated a clock time that could not be checked. Name no clock time; speak of the part of the day.")
+        except Exception as _e2:  # failsoft-ok: the remedy is best-effort; the text is untouched either way
+            logger.warning("[orwell] zero-clock re-ground not stashed for user=%s: %s", user, _exc_detail(_e2))
+        return True
+
+
 def _sentence_has_met_everyone_claim(text: str) -> bool:
     """Cheap synchronous pre-filter: does `text` assert the player met the whole house? Keeps the S7
     guard off every sentence that never mentions it (mirrors `_sentence_has_closed_set_claim`)."""
