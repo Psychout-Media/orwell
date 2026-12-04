@@ -54,6 +54,7 @@ def tag_kind(kind_id: str, card: dict) -> list:
     """The values of one kind this card carries ([] when none): one for a single kind, every match for a multi kind."""
     kind = table()["kinds"][kind_id]
     text = field_text(card, kind["field"], kind.get("scope") == "first-item")
+    text = _FABRIC_DYED_RE.sub(lambda m: m.group(1) + "dyed", text)  # ORW-1389: a hand-dyed scarf is a scarf, not a hair colour
     if not text.strip():
         return []
     if kind.get("rule") == "rules":
@@ -114,11 +115,18 @@ def scrub_labels(text: str) -> str:
     return text
 
 
+# ORW-1389 (dev probe 2026-12-04): \"a hand-dyed indigo scarf\" was tagged a hair signature, and \"hair combed straight back\" read as a
+# straight-texture claim. A compound fabric dye and a direction are not hair words.
+_FABRIC_DYED_RE = re.compile(r"\b(hand|tie|garment|piece|vat|indigo|yarn)-dyed\b", re.I)
+_DIRECTION_STRAIGHT_RE = re.compile(r"\bstraight (?=back|up|down|across|out|ahead|forward|over)\b", re.I)
+
+
 def hair_signature_conflict(signature: str, hair_text: str) -> list:
     """The hair words (cut, style, texture) a hair signature names that the card's own hair and photoHair lines do not carry: [] when they
     agree. A signature about "a tapered low fade with a twist-out top" on a card whose hair is loose waves, or "an auburn pixie" on tight coils,
     contradicts the card (the hair line is engine-dealt from the person's heritage, so the signature is what gets re-asked)."""
     words = table().get("hair-vocab", {}).get("words", [])
+    signature = _DIRECTION_STRAIGHT_RE.sub("", _FABRIC_DYED_RE.sub(lambda m: m.group(1) + "dyed", signature or ""))
     out = []
     for w in words:
         if _word_re(w).search(signature or "") and not _word_re(w).search(hair_text or ""):
@@ -387,20 +395,37 @@ def job_taken_hint(taken_jobs: list, n: int) -> str:
     return "; ".join(parts)
 
 
-def garment_groups(item: str) -> list:
+def _modifier_hit(item: str, end: int, t: dict) -> bool:
+    """ORW-1389: True when the garment word ending at `end` is a material or style word for the next word (\"knit beanie\", \"fleece
+    collar\", \"sweater vest\"): the next word is another garment noun or a garment part."""
+    m = re.match(r"[ -]([a-z]+)", (item or "")[end:].lower())
+    if not m:
+        return False
+    nxt = m.group(1)
+    nouns = set(t.get("garment-nouns", [])) | {n for g in t.get("garment-groups", {}).values() for n in g} | set(t.get("garment-parts", []))
+    return nxt in nouns or nxt.rstrip("s") in nouns
+
+
+def garment_groups(item: str, skip_modifiers: bool = False) -> list:
     """The garment groups a single wardrobe piece names (top, outer, bottom, shoes, jewelry ...). Two groups in one piece means the
     piece is two things ("a vest over a polo", "sneakers with a gold chain")."""
     found = []
-    for g, nouns in table()["garment-groups"].items():
-        if any(re.search(r"\b" + re.escape(n).replace("\\ ", "[ -]") + r"s?\b", item or "", re.I) for n in nouns):
-            found.append(g)
+    t = table()
+    for g, nouns in t["garment-groups"].items():
+        for n in nouns:
+            hits = list(re.finditer(r"\b" + re.escape(n).replace("\\ ", "[ -]") + r"s?\b", item or "", re.I))
+            if skip_modifiers:
+                hits = [h for h in hits if not _modifier_hit(item, h.end(), t)]
+            if hits:
+                found.append(g)
+                break
     return found
 
 
 def is_multi_garment(item: str) -> bool:
     """True when one wardrobe piece names garments from two different groups and joins them ("a vest over a polo", "sneakers with a gold
     chain"). A belt or scarf beside one garment ("jeans with a plain belt") is allowed."""
-    groups = [g for g in garment_groups(item) if g != "belt-scarf"]
+    groups = [g for g in garment_groups(item, skip_modifiers=True) if g != "belt-scarf"]
     if len(groups) < 2:
         return False
     return bool(re.search(r"\b(?:" + "|".join(re.escape(j) for j in table()["garment-joiners"]) + r")\b|,", item or "", re.I))
