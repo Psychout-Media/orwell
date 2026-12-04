@@ -12,6 +12,7 @@ interface LookFit {
   "family-affluence": Record<string, number>;
   "family-age": Record<string, [number, number]>;
   "family-town": Record<string, string>;
+  "family-sector": Record<string, string[]>;
   "sector-affluence": Record<string, number>;
   "sector-families": Record<string, string[]>;
   "big-cities": string[];
@@ -47,6 +48,9 @@ export function styleFitWeight(familyId: string, life: Life): number {
   if (town === "small" && isBigCity(life.hometown)) w *= 0.4;
   if (town === "big" && life.hometown && !isBigCity(life.hometown)) w *= 0.4;
   const sector = tagKind("sector", { vocation: life.vocation ?? "" })[0] ?? "other";
+  // ORW-563: a family tied to one world (healthcare off-shift: scrubs, clogs, a badge reel) is rare outside it, not merely un-boosted: measured on 60 casts it landed on a trades or office job four times in five.
+  const world = LOOK_FIT["family-sector"][familyId];
+  if (world && !world.includes(sector)) w *= 0.25;
   if ((LOOK_FIT["sector-families"][sector] ?? []).includes(familyId)) w *= 2;
   return w;
 }

@@ -27,6 +27,7 @@ LABELS = {
     "cast": {
         "cast": "Setting up your season",  # ORW-1205: the skeleton, house and identity, before any profile
         "authoring": "Building your cast",
+        "checking": "Checking the cast together",  # ORW-1454: every card written; the whole-cast passes run before the photos
         "retrying": "A cast step hit a snag, trying again",
         "faces": "Taking screen-test photos",
         "world": "Catching up on the outside world",  # ORW-1205: the move-in snapshot
@@ -74,14 +75,15 @@ def cast_stage(progress: Optional[dict]) -> Optional[dict]:
         return None
     if phase == "retrying":
         return stage_event("cast", "retrying")
-    if isinstance(r, dict) and r.get("stage") in ("cast", "profiles", "photos", "world", "persona", "habits"):
+    if isinstance(r, dict) and r.get("stage") in ("cast", "profiles", "checking", "photos", "world", "persona", "habits"):
         sid = {"profiles": "authoring", "photos": "faces"}.get(r["stage"], r["stage"])
         n, of = r.get("done"), r.get("total")
         if isinstance(n, int) and isinstance(of, int) and 0 <= n <= of and of > 0:
             return stage_event("cast", sid, n=n, of=of)
         return stage_event("cast", sid)
     if phase == "authoring":
-        return stage_event("cast", "authoring", n=min(int(progress.get("authored") or 0), total), of=total)
+        _n = max(int(progress.get("written") or 0), int(progress.get("authored") or 0))  # ORW-1454: written cards count now
+        return stage_event("cast", "authoring", n=min(_n, total), of=total)
     if phase == "retrying":
         return stage_event("cast", "retrying")
     if phase == "faces":

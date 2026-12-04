@@ -49,3 +49,21 @@ def test_a_failed_first_draft_fixed_by_the_retry_counts_one_failure_no_fallback(
 def test_a_failed_retry_counts_a_failure_and_a_fallback():
     bad = _profile(hair="silver hair", wardrobe=["Def Leppard tee", "boots"], onCamera="kitchen and also the backyard")
     assert _summary([bad]) == (1, 1)
+
+
+def test_a_repair_that_clears_every_problem_records_no_fallback(monkeypatch):
+    """Kevin 12-04 (prod 02:15Z): the strict retry failed, the targeted repair fixed the one failing field, and the card still
+    counted a fallback, logged "fell back ... after the retry ()" and recorded a look-fallback soft-fail. Nothing fell back."""
+    from src import log_rings
+    soft = []
+    monkeypatch.setattr(log_rings, "record_soft_failure", lambda code, *a, **k: soft.append(code))
+    bad = _profile(onCamera="kitchen and also the backyard")
+    fix = json.dumps({"onCamera": "leans in with a half smile; at the kitchen counter."})
+    lines = []
+    lid = ca.logger.add(lambda m: lines.append(str(m)), level="INFO")
+    try:
+        assert _summary([bad, bad, fix]) == (1, 0)
+    finally:
+        ca.logger.remove(lid)
+    assert "cast-authoring:look-fallback" not in soft, soft
+    assert "cast-authoring:look-check-failed" in soft, soft
