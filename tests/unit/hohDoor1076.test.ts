@@ -54,3 +54,17 @@ describe("going up to the HOH room on your own", () => {
     expect(room(x)).toBe("hoh-room");
   });
 });
+
+describe("ORW-1290: \"<the HOH>'s room\" is the HOH room", () => {
+  it("the intent-first move reads the HOH's own name; another houseguest's room is not a place", () => {
+    const { g, x, hoh } = reign();
+    const first = (id: EntityId): string => g.s.getGameState().house.find((h) => h.id === id)!.name.split(" ")[0]!;
+    const r = g.s.resolvePlayerMove({ text: `Thanks. I go to ${first(hoh)}'s room and knock to talk about the vote.` });
+    expect(r.playerMove, JSON.stringify(r.playerMove)).not.toBeNull();
+    expect(room(x)).toBe("hoh-room");
+    x.presence.set(PLAYER, "living-room");
+    const other = g.s.getGameState().house.find((h) => h.id !== hoh && h.id !== PLAYER && h.status === "active")!;
+    g.s.resolvePlayerMove({ text: `I go to ${other.name.split(" ")[0]}'s room.` });
+    expect(room(x)).toBe("living-room");
+  });
+});

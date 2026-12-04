@@ -724,7 +724,7 @@ _BROWSER_ROSTER_SHAPE = {
     "generation": {"total": _T, "done": _T, "active": _T}, "stale": _T,
 }
 #   /health (the engine banner reads `engine`, `busy`, `reconnecting`, `integrityRefusal` (a bare true) and the truthiness of `lastError.error`; it never shows the engine's address, the raw error text or a tool name, which stay on /admin/status).
-_BROWSER_HEALTH_SHAPE = {"integrityRefusal": _T, "engine": _T, "reconnecting": _T, "busy": _T, "lastError": {"error": _T}}
+_BROWSER_HEALTH_SHAPE = {"integrityRefusal": _T, "engine": _T, "reconnecting": _T, "busy": _T, "lastError": {"error": _T}, "providerAlert": _T}
 #   /dossier (orwellDossier): already built field by field (`_public_persona`, `_public_deal`, `_public_alliance`, `_public_beat`); the shape holds the whole payload to it.
 _BROWSER_DOSSIER_SHAPE = {
     "found": _T, "id": _T, "name": _T, "status": _T, "isPlayer": _T, "portrait": _T, "met": _T,
@@ -820,7 +820,15 @@ def _casting_finalize_overlay(st):
         return st
 
 
-def _roster_payload(user: Optional[str], cards: list, *, stale: bool) -> dict:
+async def _images_available(user: Optional[str]) -> bool:
+    """ORW-1461: the image-provider check, off the event loop (it can probe a /models catalog); never raises."""
+    try:
+        return bool(await orwell_portraits.image_generation_available_async(user))
+    except Exception:  # failsoft-ok: expected-empty (unknown means no images, as before)
+        return False
+
+
+def _roster_payload(user: Optional[str], cards: list, *, stale: bool, images_available: bool = False) -> dict:
     """The /roster response body from a set of roster cards: the cards plus the portrait-set
     counters, whether an image provider is configured, the live generation progress (L15), and a
     `stale` flag when these cards came from the last-good cache (a transient read failure). Every
@@ -831,11 +839,7 @@ def _roster_payload(user: Optional[str], cards: list, *, stale: bool) -> dict:
         counts = orwell_portraits.completeness(user, cards)
     except Exception:
         pass
-    images_available = False
-    try:
-        images_available = orwell_portraits.image_generation_available(user)
-    except Exception:
-        images_available = False
+    # ORW-1461: `images_available` is checked by the async caller, off the event loop
     # L15: the live run progress (counts only, never a name) so the panel reports honest
     # "Generating N of M…" and stays on the fast cadence ONLY while a run is genuinely active.
     progress = None
@@ -1199,8 +1203,16 @@ def setup_orwell_routes() -> APIRouter:
         _last = detail.get("lastError")
         # ORW-770: the banner reads whether THIS player's turn was refused by the integrity checkpoint (a bare true: no tool, kinds or invariant name, which stay on /admin/status); never another player's.
         _refused = {"integrityRefusal": True} if orwell_engine.integrity_refusal(_current_user(request)) else {}
+        # ORW-1083: a bare true while a paid provider is out of credit or its balance is low (the banner says so in one line; the provider, host and amounts stay on /admin/status and the status file).
+        try:
+            from src import orwell_provider_credit as _pcr
+            _snap = _pcr.snapshot()
+            _prov = bool(_snap.get("degraded") or _snap.get("lowBalance"))
+        except Exception:  # failsoft-ok: a failed read shows no extra banner
+            _prov = False
         return _project_for_browser({
             **_refused,
+            **({"providerAlert": True} if _prov else {}),
             "engine": bool(detail.get("ok")),
             "lastError": {"error": True} if isinstance(_last, dict) and _last.get("error") else None,
             # Issue 1: a brief, soft "reconnecting…" while a transient outage is being retried —
@@ -1250,6 +1262,18 @@ def setup_orwell_routes() -> APIRouter:
             detail = _err_detail(e)
             _warn_throttled("moment", f"[orwell] moment failed: {detail}")
             return JSONResponse(status_code=502, content={"error": f"engine unreachable: {detail}"})
+
+    @router.post("/admin/reading-corpus")
+    async def orwell_admin_reading_corpus(request: Request, limit: int = 0):
+        """ORW-1289 (TC-3.1 criteria 2 and 4): ADMIN-GATED. Runs the real model through the reading call over the labelled corpus INSIDE this app (its own model, endpoint and auth). Returns counts and
+        latencies only (no message text, no key). 200 real calls: run once."""
+        from core.middleware import require_admin
+        require_admin(request)
+        from src.reading_corpus_run import run
+        try:
+            return await run(max(0, min(int(limit), 500)))
+        except Exception as e:  # failsoft-ok: an admin diagnostic; the reason is returned, nothing else changes
+            return JSONResponse(status_code=500, content={"error": type(e).__name__})
 
     @router.get("/status")
     async def orwell_status(request: Request):
@@ -1449,7 +1473,7 @@ def setup_orwell_routes() -> APIRouter:
             cached = _last_good_roster(user)
             if cached is not None:
                 _warn_throttled("roster", f"[orwell] roster read failed — serving last-good roster: {_err_detail(e)}")
-                return _roster_payload(user, cached, stale=True)
+                return _roster_payload(user, cached, stale=True, images_available=await _images_available(user))
             _warn_throttled("roster", f"[orwell] roster failed: {_err_detail(e)}")
             return {"roster": [], "imagesAvailable": False}
 
@@ -1465,8 +1489,9 @@ def setup_orwell_routes() -> APIRouter:
         # portraits — once a provider IS configured, generate the missing set in the background
         # via the engine's live `getPortraitPrompt` tool. Debounced per user in orwell_portraits
         # (one attempt per process per window); fire-and-forget, NEVER blocks this response.
+        images_available = await _images_available(user)
         try:
-            if orwell_portraits.image_generation_available(user):
+            if images_available:
                 missing = orwell_portraits.missing_portrait_ids(user, cards)
                 if missing:
                     orwell_portraits.kickoff_backfill(missing, user)
@@ -1484,7 +1509,7 @@ def setup_orwell_routes() -> APIRouter:
         except Exception as e:
             logger.info(f"[orwell] cast-authoring backfill kick failed: {e}")
 
-        return _roster_payload(user, cards, stale=False)
+        return _roster_payload(user, cards, stale=False, images_available=images_available)
 
     @router.get("/knowledge")
     async def orwell_knowledge(request: Request):
@@ -1610,10 +1635,7 @@ def setup_orwell_routes() -> APIRouter:
         debounce with the roster-driven backfill (a failing provider is never hammered).
         Returns {kicked, missing, available}; fail-open shapes, never a 5xx to the player."""
         user = _current_user(request)
-        try:
-            available = orwell_portraits.image_generation_available(user)
-        except Exception:
-            available = False
+        available = await _images_available(user)
         try:
             state = await orwell_engine.get_game_state(user=user)
         except Exception as e:
@@ -1806,18 +1828,24 @@ def setup_orwell_routes() -> APIRouter:
             return JSONResponse(status_code=502, content={"error": f"engine unreachable: {e}"})
 
     @router.post("/portrait/studio/generate")
-    async def orwell_portrait_studio_generate(request: Request, reuse: bool = False):
-        """Generate up to 3 AI studio OPTIONS off the uploaded photo (image-to-image). Call it
-        again for a fresh set (back-and-forth, indefinitely)."""
+    async def orwell_portrait_studio_generate(request: Request, reuse: bool = False, more: bool = False,
+                                              seen: Optional[int] = None, rid: str = ""):
+        """Start (or join) the studio job and answer within STUDIO_HOLD_S (ORW-1455): the page then polls
+        GET /portrait/intake. `more=1&seen=<n>` is the player's explicit "Generate 3 more"; every other call (the first
+        make, a retry, `reuse=1`) buys nothing while options for this photo exist (ORW-1463). `rid` is the page's request
+        id: a repeat of a request already served never starts a second job."""
         user = _current_user(request)
         try:
-            res = await orwell_portraits.generate_studio_candidates(user, 3, reuse=reuse)
+            orwell_portraits.start_studio_job(user, orwell_portraits.STUDIO_OPTIONS, more=more and not reuse,
+                                              seen=seen, rid=(rid or "")[:64])
+            await orwell_portraits.wait_studio_job(user)
+            snap = orwell_portraits.studio_snapshot(user)
         except Exception as e:
             logger.warning(f"[orwell] studio generate failed: {e}")
-            return {"generated": 0, "reason": "the photo service is offline"}
-        cands = [{"index": i, "ref": f"/api/orwell/portrait/studio/candidate/{i}"}
-                 for i in range(res.get("generated", 0))]
-        return {"generated": res.get("generated", 0), "candidates": cands, "reason": res.get("reason")}
+            return {"generated": 0, "state": "failed", "reason": "the photo service is offline"}
+        if snap["state"] != "running" and not snap["generated"] and not snap.get("reason"):
+            snap["reason"] = "generation failed — see the portrait log"
+        return snap
 
     @router.get("/portrait/studio/candidate/{index}")
     async def orwell_portrait_studio_candidate(index: int, request: Request):
@@ -1836,9 +1864,16 @@ def setup_orwell_routes() -> APIRouter:
         except Exception:
             body = {}
         index = body.get("index")
-        p = orwell_portraits._candidate_path(user, int(index)) if index is not None else None
+        try:
+            p = orwell_portraits._candidate_path(user, int(index)) if index is not None else None
+        except (TypeError, ValueError):
+            p = None
         if p is None or not p.exists():
             return JSONResponse(status_code=400, content={"error": "no such candidate — generate options first"})
+        # ORW-1463: the pick names the image the player saw; a different file at that index is never saved in its place.
+        v = body.get("v")
+        if v and str(v) != orwell_portraits.candidate_version(user, int(index)):
+            return JSONResponse(status_code=409, content={"error": "that option changed — pick again"})
         try:
             png = p.read_bytes()
         except OSError:

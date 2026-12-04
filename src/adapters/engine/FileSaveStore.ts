@@ -49,6 +49,11 @@ export interface FileSaveStoreOptions {
   onError?: (line: string) => void;
   /** Alarm (one onError line, at most once per `backlogAlarmMs` per user) when the oldest unsynced save is older than this. Default 60 000. */
   backlogAlarmMs?: number;
+  /**
+   * ORW-1475: called before anything this store WRITES for a game (a save, a season rotation). Throws when this
+   * process is not the one engine allowed to write the data dir (see EngineOwnership). Unset = always allowed.
+   */
+  ownerGuard?: () => void;
 }
 
 /** Per-user-dir durability bookkeeping (in memory only; derived, never persisted). */
@@ -155,8 +160,10 @@ export class FileSaveStore implements UserSaveStore {
   private readonly onError: (line: string) => void;
   private readonly backlogAlarmMs: number;
   private readonly states = new Map<string, DirState>();
+  private readonly ownerGuard: (() => void) | undefined;
 
   constructor(dataDir?: string, opts: FileSaveStoreOptions = {}) {
+    this.ownerGuard = opts.ownerGuard;
     this.dataDir =
       dataDir ?? process.env.ORWELL_DATA_DIR ?? process.env.BBAI_DATA_DIR ?? "./.orwell-data";
     // ORW-404 kill switch: ORWELL_SAVE_FSYNC=sync restores the fully synchronous save.
@@ -220,28 +227,48 @@ export class FileSaveStore implements UserSaveStore {
     return this.versionsDescending(dir)[0] ?? 0;
   }
 
+  /** ORW-1475: the newest save version on disk for this user (0 = none). A standby engine compares it with the one it loaded. */
+  latestVersionOf(user: string): number {
+    return this.latestVersion(this.userDir(user));
+  }
+
   saveFor(user: string, snapshot: SessionSnapshot): void {
+    this.ownerGuard?.(); // ORW-1475: a process that is not the owner never writes a game (throws; nothing touched)
     const dir = this.userDir(user);
     // existsSync only the first time this process sees the directory: later saves skip the extra stat.
     const firstSaveSinceBoot = !this.states.has(dir);
     const dirIsNew = firstSaveSinceBoot && !existsSync(dir);
     mkdirSync(dir, { recursive: true });
     const existing = this.versionsPresent(dir);
-    const version = (existing[0] ?? 0) + 1;
-    const file = this.fileFor(dir, version);
+    let version = (existing[0] ?? 0) + 1;
+    let file = this.fileFor(dir, version);
+    // ORW-1475: RESERVE the version number before writing it: a `<file>.lock` created exclusively (`wx`). A second writer that raced to the same number
+    // finds the lock (or the finished file) and takes the next number, so a version file is never overwritten. The rename below stays the one
+    // atomic placement; the lock is removed after it (a crash between leaves a harmless stale lock: that number is simply skipped).
+    for (let attempt = 0; ; attempt++) {
+      if (attempt >= 50) throw new Error("FileSaveStore: could not reserve a new save version (50 name collisions)");
+      let reserved = false;
+      try { closeSync(openSync(`${file}.lock`, "wx")); reserved = true; } catch (e) { if ((e as { code?: string } | null)?.code !== "EEXIST") throw e; }
+      if (reserved && !existsSync(file)) break; // reserved, and nobody finished this number in between
+      if (reserved) { try { unlinkSync(`${file}.lock`); } catch { /* already gone */ } }
+      version = Math.max(version, this.latestVersion(dir)) + 1;
+      file = this.fileFor(dir, version);
+    }
+    const lockFile = `${file}.lock`;
     // Atomic + DURABLE write (audit E2 + E8): a crash mid-write must never leave a truncated file as
     // the "latest" version — write a temp, fsync the temp's CONTENT, then rename (atomic on the same
     // filesystem). The content fsync + atomic rename ALONE guarantee a torn/partial file can never be
     // "latest": a power cut either loses the rename entirely (the prior COMPLETE version stays latest)
     // or keeps it (the content was already flushed to disk) — never a truncated winner. That is what
     // protects non-degradation (feature 0007/0030) against a mid-write crash.
-    const tmp = `${file}.tmp`;
+    const tmp = `${file}.${process.pid}.tmp`;
     const background = this.fsyncMode === "background";
     const t0 = stallTimer.now();
     let json: string;
     try {
       json = JSON.stringify(snapshot);
     } catch (e) {
+      try { unlinkSync(lockFile); } catch { /* released */ }
       this.firstWriteFailed(dir, dirIsNew, background);
       throw e;
     }
@@ -272,6 +299,7 @@ export class FileSaveStore implements UserSaveStore {
       this.firstWriteFailed(dir, dirIsNew, background); // ORW-404: a failed first write still owes its new directory a sync
       throw e;
     } finally {
+      try { unlinkSync(lockFile); } catch { /* released */ }
       // Review of #2691: a save that fails after blocking is still recorded (with a failure marker), and the
       // close is its own phase so a close stall is not billed to the rename.
       stallTimer.record("save.persist", stallTimer.now() - t0, failed ? { chars: json.length, failed: 1 } : { chars: json.length }, {
@@ -720,6 +748,7 @@ export class FileSaveStore implements UserSaveStore {
    * hex-named live dirs, so `listUsers` never resumes it; the factory-reset script scrubs the whole tree.
    */
   resetUser(user: string): void {
+    this.ownerGuard?.();
     const dir = this.userDir(user);
     this.states.delete(dir);
     if (!existsSync(dir)) return;
@@ -767,6 +796,7 @@ export class FileSaveStore implements UserSaveStore {
    * off the version-matching pattern protects it permanently (and keeps it recoverable on a downgrade).
    */
   quarantineIncompatible(user: string): void {
+    try { this.ownerGuard?.(); } catch { return; } // ORW-1475: a standby engine only reads; it never renames the owner's files
     const dir = this.userDir(user);
     const latest = this.latestVersion(dir);
     if (latest <= 0) return;
@@ -802,7 +832,7 @@ export class FileSaveStore implements UserSaveStore {
         return JSON.parse(readFileSync(file, "utf8")) as SessionSnapshot;
       } catch {
         this.states.delete(dir);
-        try { renameSync(file, `${file}.corrupt`); } catch { /* best-effort quarantine */ }
+        try { this.ownerGuard?.(); renameSync(file, `${file}.corrupt`); } catch { /* best-effort quarantine (a non-owner never renames) */ }
       }
     }
     return null;

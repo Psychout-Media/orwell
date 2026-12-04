@@ -342,6 +342,11 @@ function ensureCss() {
        keyboard/SR user can Tab to it and use arrows/PageDown/Space to read non-interactive
        content below the fold. Ring matches the kit's neutral iOS-blue focus ring (titlebar). */
     .ow-body:focus-visible { outline: 2px solid var(--ow-ios-blue, #0a84ff); outline-offset: -2px; }
+    /* ORW-1466: a scroll area never ends with a line sliced through the middle - while there is more below (or above) its edge fades
+       out (set by _watchScrollFade from the live scroll position). Applies to every kit window, floating, docked or sheet. */
+    .ow-body[data-ow-fade~="bottom"] { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+    .ow-body[data-ow-fade~="top"] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px); mask-image: linear-gradient(to bottom, transparent, #000 28px); }
+    .ow-body[data-ow-fade~="top"][data-ow-fade~="bottom"] { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 28px, #000 calc(100% - 28px), transparent); }
     /* ── A7 [ruling #19] — the Windows-7 fly-out family ───────────────────────
        The animation CONTRACT exposes DISTINCT minimize vs. close keyframes, both
        DRIVEN (not pure transitions) so the CSS itself names the two motions; the
@@ -971,6 +976,7 @@ export class OrwellWindow {
     }
     el.appendChild(tb); el.appendChild(body);
     this.el = el; this.titlebar = tb; this.body = body;
+    this._watchScrollFade(body);
 
     // 0054 Phase 2: a docked window opts OUT of drag, resize, slot geometry, the
     // raise/z-band, and the keyboard-move handler — it is static rail flow, and the
@@ -1093,6 +1099,32 @@ export class OrwellWindow {
   //   2. a floating/dragged window clamps its raw left/top via clampPos;
   //   3. a window now LARGER than the viewport shrinks to fit (viewport − 8),
   //      respecting its own minWidth/minHeight, then re-clamps its position.
+  // ORW-1466: keep data-ow-fade on a scroll body in step with its scroll position and size: "bottom" while content is below the
+  // visible edge, "top" while scrolled down, nothing when it all fits. Observers die with the window (this.ac).
+  _watchScrollFade(body) {
+    const upd = () => {
+      const more = body.scrollHeight - body.clientHeight > 2;
+      const v = !more ? '' : ((body.scrollTop > 2 ? 'top ' : '') + (body.scrollTop + body.clientHeight < body.scrollHeight - 2 ? 'bottom' : '')).trim();
+      if ((body.getAttribute('data-ow-fade') || '') !== v) { if (v) body.setAttribute('data-ow-fade', v); else body.removeAttribute('data-ow-fade'); }
+    };
+    try {
+      body.addEventListener('scroll', upd, { passive: true, signal: this.ac.signal });
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(upd);
+        ro.observe(body);
+        for (const c of Array.from(body.children)) ro.observe(c);
+        this.ac.signal.addEventListener('abort', () => ro.disconnect());
+        // content swapped in later (a dossier fetch, a re-render): re-observe new children and re-check
+        if (typeof MutationObserver === 'function') {
+          const mo = new MutationObserver(() => { for (const c of Array.from(body.children)) ro.observe(c); upd(); });
+          mo.observe(body, { childList: true, subtree: true, characterData: true });
+          this.ac.signal.addEventListener('abort', () => mo.disconnect());
+        }
+      }
+      upd();
+    } catch (_) {}
+  }
+
   _reclamp() {
     // #893: sheet geometry is CSS-owned.
     if (!this.el || this._docked || this._sheet || this.isMinimized()) return;

@@ -90,8 +90,28 @@ def test_a_blank_message_makes_no_call():
     assert s.calls == [] and r["outcome"] == "fallback:blank"
 
 
-def test_only_under_world_first(monkeypatch):
+def test_only_under_world_first_and_its_own_setting(monkeypatch):
+    monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
     monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.delenv("ORWELL_READING_CALL", raising=False)
     assert rc.enabled() is False
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    assert rc.enabled() is False, "world first alone does not turn the reading call on"
+    monkeypatch.setenv("ORWELL_READING_CALL", "1")
     assert rc.enabled() is True
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")
+    assert rc.enabled() is False, "its own setting alone needs world first too"
+    monkeypatch.delenv("ORWELL_WORLD_FIRST")
+    assert rc.enabled() is True, "ORW-1247: world first is on by default, so its own setting is enough"
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1"); monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
+    assert rc.enabled() is False
+
+
+def test_the_accuracy_report_counts_reading_calls_fallbacks_and_p95():
+    rep = importlib.import_module("src.orwell_accuracy_report")
+    rows = [{"session": "s", "counters": {"reading-calls": 1, "reading-ms": 100 * (i + 1), **({"reading-fallback": 1} if i == 0 else {})}} for i in range(20)] + [{"session": "s"}]
+    r = rep.report_from_rows(rows)
+    assert r["readingCalls"] == 20 and r["readingFallbacks"] == 1 and r["readingFallbackRate"] == 0.05
+    assert r["readingP95Ms"] == 2000  # the 19th of 20 sorted values is index int(20 * 0.95) = 19
+    assert "reading calls 20 (fallbacks 5%, p95 2000ms)" in rep.format_line("u", "s", r)
+    assert rep.report_from_rows([{"session": "s"}])["readingP95Ms"] is None

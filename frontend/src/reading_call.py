@@ -3,7 +3,7 @@
 Before any story is written, ONE call to the narrator model, its own request, with the tool choice forced to a single proposal tool and temperature 0, reads the player's message into structured
 proposals: what the player is doing (`kind`), to whom or where (`targets`), in which words (`words`), and for each houseguest addressed the question they are naturally pressed to answer (`pressed`).
 This module is the call and its schema, and nothing else: it commits nothing, moves nothing and is not yet wired into the turn (the engine's decisions are TC-3.2 to TC-3.9; the old paths stay until
-TC-3.10 to TC-3.12). Under ``ORWELL_WORLD_FIRST`` only (``enabled()``).
+TC-3.10 to TC-3.12). Under ``ORWELL_WORLD_FIRST`` AND its own ``ORWELL_READING_CALL`` (both off unless set; ``enabled()``).
 
 A call that fails, times out or returns nothing usable never stalls the turn and never invents an act: the turn proceeds with ONE proposal of kind "talk", and the failure is logged and counted.
 Everything the model proposes is checked against the roster and the room list: an id or a room it made up is dropped, never passed on. Pure apart from the injected `call`.
@@ -28,10 +28,28 @@ MAX_PRESSED = 6
 DEFAULT_TIMEOUT_S = 6.0
 
 
+def _why(e: BaseException) -> str:
+    """Status and a short detail for a failed call, so a failure says why (ORW-1289). Links are blanked and the text is cut; headers and keys are never part of an exception text here."""
+    code = getattr(e, "status_code", None)
+    detail = getattr(e, "detail", None)
+    if code is None and detail is None:
+        return ""
+    import re
+    d = re.sub(r"https?://\S+", "<url>", str(detail or ""))[:160]
+    return f" status={code} detail={d!r}"
+
+
+def _error_text(e: BaseException) -> str:
+    """The class and why, for the corpus run's result: the status and detail when the error has them, else its message; links blanked and cut, so no key or address is kept."""
+    import re
+    why = _why(e) or (" " + re.sub(r"https?://\S+", "<url>", str(e))[:160]).rstrip()
+    return (type(e).__name__ + why)[:240]
+
+
 def enabled() -> bool:
-    """On only under the world-first path (ORW-1247); the old paths run unchanged otherwise."""
-    from src.settings import world_first_enabled
-    return world_first_enabled()
+    """On only under the world-first path (ORW-1247) AND its own setting (`ORWELL_READING_CALL`, off by default until the dev corpus run passes the gate); the old paths run unchanged otherwise."""
+    from src.settings import reading_call_enabled, world_first_enabled
+    return world_first_enabled() and reading_call_enabled()
 
 
 def tool_schema() -> dict:
@@ -100,10 +118,10 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
     return out
 
 
-def _count(user, name: str) -> None:
+def _count(user, name: str, n: int = 1) -> None:
     try:
         from src import orwell_sync_ledger as _led
-        _led.note_counter(user, name)
+        _led.note_counter(user, name, n)
     except Exception:  # failsoft-ok: telemetry only
         pass
 
@@ -122,11 +140,14 @@ async def read(text: str, *, call: Callable[..., Awaitable[list]], roster: dict,
     except asyncio.TimeoutError:
         logger.warning("[reading-call] timed out after %.1fs: the turn proceeds as talk", timeout_s)
         _count(user, "reading-fallback")
+        _count(user, "reading-ms", max(1, int((time.monotonic() - t0) * 1000)))
         return {"proposals": fallback(text), "outcome": "fallback:timeout", "latencyMs": (time.monotonic() - t0) * 1000.0}
     except Exception as e:  # failsoft-ok: logged and counted; the turn proceeds as a plain talk and nothing is committed
-        logger.warning("[reading-call] failed (%s): the turn proceeds as talk", type(e).__name__)
+        logger.warning("[reading-call] failed (%s%s): the turn proceeds as talk", type(e).__name__, _why(e))
         _count(user, "reading-fallback")
-        return {"proposals": fallback(text), "outcome": "fallback:error", "latencyMs": (time.monotonic() - t0) * 1000.0}
+        _count(user, "reading-ms", max(1, int((time.monotonic() - t0) * 1000)))
+        return {"proposals": fallback(text), "outcome": "fallback:error", "latencyMs": (time.monotonic() - t0) * 1000.0, "error": _error_text(e)}  # the class and the status/detail, never a key
+    _count(user, "reading-ms", max(1, int((time.monotonic() - t0) * 1000)))
     props = validate(raw, roster=roster, rooms=rooms)
     if not props:
         logger.warning("[reading-call] no usable proposal: the turn proceeds as talk")

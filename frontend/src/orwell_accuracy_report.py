@@ -23,13 +23,10 @@ UNVOICED_BELT_MARKER = "unvoiced"
 REMOVAL_SITES_COUNTED = (
     "screen_presence_wall", "_confession_guard", "_knowledge_wall_guard",
     "_player_voice_guard", "_screen_role_claims_core", "_emit_guarded_scene (comp-repeat)",
+    "every other guard that calls guard_cuts.record_cut (refusal, fourth-wall, recital, leak-scrub, inline-planning, orphan-continuation, replay-round, replay-prefix, predisplay-withhold, "
+    "predisplay-drop, speaker-turn-seam, aside-screen, headcount-wall, engine-count-wall, wrong-tally-sentence, early-claim-sentence, scene-breaker and the outcome guards)",
 )
-REMOVAL_SITES_NOT_COUNTED = (
-    "_scrub_game_leak", "_scrub_inline_planning_leak", "_orphan_continuation_split", "_replays_shown (replay guard)",
-    "_withhold_leading_refusal", "_strip_fourth_wall", "_strip_leading_recital", "screen_streamed_scene_break",
-    "drop_early_claim_sentences", "screen_headcount_wall", "_pre_emission_outcome_guard", "_turn_seam_apply",
-    "split_at_first_conflict (pre-display withhold)", "_aside_matches (aside screen)",
-)
+REMOVAL_SITES_NOT_COUNTED: tuple = ()  # ORW-1271: every removal site now feeds `sentencesCut` (the six above at their own site, the rest through `guard_cuts.record_cut`)
 
 
 def strict_count(v: Any) -> int | None:
@@ -96,6 +93,9 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
 
     # ORW-1252 (Ryne 12-03): exits from the player's room the engine handed the narrator, and how many the reply voiced; mid-talk ones (the houseguest was in an active talk) separately, target 100%
     ex, exu, mt, mtu = _sum("exits-handed"), _sum("exits-unvoiced"), _sum("exits-midtalk"), _sum("exits-midtalk-unvoiced")
+    # ORW-1289 (TC-3.1 criterion 4): the reading call's turns, its fallbacks, and the p95 of its latency over the turns that made one (`reading-ms` is that turn's call time)
+    rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
+    rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
     med = median_ttfw_ms(ttfw_path) if ttfw_path else None
     counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_COUNTED) + len(REMOVAL_SITES_NOT_COUNTED)
     return {"turns": n, "unreadableRows": unreadable,
@@ -108,6 +108,8 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": "not measured",
             "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
             "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
+            "readingCalls": rcalls, "readingFallbacks": rfb, "readingFallbackRate": round(rfb / rcalls, 3) if rcalls else None,
+            "readingP95Ms": rms[min(len(rms) - 1, int(len(rms) * 0.95))] if rms else None,
             "ttfwMedianMs": med}
 
 
@@ -171,10 +173,11 @@ def _pct(v: Any) -> str:
 def format_line(user: str, season: str, r: dict) -> str:
     med = "%dms" % r["ttfwMedianMs"] if r["ttfwMedianMs"] is not None else "n/a"
     return ("accuracy %s season %s (%d turns): sentences cut %d (in %d replies; %s), out of sync %d, replies written twice %d, plain-line fallbacks %d, "
-            "engine events not voiced %d (share voiced: not measured), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), unreadable rows %d"
+            "engine events not voiced %d (share voiced: not measured), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d"
             % (user, season or "-", r["turns"], r["sentencesCut"], r["repliesWithCuts"], r["sentencesCutNote"], r["desyncTurns"], r["redoTurns"],
                r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], _pct(r.get("exitsVoicedRate")), r.get("midTalkDepartures", 0),
-               _pct(r.get("midTalkVoicedRate")), med, r["unreadableRows"]))
+               _pct(r.get("midTalkVoicedRate")), med, r.get("readingCalls", 0), _pct(r.get("readingFallbackRate")),
+               ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"]))
 
 
 def main(argv: list[str]) -> int:
