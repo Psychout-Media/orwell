@@ -8003,6 +8003,17 @@ _TURN_IS_CASTING: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwel
 _OC_REWRITE_PASS: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwell_oc_rewrite_pass", default=False)  # ORW-1249 S5: the one check's rewrite is being run through the stream helpers
 
 
+def _oc_time_in_narration(part: str) -> bool:
+    """ORW-1249 S6: the sentence states its clock time outside quoted speech (the narrator's own voice)."""
+    try:
+        from routes import chat_helpers as _ch
+        from src.predisplay_check import _outside_quotes
+        return bool(_ch.sentence_states_zero_clock_time(_outside_quotes(part, False)))
+    except Exception as _fs_exc:  # failsoft-ok: unsure means the cut stands
+        _failsoft_note("agent_loop:_oc_time_in_narration", _fs_exc)
+        return False
+
+
 def _oc_defers(rule: str) -> bool:
     """ORW-1249 S5: the one check judges this family (the rule is promoted to a finding), so the pre-emission guard keeps the sentence. False on any error: today's cut stands."""
     try:
@@ -8137,7 +8148,7 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
             # T9 rationale; the older verify-then-correct path right below stays live, UNCHANGED, for
             # the two claim kinds not yet chyron-covered (the season winner, a player expulsion).
             # ORW-377 (zero clocks in the house): a stated clock time ("6:15", "3am", "quarter past eight") is dropped as a SENTENCE - never the scene. Closed-set only; fail-open.
-            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner):  # ORW-1208: the casting interview has no house clock to protect
+            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner) and not (oc_defer and _oc_defers("zero-clock") and _oc_time_in_narration(part)):  # ORW-1208: the casting interview has no house clock to protect; ORW-1249 S6: a promoted rule judges the narrator's own stated time (a time in speech is still cut: owner question open)
                 # the whole SENTENCE goes (review of #2754): a clause-level cut left "kitchen; and Sam yawned" on screen and the stored-text mirror could not follow it
                 _guard_cuts.record_cut("zero-clock", part, owner)  # ORW-1208: recorded and counted, never silent
                 continue
@@ -8172,22 +8183,22 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
                     continue
             # ORW-310: "morning came / you wake up" while the engine clock still reads night - the model skipped
             # `turnIn`; DROP the phantom morning before emission and re-ground next turn.
-            if chat_helpers._sentence_has_unbacked_morning_claim(part):
+            if chat_helpers._sentence_has_unbacked_morning_claim(part) and not (oc_defer and _oc_defers("unbacked-morning")):  # ORW-1249 S6
                 if not await chat_helpers.screen_streamed_unbacked_morning(owner, part):
                     _guard_cuts.record_cut("unbacked-morning", part, owner)  # ORW-1259
                     continue
             # ORW-1154: "You go to sleep." while the engine clock reads night and no `turnIn` committed - DROP the phantom sleep before emission and re-ground next turn.
-            if chat_helpers._sentence_has_unbacked_sleep_claim(part):
+            if chat_helpers._sentence_has_unbacked_sleep_claim(part) and not (oc_defer and _oc_defers("unbacked-sleep")):  # ORW-1249 S6
                 if not await chat_helpers.screen_streamed_unbacked_sleep(owner, part):
                     _guard_cuts.record_cut("unbacked-sleep", part, owner)  # ORW-1208: the one screen that dropped silently
                     continue
             # ORW-422: "the house is up" / a morning greeting while the engine clock is before the 8am house wake (early bed => wakes alone, house asleep).
-            if chat_helpers._sentence_has_house_awake_claim(part):
+            if chat_helpers._sentence_has_house_awake_claim(part) and not (oc_defer and _oc_defers("house-awake")):  # ORW-1249 S6
                 if not await chat_helpers.screen_streamed_house_awake(owner, part):
                     _guard_cuts.record_cut("house-awake", part, owner)  # ORW-1259
                     continue
             # ORW-355: "It's 8:15 in the morning" while the engine clock reads 4:15am - DROP the false clock before emission.
-            if chat_helpers._sentence_has_in_the_clock_claim(part):
+            if chat_helpers._sentence_has_in_the_clock_claim(part) and not (oc_defer and _oc_defers("clock-time")):  # ORW-1249 S6
                 if not await chat_helpers.screen_streamed_clock_time(owner, part):
                     _guard_cuts.record_cut("clock-claim", part, owner)  # ORW-1259
                     continue
