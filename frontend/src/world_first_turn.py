@@ -70,6 +70,13 @@ def pop_block(session_id: Any) -> Optional[str]:
     return _BLOCK.pop(_okey(session_id), None)
 
 
+def must_voice_items(owner: Any) -> "list[dict]":
+    """This turn's must-voice arrivals and departures as the block listed them: [{name, kind, groupId?, asleep?}] (production items have no name and are left out)."""
+    items = _ITEMS.get(_okey(owner)) or {}
+    return [dict(it) for it in ((items.get("mustVoice") or []) if isinstance(items, dict) else [])
+            if isinstance(it, dict) and it.get("kind") in ("arrival", "departure") and isinstance(it.get("name"), str) and it["name"].strip()]
+
+
 def must_voice_names(owner: Any) -> "tuple[set, set]":
     """(arriving, leaving): the names the block told the narrator to voice this turn. An arrival may be written present; a departure is excused only in a sentence that shows the exit."""
     items = _ITEMS.get(_okey(owner)) or {}

@@ -37,11 +37,12 @@ def test_npc_final_hoh_continue_then_typed_next_then_the_whole_finale():
             before = beat_seq(stack)
             typed_next(page, stack)                                # (b) a typed 'next' advances exactly ONE step: the result step closes, nothing else is skipped
             wait_beat_after(stack, before, "typed next on the result step")
-            # ORW-1195: the result step closes and the engine runs on (as it always did: before this ruling a typed 'next' on the result step also carried on to the next card, finale-statement; beatSeq 594 -> 599 on the merge base too)
-            # to the first card that is the player's own: their goodbye to the third-place evictee, who is now sent off with goodbyes and an exit interview. Nothing stranded: the ceremony is not left on the result step.
-            wait_card(page, "Goodbye message")
+            # ORW-1297: exactly ONE step, as the Continue button makes (test_orw298_finale_walk_npc_continue_both): the result step closes and the next card is the houseguests' goodbyes, "3 of 5" (ORW-1195),
+            # a watch step the player sees. Until ORW-1297 this walk landed on the player's own goodbye card instead: on this auth-off stack the end-of-turn backstop never saw the pre-resolve's mark
+            # and committed more steps itself after the reply, skipping the goodbyes watch step (beatSeq 594 -> 599 for one typed 'next'). Nothing stranded: the ceremony is not left on the result step.
+            wait_card(page, "3 of 5")
             p3 = pending(stack)
-            assert p3 and p3["kind"] == "goodbye-message" and p3["evictee"]["id"] != "player", f"the first player card after the result is their goodbye to the evictee: {p3}"
+            assert p3 and p3["kind"] == "ceremony-step" and p3["ceremony"]["stepId"] != "result", f"one typed 'next' closes the result step and stops at the next watch step: {p3}"
             assert (eng_state(stack).get("phase") or "").startswith("finale"), eng_state(stack).get("phase")
             trace = []
             _finish(page, stack, trace, want_kinds=("finale-statement", "finale-answer"), forbid_kinds=("juror-vote", "juror-question"))

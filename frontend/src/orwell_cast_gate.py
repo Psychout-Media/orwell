@@ -16,6 +16,7 @@ from typing import Awaitable, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
+from src import orwell_retry_policy as RP  # ORW-1470: the one failure policy (retry until right, the persisted retry list)
 from src import orwell_cast_rules as R  # ORW-956: the one table of rules; thresholds and the blocking tier live there
 
 BIO_ASK_CHARS = R.BIO_ASK_CHARS  # ORW-952: the length the cast prompt and `rewrite_message` ask for, from this one number so they match the gate
@@ -23,6 +24,10 @@ BIO_OVERSIZE_CHARS = R.BIO_OVERSIZE_CHARS  # ORW-437: 1.5 x the ask (720)
 REALISM_LOWPRIO_BUDGET = 6  # of those, the ones that are not about the look fitting the life (a prop, a smile, a gaze, a repeated garment)
 REALISM_REWRITE_BUDGET = 12  # casting-director rewrites per cast: each is a model call inside the serialized gate, so the time it adds is bounded
 GATE_REWRITE_BOUND = 2  # re-writes per card per run (each is one model call, inside the per-season give-up cap)
+GATE_CALL_BUDGET_S = 12.0  # ORW-1470: the most one re-write CALL may spend retrying a raised error inline (the gate is serialized, so this is bounded tight)
+GATE_CALL_BACKOFF_RETRIES = 1  # after the immediate retry, one more after a short growing wait
+SOFT_KIND = "cast-gate-soft"  # ORW-1479: a card accepted with non-blocking codes other than look-missing
+UNAUTHORED_KIND = "unauthored-card"  # ORW-1470: the retry-list kind for a card the gate left on the floor (the handler is registered at the bottom of this file)
 _ENDS = re.compile(r"[.!?][\"'”’)\]]*$")
 _SENT_END = re.compile(r"[.!?][\"'”’)\]]*(?=\s|$)")
 _NORM = re.compile(r"[^a-z0-9]+")
@@ -172,7 +177,8 @@ def _scrub_leaked_labels(profile: dict) -> bool:
         return False
     try:
         from src import orwell_cast_realism as _R
-    except Exception:  # failsoft-ok: the table never blocks a card
+    except Exception as e:  # failsoft-ok: the table never blocks a card; ORW-1479 (GT7): recorded, not silent
+        _realism_fault("import", e)
         return False
     changed = False
     for field in ("wardrobe", "style", "lookSignature", "onCamera", "photoHair", "facialFeatures", "hair"):
@@ -301,12 +307,40 @@ def is_blocking(code: str) -> bool:
     return code in BLOCKING
 
 
-def _look_life_codes(card: dict) -> list:
+_REALISM_FAULTS_SEEN: set = set()
+
+
+def _realism_fault(site: str, err: Exception) -> None:
+    """ORW-1479 (GT7): the realism table raised at `site`. It is pure (a table read), so the call was already tried a second time; it still failing is recorded as an open fault naming the site
+    (once per site per process), never swallowed silently. The card is not held back (the table never blocks a card) but the gap is on the health record."""
+    if site in _REALISM_FAULTS_SEEN:
+        return
+    _REALISM_FAULTS_SEEN.add(site)
+    logger.warning("[cast-gate] realism table failed at %s: %s", site, type(err).__name__)
     try:
-        from src import orwell_cast_realism as _R
-        return _R.believability_look_life(card)
-    except Exception:  # failsoft-ok: the realism table never blocks a card
-        return []
+        from src import log_rings
+        log_rings.record_soft_failure(f"cast-gate:realism-table:{site}", f"the realism table raised {type(err).__name__} at {site} twice; the check was skipped for the card",
+                                      corrected="check-skipped", outcome=log_rings.OUTCOME_GAVE_UP)
+    except Exception:  # failsoft-ok: the record must never break authoring
+        pass
+
+
+def _realism(site: str, fn, default):
+    """Call the realism-table `fn` (no args); one immediate retry on a raise; then record the fault and return `default`."""
+    err = None
+    for _ in range(2):
+        try:
+            return fn()
+        except Exception as e:  # failsoft-ok: retried once, then recorded by _realism_fault
+            err = e
+    _realism_fault(site, err)
+    return default
+
+
+
+def _look_life_codes(card: dict) -> list:
+    from src import orwell_cast_realism as _R
+    return _realism("believability_look_life", lambda: _R.believability_look_life(card), [])
 
 
 def card_codes(profile: dict, npc: dict, cast=None, registry: Optional[dict] = None) -> list:
@@ -359,27 +393,18 @@ _REALISM_WARDROBE_KINDS = ("garment", "colour", "colour-any", "pattern", "signat
 
 
 def _realism_tags(card: dict) -> dict:
-    try:
-        from src import orwell_cast_realism as _R
-        return _R.tag_card(card)
-    except Exception:  # failsoft-ok: the realism table never blocks a card
-        return {}
+    from src import orwell_cast_realism as _R
+    return _realism("tag_card", lambda: _R.tag_card(card), {})
 
 
 def _look_fit_failures(card: dict) -> list:
-    try:
-        from src import orwell_cast_realism as _R
-        return _R.look_fits_life(card)
-    except Exception:  # failsoft-ok: the realism table never blocks a card
-        return []
+    from src import orwell_cast_realism as _R
+    return _realism("look_fits_life", lambda: _R.look_fits_life(card), [])
 
 
 def _plain(kind: str, value: str) -> str:
-    try:
-        from src import orwell_cast_realism as _R
-        return _R.plain_label(kind, value)
-    except Exception:  # failsoft-ok: the table never blocks a card
-        return str(value).replace("-", " ")
+    from src import orwell_cast_realism as _R
+    return _realism("plain_label", lambda: _R.plain_label(kind, value), str(value).replace("-", " "))
 
 
 _REALISM_ASK = {
@@ -430,11 +455,8 @@ class SeasonGate:
         st = self.stances.get(hid)
         if not st:
             return []
-        try:
-            from src import orwell_cast_realism as _R
-            return _R.stance_misses(st, card)
-        except Exception:  # failsoft-ok: the realism table never blocks a card
-            return []
+        from src import orwell_cast_realism as _R
+        return _realism("stance_misses", lambda: _R.stance_misses(st, card), [])
 
     def count(self, codes) -> None:
         for c in codes:
@@ -472,11 +494,8 @@ class SeasonGate:
         n = self.n or 15
         tags = _realism_tags(card)
         earlier = [r.get("tags") or {} for o, r in self.registry.items() if o != hid]
-        try:
-            from src import orwell_cast_realism as _R
-            return _R.offenders_for(tags, earlier, n)
-        except Exception:  # failsoft-ok: the realism table never blocks a card
-            return {}
+        from src import orwell_cast_realism as _R
+        return _realism("offenders_for", lambda: _R.offenders_for(tags, earlier, n), {})
 
     def repeats(self, hid: str, profile: dict, npc: dict, cast) -> dict:
         """Which cast-level repetition this card would add against the cards already accepted: {"identity": opening,
@@ -519,11 +538,8 @@ class SeasonGate:
             for k, key in (("oncamera_endings", "oncam_end"), ("oncamera_openings", "oncam_open"), ("photohair_openings", "hair_open"), ("identity_openers", "ident_open"), ("marks", "mark")):
                 if r.get(key) and r[key] not in out[k]:
                     out[k].append(r[key])
-        try:
-            from src import orwell_cast_realism as _R0
-            _cap = _R0.cap_for("signature", "hair", self.n or 15)
-        except Exception:  # failsoft-ok: the table never blocks a card
-            _cap = 2
+        from src import orwell_cast_realism as _R0
+        _cap = _realism("cap_for", lambda: _R0.cap_for("signature", "hair", self.n or 15), 2)
         _cnt: dict = {}
         for o, r in self.registry.items():
             if o != hid:
@@ -533,11 +549,10 @@ class SeasonGate:
         sigs = sorted(v for v, n_ in _cnt.items() if n_ >= _cap)  # only the kinds already FULL are named as taken
         if sigs:
             out["signatures"] = [_plain("signature", v) for v in sigs]  # plain words, never the internal category names
-            try:
-                from src import orwell_cast_realism as _R
-                out["signatures_free"] = [_plain("signature", c) for c in _R.signature_categories() if c not in sigs]
-            except Exception:  # failsoft-ok: the table never blocks a card
-                pass
+            from src import orwell_cast_realism as _R
+            _free = _realism("signature_categories", lambda: [_plain("signature", c) for c in _R.signature_categories() if c not in sigs], None)
+            if _free is not None:
+                out["signatures_free"] = _free
         full: list = []
         try:
             from src import orwell_cast_realism as _R2
@@ -548,16 +563,15 @@ class SeasonGate:
                         for v in set((r.get("tags") or {}).get(kind, [])):
                             counts[v] = counts.get(v, 0) + 1
                 full += [_plain(kind, v) for v, n_ in counts.items() if n_ >= _R2.cap_for(kind, v, self.n or 15)]
-        except Exception:  # failsoft-ok: the table never blocks a card
-            pass
+        except Exception as e:  # failsoft-ok: the table never blocks a card; ORW-1479 (GT7): recorded, not silent
+            _realism_fault("colour_caps", e)
         if full:
             out["colours"] = sorted(set(full))  # the colour families already at their cap, in plain words
         if self.stances.get(hid):
-            try:
-                from src import orwell_cast_realism as _R3
-                out["stance"] = _R3.render_stance(self.stances[hid])  # ORW-480: a rewrite is steered back to this card's dealt moment
-            except Exception:  # failsoft-ok: the table never blocks a card
-                pass
+            from src import orwell_cast_realism as _R3
+            _st = _realism("render_stance", lambda: _R3.render_stance(self.stances[hid]), None)  # ORW-480: a rewrite is steered back to this card's dealt moment
+            if _st is not None:
+                out["stance"] = _st
         return {k: v for k, v in out.items() if v}
 
     def marks_dealt(self) -> str:
@@ -659,6 +673,17 @@ def _wardrobe_score(wd) -> int:
     return sum((2 if (k == "look-fit" and x == "family") else _WARDROBE_WEIGHT.get(k, 1)) for k, v in (wd or {}).items() for x in v)
 
 
+async def _rewrite_call(gate: "SeasonGate", rewrite_fn, hid: str, *args, **kw):
+    """ORW-1470: one re-write CALL, retried when it RAISES (a transport or provider error): at once, then once more after a short growing wait,
+    inside ``GATE_CALL_BUDGET_S``. A reply that is None or unusable is an answer (the gate's own bounded loop judges it), never retried here.
+    Returns the reply, or None when the call kept raising (the failure is recorded as a soft failure by the policy helper)."""
+    async def _once(note):
+        return await rewrite_fn(*args, **kw)
+    out = await RP.run_with_retry(_once, step="cast-gate:rewrite-call", owner=gate.user, item=hid, none_is_failure=False,
+                                  backoff_retries=GATE_CALL_BACKOFF_RETRIES, budget_s=GATE_CALL_BUDGET_S)
+    return out.value if out.ok else None
+
+
 async def _repetition_rewrite(gate: SeasonGate, profile: dict, npc: dict, cast, rewrite_fn, hid: str) -> None:
     """At most ONE re-write of the repeated field(s) of a LATER card (the first card to use a phrasing keeps it), inside the
     gate's budget. Only identityConcept and physicalCharacteristics.onCamera can change, and only when the new text passes
@@ -675,11 +700,7 @@ async def _repetition_rewrite(gate: SeasonGate, profile: dict, npc: dict, cast, 
     gate.rep_rewritten += 1
     if "realism-wardrobe" in rep:
         gate.wardrobe_asked.add(hid)
-    try:
-        fresh = await rewrite_fn(npc, ["rep"], message=repetition_message(rep, gate.taken_phrases(hid)))
-    except Exception as e:  # failsoft-ok: a failed re-write leaves the card as it is
-        logger.warning(f"[cast-gate] repetition re-write call failed for {hid}: {type(e).__name__}")
-        return
+    fresh = await _rewrite_call(gate, rewrite_fn, hid, npc, ["rep"], message=repetition_message(rep, gate.taken_phrases(hid)))
     if not isinstance(fresh, dict):
         gate.count(["rw-no-reply"])
         return
@@ -783,11 +804,7 @@ async def run_gate(gate: SeasonGate, profile: dict, npc: dict, cast, rewrite_fn:
     tries = 0
     while any(is_blocking(c) for c in codes) and rewrite_fn is not None and tries < GATE_REWRITE_BOUND:
         tries += 1
-        try:
-            fresh = await rewrite_fn(npc, [c for c in codes if is_blocking(c)])
-        except Exception as e:  # failsoft-ok: a failed re-write is a failed attempt, never an abort
-            logger.warning(f"[cast-gate] re-write call failed for {hid}: {type(e).__name__}")
-            fresh = None
+        fresh = await _rewrite_call(gate, rewrite_fn, hid, npc, [c for c in codes if is_blocking(c)])  # ORW-1470: a raised call is retried, then recorded; never an abort
         if tries == 1:
             gate.rewritten += 1
         if isinstance(fresh, dict):
@@ -813,21 +830,74 @@ async def run_gate(gate: SeasonGate, profile: dict, npc: dict, cast, rewrite_fn:
         gate.failing += 1
         try:
             from src import log_rings
+            # ORW-1470: the card stays on the floor for now and the retry list asks again (growing waits, a named cap), so this is a substitute in
+            # place with a retry pending, not an end state. The handler is `_redo_unauthored_card` below.
+            RP.enqueue(UNAUTHORED_KIND, gate.user, hid, reason="blocking:" + blocking[0])
             log_rings.record_soft_failure(
-                "cast-gate:failed", f"card {hid} failed the final gate: {', '.join(blocking)} - left not authored",
-                corrected="left-unauthored", user=gate.user, houseguest=hid)
+                "cast-gate:failed", f"card {hid} failed the final gate: {', '.join(blocking)} - left not authored; on the retry list",
+                corrected="left-unauthored", outcome=log_rings.OUTCOME_PENDING, user=gate.user, houseguest=hid, item=hid)
         except Exception:  # failsoft-ok: the record must never break authoring
             pass
         logger.warning(f"[cast-gate] {hid} left not authored: {', '.join(blocking)}")
         return None, codes
     if soft:
         gate.accepted_soft += 1
-        try:
-            from src import log_rings
-            log_rings.record_soft_failure(
-                "cast-gate:non-blocking", f"card {hid} accepted with: {', '.join(soft)} - the backfill is asked to fill it",
-                corrected="accepted-backfill-later", user=gate.user, houseguest=hid)
-        except Exception:  # failsoft-ok
-            pass
+        look_owed = [c for c in soft if c.startswith("look-missing")]  # ORW-1470: the look fields the backfill really fills: now on the retry list
+        other_soft = [c for c in soft if c not in look_owed]
+        if look_owed:
+            try:
+                from src import log_rings
+                RP.enqueue(UNAUTHORED_KIND, gate.user, hid, reason=look_owed[0])
+                log_rings.record_soft_failure(
+                    "cast-gate:non-blocking", f"card {hid} accepted with: {', '.join(look_owed)} - the retry list asks the backfill to fill it",
+                    corrected="accepted-look-gap", outcome=log_rings.OUTCOME_PENDING, user=gate.user, houseguest=hid, item=hid)
+            except Exception:  # failsoft-ok: the record must never break authoring
+                pass
+        if other_soft:  # ORW-1479 (GT3): these used to say "nothing asks for these again"; they are now listed with a cap and the record says retry-pending
+            RP.defer_now("cast-gate:non-blocking", f"card {hid} accepted with: {', '.join(other_soft)} - the retry list looks at the live card again",
+                         kind=SOFT_KIND, owner=gate.user, item=hid, payload={"codes": [str(c)[:40] for c in other_soft[:8]]}, substitute="accepted-with-soft-codes")
     gate.accept(hid, profile, npc, cast)
     return profile, codes
+
+
+async def _redo_unauthored_card(owner, hid, payload) -> None:
+    """ORW-1470: the retry-list handler for a card the gate left on the floor (or accepted with a look gap). The real step is the authoring
+    backfill for that one houseguest. It returns when the card is authored (the worker closes the item and records retried-and-fixed), and
+    raises ``RetryFailure`` while it is still on the floor (the worker backs off, up to its named cap). No game running: the item no longer applies."""
+    from src import orwell_cast_authoring as A, orwell_engine
+    from routes.orwell_routes import roster_cards  # the one roster-card derivation, as the authoring backfill uses it
+    # The met-only read (ORW-710): enough to tell whether a houseguest who has walked in is still on the floor. The full-cast read is walled off to the authoring module
+    # and the engine client (ORW-969), and `backfill_unauthored` below makes that read itself.
+    state = await orwell_engine.get_game_state(user=owner)
+    if not isinstance(state, dict) or state.get("started") is False:
+        raise RP.Obsolete()  # no game running any more: the item no longer applies
+    cards = roster_cards(state, owner)
+    if any(isinstance(c, dict) and c.get("id") == hid for c in cards) and hid not in A.unauthored_ids(owner, cards, include_look=True):
+        return  # authored by another route (the lazy backfill, a manual lever): nothing left to do
+    if await A.backfill_unauthored([hid], owner) < 1:
+        raise RP.RetryFailure("still-unauthored")
+
+
+async def _redo_soft_codes(owner, hid, payload) -> None:
+    """ORW-1479 (GT3): the retry-list handler for a card accepted with non-blocking codes. The real step is the same gate read over the LIVE card: it returns when none of the listed
+    codes remain (the card was mended since, so the worker records retried-and-fixed) and raises ``RetryFailure`` naming the code still there (the worker backs off, up to its
+    named cap, then records gave-up-at-cap). It loosens nothing: the code list is the one the gate raised."""
+    from src import orwell_cast_authoring as A, orwell_engine
+    from routes.orwell_routes import roster_cards
+    state = await A.full_cast_for(owner)
+    if state is None:
+        state = await orwell_engine.get_game_state(user=owner)
+    if not isinstance(state, dict) or state.get("started") is False:
+        raise RP.Obsolete()
+    cards = roster_cards(state, owner)
+    card = next((c for c in cards if isinstance(c, dict) and c.get("id") == hid), None)
+    if card is None:
+        raise RP.Obsolete()
+    listed = set((payload or {}).get("codes") or [])
+    left = [c for c in card_codes({}, card, cards, None) if str(c)[:40] in listed]
+    if left:
+        raise RP.RetryFailure("still:" + str(left[0])[:40])
+
+
+RP.register_handler(UNAUTHORED_KIND, _redo_unauthored_card)
+RP.register_handler(SOFT_KIND, _redo_soft_codes)

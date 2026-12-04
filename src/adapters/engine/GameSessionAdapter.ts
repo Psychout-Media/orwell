@@ -135,6 +135,7 @@ import { CUNNING, LEAKY, SEEK, SPIN } from "../../engine/copresenceSpread";
 import { tieScenes, discretionCall, type PrivateTie, type DiscretionView } from "../../engine/discretion";
 import { desireFor, mostUrgent, urgency as desireUrgency, wantScale, desireForAction, goalDriven, streakHolds, nextStreak, DESIRE, type Candidate, type Desire } from "../../engine/desireClock";
 import { decideDealConsent } from "../../engine/dealConsent";
+import { withoutDealConsent } from "../../engine/dealPitch";
 import { sameJson } from "../../engine/jsonEqual";
 import { allianceOfferLine } from "../../engine/allianceOffer";
 import { offerStandsAfterRefusedCounter } from "../../engine/dealCounterStands";
@@ -159,7 +160,7 @@ import type { PlayerSaid, PlayerDid } from "../../engine/production";
 import { DIARY_CALLS, decideDiaryCall, awayHours, seenOf, callEventText, backEventText, playerVisitText, producerRegisterWords, type DiaryCallsState, type DiaryCallView } from "../../engine/diaryCalls";
 import { buildHouseStories } from "../../engine/houseStory";
 import type { StatedReasonView } from "../../ports/GameSession";
-import type { AskToTalkAloneReq, AskToTalkAloneResult } from "../../ports/GameSession";
+import type { AskToTalkAloneReq, AskToTalkAloneResult, DisposePromiseReq, DisposePromiseResult } from "../../ports/GameSession";
 import { TALK_ALONE, decideTalkAlone, talkAloneRoom } from "../../engine/talkAlone";
 import { tetherHolds, type TetherMark } from "../../engine/conversationTether";
 import { PARTNER_PULL, PRE_EXIT_CUE, firstHopToward, preExitDue, routinePullAllowed, slotStartsWithin } from "../../engine/partnerPull";
@@ -25087,7 +25088,9 @@ export class GameSessionAdapter implements GameSession {
     const narrView1 = req.entranceVoiced === true && narrView0.premiere?.entrance && narrView0.premiere.entrance.stage !== "done"
       ? { ...narrView0, premiere: { ...narrView0.premiere, entrance: { ...narrView0.premiere.entrance, voiced: true as const } } }
       : narrView0;
-    const narrView2 = this.withPlayerAddress(narrView1, req); // ORW-1336 / ORW-1335: who the player's line is aimed at, and who it asks about
+    // ORW-1291 (TC-3.3): a turn the reading call says had no pitch carries no `dealConsent` (a presentation-only strip on the NARRATION view; the engine's consent roll itself is untouched). Absent/true => byte-identical.
+    const narrViewDp = req.dealPitch === false ? withoutDealConsent(narrView1) : narrView1;
+    const narrView2 = this.withPlayerAddress(narrViewDp, req); // ORW-1336 / ORW-1335: who the player's line is aimed at, and who it asks about
     // ORW-1285 (world first S7, TC-2.8): the world block is built first, from the frozen snapshot; when it goes out, the rest of the prompt points at it instead of listing who is here (one list, no two can disagree).
     const worldBlock = req.worldFirst === true && typeof req.snapshotId === "string" && req.snapshotId !== "" ? this.worldBlockFor(req.snapshotId, narrView2) : undefined;
     const narrView: GameStateView = worldBlock ? { ...narrView2, worldBlockOn: true } : narrView2;
@@ -25782,6 +25785,38 @@ export class GameSessionAdapter implements GameSession {
     }
     this.backgroundPersist(); // durable, NOT a board beat
     return { accepted: true, ...(out.id ? { entryId: out.id } : {}) };
+  }
+
+  /**
+   * ORW-1294 (TC-3.6): the player's promise, disposed at once. Witnesses come from the engine's own earshot read here, never from the caller. A conditional is refused (a hypothetical is
+   * not a promise); a repeat idempotency key replays the first outcome. One typed ledger entry per listener, written by `recordPromiseTerm` (the same writer the recorded-scene path uses).
+   */
+  disposePromise(req: DisposePromiseReq): DisposePromiseResult | null {
+    const idemKey = this.foldLedgerKey("disposePromise", req.idempotencyKey);
+    const replay = this.foldReplay<DisposePromiseResult | null>(idemKey);
+    if (replay.hit) return replay.value;
+    this.guardBeatSeq(req.expectedBeatSeq);
+    const finish = (r: DisposePromiseResult): DisposePromiseResult => { r.beatSeq = this.beatSeqNow(); return idemKey ? this.rememberFoldIdempotent(idemKey, r) : r; };
+    const refuse = (reason: NonNullable<DisposePromiseResult["reason"]>, heardBy: NamedRef[] = []): DisposePromiseResult =>
+      finish({ outcome: "refused", reason, ...(typeof req.what === "string" ? { what: req.what } : {}), to: Array.isArray(req.to) ? [...req.to] : [], heardBy });
+    if (!this.house || !this.live || this.live.playedGame !== true) return null;
+    if (!isPromiseWhat(req.what) || !Array.isArray(req.to) || req.to.length === 0 || req.to.some((t) => typeof t !== "string")) return refuse("malformed");
+    if (req.conditional === true) return refuse("conditional");
+    const wa = this.whereabouts();
+    if (!wa) return null;
+    const hearers = this.hearersOf(wa);
+    const named = this.house.npcs.map((n) => n.id as string);
+    const listeners = req.to.filter((t) => t !== PLAYER && named.includes(t) && !this.live!.evictionOrder.includes(t) && hearers.includes(t));
+    if (listeners.length === 0) return refuse("no-listener");
+    const heardBy: NamedRef[] = hearers.filter((h) => h !== PLAYER).map((h) => ({ id: h as EntityId, name: this.nameOf(h as EntityId) }));
+    let wrote = 0;
+    let duplicate = 0;
+    for (const to of listeners) {
+      const r = this.recordPromiseTerm({ by: PLAYER, to, what: req.what, ...(req.subject ? { subject: req.subject } : {}), ...(typeof req.text === "string" && req.text.trim() ? { text: req.text.slice(0, 400) } : {}) });
+      if (r.accepted && r.duplicate !== true) wrote++; else if (r.accepted) duplicate++;
+    }
+    if (wrote === 0) return refuse(duplicate > 0 ? "duplicate" : "not-in-play", heardBy);
+    return finish({ outcome: "recorded", what: req.what, to: listeners as EntityId[], heardBy });
   }
 
   /** ORW-586: how many assurance rows exist (lets the promise sink know whether its term wrote the matching row). */
