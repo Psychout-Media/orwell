@@ -141,7 +141,24 @@ async def escort_before_narrator(text: Any, user: Optional[str], client_msg_id: 
         intent = af.escort_intent(text, ctx)
         if not intent:
             return None
-        hid, who, dest = intent["id"], intent["name"], intent["room"]
+        return await escort_commit(intent["id"], intent["name"], intent["room"], here=here, user=user, engine=engine, ch=_ch)
+    except Exception as exc:
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("escort:failed", exc, corrected="the ordinary path runs", user=user)
+        except Exception:  # failsoft-ok: the recorder itself is down
+            logger.warning("[orwell] escort failed (fail-soft): %s", exc)
+        return None
+
+
+async def escort_commit(hid: str, who: str, dest: str, *, here: str, user: Optional[str], engine: Any, ch: Any = None) -> Optional[dict]:
+    """The commit half of an escort (ORW-1168), shared by the text reading above and the reading call (ORW-1290): the houseguest's walk through `askToTalkAlone` (they come or DECLINE), then the
+    player's own move. Returns {notes, done, committed} for `apply_escort`."""
+    try:
+        if ch is None:
+            from routes import chat_helpers as ch  # type: ignore[no-redef]
+        _ch = ch
+        from src import act_first as af
         res = await engine.ask_to_talk_alone(hid, dest, False, user=user)
         outcome = res.get("outcome") if isinstance(res, dict) else None
         if isinstance(res, dict):

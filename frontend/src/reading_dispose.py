@@ -32,8 +32,12 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
         if kind in _NO_ACT:
             continue
         if kind == "move":
-            if ids or not room:
-                return None  # a walk WITH someone, or no place: escort / follow / the old parser
+            if not room:
+                return None  # no place: the old parser
+            if ids:
+                if len(ids) != 1 or ids[0] not in roster or len(proposals) != 1:
+                    return None  # several people, someone not in the house, or a walk mixed with other acts: the old paths
+                return [("escort", {"id": ids[0], "name": roster[ids[0]], "room": room})]  # a walk WITH one houseguest: the engine asks them (they come or decline) and walks the player
             if room != here:
                 acts.append(("moveTo", {"room": room}))
         elif kind == "search":
@@ -77,6 +81,22 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         if not acts:
             return False
         status = await engine.game_status(user=user)
+        pend = ((status or {}).get("pending") or {}) if isinstance(status, dict) else {}
+        if acts[0][0] == "escort":
+            if (isinstance(pend, dict) and (pend.get("kind") or "").strip()) or not here:
+                return False  # a card decision is open (it owns the turn) or no place is known: the old paths
+            from src import orwell_player_move as pm
+            a = acts[0][1]
+            payload = await pm.escort_commit(a["id"], a["name"], a["room"], here=here, user=user, engine=engine)
+            if not payload:
+                return False
+            pm.apply_escort(user, payload, client_msg_id)
+            try:
+                from src import orwell_sync_ledger as _led
+                _led.note_counter(user, "reading-disposed", 1)
+            except Exception:  # failsoft-ok: telemetry only
+                pass
+            return True
         from src.agent_loop import _bedtime_board_allows, _season_room_names
         if any(a[0] == "turnIn" for a in acts) and not _bedtime_board_allows(status):
             acts = [a for a in acts if a[0] != "turnIn"]  # the board does not allow a night's sleep just now: the engine's own rule, not a pattern

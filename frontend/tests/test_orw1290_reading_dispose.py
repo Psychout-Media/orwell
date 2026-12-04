@@ -75,7 +75,7 @@ def test_acts_from_table():
     f = lambda *p, here="living-room": rd.acts_from(list(p), roster=ROSTER, here=here)
     assert f(P("move", room="kitchen")) == [("moveTo", {"room": "kitchen"})]
     assert f(P("move", room="living-room")) == []                       # already there
-    assert f(P("move", ids=["hg1"], room="kitchen")) is None             # a walk with someone: the old paths
+    assert f(P("move", ids=["hg1"], room="kitchen")) == [("escort", {"id": "hg1", "name": "Alpha Stone", "room": "kitchen"})]  # a walk with one houseguest: the escort commit
     assert f(P("move")) is None                                         # no place named
     assert f(P("search", ids=["hg2"])) == [("search", {"who": "Bravo Reed"})]
     assert f(P("search", ids=["hg1", "hg2"])) is None
@@ -166,3 +166,18 @@ def test_the_chat_route_runs_the_reading_first_and_the_old_move_slots_stand_down
     i = ch.index("dispose_before_narrator(message")
     assert i < ch.index("escort_before_narrator(message", i) and "_reading_owned" in ch[i:i + 1200]
     assert "if _reading_owned:\n                pass\n            elif _escort is None and await follow_before_narrator" in ch
+
+
+# ── a walk WITH one houseguest: the engine asks them and walks the player (shared commit with the text escort) ──
+def test_a_move_with_one_houseguest_becomes_an_escort():
+    from src import reading_dispose as rd
+    acts = rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:1"], "room": "kitchen"}}], roster={"npc:1": "Role1"}, here="lounge")
+    assert acts == [("escort", {"id": "npc:1", "name": "Role1", "room": "kitchen"})]
+
+
+def test_a_move_with_two_people_or_mixed_with_other_acts_stays_with_the_old_paths():
+    from src import reading_dispose as rd
+    r = {"npc:1": "Role1", "npc:2": "Role2"}
+    assert rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:1", "npc:2"], "room": "kitchen"}}], roster=r, here="lounge") is None
+    assert rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:1"], "room": "kitchen"}}, {"kind": "bed", "targets": {}}], roster=r, here="lounge") is None
+    assert rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:9"], "room": "kitchen"}}], roster=r, here="lounge") is None
