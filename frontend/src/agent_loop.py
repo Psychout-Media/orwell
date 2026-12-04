@@ -4138,6 +4138,20 @@ def _fl_softfail(kind: str, detail: str, owner) -> None:
         logger.warning("[orwell] %s: %s user=%s", kind, detail, owner)
 
 
+async def _record_scene_event_at_display(owner, content, ids, actor, key) -> Optional[str]:
+    """ORW-1314 (TC-5.4): record the purely social scene as an engine event when it is shown (no kind, no consequence: nothing folds here). Returns the event id the staged fold lands on, or None (the fold then records its own event, as before). Under world first only; an engine refusal or error leaves today's path."""
+    if not world_first_enabled():
+        return None
+    try:
+        from src import orwell_engine as _oe
+        r = await _oe.record_interaction(content, with_ids=ids, user=owner, idempotency_key=f"{key}:event", **({"initiator": actor} if actor else {}))
+        eid = r.get("eventId") if isinstance(r, dict) else None
+        return eid if isinstance(eid, str) and eid else None
+    except Exception as _e:  # failsoft-ok: no display event means the staged fold records its own, as today
+        logger.warning("[orwell] scene event at display skipped: %s", _e)
+        return None
+
+
 async def _settle_pending_fold(owner, session_id) -> bool:
     """Commit every fold `_auto_record_scene` STAGED (`fold_ledger.stage_pending_fold`) on PRIOR
     turns, now that a NEW turn is beginning for this session — proof those prior takes were
@@ -4216,7 +4230,8 @@ async def _settle_pending_fold(owner, session_id) -> bool:
                 **({"heard_about_me": entry["heard_about_me"]} if entry.get("heard_about_me") else {}),
                 **({"initiator": entry["actor"]} if entry.get("actor") else {}),
                 **({"promise": entry["promise"]} if entry.get("promise") else {}),
-                **({"statement": entry["statement"]} if entry.get("statement") else {}))
+                **({"statement": entry["statement"]} if entry.get("statement") else {}),
+                **({"fold_onto": entry["fold_onto"]} if entry.get("fold_onto") else {}))
         except Exception as _e:
             from src.orwell_roster_guard import UnknownHouseguestError
             if isinstance(_e, UnknownHouseguestError):
@@ -5582,8 +5597,11 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
             # defer-fold-to-settle design; `_settle_pending_fold` performs the actual (CAS-guarded,
             # at-most-once) engine call later, once this turn is confirmed non-superseded.
             from src import fold_ledger as _fl
+            # ORW-1314 (TC-5.4): under world first the scene EVENT is recorded now, at display, with no fold (the room, the witnesses and the hearers are the engine's own, from its snapshot). The fold below stays staged and settles next turn ONTO that event, so "Try again" can still discard it and no second event is made.
+            _display_event = await _record_scene_event_at_display(owner, content[:400], ids, actor, _scene_idem_key)
             _fl.stage_pending_fold(owner, session_id, content=content[:400], with_ids=ids,
                                    kind=kind, consequence=consequence, felt_minutes=felt_minutes,
+                                   fold_onto=_display_event,
                                    idempotency_key=_scene_idem_key, actor=actor, assurance=assurance, heard_about_me=heard_about_me, promise=promise, statement=statement)
             logger.info(f"[orwell] staged scene fold for deferred settle (kind={kind}, with={ids}, "
                         f"edges={n_edges}, aboutEdges={n_about}, feltMinutes={felt_minutes}) user={owner}")
