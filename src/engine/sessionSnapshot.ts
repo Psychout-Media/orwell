@@ -602,6 +602,8 @@ export interface SessionCore {
     touches?: number[];
     deferredRoomMoves?: Array<{ id: EntityId; to: string; cause: { category: string; source: string; [k: string]: unknown }; queuedAt: string; from?: string; bare?: boolean }>;
     pendingProduction?: Array<{ id: EntityId; groupId: string }>;
+    /** ORW-1286 (R2-3): the last crown's HOH-room lines not yet handed to a settle, and the open-to-the-house window (absolute game hour it ends). Written only when set. */
+    hohRoom?: { hoh: EntityId; pending: Array<{ text: string; tag: "open" | "letter" | "detail" }>; until: number };
     roomEvents?: Array<{ id: EntityId; from?: string; to: string; category: string; kind: string; cue: string; atMinute: number; msg: string }>;
     roomEventsRefused?: number;
     /**

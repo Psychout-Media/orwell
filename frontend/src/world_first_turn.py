@@ -77,6 +77,16 @@ def must_voice_items(owner: Any) -> "list[dict]":
             if isinstance(it, dict) and it.get("kind") in ("arrival", "departure") and isinstance(it.get("name"), str) and it["name"].strip()]
 
 
+def hoh_room_items(owner: Any) -> "Optional[dict]":
+    """ORW-1286 (R2-3): this turn's HOH-room item from the block, or None: {hoh: the new HOH's name, open: the room is open to the house now, mustVoice: the lines to voice ("open", "letter")}."""
+    items = _ITEMS.get(_okey(owner)) or {}
+    hr = items.get("hohRoom") if isinstance(items, dict) else None
+    if not isinstance(hr, dict) or not isinstance(hr.get("hoh"), str) or not hr["hoh"].strip():
+        return None
+    mv = [t for t in (hr.get("mustVoice") or []) if t in ("open", "letter")] if isinstance(hr.get("mustVoice"), list) else []
+    return {"hoh": hr["hoh"].strip(), "open": hr.get("open") is True, "mustVoice": mv}
+
+
 def must_voice_names(owner: Any) -> "tuple[set, set]":
     """(arriving, leaving): the names the block told the narrator to voice this turn. An arrival may be written present; a departure is excused only in a sentence that shows the exit."""
     items = _ITEMS.get(_okey(owner)) or {}

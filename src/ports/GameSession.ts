@@ -1527,7 +1527,7 @@ export interface MomentPromptView {
   /** ORW-1247 (S6): the world block text (one heading, rendered from the frozen snapshot); present only for a world-first request with a known snapshot id. */
   worldBlock?: string;
   /** ORW-1247 (S6): the block's must-voice items and wakes, by name, for the pre-display check (slice S10). Present exactly when `worldBlock` is. */
-  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string; asleep?: true }>; wakes: string[] };
+  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string; asleep?: true }>; wakes: string[]; /** ORW-1286 (R2-3): the new HOH's name, whether the room is open to the house now, and which of its lines this turn must voice. */ hohRoom?: { hoh: string; open: boolean; mustVoice: Array<"open" | "letter"> } };
 }
 
 /**
@@ -2405,6 +2405,8 @@ export type TurnFactsView = {
    */
   mustVoice: Array<{ id: EntityId; kind: "arrival" | "departure" | "production"; groupId?: string; wasPartner?: true; cue?: string }>;
   preExit?: Array<{ id: EntityId; cue: string }>;
+  /** ORW-1286 (R2-3): the crown's HOH-room lines this settle hands over (the public event texts; `open` and `letter` must be voiced, `detail` is a snub or a slip, optional) and whether the room is open to the house now. */
+  hohRoom?: { hoh: EntityId; lines: Array<{ text: string; tag: "open" | "letter" | "detail" }>; open: boolean };
 };
 
 export interface WhereaboutsView {

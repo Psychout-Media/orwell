@@ -31,7 +31,7 @@ WHITELIST: "dict[str, tuple[str, ...]]" = {
     "presence": ("present",), "asleep": ("asleep_here",), "part-of-day": ("part_of_day",), "clock": ("part_of_day",), "bed": ("beds",), "count": ("present_count",),
     "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result"), "result": ("tool_outcome",),
     "knowledge": (), "player-voice": (), "out-of-character": (),
-    "must-voice": ("arrived", "left"),  # ORW-1285 (S10): the names the turn's world block told the narrator to voice as arriving or leaving (the block itself went to the narrator, so they are public)
+    "must-voice": ("arrived", "left", "hoh_room_opened", "hoh_letter", "hoh_room_open"),  # ORW-1286 (R2-3): the new HOH whose room opened this turn / whose photos and letter were shown / whose room is open to the house now. ORW-1285 (S10): the names the turn's world block told the narrator to voice as arriving or leaving (the block itself went to the narrator, so they are public)
 }
 PLAIN_KEYS = ("present", "part_of_day", "outcomes")  # plain_line reads these facts and no others
 
@@ -335,6 +335,14 @@ def snapshot_facts(snap: Optional[dict], ctx: Optional[CheckContext] = None) -> 
                 out["arrived"] = sorted(arrived)
             if left:
                 out["left"] = sorted(left)
+            hr = _wft.hoh_room_items(ctx.owner)  # ORW-1286 (R2-3): the crown's HOH-room facts the block handed over (public: the block went to the narrator)
+            if hr:
+                if "open" in hr["mustVoice"]:
+                    out["hoh_room_opened"] = [hr["hoh"]]
+                if "letter" in hr["mustVoice"]:
+                    out["hoh_letter"] = [hr["hoh"]]
+                if hr["open"]:
+                    out["hoh_room_open"] = [hr["hoh"]]
         except Exception:  # failsoft-ok: no block items, no must-voice facts
             pass
     return public_fact_all(out)
@@ -373,6 +381,12 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
             return f"{subject} came into the room this turn: show them arriving, in a clause, before anything else happens."
         if subject and subject in (f.get("left") or []):
             return f"{subject} left the room this turn: show them going, in a clause, before anything else happens."
+        if subject and subject in (f.get("hoh_room_opened") or []):
+            return f"{subject} won Head of Household and their room was opened to the whole house this turn: show the house going up to it, in a clause, before anything else happens."
+        if subject and subject in (f.get("hoh_letter") or []):
+            return f"{subject}'s photos and letter from home were shown in their HOH room this turn: show that moment, in a clause."
+        if subject and subject in (f.get("hoh_room_open") or []):
+            return f"{subject}'s HOH room is open to the house right now: it is not shut, locked or empty."
         return "show every arrival and departure the THIS TURN block lists, once, before anything else happens."
     if not f:
         return _content_free(n, announced=fact_kind != "outcome")
@@ -416,7 +430,7 @@ def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, atte
     keys = (h.key,) if h.key in WHITELIST[r.fact_kind] else WHITELIST[r.fact_kind]
     fact = public_fact(r.fact_kind, {k: facts[k] for k in keys if k in facts})
     subj = h.subject.strip()[:_MAX_VALUE_CHARS] if (r.fact_kind == "presence" and h.subject.strip() and h.subject.strip() in h.sentence) else ""
-    if r.fact_kind == "must-voice" and h.subject.strip() in (fact.get("arrived") or []) + (fact.get("left") or []):
+    if r.fact_kind == "must-voice" and h.subject.strip() in sum((fact.get(k) or [] for k in WHITELIST["must-voice"]), []):
         subj = h.subject.strip()  # ORW-1285: the name must be one the block handed over (from the frame's own projection), never free text from the rule
     return Finding(r.name, r.fact_kind, h.span, h.sentence_no, h.sentence, fact, tuple(str(x) for x in h.source) + (beat,),
                    build_correction(r.fact_kind, fact, h.sentence_no, subj), mode, int(attempt))

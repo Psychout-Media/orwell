@@ -28,7 +28,7 @@ export type WorldBlockArrivalCause = "routine" | "production" | "summoned" | "ap
 
 export interface WorldBlockArrival { name: string; cue: string; cueMany: string; from?: string; groupId?: string; mustVoice: true; cause: WorldBlockArrivalCause }
 export interface WorldBlockDeparture { name: string; cue: string; cueMany: string; to?: string; groupId?: string; wasPartner?: boolean; mustVoice: true }
-export type WorldBlockProductionKind = "arrival" | "toast" | "reveal-round" | "event-call" | "competition-premise" | "ceremony-step";
+export type WorldBlockProductionKind = "arrival" | "toast" | "reveal-round" | "event-call" | "competition-premise" | "ceremony-step" | "hoh-room";
 
 export interface WorldBlock {
   snapshotId: string;
