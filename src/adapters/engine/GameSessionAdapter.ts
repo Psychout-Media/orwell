@@ -492,8 +492,8 @@ import { PactLedger, type BlocPact, type PactVerdict, pactProposer, pactTarget, 
 import type { ReserveTwist, TwistKind } from "../../engine/reserveTwists";
 import type { CeremonyState, SessionCore, TrackedSighting } from "../../engine/sessionSnapshot";
 import { cloneSession, fastClone, retroArmedIntroductions } from "../../engine/sessionSnapshot";
-import { emptyCanonLedger, recordCanon, activeCanon, canonHash, restoreCanon, serializeCanon, type CanonLedger } from "../../engine/canonLedger";
-import type { PersistedCanon } from "../../domain/canon";
+import { emptyCanonLedger, recordCanon, activeCanon, canonHash, normalizeCanonText, restoreCanon, serializeCanon, type CanonLedger } from "../../engine/canonLedger";
+import type { PersistedCanon, CanonCategory } from "../../domain/canon";
 import { diffuseGossip, makeSocialGraph, gossipEdgeAffinity, GOSSIP, GOSSIP_HEARD, legendFrom, legendSeedProbability } from "../../engine/gossip";
 import { notablePlayerActs } from "../../engine/legends";
 import { stripNonActs } from "../../engine/playerText";
@@ -25721,11 +25721,43 @@ export class GameSessionAdapter implements GameSession {
       if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return { type, accepted: false, reason: "bad-entry" };
       const r = type === "ledger" ? this.recordOpenLedger(entry as unknown as RecordOpenLedgerReq)
         : type === "roomCanon" ? this.recordRoomCanon(entry as unknown as RecordRoomCanonReq)
+        : type === "ownLife" ? this.recordOwnLifeCanon(entry)
         : undefined;
       if (r === undefined) return { type, accepted: false, reason: "bad-type" };
       return { type, accepted: r.accepted, ...(r.reason !== undefined ? { reason: r.reason } : {}), ...("duplicate" in r && r.duplicate === true ? { duplicate: true } : {}) };
     });
     return { accepted: results.some((r) => r.accepted), results };
+  }
+  /** The houseguest-scoped canon door (ORW-1250 R3a, inert until the recorder sends it): a recorded habit, catchphrase, nickname, running joke, wardrobe style or food preference of a houseguest who is HERE and in earshot. The
+   *  engine decides who heard it (the same hearers as the open ledger); the canon ledger's own fence applies (Vault sweep, lexicon, no relationships/knowledge/numbers, dedupe, caps). It is NOT a card fact: a statement about the
+   *  houseguest's biography is checked against the card by the TC-5.5 check before it ever gets here. */
+  private recordOwnLifeCanon(entry: object): { accepted: boolean; reason?: string } {
+    if (!this.roomCanonEnabled) return { accepted: false, reason: "off" };
+    if (this.canonAsLoaded !== undefined) return { accepted: false, reason: "locked" };
+    const e = entry as { npcId?: unknown; category?: unknown; text?: unknown };
+    const keys = Object.keys(entry).sort().join(",");
+    if (keys !== "category,npcId,text" || typeof e.npcId !== "string" || typeof e.category !== "string" || typeof e.text !== "string") return { accepted: false, reason: "bad-shape" };
+    const OWN_LIFE: readonly string[] = ["habit", "catchphrase", "nickname", "running-joke", "wardrobe-style", "food-preference"];
+    if (!OWN_LIFE.includes(e.category)) return { accepted: false, reason: "bad-category" };
+    const wa = this.whereabouts();
+    if (!wa) return { accepted: false, reason: "no-game" };
+    const hearers = this.hearersOf(wa);
+    if (!hearers.includes(e.npcId)) return { accepted: false, reason: "not-present" }; // they must be here, awake and in earshot, or the player did not see it
+    const text = normalizeCanonText(e.text);
+    const out = recordCanon(this.canonLedger, {
+      turn: this.beatSeq, beatSeq: this.beatSeq, sceneKey: String(this.beatSeq),
+      idempotencyKey: `own:${e.npcId}:${canonHash(text)}`,
+      proposals: [{ text, category: e.category as CanonCategory, scope: { kind: "houseguest", id: e.npcId as EntityId }, persistence: "permanent", speaker: "narrator", witnesses: [...hearers, "player"] as EntityId[], room: wa.room as Room, quote: text }],
+    }, {
+      leaksVault: () => false,
+      forbiddenTerm: forbiddenCanonTerm,
+      propCategoriesFor: () => [],
+      isHouseguest: (id) => /^npc:\d+$/.test(id),
+    });
+    const r = out.result.results[0]!;
+    if (r.outcome !== "recorded") return { accepted: false, reason: r.reason ?? "rejected" };
+    if (!out.replay) { this.canonLedger = out.ledger; this.backgroundPersist(); }
+    return { accepted: true };
   }
   recordOpenLedger(req: RecordOpenLedgerReq): RecordOpenLedgerResult {
     if (!this.openLedgerEnabled) return { accepted: false, reason: "off" };
