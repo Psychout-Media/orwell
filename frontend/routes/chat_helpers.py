@@ -5024,12 +5024,41 @@ def _first_name_counts(names) -> dict:
 def _name_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bool:
     """True if `full_name` is STAGED as acting in `sentence` — by their full name, OR by their first
     name alone when that first name is unique across the whole roster (never ambiguous)."""
-    if _stages_in_scene(sentence, full_name) or _placed_in_scene(sentence, full_name):
+    def _staged(name: str) -> bool:
+        return (_stages_in_scene(sentence, name) or _placed_in_scene(sentence, name) or _contraction_placed(sentence, name)
+                or _body_part_on_player(sentence, name))
+    if _staged(full_name):
         return True
     parts = full_name.split()
     if len(parts) > 1 and first_counts.get(parts[0].lower(), 0) == 1:
-        return _stages_in_scene(sentence, parts[0]) or _placed_in_scene(sentence, parts[0])
+        return _staged(parts[0])
     return False
+
+
+# ORW-1514 (1): "Bo's at the door" is "Bo is at the door", a placement as much as "Bo Lane at the door". Only the NEARNESS prepositions count (never "in" or "on": "Bo's in the
+# kitchen" reports where someone is, "Bo's on the block" is game status), and never a room or an area of the house ("Bo's at the pool" puts him elsewhere).
+_CONTRACTION_NEAR_ALT = r"at|by|beside|near|next\s+to|against|behind|in\s+front\s+of|across\s+from"
+_HOUSE_AREA_WORDS = ("room", "rooms", "kitchen", "yard", "backyard", "pool", "gym", "bedroom", "bathroom", "storage", "hall", "hallway", "lounge", "patio",
+                     "garden", "stairs", "upstairs", "downstairs", "house", "suite", "porch", "studio", "office")
+
+
+def _contraction_placed(sentence: str, name: str) -> bool:
+    narr = _narration_only(sentence or "", False)[0]  # quoted speech blanked, including a quote the sentence splitter left open
+    for m in re.finditer(rf"\b{re.escape(name)}['’]s\s+(?:{_CONTRACTION_NEAR_ALT})\s+(?:the|a|an|his|her|their|its|your)\s+(\w+)(?:\s+(\w+))?", narr, re.IGNORECASE):
+        if not ({(m.group(1) or "").lower(), (m.group(2) or "").lower()} & set(_HOUSE_AREA_WORDS)):
+            return True
+    return False
+
+
+# ORW-1514 (2): a possessive body part acting on the player ("Bo Lane's hand rests on your shoulder", "Bo's eyes narrow at you") needs the person in the room. The body part must be
+# followed directly by its verb (so "Bo's hand on your shoulder last week", a memory, and "Bo's eyes in the photo" never match) and the same clause must reach "you"/"your".
+_BODY_PARTS_ALT = r"hand|hands|finger|fingers|palm|palms|arm|arms|elbow|knee|knees|shoulder|eyes|eye|gaze|breath|lips|mouth|face|head"
+_NOT_A_VERB = r"(?:in|on|at|of|from|to|with|by|over|under|across|against|behind|beside|near|and|or|but|that|which|the|a|an)\b"
+
+
+def _body_part_on_player(sentence: str, name: str) -> bool:
+    narr = _narration_only(sentence or "", False)[0]  # quoted speech blanked, including a quote the sentence splitter left open
+    return bool(re.search(rf"\b{re.escape(name)}['’]s\s+(?:{_BODY_PARTS_ALT})\s+(?!{_NOT_A_VERB})[a-z]+(?:\s+[\w'’]+){0,3}?\s+(?:you|your)\b", narr, re.IGNORECASE))  # "you" within four words, never across a comma
 
 
 # ORW-1183: a houseguest PLACED in the scene with no verb ("Jace by the crates", "Valerie, on the bench") is as much a placement as one who acts. The name must be directly followed (optional comma)
