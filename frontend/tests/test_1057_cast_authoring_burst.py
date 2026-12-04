@@ -115,7 +115,7 @@ def test_empty_body_is_retried_then_authors():
         writes.append(profile["houseguestId"])
         return {"accepted": True}
 
-    n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+    n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
     assert n == 1
     assert calls["n"] == 2, "the empty body must be retried"
     assert writes == ["npc:1"]
@@ -138,7 +138,7 @@ def test_truncated_body_is_retried_then_authors():
         writes.append(profile["houseguestId"])
         return {"accepted": True}
 
-    n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+    n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
     assert n == 1
     assert calls["n"] == 2, "the truncated body must be retried"
     assert writes == ["npc:1"]
@@ -157,7 +157,7 @@ def test_persistently_empty_logs_the_distinct_empty_no_op():
         raise AssertionError("must not write when nothing parsed")
 
     with _LogSink() as sink:
-        n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+        n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
 
     assert n == 0
     assert calls["n"] == 1 + RP.IMMEDIATE_RETRIES + RP.BACKOFF_RETRIES, "expected the bounded ladder (ORW-1480)"
@@ -178,7 +178,7 @@ def test_persistently_truncated_logs_the_distinct_truncated_no_op():
         raise AssertionError("must not write when nothing parsed")
 
     with _LogSink() as sink:
-        n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+        n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
 
     assert n == 0
     assert calls["n"] == 1 + RP.IMMEDIATE_RETRIES + RP.BACKOFF_RETRIES
@@ -204,7 +204,7 @@ def test_writeback_degradation_is_retried_then_accepts():
             return {"accepted": False, "reason": "integrity checkpoint failed (degradation)"}
         return {"accepted": True}
 
-    n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+    n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
     assert n == 1
     assert writes["n"] == 2, "the degradation refusal must be retried"
 
@@ -219,7 +219,7 @@ def test_persistent_degradation_logs_the_distinct_degradation_no_op():
         return {"accepted": False, "reason": "integrity checkpoint failed (degradation)"}
 
     with _LogSink() as sink:
-        n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+        n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
 
     assert n == 0
     if sink.available:
@@ -243,7 +243,7 @@ def test_raised_turn_refused_is_retried_then_accepts():
             raise RuntimeError("turn refused — integrity checkpoint failed (degradation); state unchanged")
         return {"accepted": True}
 
-    n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+    n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
     assert n == 1
     assert writes["n"] == 2, "the RAISED degradation refusal must be retried"
 
@@ -259,7 +259,7 @@ def test_persistent_raised_turn_refused_is_counted_as_degradation():
         raise RuntimeError("turn refused — integrity checkpoint failed (degradation); state unchanged")
 
     with _LogSink() as sink:
-        n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+        n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
 
     assert n == 0
     if sink.available:
@@ -364,7 +364,7 @@ def test_prose_reply_still_triggers_the_no_json_reparse_then_logs_no_json():
         raise AssertionError("must not write when nothing parsed")
 
     with _LogSink() as sink:
-        n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+        n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
 
     assert n == 0
     assert calls["n"] == 1 + RP.IMMEDIATE_RETRIES + RP.BACKOFF_RETRIES, "prose body ⇒ the bounded ladder, each retry the strict-JSON ask (ORW-1480)"

@@ -1468,6 +1468,116 @@ def parse_dropped(text, npc: dict) -> dict:
     return out
 
 
+
+# -- ORW-1481: a field the parse floors or the identity lint drop (or swap for the seeded one) is re-asked until it is right -------------------
+# Before this, each floor deleted the field (or put the seeded value in its place) and nothing asked again. Now every such field is a FAULT
+# ({field: code}); the faults left at the end of a card's authoring are re-asked in one call through the shared retry policy (a corrective
+# message naming the failure, then growing waits with jitter), and a card still floored goes on the persisted retry list (kind
+# AUTHORING_FIELDS_KIND) behind its substitute. No floor or lint is loosened: the re-asked fields must pass every one of them.
+AUTHORING_FIELDS_KIND = "authoring-fields"
+FIELD_REASK_STEP = "cast-authoring:field-floor"
+_IN_FIELD_REDO = contextvars.ContextVar("orwell_in_field_redo", default=False)  # True while the retry-list handler re-authors a card
+_FIELD_FAULTS: dict = {}  # (_skey(user), hid) -> the codes still floored after that card's last authoring run (the retry-list handler reads it)
+
+# The health class each code was recorded under before ORW-1481 (the admin page and the RED rollup keep reading these names); a code not
+# listed records under FIELD_REASK_STEP only.
+FAULT_CLASS = {
+    "voice-dial": "cast-authoring:voice-repaired",
+    "roster-identity": "cast-authoring:identity-contradiction",
+    "hidden-wrong-vocation": "cast-authoring:secret-identity-contradiction",
+    "closed-facet": "cast-authoring:closed-facet-conflict",
+}
+
+_GATE_OWNED_FIELDS = frozenset({"biography", "identityConcept"})
+FIELD_REASK_BACKOFF_RETRIES = 1  # the re-ask's inline phase: the call, one at once, one after a jittered wait (the season ledger is 6 calls)
+
+# Parse-floor codes: the reply sent the field and the parse dropped it. A later draft that carries the field (parsed) clears the fault.
+_PARSE_FLOOR_CODES = frozenset({"bio-floor", "identity-length", "look-partial", "vocation-floor", "voice-floor", "secrets-floor", "weakness-floor"})
+
+
+def parse_floor_faults(text, npc: dict) -> dict:
+    """{field: code} for every field the writer sent that `parse_authored_profile` then dropped on a floor: the biography and identity line
+    (`parse_dropped`), a partial look facet, an over-long vocation, an incomplete voice, secrets or a weakness all under the entry floor.
+    Codes and field names only."""
+    out = dict(parse_dropped(text, npc))
+    try:
+        obj = _extract_json(text or "") if isinstance(text, str) else None
+    except Exception:  # failsoft-ok: no object, nothing was dropped by a floor
+        return out
+    if not isinstance(obj, dict):
+        return out
+    phys = obj.get("physicalCharacteristics")
+    if isinstance(phys, dict) and sum(1 for k in _PHYS_KEYS if isinstance(phys.get(k), (str, int)) and str(phys.get(k)).strip()) < len(_PHYS_KEYS):
+        out["physicalCharacteristics"] = "look-partial"
+    voc = obj.get("vocation")
+    if isinstance(voc, str) and voc.strip() and len(" ".join(voc.split())) > _VOCATION_MAX_CHARS:
+        out["vocation"] = "vocation-floor"
+    voice = obj.get("voice")
+    if isinstance(voice, dict):
+        dials = [k for k in _VOICE_DIAL_KEYS if isinstance(voice.get(k), str) and voice.get(k).strip()]
+        lex = voice.get("lexicon")
+        if len(dials) < len(_VOICE_DIAL_KEYS) or not (isinstance(lex, list) and any(str(x).strip() for x in lex)):
+            out["voice"] = "voice-floor"
+    secrets = obj.get("secrets")
+    if isinstance(secrets, list) and any(str(x).strip() for x in secrets) \
+            and not any(len(str(x).strip()) >= _HIDDEN_ENTRY_MIN_CHARS for x in secrets):
+        out["secrets"] = "secrets-floor"
+    weak = obj.get("weakness")
+    if isinstance(weak, str) and weak.strip() and len(weak.strip()) < _HIDDEN_ENTRY_MIN_CHARS:
+        out["weakness"] = "weakness-floor"
+    return out
+
+
+def field_reask_message(faults: dict, npc: dict, *, whole: bool = False) -> str:
+    """The re-ask: every faulted field by name with the rule it failed. It reads only the houseguest's public roster fields (the committed
+    vocation, gender, age), which the authoring prompt already carries."""
+    say = {
+        "bio-floor": f"at least {_BIO_MIN_CHARS} characters and {_BIO_MIN_SENTENCES} full sentences",
+        "identity-length": f"one line of {R.IDENTITY_PARSE_MIN_CHARS} to {R.IDENTITY_MAX_CHARS} characters",
+        "look-partial": "every one of " + ", ".join(_PHYS_KEYS) + ", each a non-empty string",
+        "vocation-floor": f"a job title of {_VOCATION_MAX_CHARS} characters or fewer",
+        "voice-floor": "every one of " + ", ".join(_VOICE_DIAL_KEYS) + " as a non-empty string, and a lexicon of at least one entry",
+        "voice-dial": "it failed the voice check (a degenerate dial, or one that contradicts the houseguest's gender); write every dial again",
+        "secrets-floor": f"one to three secrets, each a full clause of at least {_HIDDEN_ENTRY_MIN_CHARS} characters",
+        "weakness-floor": f"a full clause of at least {_HIDDEN_ENTRY_MIN_CHARS} characters",
+        "identity-incoherence": "it contradicted the houseguest's pinned identity (name, gender, age); write it again consistent with it",
+        "roster-identity": "it contradicted the committed roster; use the committed value ({value}) or leave the field out",
+        "hidden-wrong-vocation": "it was written around a different job; ground it in the committed vocation ({value})",
+        "closed-facet": "it contradicted a dealt closed facet (a visible mark the houseguest was or was not dealt); keep to the dealt look",
+    }
+    lines = []
+    for f, code in sorted(faults.items()):
+        value = npc.get("vocation") if code == "hidden-wrong-vocation" else npc.get(f)
+        lines.append(f"- {f}: " + say.get(code, "it failed a check (" + str(code) + "); write it again").format(value=value if value not in (None, "") else "as given"))
+    if whole:
+        return ("Your dossier could not be used: nothing in it passed the checks. Write the complete JSON object again, and fix "
+                "exactly these:\n" + "\n".join(lines))
+    return ("Some fields of your dossier were rejected. Return the SAME JSON object with only these fields rewritten, each fixed exactly "
+            "as asked; keep every other field as it was:\n" + "\n".join(lines))
+
+
+async def _redo_authoring_fields(owner, hid, payload) -> None:
+    """ORW-1481: the retry-list handler for a card written with floored fields. The real step is authoring that one card again; it is
+    right when that run leaves no floored field. No game running: the item no longer applies."""
+    from src import orwell_retry_policy as RP, orwell_engine
+    state = await orwell_engine.get_game_state(user=owner)
+    if not isinstance(state, dict) or state.get("started") is False:
+        raise RP.Obsolete()
+    # The season's per-houseguest call ledger (M1-10, a burst guard) would refuse this card for the rest of the season; the retry list paces
+    # and caps these attempts itself (LIST_MAX_ATTEMPTS, growing waits), so a listed card gets a fresh ledger for each of them.
+    _attempt_ledger.get(_safe_user(owner), {}).pop(str(hid), None)
+    _gaveup_logged.discard((_safe_user(owner), str(hid)))
+    tok = _IN_FIELD_REDO.set(True)
+    try:
+        n = await backfill_unauthored([hid], owner)
+    finally:
+        _IN_FIELD_REDO.reset(tok)
+    if n < 1:
+        raise RP.RetryFailure("not-written")
+    if (_skey(owner), str(hid)) in _FIELD_FAULTS:
+        raise RP.RetryFailure("fields-still-floored")
+
+
 def _copy_profile(profile: dict) -> dict:
     out = dict(profile)
     if isinstance(out.get("physicalCharacteristics"), dict):
@@ -3365,8 +3475,11 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             # this, an adopted regenerate skipped all of it and a flipped identity could commit. Mutates `p` in place;
             # False ⇒ nothing writable is left (the caller decides: the first draft falls to the floor, a regenerate
             # is simply not adopted).
-            def _lint_identity(p: dict) -> bool:
+            def _lint_identity(p: dict, codes: Optional[dict] = None) -> bool:
+                # ORW-1481: every field this drops (or swaps for the seeded value) is put in `codes` ({field: code}) as a fault; the
+                # faults left at the end of the card are re-asked through the retry policy (`_reask_fields`), which records the outcome.
                 nonlocal voice_repaired, coherence_stripped, identity_pinned, secret_pinned
+                codes = {} if codes is None else codes
                 # ORW-184 (ORWELL_VOICE_REPAIR, default ON; =0 ⇒ this block is skipped and everything below is
                 # byte-identical): mend the authored voice PER FIELD before the lint, so one bad dial or one bad
                 # optional entry no longer costs the whole voice. A mended voice is still a recorded fault
@@ -3382,22 +3495,14 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                         logger.warning(
                             f"[cast-authoring] repaired the authored voice for {hid} per field "
                             f"({format_actions(repair.actions)}) — the rest of the authored voice stands")
-                        try:
-                            from src import log_rings
-                            log_rings.record_soft_failure(
-                                "cast-authoring:voice-repaired",
-                                f"authored voice for {hid} failed the voice check on "
-                                f"{format_reasons(repair.reasons)} — repaired per field "
-                                f"({format_actions(repair.actions)}) instead of dropping the whole voice",
-                                corrected="seeded-voice-dial", user=user, houseguest=hid)
-                        except Exception:  # pragma: no cover - the health record must never break authoring
-                            pass
+                        codes["voice"] = "voice-dial"  # ORW-1481: a seeded dial stands in; the voice is re-asked
                     elif repair.voice is None and repair.reasons:
                         voice_note = f" [voice: {format_reasons(repair.reasons)}]"
                 dropped = coherence_conflicts(p, npc)
                 if dropped:
                     for k in dropped:
                         p.pop(k, None)
+                        codes[k] = "identity-incoherence"
                     coherence_stripped += 1
                     note = voice_note if "voice" in dropped else ""
                     logger.warning(
@@ -3428,46 +3533,103 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                     secret_drop = secret_vocation_conflicts(p, npc)
                     for k in id_drop:
                         p.pop(k, None)
+                        codes[k] = "roster-identity"
                     identity_pinned += 1
                     logger.warning(
                         f"[cast-authoring] authored dossier for {hid} contradicts the committed roster "
                         f"(dropped {', '.join(id_drop)} — the committed identity stands) — identity-contradiction")
-                    try:
-                        from src import log_rings
-                        log_rings.record_soft_failure(
-                            "cast-authoring:identity-contradiction",
-                            f"authored dossier for {hid} contradicts the committed roster — dropped "
-                            f"{', '.join(id_drop)} so the committed identity stands (authored fields extend, "
-                            f"never overwrite)",
-                            corrected="committed-roster-identity", user=user, houseguest=hid)
-                    except Exception:  # pragma: no cover - the health record must never break authoring
-                        pass
                     if secret_drop:
                         for k in secret_drop:
                             p.pop(k, None)
+                            codes[k] = "hidden-wrong-vocation"
                         secret_pinned += 1
                         logger.warning(
                             f"[cast-authoring] hidden threads for {hid} were authored around a crosswired "
                             f"vocation (dropped {', '.join(secret_drop)}) — the engine re-grounds the hidden "
                             f"stakes off the committed job — secret-identity-contradiction")
-                        try:
-                            from src import log_rings
-                            log_rings.record_soft_failure(
-                                "cast-authoring:secret-identity-contradiction",
-                                f"hidden threads for {hid} were authored around a crosswired vocation — "
-                                f"dropped {', '.join(secret_drop)} so the engine re-grounds the hidden stakes "
-                                f"off the committed vocation",
-                                corrected="committed-roster-vocation", user=user, houseguest=hid)
-                        except Exception:  # pragma: no cover - the health record must never break authoring
-                            pass
                     # Nothing coherent left after the identity strip — the whole NPC falls to the seeded floor.
                     if len(p) <= 1:
                         return False
                 return True
 
-            if not _lint_identity(profile):
-                floor_below += 1
-                return 0
+            async def _reask_fields(p: dict, asked: dict, *, whole: bool = False):
+                """ORW-1481: re-ask the faulted fields ({field: code}) through the shared retry policy until they pass every floor and
+                check they failed (the parse floors, the identity lint, the dealt closed facets) and bring no new look or story problem.
+                Returns the fixed profile, or None when the inline phase did not get it right: the card then goes on the persisted retry
+                list behind its substitute (the floored fields; `whole`: the seeded floor of an unwritten card). Codes only in records."""
+                before = set(look_problems(p, npc) + story_problems(p, npc, cast))
+
+                async def _once(note):
+                    if _given_up(ukey, hid):
+                        return {"reason": "attempt-cap"}
+                    _spend_attempt(ukey, hid)
+                    msgs = build_authoring_messages(npc, taken=_taken_for(hid), hand=hand_by_id.get(hid))
+                    if not whole:  # the draft rides along so the re-ask FIXES it (the fields that passed stay)
+                        msgs.append({"role": "assistant", "content": json.dumps(p, ensure_ascii=False)})
+                    msgs.append({"role": "user", "content": field_reask_message(asked, npc, whole=whole) + (("\n\n" + note) if note else "")})
+                    t = await llm_fn(msgs)
+                    cand = parse_authored_profile(t or "", hid)
+                    if cand is None:
+                        return {"reason": "no-usable-reply"}
+                    pf = parse_floor_faults(t, npc)
+                    still = sorted(f for f in pf if whole or f in asked)
+                    if still:
+                        return {"reason": "still-floored:" + ",".join(still)}
+                    merged = _copy_profile(cand if whole else p)
+                    if not whole:
+                        for f, code in asked.items():
+                            if f in cand:
+                                merged[f] = cand[f]
+                            elif code == "roster-identity":
+                                merged.pop(f, None)  # leaving it out is right: the committed roster value stands
+                            else:
+                                return {"reason": "field-missing:" + f}
+                    lint_codes: dict = {}
+                    if not _lint_identity(merged, lint_codes):
+                        return {"reason": "nothing-writable"}
+                    if lint_codes:
+                        return {"reason": "lint:" + ",".join(sorted(set(lint_codes.values())))}
+                    if facet_hand_conflicts(merged, npc):
+                        return {"reason": "closed-facet"}
+                    new = set(look_problems(merged, npc) + story_problems(merged, npc, cast)) - before
+                    if new:
+                        return {"reason": "new-problem:" + ",".join(sorted(new))}
+                    return {"profile": merged}
+
+                codes = sorted(set(asked.values()))
+                res = await RP.run_with_retry(
+                    _once, step=FIELD_REASK_STEP, check=lambda v: v.get("reason"), owner=user, item=hid,
+                    backoff_retries=FIELD_REASK_BACKOFF_RETRIES,
+                    give_up_if=lambda: _given_up(ukey, hid),
+                    defer=RP.Defer(kind=_gate.UNAUTHORED_KIND if whole else AUTHORING_FIELDS_KIND, owner=user, item=hid,
+                                   payload={"codes": codes}, substitute="seeded-floor" if whole else "floored-fields-stand"))
+                # The draft's failure is a fault (#1599) whatever the re-ask did: each class is recorded under its own name with how it
+                # ended (fixed, or on the retry list behind its substitute). The helper itself records FIELD_REASK_STEP, except when the
+                # first re-ask was right, which it does not count as a failure; that one is recorded here.
+                try:
+                    from src import log_rings
+                    ended = log_rings.OUTCOME_FIXED if res.ok else log_rings.OUTCOME_PENDING
+                    classes = sorted({FAULT_CLASS[c] for c in codes if c in FAULT_CLASS}
+                                     | ({FIELD_REASK_STEP} if res.ok and not res.reasons else set()))
+                    for cls in classes:
+                        mine = sorted(c for c in codes if FAULT_CLASS.get(c, FIELD_REASK_STEP) == cls) or codes
+                        log_rings.record_soft_failure(
+                            cls, f"{hid}: the draft failed {', '.join(mine)}; "
+                                 + ("fixed by the re-ask" if res.ok else "the substitute stands and the card is on the retry list"),
+                            corrected="retried-until-right" if res.ok else "on-the-retry-list", outcome=ended, user=user, item=hid)
+                except Exception:  # pragma: no cover - the health record must never break authoring
+                    pass
+                return res.value["profile"] if res.ok else None
+
+            faults = parse_floor_faults(text, npc)  # ORW-1481: the fields this card is missing or carries a substitute for
+            if not _lint_identity(profile, faults):
+                # AU18: nothing writable after the lint. The whole dossier is asked again; still failing, the card is left on the floor
+                # and listed for the unauthored-card retry.
+                reasked = await _reask_fields(profile, faults, whole=True)
+                if reasked is None:
+                    floor_below += 1
+                    return 0
+                profile, faults = reasked, {}
             # T0-6 — the TRANSACTIONAL adopt-or-regenerate guard for the dealt CLOSED facets (visible-ink
             # today; table-driven for whatever else joins `_CLOSED_FACET_DIMENSIONS`). The engine's
             # generic closed-facet-diff validator (`src/engine/facetDiff.ts`) is the airtight backstop at
@@ -3483,19 +3645,20 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                     f"[cast-authoring] authored dossier for {hid} contradicts a dealt closed facet "
                     f"({', '.join(facet_conflicts)}) — regenerating once (adopt-or-regenerate, never graft)")
                 _spend_attempt(ukey, hid)
-                retried_profile = None
+                retried_profile, retried_faults = None, {}
                 try:
                     retry_messages = build_authoring_messages(npc, taken=_taken_for(hid), hand=hand_by_id.get(hid))
                     retry_text = await llm_fn(retry_messages + [
                         {"role": "user", "content": _FACET_RETRY.format(dims=", ".join(facet_conflicts))}])
                     retried_profile = parse_authored_profile(retry_text or "", hid)
+                    retried_faults = parse_floor_faults(retry_text, npc)
                 except Exception as e:
                     logger.warning(f"[cast-authoring] facet-conflict regenerate call failed for {hid}: {e}")
                 if (retried_profile is not None and not facet_hand_conflicts(retried_profile, npc)
-                        and _lint_identity(retried_profile)):
+                        and _lint_identity(retried_profile, retried_faults)):
                     # The regenerate ADOPTED the dealt hand cleanly AND passed the same identity lint as the first
                     # draft. One that cannot pass it is not adopted: the first draft's handling below stands.
-                    profile = retried_profile
+                    profile, faults = retried_profile, retried_faults
                 elif "biography" in profile:
                     # Regeneration didn't land cleanly (or the call itself failed) — ADOPT the skeleton
                     # rather than commit a graft: drop the biography (the one field the engine's per-facet
@@ -3507,19 +3670,16 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                     logger.warning(
                         f"[cast-authoring] dropped {hid}'s biography after a failed dealt-facet regenerate "
                         f"({', '.join(facet_conflicts)}) — closed-facet-conflict")
-                    try:
-                        from src import log_rings
-                        log_rings.record_soft_failure(
-                            "cast-authoring:closed-facet-conflict",
-                            f"authored biography for {hid} contradicted a dealt closed facet "
-                            f"({', '.join(facet_conflicts)}) and a regenerate could not clear it — dropped "
-                            "the biography so the dealt skeleton stands",
-                            corrected="dealt-closed-facet", user=user, houseguest=hid)
-                    except Exception:  # pragma: no cover - the health record must never break authoring
-                        pass
+                    faults["biography"] = "closed-facet"  # ORW-1481 (AU19): re-asked at the end, else listed
+                    if facet_hand_conflicts(profile, npc) and isinstance(profile.get("physicalCharacteristics"), dict):
+                        faults["physicalCharacteristics"] = "closed-facet"
                 if len(profile) <= 1:
-                    floor_below += 1
-                    return 0
+                    # AU18 after the facet strip: the whole dossier is asked again, as at the first lint.
+                    reasked = await _reask_fields(profile, faults, whole=True)
+                    if reasked is None:
+                        floor_below += 1
+                        return 0
+                    profile, faults = reasked, {}
             # ORW-360: the look accept path. One strict retry naming the problem(s); then per-axis fallbacks.
             # ORW-388: the biography's own story checks (pronoun, age, look feature, show name) ride the same single strict retry.
             _no_bio = lambda p: [] if (_biography_meets_floor(str((p or {}).get("biography") or "").strip())
@@ -3543,6 +3703,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                 # after growing jittered waits, each naming what is still wrong. Still failing: the seeded-brief fallback stands IN PLACE
                 # and the card goes on the persisted retry list (LOOK_KIND), whose handler re-asks those fields until they pass.
                 _ls = {"profile": profile, "problems": list(problems), "n": 0}
+                _ls["faults"] = dict(faults)  # ORW-1481: the card's parse-floor faults, replaced by the adopted draft's
                 _look_payload = {"fields": _look_fields_owed(profile, npc, problems)}
 
                 async def _look_call(note):
@@ -3560,21 +3721,24 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                     look_text = await llm_fn(look_messages + [
                         {"role": "assistant", "content": json.dumps(_ls["profile"], ensure_ascii=False)},
                         {"role": "user", "content": ask}])
+                    _ls["call_faults"] = parse_floor_faults(look_text, npc)  # ORW-1481: the floors this attempt's own draft hits
                     return parse_authored_profile(look_text or "", hid)
 
                 def _look_check(lp):
+                    cf = dict(_ls.get("call_faults") or {})  # ORW-1481: this attempt's parse-floor faults ride into the identity lint
                     left = look_problems(lp, npc) + story_problems(lp, npc, cast) + _no_bio(lp)
                     if left:
                         # A draft with fewer problems that keeps the dealt facets and the identity becomes the one the next attempt fixes.
                         if (len(left) <= len(_ls["problems"]) and not facet_hand_conflicts(lp, npc)
-                                and _lint_identity(_copy_profile(lp))):
-                            _ls["profile"], _ls["problems"] = lp, left
+                                and _lint_identity(_copy_profile(lp), dict(cf))):
+                            _ls["profile"], _ls["problems"], _ls["faults"] = lp, left, cf
                             _look_payload["fields"] = _look_fields_owed(lp, npc, left)
                         return "look:" + left[0]
                     if facet_hand_conflicts(lp, npc):
                         return "facet-conflict"
-                    if not _lint_identity(lp):
+                    if not _lint_identity(lp, cf):
                         return "identity-lint"
+                    _ls["ok_faults"] = cf
                     return None
 
                 _lr = await RP.run_with_retry(
@@ -3583,9 +3747,9 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                     give_up_if=lambda: _given_up(ukey, hid))
                 _dropped = {}
                 if _lr.ok:
-                    profile = _lr.value
+                    profile, faults = _lr.value, _ls.get("ok_faults", {})
                 else:
-                    profile, problems = _ls["profile"], _ls["problems"]
+                    profile, problems, faults = _ls["profile"], _ls["problems"], _ls["faults"]
                     applied = apply_look_fallbacks(profile, npc, problems)
                     look_fell_back += 1
                     logger.warning(
@@ -3597,6 +3761,20 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                 await repair_failing_fields(profile, npc, [], llm_fn, dropped=_dropped)
             # ORW-388: whatever the retry did not clear is mended deterministically (the biography here, and the card's
             # identityConcept, which genesis wrote and no retry can rewrite). Codes and the id only in the log.
+            # ORW-1481: the fields still floored or substituted are re-asked through the retry policy. A parse-floor fault whose field a
+            # later step (the look retry, the ORW-956 repair) has since put back is cleared; the rest are asked again, and a card still
+            # failing is written with its substitute and listed (AUTHORING_FIELDS_KIND).
+            faults = {f: c for f, c in faults.items() if not (c in _PARSE_FLOOR_CODES and profile.get(f) not in (None, "", [], {}))}
+            if _gate_on:
+                # The gate below re-writes a missing biography or identity line itself (bounded, then listed), so those are its own; a
+                # biography dropped for a dealt closed facet stays here (the gate does not judge the facets).
+                faults = {f: c for f, c in faults.items() if not (f in _GATE_OWNED_FIELDS and c != "closed-facet")}
+            if faults:
+                reasked = await _reask_fields(profile, faults)
+                if reasked is not None:
+                    profile.clear()
+                    profile.update(reasked)
+                    faults = {}
             repaired = [] if _gate_on else repair_story(profile, npc, cast)  # ORW-431: the gate below mends (and counts) it
             if repaired:
                 logger.warning(f"[cast-authoring] repaired the story text of {hid} ({', '.join(repaired)}) — story-repair")
@@ -3628,15 +3806,10 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                     logger.warning(f"[cast-authoring] final consistency check for {hid}: {', '.join(final)}")
                 if "story-no-biography" in final:
                     floor_below += 1
-                    try:
-                        from src import log_rings
-                        log_rings.record_soft_failure(
-                            "cast-authoring:biography-missing",
-                            f"authoring for {hid} produced no usable biography after the strict retry — the card is left "
-                            "unauthored so the background retry takes it again",
-                            corrected="left-unauthored", user=user, houseguest=hid)
-                    except Exception:  # pragma: no cover - the health record must never break authoring
-                        pass
+                    RP.defer_now("cast-authoring:biography-missing",
+                                 f"authoring for {hid} produced no usable biography after the strict retry; the card is left unauthored",
+                                 kind=_gate.UNAUTHORED_KIND, owner=user, item=hid, substitute="left-unauthored",
+                                 reason="story-no-biography")
                     return 0
             # #1057: the write-back is SERIALIZED + degradation-retried (it must not run concurrently
             # against the orchestrator integrity checkpoint).
@@ -3675,13 +3848,8 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                 floor_below += 1
                 season_gate.failing += 1
                 logger.warning(f"[cast-gate] {hid} left not authored: identity-missing (the engine did not store it)")
-                try:
-                    from src import log_rings
-                    log_rings.record_soft_failure(
-                        "cast-gate:failed", f"card {hid} failed the final gate: identity-missing - left not authored",
-                        corrected="left-unauthored", user=user, houseguest=hid)
-                except Exception:  # pragma: no cover - the health record must never break authoring
-                    pass
+                RP.defer_now("cast-gate:failed", f"card {hid} failed the final gate: identity-missing; left not authored",
+                             kind=_gate.UNAUTHORED_KIND, owner=user, item=hid, substitute="left-unauthored", reason="identity-missing")
                 return 0
         # The write-back landed. Keep the authored card so the post-pass can see the sheet; the per-NPC
         # completion signal (the portrait gate, #7) fires after the photo-sheet de-duplication pass below.
@@ -3692,6 +3860,11 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                                **({"voice": profile["voice"]} if isinstance(profile.get("voice"), dict) else {}),
                                **({"biography": profile["biography"]} if isinstance(profile.get("biography"), str) and profile["biography"].strip() else {})}
         authored_ids.append(hid)
+        _fk = (_skey(user), str(hid))
+        if faults:
+            _FIELD_FAULTS[_fk] = sorted(set(faults.values()))  # ORW-1481: the retry-list handler reads this
+        elif _FIELD_FAULTS.pop(_fk, None) is not None and not _IN_FIELD_REDO.get():
+            RP.resolve(AUTHORING_FIELDS_KIND, user, hid)  # written right by another route: close the listed item
         _WRITTEN.setdefault(_skey(user), set()).add(hid)  # ORW-1454: the casting cue counts this card now, not after the season passes
         return 1
 
@@ -5147,3 +5320,11 @@ async def _redo_fit_audit(owner, item, payload) -> None:
 
 
 RP.register_handler(FIT_KIND, _redo_fit_audit)
+
+
+def _register_retry_handler() -> None:
+    from src import orwell_retry_policy as RP
+    RP.register_handler(AUTHORING_FIELDS_KIND, _redo_authoring_fields)  # ORW-1481
+
+
+_register_retry_handler()
