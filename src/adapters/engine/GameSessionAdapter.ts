@@ -15004,7 +15004,11 @@ export class GameSessionAdapter implements GameSession {
       cands.push({ npc: id, desire, drive: drive.get(id) ?? 0, hoursSinceApproach: since[id] === undefined ? undefined : this.absHour() - since[id]!, presses: pressesOf(id) });
     }
     const until = m ? Math.max(0, m.targetHour - (live.nightDepth ?? WAKE_HOUR)) : null;
-    const best = mostUrgent(cands, until);
+    let best = mostUrgent(cands, until);
+    // ORW-1319: the per-day reserve. When damping by this week's earlier presses leaves nobody over the threshold on a day that has had fewer than `dayReserve` approaches, the best candidate is judged without that damping (every other guard stands: the 3-hour rest, the once-a-week question, the streak cap, the room rate).
+    if (!best && played && cands.some((c) => (c.presses ?? 0) > 0) && (live.approachDay?.day === (live.dayNumber ?? 1) ? live.approachDay.n : 0) < DESIRE.dayReserve) {
+      best = mostUrgent(cands.map((c) => ({ ...c, presses: 0 })), until);
+    }
     // ORW-340: an NPC whose own goal brought them to the player (an hourly plan that named them, still fresh) approaches too, through this same path and its cooldown.
     const goalCands: Candidate[] = ids.flatMap((id) => {
       const g = live.goalApproaches?.[id];
@@ -15075,6 +15079,7 @@ export class GameSessionAdapter implements GameSession {
       return;
     }
     (live.desireApproachedAt ??= {})[npc] = this.absHour();
+    if (live.playedGame === true && !capped) { const day = live.dayNumber ?? 1; live.approachDay = { day, n: (live.approachDay?.day === day ? live.approachDay.n : 0) + 1 }; } // ORW-1319
     if (live.playedGame === true && q !== undefined) { // ORW-709: the question is asked now; the houseguest comes over to where the player is and waits for the answer
       const prev = live.approachAsked?.[npc];
       (live.approachAsked ??= {})[npc] = { q, week: live.week, n: (prev?.q === q || prev?.week === live.week ? prev!.n : 0) + 1, shownAt: this.absHour() };
