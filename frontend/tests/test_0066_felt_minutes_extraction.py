@@ -48,6 +48,7 @@ def _drive(monkeypatch, extraction_json: str):
 
 
 def test_belt_forwards_the_proposed_felt_minutes(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: felt minutes exist only with world first off (on, messages run the clock); this pins the off path
     ok, cap = _drive(monkeypatch, '{"withIds":["npc:3"],"kind":"strategy","content":"a scheme","feltMinutes":120}')
     assert ok is True
     assert cap["with_ids"] == ["npc:3"]
@@ -72,6 +73,7 @@ def test_invalid_felt_minutes_is_dropped_to_none(monkeypatch):
 
 
 def test_fractional_felt_minutes_truncates_without_crashing(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: felt minutes exist only with world first off (on, messages run the clock); this pins the off path
     # A finite fractional proposal is harmlessly truncated to an int (the engine clamps 15-240 regardless) —
     # never a crash, never dropped.
     ok, cap = _drive(monkeypatch, '{"withIds":["npc:3"],"kind":"bonding","content":"x","feltMinutes":90.7}')

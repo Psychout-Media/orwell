@@ -287,6 +287,9 @@ def _reset_portrait_billing_breaker() -> None:
             orwell_portraits.cancel_face_retries(_u)
         orwell_portraits._OPENING_IDS.clear()
         orwell_portraits._IMAGE_GATES.clear()
+        orwell_portraits._STUDIO_GATES.clear()
+        orwell_portraits._STUDIO_RUNS.clear()
+        orwell_portraits._STUDIO_JOBS.clear()
         for _st in list(orwell_prewarm._STATE.values()):
             orwell_prewarm._cancel_retry(_st)
         from src import orwell_pregame_buffer
@@ -429,6 +432,29 @@ def _reset_cast_authoring_ledger() -> None:
     if pw is not None:
         with contextlib.suppress(Exception):
             pw.reset(None)
+
+
+@pytest.fixture(autouse=True)
+def _retry_policy_waits_cost_nothing(request):
+    """ORW-1470: casting stages retry a raised call after a short growing wait (src/orwell_retry_policy.py). A test stub that raises would then cost real seconds per
+    call, so the default inline wait is a no-op under the suite and the persisted retry list is emptied per test. The policy's own tests inject their sleep and clock,
+    and the wait arithmetic is asserted there directly (backoff_wait_s), so nothing about the waits themselves goes untested."""
+    try:
+        from src import orwell_retry_policy as rp
+    except Exception:  # failsoft-ok: a test run without the app on its path has nothing to patch
+        yield
+        return
+
+    async def _instant(_seconds):
+        await asyncio.sleep(0)
+    saved = rp._default_sleep
+    rp._default_sleep = _instant
+    with contextlib.suppress(Exception):
+        rp.RETRY_LIST_PATH.unlink()
+    try:
+        yield
+    finally:
+        rp._default_sleep = saved
 
 
 @pytest.fixture(autouse=True)

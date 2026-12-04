@@ -2815,7 +2815,7 @@ def _volatile_tail_wire(messages):
 #:   bedtime   - turnIn when the player went to bed: the FE already runs it directly before narration (ORW-310b, proven live).  OFF (direct path kept)
 #:   whereabouts - BL-007: forced on every premiere/group free-play turn; not owed by the engine and costs a round each turn.    OFF
 _ESC_INELIGIBLE_ROUNDS: dict = {}  # ORW-1041: owner -> consecutive rounds the S1b escalation stayed armed on a route that rejects tool_choice
-_DEEPSEEK_FORCE_SITES = frozenset({"beat", "casting", "stall", "actfirst"})
+_DEEPSEEK_FORCE_SITES = frozenset({"beat", "casting", "stall", "actfirst", "reading"})
 
 
 def _deepseek_direct_thinking_off(model: str, url) -> bool:
@@ -8000,6 +8000,28 @@ def _lead_closer_stripped(before_part: str, after_part: str) -> bool:
 
 
 _TURN_IS_CASTING: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwell_turn_is_casting", default=False)  # ORW-1208: set by the loop on a framed casting turn
+_OC_REWRITE_PASS: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwell_oc_rewrite_pass", default=False)  # ORW-1249 S5: the one check's rewrite is being run through the stream helpers
+
+
+def _oc_time_in_narration(part: str) -> bool:
+    """ORW-1249 S6: the sentence states its clock time outside quoted speech (the narrator's own voice)."""
+    try:
+        from routes import chat_helpers as _ch
+        from src.predisplay_check import _outside_quotes
+        return bool(_ch.sentence_states_zero_clock_time(_outside_quotes(part, False)))
+    except Exception as _fs_exc:  # failsoft-ok: unsure means the cut stands
+        _failsoft_note("agent_loop:_oc_time_in_narration", _fs_exc)
+        return False
+
+
+def _oc_defers(rule: str) -> bool:
+    """ORW-1249 S5: the one check judges this family (the rule is promoted to a finding), so the pre-emission guard keeps the sentence. False on any error: today's cut stands."""
+    try:
+        from src.one_check_rules import outcome as _oc_outcome
+        return _oc_outcome.defers_to_check(rule)
+    except Exception as _fs_exc:  # failsoft-ok: an unreadable mode keeps today's cut
+        _failsoft_note("agent_loop:_oc_defers", _fs_exc)
+        return False
 
 
 def _game_known_not_started(owner) -> bool:
@@ -8014,7 +8036,7 @@ def _game_known_not_started(owner) -> bool:
         return False
 
 
-async def _pre_emission_outcome_guard(text: str, owner) -> str:
+async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) -> str:
     """0065 Part C — the PRE-EMISSION outcome guard, applied to already-leak-scrubbed text just
     before it streams to the player. Splits `text` into sentences and, for any sentence that asserts
     a CLOSED-SET board outcome (the cheap `chat_helpers._sentence_has_closed_set_claim` pre-filter),
@@ -8126,14 +8148,17 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
             # T9 rationale; the older verify-then-correct path right below stays live, UNCHANGED, for
             # the two claim kinds not yet chyron-covered (the season winner, a player expulsion).
             # ORW-377 (zero clocks in the house): a stated clock time ("6:15", "3am", "quarter past eight") is dropped as a SENTENCE - never the scene. Closed-set only; fail-open.
-            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner):  # ORW-1208: the casting interview has no house clock to protect
+            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner) and not (oc_defer and _oc_defers("zero-clock") and _oc_time_in_narration(part)):  # ORW-1208: the casting interview has no house clock to protect; ORW-1249 S6: a promoted rule judges the narrator's own stated time (a time in speech is still cut: owner question open)
                 # the whole SENTENCE goes (review of #2754): a clause-level cut left "kitchen; and Sam yawned" on screen and the stored-text mirror could not follow it
                 _guard_cuts.record_cut("zero-clock", part, owner)  # ORW-1208: recorded and counted, never silent
                 continue
-            if chat_helpers._sentence_has_chyron_covered_claim(part):
+            # ORW-1249 S5: with the one check judging the outcome family (`oc_defer` and the rule promoted to a finding), a claim is no longer dropped on its words (TC-4.3): the rail stops and
+            # the check compares the claim with the engine over the whole reply. Count mode (the default) and the setting off keep both cuts exactly as before.
+            _oc_out = oc_defer and _oc_defers("outcome-claim")
+            if chat_helpers._sentence_has_chyron_covered_claim(part) and not _oc_out:
                 _guard_cuts.record_cut("chyron-rail", part, owner)  # ORW-1208
                 continue  # a chyron already carries this fact — the model's restatement never renders
-            if chat_helpers._sentence_has_closed_set_claim(part):
+            if chat_helpers._sentence_has_closed_set_claim(part) and not _oc_out:
                 if not await chat_helpers.screen_streamed_outcome(owner, part):
                     _guard_cuts.record_cut("outcome-guard", part, owner)  # ORW-1259
                     continue  # phantom closed-set outcome — DROP this sentence before emission
@@ -8146,7 +8171,7 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
                     continue
             # #561: a non-nominee staged AS on the block is a false closed-set fact (who is on the
             # block is engine truth) — DROP it before the player sees it and re-ground next turn.
-            if chat_helpers._sentence_has_nominee_status(part):
+            if chat_helpers._sentence_has_nominee_status(part) and not (oc_defer and _oc_defers("nominee-status")):  # ORW-1249 S5
                 if not await chat_helpers.screen_streamed_nominee(owner, part):
                     _guard_cuts.record_cut("nominee-status", part, owner)  # ORW-1259
                     continue
@@ -8158,22 +8183,22 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
                     continue
             # ORW-310: "morning came / you wake up" while the engine clock still reads night - the model skipped
             # `turnIn`; DROP the phantom morning before emission and re-ground next turn.
-            if chat_helpers._sentence_has_unbacked_morning_claim(part):
+            if chat_helpers._sentence_has_unbacked_morning_claim(part) and not (oc_defer and _oc_defers("unbacked-morning")):  # ORW-1249 S6
                 if not await chat_helpers.screen_streamed_unbacked_morning(owner, part):
                     _guard_cuts.record_cut("unbacked-morning", part, owner)  # ORW-1259
                     continue
             # ORW-1154: "You go to sleep." while the engine clock reads night and no `turnIn` committed - DROP the phantom sleep before emission and re-ground next turn.
-            if chat_helpers._sentence_has_unbacked_sleep_claim(part):
+            if chat_helpers._sentence_has_unbacked_sleep_claim(part) and not (oc_defer and _oc_defers("unbacked-sleep")):  # ORW-1249 S6
                 if not await chat_helpers.screen_streamed_unbacked_sleep(owner, part):
                     _guard_cuts.record_cut("unbacked-sleep", part, owner)  # ORW-1208: the one screen that dropped silently
                     continue
             # ORW-422: "the house is up" / a morning greeting while the engine clock is before the 8am house wake (early bed => wakes alone, house asleep).
-            if chat_helpers._sentence_has_house_awake_claim(part):
+            if chat_helpers._sentence_has_house_awake_claim(part) and not (oc_defer and _oc_defers("house-awake")):  # ORW-1249 S6
                 if not await chat_helpers.screen_streamed_house_awake(owner, part):
                     _guard_cuts.record_cut("house-awake", part, owner)  # ORW-1259
                     continue
             # ORW-355: "It's 8:15 in the morning" while the engine clock reads 4:15am - DROP the false clock before emission.
-            if chat_helpers._sentence_has_in_the_clock_claim(part):
+            if chat_helpers._sentence_has_in_the_clock_claim(part) and not (oc_defer and _oc_defers("clock-time")):  # ORW-1249 S6
                 if not await chat_helpers.screen_streamed_clock_time(owner, part):
                     _guard_cuts.record_cut("clock-claim", part, owner)  # ORW-1259
                     continue
@@ -8827,7 +8852,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     # role cue is untouched. Fail-open. The stripped units are mirrored into the raw round buffer whole (`role_drops`).
     screened, role_drops = clean, ()
     try:
-        if chat_helpers is not None:
+        if chat_helpers is not None and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("role-claim")):  # ORW-1249 S8: a promoted rule judges role claims in the check
             screened, role_drops = await chat_helpers.screen_role_claims_ex(owner, clean)
     except Exception:
         screened, role_drops = clean, ()
@@ -8843,7 +8868,9 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     try:
         from src import orwell_comp_repeat as _cr
         await _cr.ensure(owner)  # ORW-1189: a restart mid-competition re-seeds the told exits from the engine
-        screened, _cr_drops = _cr.screen(owner, screened)
+        _oc_judging = bool(oc_report or _OC_REWRITE_PASS.get())  # ORW-1249 S8: each promoted half of the comp-repeat screen is left to the check
+        _cr_skip = tuple(k for k, r in (("fact", "comp-repeat-fact"), ("verbatim", "comp-repeat-verbatim")) if _oc_judging and _oc_defers(r))
+        screened, _cr_drops = _cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}))  # passed only when set: the setting-off call is unchanged
         if _cr_drops:
             for _cr_r, _cr_s in _cr_drops:  # ORW-1259: each repeated competition sentence cut leaves a ledger line
                 _guard_cuts.record_cut("comp-repeat", _cr_s, owner)
@@ -8856,9 +8883,9 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_emit_guarded_scene:comp-repeat", _fs_exc)
         screened = _pre_repeat
-    counted = await _headcount_wall_guard(screened, owner) if screened.strip() else screened
+    counted = await _headcount_wall_guard(screened, owner) if (screened.strip() and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("headcount-wall"))) else screened  # ORW-1249 S7: a promoted count rule judges the count in the check
     emptied_by_count = (bool(screened.strip()) and not counted.strip()) or emptied_by_repeat
-    guarded = await _pre_emission_outcome_guard(counted, owner) if counted.strip() else counted
+    guarded = await _pre_emission_outcome_guard(counted, owner, **({"oc_defer": True} if (oc_report or _OC_REWRITE_PASS.get()) else {})) if counted.strip() else counted  # ORW-1249 S5
     if not guarded.strip() and clean.strip() and not emitted_visible and not cutaway_emitted and not emptied_by_count:
         # T0-3: the pre-emission guard dropped EVERY sentence this chunk offered (each one asserted a
         # closed-set claim the board couldn't confirm) and the player has seen nothing yet this turn.
@@ -8911,7 +8938,7 @@ def _ooc_segments(chunk: str, in_aside: bool) -> "tuple[list[tuple[str, bool]], 
     return segs, in_aside
 
 
-async def _screen_aside_text(text: str, owner) -> str:
+async def _screen_aside_text(text: str, owner, oc_defer: bool = False) -> str:
     """N-6: truth-check the sentences of one `((...))` aside segment against the LIVE board STATE (`chat_helpers._aside_claim_contradicts_board`).
     A sentence that makes a closed-set claim the board contradicts is DROPPED (never replaced by the cutaway line); a true restatement passes.
     If the engine is unreadable, a sentence carrying a closed-set claim is dropped (an unverifiable outcome must not stream); claim-free
@@ -8923,8 +8950,8 @@ async def _screen_aside_text(text: str, owner) -> str:
     try:
         from routes import chat_helpers
         parts = re.split(r"(?<=[.!?\n])", text)
-        board = any(chat_helpers._aside_sentence_makes_board_claim(p) for p in parts)
-        count = any(chat_helpers._sentence_has_headcount_claim(p) for p in parts)  # ORW-205
+        board = any(chat_helpers._aside_sentence_makes_board_claim(p) for p in parts) and not (oc_defer and _oc_defers("aside-board-claim"))  # ORW-1249 S7: a promoted rule judges it in the check
+        count = any(chat_helpers._sentence_has_headcount_claim(p) for p in parts) and not (oc_defer and _oc_defers("headcount-wall"))  # ORW-205; ORW-1249 S7 (the count rule reads the asides too)
         if not board and not count:
             return text
         live = await chat_helpers._capture_beat_signature(owner) if board else None
@@ -9031,7 +9058,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
             else:
                 raw_seg = seg
             consumed.append(seg)
-            kept = await _screen_aside_text(seg, owner)
+            kept = await _screen_aside_text(seg, owner, **({"oc_defer": True} if (oc_report or _OC_REWRITE_PASS.get()) else {}))  # ORW-1249 S7
             if kept == seg:
                 out.append(seg)
                 shown = shown or bool(seg.strip())
@@ -9078,6 +9105,15 @@ async def _explain_ledger_gap(owner, *, beat_seq_before, stale_before):
     except Exception as _ex_err:  # failsoft-ok: observability-only; the ledger records the turn and its alarm exactly as before
         logger.debug(f"[orwell] ledger gap explanation skipped: {_ex_err}")
         return None
+
+
+def _premiere_held_now(owner) -> bool:
+    """ORW-1281: a staged premiere arrival is held by its own rule this turn (see `chat_helpers.premiere_arrival_held_by_schedule`). Never raises."""
+    try:
+        from routes import chat_helpers as _ch_h
+        return bool(_ch_h.premiere_arrival_held_by_schedule(owner))
+    except Exception:
+        return False
 
 
 def _record_sync_ledger_turn(owner, *, session_id, tool_events, beat_seq_before, stale_before,
@@ -10334,6 +10370,7 @@ class _HeldReply:
         self.ttft = None
         self.logged = self.sent = self.paused = False
         self.tools: list = []
+        self.prejudger = None  # ORW-1249 C.2
 
     def _flush(self) -> list:
         if not self.sent and not self.text.strip() and not self.paused:  # never an empty game reply
@@ -10402,6 +10439,14 @@ class _HeldReply:
                 return []
             if "type" not in d and isinstance(d.get("delta"), str) and not d.get("thinking"):
                 self.text += d["delta"]
+                if "\n\n" in d["delta"] or self.text.endswith("\n"):  # ORW-1249 C.2: a finished paragraph gets its fact-judge head start
+                    try:
+                        if self.prejudger is None:
+                            from src.one_check_rules.fact_judge import Prejudger
+                            self.prejudger = Prejudger(self.owner)
+                        self.prejudger.feed(self.text)
+                    except Exception:  # failsoft-ok: only a head start
+                        pass
                 now = time.monotonic()
                 if now - self.t_beat >= _PD_BEAT_S:
                     self.t_beat = now
@@ -11165,7 +11210,11 @@ async def _stream_agent_loop_impl(
         clean = _scrub_inline_planning_leak(_scrub_game_leak(text, record_owner=owner, game=True), reasoning_empty=True, at_bubble_start=True, record_owner=owner)
         rr, clean, _rf, _to = _screen_reply_chunk(owner, round_num, rr, clean, "", text, False)
         rr, clean, _ = _strip_leading_recital(owner, round_num, rr, clean, "")
-        guarded, _ooc = await _guard_stream_chunk(clean, owner, ooc_open="", scene_broken=False, emitted_visible=False, cutaway_emitted=False, flush=True)
+        _oc_tok = _OC_REWRITE_PASS.set(True)  # ORW-1249 S5: the rewrite's outcome claims are judged by the re-check, not cut here, once that family is a finding
+        try:
+            guarded, _ooc = await _guard_stream_chunk(clean, owner, ooc_open="", scene_broken=False, emitted_visible=False, cutaway_emitted=False, flush=True)
+        finally:
+            _OC_REWRITE_PASS.reset(_oc_tok)
         guarded, _held_cut = _hold_generic_cutaway(guarded, False, _is_live_game)
         cf_text, _ops = await _confession_guard(guarded.text, owner, _pv_msg)
         from src.player_voice_guard import PlayerVoiceState as _PVS2
@@ -11841,7 +11890,7 @@ async def _stream_agent_loop_impl(
                 and bool(get_setting("force_tool_choice_at_beats", True))):
             try:
                 from routes import chat_helpers as _ch_esc
-                if _ch_esc.advance_escalation_armed(owner) and not _ch_esc.veto_draw_holds_force(owner or ""):  # ORW-505: a draw voiced this turn holds EVERY advance force
+                if _ch_esc.advance_escalation_armed(owner) and not _ch_esc.veto_draw_holds_force(owner or "") and not _ch_esc.premiere_arrival_held_by_schedule(owner):  # ORW-1281: a held / deferred premiere arrival holds the force too  # ORW-505: a draw voiced this turn holds EVERY advance force
                     if "advanceGame" in _tool_names_sent and _model_honors_forced_tool_choice(model, route=endpoint_url, site="stall"):
                         from src import orwell_engine as _oe_esc
                         _esc_status = await _oe_esc.game_status(user=_force_owner)
@@ -12422,13 +12471,13 @@ async def _stream_agent_loop_impl(
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
                                             _pd_wall_case = False
-                                            from src.predisplay_check import split_at_first_conflict as _pd_split_fn
-                                            _pd_split = _pd_split_fn(_guarded_text, owner, in_quote=_pd_qopen(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
+                                            from src.predisplay_check import split_at_first_conflict_async as _pd_split_fn
+                                            _pd_split = await _pd_split_fn(_guarded_text, owner, in_quote=_pd_qopen(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))  # ORW-1493: off the loop
                                             if _pd_split is not None:
                                                 _pd_whole = bool(_hold_prose)  # ORW-1352: a hard-fact conflict under the hold redoes the WHOLE reply too: a kept prefix plus a continuation is two generations glued without a seam
                                             if _pd_split is None and _pw_in != _guarded_text:  # ORW-408: the presence wall cut a sentence: redo it once rather than show the hole
-                                                from src.predisplay_check import split_at_wall_drop as _pd_wall_fn
-                                                _pd_split = _pd_wall_fn(_pw_in, _guarded_text, owner)
+                                                from src.predisplay_check import split_at_wall_drop_async as _pd_wall_fn
+                                                _pd_split = await _pd_wall_fn(_pw_in, _guarded_text, owner)  # ORW-1493: off the loop
                                                 _pd_wall_case = _pd_split is not None
                                                 if _pd_split is not None:
                                                     _pw_carry.clear()  # the cut lines are never shown, so no quote or drop carries on from them
@@ -12781,9 +12830,9 @@ async def _stream_agent_loop_impl(
                     pass
                 if not (_oc_on and not _oc_done) and (_pd_rw_cont or (not _pd_rw_round and not _visible_halted)):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
                     try:  # ORW-408: the redo (or the trailing unterminated sentence) still states a hard-fact conflict -> drop that WHOLE sentence (never part of one), from the stream AND the stored text
-                        from src.predisplay_check import drop_conflicting_sentences as _pd_drop_fn
+                        from src.predisplay_check import drop_conflicting_sentences_async as _pd_drop_fn
                         from src.predisplay_check import quote_open_after as _pd_qopen2
-                        _pd_kept, _pd_dropped = _pd_drop_fn(_guarded_text, owner, in_quote=_pd_qopen2(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
+                        _pd_kept, _pd_dropped = await _pd_drop_fn(_guarded_text, owner, in_quote=_pd_qopen2(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
                     except Exception:  # failsoft-ok: orw408-drop-call
                         _pd_kept, _pd_dropped = _guarded_text, []
                     if _pd_dropped:  # ORW-1259: the whole sentence(s) the flush dropped: one ledger line
@@ -13922,6 +13971,8 @@ async def _stream_agent_loop_impl(
                             if _side:  # a belt that raised still waits for the side records, exactly as when they ran first
                                 await asyncio.gather(*_side, return_exceptions=True)
 
+                    if _want_advance and _premiere_held_now(owner):  # ORW-1281: a held premiere arrival is the schedule's pace, not a stall
+                        _want_advance = False
                     if _want_advance and _phase in _ADVANCE_PHASES and not _peer_advanced and not _pre_resolved:
                         # NAR-1: _belt_key on both the read and the write (was `owner or ""` read
                         # vs a raw-`owner`-gated write — L39b's forced-advance escalation could
@@ -14187,6 +14238,9 @@ async def _stream_agent_loop_impl(
                             if (not _previewed_uncommitted and not _decision_undelivered and _premiere_staged(owner)
                                     and _ch_defer.defer_postreply_arrival_commit(owner)):
                                 # ORW-1029: a staged arrival/toast batch committed AFTER the reply is never in that reply; the next turn's pre-reply release commits it where the narrator writes it.
+                                _turn_advance_nudges = max(0, _turn_advance_nudges - 1)  # ORW-1281: the deferral is the schedule holding the arrival, not a stall the model ignored: un-count the trigger so S1b never arms off it
+                                _ADVANCE_STALL_LEVEL[_sl_key] = _level
+                                _ADVANCE_STALL_FLAGS[_sl_key] = _stall_flags_prior
                                 _note_belt(owner, "premiere-arrival-postreply-deferred")
                                 logger.info(f"[orwell] premiere arrival commit deferred to the next turn's pre-reply release round {round_num} user={owner}")
                                 break
@@ -15747,7 +15801,10 @@ async def _stream_agent_loop_impl(
                         corrected="forced-advance-armed", user=owner)
                 except Exception as _lr_su_err:
                     logger.debug(f"[orwell] stall-unconverted soft-failure log skipped: {_lr_su_err}")
-                _ch_esc2._arm_advance_escalation(owner, "stall-nudges-unconverted")
+                if _ch_esc2.premiere_arrival_held_by_schedule(owner):  # ORW-1281: belt and braces: a held / deferred arrival never arms the force
+                    logger.info("[orwell] S1b not armed: premiere arrival held by the schedule user=%s", owner)
+                else:
+                    _ch_esc2._arm_advance_escalation(owner, "stall-nudges-unconverted")
             elif _s1_have_baseline and not _s1_beat_moved and _s1_desync:
                 # ORW-1166: a desync re-ground ALONE is not a stall (it fired a forced advanceGame on a
                 # social message). It no longer arms the force; a real stall signal above still does.
@@ -15839,19 +15896,23 @@ async def _stream_agent_loop_impl(
         # hurt a turn. Counters that aren't cheaply available (idempotencyHits) pass 0 by design.
         _ledger_gap_explanation = await _explain_ledger_gap(  # ORW-439: only does anything when the ledger would raise the dropped-fold alarm
             owner, beat_seq_before=_ledger_beat_seq_before, stale_before=_ledger_stale_before)
-        _record_sync_ledger_turn(
-            owner,
-            session_id=session_id,
-            tool_events=tool_events,
-            beat_seq_before=_ledger_beat_seq_before,
-            stale_before=_ledger_stale_before,
-            turn_token=_ledger_turn_token,
-            gap_explanation=_ledger_gap_explanation,
-            nudges_fired=(_turn_advance_nudges + _turn_approach_nudges
-                          + _turn_narrate_nudges + _turn_reapproach_nudges + _intent_nudge_count),
-            auto_backfills=(_turn_record_nudges + _turn_deal_nudges + _turn_move_nudges
-                            + _turn_npc_move_nudges),
-        )
+        # ORW-1497: the ledger write is atomic_write_json with an fsync (~440 ms on the dev box's disk). It runs on a worker thread so the event loop (every connected socket) is never held; the turn
+        # still AWAITS it, so entries stay in turn order, and `atomic_write_json` still writes a sibling tmp file then `os.replace`s, so a kill leaves the previous complete file.
+        await asyncio.to_thread(
+            functools.partial(
+                _record_sync_ledger_turn,
+                owner,
+                session_id=session_id,
+                tool_events=tool_events,
+                beat_seq_before=_ledger_beat_seq_before,
+                stale_before=_ledger_stale_before,
+                turn_token=_ledger_turn_token,
+                gap_explanation=_ledger_gap_explanation,
+                nudges_fired=(_turn_advance_nudges + _turn_approach_nudges
+                              + _turn_narrate_nudges + _turn_reapproach_nudges + _intent_nudge_count),
+                auto_backfills=(_turn_record_nudges + _turn_deal_nudges + _turn_move_nudges
+                                + _turn_npc_move_nudges),
+            ))
 
         # VERBOSE OVERSEER/CORRECTOR DEBUG TELEMETRY (opt-in, default OFF — byte-identical when off).
         # One Vault-free entry per live-game turn: which engine tools the MODEL called itself, and

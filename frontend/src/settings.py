@@ -51,6 +51,12 @@ DEFAULT_SETTINGS = {
     "game_hold_until_checked": True,
     # ORW-1249 (contract step 4): ONE check of the whole held reply before display, with a rewrite and the plain line (module `one_check`). OFF by default; it means something only for a game turn with `game_hold_until_checked` on (`one_check_active` in agent_loop).
     "game_one_check": False,
+    # ORW-1249 C.2: the fact judge, one rule of the one check that asks the utility model which sentences the turn's facts contradict
+    # (module `one_check_rules.fact_judge`). OFF by default; it runs only inside the one check. Its critical-path wait in seconds, and
+    # the share of judged turns on which it may ask for a rewrite (past it, its findings are only counted; an open question for Ryne).
+    "game_one_check_judge": False,
+    "game_one_check_judge_timeout_s": 2.0,
+    "game_one_check_judge_max_rewrite_rate": 0.05,
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
     # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
     "act_first_enabled": True,
@@ -611,12 +617,29 @@ _GAME_BUILD_FALSEY = {"0", "false", "no", "off", ""}
 
 
 def world_first_enabled() -> bool:
-    """World first (ORW-1247, turn-contract step 2): the turn order where the world settles before the narrator's prompt is built. OFF by default; ``ORWELL_WORLD_FIRST=1|true|yes|on`` turns
-    it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read ONLY here: the engine reads no environment for it, the front end passes the per-turn opt-in (`worldFirst`) on the calls that
+    """World first (ORW-1247, turn-contract step 2): the turn order where the world settles before the narrator's prompt is built. ON by default for the shipped game (Ryne accepted the
+    turn contract and lifted the feature freeze, 2026-12-03: built means on); ``ORWELL_WORLD_FIRST=0|false|no|off`` turns it off, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read ONLY here: the engine reads no environment for it, the front end passes the per-turn opt-in (`worldFirst`) on the calls that
     open a turn, so a headless, calibration or seeded driver (which never passes it) takes exactly the paths it always did. Read per call so an operator can flip it without a restart."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
-    return str(os.getenv("ORWELL_WORLD_FIRST", "")).strip().lower() in ("1", "true", "yes", "on")
+    raw = os.getenv("ORWELL_WORLD_FIRST")
+    return raw is None or raw.strip().lower() not in _GAME_BUILD_FALSEY
+
+
+def world_first_startup_line() -> str:
+    """ORW-1247: the one startup log line that says whether world first is on and where that came from, so the deployed state can be read from the journal without
+    reading a box's .env. Booleans and a source word only, never a value: ``world_first=on|off (source: default|env)``. ``env`` means ORWELL_WORLD_FIRST or
+    ORWELL_FLAGS_OFF is set in the environment (either can decide it); ``default`` means neither is, so the shipped default (on) stands."""
+    from_env = os.getenv("ORWELL_WORLD_FIRST") is not None or str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on")
+    return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
+
+
+def reading_call_enabled() -> bool:
+    """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, OFF by default and separate from world first: it goes live only in its own change, after the corpus run on dev
+    passes the 98 percent gate. ``ORWELL_READING_CALL=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_READING_CALL", "")).strip().lower() in ("1", "true", "yes", "on")
 
 
 _FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line

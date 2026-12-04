@@ -360,6 +360,9 @@ update_wait_for_idle_game() {
   local db="$1" ops="$2" force="${3:-0}" envf="${4:-}"
   local my_seq thr max poll start now waited idle verdict since until_ errs=0 last_log=-1 last_alert=-1 msg
   UPDATE_WAIT_DEFERRED=0; UPDATE_WAIT_OVERDUE=0
+  UPDATE_LIVE_DB="$db"   # ORW-1475: remembered so the restart step re-checks for a cast against the same front-end database
+  # ORW-1475: the GAP update (--gap) waits for no cast in progress, not for an idle game. A forced run skips every wait as before.
+  if [[ "${GAP:-0}" == "1" && "$force" != "1" ]]; then update_wait_for_no_cast "$db" "$ops" "$envf"; return $?; fi
   thr="$(update_defer_setting ORWELL_UPDATE_IDLE_MINUTES "$ORWELL_UPDATE_IDLE_MINUTES_DEFAULT" 1 120 "$envf")"
   max="$(update_defer_setting ORWELL_UPDATE_MAX_DEFER_MINUTES "$ORWELL_UPDATE_MAX_DEFER_MINUTES_DEFAULT" 1 1440 "$envf" 240)"
   poll="$(update_defer_setting ORWELL_UPDATE_DEFER_POLL_SECONDS "$ORWELL_UPDATE_DEFER_POLL_SECONDS_DEFAULT" 5 300 "$envf")"
@@ -436,6 +439,60 @@ update_wait_for_idle_game() {
     _update_defer_sleep "$poll"
   done
 }
+# ── ORW-1475 (Kevin 12-04): the GAP update. In a running game the swap goes in the gap between turns, at once: no "quiet for N minutes" condition. The only thing that defers it is
+# CASTING IN PROGRESS RIGHT NOW (a cast must never be cut or restarted by an update): the marker the cast work touches (live_game_cast_activity_seconds) is younger than
+# ORWELL_UPDATE_CAST_ACTIVE_SECONDS (default 120; the work touches it at least every 20 s, so two minutes of silence means no cast is being written). A marker we cannot read is "no cast".
+# $1 db path.
+update_cast_in_progress() {
+  local age lim
+  age="$(live_game_cast_activity_seconds "$1")"
+  [[ "$age" =~ ^[0-9]+$ ]] || return 1
+  lim="$(update_bound "${ORWELL_UPDATE_CAST_ACTIVE_SECONDS:-120}" 120 3600)"
+  (( age < lim ))
+}
+
+# Block while a cast is in progress; return 0 when none is (the update then proceeds at once), 10 when a later update run went ahead (the caller's superseded path).
+# Never restarts a cast: past ORWELL_UPDATE_MAX_DEFER_MINUTES it only alerts and keeps waiting. $1 db  $2 ops dir  $3 env file
+update_wait_for_no_cast() {
+  local db="$1" envf="${3:-}" my_seq poll max start now waited since until_ last_log=-1 last_alert=-1 msg
+  UPDATE_WAIT_DEFERRED=0; UPDATE_WAIT_OVERDUE=0
+  if ! update_cast_in_progress "$db"; then
+    update_run_supersede
+    echo "==> no cast in progress: updating at once (the swap goes in the gap between turns)"
+    return 0
+  fi
+  max="$(update_defer_setting ORWELL_UPDATE_MAX_DEFER_MINUTES "$ORWELL_UPDATE_MAX_DEFER_MINUTES_DEFAULT" 1 1440 "$envf" 240)"
+  poll="$(update_defer_setting ORWELL_UPDATE_DEFER_POLL_SECONDS "$ORWELL_UPDATE_DEFER_POLL_SECONDS_DEFAULT" 5 300 "$envf")"
+  start="$(_update_defer_now)"; my_seq="$(update_run_seq_read)"
+  since="$(date -u -d "@${start}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)"
+  until_="$(date -u -d "@$((start + max * 60))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo unknown)"
+  trap '_update_defer_abort 130' INT; trap '_update_defer_abort 143' TERM; trap '_update_defer_abort 129' HUP; trap 'update_defer_clear_status' EXIT
+  while :; do
+    now="$(_update_defer_now)"; waited=$((now - start))
+    if [[ "$(update_run_seq_read)" != "$my_seq" ]]; then
+      update_defer_clear_status_if_mine "$my_seq"; trap - INT TERM HUP EXIT
+      echo "==> a later update run already went ahead — this deferred run is superseded; exiting without restarting"
+      return 10
+    fi
+    if ! update_cast_in_progress "$db"; then
+      update_defer_clear_status; trap - INT TERM HUP EXIT; update_run_supersede
+      echo "==> the cast finished after ${waited}s: updating now"
+      return 0
+    fi
+    UPDATE_WAIT_DEFERRED=1
+    if (( waited >= max * 60 )); then
+      UPDATE_WAIT_OVERDUE=1
+      update_defer_write_status "OVERDUE, a cast is still being written; the update runs when it finishes" "$since" "overdue-until-cast-done" "$((now + 600))" "$my_seq"
+      msg="ALERT: update OVERDUE: a cast has been in progress for over ${max} min. NOT restarting it: the update runs when the cast finishes."
+      if (( waited / 1800 != last_alert )); then last_alert=$((waited / 1800)); echo "==> ${msg}"; type update_defer_alert >/dev/null 2>&1 && update_defer_alert "$msg"; fi
+    else
+      update_defer_write_status "a cast is being written (cast work in the last ${ORWELL_UPDATE_CAST_ACTIVE_SECONDS:-120}s); the update runs when it finishes" "$since" "$until_" "$((start + max * 60))" "$my_seq"
+      if (( waited / 300 != last_log )); then last_log=$((waited / 300)); echo "==> a cast is in progress: waiting for it to finish (re-checking every ${poll}s). A cast is never cut by an update."; fi
+    fi
+    _update_defer_sleep "$poll"
+  done
+}
+
 _update_defer_abort() {
   update_defer_clear_status
   type update_defer_cancelled >/dev/null 2>&1 && update_defer_cancelled

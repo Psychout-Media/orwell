@@ -16,6 +16,7 @@ from typing import Awaitable, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
+from src import orwell_retry_policy as RP  # ORW-1470: the one failure policy (retry until right, the persisted retry list)
 from src import orwell_cast_rules as R  # ORW-956: the one table of rules; thresholds and the blocking tier live there
 
 BIO_ASK_CHARS = R.BIO_ASK_CHARS  # ORW-952: the length the cast prompt and `rewrite_message` ask for, from this one number so they match the gate
@@ -23,6 +24,9 @@ BIO_OVERSIZE_CHARS = R.BIO_OVERSIZE_CHARS  # ORW-437: 1.5 x the ask (720)
 REALISM_LOWPRIO_BUDGET = 6  # of those, the ones that are not about the look fitting the life (a prop, a smile, a gaze, a repeated garment)
 REALISM_REWRITE_BUDGET = 12  # casting-director rewrites per cast: each is a model call inside the serialized gate, so the time it adds is bounded
 GATE_REWRITE_BOUND = 2  # re-writes per card per run (each is one model call, inside the per-season give-up cap)
+GATE_CALL_BUDGET_S = 12.0  # ORW-1470: the most one re-write CALL may spend retrying a raised error inline (the gate is serialized, so this is bounded tight)
+GATE_CALL_BACKOFF_RETRIES = 1  # after the immediate retry, one more after a short growing wait
+UNAUTHORED_KIND = "unauthored-card"  # ORW-1470: the retry-list kind for a card the gate left on the floor (the handler is registered at the bottom of this file)
 _ENDS = re.compile(r"[.!?][\"'”’)\]]*$")
 _SENT_END = re.compile(r"[.!?][\"'”’)\]]*(?=\s|$)")
 _NORM = re.compile(r"[^a-z0-9]+")
@@ -659,6 +663,17 @@ def _wardrobe_score(wd) -> int:
     return sum((2 if (k == "look-fit" and x == "family") else _WARDROBE_WEIGHT.get(k, 1)) for k, v in (wd or {}).items() for x in v)
 
 
+async def _rewrite_call(gate: "SeasonGate", rewrite_fn, hid: str, *args, **kw):
+    """ORW-1470: one re-write CALL, retried when it RAISES (a transport or provider error): at once, then once more after a short growing wait,
+    inside ``GATE_CALL_BUDGET_S``. A reply that is None or unusable is an answer (the gate's own bounded loop judges it), never retried here.
+    Returns the reply, or None when the call kept raising (the failure is recorded as a soft failure by the policy helper)."""
+    async def _once(note):
+        return await rewrite_fn(*args, **kw)
+    out = await RP.run_with_retry(_once, step="cast-gate:rewrite-call", owner=gate.user, item=hid, none_is_failure=False,
+                                  backoff_retries=GATE_CALL_BACKOFF_RETRIES, budget_s=GATE_CALL_BUDGET_S)
+    return out.value if out.ok else None
+
+
 async def _repetition_rewrite(gate: SeasonGate, profile: dict, npc: dict, cast, rewrite_fn, hid: str) -> None:
     """At most ONE re-write of the repeated field(s) of a LATER card (the first card to use a phrasing keeps it), inside the
     gate's budget. Only identityConcept and physicalCharacteristics.onCamera can change, and only when the new text passes
@@ -675,11 +690,7 @@ async def _repetition_rewrite(gate: SeasonGate, profile: dict, npc: dict, cast, 
     gate.rep_rewritten += 1
     if "realism-wardrobe" in rep:
         gate.wardrobe_asked.add(hid)
-    try:
-        fresh = await rewrite_fn(npc, ["rep"], message=repetition_message(rep, gate.taken_phrases(hid)))
-    except Exception as e:  # failsoft-ok: a failed re-write leaves the card as it is
-        logger.warning(f"[cast-gate] repetition re-write call failed for {hid}: {type(e).__name__}")
-        return
+    fresh = await _rewrite_call(gate, rewrite_fn, hid, npc, ["rep"], message=repetition_message(rep, gate.taken_phrases(hid)))
     if not isinstance(fresh, dict):
         gate.count(["rw-no-reply"])
         return
@@ -783,11 +794,7 @@ async def run_gate(gate: SeasonGate, profile: dict, npc: dict, cast, rewrite_fn:
     tries = 0
     while any(is_blocking(c) for c in codes) and rewrite_fn is not None and tries < GATE_REWRITE_BOUND:
         tries += 1
-        try:
-            fresh = await rewrite_fn(npc, [c for c in codes if is_blocking(c)])
-        except Exception as e:  # failsoft-ok: a failed re-write is a failed attempt, never an abort
-            logger.warning(f"[cast-gate] re-write call failed for {hid}: {type(e).__name__}")
-            fresh = None
+        fresh = await _rewrite_call(gate, rewrite_fn, hid, npc, [c for c in codes if is_blocking(c)])  # ORW-1470: a raised call is retried, then recorded; never an abort
         if tries == 1:
             gate.rewritten += 1
         if isinstance(fresh, dict):
@@ -813,21 +820,57 @@ async def run_gate(gate: SeasonGate, profile: dict, npc: dict, cast, rewrite_fn:
         gate.failing += 1
         try:
             from src import log_rings
+            # ORW-1470: the card stays on the floor for now and the retry list asks again (growing waits, a named cap), so this is a substitute in
+            # place with a retry pending, not an end state. The handler is `_redo_unauthored_card` below.
+            RP.enqueue(UNAUTHORED_KIND, gate.user, hid, reason="blocking:" + blocking[0])
             log_rings.record_soft_failure(
-                "cast-gate:failed", f"card {hid} failed the final gate: {', '.join(blocking)} - left not authored",
-                corrected="left-unauthored", user=gate.user, houseguest=hid)
+                "cast-gate:failed", f"card {hid} failed the final gate: {', '.join(blocking)} - left not authored; on the retry list",
+                corrected="left-unauthored", outcome=log_rings.OUTCOME_PENDING, user=gate.user, houseguest=hid, item=hid)
         except Exception:  # failsoft-ok: the record must never break authoring
             pass
         logger.warning(f"[cast-gate] {hid} left not authored: {', '.join(blocking)}")
         return None, codes
     if soft:
         gate.accepted_soft += 1
-        try:
-            from src import log_rings
-            log_rings.record_soft_failure(
-                "cast-gate:non-blocking", f"card {hid} accepted with: {', '.join(soft)} - the backfill is asked to fill it",
-                corrected="accepted-backfill-later", user=gate.user, houseguest=hid)
-        except Exception:  # failsoft-ok
-            pass
+        look_owed = [c for c in soft if c.startswith("look-missing")]  # ORW-1470: the look fields the backfill really fills: now on the retry list
+        other_soft = [c for c in soft if c not in look_owed]
+        if look_owed:
+            try:
+                from src import log_rings
+                RP.enqueue(UNAUTHORED_KIND, gate.user, hid, reason=look_owed[0])
+                log_rings.record_soft_failure(
+                    "cast-gate:non-blocking", f"card {hid} accepted with: {', '.join(look_owed)} - the retry list asks the backfill to fill it",
+                    corrected="accepted-look-gap", outcome=log_rings.OUTCOME_PENDING, user=gate.user, houseguest=hid, item=hid)
+            except Exception:  # failsoft-ok: the record must never break authoring
+                pass
+        if other_soft:
+            try:
+                from src import log_rings
+                log_rings.record_soft_failure(
+                    "cast-gate:non-blocking", f"card {hid} accepted with: {', '.join(other_soft)} - nothing asks for these again (ORW-1479)",
+                    corrected="accepted-backfill-later", user=gate.user, houseguest=hid)
+            except Exception:  # failsoft-ok
+                pass
     gate.accept(hid, profile, npc, cast)
     return profile, codes
+
+
+async def _redo_unauthored_card(owner, hid, payload) -> None:
+    """ORW-1470: the retry-list handler for a card the gate left on the floor (or accepted with a look gap). The real step is the authoring
+    backfill for that one houseguest. It returns when the card is authored (the worker closes the item and records retried-and-fixed), and
+    raises ``RetryFailure`` while it is still on the floor (the worker backs off, up to its named cap). No game running: the item no longer applies."""
+    from src import orwell_cast_authoring as A, orwell_engine
+    from routes.orwell_routes import roster_cards  # the one roster-card derivation, as the authoring backfill uses it
+    # The met-only read (ORW-710): enough to tell whether a houseguest who has walked in is still on the floor. The full-cast read is walled off to the authoring module
+    # and the engine client (ORW-969), and `backfill_unauthored` below makes that read itself.
+    state = await orwell_engine.get_game_state(user=owner)
+    if not isinstance(state, dict) or state.get("started") is False:
+        raise RP.Obsolete()  # no game running any more: the item no longer applies
+    cards = roster_cards(state, owner)
+    if any(isinstance(c, dict) and c.get("id") == hid for c in cards) and hid not in A.unauthored_ids(owner, cards, include_look=True):
+        return  # authored by another route (the lazy backfill, a manual lever): nothing left to do
+    if await A.backfill_unauthored([hid], owner) < 1:
+        raise RP.RetryFailure("still-unauthored")
+
+
+RP.register_handler(UNAUTHORED_KIND, _redo_unauthored_card)

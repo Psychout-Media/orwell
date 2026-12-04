@@ -38,7 +38,7 @@ def test_wrapper_omits_the_bed_trades_opt_in_when_the_setting_is_off(monkeypatch
 def test_a_turn_sends_one_note_and_a_retry_reuses_the_same_id(monkeypatch):
     ids = []
 
-    async def fake_note(message_id, user=None):
+    async def fake_note(message_id, user=None, **_kw):  # ORW-1247: world first (on by default) adds world_first=True
         ids.append(message_id)
         return {"accepted": True}
 
@@ -51,7 +51,7 @@ def test_a_turn_sends_one_note_and_a_retry_reuses_the_same_id(monkeypatch):
 def test_missing_id_gets_a_unique_server_id_and_failure_is_swallowed(monkeypatch):
     ids = []
 
-    async def boom(message_id, user=None):
+    async def boom(message_id, user=None, **_kw):  # ORW-1247: world first (on by default) adds world_first=True
         ids.append(message_id)
         raise RuntimeError("engine down")
 
@@ -66,7 +66,7 @@ def test_build_context_calls_it_once_before_the_model_call():
 
 
 def test_note_refreshes_the_last_seen_beat_seq(monkeypatch):
-    async def fake_note(message_id, user=None):
+    async def fake_note(message_id, user=None, **_kw):  # ORW-1247: world first (on by default) adds world_first=True
         return {"accepted": True, "beatSeq": 41}
 
     monkeypatch.setattr(orwell_engine, "note_message", fake_note)
@@ -79,7 +79,7 @@ def test_note_refreshes_the_last_seen_beat_seq(monkeypatch):
 def test_note_logs_one_info_line_with_ids_only(monkeypatch, caplog):
     import logging
 
-    async def fake_note(message_id, user=None):
+    async def fake_note(message_id, user=None, **_kw):  # ORW-1247: world first (on by default) adds world_first=True
         return {"accepted": False, "beatSeq": 7}
 
     monkeypatch.setattr(orwell_engine, "note_message", fake_note)

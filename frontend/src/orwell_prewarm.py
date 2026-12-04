@@ -857,6 +857,13 @@ def cast_progress(user: Optional[str] = None, *, portraits=None) -> dict:
     ids = [h for h in (_prompt_id(e) for e in st.prompts) if h]
     total = len(ids)
     authored = sum(1 for h in ids if st.npc_authored.get(h) is not None and st.npc_authored[h].is_set())
+    # ORW-1454: cards written so far in the running authoring pass (on_authored fires only after the whole-cast passes)
+    try:
+        _w = st.deps.get("authoring") if isinstance(st.deps, dict) else None
+        _w = _w.cards_written(user) if _w is not None and hasattr(_w, "cards_written") else set()
+    except Exception:  # failsoft-ok: observability
+        _w = set()
+    written = sum(1 for h in ids if h in _w or (st.npc_authored.get(h) is not None and st.npc_authored[h].is_set()))
     faces = 0
     for h in ids:
         try:
@@ -872,25 +879,28 @@ def cast_progress(user: Optional[str] = None, *, portraits=None) -> dict:
         phase = "ready"
     else:
         phase = "faces"
-    out = {"phase": phase, "authored": authored, "faces": faces, "total": total, "attempts": st.attempts}
+    out = {"phase": phase, "authored": authored, "written": written, "faces": faces, "total": total, "attempts": st.attempts}
     try:
         out["facesRetrying"] = len(portraits.face_retry_pending(user))
     except Exception:  # failsoft-ok: observability
         pass
-    out["readiness"] = _readiness(user, st, phase, authored, faces, total)
+    out["readiness"] = _readiness(user, st, phase, authored, faces, total, written)
     return out
 
 
 # ORW-1205: the named stage the casting status shows while move-in work is pending, in pipeline order.
-READINESS_STAGES = ("cast", "profiles", "photos", "world", "persona", "habits", "ready")
+READINESS_STAGES = ("cast", "profiles", "checking", "photos", "world", "persona", "habits", "ready")
 
 
-def _readiness(user: Optional[str], st: "_Warm", phase: str, authored: int, faces: int, total: int) -> dict:
+def _readiness(user: Optional[str], st: "_Warm", phase: str, authored: int, faces: int, total: int,
+               written: Optional[int] = None) -> dict:
     """``{stage, done, total, pending}``: the first unfinished move-in stage and its own counts. ``cast`` is the
     skeleton, house and identity (steps of 3); ``profiles`` the deep authoring and ``photos`` the cast photos (per
     houseguest); ``world`` the move-in snapshot (1 item); ORW-1212: ``persona`` the producer persona (1 item) and
     ``habits`` the NPC habits plus the house culture (one per houseguest, plus one), both held for season start.
-    ``pending`` lists every stage still running."""
+    ``pending`` lists every stage still running. ORW-1454: ``profiles`` counts each card as it is written (``written``), and
+    once every card is written but the whole-cast passes still run, the stage is ``checking`` (no count)."""
+    written = authored if written is None else max(written, authored)
     pending = []
     steps_done = 0
     try:
@@ -898,10 +908,13 @@ def _readiness(user: Optional[str], st: "_Warm", phase: str, authored: int, face
         steps_done = sum(1 for s in L.STEPS if L.step_done(user, st.seed, s))
     except Exception:  # failsoft-ok: observability
         pass
-    if not st.author_done.is_set() and authored == 0 and steps_done < 3:
+    if not st.author_done.is_set() and written == 0 and steps_done < 3:
         pending.append(("cast", steps_done, 3))
     if total and (not st.author_done.is_set() or phase == "retrying") and authored < total:
-        pending.append(("profiles", authored, total))
+        if written < total:
+            pending.append(("profiles", min(written, total), total))
+        else:
+            pending.append(("checking", 0, 0))  # every card is written; the whole-cast passes (de-duplication, believability) run
     if total and faces < total:
         pending.append(("photos", faces, total))
     if _WORLD.get(_key(user)) == "running":

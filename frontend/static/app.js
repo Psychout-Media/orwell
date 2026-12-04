@@ -2,6 +2,7 @@
 // Orwell UI — Main Application Orchestrator
 // ES6 module — entry point, no exports (wires all modules together)
 // ============================================
+import { installSessionGuard } from './js/sessionGuard.js';
 import Storage from './js/storage.js';
 import uiModule from './js/ui.js';
 import workspaceModule from './js/workspace.js';
@@ -58,17 +59,7 @@ window.cookbookModule = cookbookModule;
 // draft (sessionStorage, survives same-tab navigation) and the last-open session id
 // (Storage 'lastSessionId', localStorage) are both untouched by this redirect, so signing
 // back in resumes the same session with the same draft restored.
-const _origFetch = window.fetch;
-window.fetch = async function(...args) {
-  const res = await _origFetch.apply(this, args);
-  if (res.status === 401 && !String(args[0]).includes('/api/auth/') &&
-      !window.location.pathname.startsWith('/login')) {
-    try { window._orwellComposerDraftFlush && window._orwellComposerDraftFlush(); } catch (_) {}
-    try { sessionStorage.setItem('orwell-session-expired-notice', String(Date.now())); } catch (_) {}
-    window.location.href = '/login';
-  }
-  return res;
-};
+installSessionGuard(window); // ORW-1460: the first 401 latches a signed-out state; polls stop, one redirect (static/js/sessionGuard.js)
 
 // Search settings
 
