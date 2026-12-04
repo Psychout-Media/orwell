@@ -86,7 +86,7 @@ def _alert(host: str, kind: str) -> None:
         pass
     try:
         from src import orwell_alert_push
-        orwell_alert_push.push(f"{kind} provider {host} is out of credit (HTTP 402). Calls to it are paused; top up the account.")
+        orwell_alert_push.alert(host, "credit-exhausted", f"{kind} provider {host} is out of credit (HTTP 402). Calls to it are paused; top up the account.")
     except Exception:  # pragma: no cover - failsoft-ok: the push is best effort
         pass
 

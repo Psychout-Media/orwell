@@ -31,6 +31,45 @@ def _post(url: str, text: str) -> None:
         logger.warning("provider alert push failed: %s", type(e).__name__)
 
 
+STATUS_FILE = "provider-alerts.json"
+
+
+def record_status(provider: str, kind: str, text: str, *, now: float | None = None) -> bool:
+    """ORW-1083: write the alert to the game's own status, `<data>/ops/provider-alerts.json`, so a poller on another machine (which alone holds the Single place key) can post it. One entry per provider and kind
+    (the latest text, when it first and last happened, how many times); the poller applies its own 6 h limit. The text is the same Vault-free line the push carries: no key, no header, no player text. Never raises."""
+    import json
+    import time
+    try:
+        from routes.admin_update_routes import _ops_dir
+        d = _ops_dir()
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, STATUS_FILE)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            alerts = doc.get("alerts") if isinstance(doc, dict) and isinstance(doc.get("alerts"), dict) else {}
+        except (OSError, ValueError):
+            alerts = {}
+        t = int(time.time() if now is None else now)
+        key = f"{provider}:{kind}"
+        prev = alerts.get(key) if isinstance(alerts.get(key), dict) else {}
+        alerts[key] = {"provider": str(provider)[:80], "kind": str(kind)[:40], "text": str(text)[:280], "firstAt": int(prev.get("firstAt") or t), "lastAt": t, "count": int(prev.get("count") or 0) + 1}
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"alerts": alerts, "updatedAt": t}, fh, indent=1)
+        os.replace(tmp, path)
+        return True
+    except Exception as e:  # failsoft-ok: the status file is a second surface; the admin page and the push stand without it
+        logger.warning("provider alert status write failed: %s", type(e).__name__)
+        return False
+
+
+def alert(provider: str, kind: str, text: str) -> None:
+    """The one door for a first-in-window provider alert: the status file (for the Single place poller) and the push (when a URL is set). Never raises."""
+    record_status(provider, kind, text)
+    push(text)
+
+
 def push(text: str, *, sync: bool = False) -> bool:
     """Send ``text`` to the configured push URL. Returns True when a send was started (False when none is configured)."""
     url = (os.environ.get(ENV) or "").strip()

@@ -20,6 +20,7 @@ added earlier (#3427, #3435).
 """
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import re
@@ -59,6 +60,13 @@ _MAX_CARRIED_QUOTE = 600  # a quote carried this many characters without a closi
 
 
 def _scan_quotes(text: str, open_at_start: bool) -> "tuple[str, bool]":
+    """ORW-1493: memoized (a pure function of its two arguments). One `conflict_details` call scans the same text eight times, and the running-prefix passes
+    call it once per sentence: on a 71-sentence reply that was 568 character-by-character scans, half of a 0.9 s pass held on the event loop."""
+    return _scan_quotes_cached(text or "", bool(open_at_start))
+
+
+@functools.lru_cache(maxsize=256)
+def _scan_quotes_cached(text: str, open_at_start: bool) -> "tuple[str, bool]":
     """(the text with every quoted span blanked, whether a quote is still open at the end). A straight quote toggles; a curly open/close sets the state. Only double quotes count
     (an apostrophe is never a quote, and a straight quote right after a digit is an inch mark, never an opening quote). `open_at_start` carries an open quote in from the earlier chunks of
     the same round (ORW-408 review: a multi-sentence quoted line streams as several chunks, and every chunk after the first arrives without its opening quote). The carry is BOUNDED so one
@@ -1133,6 +1141,26 @@ def drop_conflicting_sentences(text: str, owner: Any, *, in_quote: bool = False,
         return kept, dropped
     except Exception:  # failsoft-ok: orw408-drop (fail-open: text unchanged)
         return text, []
+
+
+# ── ORW-1493: the running-prefix passes off the event loop ──────────────────────────────────────────────────────────
+# `split_at_first_conflict` and `drop_conflicting_sentences` check every prefix of the reply (a sentence is judged with everything before it,
+# so a quote opened earlier keeps its context): quadratic in the reply's length. On prod 12-04 one pass held the loop 368 ms in a live turn,
+# and every other request of every player waited. The turn still waits for the answer; the loop does not. Same functions, same answers:
+# `asyncio.to_thread` copies the context and the inputs are a fresh copy of the cached state (engine_read_cache.peek deep-copies under its lock).
+async def split_at_first_conflict_async(text: str, owner: Any, *, in_quote: bool = False, skip: "tuple[str, ...]" = ()) -> "Optional[RewriteSplit]":
+    import asyncio
+    return await asyncio.to_thread(split_at_first_conflict, text, owner, in_quote=in_quote, skip=skip)
+
+
+async def split_at_wall_drop_async(before: str, after: str, owner: Any) -> "Optional[RewriteSplit]":
+    import asyncio
+    return await asyncio.to_thread(split_at_wall_drop, before, after, owner)
+
+
+async def drop_conflicting_sentences_async(text: str, owner: Any, *, in_quote: bool = False, skip: "tuple[str, ...]" = ()) -> "tuple[str, list[str]]":
+    import asyncio
+    return await asyncio.to_thread(drop_conflicting_sentences, text, owner, in_quote=in_quote, skip=skip)
 
 
 def _veto_correction_detail(cer: Any) -> str:
