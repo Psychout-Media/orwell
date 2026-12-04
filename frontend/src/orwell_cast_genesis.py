@@ -46,6 +46,8 @@ import asyncio
 import json
 from typing import Awaitable, Callable, Optional
 
+from src import orwell_retry_policy as RP  # ORW-1470: the one failure policy (retry until right, then record)
+
 try:  # the structured logger if present; a no-op stand-in keeps this importable in isolation
     from loguru import logger
 except Exception:  # pragma: no cover
@@ -703,6 +705,9 @@ _SYSTEM = (
     "markdown, no ```json fences, no preamble. The first character MUST be '{' and the last MUST be '}'."
 )
 
+GENESIS_SLOT_BACKOFF_RETRIES = 1   # ORW-1470: after the immediate strict retry, one more after a short growing wait
+GENESIS_SLOT_BUDGET_S = 20.0       # ORW-1470: the most one slot may spend retrying inline (the 15 slots run in waves, concurrently)
+
 _STRICT_RETRY = (
     "Your previous reply did not contain a parseable JSON object. Reply now with ONLY the JSON object — "
     "start with '{', end with '}', no prose, no markdown, no fences."
@@ -1191,7 +1196,7 @@ GENESIS_CHUNK_SIZE = 15
 
 async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, valid_ids: set,
                                    feedback: Optional[str], chunk_size: int,
-                                   directives: Optional[dict] = None) -> dict:
+                                   directives: Optional[dict] = None, owner: Optional[str] = None) -> dict:
     """Gather a whole-cast proposal by authoring ONE houseguest per LLM call, run in WAVES of
     ``chunk_size`` concurrent calls (bounded concurrency), then COMBINE into one ``{npcs, ties}`` for a
     single atomic write-back. Each call is proposed with ONLY its own id valid (it can't hallucinate a
@@ -1233,20 +1238,17 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
             pass
         messages = build_genesis_messages([entry], brief, feedback, directives, ledger_snapshot,
                                           facets_snapshot)
-        try:
-            text = await llm_fn(messages)
-        except Exception as e:
-            logger.warning(f"[cast-genesis] npc {entry.get('id')} llm failed: {e}")
-            text = ""
-        prop = parse_genesis_proposal(text or "", one_ids)
-        if not prop and not _credit_down():
-            try:  # retry ONLY this houseguest once (strict-JSON) — never re-grind the cast
-                text = await llm_fn(messages + [{"role": "user", "content": _STRICT_RETRY}])
-            except Exception as e:
-                logger.warning(f"[cast-genesis] npc {entry.get('id')} strict retry failed: {e}")
-                text = ""
-            prop = parse_genesis_proposal(text or "", one_ids)
-        return prop or None
+
+        async def _ask(note):
+            # ORW-1470: the first ask is the plain one; every retry is the strict-JSON ask with the failure named
+            _t = await llm_fn(messages + ([{"role": "user", "content": _STRICT_RETRY + " " + note}] if note else []))
+            return parse_genesis_proposal(_t or "", one_ids)
+        # retry ONLY this houseguest (never re-grind the cast): at once with the strict ask, then after a short growing wait, inside the inline budget;
+        # a slot that is still failing is recorded (cast-genesis:slot-failed) and the engine floors it. A provider out of credit ends the retries at once.
+        out = await RP.run_with_retry(_ask, step="cast-genesis:slot-failed", check=lambda p: None if p else "no-usable-proposal",
+                                      owner=owner, item=str(entry.get("id")), backoff_retries=GENESIS_SLOT_BACKOFF_RETRIES,
+                                      budget_s=GENESIS_SLOT_BUDGET_S, give_up_if=_credit_down)
+        return (out.value if out.ok else None) or None
 
     waves = [entries[i:i + concurrency] for i in range(0, len(entries), concurrency)] if entries else []
     for wave in waves:
@@ -1328,7 +1330,7 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
 
 
 async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: WriteFn,
-                            *, chunk_size: Optional[int] = None) -> dict:
+                            *, chunk_size: Optional[int] = None, owner: Optional[str] = None) -> dict:
     """Propose the WHOLE cast skeleton → parse → write back (recordCastGenesis) → bounded re-roll
     (≤GENESIS_MAX_REROLLS), echoing the engine's structured re-roll violations back to the model.
     Best-effort + fail-soft: any failure leaves the engine's deterministic FLOOR cast in place
@@ -1396,7 +1398,7 @@ async def seed_cast_genesis(roster: list, seed: int, llm_fn: LlmFn, write_fn: Wr
     for attempt in range(1 + GENESIS_MAX_REROLLS):
         if _chunked:
             proposal = await _gather_chunked_proposal(roster, brief, llm_fn, valid_ids, feedback, chunk_size,
-                                                      directives)
+                                                      directives, owner=owner)
             if not proposal:
                 logger.debug("[cast-genesis] every chunk failed — keeping the deterministic floor")
                 best["reason"] = "no-usable-proposal"
@@ -1674,7 +1676,7 @@ async def _run_genesis_once(roster: list, seed: int, owner: Optional[str], *,
     # flight) — maximizing per-NPC independence + killing cross-call name collisions; a failed call is
     # retried alone. The combined proposal is still written back in one atomic call (the engine's
     # cross-cast dedupe + variance floor stay authoritative).
-    result = await seed_cast_genesis(roster, seed, llm_fn, write or _write, chunk_size=GENESIS_CHUNK_SIZE)
+    result = await seed_cast_genesis(roster, seed, llm_fn, write or _write, chunk_size=GENESIS_CHUNK_SIZE, owner=owner)
     # STRICT: a run that committed NOTHING (all already logged inside seed_cast_genesis) is ledgered
     # loudly + latches the pre-finalize gate. Soft: byte-identical legacy silent floor.
     if isinstance(result, dict) and result.get("accepted") and int(result.get("committed") or 0) > 0:
