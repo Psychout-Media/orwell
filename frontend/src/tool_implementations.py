@@ -5492,6 +5492,9 @@ async def do_advance_game(content: str, owner: Optional[str] = None) -> Dict:
     try:  # ORW-232 slice 2: a paused competition is the player's turn - the model's advanceGame must not run the rest through the pause
         from routes import chat_helpers as _ch_pause3
         if _ch_pause3.event_pause_holds(owner):
+            if _ch_pause3.event_pause_kind(owner) == "ceremony-step":  # ORW-1297: an open ceremony watch step is the player's to continue; talk moves nothing
+                return {"output": json.dumps({"held": True, "note": "The ceremony is waiting on the player: they continue it themselves. Do not advance it, read a vote or announce a result this turn. "
+                                              "Play the moment they are in; their Continue or a typed 'next' moves it on."}), "exit_code": 0}
             return {"output": json.dumps({"held": True, "note": "The competition is PAUSED for the player to speak. Do not advance or resolve it this turn, and do not narrate further rounds or the winner. "
                                           "End on a moment the player can answer; their next message continues it."}), "exit_code": 0}
     except Exception:

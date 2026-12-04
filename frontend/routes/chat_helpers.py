@@ -2680,15 +2680,15 @@ def veto_draw_holds_force(user) -> bool:
 
 
 def mark_pre_resolved_advance(user) -> None:
-    """Record that the pre-resolve walked a real beat for `user` this turn (#670 double-advance guard)."""
-    if user is not None:
-        _PRE_RESOLVED_ADVANCE[user] = True
+    """Record that the pre-resolve walked a real beat for `user` this turn (#670 double-advance guard). ORW-1297: keyed exactly as the agent loop consumes it (`owner or ""`), so an auth-off
+    owner (None) is marked too: before, a None owner was never marked, and the end-of-turn backstop walked a SECOND beat right after the reply, which the narrator never told."""
+    _PRE_RESOLVED_ADVANCE[user or ""] = True
 
 
 def consume_pre_resolved_advance(user) -> bool:
     """Read-and-clear the pre-resolve-advanced flag for `user` (one-shot per turn). Returns True iff the
     pre-resolve already walked a beat this turn, so the agent loop must not double-advance (#670)."""
-    return bool(_PRE_RESOLVED_ADVANCE.pop(user, False))
+    return bool(_PRE_RESOLVED_ADVANCE.pop(user or "", False))
 
 
 # Count of 409 `stale-beat` rejections the FE reconciled this process-run — a sync-spine diagnostic
@@ -10570,6 +10570,11 @@ async def _pre_resolve_npc_ceremony(user, game_state: dict, *, retry: bool, play
             # pending also means the night is genuinely theirs, so drop any held runway: the next
             # turn after they decide should drive the result, not linger.
             clear_social_runway(user)
+            if isinstance(status, dict) and _is_watch_step(status.get("pending")):
+                # ORW-1297 (TC-3.9, ORW-281 4a, ORW-846): an open ceremony WATCH step is the player's to move (Continue, or a typed 'next' above). A message that is neither is talk, and talk moves
+                # nothing: hold the event this turn exactly as a paused competition is held (ORW-281 slice 5), so neither the end-of-turn stall belt nor a narrator advanceGame reads a ballot or
+                # closes a step on a social message. Measured: a talk turn at an eviction ballot step had a ballot read by "committed advanceGame silently (stall L0, phase=eviction)".
+                event_pause_begin(user, "ceremony-step")
             return game_state
 
         sig = _runway_sig(game_state)
