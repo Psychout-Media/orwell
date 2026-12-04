@@ -124,7 +124,7 @@ def ledger_id(rule: str) -> str:
 READ_TIMEOUT_S = 1.0  # one bounded read, and the one retry of up to as long again (decision O3)
 # Every top-level state field the two converted predicates read: the pre-display facts (`conflict_details` and what it calls, claim_commit) read the _STATE_FIELDS; the presence wall's
 # `_presence_facts` also reads `walkedIn` (the walk-out exemption, ORW-1077); claim_commit reads `playerBed`. `beatSeq` is for the source line. A test derives this list from the predicates' source.
-_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed", "phase", "finished", "player")
+_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed", "phase", "finished", "player", "clockLabel", "earlyMorning")  # S6: the time rules read the clock label
 
 
 async def _default_reader(owner: Any):

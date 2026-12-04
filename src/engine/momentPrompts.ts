@@ -2053,10 +2053,10 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
     "implied by the transcript above; obey them exactly:",
   ];
   lines.push(
-    view.worldBlockOn === true // ORW-1285 (S7, TC-2.8): the THIS TURN block is the one list of who is with the player; this line points at it
-      ? "- The ONLY people with the player right now are the ones the THIS TURN block (the last message) lists with the player, plus anyone it lists as arriving. Do NOT place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the house and cannot appear."
-      : playerOutsideNow(view)
+    playerOutsideNow(view)
       ? "- The player is OUTSIDE the front door and has not walked in. Seat the player in no room and give them no one to talk to until the game stages their own entrance."
+      : view.worldBlockOn === true // ORW-1285 (S7, TC-2.8): the THIS TURN block is the one list of who is with the player; this line points at it
+      ? "- The ONLY people with the player right now are the ones the THIS TURN block (the last message) lists with the player, plus anyone it lists as arriving. Do NOT place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the house and cannot appear."
       : wa.present.length
       ? (() => {
           const aware = wa.zoneAware === true;
@@ -2254,7 +2254,7 @@ export function renderBoardRecap(view: GameStateView): string[] | undefined {
       // review of ORW-358: a staged reveal hands over a PARTIAL set of ballots, so a count is only a fact once the result is committed.
       if (ev?.evictee) lines.push(`    TALLY (engine-counted from the ballots above - state THIS count if you state one, never your own arithmetic): ${tally.map((t) => `${t.n} to evict ${t.name}`).join(", ")}.`);
       lines.push(ev?.evictee
-        ? `    RESULT (engine-committed): ${ev.evictee.name} is evicted. Read every ballot above in order, building the suspense, then the result — add no ballot, no voter and no different evictee.`
+        ? `    RESULT (engine-committed): ${ev.evictee.name} is evicted. Read every ballot above in order, building the suspense, then the result — add no ballot, no voter and no different evictee. Announce the result in this same reply, by name and in plain words ("${ev.evictee.name} has been evicted"): a vote count alone, or the name only in someone's dialogue, is not the announcement.`
         : "    The result has not been committed yet: read the ballots above in order, but announce no evictee and state no count or tally (the engine hands you none until the result is committed).");
     }
     if (ev?.host) lines.push(...renderHostBlock(view));

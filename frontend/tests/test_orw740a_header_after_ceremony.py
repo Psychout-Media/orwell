@@ -84,11 +84,11 @@ def test_the_reply_stamp_and_the_panel_header_match_the_engine_after_every_cerem
     ahead = {(r[0], r[1]) for r in rows if r[1]}
     assert {("nominations", "hoh-competition"), ("veto-competition", "nominations"), ("veto-ceremony", "veto-competition")} <= ahead, ahead
     assert any(r[0] == "eviction" for r in rows), "the walk never reached eviction night"
-    assert "Eviction night" in rows[-1][3] and rows[-1][5].split("|")[1].strip() == "Eviction night", rows[-1]  # the reply after the eviction still reads Eviction night (ORW-258/713) in the stamp AND the panel
+    assert "Eviction night" in rows[-1][3] and rows[-1][5].split("|")[1].strip().startswith("Eviction night"), rows[-1]  # the reply after the eviction still reads Eviction night (ORW-258/713) in the stamp AND the panel
     for phase, today, nxt, expect, stamp, panel, observed in rows:
         # the stamp names a moment the engine really passed through during this turn (never a made-up or stale one); the panel header equals the engine once it is still
         assert stamp in observed, ("bubble stamp is not a moment of this turn", phase, today, expect, stamp, sorted(observed))
-        e_week, e_phase, e_tod = expect.split(" · ")
+        e_week, _rest = expect.split(" · ", 1); e_phase, e_tod = _rest.rsplit(" · ", 1)  # ORW-1448: the phase may now read "<Event> done · <next> tomorrow", which holds a separator of its own
         p_week, p_phase, p_tod = [x.strip() for x in panel.split("|")]
         assert (p_week, p_phase) == (e_week, e_phase), ("panel header != engine", phase, today, expect, panel)
         assert p_tod.split(",")[0].split()[-1] == e_tod.split()[-1] or e_tod == "Early morning", ("panel time of day != engine", expect, panel)

@@ -619,6 +619,14 @@ def world_first_enabled() -> bool:
     return str(os.getenv("ORWELL_WORLD_FIRST", "")).strip().lower() in ("1", "true", "yes", "on")
 
 
+def reading_call_enabled() -> bool:
+    """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, OFF by default and separate from world first: it goes live only in its own change, after the corpus run on dev
+    passes the 98 percent gate. ``ORWELL_READING_CALL=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_READING_CALL", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
 _FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
 _FELT_MINUTES_SENTENCE = re.compile(r"Always set `feltMinutes` [^.]*\. ")  # the one prose sentence that asks for it
 

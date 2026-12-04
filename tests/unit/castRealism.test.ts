@@ -38,6 +38,14 @@ describe("ORW-480 casting-director table (TypeScript half)", () => {
 });
 
 describe("ORW-480 style fit (TypeScript half) agrees with the Python half on one fixture", () => {
+  it("ORW-563: a family tied to one world is rare outside it (scrubs on a paramedic fit; on a welder, an office clerk or a developer they do not)", async () => {
+    const { styleFitWeight } = await import("../../src/domain/styleFit");
+    const inWorld = styleFitWeight("healthcare", { vocation: "paramedic", hometown: "Sidney, Nebraska", age: 30 });
+    for (const vocation of ["welder", "line cook", "insurance agent", "software engineer"]) {
+      expect(styleFitWeight("healthcare", { vocation, hometown: "Sidney, Nebraska", age: 30 }), `healthcare on a ${vocation}`).toBeLessThan(inWorld / 4);
+    }
+    expect(styleFitWeight("skater", { vocation: "line cook", hometown: "Sidney, Nebraska", age: 24 }), "an untied family is unaffected").toBeGreaterThan(1);
+  });
   it("styleFitWeight matches the shared cases", async () => {
     const { styleFitWeight } = await import("../../src/domain/styleFit");
     const cases = JSON.parse(readFileSync(new URL("../fixtures/orw480_style_fit_cases.json", import.meta.url), "utf8")) as [string, string, string, number, number][];
