@@ -61,7 +61,7 @@ def test_the_turn_flag_needs_the_check_on():
 def test_each_stitch_path_stands_down_under_the_flag():
     assert len(re.findall(r'\("", _clean\) if _oc_no_stitch else _orphan_continuation_split\(', SRC)) == 2, "orphan-continuation cut: mid-loop and flush"
     assert len(re.findall(r"not _oc_no_stitch(?: and|\s+#)[^\n]*\n?[^\n]*_replays_shown\(_clean, full_response\)", SRC)) == 2, "replay guard: mid-loop and flush"
-    assert "if _is_live_game and not tool_blocks and _scene_broken and not _oc_no_stitch:" in SRC, "scene-cut re-voice"
+    assert "if _is_live_game and not tool_blocks and _scene_broken:\n            _cut_retry = None if _oc_no_stitch else _scene_cut_retry_directive(" in SRC, "scene-cut re-voice"
     assert "not (_oc_on and not _oc_done) and not _oc_no_stitch and not _pd_rewrite_used" in SRC, "the quiet notools continuation (ORW-408 redo)"
     assert "_ann_active and not (oc_defer and _no_stitch_setting()) and chat_helpers.is_announcement_tail(part)" in SRC, "announcement tail"
 

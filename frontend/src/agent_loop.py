@@ -13022,8 +13022,8 @@ async def _stream_agent_loop_impl(
             continue
 
         # A/B 2026-11-04 — a whole-scene cut that left the player with only the cutaway: re-voice ONCE from the engine truth (bounded) instead of ending the turn on the hole.
-        if _is_live_game and not tool_blocks and _scene_broken and not _oc_no_stitch:  # ORW-1306 S13 (dark): no in-turn re-voice; the check rewrites
-            _cut_retry = _scene_cut_retry_directive(_scene_broken, _scene_cut_retry_used, full_response, owner)
+        if _is_live_game and not tool_blocks and _scene_broken:
+            _cut_retry = None if _oc_no_stitch else _scene_cut_retry_directive(_scene_broken, _scene_cut_retry_used, full_response, owner)  # ORW-1306 S13 (dark): no in-turn re-voice; the check rewrites
             if _cut_retry and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN:
                 _scene_cut_retry_used = True
                 _guardrail_reprompts += 1
