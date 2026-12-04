@@ -297,6 +297,9 @@ const TAIL: Record<RealismVariant, string> = {
 /** A clothing item that is work gear or a badge is never passed on (a lanyard, scrubs, an apron: the job does not define the photo). */
 const WORK_GEAR_RE = /\b(?:lanyard|badge|name ?tag|scrubs|uniform|apron|stethoscope|hard hat|turnout|high-vis)\b/i;
 /** Accessories follow the place: never sunglasses (the eyes must show); hats, scarves, gloves and heavy outerwear only outdoors. */
+/** ORW-1456: places whose background carries lettering (shop signs, menus, boards, flyers, a scoreboard). */
+const SIGNAGE_RE = /\b(?:signs?|menus?|board|flyers?|posters?|shopfronts?|storefronts?|store|shop window|bank|scoreboard|marker)\b/i;
+export const NO_LETTERING = "Every sign, menu, board and shopfront behind them is plain or turned away, with no readable words or numbers";
 const ALWAYS_OUT_RE = /\b(?:sunglasses|shades|goggles)\b/i;
 const INDOOR_OUT_RE = /\b(?:hat|cap|beanie|fedora|visor|bonnet|scarf|gloves?|coat|parka|puffer|trench|anorak|poncho|windbreaker)\b/i;
 const GLOSS_WORD_RE = /\b(?:glossy|sleek|polished|immaculate|pristine|flawless|perfect|perfectly|stunning|gorgeous|glamorous|glam|camera-ready|airbrushed|designer|sharp|neat|neatly|crisp)\b/gi;
@@ -416,11 +419,19 @@ export function buildPortraitPrompt(
     ? look!.wardrobe!.filter((w): w is string => typeof w === "string").map((w) => stripGlossWords(w.trim())).filter((w) => w !== "" && !WORK_GEAR_RE.test(w) && !ALWAYS_OUT_RE.test(w) && (shot.outdoor || !INDOOR_OUT_RE.test(w)))
     : [];
   const styleText = stripGlossWords(clean(look?.style) !== "" ? clean(look?.style) : facets.presentation.trim());
-  const clothesLine = wardrobe.length > 0 ? sentence(`Wearing ${wardrobe.join(", ")}, in their own everyday clothes and never a uniform, scrubs, apron, badge or work gear`)
+  // ORW-1456: clothes the card itself names "work ..." (a work shirt, work pants, work boots) are not banned as "work gear" in the same sentence. On 12-04
+  // that contradiction ("Wearing short-sleeve navy work shirt, ... never ... work gear") gave a navy shirt half hidden under another shirt, failed wrong-clothes twice.
+  const ownWorkClothes = wardrobe.some((w) => /\bwork\b/i.test(w));
+  const gearBan = ownWorkClothes ? "never a uniform, scrubs, apron, badge or safety gear; the work clothes named are their own and show exactly as named, nothing worn over them"
+    : "never a uniform, scrubs, apron, badge or work gear";
+  const clothesLine = wardrobe.length > 0 ? sentence(`Wearing ${wardrobe.join(", ")}, in their own everyday clothes and ${gearBan}`)
     : sentence(`Wearing everyday clothes in this style: ${styleText}`);
 
   // The shot: place, light, the performance, any prop.
   const settingLine = sentence(`Setting: ${shot.place}`);
+  // ORW-1456: a place with signs, menus, boards or shopfronts behind the person (a main street with a hardware store and a bank clock) invites
+  // lettering into the photo, which the check fails as text-or-logo; the one no-text line at the very end of the prompt was not enough on 12-04.
+  const signLine = SIGNAGE_RE.test(shot.place) ? sentence(NO_LETTERING) : "";
   const lightLine = variant === "minimal" ? "" : sentence(`Light: ${shot.light}`);
   // ORW-441: a person dealt alone (no cast plan) whose card carries the cast writer's own onCamera moment keeps that moment, made a sentence with a subject and no name;
   // inside a cast deal the dealt performance stands (one pose per person, spread across the cast)
@@ -432,7 +443,7 @@ export function buildPortraitPrompt(
 
   const opener = variant === "minimal" ? sentence(OPENER.minimal) : sentence(OPENER[variant]);
   const prompt = [
-    opener, sentence(`${who}${withClause}`), lifeLine, jobLine, mannerLine, faceLine, realismLine, hairLine, clothesLine, ownMoment, settingLine, lightLine, momentLine, propLine, format, TAIL[variant],
+    opener, sentence(`${who}${withClause}`), lifeLine, jobLine, mannerLine, faceLine, realismLine, hairLine, clothesLine, ownMoment, settingLine, signLine, lightLine, momentLine, propLine, format, TAIL[variant],
   ].filter((x) => x !== "").join(" ");
 
   return { houseguestId, name, prompt, lookKey: portraitLookKey(facets) };
