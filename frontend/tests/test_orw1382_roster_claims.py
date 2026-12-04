@@ -87,3 +87,22 @@ def test_precision_and_recall_on_the_review_labelled_sentences():
     assert len(use) >= 55
     assert precision >= 0.90 and recall >= 0.90
     assert fp == 0 and fn == 0
+
+
+def test_the_held_out_set_after_the_forms_were_widened():
+    """Kevin's side's held-out set (36 sentences, 3 boards). It was run BLIND first (precision 1.000, recall 0.167: the forms were too narrow); the forms were then widened from the CAUSE list (active voice,
+    holds / took off / replaced, trailing phrases, unique first or last names, a role without a name, several claims per sentence), so this set is now TUNED too: a fresh set must confirm it before promotion."""
+    import json
+    d = json.load(open(os.path.join(os.path.dirname(__file__), "support_orw1382_held_out.json"), encoding="utf-8"))
+    boards = {b["id"]: b for b in d["boards"]}
+    tp = fp = fn = 0
+    for x in d["sentences"]:
+        b = boards[x["board"]]
+        live = {"hohName": b["hoh"], "nomNames": b["nominees"], "vetoHolderName": b["veto_holder"], "evictedNames": b["evicted"], "activeNames": b["houseguests"], "playerName": "Wren Alder", "phase": b["phase"]}
+        hit = bool(sc.contradictions(x["text"], live))
+        must = x["label"] == "must_catch"
+        tp += must and hit
+        fn += must and not hit
+        fp += (not must) and hit
+    print(f"ORW-1382 held-out (tuned): tp={tp} fn={fn} fp={fp}")
+    assert (fp, fn) == (0, 0), (fp, fn)
