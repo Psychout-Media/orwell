@@ -73,3 +73,21 @@ def test_an_off_loop_save_after_a_pending_loop_save_keeps_the_newer_list(slow_di
     time.sleep(SLOW_WRITE_S + 0.2)               # any late writer pass must not put the older list back
     on_disk = json.loads(rp.RETRY_LIST_PATH.read_text())["items"]
     assert sorted(v["item"] for v in on_disk.values()) == ["npc:1", "npc:2"]
+
+
+def test_the_service_stop_flushes_a_pending_snapshot(slow_disk):
+    """uvicorn re-raises SIGTERM after its graceful shutdown with the default handler restored, so atexit never runs on a service stop:
+    the app's shutdown hook is what writes a snapshot still pending on the writer thread."""
+    import pathlib
+    app_src = (pathlib.Path(__file__).resolve().parents[1] / "app.py").read_text()
+    hook = app_src.split("async def _shutdown_event():", 1)[1].split("\nasync def ", 1)[0].split("\ndef ", 1)[0]
+    assert "_rp_shutdown.flush" in hook, "the shutdown hook no longer flushes the retry list"
+
+    async def on_loop():
+        rp._WRITER["wake"].clear()
+        _defer(5)
+    rp._discard_pending()
+    asyncio.run(on_loop())
+    rp.flush()                                   # what the hook runs (off the loop)
+    on_disk = json.loads(rp.RETRY_LIST_PATH.read_text())["items"]
+    assert [v["item"] for v in on_disk.values()] == ["npc:5"]
