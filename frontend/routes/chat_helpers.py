@@ -9919,7 +9919,13 @@ def _format_game_moment(game_state: dict) -> Optional[str]:
     if isinstance(_ds, dict) and isinstance(_ds.get("headerPhase"), str) and _ds.get("headerPhase"):
         phase = _ds["headerPhase"]
     if phase:
-        parts.append(_MOMENT_PHASE_LABELS.get(phase) or phase.replace("-", " "))
+        _label = _MOMENT_PHASE_LABELS.get(phase) or phase.replace("-", " ")
+        # ORW-1448: today's event is over and the next waits behind its night: say so, and name what is next (the same words as the status panel, orwellStatusPanel.js).
+        if (isinstance(_ds, dict) and _ds.get("tomorrow") is True and _ds.get("todaysEvent") == _ds.get("headerPhase") and isinstance(_ds.get("todaysEvent"), str)
+                and isinstance(_ds.get("next"), str) and _ds.get("next")):
+            _next = _ds["next"]
+            _label = f"{_label} done \u00b7 {(_MOMENT_PHASE_LABELS.get(_next) or _next.replace('-', ' ')).lower()} tomorrow"
+        parts.append(_label)
     tod = (game_state.get("timeOfDay") or "").strip()
     if tod:
         # ORW-479 (ORW-392/441 gap): past 2am and before the house's wake-up call the status carries `earlyMorning`, which turns "Late night" / "Morning" into "Early morning" everywhere else
