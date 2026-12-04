@@ -6225,7 +6225,7 @@ def _line_is_only_a_quoted_confession(ln: str) -> bool:
     return len(re.findall(r"[A-Za-z]{2,}", outside)) <= 2
 
 
-def screen_invented_confession(user, text: str, player_msg=None) -> "tuple[str, list]":
+def screen_invented_confession(user, text: str, player_msg=None, report: bool = False) -> "tuple[str, list]":
     """N-17 - replace each SENTENCE that voices an invented first-person confession (no engine disclosure this turn) with a short in-voice deflection; the rest of its line (other speakers, actions, the quote
     that follows) stays (ORW-1059; the unit used to be the whole line). Returns (new_text, [(old, new)]) so the caller can mirror the same replacement into the raw round buffer. The player's own quoted words
     are never judged. No-op (text, []) when an engine disclosure lever ran this turn, nothing matches, or anything hiccups."""
@@ -6272,6 +6272,8 @@ def screen_invented_confession(user, text: str, player_msg=None) -> "tuple[str, 
             out_lines.append("".join(new_pieces))
         if not ops:
             return text, []
+        if report:  # ORW-1249 S10: the one check asks what would be replaced; nothing is counted or logged
+            return "\n".join(out_lines), ops
         try:
             from src import orwell_sync_ledger as _led
             _led.note_belt_fire(user, "invented-confession", len(ops))  # ORW-1061: counted on an APPLIED replacement
@@ -6341,7 +6343,7 @@ def _narration_only(piece: str, quote_open: bool):
 _tell_line_violation = _tell_sentence_violation  # the unit is one SENTENCE now (ORW-1060); the old name stays for callers and tests
 
 
-def screen_tell_faithfulness(user, text: str) -> "tuple[str, list]":
+def screen_tell_faithfulness(user, text: str, report: bool = False) -> "tuple[str, list]":
     """A50 - replace each SENTENCE that contradicts the engine's tell for the single houseguest it names with a neutral in-voice line (ORW-1060: not the whole line; cues inside quotes or about a thing are ignored).
     (new_text, [(old, new)]) so the caller mirrors it into the raw buffer. Counts the belt only on an APPLIED replacement. Fail-open."""
     if not text or not text.strip():
@@ -6368,6 +6370,8 @@ def screen_tell_faithfulness(user, text: str) -> "tuple[str, list]":
             out.append("".join(new_pieces) if pieces else ln)
         if not ops:
             return text, []
+        if report:  # ORW-1249 S10: the one check asks what would be replaced; nothing is counted or logged
+            return "\n".join(out), ops
         try:
             from src import orwell_sync_ledger as _led
             _led.note_belt_fire(user, "tell_faithfulness", len(ops))

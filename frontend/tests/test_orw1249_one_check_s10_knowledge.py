@@ -66,3 +66,51 @@ def test_the_wall_has_no_deferral_to_the_check():
     import inspect
     from routes import chat_helpers as ch
     assert "_oc_defers" not in inspect.getsource(ch.screen_knowledge_wall)
+
+
+# ── S10, part two: the invented-confession (N-17) and tell-faithfulness (A50) screens as count rules, through report mode ── #
+
+def _check_rules(text, owner, player_msg=""):
+    from src import one_check
+    from src.one_check_rules import knowledge
+    knowledge.register()
+    ctx = one_check.CheckContext(owner, "game", reader=lambda o: {"phase": "social", "beatSeq": 5})
+    ctx.player_msg = player_msg
+    res = asyncio.run(one_check.run_check(ctx, text))
+    assert ctx.reads == 1 and not res.findings
+    return [(c.rule, c.sentence) for c in res.counted]
+
+
+def test_an_invented_confession_is_counted_and_nothing_is_ledgered(monkeypatch):
+    from routes import chat_helpers as ch
+    from src import orwell_engine as oe, orwell_sync_ledger as led
+    u = "o-s10c"
+    ch._GAME_WAS_ACTIVE.add(u)
+    oe.clear_disclosure_turn(u)
+    fired = []
+    monkeypatch.setattr(led, "note_belt_fire", lambda *a, **k: fired.append(a))
+    line = 'KV— "I\'ve never told anyone this. Before the show I did eighteen months in prison for fraud."'
+    hits = _check_rules("The pool is still.\n" + line, u)
+    assert [r for r, _ in hits] and all(r == "invented-confession" for r, _ in hits)
+    assert not fired
+    assert not _check_rules('AB— "Honestly, I\'m tired. Long night, too much champagne."', u)
+
+
+def test_a_tell_contradiction_is_counted_and_an_agreeing_one_is_not(monkeypatch):
+    from src import orwell_engine as oe
+    u = "o-s10t"
+    monkeypatch.setitem(oe._TELLS_TURN, u, {"Alex": ["withdrawn"]})
+    assert _check_rules("Alex is beaming across the room. Alex nods.", u) == [("tell-faithfulness", "Alex is beaming across the room.")]
+    assert not _check_rules("Alex is withdrawn, tearful.", u)
+
+
+def test_the_screens_in_report_mode_change_no_state(monkeypatch):
+    from routes import chat_helpers as ch
+    from src import orwell_engine as oe, orwell_sync_ledger as led
+    fired = []
+    monkeypatch.setattr(led, "note_belt_fire", lambda *a, **k: fired.append(a))
+    monkeypatch.setitem(oe._TELLS_TURN, "o-s10r", {"Alex": ["withdrawn"]})
+    _t, ops = ch.screen_tell_faithfulness("o-s10r", "Alex is beaming.", report=True)
+    assert ops and not fired
+    _t, ops = ch.screen_tell_faithfulness("o-s10r", "Alex is beaming.")
+    assert ops and fired
