@@ -43,3 +43,19 @@ def test_no_config_reports_it(monkeypatch):
     import src.settings as st
     monkeypatch.setattr(st, "get_setting", lambda k, d=None: "")
     assert "error" in asyncio.run(run_mod.run(1))
+
+
+def test_ops_flag_is_consumed_and_the_result_written(monkeypatch, tmp_path):
+    import json
+    _cfg(monkeypatch)
+
+    async def perfect(messages=None, **kw):
+        return None  # no tool call: every row falls back; the file is still written
+    ops = str(tmp_path)
+    assert asyncio.run(run_mod.serve_ops_flag(ops, call=perfect)) is False  # no flag, nothing to do
+    open(f"{ops}/{run_mod.REQUEST_FLAG}", "w").close()
+    assert asyncio.run(run_mod.serve_ops_flag(ops, call=perfect)) is True
+    assert not (tmp_path / run_mod.REQUEST_FLAG).exists()
+    out = json.loads((tmp_path / run_mod.RESULT_FILE).read_text())
+    assert out["n"] == 200 and "p95Ms" in out and "outcomes" in out and "finishedAt" in out and "gatePass" in out
+    assert "text" not in json.dumps(out).lower().replace("context", "")  # counts only: no message text key

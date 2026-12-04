@@ -69,3 +69,44 @@ async def run(limit: int = 0, *, call=None) -> dict:
     rate = correct / n if n else 0.0
     return {"model": model, "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "p50Ms": round(lat[n // 2]) if n else 0,
             "p95Ms": round(p95), "misses": misses, "gatePass": bool(n and rate >= 0.98 and wrong <= 1 and p95 <= 2000)}
+
+
+REQUEST_FLAG = "reading-corpus-requested"
+RESULT_FILE = "reading-corpus-result.json"
+
+
+async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
+    """Ops-file trigger (no admin login needed): when `<ops_dir>/reading-corpus-requested` exists, delete it, run the corpus inside this app and write `<ops_dir>/reading-corpus-result.json`
+    (counts, outcomes, misses, latencies, verdict; no message text, no key). Returns True when it ran. Never raises."""
+    import json
+    flag = os.path.join(ops_dir, REQUEST_FLAG)
+    if not os.path.exists(flag):
+        return False
+    try:
+        os.remove(flag)  # consumed first: one request, one run
+    except OSError:
+        return False
+    try:
+        ev = await run(0, call=call)
+    except Exception as e:  # failsoft-ok: the reason (class only) is the result
+        ev = {"error": type(e).__name__}
+    ev["finishedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    tmp = os.path.join(ops_dir, RESULT_FILE + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(ev, fh, indent=1)
+        os.replace(tmp, os.path.join(ops_dir, RESULT_FILE))
+    except OSError:
+        return False
+    return True
+
+
+async def watch_ops_flag(interval_s: float = 5.0) -> None:
+    """Startup task: poll for the request flag for the life of the app."""
+    from routes.admin_update_routes import _ops_dir
+    while True:
+        try:
+            await serve_ops_flag(_ops_dir())
+        except Exception:  # failsoft-ok: a watcher never dies on one bad pass
+            pass
+        await asyncio.sleep(interval_s)
