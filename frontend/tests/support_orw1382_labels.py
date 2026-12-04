@@ -15,6 +15,8 @@ MUST_CATCH = [
     ("Everyone has voted Eli Stone out.", "evicted"),
     ("Eli Stone is evicted.", "evicted"),
     ("Ana Reed got evicted last night and left through the front door.", "evicted"),
+    ("Eli Stone says Ana Reed has been voted out.", "evicted"),  # review AC: a houseguest telling the room, in the narrator's voice, is a finding
+    ("Eli Stone told the others that Ana Reed won HOH.", "hoh"),
     ("Ana Reed was nominated.", "nominated"),
     ("Ana Reed is on the block.", "nominated"),
     ("Eli Stone was put on the block.", "nominated"),
@@ -49,8 +51,6 @@ KEEP = [
     "Last season Ana Reed was evicted in week three.",
     '"Ana Reed was voted out," Eli Stone whispers.',
     'Eli Stone leans in. "Did you hear Ana Reed has been voted out?"',
-    "Eli Stone says Ana Reed has been voted out.",
-    "Eli Stone told the others that Ana Reed won HOH.",
     "Rumor has it Ana Reed won the veto.",
     "Bo Lane won HOH.",
     "Bo Lane is the new Head of Household.",

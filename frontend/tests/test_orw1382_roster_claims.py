@@ -67,3 +67,22 @@ def test_the_breaker_reports_roster_claims_only_with_the_setting_on_and_counts_t
     assert [(c.kind, c.fact_key, c.answered) for c in v] == [("roster", "evicted", True)]
     monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
     assert ch.scene_break_verdict("The house voted Ana Reed out.", None, live) == []
+
+
+def test_precision_and_recall_on_the_review_labelled_sentences():
+    """Kevin's side's REVIEW-AB / REVIEW-AC sentences (auto-extracted, NOT hand-checked, invented): the roster-form items (a rostered name plus an evict / nominate / HOH / veto word). The count-form items (kitchen is empty,
+    N of you are left, the vote is seven to three) are ORW-1377's predicate, not this one, and are left out. Two labels are doubtful and stay counted against us: "...was evicted last night." (kept) and "Cy Moss wins HOH! he jokes..." (kept)."""
+    import json
+    import re
+    rows = json.load(open(os.path.join(os.path.dirname(__file__), "support_orw1382_review_labels.json"), encoding="utf-8"))
+    names = ["Ana Reed", "Bo Lane", "Cy Moss", "Dana Fox", "Kai Ford"]
+    live = dict(LIVE, hohName=None, nomNames=[], vetoHolderName=None, evictedNames=[], activeNames=names)
+    rel = re.compile(r"evict|voted|nominat|HOH|Head of Household|veto|block", re.I)
+    use = [r for r in rows if rel.search(r["text"]) and any(n in r["text"] for n in names)]
+    tp = sum(1 for r in use if r["label"] == "must_catch" and sc.contradictions(r["text"], live))
+    fn = sum(1 for r in use if r["label"] == "must_catch" and not sc.contradictions(r["text"], live))
+    fp = sum(1 for r in use if r["label"] != "must_catch" and sc.contradictions(r["text"], live))
+    precision, recall = tp / (tp + fp), tp / (tp + fn)
+    print(f"ORW-1382 review set: used={len(use)} of {len(rows)} tp={tp} fp={fp} fn={fn} precision={precision:.3f} recall={recall:.3f}")
+    assert len(use) >= 55
+    assert precision >= 0.90 and recall >= 0.90

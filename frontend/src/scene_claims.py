@@ -43,9 +43,9 @@ _MODAL = re.compile(r"\b(?:if|unless|whether|suppose|supposing|imagine|assuming|
                     r"wants?|wanted|plans?|planned|hopes?|hoped|tr(?:y|ies|ied|ying)|wish(?:es)?|expects?|fears?|feared|dreads?|dreaded|worr(?:y|ies|ied|ying)|afraid|scared|wonder(?:s|ed|ing)?)\b|['’]ll\b",
                     re.IGNORECASE)
 _PAST_WEEK = re.compile(r"\b(?:last\s+(?:week|season|year|time)|earlier|before|previously|once|used\s+to|in\s+week\s+\w+|weeks?\s+ago|the\s+week\s+before|back\s+then)\b", re.IGNORECASE)
-_REPORT = re.compile(r"\b(?:says?|said|tells?|told|claims?|claimed|insists?|insisted|whispers?|whispered|mutters?|muttered|mentions?|mentioned|heard|hears?|rumou?rs?|gossip\w*|rumou?red|"
-                     r"jokes?|joked|kidding|dream\w*|nightmare\w*|pretend\w*|imagin\w*|remember\w*|recall\w*)\b", re.IGNORECASE)
-_FICTION = re.compile(r"\b(?:dream\w*|nightmare\w*|imagin\w*|pretend\w*|joke\w*|kidding|in\s+(?:her|his|their|my|your)\s+head|hypothetical\w*)\b", re.IGNORECASE)  # anywhere in the sentence, before or after the claim
+# a rumour or a bet is not the narrator's claim; a houseguest TELLING the room is (the reviews label "Bo tells everyone the house voted X out" a contradiction)
+_REPORT = re.compile(r"\b(?:heard|hears?|rumou?rs?|rumou?red|gossip\w*|word\s+(?:in|around|is|has)\b|bets?|bet|wagers?|guess(?:es)?|assume[sd]?|suspects?|pretend\w*|imagin\w*|remember\w*|recall\w*)", re.IGNORECASE)
+_FICTION = re.compile(r"\b(?:dream\w*|nightmare\w*|imagin\w*|pretend\w*|jok(?:es|ed|ing|ingly)|kidding|mimick?\w*|twice|thrice|each\s+time|in\s+(?:her|his|their|my|your)\s+head|hypothetical\w*)\b", re.IGNORECASE)  # in the claim's own clause, before or after
 _SENT = re.compile(r"[^.!?\n]+[.!?]*|\n")
 
 
@@ -55,18 +55,22 @@ def _forms(name: str):
     pre = r"(?<![\w'’])"
     post = r"(?![\w'’])"
     # the object of the verb must be the GAME ("voted out of the house", "evicted from the game"): "voted out of a card game" or "evicted from the kitchen" is not a result of the vote
-    tail = r"(?!\s+(?:of|from)\s+(?!the\s+(?:big\s+brother\s+)?(?:house|game|show)\b))"
+    # the claim must END where a result ends: "voted out of the house." / "...house and never looked back" / "...house, ..."; "game of cards", "house band", "house of cards", "as the cook" do not
+    end = r"(?=\s*(?:[.,;:!?\u2014\u2013]|$|\s(?:and|but|by|with|tonight|today|then|that|after|before|while|so|yet|last|never|without)\b))"
+    tail = r"(?!\s+(?:of|from)\s+(?!the\s+(?:big\s+brother\s+)?(?:house|game|show)\b" + end + r"))(?!\s+(?:as|into|for|to)\b)"
     evict_verb = r"(?:voted\s+out|evicted)" + tail
+    anyend = r"(?!\s+(?:on|at|in|for|as|over|during|from)\b)"
     house = r"(?:the\s+house|the\s+houseguests|everyone|everybody|the\s+others|they|the\s+vote|america|the\s+jury)"
     return [
         ("evicted", re.compile(pre + n + post + appos + r"\s+(?:was|is|has\s+(?:just\s+)?been|had\s+been|got|gets)\s+(?:(?:\w+ly|just|now|also)\s+)*" + evict_verb, re.IGNORECASE)),
-        ("evicted", re.compile(pre + house + r"\s+(?:has\s+|have\s+|had\s+)?(?:voted\s+|evicted\s+)" + pre + n + post + r"(?:\s+out)?" + tail, re.IGNORECASE)),
+        ("evicted", re.compile(pre + house + r"\s+(?:has\s+|have\s+|had\s+)?(?:(?:already|just|finally)\s+)?(?:voted\s+|evicted\s+)" + pre + n + post + r"(?:\s+out)?" + tail, re.IGNORECASE)),
         ("evicted", re.compile(pre + house + r"\s+(?:has\s+|have\s+|had\s+)?voted\s+out\s+" + pre + n + post, re.IGNORECASE)),
         ("nominated", re.compile(pre + n + post + appos + r"\s+(?:was|is|has\s+(?:just\s+)?been|had\s+been|got)\s+(?:(?:\w+ly|just|now|also)\s+)*(?:nominated|put\s+(?:up|on\s+the\s+block))(?!\s+(?:for|to|as)\s+(?!eviction\b))(?!\s+of\b)", re.IGNORECASE)),
         ("nominated", re.compile(pre + n + post + r"\s+is\s+on\s+the\s+block(?!\s+of\b)", re.IGNORECASE)),
-        ("hoh", re.compile(pre + n + post + r"\s+(?:won|wins|has\s+won|had\s+won|is\s+the\s+new|is\s+now\s+the|becomes|became|has\s+become)\s+(?:the\s+)?(?:new\s+)?(?:head\s+of\s+household|hoh)\b", re.IGNORECASE)),
-        ("hoh", re.compile(pre + n + post + r"\s+is\s+(?:the\s+)?(?:new\s+)?(?:head\s+of\s+household|hoh)\b", re.IGNORECASE)),
-        ("veto", re.compile(pre + n + post + r"\s+(?:won|wins|has\s+won|had\s+won)\s+(?:the\s+)?(?:power\s+of\s+)?veto\b", re.IGNORECASE)),
+        ("hoh", re.compile(pre + n + post + r"\s+(?:won|wins|has\s+won|had\s+won|is\s+the\s+new|is\s+now\s+the|becomes|became|has\s+become)\s+(?:the\s+)?(?:new\s+)?(?:head\s+of\s+household|hoh)\b" + anyend, re.IGNORECASE)),
+        ("hoh", re.compile(pre + n + post + r"\s+is\s+(?:the\s+)?(?:new\s+)?(?:head\s+of\s+household|hoh)\b" + anyend, re.IGNORECASE)),
+        ("hoh", re.compile(r"(?:the\s+)?(?:new\s+)?(?:head\s+of\s+household|hoh)\s+is\s+(?:now\s+)?" + pre + n + post, re.IGNORECASE)),
+        ("veto", re.compile(pre + n + post + r"\s+(?:won|wins|has\s+won|had\s+won)\s+(?:the\s+)?(?:power\s+of\s+)?veto\b" + anyend, re.IGNORECASE)),
     ]
 
 
@@ -82,18 +86,22 @@ def _is_assertion(sent: str, m: "re.Match[str]") -> bool:
     clause = _clause_of(sent, m.start(), m.end())
     if "?" in sent:
         return False
-    if _FICTION.search(sent):
+    if _FICTION.search(clause):
         return False
-    if _NEG.search(clause) or _MODAL.search(clause) or _PAST_WEEK.search(clause):
+    upto = sent[max(0, sent.find(clause)):m.end()]  # negation, a condition or another week count BEFORE the result verb ends; "evicted with no votes" / "evicted before anyone could say goodbye" are still a result
+    if _NEG.search(upto) or _MODAL.search(upto) or _PAST_WEEK.search(upto):
         return False
     # a report or a rumour before the claim ("Bo says Ana has been voted out") is somebody's claim, not the narrator's
     before = sent[:m.start()]
     if _REPORT.search(before):
         return False
     # a leading "if/when/after/once" on the whole sentence also makes the claim a condition, even across a comma ("If Ana is voted out, ...")
-    if re.match(r"\s*(?:if|when|once|after|before|unless|suppose|imagine|whenever|should|what\s+if)\b", sent, re.IGNORECASE):
+    if "," not in sent[:m.start()] and re.match(r"\s*(?:if|when|once|after|before|unless|suppose|imagine|whenever|should|what\s+if)\b", sent, re.IGNORECASE):
         return False
     return True
+
+
+_PRONOUN_LEAD = re.compile(r"^\s*(?:she|he|they)\b", re.IGNORECASE)
 
 
 def roster_claims(text: str, roster: "list[str]") -> "list[RosterClaim]":
@@ -101,10 +109,16 @@ def roster_claims(text: str, roster: "list[str]") -> "list[RosterClaim]":
     out: "list[RosterClaim]" = []
     nar = narration_only(text or "")
     names = [str(n).strip() for n in roster if n and str(n).strip()]
+    prev = ""
     for sm in _SENT.finditer(nar):
         sent = sm.group(0)
         if not sent.strip():
             continue
+        if _PRONOUN_LEAD.match(sent):  # "Ana Reed hugs everyone at the door. She has been evicted.": the pronoun is the one rostered name of the sentence before
+            named = [n for n in names if re.search(r"(?<![\w'’])" + re.escape(n) + r"(?![\w'’])", prev)]
+            if len(named) == 1:
+                sent = _PRONOUN_LEAD.sub(" " + named[0], sent, count=1)
+        prev = sm.group(0) if sm.group(0).strip() else prev
         for name in names:
             for kind, rx in _forms(name):
                 m = rx.search(sent)
