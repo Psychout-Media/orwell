@@ -1510,6 +1510,11 @@ def _compute_health_rollup(window_s: int = _ROLLUP_WINDOW_S, now_ms=None,
         g["failed"] += 1
         if _is_auto_corrected(e):
             g["autoCorrected"] += 1
+        if e.get("outcome"):  # ORW-1470: how the step ended; the keys exist only for a class that has stamped one
+            ok_key = {log_rings.OUTCOME_FIXED: "retriedFixed", log_rings.OUTCOME_PENDING: "retryPending",
+                      log_rings.OUTCOME_GAVE_UP: "gaveUp"}.get(str(e.get("outcome")))
+            if ok_key:
+                g[ok_key] = g.get(ok_key, 0) + 1
         g["lastFailureAt"] = e.get("ts")
 
     for d in list(llm.values()) + list(tools.values()):
@@ -1592,8 +1597,19 @@ def _season_section() -> dict:
         return {"holds": [], "steps": []}
 
 
+def _cast_faults_section() -> dict:
+    """ORW-1470 - the casting steps still OPEN: a substitute stands and the real step is on the persisted retry list (pending), or the retry cap was
+    reached (gave-up). Each names its item. ``{faults: [{kind, owner, item, status, outcome, attempts, reason, ageS, nextInS}]}``. Best-effort: a failed read is empty."""
+    try:
+        from src import orwell_retry_policy
+        return {"faults": orwell_retry_policy.open_faults()}
+    except Exception:
+        return {"faults": []}
+
+
 def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_totals=None,
-                    sandbox=None, faithfulness=None, capability=None, season=None, backup=None, credit=None) -> list:
+                    sandbox=None, faithfulness=None, capability=None, season=None, backup=None, credit=None,
+                    cast_faults=None) -> list:
     """WI3 — derive the RED alarms for game-breaking signals from the rollup + the snapshot reads.
     Pure over its inputs (unit-testable): returns a list of ``{code, severity:'red', label, count,
     detail, autoCorrected}``. Vault-free — every input is a count / flag / class token."""
@@ -1764,6 +1780,17 @@ def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_tot
             "HTTP 402 from " + ", ".join(f"{c.get('host')} ({c.get('kind')}, {c.get('count')} refusal(s))" for c in credit[:4])
             + " - calls to it are paused, re-probed every 5 min; top up the account"))
 
+    # 4h) ORW-1470 - a casting step still open: a substitute stands and the real step is on the retry list (pending), or the retry cap was
+    #     reached (gave-up). A correction is not a cloak, and a substitute is not the end state: each is named here until the real step succeeds.
+    open_cast = [f for f in ((cast_faults or {}).get("faults") or []) if isinstance(f, dict)]
+    if open_cast:
+        gave_up = [f for f in open_cast if f.get("status") == "gave-up"]
+        alarms.append(_alarm(
+            "cast-open-faults", "Casting step still open", len(open_cast),
+            f"{len(open_cast) - len(gave_up)} retrying behind a substitute, {len(gave_up)} gave up at the retry cap: "
+            + ", ".join(f"{f.get('kind')}:{f.get('item')} ({f.get('status')}, {f.get('attempts')} retr{'y' if f.get('attempts') == 1 else 'ies'})" for f in open_cast[:5])
+            + (f" and {len(open_cast) - 5} more" if len(open_cast) > 5 else "")))
+
     # 5) Embeddings degraded (semantic recall fell back).
     if isinstance(embeddings, dict) and embeddings.get("degraded"):
         alarms.append(_alarm(
@@ -1866,7 +1893,7 @@ async def _rollup_and_alarms(user: str | None, engine: dict,
         alarms = _compute_alarms(rollup, embeddings=engine.get("embeddings"),
                                  sync_recent=sync_recent, belt_totals=belt_totals, sandbox=sandbox,
                                  faithfulness=faithfulness, capability=capability, season=_season_section(),
-                                 backup=_backup_section(), credit=_credit_section())
+                                 backup=_backup_section(), credit=_credit_section(), cast_faults=_cast_faults_section())
     except Exception:
         alarms = []
     return rollup, alarms
@@ -2015,6 +2042,7 @@ async def _health_snapshot(user: str | None) -> dict:
 
         "providerCredit": _credit_section(),  # ORW-1019: out-of-credit hosts + daily spend
         "imageSpend": _image_spend_section(),  # ORW-1146: today's image count and spend against the daily cap
+        "castOpenFaults": _cast_faults_section(),  # ORW-1470: casting steps still open (substitute in place, retry pending or gave up at the cap), each named
         "seasonHolds": _season_section(),  # ORW-971: every held season (owner, age, authored/total) and every owed or failed start step
         # F10 / BL-019 — the faithfulness-judge health posture (dark ⇒ the RED alarm above fires).
         "faithfulness": faithfulness,
@@ -2111,6 +2139,15 @@ def setup_admin_health_routes() -> APIRouter:
         if not is_trusted_loopback(request):
             require_admin(request)
         return _season_section()
+
+    @router.get("/cast-open-faults")
+    async def admin_cast_open_faults(request: Request):
+        """ORW-1470: casting steps still open (a substitute stands; the real step is on the retry list or gave up at its cap), for ``deploy/orwell-doctor.sh``.
+        Direct loopback only, else the admin check. Kinds, owner ids, item ids, counts and machine words only."""
+        from core.middleware import is_trusted_loopback
+        if not is_trusted_loopback(request):
+            require_admin(request)
+        return _cast_faults_section()
 
     @router.get("/provider-credit")
     async def admin_provider_credit(request: Request):
@@ -2806,6 +2843,11 @@ function render(d) {
       if (!c) return '<span class="sub">—</span>';
       return (c.degraded ? B(false, "OUT OF CREDIT") : (c.lowBalance ? B(false, "LOW BALANCE") : B(true, "OK"))) + " " + esc(c.summary || "");
     })(d.providerCredit)],
+    ["Casting open", (function (c) {
+      const f = (c && c.faults) || [];
+      if (!f.length) return B(true, "NONE");
+      return B(false, f.length + " OPEN") + " " + f.slice(0, 5).map(x => esc(x.kind) + ":" + esc(x.item) + " (" + esc(x.status) + ", " + esc(x.attempts) + " retries)").join(", ") + (f.length > 5 ? " and " + (f.length - 5) + " more" : "");
+    })(d.castOpenFaults)],
     ["Image generation", (img.available ? B(true, "AVAILABLE") : B(false, img.enabled ? "NO USABLE MODEL" : "DISABLED")) + (img.model ? " · " + esc(img.model) : "") + (img.portraits && img.portraits.total ? " · portraits " + (img.portraits.missing ? '<span class="warn">' : '<span class="ok">') + esc(img.portraits.present) + "/" + esc(img.portraits.total) + "</span>" : "") + (img.lastRun && img.lastRun.failing ? ' · <span class="warn">last run FAILED (0/' + esc(img.lastRun.attempted) + ' — provider not producing images)</span>' : "")],
     ["Cast authoring", (ca && ca.total ? (ca.missing ? '<span class="warn">' : '<span class="ok">') + esc(ca.authored) + "/" + esc(ca.total) + "</span> deep-authored" + (ca.missing ? " · " + esc(ca.missing) + " on floor" : "") : '<span class="sub">—</span>')],
     ["Pre-display check", (function (p) {
