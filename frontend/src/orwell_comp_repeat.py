@@ -72,9 +72,17 @@ def _narrates_player_fall(sentence: str) -> bool:
 def cut_repeats(text: str, told_names: Iterable[str], recent: Iterable[set], this_turn: Optional[set] = None, player_fall: bool = False) -> "tuple[str, list]":
     """Return (kept text, [(reason, sentence)...]). `recent` is an iterable of per-reply sets of normalized sentences (the last five replies);
     `this_turn` (mutated) holds the normalized sentences already let through earlier in this reply."""
+    kept, dropped = repeat_drops(text, told_names, recent, this_turn, player_fall)
+    if not dropped:
+        return text, []
+    return "".join(kept), dropped
+
+
+def repeat_drops(text: str, told_names: Iterable[str], recent: Iterable[set], this_turn: Optional[set] = None, player_fall: bool = False) -> "tuple[list, list]":
+    """ORW-1249 S8: the scan `cut_repeats` applies, as data: (the sentences it keeps, [(reason, sentence)...] it would drop). Removes nothing itself."""
     parts = split_sentences(text)
     if not parts:
-        return text, []
+        return [text], []
     pats = _name_patterns(told_names)
     seen = set().union(*recent) if recent else set()
     cur = this_turn if this_turn is not None else set()
@@ -94,9 +102,7 @@ def cut_repeats(text: str, told_names: Iterable[str], recent: Iterable[set], thi
         if words >= _MIN_WORDS:
             cur.add(norm)
         kept.append(p)
-    if not dropped:
-        return text, []
-    return "".join(kept), dropped
+    return kept, dropped
 
 
 class _Ledger:
@@ -120,6 +126,15 @@ def _led(user) -> _Ledger:
 _HYDRATED: set = set()  # users whose ledger was already tried against the engine this competition (a restart empties it with the ledger)
 
 
+def check_hits(user, text: str) -> "list":
+    """ORW-1249 S8: what `screen` would cut from the WHOLE reply, as (reason, sentence), without touching the ledger: the told exits, the last five replies and the live flag are read,
+    and the reply's own sentences are compared with each other only (a fresh set, so the draft's own stream pass cannot make it repeat itself)."""
+    led = _LEDGERS.get(user if user else "_")
+    if led is None or not (led.told or led.recent or led.live):
+        return []
+    return repeat_drops(text, set(led.told), [set(r) for r in led.recent], set(), led.live)[1]
+
+
 def reset(user=None) -> None:
     _LEDGERS.pop(user if user else "_", None)
     _HYDRATED.discard(user if user else "_")
@@ -132,13 +147,16 @@ except Exception:  # failsoft-ok: the ledger is memory-only and keyed to a live 
     logger.debug("ORW-1206: comp_repeat season-reset listener not registered", exc_info=True)
 
 
-def screen(user, text: str) -> "tuple[str, list]":
-    """Cut one streamed chunk against the ledger. No ledger content (no earlier reply of a live competition) => the text is returned untouched."""
+def screen(user, text: str, skip: Iterable[str] = ()) -> "tuple[str, list]":
+    """Cut one streamed chunk against the ledger. No ledger content (no earlier reply of a live competition) => the text is returned untouched.
+    ORW-1249 S8: `skip` leaves a half to the one check: "fact" (a told exit, the player's own fall) and/or "verbatim" (a sentence of the last five replies)."""
     try:
         led = _LEDGERS.get(user if user else "_")
         if led is None or not (led.told or led.recent or led.live):
             return text, []
-        return cut_repeats(text, led.told, led.recent, led.this_turn, led.live)
+        skip = set(skip or ())
+        fact, verb = "fact" not in skip, "verbatim" not in skip
+        return cut_repeats(text, led.told if fact else (), led.recent if verb else (), led.this_turn if verb else set(), led.live and fact)
     except Exception as e:  # failsoft-ok: a guard never gags a healthy turn
         logger.debug(f"[comp-repeat] screen skipped: {e}")
         return text, []

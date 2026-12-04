@@ -611,12 +611,21 @@ _GAME_BUILD_FALSEY = {"0", "false", "no", "off", ""}
 
 
 def world_first_enabled() -> bool:
-    """World first (ORW-1247, turn-contract step 2): the turn order where the world settles before the narrator's prompt is built. OFF by default; ``ORWELL_WORLD_FIRST=1|true|yes|on`` turns
-    it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read ONLY here: the engine reads no environment for it, the front end passes the per-turn opt-in (`worldFirst`) on the calls that
+    """World first (ORW-1247, turn-contract step 2): the turn order where the world settles before the narrator's prompt is built. ON by default for the shipped game (Ryne accepted the
+    turn contract and lifted the feature freeze, 2026-12-03: built means on); ``ORWELL_WORLD_FIRST=0|false|no|off`` turns it off, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read ONLY here: the engine reads no environment for it, the front end passes the per-turn opt-in (`worldFirst`) on the calls that
     open a turn, so a headless, calibration or seeded driver (which never passes it) takes exactly the paths it always did. Read per call so an operator can flip it without a restart."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
-    return str(os.getenv("ORWELL_WORLD_FIRST", "")).strip().lower() in ("1", "true", "yes", "on")
+    raw = os.getenv("ORWELL_WORLD_FIRST")
+    return raw is None or raw.strip().lower() not in _GAME_BUILD_FALSEY
+
+
+def world_first_startup_line() -> str:
+    """ORW-1247: the one startup log line that says whether world first is on and where that came from, so the deployed state can be read from the journal without
+    reading a box's .env. Booleans and a source word only, never a value: ``world_first=on|off (source: default|env)``. ``env`` means ORWELL_WORLD_FIRST or
+    ORWELL_FLAGS_OFF is set in the environment (either can decide it); ``default`` means neither is, so the shipped default (on) stands."""
+    from_env = os.getenv("ORWELL_WORLD_FIRST") is not None or str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on")
+    return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
 
 
 def reading_call_enabled() -> bool:
