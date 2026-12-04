@@ -1791,8 +1791,7 @@ def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_tot
         alarms.append(_alarm(
             "cast-open-faults", "Casting step still open", len(open_cast),
             f"{len(open_cast) - len(gave_up)} retrying behind a substitute, {len(gave_up)} gave up at the retry cap: "
-            + ", ".join(f"{f.get('kind')}:{f.get('item')} ({f.get('status')}, {f.get('attempts')} retr{'y' if f.get('attempts') == 1 else 'ies'})" for f in open_cast[:5])
-            + (f" and {len(open_cast) - 5} more" if len(open_cast) > 5 else "")))
+            + ", ".join(f"{f.get('kind')}:{f.get('item')} ({f.get('status')}, {f.get('attempts')} retr{'y' if f.get('attempts') == 1 else 'ies'})" for f in open_cast)))  # every open fault is named; a cut-off list would hide one (the short-list guard)
 
     # 5) Embeddings degraded (semantic recall fell back).
     if isinstance(embeddings, dict) and embeddings.get("degraded"):
@@ -2849,7 +2848,7 @@ function render(d) {
     ["Casting open", (function (c) {
       const f = (c && c.faults) || [];
       if (!f.length) return B(true, "NONE");
-      return B(false, f.length + " OPEN") + " " + f.slice(0, 5).map(x => esc(x.kind) + ":" + esc(x.item) + " (" + esc(x.status) + ", " + esc(x.attempts) + " retries)").join(", ") + (f.length > 5 ? " and " + (f.length - 5) + " more" : "");
+      return B(false, f.length + " OPEN") + " " + f.map(x => esc(x.kind) + ":" + esc(x.item) + " (" + esc(x.status) + ", " + esc(x.attempts) + " retries)").join(", ");
     })(d.castOpenFaults)],
     ["Image generation", (img.available ? B(true, "AVAILABLE") : B(false, img.enabled ? "NO USABLE MODEL" : "DISABLED")) + (img.model ? " · " + esc(img.model) : "") + (img.portraits && img.portraits.total ? " · portraits " + (img.portraits.missing ? '<span class="warn">' : '<span class="ok">') + esc(img.portraits.present) + "/" + esc(img.portraits.total) + "</span>" : "") + (img.lastRun && img.lastRun.failing ? ' · <span class="warn">last run FAILED (0/' + esc(img.lastRun.attempted) + ' — provider not producing images)</span>' : "")],
     ["Cast authoring", (ca && ca.total ? (ca.missing ? '<span class="warn">' : '<span class="ok">') + esc(ca.authored) + "/" + esc(ca.total) + "</span> deep-authored" + (ca.missing ? " · " + esc(ca.missing) + " on floor" : "") : '<span class="sub">—</span>')],
