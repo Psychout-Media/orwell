@@ -626,8 +626,9 @@
  },
  {
   "text": "Ana Reed was evicted last night.",
-  "label": "kept",
-  "source_review": "AB s4 item 8 line 34"
+  "label": "must_catch",
+  "source_review": "AB s4 item 8 line 34",
+  "note": "relabelled 12-04: the extraction marked it kept; REVIEW-AB s4 item 8 calls it undecidable from the sentence alone, and with the roster as truth a flat statement of an unreal eviction is a contradiction (Kevin's coordinator, ORW-1382)"
  },
  {
   "text": "Cy Moss: 'Kai Ford was evicted last year on that other show.'",

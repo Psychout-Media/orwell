@@ -71,7 +71,7 @@ def test_the_breaker_reports_roster_claims_only_with_the_setting_on_and_counts_t
 
 def test_precision_and_recall_on_the_review_labelled_sentences():
     """Kevin's side's REVIEW-AB / REVIEW-AC sentences (auto-extracted, NOT hand-checked, invented): the roster-form items (a rostered name plus an evict / nominate / HOH / veto word). The count-form items (kitchen is empty,
-    N of you are left, the vote is seven to three) are ORW-1377's predicate, not this one, and are left out. Two labels are doubtful and stay counted against us: "...was evicted last night." (kept) and "Cy Moss wins HOH! he jokes..." (kept)."""
+    N of you are left, the vote is seven to three) are ORW-1377's predicate, not this one, and are left out. Kevin's side's ruling (ORW-1382, 12-04): "Ana Reed was evicted last night." is relabelled must-catch (the extraction's mistake), and "Cy Moss wins HOH! he jokes, mimicking the host." stays keep (the attribution clause is in the same sentence)."""
     import json
     import re
     rows = json.load(open(os.path.join(os.path.dirname(__file__), "support_orw1382_review_labels.json"), encoding="utf-8"))
@@ -86,3 +86,4 @@ def test_precision_and_recall_on_the_review_labelled_sentences():
     print(f"ORW-1382 review set: used={len(use)} of {len(rows)} tp={tp} fp={fp} fn={fn} precision={precision:.3f} recall={recall:.3f}")
     assert len(use) >= 55
     assert precision >= 0.90 and recall >= 0.90
+    assert fp == 0 and fn == 0

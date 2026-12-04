@@ -46,7 +46,7 @@ _PAST_WEEK = re.compile(r"\b(?:last\s+(?:week|season|year|time)|earlier|before|p
 # a rumour or a bet is not the narrator's claim; a houseguest TELLING the room is (the reviews label "Bo tells everyone the house voted X out" a contradiction)
 _REPORT = re.compile(r"\b(?:heard|hears?|rumou?rs?|rumou?red|gossip\w*|word\s+(?:in|around|is|has)\b|bets?|bet|wagers?|guess(?:es)?|assume[sd]?|suspects?|pretend\w*|imagin\w*|remember\w*|recall\w*)", re.IGNORECASE)
 _FICTION = re.compile(r"\b(?:dream\w*|nightmare\w*|imagin\w*|pretend\w*|jok(?:es|ed|ing|ingly)|kidding|mimick?\w*|twice|thrice|each\s+time|in\s+(?:her|his|their|my|your)\s+head|hypothetical\w*)\b", re.IGNORECASE)  # in the claim's own clause, before or after
-_SENT = re.compile(r"[^.!?\n]+[.!?]*|\n")
+_SENT = re.compile(r"(?:[^.!?\n]|[.!?]+(?=\s*[a-z]))+[.!?]*|\n")  # a "!" or "?" followed by a lowercase word is an attribution ("Cy Moss wins HOH! he jokes, mimicking the host"), not a sentence end
 
 
 def _forms(name: str):
