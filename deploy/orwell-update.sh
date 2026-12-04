@@ -628,6 +628,30 @@ fetch_target() {
   fi
 }
 
+# ORW-1473: how the target commit relates to what is deployed (the checkout HEAD). Prints one word:
+#   same     the target IS the deployed commit
+#   behind   the target is an ANCESTOR of the deployed commit (the deployed one contains it: an update to it would move prod back)
+#   ahead    the deployed commit is an ancestor of the target (a normal forward update)
+#   unknown  neither (diverged), or the history needed to tell is not in the checkout. Never treated as "behind".
+# The checkout is shallow, so an ancestry question needs both histories deepened first (bounded: ORWELL_UPDATE_ANCESTRY_DEPTH, default 300).
+update_target_relation() {   # $1 = the full target sha
+  local t="$1" h d
+  h="$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" || { echo unknown; return 0; }
+  [[ -n "$t" ]] || { echo unknown; return 0; }
+  [[ "$t" == "$h" ]] && { echo same; return 0; }
+  d="${ORWELL_UPDATE_ANCESTRY_DEPTH:-300}"; [[ "$d" =~ ^[0-9]{1,5}$ ]] || d=300
+  if [[ "$(git -C "$APP_DIR" rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+    git -C "$APP_DIR" fetch -q --depth="$d" origin "$h" >/dev/null 2>&1 || true
+    git -C "$APP_DIR" fetch -q --depth="$d" origin "$t" >/dev/null 2>&1 || true
+  elif ! git -C "$APP_DIR" cat-file -e "${t}^{commit}" 2>/dev/null; then
+    git -C "$APP_DIR" fetch -q origin "$t" >/dev/null 2>&1 || true   # a full clone that does not hold the target yet
+  fi
+  if git -C "$APP_DIR" merge-base --is-ancestor "$t" "$h" 2>/dev/null; then echo behind
+  elif git -C "$APP_DIR" merge-base --is-ancestor "$h" "$t" 2>/dev/null; then echo ahead
+  else echo unknown; fi
+  return 0
+}
+
 # ── Release version (decision record 0026): day-numbered version MAJOR.DAY.N, computed HERE from enough real
 # history and stamped into frontend/BUILD_INFO.json, which the app reports on /api/version. The checkout is
 # shallow (--depth 1), so N (the commit's position among main's first-parent commits that day) needs the day's
@@ -1238,12 +1262,30 @@ trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP   # route signals
 # build and nothing to restart: exit 0 before anything is touched. ORW-406: "already at the ref" also needs the
 # restart marker to equal HEAD (the services run it); otherwise carry on, and the restart scope falls back to both.
 if [[ "${__UD_WAITED:-0}" == 1 && $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && $NO_RESTART -eq 0 ]]; then
-  if fetch_target >/dev/null 2>&1 \
-     && [[ "$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" == "$(git -C "$APP_DIR" rev-parse --verify --quiet "${TARGET}^{commit}" 2>/dev/null)" ]] \
-     && [[ "$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" == "$(type update_restarted_sha_read >/dev/null 2>&1 && update_restarted_sha_read)" ]]; then
-    echo "==> the code is already at the requested ref ($(git -C "$APP_DIR" rev-parse --short HEAD)) — a deferred run has nothing to do; not restarting"
-    [[ -z "${__UD_PROGRESS:-}" ]] || ops_progress_done "already up to date"
-    exit 0
+  if fetch_target >/dev/null 2>&1; then
+    __ud_head="$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null || true)"
+    __ud_tgt="$(git -C "$APP_DIR" rev-parse --verify --quiet "${TARGET}^{commit}" 2>/dev/null || true)"
+    __ud_ran="$(type update_restarted_sha_read >/dev/null 2>&1 && update_restarted_sha_read || true)"
+    __ud_rel="$(update_target_relation "$__ud_tgt")"
+    # ORW-1473: "a later run did this update" means the deployed commit IS the requested one or CONTAINS it (a newer commit), and the services run it.
+    # Any other deployed commit used to count as "not finished", and the deferred run then moved prod BACK to its own older pin (12-04: dda2215d1 over a54b4385d, a second restart 17 s later).
+    case "$__ud_rel" in
+      same|behind)
+        if [[ -n "$__ud_head" && "$__ud_head" == "$__ud_ran" ]]; then
+          if [[ "$__ud_rel" == same ]]; then
+            echo "==> the code is already at the requested ref (${__ud_head:0:12}) — a deferred run has nothing to do; not restarting"
+          else
+            echo "==> this deferred run asked for ${__ud_tgt:0:12}; a later update already deployed ${__ud_head:0:12}, which contains it (superseded by ${__ud_head:0:12}); nothing was changed and nothing was restarted"
+          fi
+          [[ -z "${__UD_PROGRESS:-}" ]] || ops_progress_done "already up to date"
+          exit 0
+        fi
+        if [[ "$__ud_rel" == behind ]]; then
+          # The newer run checked its code out but the services are not on it yet: finish THAT, never go back to this run's older pin.
+          echo "==> the checkout is at ${__ud_head:0:12}, newer than this run's ${__ud_tgt:0:12}; finishing the update on ${__ud_head:0:12} (never moving back)"
+          REF="$__ud_head"
+        fi ;;
+    esac
   fi
 fi
 
@@ -1276,6 +1318,20 @@ UPDATE_ARMED=1
 PHASE="fetching the target"
 ops_progress_step 1 "fetching latest code"
 fetch_target
+# ORW-1473: an update never moves prod to an ANCESTOR of what is deployed on its own: going back is --rollback. Two kinds of run may still do it, because a person asked for exactly that
+# commit just now: a pin (REF=<sha>) run at once, and ORWELL_UPDATE_ALLOW_OLDER=1. A run that is not such a request is refused: the follow-main run (it picks the newest GREEN commit, which can be an
+# ancestor), and a pinned run that DEFERRED and woke later (the 12-04 incident; the under-lock check above normally exits it first).
+if [[ $ROLLBACK -eq 0 ]]; then
+  __rel_tgt="$(git -C "$APP_DIR" rev-parse --verify --quiet "${TARGET}^{commit}" 2>/dev/null || true)"
+  if [[ "$(update_target_relation "$__rel_tgt")" == behind ]]; then
+    if [[ "${ORWELL_UPDATE_ALLOW_OLDER:-0}" == 1 || ( -n "$REF" && "${__UD_WAITED:-0}" != 1 ) ]]; then
+      echo "WARNING: moving this install BACK: ${__rel_tgt:0:12} is an ancestor of the deployed $(git -C "$APP_DIR" rev-parse --short=12 HEAD) (an explicit pin or ORWELL_UPDATE_ALLOW_OLDER=1). --rollback is the usual way back." >&2
+    else
+      echo "ERROR: refusing to move this install back: ${__rel_tgt:0:12} is an ancestor of the deployed $(git -C "$APP_DIR" rev-parse --short=12 HEAD). Nothing was changed. To return to the previous build use: orwell-update.sh --rollback; to deploy an older commit on purpose pin it (REF=<sha>) at a terminal, or set ORWELL_UPDATE_ALLOW_OLDER=1." >&2
+      UPDATE_ARMED=0; exit 1   # only the fetch has run
+    fi
+  fi
+fi
 PHASE="planning the release version"
 release_plan "$TARGET" || { UPDATE_ARMED=0; release_cleanup; exit 1; }   # nothing but the fetch has changed yet
 git -C "$APP_DIR" reset --hard "$TARGET"
