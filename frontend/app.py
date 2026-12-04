@@ -225,6 +225,8 @@ if AUTH_ENABLED:
         # sends every other caller to require_admin; owner ids, ages, counts and machine words, never game or cast content.
         "/api/admin/season-holds",
         "/api/admin/provider-credit",
+        # ORW-1470: casting steps still open (substitute in place, retry pending or gave up), for the doctor. Direct loopback only, else require_admin; kinds, ids and counts.
+        "/api/admin/cast-open-faults",
         # ORW-396: the client failure beacon (POST) promises "always 204": it must work logged-out (login page / expired session).
         # Already per-client rate-limited and field-capped in the handler; it logs three clipped strings and touches no game data.
         "/api/orwell/fe-report",
@@ -678,6 +680,10 @@ app.include_router(setup_workspace_routes())
 # Big Brother game (orwell engine bridge): onboarding + in-character chat.
 from routes.orwell_routes import setup_orwell_routes
 app.include_router(setup_orwell_routes())
+
+# /play: the new React front end, served beside the classic UI (own routes only; no shared state).
+from routes.play_routes import setup_play_routes
+app.include_router(setup_play_routes())
 
 # Multi-platform gateway (feature 0072): lets a player reach their game from messaging
 # platforms (Telegram, etc.) over the Vault-free MCP player channel.
@@ -1187,6 +1193,11 @@ app.router.lifespan_context = _lifespan
 async def _startup_event():
     global upload_cleanup_task
     logger.info("Application starting up...")
+    try:  # ORW-1247: the deployed world-first state, readable from the journal (a boolean and its source only, never a value)
+        from src.settings import world_first_startup_line as _wf_line
+        logger.info(_wf_line())
+    except Exception:  # failsoft-ok: a log line must never block startup
+        pass
     try:  # ORW-1461: log the code that holds the event loop when any stall passes 250 ms
         from src import loop_lag_guard as _llg
         _llg.start()
@@ -1257,6 +1268,14 @@ async def _startup_event():
             _startup_tasks.append(_resume_task)
     except Exception as _e:  # failsoft-ok: resume is recovery bookkeeping, never a startup blocker
         logger.warning("season-start checklist resume skipped: %s", _e)
+    # ORW-1470: the casting retry list (items whose real step has not yet succeeded; survives a restart) is drained on its own schedule.
+    try:
+        from src import orwell_retry_policy
+        _rp_task = orwell_retry_policy.start_worker()
+        if _rp_task is not None:
+            _startup_tasks.append(_rp_task)
+    except Exception as _e:  # failsoft-ok: a worker that did not start is reported on the next line and never blocks startup
+        logger.warning("casting retry worker not started: %s", _e)
     # Always-on monitor that auto-continues the agent when a background bash
     # job (#!bg) finishes — re-invokes the turn with the job output.
     try:
@@ -1269,6 +1288,11 @@ async def _startup_event():
         _startup_tasks.append(asyncio.create_task(reading_corpus_run.watch_ops_flag()))
     except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
         logger.warning("Failed to start the reading-corpus ops watcher: %s", _e)
+    try:  # ORW-1249 C.2: the ops-file trigger for the fact judge's measurement (no admin login; the app runs it with its own config)
+        from src import one_check_judge_run
+        _startup_tasks.append(asyncio.create_task(one_check_judge_run.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the fact-judge ops watcher: %s", _e)
     try:  # ORW-1019: the hourly read-only provider balance check (warns under the configured line)
         from src import orwell_provider_balance
         _startup_tasks.append(asyncio.create_task(orwell_provider_balance.run_forever()))
@@ -1573,6 +1597,12 @@ async def _shutdown_event():
     try:  # ORW-954: flush the pacing counters (the entrance cadence) now - the debounced turn-end save may still be waiting on its timer
         from src import belt_state_persist as _bsp_shutdown
         _bsp_shutdown.save_now()
+    except Exception:  # failsoft-ok: best-effort durability
+        pass
+    try:  # ORW-1508: write any retry-list snapshot still pending on the writer thread. uvicorn re-raises SIGTERM after its graceful shutdown with the
+        # default handler back in place, so the process dies by the signal and atexit never runs; this hook is the flush the service's stop gets.
+        from src import orwell_retry_policy as _rp_shutdown
+        await asyncio.to_thread(_rp_shutdown.flush)
     except Exception:  # failsoft-ok: best-effort durability
         pass
     if upload_cleanup_task:

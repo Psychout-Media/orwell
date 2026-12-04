@@ -186,7 +186,9 @@ def test_retry_fixes_the_biography_and_the_identity_concept_is_repaired_in_the_w
 
 def test_failed_retry_repairs_the_biography_deterministically():
     sent, writes = _drive([_reply(BAD)])
-    assert len(sent) == 2
+    # ORW-1470 (Kevin 12-04: a failed step must retry, not avoid): the strict retry, then one more after a growing wait. The targeted re-ask between
+    # them has no look field to ask for story codes, so it makes no call. Still failing: the deterministic mend below stands in.
+    assert len(sent) == 3
     bio = writes[0]["biography"]
     assert "Big Brother" not in bio and "24-year-old" not in bio and "30-year-old" in bio
     assert "gap-toothed" not in bio and "glasses" not in bio and "She loves" not in bio and "He loves wine" in bio

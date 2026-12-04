@@ -1071,6 +1071,8 @@ export interface LiveSeasonState {
   desireApproachedAt?: Record<string, number>;
   /** ORW-423 (played games only): the running run of same-purpose approaches to the player (desire, count, last in-game hour); caps lobbying pile-ups. Absent in headless sims => byte-identical. */
   approachStreak?: { desire: string; count: number; lastHour: number };
+  /** ORW-1319 (played games only): how many approaches have reached the player on this game day (the per-day reserve reads it). */
+  approachDay?: { day: number; n: number };
   /** ORW-341 (Vault-class, engine-only): `holder>target` -> the week the holder last PITCHED that target in house life for a pull-them-in goal. The alliance tick counts a target pitched this week a little warmer. */
   pitched?: Record<string, number>;
   /** ORW-1080: houseguest -> their first impression of the player, recorded once when a person starts playing (what they took the player for, and their read then). Engine-only (Vault class); played games. */

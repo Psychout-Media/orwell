@@ -435,16 +435,81 @@ def _reset_cast_authoring_ledger() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _reset_player_line_stash():
-    """ORW-1336: the player line for getMomentPrompt is process-global state keyed by user. A chat-flow test stashes it for its user, and a later test that pins the
-    exact getMomentPrompt args for the SAME user then sees playerLine/previousReply ride along. Reset it per test."""
+def _retry_policy_waits_cost_nothing(request):
+    """ORW-1470: casting stages retry a raised call after a short growing wait (src/orwell_retry_policy.py). A test stub that raises would then cost real seconds per
+    call, so the default inline wait is a no-op under the suite and the persisted retry list is emptied per test. The policy's own tests inject their sleep and clock,
+    and the wait arithmetic is asserted there directly (backoff_wait_s), so nothing about the waits themselves goes untested."""
+    try:
+        from src import orwell_retry_policy as rp
+    except Exception:  # failsoft-ok: a test run without the app on its path has nothing to patch
+        yield
+        return
+
+    async def _instant(_seconds):
+        await asyncio.sleep(0)
+    saved, saved_path = rp._default_sleep, rp.RETRY_LIST_PATH
+    rp._default_sleep = _instant
+    # The list's home is <frontend>/data, which every xdist worker shares: one worker's item showed up in another worker's test (an `authoring-fields` item where an
+    # `unauthored-card` was expected). Each process gets its own file under its own run folder; the per-test unlink below keeps each test's list empty.
+    rp.RETRY_LIST_PATH = type(saved_path)(os.path.join(_RUN_TMP, "orwell_retry_list.json"))
+    # ORW-1508: a save made on the loop is written by a writer thread; drop any snapshot a previous test left unwritten (and wait out a
+    # write in flight) before the list is emptied, so it can never land in this test.
+    with contextlib.suppress(Exception):
+        rp._discard_pending()
+    with contextlib.suppress(Exception):
+        rp.RETRY_LIST_PATH.unlink()
+    try:
+        yield
+    finally:
+        with contextlib.suppress(Exception):
+            rp._discard_pending()
+        rp._default_sleep, rp.RETRY_LIST_PATH = saved, saved_path
+
+
+# ORW-1505: every module-level dict and set in src/orwell_engine.py is process-global state, most of it keyed by user (a turn's player line, a
+# deal-pitch reading, a refused turn, a zone-aware flag...). A test that leaves one behind for its user rides into a later test that reads the same
+# user (ORW-1291's dealPitch=False reached test_world_first_turn_order's exact getMomentPrompt args after a shard reorder, #3857). Every one is
+# registered here and reset around every test; tests/test_orw1505_engine_stash_registry.py fails when a new one appears in the module unregistered.
+ENGINE_STASHES = (  # cleared (empty = a fresh process)
+    "_INTEGRITY_REFUSAL",   # ORW integrity refusal per user
+    "_REFUSED_TURN",        # the refused turn per user
+    "_DISCLOSURE_TURN",     # disclosure turn per user
+    "_TELLS_TURN",          # tells turn per user
+    "_DELIVERY_SEEN",       # delivery seen per user
+    "_MUTATION_COUNT",      # mutation count per user
+    "_ENTRANCE_VOICED",     # ORW-997: entranceVoiced per user (rides getMomentPrompt)
+    "_DEAL_PITCH",          # ORW-1291: dealPitch per user (rides getMomentPrompt)
+    "_PLAYER_LINE",         # ORW-1336: the player line per user (rides getMomentPrompt)
+    "_ZONE_AWARE_NEXT",     # ORW-1357: users whose next noteMessage is zone-aware (a set)
+    "_ENGINE_FLAGS",        # 0121 R2: the health-probe flag cache (empty = every flag at its default, as before the first probe)
+    "_LAST_PENDING",        # the last pending reply per user
+)
+ENGINE_COUNTERS = {  # reset to their start value (clearing would drop the key the code reads)
+    "_ENGINE_INFLIGHT": {"n": 0},  # ORW-1461: engine calls in flight
+}
+
+
+def _reset_engine_stashes() -> None:
     oe = sys.modules.get("src.orwell_engine")
-    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
-        oe._PLAYER_LINE.clear()
+    if oe is None:
+        return
+    for name in ENGINE_STASHES:
+        stash = getattr(oe, name, None)
+        if stash is not None:
+            stash.clear()
+    for name, start in ENGINE_COUNTERS.items():
+        counter = getattr(oe, name, None)
+        if counter is not None:
+            counter.clear()
+            counter.update(start)
+
+
+@pytest.fixture(autouse=True)
+def _reset_engine_stashes_fixture():
+    """ORW-1505 (was ORW-1336's player-line reset): every registered orwell_engine stash is empty before and after each test."""
+    _reset_engine_stashes()
     yield
-    oe = sys.modules.get("src.orwell_engine")
-    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
-        oe._PLAYER_LINE.clear()
+    _reset_engine_stashes()
 
 
 @pytest.fixture(autouse=True)

@@ -143,7 +143,7 @@ def _profile(**kw):
           "style": "a pearl-snap shirt and boots", "wardrobe": ["pearl-snap shirt", "worn boots"],
           "onCamera": "leans in with a half smile; at the kitchen counter."}
     pc.update(kw)
-    return json.dumps({"biography": "A blunt rancher from Texas who came up the hard way. Friends call him loyal.",
+    return json.dumps({"biography": "A blunt rancher from Texas who came up the hard way. Friends call him loyal to a fault.",
                        "vocation": "rancher", "physicalCharacteristics": pc})
 
 

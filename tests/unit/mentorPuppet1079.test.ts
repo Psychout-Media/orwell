@@ -99,17 +99,11 @@ describe("ORW-1079 in a played season (the real decision path)", () => {
     return term("chosen") > 0;
   }).length;
 
-  it("steering is recorded from real ballots and leads real votes; with the flag off nothing is recorded and no vote carries the term", () => {
+  it("steering is recorded from real ballots and leads real votes (the flag-off half is in mentorPuppet1079Off.test.ts)", () => {
     const on = playedGame({ seed: 3, user: "mp1079-on" });
     on.playToCrown();
     const liveOn = (on.s as unknown as { live: { steering?: { marks: Record<string, boolean[]> }; decisionWhy?: Why[] } }).live;
     expect(Object.keys(liveOn.steering?.marks ?? {}).length, "the steering record read the season's ballots").toBeGreaterThan(0);
     expect(steerDecided(liveOn.decisionWhy ?? []), "a mentor or puppet-master leaned at least one real vote").toBeGreaterThan(0);
-
-    const off = playedGame({ seed: 3, user: "mp1079-off", before: (s) => s.setMentorPuppetEnabled(false) });
-    off.playToCrown();
-    const liveOff = (off.s as unknown as { live: { steering?: unknown; decisionWhy?: Why[] } }).live;
-    expect(liveOff.steering).toBeUndefined();
-    expect(steerDecided(liveOff.decisionWhy ?? [])).toBe(0);
   }, 900_000);
 });

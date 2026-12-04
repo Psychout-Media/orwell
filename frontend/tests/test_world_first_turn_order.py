@@ -26,14 +26,16 @@ def _run(coro):
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: unset is ON now; these cases test the setting off
     monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
     ch._GAME_WAS_ACTIVE.clear()
     ch._SESSION_GAME_FRAMED.clear()
     monkeypatch.setattr(importlib.import_module("src.zero_clocks"), "zero_clocks_on", lambda: False)  # the fixture must not depend on the machine's own setting
+    oe._DEAL_PITCH.clear()  # ORW-1291: another file's reading turn for the same user must not leave `dealPitch` on the fixed request fixture
     wft.clear(SID, OWNER)
     yield
     wft.clear(SID, OWNER)
+    oe._DEAL_PITCH.clear()
 
 
 class Engine:

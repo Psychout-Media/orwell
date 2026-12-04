@@ -416,6 +416,15 @@ restarts a live game. `orwell-update.sh --force` skips the wait only when a huma
 terminal (`ssh -t`); from a script, bot or `ssh` without a tty it is ignored and the run waits
 like any other. The web Update page's force button, `--rollback` and `REF=` still work.
 
+**The gap update (ORW-1475).** `orwell-update.sh --gap` (or `ORWELL_UPDATE_GAP=1`, forwarded over the
+host bridge) drops the "quiet for N minutes" wait. In a running game the swap goes in the gap between
+turns at once: new turns are held, the turn in flight finishes, the services restart, the new build
+warms, the hold lifts (a player sees a wait of a few seconds, not an error). The one thing that defers
+it is **a cast in progress right now** (cast work touched the `cast-activity` marker in the last
+`ORWELL_UPDATE_CAST_ACTIVE_SECONDS`, default 120): a cast is never cut or restarted by an update, so the
+run waits for it, re-checking every `ORWELL_UPDATE_DEFER_POLL_SECONDS`, and re-checks again just before
+the hold. `--force` still skips every wait. Without `--gap` the old idle-minutes wait applies.
+
 2. **The detached direct run (opt-in).** Set `ORWELL_UPDATE_DIRECT=1` to force, and
    `ORWELL_UPDATE_SUDO=1` to wrap the run as `sudo -n bash orwell-update.sh`. This path runs the
    fixed script with `subprocess.Popen(start_new_session=True)` (its own session, so the restart

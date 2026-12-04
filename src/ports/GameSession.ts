@@ -1190,6 +1190,14 @@ export interface AskToTalkAloneReq { npcId: EntityId; room?: string; private?: b
 /** ORW-1064: "ambiguous-room" / "unknown-room": the room the player named is not one room (or none): nothing moved, `candidates` lists the rooms it could mean, and the narrator voices that the player must say which. */
 export interface AskToTalkAloneResult { outcome: "accepted" | "declined" | "occupied" | "gathered" | "ambiguous-room" | "unknown-room"; room?: string; roomName?: string; candidates?: string[]; beatSeq?: number }
 
+/**
+ * ORW-1294 (TC-3.6): the player's PROMISE as the turn reading proposes it. The ENGINE disposes: the witnesses are the earshot at the moment of the call (never named by the caller),
+ * the promise is typed and written to the open ledger at once, and a conditional ("if you win I'd keep you") is refused, never recorded as a promise.
+ */
+export interface DisposePromiseReq { what: string; to: EntityId[]; subject?: EntityId; /** the player's own words, kept as the ledger text */ text?: string; /** true when the player only said what they would do IF something happens */ conditional?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
+/** One person's outcome: `recorded` (a typed ledger entry now exists) or `refused` with the engine's reason. `heardBy` is who was in earshot (names, never a number). */
+export interface DisposePromiseResult { outcome: "recorded" | "refused"; reason?: "conditional" | "no-listener" | "malformed" | "not-in-play" | "duplicate"; what?: string; to: EntityId[]; heardBy: NamedRef[]; beatSeq?: number }
+
 /** 0142: the houseguests who owe the player a favor for a deal they kept (Vault-free; `n` is how many are banked). */
 export interface OwedFavorView { from: NamedRef; n: number }
 
@@ -1347,6 +1355,8 @@ export interface MomentPromptReq {
   worldFirst?: boolean;
   /** ORW-1247 (world first): the `snapshotId` `settleWorld` returned for this turn, sent with `worldFirst`. Carried for the world block (S6); ignored while the engine builds none. */
   snapshotId?: string;
+  /** ORW-1291 (TC-3.3, behind ORWELL_READING_CALL): the reading call's verdict on whether the player pitched a deal this turn. `false` => the narration view carries no `dealConsent` (the narrator is told what a pitch would get only on a turn that has one). Absent/true => byte-identical. */
+  dealPitch?: boolean;
   /** ORW-1336 / ORW-1335: the player's own message this turn (never the narration), so the brief can say who it is aimed at and who it asks about. Presentation only; absent => byte-identical. */
   playerLine?: string;
   /** ORW-1336: the story's previous reply, to find the one houseguest who spoke last (the "you" of a two-person exchange). Read only with `playerLine`. */
@@ -3811,6 +3821,9 @@ export interface GameSession {
    * machinery, one keyed roll per hour). An accepted houseguest waits in the room for a bounded time; in a private room nobody else can come in. Returns null pre-game / for an unknown or absent houseguest.
    */
   askToTalkAlone(req: AskToTalkAloneReq): AskToTalkAloneResult | null;
+
+  /** ORW-1294 (TC-3.6): record the player's promise at once, with who heard it (see `DisposePromiseReq`). FE-driven from the turn reading, so it is an infra lever, not a model lever. */
+  disposePromise(req: DisposePromiseReq): DisposePromiseResult | null;
 
   /**
    * 0093 — OUT a learned secret to the house. The single engine authority (like `runCompetition` /
