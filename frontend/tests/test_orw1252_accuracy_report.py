@@ -353,7 +353,7 @@ def test_a_stub_turn_with_two_arrivals_one_voiced_gives_fifty_percent():
     _turn()
     r = ledger.accuracy_report("p")
     assert (r["arrivalsHanded"], r["arrivalsUnvoiced"]) == (2, 1)
-    assert r["voicedRate"] == 0.5 and r["voicedBelowTarget"] is True and r["voicedEventsHanded"] == 2
+    assert r["voicedRate"] == 0.5 and r["voicedUnderGoal"] is True and r["voicedEventsHanded"] == 2
     line = importlib.import_module("src.orwell_accuracy_report").format_line("p", "s1", r)
     assert "share voiced: 50%, target 95%, BELOW TARGET" in line
 
@@ -364,7 +364,7 @@ def test_exits_and_arrivals_count_together_and_a_voiced_group_meets_the_target()
     ch.check_exits_voiced("p", "Bravo Desk heads off to the kitchen. A moment later Alpha Seat comes in through the door.")
     _turn()
     r = ledger.accuracy_report("p")
-    assert r["voicedEventsHanded"] == 2 and r["voicedRate"] == 1.0 and r["voicedBelowTarget"] is False
+    assert r["voicedEventsHanded"] == 2 and r["voicedRate"] == 1.0 and r["voicedUnderGoal"] is False
     assert "share voiced: 100%, target 95%;" in importlib.import_module("src.orwell_accuracy_report").format_line("p", "s1", r)
 
 

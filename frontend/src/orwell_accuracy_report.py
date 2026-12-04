@@ -112,7 +112,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "sentencesCutNote": f"counted at {counted} of {known} known removal sites",
             "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),
             "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None,
-            "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": round((evh - evu) / evh, 3) if evh else "not measured", "voicedTarget": VOICED_TARGET, "voicedBelowTarget": bool(evh and (evh - evu) / evh < VOICED_TARGET),
+            "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": round((evh - evu) / evh, 3) if evh else "not measured", "voicedGoal": VOICED_TARGET, "voicedUnderGoal": bool(evh and (evh - evu) / evh < VOICED_TARGET),
             "voicedEventsHanded": evh, "voicedNote": "arrivals and exits only; falling asleep, waking and production releases are not yet counted",
             "arrivalsHanded": arr, "arrivalsUnvoiced": aru,
             "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
@@ -185,7 +185,7 @@ def format_line(user: str, season: str, r: dict) -> str:
             "engine events not voiced %d (share voiced: %s, target 95%%%s; %s), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d"
             % (user, season or "-", r["turns"], r["sentencesCut"], r["repliesWithCuts"], r["sentencesCutNote"], r["desyncTurns"], r["redoTurns"],
                r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], _pct(r["voicedRate"]) if r["voicedRate"] != "not measured" else "not measured",
-               ", BELOW TARGET" if r.get("voicedBelowTarget") else "", r["voicedNote"], _pct(r.get("exitsVoicedRate")), r.get("midTalkDepartures", 0),
+               ", BELOW TARGET" if r.get("voicedUnderGoal") else "", r["voicedNote"], _pct(r.get("exitsVoicedRate")), r.get("midTalkDepartures", 0),
                _pct(r.get("midTalkVoicedRate")), med, r.get("readingCalls", 0), _pct(r.get("readingFallbackRate")),
                ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"]))
 
