@@ -95,8 +95,32 @@ def registered_rules() -> "tuple[str, ...]":
         return tuple(_RULES)
 
 
+JUDGE_REDUNDANT = frozenset({"role-claim"})  # ORW-1249 C.2: the judge owns role and outcome claims; a name-plus-role pattern cannot read a quoted joke or a true negation
+
+
 def rule_mode(name: str) -> str:
+    """The rule's mode. With the fact judge on, a rule the judge makes redundant (`role-claim`) is count-only whatever the table says."""
+    if name in JUDGE_REDUNDANT and _judge_on():
+        return MODE_COUNT
     return RULE_MODES.get(name, MODE_COUNT)
+
+
+def _judge_on() -> bool:
+    try:
+        from src.settings import get_setting
+        return bool(get_setting("game_one_check_judge", False))
+    except Exception:  # failsoft-ok: no settings, the table decides
+        return False
+
+
+def go_live_rules() -> "tuple[str, ...]":
+    """ORW-1249 C.2: the rules the verdict scores with the judge on (setting `game_one_check_go_live_rules`)."""
+    try:
+        from src.settings import get_setting
+        v = get_setting("game_one_check_go_live_rules", ["fact-judge", "scene-breaker"])
+        return tuple(str(x) for x in (v or ()) if str(x))
+    except Exception:  # failsoft-ok: the default set
+        return ("fact-judge", "scene-breaker")
 
 
 def reset_registry() -> None:

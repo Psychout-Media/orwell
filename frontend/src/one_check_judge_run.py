@@ -73,13 +73,15 @@ async def run(mode: str = "set1", *, call=None, endpoint=None, ops_dir: str = ""
     if call is None:
         from src.llm_core import llm_tool_call_async as call
     token = fj.OVERRIDE.set((endpoint, call))  # this task only: live turns keep the setting
-    out: dict = {"mode": mode, "model": endpoint[1], "runs": {}}
+    from src.one_check import go_live_rules
+    go_live = go_live_rules()  # ORW-1249 C.2: the verdict scores the rules that would act at go-live; the rest are reported beside
+    out: dict = {"mode": mode, "model": endpoint[1], "goLiveRules": list(go_live), "runs": {}}
     try:
         register_all()  # idempotent; the live mode table and counters are left alone
         for baseline in ("none", "same"):
             fj.reset_stats()
             t0 = time.monotonic()
-            sets = [await h.measure_async(p, baseline) for p in paths]
+            sets = [await h.measure_async(p, baseline, score=go_live) for p in paths]
             st = fj.stats()
             rows = sum(r["must_catch"] + r["keep"] for r in sets)
             for k, r in enumerate(sets):

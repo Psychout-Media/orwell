@@ -656,7 +656,7 @@ _SYSTEM = (
     '  "identity": ONE vivid sentence capturing who this person IS — their concept in your own words '
     "(this is what the show voices; make each unmistakably distinct). The identity is printed beside the card, and "
     "the card's gender, exact age and look are fixed in LATER steps, so write it with NO pronouns and NO gendered words "
-    "(use the name or the role), NO number of years (never \"a 24-year-old\"), and NO face or body features (teeth, "
+    "(use the role), NO number of years (never \"a 24-year-old\"), and NO face or body features (teeth, "
     "tattoos, glasses, scars, hair); the show is Orwell, never Big Brother or BB.\n"
     '  "archetype": use EXACTLY the archetype tag given in this houseguest\'s casting card (do not '
     "substitute a different one).\n"
@@ -891,7 +891,8 @@ def build_genesis_messages(roster: list, brief: dict,
             "Your previous proposal had these problems (fix EXACTLY these, keep everything else): "
             + violation_feedback)
     lines.append("Return the cast-genesis JSON now (npcs + ties). JSON only.")
-    return [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": "\n".join(lines)}]
+    from src.orwell_prompt_check import guard_messages  # ORW-1476: a prompt that contradicts itself is repaired and recorded before it is sent
+    return guard_messages([{"role": "system", "content": _SYSTEM}, {"role": "user", "content": "\n".join(lines)}], "cast-genesis")
 
 
 def _extract_json(text: str) -> Optional[dict]:
