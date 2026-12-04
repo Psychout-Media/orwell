@@ -25023,7 +25023,10 @@ export class GameSessionAdapter implements GameSession {
     const narrView1 = req.entranceVoiced === true && narrView0.premiere?.entrance && narrView0.premiere.entrance.stage !== "done"
       ? { ...narrView0, premiere: { ...narrView0.premiere, entrance: { ...narrView0.premiere.entrance, voiced: true as const } } }
       : narrView0;
-    const narrView = this.withPlayerAddress(narrView1, req); // ORW-1336 / ORW-1335: who the player's line is aimed at, and who it asks about
+    const narrView2 = this.withPlayerAddress(narrView1, req); // ORW-1336 / ORW-1335: who the player's line is aimed at, and who it asks about
+    // ORW-1285 (world first S7, TC-2.8): the world block is built first, from the frozen snapshot; when it goes out, the rest of the prompt points at it instead of listing who is here (one list, no two can disagree).
+    const worldBlock = req.worldFirst === true && typeof req.snapshotId === "string" && req.snapshotId !== "" ? this.worldBlockFor(req.snapshotId, narrView2) : undefined;
+    const narrView: GameStateView = worldBlock ? { ...narrView2, worldBlockOn: true } : narrView2;
     const moment = req.moment ?? view.moment;
     // #1735 (A4) — the terminal HARD-CONSTRAINTS block, a SEPARATE field from `systemPrompt` so the
     // caller (the front-end) can append it as the LAST message before generation instead of folding it
@@ -25048,7 +25051,6 @@ export class GameSessionAdapter implements GameSession {
         if (played) this.noteBriefFailure("threw");
       }
     }
-    const worldBlock = req.worldFirst === true && typeof req.snapshotId === "string" && req.snapshotId !== "" ? this.worldBlockFor(req.snapshotId, narrView) : undefined;
     // ORW-1349: the upcoming-event line lives in the brief; when this turn has no brief (not asked for, empty, or failed) the game context states it instead, so the narrator never hears nothing of a scheduled event.
     const upcomingFb = !showBrief && view.started && view.player ? upcomingLine(narrView.daySchedule) : undefined;
     const promptView = upcomingFb ? { ...narrView, upcomingFallback: upcomingFb } : narrView;

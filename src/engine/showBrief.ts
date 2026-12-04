@@ -175,6 +175,10 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   const seen = parseSeenState(req.seen, known);
   const lastShown = cleanLastShown(req.lastShown);
 
+  // ORW-1285 (world first S7, TC-2.8): with this turn's world block going to the narrator, the block is the ONE list of who is here, who arrived or left, who is asleep and who is in view. NOW and CHANGED
+  // then keep only what the block does not say, and point at it; `handedOver` is still worked out (the front end's presence check reads it).
+  const wbOn = view.worldBlockOn === true;
+  const WB_POINTER = "Who is here, who arrived or left, who is asleep and who is in view: the THIS TURN block (the last message). It wins over anything here.";
   // ── 1. NOW ──
   const now: string[] = ["1. NOW"];
   if (typeof view.clockLabel === "string" && view.clockLabel) now.push(`It is ${neutralizeForPrompt(view.clockLabel, 40)}.`);
@@ -185,11 +189,12 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   // ORW-1219: while the staged premiere entrances run and the player has not walked in, the brief says so instead of seating them in the living room.
   const prEnt = (view.premiere as { entrance?: { stage?: string; playerInside?: boolean } } | null | undefined)?.entrance;
   const outside = prEnt?.stage === "entrances" && prEnt.playerInside === false;
-  now.push(outside ? "You are OUTSIDE the front door: you have not walked in yet." : `You are in ${room(wa.room)} (${tenure(wa.turnsHere)}${wa.turnsHere > 0 ? " here" : ""}).`);
+  if (wbOn) now.push(WB_POINTER);
+  else now.push(outside ? "You are OUTSIDE the front door: you have not walked in yet." : `You are in ${room(wa.room)} (${tenure(wa.turnsHere)}${wa.turnsHere > 0 ? " here" : ""}).`);
   const ev = wa.houseEvent ? EVENT_LABEL[wa.houseEvent.kind] : undefined;
   if (ev) now.push(`The house is gathered here for ${ev}.`);
   // During a whole-house event everyone is gathered and the engine reports no tenure, so none is printed.
-  now.push(outside
+  if (!wbOn) now.push(outside
     ? (hereIds.length ? `Already inside the house (they have not seen you yet): ${hereIds.map(name).join(", ")}.` : "Nobody is inside yet.")
     : hereIds.length
     ? `HERE with you: ${hereIds.map((id) => (wa.houseEvent ? name(id) : `${name(id)} (${tenure(tenureOf.get(id) ?? 0)})`)).join(", ")}.`
@@ -197,7 +202,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   // ORW-1251: what the houseguests with the player are doing now (their public, authored routines), when the engine supplies it.
   const doing = !outside && hereIds.length ? doingNow?.(hereIds, wa.room) : undefined;
   if (doing) now.push(doing);
-  if (inView.length) {
+  if (wbOn) { /* the block lists who is in view */ } else if (inView.length) {
     now.push(`In view: ${inView.map((v) => `${room(v.room)}: ${v.ids.length ? nameList(v.ids.map(name), false) : "nobody"}`).join("; ")}.`);
   } else if (!wa.houseEvent) {
     now.push("You cannot see into any other room from here.");
@@ -220,7 +225,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
     return `${name(id)} is NOT here, and you cannot see where ${name(id)} is.`;
   };
   if (absent.length) now.push(`NOT HERE: ${absent.map(absenceLine).join(" ")}`);
-  if (asleep.length) now.push(`Turned in for the night: ${nameList(asleep.map(name), false)}.`);
+  if (asleep.length && !wbOn) now.push(`Turned in for the night: ${nameList(asleep.map(name), false)}.`);
   // ORW-311 (Ryne 2026-11-12: one rule for every night, still 5 minutes a message): once most of the house has turned in, say so, so the narrator voices the house quieting down. Bed is the player's own choice every night (Ryne 2026-11-12): the cue never offers a fast-forward to morning. A text cue from the PUBLIC turned-in count only: no pacing change, no curfew, no hidden state. Same on every night, the premiere night included. Not during a whole-house event.
   const turnedInAll = new Set((view.asleep ?? []).map((a) => a.id).filter((x) => active.includes(x)));
   if (!wa.houseEvent && active.length > 0 && turnedInAll.size * QUIETING_DEN >= active.length * QUIETING_NUM) {
@@ -238,7 +243,7 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
   const changed: string[] = ["2. CHANGED SINCE YOUR LAST TURN"];
   let handedOver: { left: string[]; arrived: string[] } = { left: [], arrived: [] }; // ORW-1160: the exits and entrances this brief tells the narrator to show (the front end's presence check excuses these names)
   if (!seen) {
-    changed.push("Unknown: this is the first brief of this conversation. Trust section 1.");
+    changed.push(wbOn ? `Unknown: this is the first brief of this conversation. ${WB_POINTER}` : "Unknown: this is the first brief of this conversation. Trust section 1.");
   } else {
     const before = new Map<EntityId, string>();
     for (const id of seen.here) before.set(id, seen.room);
@@ -269,12 +274,16 @@ export function buildShowBrief(view: GameStateView, req: ShowBriefReq = {}, cano
     }))];
     handedOver = sameRoom ? { left: unshownLeft.map((id) => name(id)), arrived: unshownArrived.map((id) => name(id)) } : { left: [], arrived: [] };
     const cameNow = !sameRoom || !unshownArrived.length ? [] : whole(unshownArrived.length) ? ["everyone walked in"] : [capped(unshownArrived.map((id) => `${name(id)} walked in`))];
-    if (goneNow.length || cameNow.length) changed.push(`- Show in this reply, once, in a clause, before anything else happens: ${[...goneNow, ...cameNow].join("; ")}. These are facts of the room to voice, in your own words.`);
-    const movedInView = byPlace([...visible.keys()].filter((id) => !hereSet.has(id) && before.has(id) && !seen.here.includes(id) && before.get(id) !== visible.get(id)), (id) => visible.get(id)!);
+    if (wbOn) {
+      // the block says who arrived, left and moved in view (from the snapshot); only the player's own move and the clock stay here
+      for (let i = changed.length - 1; i >= 1; i--) if (!changed[i]!.startsWith("- You moved")) changed.splice(i, 1);
+      changed.push(`- ${WB_POINTER}`);
+    } else if (goneNow.length || cameNow.length) changed.push(`- Show in this reply, once, in a clause, before anything else happens: ${[...goneNow, ...cameNow].join("; ")}. These are facts of the room to voice, in your own words.`);
+    const movedInView = wbOn ? [] : byPlace([...visible.keys()].filter((id) => !hereSet.has(id) && before.has(id) && !seen.here.includes(id) && before.get(id) !== visible.get(id)), (id) => visible.get(id)!);
     if (movedInView.length) changed.push(`- Moved within view: ${capped(movedInView.map((id) => `${name(id)} from ${room(before.get(id)!)} to ${room(visible.get(id)!)}`))}.`);
-    const newlyInView = byPlace([...visible.keys()].filter((id) => !hereSet.has(id) && !before.has(id)), (id) => visible.get(id)!);
+    const newlyInView = wbOn ? [] : byPlace([...visible.keys()].filter((id) => !hereSet.has(id) && !before.has(id)), (id) => visible.get(id)!);
     if (newlyInView.length) changed.push(`- Now in view: ${capped(newlyInView.map((id) => `${name(id)} (in ${room(visible.get(id)!)})`))}.`);
-    const goneFromView = byPlace([...before.keys()].filter((id) => !visible.has(id) && !seen.here.includes(id) && known.has(id)), (id) => before.get(id)!);
+    const goneFromView = wbOn ? [] : byPlace([...before.keys()].filter((id) => !visible.has(id) && !seen.here.includes(id) && known.has(id)), (id) => before.get(id)!);
     if (goneFromView.length) changed.push(`- Out of view now: ${capped(goneFromView.map((id) => `${name(id)} (was in ${room(before.get(id)!)})`))}.`);
     if (seen.clock && view.clockLabel && seen.clock !== view.clockLabel) {
       changed.push(`- Clock: ${neutralizeForPrompt(seen.clock, 40)} -> ${neutralizeForPrompt(view.clockLabel, 40)}.`);
