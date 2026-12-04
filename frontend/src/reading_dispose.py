@@ -19,6 +19,10 @@ logger = logging.getLogger("orwell.reading_dispose")
 _NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "listen-in", "interrupt", "advance", "other"})
 
 
+#: The acts that change where the player is / who they are with. One message commits at most one of them.
+MOVEMENT_ACTS = frozenset({"moveTo", "escort", "search", "turnIn"})
+
+
 def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional[list]:
     """The (tool, args) acts this slice commits from a reading's proposals, in the order read; [] when none; None when a proposal holds an act it does not dispose (the old paths then own the whole message)."""
     acts: list = []
@@ -48,6 +52,8 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
             acts.append(("turnIn", {}))
         else:  # call-over and anything new: not this slice's
             return None
+    if sum(1 for a in acts if a[0] in MOVEMENT_ACTS) > 1:
+        return None  # one message commits at most ONE act that changes where the player is or who they are with (never two moves, never a move AND a search or a bed): the old paths own an ambiguous message
     return acts
 
 
