@@ -90,11 +90,19 @@ def test_a_blank_message_makes_no_call():
     assert s.calls == [] and r["outcome"] == "fallback:blank"
 
 
-def test_only_under_world_first(monkeypatch):
+def test_only_under_world_first_and_its_own_setting(monkeypatch):
+    monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
     monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.delenv("ORWELL_READING_CALL", raising=False)
     assert rc.enabled() is False
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    assert rc.enabled() is False, "world first alone does not turn the reading call on"
+    monkeypatch.setenv("ORWELL_READING_CALL", "1")
     assert rc.enabled() is True
+    monkeypatch.delenv("ORWELL_WORLD_FIRST")
+    assert rc.enabled() is False, "its own setting alone needs world first too"
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1"); monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
+    assert rc.enabled() is False
 
 
 def test_the_accuracy_report_counts_reading_calls_fallbacks_and_p95():

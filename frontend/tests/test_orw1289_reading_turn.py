@@ -47,6 +47,7 @@ class Call:
 def _clean(monkeypatch):
     rt.clear()
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    monkeypatch.setenv("ORWELL_READING_CALL", "1")
     yield
     rt.clear()
 
@@ -70,10 +71,12 @@ def test_the_request_is_the_forced_tool_at_temperature_zero():
     assert c.kw[0]["tool_choice"] == rc.TOOL_CHOICE and c.kw[0]["temperature"] == 0.0
 
 
-def test_off_without_world_first(monkeypatch):
-    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
-    c = Call()
-    assert _go(c) is None and c.n == 0 and rt.take("u1289") is None
+def test_off_without_world_first_and_off_with_world_first_alone(monkeypatch):
+    for gone in ("ORWELL_WORLD_FIRST", "ORWELL_READING_CALL"):
+        monkeypatch.setenv("ORWELL_WORLD_FIRST", "1"); monkeypatch.setenv("ORWELL_READING_CALL", "1")
+        monkeypatch.delenv(gone)
+        c = Call()
+        assert _go(c) is None and c.n == 0 and rt.take("u1289") is None, gone
 
 
 def test_a_card_decision_open_or_no_game_reads_nothing():
