@@ -206,3 +206,8 @@ never inflate how much the house likes the player (mandate #3). With no descript
   `frontend/tests/test_expressive_non_collapse.py` (the FE no-rail-correction corpus, roles-only).
   The desync guard's WINNER / NEW-HOH branches were scoped to their committed-outcome phase so a
   creative claim cannot trip a board-outcome rail-correction (principle #1).
+
+## Amendment (ORW-1268, TC-0.9; decision record 0023, principle 8 and Q14)
+
+The split by stakes refines the split by openness; it does not replace it. The engine decides anything that touches the game (deals, votes, alliances, loyalty, secrets, where people are). A social act that moves a relationship edge stays social: the narrator decides how it goes, and the engine records a small, bounded amount (it never normalizes the act into a closed bucket). The open set stays open.
+

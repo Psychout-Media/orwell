@@ -1,5 +1,7 @@
 # The pacing budget — Q7 (commissioned 2026-07-21, resolves PO-1)
 
+> **Status: superseded by decision record 0024** (the game clock is a flat five minutes per player message; the engine clock and the production schedule decide pacing, decision record 0023). Kept for its history. ORW-1268.
+
 **Date:** 2026-07-22. **Status:** short spec per the owner's Q8 hybrid ruling (M/L-cost ideas get a spec
 before build — the pacing budget itself is judged S/M below, but Q7's own ruling text calls it a
 "one-page budget doc" and commissions it as a spec regardless of size, so it is treated as a spec-first
