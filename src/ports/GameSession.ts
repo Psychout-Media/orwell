@@ -2476,7 +2476,7 @@ export interface WhereaboutsView {
    * ORW-249 - who walked into / out of the player's room SINCE THE PLAYER LAST SENT (the engine re-seats the house after the send; the narrator was handed the send-time roster). Names only, Vault-free;
    * present only when someone changed - so the story can voice a short arrival/departure beat and story and widget move together. Absent when nothing changed or the player changed rooms.
    */
-  sinceSend?: { arrived: string[]; departed: string[]; /** ORW-1160: each houseguest who left the player's room since the last send, with the room they went to (only when it is next door) and the engine's reason when it has one. */ left?: Array<{ id: string; name: string; to?: string; toName?: string; why?: string }> };
+  sinceSend?: { arrived: string[]; departed: string[]; /** ORW-1160: each houseguest who left the player's room since the last send, with the room they went to (only when it is next door) and the engine's reason when it has one. */ left?: Array<{ id: string; name: string; to?: string; toName?: string; why?: string; /** ORW-1252: they were in an active talk with the player when the player sent the message (a mid-talk departure). */ midTalk?: true }> };
   /** ORW-1169: the player is in a private talk with this houseguest (both are busy until it ends: no move, no plan, nobody walks in). Absent otherwise. */
   privateTalk?: { with: NamedRef };
   /** ORW-1167: the player went off alone and the engine holds this room closed (nobody approaches, walks in or is placed here) until they leave. Absent otherwise. */

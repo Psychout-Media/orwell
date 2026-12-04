@@ -3,7 +3,7 @@ import { playedGame } from "../support/playedGame";
 import { PLAYER } from "../../src/domain/ids";
 
 /**
- * ORW-1120 REAL PATH, rebuilt on a constructed state (ORW-1401; it played a whole 2500-message season to seed 5 to see the player evicted, about 500 s). The claim: while the player is in the house,
+ * ORW-1120, rebuilt on a constructed state (ORW-1401). It lives in tests/unit because the real-path guard (ORW-758) keeps tests/realpath to played state, and this one plants the departure. The old version played a whole 2500-message season to seed 5 to see the player evicted, about 500 s). The claim: while the player is in the house,
  * houseguests do want to approach them; once the player is out (evicted: the spectator's watch) and after the crown, `socialInitiatives` returns no one. A played game is driven to a moment where
  * approaches exist; then the player's departure is planted in the engine's own state (the player in the eviction order; then the season finished) and the same read is repeated, with the control that
  * undoing the plant brings the approaches back, so the zero is the departure's doing and not an empty house. Roles only.
