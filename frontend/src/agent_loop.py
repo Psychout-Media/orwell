@@ -8852,7 +8852,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     # role cue is untouched. Fail-open. The stripped units are mirrored into the raw round buffer whole (`role_drops`).
     screened, role_drops = clean, ()
     try:
-        if chat_helpers is not None:
+        if chat_helpers is not None and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("role-claim")):  # ORW-1249 S8: a promoted rule judges role claims in the check
             screened, role_drops = await chat_helpers.screen_role_claims_ex(owner, clean)
     except Exception:
         screened, role_drops = clean, ()
@@ -8868,7 +8868,9 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     try:
         from src import orwell_comp_repeat as _cr
         await _cr.ensure(owner)  # ORW-1189: a restart mid-competition re-seeds the told exits from the engine
-        screened, _cr_drops = _cr.screen(owner, screened)
+        _oc_judging = bool(oc_report or _OC_REWRITE_PASS.get())  # ORW-1249 S8: each promoted half of the comp-repeat screen is left to the check
+        _cr_skip = tuple(k for k, r in (("fact", "comp-repeat-fact"), ("verbatim", "comp-repeat-verbatim")) if _oc_judging and _oc_defers(r))
+        screened, _cr_drops = _cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}))  # passed only when set: the setting-off call is unchanged
         if _cr_drops:
             for _cr_r, _cr_s in _cr_drops:  # ORW-1259: each repeated competition sentence cut leaves a ledger line
                 _guard_cuts.record_cut("comp-repeat", _cr_s, owner)
@@ -9103,6 +9105,15 @@ async def _explain_ledger_gap(owner, *, beat_seq_before, stale_before):
     except Exception as _ex_err:  # failsoft-ok: observability-only; the ledger records the turn and its alarm exactly as before
         logger.debug(f"[orwell] ledger gap explanation skipped: {_ex_err}")
         return None
+
+
+def _premiere_held_now(owner) -> bool:
+    """ORW-1281: a staged premiere arrival is held by its own rule this turn (see `chat_helpers.premiere_arrival_held_by_schedule`). Never raises."""
+    try:
+        from routes import chat_helpers as _ch_h
+        return bool(_ch_h.premiere_arrival_held_by_schedule(owner))
+    except Exception:
+        return False
 
 
 def _record_sync_ledger_turn(owner, *, session_id, tool_events, beat_seq_before, stale_before,
@@ -10359,6 +10370,7 @@ class _HeldReply:
         self.ttft = None
         self.logged = self.sent = self.paused = False
         self.tools: list = []
+        self.prejudger = None  # ORW-1249 C.2
 
     def _flush(self) -> list:
         if not self.sent and not self.text.strip() and not self.paused:  # never an empty game reply
@@ -10427,6 +10439,14 @@ class _HeldReply:
                 return []
             if "type" not in d and isinstance(d.get("delta"), str) and not d.get("thinking"):
                 self.text += d["delta"]
+                if "\n\n" in d["delta"] or self.text.endswith("\n"):  # ORW-1249 C.2: a finished paragraph gets its fact-judge head start
+                    try:
+                        if self.prejudger is None:
+                            from src.one_check_rules.fact_judge import Prejudger
+                            self.prejudger = Prejudger(self.owner)
+                        self.prejudger.feed(self.text)
+                    except Exception:  # failsoft-ok: only a head start
+                        pass
                 now = time.monotonic()
                 if now - self.t_beat >= _PD_BEAT_S:
                     self.t_beat = now
@@ -11870,7 +11890,7 @@ async def _stream_agent_loop_impl(
                 and bool(get_setting("force_tool_choice_at_beats", True))):
             try:
                 from routes import chat_helpers as _ch_esc
-                if _ch_esc.advance_escalation_armed(owner) and not _ch_esc.veto_draw_holds_force(owner or ""):  # ORW-505: a draw voiced this turn holds EVERY advance force
+                if _ch_esc.advance_escalation_armed(owner) and not _ch_esc.veto_draw_holds_force(owner or "") and not _ch_esc.premiere_arrival_held_by_schedule(owner):  # ORW-1281: a held / deferred premiere arrival holds the force too  # ORW-505: a draw voiced this turn holds EVERY advance force
                     if "advanceGame" in _tool_names_sent and _model_honors_forced_tool_choice(model, route=endpoint_url, site="stall"):
                         from src import orwell_engine as _oe_esc
                         _esc_status = await _oe_esc.game_status(user=_force_owner)
@@ -13940,6 +13960,8 @@ async def _stream_agent_loop_impl(
                             if _side:  # a belt that raised still waits for the side records, exactly as when they ran first
                                 await asyncio.gather(*_side, return_exceptions=True)
 
+                    if _want_advance and _premiere_held_now(owner):  # ORW-1281: a held premiere arrival is the schedule's pace, not a stall
+                        _want_advance = False
                     if _want_advance and _phase in _ADVANCE_PHASES and not _peer_advanced and not _pre_resolved:
                         # NAR-1: _belt_key on both the read and the write (was `owner or ""` read
                         # vs a raw-`owner`-gated write — L39b's forced-advance escalation could
@@ -14205,6 +14227,9 @@ async def _stream_agent_loop_impl(
                             if (not _previewed_uncommitted and not _decision_undelivered and _premiere_staged(owner)
                                     and _ch_defer.defer_postreply_arrival_commit(owner)):
                                 # ORW-1029: a staged arrival/toast batch committed AFTER the reply is never in that reply; the next turn's pre-reply release commits it where the narrator writes it.
+                                _turn_advance_nudges = max(0, _turn_advance_nudges - 1)  # ORW-1281: the deferral is the schedule holding the arrival, not a stall the model ignored: un-count the trigger so S1b never arms off it
+                                _ADVANCE_STALL_LEVEL[_sl_key] = _level
+                                _ADVANCE_STALL_FLAGS[_sl_key] = _stall_flags_prior
                                 _note_belt(owner, "premiere-arrival-postreply-deferred")
                                 logger.info(f"[orwell] premiere arrival commit deferred to the next turn's pre-reply release round {round_num} user={owner}")
                                 break
@@ -15765,7 +15790,10 @@ async def _stream_agent_loop_impl(
                         corrected="forced-advance-armed", user=owner)
                 except Exception as _lr_su_err:
                     logger.debug(f"[orwell] stall-unconverted soft-failure log skipped: {_lr_su_err}")
-                _ch_esc2._arm_advance_escalation(owner, "stall-nudges-unconverted")
+                if _ch_esc2.premiere_arrival_held_by_schedule(owner):  # ORW-1281: belt and braces: a held / deferred arrival never arms the force
+                    logger.info("[orwell] S1b not armed: premiere arrival held by the schedule user=%s", owner)
+                else:
+                    _ch_esc2._arm_advance_escalation(owner, "stall-nudges-unconverted")
             elif _s1_have_baseline and not _s1_beat_moved and _s1_desync:
                 # ORW-1166: a desync re-ground ALONE is not a stall (it fired a forced advanceGame on a
                 # social message). It no longer arms the force; a real stall signal above still does.
@@ -15857,19 +15885,23 @@ async def _stream_agent_loop_impl(
         # hurt a turn. Counters that aren't cheaply available (idempotencyHits) pass 0 by design.
         _ledger_gap_explanation = await _explain_ledger_gap(  # ORW-439: only does anything when the ledger would raise the dropped-fold alarm
             owner, beat_seq_before=_ledger_beat_seq_before, stale_before=_ledger_stale_before)
-        _record_sync_ledger_turn(
-            owner,
-            session_id=session_id,
-            tool_events=tool_events,
-            beat_seq_before=_ledger_beat_seq_before,
-            stale_before=_ledger_stale_before,
-            turn_token=_ledger_turn_token,
-            gap_explanation=_ledger_gap_explanation,
-            nudges_fired=(_turn_advance_nudges + _turn_approach_nudges
-                          + _turn_narrate_nudges + _turn_reapproach_nudges + _intent_nudge_count),
-            auto_backfills=(_turn_record_nudges + _turn_deal_nudges + _turn_move_nudges
-                            + _turn_npc_move_nudges),
-        )
+        # ORW-1497: the ledger write is atomic_write_json with an fsync (~440 ms on the dev box's disk). It runs on a worker thread so the event loop (every connected socket) is never held; the turn
+        # still AWAITS it, so entries stay in turn order, and `atomic_write_json` still writes a sibling tmp file then `os.replace`s, so a kill leaves the previous complete file.
+        await asyncio.to_thread(
+            functools.partial(
+                _record_sync_ledger_turn,
+                owner,
+                session_id=session_id,
+                tool_events=tool_events,
+                beat_seq_before=_ledger_beat_seq_before,
+                stale_before=_ledger_stale_before,
+                turn_token=_ledger_turn_token,
+                gap_explanation=_ledger_gap_explanation,
+                nudges_fired=(_turn_advance_nudges + _turn_approach_nudges
+                              + _turn_narrate_nudges + _turn_reapproach_nudges + _intent_nudge_count),
+                auto_backfills=(_turn_record_nudges + _turn_deal_nudges + _turn_move_nudges
+                                + _turn_npc_move_nudges),
+            ))
 
         # VERBOSE OVERSEER/CORRECTOR DEBUG TELEMETRY (opt-in, default OFF — byte-identical when off).
         # One Vault-free entry per live-game turn: which engine tools the MODEL called itself, and

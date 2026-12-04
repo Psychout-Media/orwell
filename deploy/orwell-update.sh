@@ -51,6 +51,10 @@ REF="${REF:-}"
 SKIP_CI_GATE=0; [[ "${ORWELL_UPDATE_SKIP_CI_GATE:-}" == "1" ]] && SKIP_CI_GATE=1
 CI_GATE_PICKED=""; UPDATE_REFUSED=""
 ROLLBACK=0; SET_TOKEN=0; NO_RESTART=0
+# ORW-1475 (Kevin 12-04: "once the game has begun there is plenty of down time ... to do the update quickly"): --gap (or ORWELL_UPDATE_GAP=1) is the GAP update. No "quiet for N minutes"
+# wait. In a running game the swap goes between turns at once (hold new turns, wait for the one in flight, restart, warm, release). A cast being written right now is the one thing
+# that defers it, and it is never cut or restarted: the update waits for the cast to finish. Unlike --force it is honored from an automated caller (it never cuts a turn or a cast).
+GAP=0; [[ "${ORWELL_UPDATE_GAP:-}" == "1" ]] && GAP=1
 # ORW-206 — live-game guard: before the build/restart the updater DEFERS while a player has chatted in the
 # last ORWELL_UPDATE_IDLE_MINUTES (default 30), polling until idle, then runs by itself. ORW-1074: it NEVER gives up and
 # restarts a live game; after ORWELL_UPDATE_MAX_DEFER_MINUTES (default 240) it only ALERTS and keeps waiting. `--force` (or
@@ -72,6 +76,7 @@ for __a in "$@"; do
     --rollback)   ROLLBACK=1 ;;
     --set-token)  SET_TOKEN=1 ;;
     --no-restart) NO_RESTART=1 ;;
+    --gap)        GAP=1 ;;
     --force)      FORCE=1 ;;
     --ignore-hold) export ORWELL_UPDATE_IGNORE_HOLD=1 ;;
     --force-now)  FORCE=1; FORCE_NOW=1 ;;
@@ -211,10 +216,11 @@ if command -v pct >/dev/null 2>&1 && ! find_app >/dev/null 2>&1; then
   [[ $NO_RESTART -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--no-restart"
   [[ $FORCE -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--force"
   [[ $FORCE_NOW -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--force-now"
+  [[ ${GAP:-0} -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--gap"
   [[ "${ORWELL_UPDATE_IGNORE_HOLD:-0}" == 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--ignore-hold"
   # Live-game guard tunables ride along (digits only, so nothing can inject into the quoted string).
   FWD_LG=""
-  for __k in ORWELL_UPDATE_IDLE_MINUTES ORWELL_UPDATE_MAX_DEFER_MINUTES ORWELL_UPDATE_DEFER_POLL_SECONDS ORWELL_UPDATE_TURN_WAIT_SECONDS ORWELL_UPDATE_WARM_WAIT_SECONDS ORWELL_UPDATE_LOCK_WAIT; do
+  for __k in ORWELL_UPDATE_CAST_ACTIVE_SECONDS ORWELL_UPDATE_IDLE_MINUTES ORWELL_UPDATE_MAX_DEFER_MINUTES ORWELL_UPDATE_DEFER_POLL_SECONDS ORWELL_UPDATE_TURN_WAIT_SECONDS ORWELL_UPDATE_WARM_WAIT_SECONDS ORWELL_UPDATE_LOCK_WAIT; do
     [[ "${!__k:-}" =~ ^[0-9]+$ ]] || continue
     # The wait bounds are capped (24 h): a huge value would make flock fail and be reported as "another update is running".
     case "$__k" in ORWELL_UPDATE_TURN_WAIT_SECONDS|ORWELL_UPDATE_WARM_WAIT_SECONDS|ORWELL_UPDATE_LOCK_WAIT)
@@ -2058,11 +2064,28 @@ else
       # The hold is lifted after the restart and warm-up (or by the exit trap on any failure) and expires by itself if this script is killed. The helper may be the older installed
       # copy (a host-pushed first update), which has no hold: then the update runs as before.
       __HOLD_ON=0
+      __cast_db="${UPDATE_LIVE_DB:-${ORWELL_FE_DATA_DIR:-${APP_DIR}/frontend/data}/app.db}"   # the cast marker sits beside the front end's database (cast-activity)
+      # ORW-1475: the build above took minutes; a cast may have started meanwhile. A gap update never swaps under a cast: wait it out BEFORE holding turns (the player is not held while it waits).
+      if [[ ${GAP:-0} -eq 1 ]] && type update_cast_in_progress >/dev/null 2>&1; then
+        while update_cast_in_progress "$__cast_db"; do
+          echo "==> a cast started while this update was built: waiting for it to finish (a cast is never cut by an update)"
+          _update_defer_sleep "$(update_bound "${ORWELL_UPDATE_DEFER_POLL_SECONDS:-15}" 15 300)"
+        done
+      fi
       if [[ $FORCE_NOW -ne 1 ]] && declare -F update_turn_hold_begin >/dev/null; then
         # ORW-490: turn wait + warm-up wait + restart allowance, from the same shared clamp the waits use (the page's HOLD_MAX_WAIT_MS must stay at or above the maximum, 750 s)
         __hold="$(update_hold_seconds 2>/dev/null || echo 450)"
         __HOLD_ON=1
         update_turn_hold_begin "$__hold" || true
+        # A cast that started in the instant before the hold (its marker is touched as the work begins): let the turns through and wait for it, then hold again.
+        if [[ ${GAP:-0} -eq 1 ]] && type update_cast_in_progress >/dev/null 2>&1; then
+          while update_cast_in_progress "$__cast_db"; do
+            echo "==> a cast started as the swap began: releasing the hold and waiting for it to finish"
+            update_turn_hold_end
+            _update_defer_sleep "$(update_bound "${ORWELL_UPDATE_DEFER_POLL_SECONDS:-15}" 15 300)"
+            update_turn_hold_begin "$__hold" || true
+          done
+        fi
       fi
       if [[ $FORCE_NOW -eq 1 ]]; then
         echo "==> --force-now: not waiting for an in-flight turn (a turn may be cut)."

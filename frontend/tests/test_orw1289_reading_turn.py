@@ -74,7 +74,7 @@ def test_the_request_is_the_forced_tool_at_temperature_zero():
 def test_off_without_world_first_and_off_with_world_first_alone(monkeypatch):
     for gone in ("ORWELL_WORLD_FIRST", "ORWELL_READING_CALL"):
         monkeypatch.setenv("ORWELL_WORLD_FIRST", "1"); monkeypatch.setenv("ORWELL_READING_CALL", "1")
-        monkeypatch.delenv(gone)
+        monkeypatch.setenv(gone, "0")  # ORW-1247: world first is on by default, so "off" is an explicit 0
         c = Call()
         assert _go(c) is None and c.n == 0 and rt.take("u1289") is None, gone
 

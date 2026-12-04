@@ -130,11 +130,11 @@ def _patch_engine(monkeypatch, calls, served=None):
 
     if served is None:
         # The legacy signature: a `brief` keyword would raise TypeError, proving the flag-off call is unchanged.
-        async def fake_moment(moment, user=None):
+        async def fake_moment(moment, user=None, **_kw):  # ORW-1247: world first adds world_first=True
             calls.append({"moment": moment})
             return {"systemPrompt": "MOMENT-PROMPT"}
     else:
-        async def fake_moment(moment, user=None, brief=None):
+        async def fake_moment(moment, user=None, brief=None, **_kw):
             calls.append({"moment": moment, "brief": brief})
             return {"systemPrompt": "MOMENT-PROMPT", "showBrief": served}
 
@@ -180,7 +180,7 @@ def test_flag_on_a_failed_fetch_clears_any_stale_brief(monkeypatch):
     _patch_engine(monkeypatch, [], served={"text": "OLD"})
     sb.stash("sess-x", {"showBrief": {"text": "OLD"}})
 
-    async def boom(moment, user=None, brief=None):
+    async def boom(moment, user=None, brief=None, **_kw):
         raise RuntimeError("engine hiccup")
 
     monkeypatch.setattr(orwell_engine, "get_moment_prompt", boom)
