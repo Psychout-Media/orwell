@@ -15,7 +15,7 @@ export interface StreamSink {
   appendStream(reply: string, reasoning: string): void;
   replaceStreamReply(text: string): void;
   setWorking(label: string | null): void;
-  setStreamPhase(phase: 'waiting' | 'checking' | 'rewriting' | 'writing'): void;
+  setStreamPhase(phase: 'waiting' | 'checking' | 'writing'): void;
   beat(): void;
   adoptUserMessage(clientMsgId: string, id: string | null, seq: number | null): void;
   commitStream(saved: { id: string | null; moment: string | null }): void;
@@ -75,13 +75,6 @@ export class StreamController {
         break;
       case 'keepalive':
         this.sink.beat();
-        break;
-      // B1 (proposed on ORW-1331, optional): explicit hold events. Used when present; keepalives cover their absence.
-      case 'held':
-        this.sink.setStreamPhase('checking');
-        break;
-      case 'held_end':
-        if (typeof ev.redo === 'number' && ev.redo > 0) this.sink.setStreamPhase('rewriting');
         break;
       case 'realign_body':
         this.batcher.flush();

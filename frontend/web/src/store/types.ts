@@ -35,8 +35,8 @@ export interface LiveStream {
   since: number;
   /** ms epoch of the last frame of this run (keepalives included): a long silence shows as a stall. */
   lastBeat: number;
-  /** `checking`: held until checked (the default for game turns). `rewriting`: the server said a redo happened (B1 events, when present). */
-  phase: 'waiting' | 'checking' | 'rewriting' | 'writing';
+  /** `checking`: held until checked (the default for game turns); the wire says no more than that (keepalives only). */
+  phase: 'waiting' | 'checking' | 'writing';
 }
 
 export type AuthState = 'unknown' | 'ok' | 'loggedOut';

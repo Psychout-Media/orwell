@@ -100,14 +100,6 @@ describe('StreamController', () => {
     expect(c.outcome).toMatchObject({ sawDone: true, sawSaved: true, sawReply: true, failed: false, clientMsgId: 'c-1' });
   });
 
-  it('uses the optional B1 hold events when present', () => {
-    const { sink, calls } = fakeSink();
-    const c = new StreamController(sink, manualScheduler().sched);
-    c.handle({ type: 'held' });
-    c.handle({ type: 'held_end', redo: 1 });
-    expect(calls.phase).toEqual(['checking', 'rewriting']);
-  });
-
   it('hold OFF: streamed pieces, then realign_body replaces the body with the server correction', () => {
     const m = manualScheduler();
     const { sink, calls } = fakeSink();

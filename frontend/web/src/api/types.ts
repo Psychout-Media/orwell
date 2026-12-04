@@ -103,8 +103,6 @@ export interface StreamEvent {
   reason?: string;
   message?: string;
   beat?: string;
-  redo?: number;
-  fallback?: boolean;
   type?: string;
   delta?: string;
   thinking?: boolean;

@@ -14,7 +14,6 @@ export function waitingLabel(s: Pick<LiveStream, 'phase' | 'working'>, conn: Con
   if (conn === 'reconnecting' || conn === 'connecting') return 'Reconnecting. Your turn is safe';
   if (conn === 'blocked') return 'This network is blocking the game connection. Still trying';
   if (s.working) return s.working;
-  if (s.phase === 'rewriting') return 'Rewriting a line that did not fit the scene';
   if (s.phase === 'checking') return 'Checking the scene';
   return 'Sending';
 }
