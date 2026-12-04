@@ -326,3 +326,17 @@ describe("ORW-1492 a public footing word for a pair of houseguests here", () => 
     expect(keys.sort()).toEqual(["hoh", "nominees"]);
   });
 });
+
+// ORW-1487: the must-voice lines are ranked (production, then who left, then who arrived) and, when two kinds stand, the narrator is told to lead with the first.
+describe("ORW-1487 the must-voice lines are ranked and the narrator leads with the first", () => {
+  it("orders production, then a departure, then an arrival, and adds the lead line only with two kinds", () => {
+    const one = renderWorldBlock(buildWorldBlock(base({ moves: [{ id: "npc:0", name: "Wren Alder", kind: "arrival" }] })));
+    expect(one).not.toContain("Lead with the first");
+    const two = renderWorldBlock(buildWorldBlock(base({ moves: [{ id: "npc:0", name: "Wren Alder", kind: "arrival" }, { id: "npc:1", name: "Bo Kestrel", kind: "departure" }, { id: "npc:2", name: "Juno Pike", kind: "production" }] })));
+    const p = two.indexOf("Production this turn"), d = two.indexOf("Left this turn"), a = two.indexOf("Arrived this turn"), r = two.indexOf("Lead with the first");
+    expect(p).toBeGreaterThan(-1);
+    expect(p).toBeLessThan(d);
+    expect(d).toBeLessThan(a);
+    expect(a).toBeLessThan(r);
+  });
+});

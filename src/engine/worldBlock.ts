@@ -208,9 +208,11 @@ export function renderWorldBlock(b: WorldBlock): string {
     }
     if (sleptLine && !sleptInline) L.push(sleptLine);
     if (arrivedAsleep.length) L.push(`Asleep here with you (arrived asleep): ${nameList(arrivedAsleep, Infinity)}.`);
-    if (b.arrivals.length) L.push(`Arrived this turn (must voice): ${moveClauses(b.arrivals, (a) => (a.from ? ` from ${a.from}` : "")).join("; ")}.`);
-    if (b.departures.length) L.push(`Left this turn (must voice): ${moveClauses(b.departures, (d) => (d.to ? `, heading to ${d.to}` : "")).join("; ")}.`);
     if (b.production.length) L.push(`Production this turn: ${b.production.map((p) => `${p.text}${p.mustVoice ? " (must voice)" : ""}`).join("; ")}.`);
+    if (b.departures.length) L.push(`Left this turn (must voice): ${moveClauses(b.departures, (d) => (d.to ? `, heading to ${d.to}` : "")).join("; ")}.`);
+    if (b.arrivals.length) L.push(`Arrived this turn (must voice): ${moveClauses(b.arrivals, (a) => (a.from ? ` from ${a.from}` : "")).join("; ")}.`);
+    // ORW-1487: when two or more kinds of must-voice item stand, the narrator is told which to open with (production, then a departure, then an arrival): the order above is the rank.
+    if ([b.production.some((p) => p.mustVoice), b.departures.length > 0, b.arrivals.length > 0].filter(Boolean).length >= 2) L.push("Lead with the first must-voice line above (production, then who left, then who arrived); the rest follow in a clause or a beat.");
     if (b.pairs?.length) L.push(`How two here get on (public record): ${b.pairs.map((p) => `${p.a} and ${p.b}: ${p.word}`).join("; ")}.`); // ORW-1492
     if (b.summon) L.push(`Your call: ${b.summon.name} ${b.summon.outcome === "comes" ? "comes" : b.summon.outcome === "on-the-way" ? "is on the way" : "is not coming"}${b.summon.cue ? `, ${b.summon.cue}` : ""}${b.summon.lead ? ` (${b.summon.lead})` : ""}.`);
     if (b.privateTalk) L.push(`Private talk with ${b.privateTalk.with} is open: no one else comes in or overhears.`);

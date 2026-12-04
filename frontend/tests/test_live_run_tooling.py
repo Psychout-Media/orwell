@@ -230,7 +230,11 @@ def _alive(pid):
 def test_a_cancelled_run_kills_its_children_and_stops_the_rig(tmp_path, script, args, sig, rc):
     env, p = _stub_rig(tmp_path)
     if script == "season_resume.sh": (p["run"]).mkdir(); (tmp_path / "ptr").write_text(str(p["run"]) + "\n")
-    proc = subprocess.Popen(["bash", str(LIVE / script), *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    # ORW-1509: start the script with SIGINT at its default, as a terminal does. A runner launched with SIGINT ignored (nohup, a background
+    # job of a non-interactive shell) passes that on, and bash can never trap a signal ignored at its start, so the INT case failed there
+    # (every time, not under load) while CI and a foreground run passed.
+    proc = subprocess.Popen(["bash", str(LIVE / script), *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+                            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
     try:
         for _ in range(100):
             if p["driver_pid"].exists() and p["driver_pid"].read_text().strip() and (script != "run_short.sh" or (p["run"] / "spend.pid").exists()): break
