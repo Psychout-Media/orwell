@@ -73,6 +73,7 @@ RETRY_LIST_PATH = Path(DATA_DIR) / "orwell_retry_list.json"
 HANDLER_MODULES: tuple = (
     "src.orwell_cast_gate",
     "src.orwell_cast_genesis",
+    "src.orwell_cast_authoring",  # ORW-1470: the authoring retry-list kinds (look-card, fit-audit)
 )
 
 _LOCK = threading.Lock()
