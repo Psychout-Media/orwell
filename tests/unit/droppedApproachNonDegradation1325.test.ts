@@ -9,8 +9,8 @@ import { PLAYER } from "../../src/domain/ids";
  * Roles only.
  */
 describe("a dropped world-first approach never un-asks its question", () => {
-  // FAILS today (the bug): `it.fails` keeps the suite green until the fix lands; then flip it to `it`. The fix is one line at GameSessionAdapter.ts L1650 (close the question, `answered = true`, instead of `delete`), which also needs worldFirstRepair.test.ts L363 to expect a closed question instead of none.
-  it.fails("the save after the drop is a superset of the save before it", () => {
+  // ORW-1488 (the fix is one line at GameSessionAdapter.ts L1650 (keep the question, `withdrawn = true`, instead of `delete`), which also needs worldFirstRepair.test.ts L363 to expect a closed question instead of none.
+  it("the save after the drop is a superset of the save before it", () => {
     const s = new GameSessionRegistry().sandboxFor("drop-1325").session as any;
     s.createCharacter({ playerName: "P", seed: 3 });
     s.live.playedGame = true;
@@ -26,5 +26,7 @@ describe("a dropped world-first approach never un-asks its question", () => {
     const after = JSON.parse(JSON.stringify(s.snapshot()));
     expect(sessionCoreSupersetViolation(after, before)).toBeNull();
     expect(s.live.approachAsked[npc]).toBeDefined();
+    expect(s.live.approachAsked[npc].withdrawn).toBe(true); // closed as never put, and never marked answered (the goodbye record would say the player answered it)
+    expect(s.live.approachAsked[npc].answered).toBeUndefined();
   });
 });
