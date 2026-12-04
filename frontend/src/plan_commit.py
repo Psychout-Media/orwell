@@ -779,6 +779,12 @@ def loop_half(owner, session_id, tool_events: list, round_num: int, note_belt: C
         from routes import chat_helpers as _ch
         from src import fold_ledger as _fl
         pledge = scene.get("pledge") if isinstance(scene.get("pledge"), dict) else {}
+        try:
+            from src import reading_call as _rc_pc, reading_dispose as _rd
+            if pledge and _rc_pc.enabled() and _rd.promise_took(owner):  # ORW-1294: the engine already disposed this message's promise from the reading: the plan's pledge never writes a second one
+                pledge = {}
+        except Exception:  # failsoft-ok: the pledge rides as before
+            pass
         _fl.stage_pending_fold(owner, session_id, content=scene["content"][:400], with_ids=scene["withIds"], kind=scene["kind"], consequence=None,
                                felt_minutes=scene.get("feltMinutes"), idempotency_key=_ch._mint_idempotency_key(),
                                assurance=pledge.get("assurance"), promise=pledge.get("promise"))

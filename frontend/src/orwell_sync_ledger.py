@@ -169,6 +169,8 @@ BUMPING_WRITES = frozenset({
 #: bump - GameSessionAdapter `backgroundPersist`), the admin / sandbox levers, and the non-PURE_READS read tools. A tool listed here is
 #: classified (a decision was made) and is never counted.
 NON_BUMPING_WRITES = frozenset({
+    # ORW-1294: `disposePromise` writes the player's typed promise into the open ledger (the same writer as recordOpenLedger / recordPromiseTerm); it commits nothing and bumps no beat
+    "disposePromise",
     "recordRoomCanon", "recordNarrationUse", "recordOpenLedger", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordNpcTraits",
     "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "recordAllianceName", "recordWorldSnapshot", "recordCastProfile", "recordCastIdentity",
     "recordProducerProfile", "recordCompetitionFiction", "recordOffscreenSceneTexture", "noteReplyDelivered",
@@ -527,6 +529,15 @@ def begin_turn(user: str | None) -> int:
         return token
     except Exception:  # pragma: no cover - defence in depth
         return 0
+
+
+def turn_open(user: str | None) -> bool:
+    """ORW-1490 - is a ledgered live-game turn open for this user right now (between `begin_turn` and `end_turn`)? Never raises."""
+    try:
+        with _LOCK:
+            return bool(_IN_TURN.get(_key(user)))
+    except Exception:  # pragma: no cover - defence in depth
+        return False
 
 
 def end_turn(user: str | None, token: int | None = None) -> None:

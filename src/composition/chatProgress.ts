@@ -1,3 +1,5 @@
+import { sameJson } from "../engine/jsonEqual";
+
 /**
  * ORW-323 - "did the live loop move?" for the orchestrator's off-screen tick decision (pure; no I/O).
  *
@@ -7,7 +9,7 @@
  * (`desireApproachedAt`, the standing `interruption`: a houseguest steps in, the cooldown starts, it clears). None of that is the loop progressing, so it is stripped from the comparison.
  * `nightTurns` (ORW-393) is the per-message night-lingering counter the clock bumps on every night message. Leaving the desire-clock keys in made ~35 of ~36 chat commits a game day read as beat commits (the BDD Auditor's ORW-306 baseline: ~109 scenes a game day in chat play against ~17 advance-only).
  */
-export const CHAT_SIDE_LIVE_KEYS = ["nightDepth", "timeOfDay", "interruption", "approachHeld", "desireApproachedAt", "approachAsked", "approachStreak", "goalApproaches", "pitched", "nightTurns", "napHoursToday", "napWake", "lifeHour", "routines", "routineSightings", "npcRoutineSightings", "playerHaunts", "talkHold", "talkAsk", "compSilentOut", "compSilentSeen"] as const; // ORW-927: compSilentOut/compSilentSeen are the told-once bookkeeping of the exits a comp-round press resolved (written per message, never the loop progressing) // ORW-393: nightTurns counts every night message (the player lingering), so it is chat-side too // ORW-443: approachHeld is the per-turn cap-withheld narration flag the chat tick writes (not a game decision) // ORW-709: approachAsked is the asked-question bookkeeping of the same approaches (chat-side like desireApproachedAt) // ORW-727b: talkHold (the houseguest who agreed to a private word waits in the room, lapsing with the clock) and talkAsk (a houseguest's own ask for one) are chat-side bookkeeping of the same kind
+export const CHAT_SIDE_LIVE_KEYS = ["nightDepth", "timeOfDay", "interruption", "approachHeld", "desireApproachedAt", "approachAsked", "approachStreak", "approachDay", "goalApproaches", "pitched", "nightTurns", "napHoursToday", "napWake", "lifeHour", "routines", "routineSightings", "npcRoutineSightings", "playerHaunts", "talkHold", "talkAsk", "compSilentOut", "compSilentSeen"] as const; // ORW-927: compSilentOut/compSilentSeen are the told-once bookkeeping of the exits a comp-round press resolved (written per message, never the loop progressing) // ORW-393: nightTurns counts every night message (the player lingering), so it is chat-side too // ORW-443: approachHeld is the per-turn cap-withheld narration flag the chat tick writes (not a game decision) // ORW-709: approachAsked is the asked-question bookkeeping of the same approaches (chat-side like desireApproachedAt) // ORW-727b: talkHold (the houseguest who agreed to a private word waits in the room, lapsing with the clock) and talkAsk (a houseguest's own ask for one) are chat-side bookkeeping of the same kind
 // ORW-581: `lifeHour` (which stretch of this game hour house life is on) is written by house life alone, like `pitched`.
 // 0148: a nap moves the clock + the nap credit (`napHoursToday`/`napWake`), none of which is the live loop progressing; the orchestrator lives the slept hours through `consumeNapHours`.
 
@@ -30,25 +32,3 @@ export function loopMoved(a: object | null | undefined, b: object | null | undef
 }
 
 const CHAT_SIDE_SET: ReadonlySet<string> = new Set(CHAT_SIDE_LIVE_KEYS);
-
-function sameJson(x: unknown, y: unknown, skipTop: ReadonlySet<string> | undefined): boolean {
-  if (x === y) return true;
-  if (typeof x !== "object" || typeof y !== "object" || x === null || y === null) return false;
-  if (Array.isArray(x) !== Array.isArray(y)) return false;
-  if (Array.isArray(x)) {
-    const ya = y as unknown[];
-    if (x.length !== ya.length) return false;
-    for (let i = 0; i < x.length; i++) if (!sameJson(x[i], ya[i], undefined)) return false;
-    return true;
-  }
-  const xo = x as Record<string, unknown>;
-  const yo = y as Record<string, unknown>;
-  const xk = skipTop ? Object.keys(xo).filter((k) => !skipTop.has(k)) : Object.keys(xo);
-  const yk = skipTop ? Object.keys(yo).filter((k) => !skipTop.has(k)) : Object.keys(yo);
-  if (xk.length !== yk.length) return false;
-  for (let i = 0; i < xk.length; i++) {
-    const k = xk[i]!;
-    if (k !== yk[i] || !sameJson(xo[k], yo[k], undefined)) return false;
-  }
-  return true;
-}

@@ -50,6 +50,8 @@ export interface WorldBlock {
   summon?: { name: string; outcome: "comes" | "on-the-way" | "not-coming"; cue: string; lead?: string };
   privateTalk?: { with: string; locked: true };
   upcoming?: string;
+  /** ORW-1492: how pairs here get on, from public records only (closed words, names). */
+  pairs?: Array<{ a: string; b: string; word: string }>;
   rule: string;
 }
 
@@ -77,6 +79,8 @@ export interface WorldBlockInput {
   summon?: WorldBlock["summon"];
   privateTalk?: { with: string };
   upcoming?: string;
+  /** ORW-1492: pairs among `here` with a public-record footing word (see pairFooting.ts), named. */
+  pairs?: Array<{ a: string; b: string; word: string }>;
   /** Slice S3 plugs its table in through `worldBlockCues.ts`; a caller may also pass one. */
   cue?: WorldBlockCueFn;
 }
@@ -138,6 +142,7 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
     ...(input.summon ? { summon: { name: clean(input.summon.name, 60), outcome: input.summon.outcome, cue: clean(input.summon.cue, 80), ...(input.summon.lead ? { lead: clean(input.summon.lead, 80) } : {}) } } : {}),
     ...(input.privateTalk ? { privateTalk: { with: clean(input.privateTalk.with, 60), locked: true as const } } : {}),
     ...(input.upcoming ? { upcoming: clean(input.upcoming, 200) } : {}),
+    ...(input.pairs?.length ? { pairs: input.pairs.map((p) => ({ a: clean(p.a, 60), b: clean(p.b, 60), word: clean(p.word, 20) })) } : {}),
     rule: WORLD_BLOCK_RULE,
   };
 }
@@ -191,6 +196,8 @@ export function renderWorldBlock(b: WorldBlock): string {
         const far = b.here.acrossRoom.map((g) => `${nameList(g.people.map((p) => p.name), Infinity)} (${zoneWord(g.zone)})`).join("; ");
         L.push(`OUT OF EARSHOT (engine truth, across this big room): ${far}. ${WORLD_BLOCK_ZONE_SENTENCE}`);
       }
+    } else if (b.here.length && !b.place.playerInside) {
+      L.push(`Already inside the house (they have not seen you yet): ${nameList(b.here.map(personText), Infinity)}.`); // ORW-1285 (S7): the player has not walked in
     } else if (b.here.length) {
       L.push(`Here with you: ${nameList(b.here.map(personText), Infinity)}.`);
     } else if (roomEmpty) {
@@ -201,9 +208,12 @@ export function renderWorldBlock(b: WorldBlock): string {
     }
     if (sleptLine && !sleptInline) L.push(sleptLine);
     if (arrivedAsleep.length) L.push(`Asleep here with you (arrived asleep): ${nameList(arrivedAsleep, Infinity)}.`);
-    if (b.arrivals.length) L.push(`Arrived this turn (must voice): ${moveClauses(b.arrivals, (a) => (a.from ? ` from ${a.from}` : "")).join("; ")}.`);
-    if (b.departures.length) L.push(`Left this turn (must voice): ${moveClauses(b.departures, (d) => (d.to ? `, heading to ${d.to}` : "")).join("; ")}.`);
     if (b.production.length) L.push(`Production this turn: ${b.production.map((p) => `${p.text}${p.mustVoice ? " (must voice)" : ""}`).join("; ")}.`);
+    if (b.departures.length) L.push(`Left this turn (must voice): ${moveClauses(b.departures, (d) => (d.to ? `, heading to ${d.to}` : "")).join("; ")}.`);
+    if (b.arrivals.length) L.push(`Arrived this turn (must voice): ${moveClauses(b.arrivals, (a) => (a.from ? ` from ${a.from}` : "")).join("; ")}.`);
+    // ORW-1487: when two or more kinds of must-voice item stand, the narrator is told which to open with (production, then a departure, then an arrival): the order above is the rank.
+    if ([b.production.some((p) => p.mustVoice), b.departures.length > 0, b.arrivals.length > 0].filter(Boolean).length >= 2) L.push("Lead with the first must-voice line above (production, then who left, then who arrived); the rest follow in a clause or a beat.");
+    if (b.pairs?.length) L.push(`How two here get on (public record): ${b.pairs.map((p) => `${p.a} and ${p.b}: ${p.word}`).join("; ")}.`); // ORW-1492
     if (b.summon) L.push(`Your call: ${b.summon.name} ${b.summon.outcome === "comes" ? "comes" : b.summon.outcome === "on-the-way" ? "is on the way" : "is not coming"}${b.summon.cue ? `, ${b.summon.cue}` : ""}${b.summon.lead ? ` (${b.summon.lead})` : ""}.`);
     if (b.privateTalk) L.push(`Private talk with ${b.privateTalk.with} is open: no one else comes in or overhears.`);
     if (b.wakes.length) L.push(`Woke this turn: ${nameList(b.wakes.map((w) => w.name), Infinity)}.`);

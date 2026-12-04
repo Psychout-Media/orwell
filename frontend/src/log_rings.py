@@ -142,7 +142,8 @@ def record_io(tool: str, args, ok: bool, duration_ms: int, payload, user=None) -
 
 
 def record_overseer(level, kind, diagnosis, *, lever=None,
-                    beat_before=None, beat_after=None, ok=True, user=None) -> None:
+                    beat_before=None, beat_after=None, ok=True, user=None,
+                    outcome=None, item=None) -> None:
     """Feature 0079 — one runtime-overseer diagnostic entry: what woke it, what it concluded,
     what it did. Vault-free BY CONSTRUCTION — callers pass only ids / kinds / counts / a short
     diagnosis built from them (never a narration body, casting answer, or engine secret); the
@@ -155,6 +156,8 @@ def record_overseer(level, kind, diagnosis, *, lever=None,
                 reinject-delta | escalate | a guardrail name) or None
       beat_*    the 0065 beatSeq around the action (coerced to int | None)
       ok        did the lever apply cleanly (drives the display severity)
+      outcome   ORW-1470: how a soft failure ended (see ``SOFT_FAIL_OUTCOMES``); stamped on the entry only when given
+      item      ORW-1470: the named item (a houseguest id, a photo id) the failure is about; stamped only when given
     """
     try:
         import time as _t
@@ -168,7 +171,7 @@ def record_overseer(level, kind, diagnosis, *, lever=None,
             except (TypeError, ValueError):
                 return None
 
-        OVERSEER.push({
+        entry = {
             "ts": int(_t.time() * 1000),
             "level": severity,
             "logger": "overseer",
@@ -181,7 +184,12 @@ def record_overseer(level, kind, diagnosis, *, lever=None,
             "beatAfter": _beat(beat_after),
             "ok": bool(ok),
             "user": _clip(user) if user is not None else None,
-        })
+        }
+        if outcome is not None:
+            entry["outcome"] = _clip(outcome)
+        if item is not None:
+            entry["item"] = _clip(item)
+        OVERSEER.push(entry)
     except Exception:
         pass
 
@@ -192,10 +200,22 @@ def record_overseer(level, kind, diagnosis, *, lever=None,
 SOFT_FAIL_AUTOCORRECTED = "auto-corrected"
 SOFT_FAIL_UNCORRECTED = "uncorrected"
 
+# ORW-1470: how a soft failure ENDED. "auto-corrected by X" alone said the same thing for a step that was tried again and came out
+# right and for a step that gave up and kept a substitute, so a give-up read as handled. A caller that knows says which it was:
+#   retried-and-fixed                  the step was tried again and the real result is in place (closed; not an open fault)
+#   substitute-in-place-retry-pending  a substitute stands for now and the step is on the persisted retry list (an OPEN fault)
+#   gave-up-at-cap                     the named retry cap was reached and the substitute stands (an OPEN fault until resolved)
+# A call with no outcome behaves exactly as before, so every existing caller and the reader keep working.
+OUTCOME_FIXED = "retried-and-fixed"
+OUTCOME_PENDING = "substitute-in-place-retry-pending"
+OUTCOME_GAVE_UP = "gave-up-at-cap"
+SOFT_FAIL_OUTCOMES = (OUTCOME_FIXED, OUTCOME_PENDING, OUTCOME_GAVE_UP)
+OPEN_FAULT_OUTCOMES = (OUTCOME_PENDING, OUTCOME_GAVE_UP)
+
 _soft_fail_logger = logging.getLogger("orwell.softfail")
 
 
-def record_soft_failure(anomaly_class, exc, *, corrected=None, **ctx) -> None:
+def record_soft_failure(anomaly_class, exc, *, corrected=None, outcome=None, **ctx) -> None:
     """#1599 — the ONE no-silent-fail-soft recorder. Promotes the reference pattern
     (``faithfulness._record_faith_guard_down``) to a shared seam every class-A swallow wires
     through BEFORE it falls to its deterministic floor / hold:
@@ -216,8 +236,11 @@ def record_soft_failure(anomaly_class, exc, *, corrected=None, **ctx) -> None:
       exc            the caught exception (or a short reason string) — formatted into the diagnosis.
       corrected      the belt/lever/floor that auto-corrected the fault (drives the disposition +
                      the ``lever`` field), or None ⇒ ``uncorrected``.
+      outcome        ORW-1470: one of ``SOFT_FAIL_OUTCOMES`` (anything else is ignored): whether the step was
+                     retried-and-fixed, is on the retry list behind a substitute, or gave up at its cap. It is written
+                     into the diagnosis and the overseer entry; the last two are OPEN faults.
       ctx            extra Vault-free scalars folded into the diagnosis (pass ``user=`` to key the
-                     overseer entry to a user).
+                     overseer entry to a user; ``item=`` names the houseguest/photo the failure is about).
     """
     try:
         if isinstance(exc, BaseException):
@@ -229,6 +252,11 @@ def record_soft_failure(anomaly_class, exc, *, corrected=None, **ctx) -> None:
     disposition = (f"{SOFT_FAIL_AUTOCORRECTED} by {corrected}"
                    if corrected else SOFT_FAIL_UNCORRECTED)
     user = ctx.pop("user", None) if ctx else None
+    if outcome not in SOFT_FAIL_OUTCOMES:
+        outcome = None
+    item = ctx.get("item") if ctx else None
+    if outcome:
+        disposition += f"; {outcome}"
     ctx_txt = ""
     if ctx:
         try:
@@ -247,7 +275,7 @@ def record_soft_failure(anomaly_class, exc, *, corrected=None, **ctx) -> None:
         pass
     try:
         record_overseer("anomaly", anomaly_class, diagnosis,
-                        lever=corrected, ok=False, user=user)
+                        lever=corrected, ok=False, user=user, outcome=outcome, item=item)
     except Exception as _rec_err:
         # The RED health-event write failed — but the WARN above already surfaced the diagnosis,
         # so this is NOT the silent-fail #1599 bans. Note the telemetry-write failure at DEBUG.

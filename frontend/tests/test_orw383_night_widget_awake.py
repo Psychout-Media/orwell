@@ -65,7 +65,14 @@ def test_widget_lists_who_is_awake_and_follows_the_night():
             for i in range(len(STATES)):
                 cur["i"] = i
                 pg.evaluate("() => window.dispatchEvent(new CustomEvent('orwell:gamechanged'))")
-                pg.wait_for_timeout(1200)
+                # ORW-1507: wait for the widget to show THIS snapshot's time of day (a fixed 1.2 s read the previous one on a loaded runner);
+                # on a timeout it falls through and the assertions below report what the widget showed.
+                label = {"evening": "Evening", "night": "Night", "morning": "Morning"}[STATES[i]["timeOfDay"]]
+                try:
+                    pg.wait_for_function("(l) => ((document.getElementById('orwell-night') || {}).innerText || '').includes(l)", arg=label, timeout=15000)
+                except Exception:
+                    pass
+                pg.wait_for_timeout(200)
                 seen.append(pg.evaluate("() => (document.getElementById('orwell-night') || {}).innerText || ''"))
             br.close()
     finally:

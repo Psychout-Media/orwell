@@ -137,17 +137,19 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts_from_env(o
 app.add_middleware(SecurityHeadersMiddleware)
 
 
-# ========= REQUEST TIMEOUT (FALLBACK FOR HUNG HANDLERS) =========
-# If a single request takes longer than REQUEST_HARD_TIMEOUT, abort it and
-# return 504 instead of holding the event loop hostage. Whitelisted paths
-# (streaming, long-running shell exec, research) are exempt because they
-# legitimately stay open. Without this, a single hung subprocess.run or
-# missing-timeout httpx call locks up the entire server for everyone.
+# ========= REQUEST LIMIT (ORW-1472: never an error for work that finished) =========
+# After REQUEST_HARD_TIMEOUT seconds with no answer started, the request is answered 202 + X-Orwell-Pending
+# and the handler KEEPS RUNNING (the old limit only stopped waiting: the handler ran on and its real answer
+# was replaced by a 504). The finished answer is held and
+# GET /api/request-result/<token> hands it over; static/js/orwellPendingResult.js polls it for the page.
+# A handler still running at REQUEST_HANDLER_CEILING is stopped and recorded (record_soft_failure), and the
+# poll says so. A repeat carrying X-Orwell-Request-Id never runs the handler twice. See src/request_limit.py.
+# Whitelisted paths (streaming, long-running shell exec, research) are exempt because they legitimately stay open.
 import asyncio as _asyncio
-from starlette.middleware.base import BaseHTTPMiddleware as _BaseHTTPMiddleware
-from starlette.responses import JSONResponse as _JSONResponse
+from src.request_limit import RequestLimitMiddleware as _RequestLimitMiddleware
 
 REQUEST_HARD_TIMEOUT = float(os.getenv("REQUEST_HARD_TIMEOUT", "45"))
+REQUEST_HANDLER_CEILING = float(os.getenv("REQUEST_HANDLER_CEILING", "600"))
 _TIMEOUT_EXEMPT_PREFIXES = (
     "/api/chat",            # streaming
     "/api/shell/stream",    # SSE
@@ -166,23 +168,17 @@ _TIMEOUT_EXEMPT_PREFIXES = (
     # the browser; letting it run to completion is the whole point.
     "/api/orwell/prewarm-cast",
 )
-
-
-class _RequestTimeoutMiddleware(_BaseHTTPMiddleware):
-    async def dispatch(self, request, call_next):
-        path = request.url.path or ""
-        if any(path.startswith(p) for p in _TIMEOUT_EXEMPT_PREFIXES):
-            return await call_next(request)
-        try:
-            return await _asyncio.wait_for(call_next(request), timeout=REQUEST_HARD_TIMEOUT)
-        except _asyncio.TimeoutError:
-            return _JSONResponse(
-                {"detail": f"Request exceeded {REQUEST_HARD_TIMEOUT:.0f}s timeout"},
-                status_code=504,
-            )
-
-
-app.add_middleware(_RequestTimeoutMiddleware)
+# Routes whose repeat after a FAILED run (a hang stopped at the ceiling) is safe by their own code, so the page retries them:
+# the decision carries the card's idempotency key (the engine replays a duplicate verbatim), the cast-photo and conclude-season
+# calls are idempotent by design, and the studio generate buys nothing for a repeated request id (ORW-1455/1463).
+_RETRY_SAFE_AFTER_FAILURE = (
+    "/api/orwell/decision",
+    "/api/orwell/casting/photo",
+    "/api/orwell/conclude-season",
+    "/api/orwell/portrait/studio/generate",
+)
+app.add_middleware(_RequestLimitMiddleware, limit=REQUEST_HARD_TIMEOUT, ceiling=REQUEST_HANDLER_CEILING,
+                   exempt_prefixes=_TIMEOUT_EXEMPT_PREFIXES, retry_safe_paths=_RETRY_SAFE_AFTER_FAILURE)
 
 # ========= AUTH =========
 from routes.auth_routes import setup_auth_routes, SESSION_COOKIE
@@ -229,6 +225,8 @@ if AUTH_ENABLED:
         # sends every other caller to require_admin; owner ids, ages, counts and machine words, never game or cast content.
         "/api/admin/season-holds",
         "/api/admin/provider-credit",
+        # ORW-1470: casting steps still open (substitute in place, retry pending or gave up), for the doctor. Direct loopback only, else require_admin; kinds, ids and counts.
+        "/api/admin/cast-open-faults",
         # ORW-396: the client failure beacon (POST) promises "always 204": it must work logged-out (login page / expired session).
         # Already per-client rate-limited and field-capped in the handler; it logs three clipped strings and touches no game data.
         "/api/orwell/fe-report",
@@ -682,6 +680,10 @@ app.include_router(setup_workspace_routes())
 # Big Brother game (orwell engine bridge): onboarding + in-character chat.
 from routes.orwell_routes import setup_orwell_routes
 app.include_router(setup_orwell_routes())
+
+# /play: the new React front end, served beside the classic UI (own routes only; no shared state).
+from routes.play_routes import setup_play_routes
+app.include_router(setup_play_routes())
 
 # Multi-platform gateway (feature 0072): lets a player reach their game from messaging
 # platforms (Telegram, etc.) over the Vault-free MCP player channel.
@@ -1191,6 +1193,11 @@ app.router.lifespan_context = _lifespan
 async def _startup_event():
     global upload_cleanup_task
     logger.info("Application starting up...")
+    try:  # ORW-1247: the deployed world-first state, readable from the journal (a boolean and its source only, never a value)
+        from src.settings import world_first_startup_line as _wf_line
+        logger.info(_wf_line())
+    except Exception:  # failsoft-ok: a log line must never block startup
+        pass
     try:  # ORW-1461: log the code that holds the event loop when any stall passes 250 ms
         from src import loop_lag_guard as _llg
         _llg.start()
@@ -1261,6 +1268,14 @@ async def _startup_event():
             _startup_tasks.append(_resume_task)
     except Exception as _e:  # failsoft-ok: resume is recovery bookkeeping, never a startup blocker
         logger.warning("season-start checklist resume skipped: %s", _e)
+    # ORW-1470: the casting retry list (items whose real step has not yet succeeded; survives a restart) is drained on its own schedule.
+    try:
+        from src import orwell_retry_policy
+        _rp_task = orwell_retry_policy.start_worker()
+        if _rp_task is not None:
+            _startup_tasks.append(_rp_task)
+    except Exception as _e:  # failsoft-ok: a worker that did not start is reported on the next line and never blocks startup
+        logger.warning("casting retry worker not started: %s", _e)
     # Always-on monitor that auto-continues the agent when a background bash
     # job (#!bg) finishes — re-invokes the turn with the job output.
     try:
@@ -1273,6 +1288,11 @@ async def _startup_event():
         _startup_tasks.append(asyncio.create_task(reading_corpus_run.watch_ops_flag()))
     except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
         logger.warning("Failed to start the reading-corpus ops watcher: %s", _e)
+    try:  # ORW-1249 C.2: the ops-file trigger for the fact judge's measurement (no admin login; the app runs it with its own config)
+        from src import one_check_judge_run
+        _startup_tasks.append(asyncio.create_task(one_check_judge_run.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the fact-judge ops watcher: %s", _e)
     try:  # ORW-1019: the hourly read-only provider balance check (warns under the configured line)
         from src import orwell_provider_balance
         _startup_tasks.append(asyncio.create_task(orwell_provider_balance.run_forever()))
@@ -1577,6 +1597,12 @@ async def _shutdown_event():
     try:  # ORW-954: flush the pacing counters (the entrance cadence) now - the debounced turn-end save may still be waiting on its timer
         from src import belt_state_persist as _bsp_shutdown
         _bsp_shutdown.save_now()
+    except Exception:  # failsoft-ok: best-effort durability
+        pass
+    try:  # ORW-1508: write any retry-list snapshot still pending on the writer thread. uvicorn re-raises SIGTERM after its graceful shutdown with the
+        # default handler back in place, so the process dies by the signal and atexit never runs; this hook is the flush the service's stop gets.
+        from src import orwell_retry_policy as _rp_shutdown
+        await asyncio.to_thread(_rp_shutdown.flush)
     except Exception:  # failsoft-ok: best-effort durability
         pass
     if upload_cleanup_task:

@@ -39,6 +39,7 @@ GAP_S = 15.0
 TICK_S = 5.0
 RETRY_WAITS_S = (5 * 60.0, 15 * 60.0, 45 * 60.0)
 RETRY_STEADY_S = 2 * 60 * 60.0
+RETRY_CAP = 8  # ORW-1485 (PU1): the named cap on one face's failed upgrades per scan; reaching it is recorded as gave-up-at-cap (the old photo stays; a restart re-scans)
 
 # per safe-user state: {"sig", "armed_at", "next_ok_at", "fails": {sid: n}, "retry_at": {sid: ts},
 #                       "started_at", "done": int, "failed": int, "sheets": {sid: fields}}
@@ -268,6 +269,8 @@ async def upgrade_tick(user, *, now: Optional[float] = None) -> str:
     if st["sig"] != sig:  # first sight, or a different season was loaded: restart the quiet window
         st.update(sig=sig, armed_at=now, next_ok_at=0.0, fails={}, retry_at={}, started_at=None,
                   done=0, failed=0, rate_limited=False, sheets={})
+    # ORW-1490: unverified photos dealt before the re-check existed get their check facts from the card, then join the re-check
+    await P.seed_legacy_rechecks(user, state.get("house") if isinstance(state.get("house"), list) else [])
     cands = stale_candidates(user, state, P.load_manifest(user))
     if not cands:
         if st["started_at"] is not None:  # this season's upgrade just finished: one line with its cost
@@ -338,7 +341,14 @@ def _note_failure(user, safe: str, sid: str, st: dict, now: float, gap: float, e
         return
     n = st["fails"].get(sid, 0) + 1
     st["fails"][sid] = n
-    st["retry_at"][sid] = now + retry_wait_s(n)
+    st["retry_at"][sid] = now + retry_wait_s(n) if n < RETRY_CAP else float("inf")
+    if n == RETRY_CAP:
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("portrait-upgrade:gave-up", f"the portrait upgrade for {sid} failed {n} times; the old photo stays until the next scan",
+                                          corrected="old-photo-kept", outcome=log_rings.OUTCOME_GAVE_UP, user=user, item=sid)
+        except Exception:  # failsoft-ok: the health record must never break the sweep
+            pass
     st["failed"] += 1
     st["next_ok_at"] = now + gap
     if P.is_rate_limited(reason):  # ORW-378: the rest of this season's upgrade goes one at a time
@@ -379,6 +389,12 @@ async def upgrade_once() -> dict:
         except Exception as e:  # failsoft-ok: best-effort-enrichment (one user's trouble never starves another)
             logger.info("[portrait-upgrade] tick for %s failed: %s", safe, e)
             out[safe] = "error"
+            try:  # ORW-1485 (PU4): a tick that raised is on the record (the next sweep is its retry), not only in the log
+                from src import log_rings
+                log_rings.record_soft_failure("portrait-upgrade:tick-failed", f"the upgrade tick raised {type(e).__name__}; the next sweep tries again",
+                                              corrected="next-sweep", outcome=log_rings.OUTCOME_PENDING, user=raw)
+            except Exception:  # failsoft-ok: the health record must never break the sweep
+                pass
     return out
 
 
@@ -391,6 +407,12 @@ async def _loop() -> None:
             raise
         except Exception as e:  # pragma: no cover - failsoft-ok: loop keepalive
             logger.info("[portrait-upgrade] sweep error: %s", e)
+            try:  # ORW-1485 (PU4)
+                from src import log_rings
+                log_rings.record_soft_failure("portrait-upgrade:sweep-failed", f"the upgrade sweep raised {type(e).__name__}; the loop tries again next tick",
+                                              corrected="next-tick", outcome=log_rings.OUTCOME_PENDING)
+            except Exception:  # failsoft-ok
+                pass
 
 
 def ensure_upgrader_started() -> bool:

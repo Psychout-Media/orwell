@@ -178,14 +178,63 @@ def _note_image_budget_skip(user: Optional[str], houseguest_id: str) -> None:
             f"per-turn image budget ({IMAGE_BEAT_PER_TURN_CAP}) exhausted; skipped recordImageBeat "
             f"for {_safe_id(houseguest_id)} to avoid an EngineRefusal",
             corrected="image-budget-precheck",
+            outcome=log_rings.OUTCOME_PENDING,  # ORW-1485 (PG10): the beat is parked and the sweep records it on a later turn
             user=user,
         )
     except Exception:  # pragma: no cover — failsoft-ok: recorder-self (health logging must never break the run)
         pass
 
 
-def _note_generation_failure(user: Optional[str], houseguest_id: str, reason: str,
-                             *, corrected: str = "placeholder-fallback") -> None:
+PORTRAIT_KIND = "portrait"  # ORW-1485: the retry-list kind for a face that has no photo yet (the handler is `_redo_portrait` below)
+
+
+def _portrait_pending(user: Optional[str], houseguest_id: str, step: str, why: str) -> None:
+    """ORW-1485 (PG4-PG8, PG11): a face with no photo goes on the PERSISTED retry list (growing waits with jitter, a named cap) and the record says substitute-in-place-retry-pending: the
+    initials placeholder stands until the real photo lands. Survives a restart (the in-memory slots did not). Never raises."""
+    try:
+        from src import orwell_retry_policy as _RP
+        if portrait_file(user, houseguest_id) is not None:
+            # ORW-1485 (PU1): a face that already has a photo (an upgrade re-shoot that failed) keeps it; the upgrader's own growing-wait timer asks again, so this is a record, not a list item
+            from src import log_rings
+            log_rings.record_soft_failure(step, why, corrected="old-photo-kept", outcome=log_rings.OUTCOME_PENDING, user=user, item=_safe_id(str(houseguest_id)))
+            return
+        _RP.defer_now(step, why, kind=PORTRAIT_KIND, owner=user, item=_safe_id(str(houseguest_id)), substitute="initials-placeholder")
+    except Exception as e:  # failsoft-ok: the list is recovery bookkeeping; the caller's own log line already named the failure
+        logger.info("[portraits] could not list %s for retry: %s", _safe_id(str(houseguest_id)), type(e).__name__)
+
+
+def _run_failed(user: Optional[str], step: str, err: Exception, ids) -> None:
+    """ORW-1485 (PG11): a whole generation or backfill run raised. Every face it was about to shoot goes on the persisted retry list (one record each, retry-pending); never raises."""
+    for hid in ids or []:
+        if hid:
+            _portrait_pending(user, str(hid), step, f"the portrait run raised {type(err).__name__}; the placeholder stands and the retry list asks again")
+
+
+async def _redo_portrait(owner, hid, payload) -> None:
+    """ORW-1485: the retry-list handler. The real step is the standard backfill funnel for that one houseguest. Returns when the photo is on file (the worker records retried-and-fixed);
+    raises RetryFailure while it is still missing (growing waits, then gave-up-at-cap); Obsolete when no game runs or the card no longer needs a photo."""
+    from src import orwell_engine
+    state = await orwell_engine.get_game_state(user=owner)
+    if not isinstance(state, dict) or state.get("started") is False:
+        raise __import__("src.orwell_retry_policy", fromlist=["Obsolete"]).Obsolete()
+    if portrait_file(owner, hid) is not None:
+        return
+    from src.orwell_retry_policy import RetryFailure
+    if image_gen_disabled():
+        raise RetryFailure("image-gen-disabled")
+    await backfill_missing([hid], owner)
+    if portrait_file(owner, hid) is None:
+        raise RetryFailure("still-no-photo:" + str(last_gen_error_class(owner, hid) or "unknown")[:30])
+
+
+try:
+    from src import orwell_retry_policy as _RP0
+    _RP0.register_handler(PORTRAIT_KIND, _redo_portrait)
+except Exception:  # failsoft-ok: a registration failure leaves the item listed; the worker names "no-handler" for it
+    pass
+
+
+def _note_generation_failure(user: Optional[str], houseguest_id: str, reason: str) -> None:
     """#1599: a portrait generation / persist FAILURE was the ORIGINAL silent-fail trigger — a
     houseguest quietly ends up with the initials placeholder. Record a RED-eligible health event so
     the failure shows RED on /admin/status (annotated auto-corrected: the placeholder floor stands),
@@ -199,14 +248,8 @@ def _note_generation_failure(user: Optional[str], houseguest_id: str, reason: st
     if is_billing_error(reason):
         _record_billing_soft_failure(user)
         return
-    try:
-        from src import log_rings
-        log_rings.record_soft_failure(
-            "portraits:generation-failed",
-            f"portrait generation failed for {_safe_id(houseguest_id)}: {reason}",
-            corrected=corrected, user=user)
-    except Exception:  # pragma: no cover — failsoft-ok: recorder-self (health logging must never break the run)
-        pass
+    _portrait_pending(user, houseguest_id, "portraits:generation-failed",
+                      f"portrait generation failed for {_safe_id(houseguest_id)}: {reason}; the placeholder stands and the retry list asks again")  # ORW-1485 (PG7, PG11)
 
 # ── L17 distinctness: detect look-alike faces and regenerate the offenders ─────────────────
 # After the full cast generates, an automated pass scores how SIMILAR each houseguest's portrait
@@ -655,15 +698,38 @@ def season_image_budget(user: Optional[str] = None) -> int:
     return max(0, min(200, n))
 
 
+def _bookkeeping(what: str, fn, user: Optional[str], *, default=None):
+    """ORW-1485 (PG14): a bookkeeping step (the season lookup, the cast epoch, the version stamp, the cost ledger) is tried TWICE; a step still failing is recorded as an open fault naming the step
+    (once per step per process), never swallowed silently, and `default` stands. Never raises."""
+    err = None
+    for _ in range(2):
+        try:
+            return fn()
+        except Exception as e:  # failsoft-ok: retried once, then recorded below
+            err = e
+    if what not in _BOOKKEEPING_SEEN:
+        _BOOKKEEPING_SEEN.add(what)
+        logger.warning("[portraits] bookkeeping step %s failed twice: %s", what, type(err).__name__)
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure(f"portraits:bookkeeping:{what}", f"the {what} step failed twice ({type(err).__name__}); the fallback stands",
+                                          corrected="bookkeeping-fallback", outcome=log_rings.OUTCOME_GAVE_UP, user=user)
+        except Exception:  # failsoft-ok: the record must never break a portrait
+            pass
+    return default
+
+
+_BOOKKEEPING_SEEN: set = set()
+
+
 def _photo_season(user: Optional[str]) -> str:
     """The season the photo ledger counts against: the engine seed the cast warm recorded, else the cast epoch."""
-    try:
+    def _season():
         from src import orwell_warm_ledger
-        s = orwell_warm_ledger.season(user)
-        if s:
-            return s
-    except Exception:  # failsoft-ok: fall back to the cast epoch
-        pass
+        return orwell_warm_ledger.season(user)
+    s = _bookkeeping("photo-season", _season, user)  # ORW-1485 (PG14): tried twice and recorded; the cast epoch stands meanwhile
+    if s:
+        return s
     return "epoch:" + str(_load_cast_epoch(user) or "none")
 
 
@@ -704,7 +770,7 @@ def _photo_admit(user: Optional[str]) -> Optional[str]:
         try:
             from src import log_rings
             log_rings.record_soft_failure("portraits:season-budget", f"{led['count']} of {led['budget']} cast photos used",
-                                          corrected="kept-existing-photos", user=user)
+                                          corrected="kept-existing-photos", outcome=log_rings.OUTCOME_GAVE_UP, user=user)  # ORW-1485 (PG4): a spent season budget is final for this season, named as such
         except Exception:  # failsoft-ok: the health record must never break the portrait run
             pass
         return "season-budget"
@@ -1090,10 +1156,7 @@ def _ensure_cast_epoch(user: Optional[str]) -> str:
     ep = _load_cast_epoch(user)
     if not ep:
         ep = secrets.token_hex(4)
-        try:
-            _save_cast_epoch(user, ep)
-        except OSError as e:
-            logger.info("[portraits] could not persist cast epoch for %s: %s", _safe_user(user), e)
+        _bookkeeping("cast-epoch", lambda: _save_cast_epoch(user, ep), user)  # ORW-1485 (PG14): the epoch not persisting is a recorded fault, not a log line
     return ep
 
 
@@ -1672,13 +1735,12 @@ async def _generate_via_openrouter_images(client, base_url: str, model_id: str, 
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         cost = usage.get("cost")
         _note_gen_cost(cost)
-        try:
+        def _ledger():
             from src import orwell_token_ledger
             orwell_token_ledger.record_turn(user, call_class="portrait",
                                             output_tokens=usage.get("completion_tokens") or 0,
                                             cost=cost or 0.0, provider="openrouter")
-        except Exception:  # failsoft-ok: observability (ledgering must never fail a portrait)
-            pass
+        _bookkeeping("cost-ledger", _ledger, user)  # ORW-1485 (PG14): ledgering never fails a portrait, and a failure is recorded
         logger.info("[portraits] gpt-image %s cost %s for %s", model_id, cost, _hid_tag())
         _note_gen_provider(model_id, "gpt-image")
         return png
@@ -2293,10 +2355,7 @@ def _stamp_version_one(user: Optional[str], sid: str) -> None:
     if isinstance(stored, dict) and "promptVersion" not in stored:
         stored["promptVersion"] = 1
         manifest[sid] = stored
-        try:
-            _save_manifest(user, manifest)
-        except Exception as e:  # failsoft-ok: best-effort-metadata (ORW-437: a legacy-entry stamp must never stop the cast run)
-            logger.info("[portraits] version-1 stamp not saved: %s", type(e).__name__)
+        _bookkeeping("version-stamp", lambda: _save_manifest(user, manifest), user)  # ORW-1485 (PG14): a legacy-entry stamp never stops the cast run, and a failing one is recorded
 
 
 # ORW-431 D: a photo whose check still fails after the one re-shoot is kept (the one with fewer problem codes) and
@@ -2415,6 +2474,149 @@ def _photo_spent_retry(user: Optional[str], sid: str, fingerprint: Optional[str]
     orwell_warm_ledger.update_photos(user, _photo_season(user), _f)
 
 
+# ── ORW-1490 part 1: photos of a season already dealt ───────────────────────────────────────────────────────────
+# A photo stored before ORW-1456 that is marked unverified has no stored check facts, so the re-check above never sees it.
+# Its facts are built the way the check builds them for a new photo: from the houseguest's portrait prompt as it stands
+# (the engine's public, Vault-free prompt, plus the cached photo brief when briefs are on), parsed by the same
+# `facts_from_prompt`. Only when that prompt still describes the stored photo (the same look fingerprint); a photo whose
+# card changed since is the staleness heal's, and is recorded as such. Then it joins the re-check queue with its waits.
+RECHECK_REPORT_FILE = "_recheck_report.json"
+SEED_WAITS_S = (300.0, 900.0, 2700.0)
+SEED_STEADY_S = 7200.0
+
+
+def _turn_open(user: Optional[str]) -> bool:
+    """A live game turn is running for this user (the ORW-435 turn window): the re-check waits for it to close."""
+    try:
+        from src import orwell_sync_ledger
+        return orwell_sync_ledger.turn_open(user)
+    except Exception:  # failsoft-ok: expected-empty (no ledger means no open turn)
+        return False
+
+
+def recheck_report(user: Optional[str]) -> dict:
+    """{photo id: the last re-check outcome}: queued, passed, failed, retry-owed, no-verdict, superseded or cannot (with why)."""
+    try:
+        d = json.loads((user_portrait_dir(user) / RECHECK_REPORT_FILE).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:  # failsoft-ok: expected-empty (no report yet)
+        return {}
+
+
+def _note_recheck(user: Optional[str], sid: str, outcome: str, **detail) -> None:
+    """Record one re-check outcome per photo (rule codes and counts only, never prompt or card text). Never raises."""
+    try:
+        rep = recheck_report(user)
+        rep[str(sid)] = {"outcome": outcome, "at": round(time.time(), 3), **{k: v for k, v in detail.items() if v is not None}}
+        d = user_portrait_dir(user)
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = d / f".{RECHECK_REPORT_FILE}.{secrets.token_hex(4)}.tmp"
+        tmp.write_text(json.dumps(rep, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, d / RECHECK_REPORT_FILE)
+        if outcome == "cannot":
+            logger.info("[portraits] re-check of %s cannot run: %s", sid, detail.get("why"))
+    except Exception as e:  # failsoft-ok: observability (the manifest record stands)
+        logger.info("[portraits] re-check report not written: %s", type(e).__name__)
+
+
+def legacy_recheck_ids(manifest: dict, now: Optional[float] = None) -> list:
+    """Unverified photos with no stored check facts (made before ORW-1456) whose next attempt is due."""
+    now = time.time() if now is None else now
+    out = []
+    for k, e in (manifest or {}).items():
+        if (not isinstance(e, dict) or e.get("checkUnverified") is not True or isinstance(e.get("recheck"), dict)
+                or e.get("source") == "upload" or str(k) == PLAYER_PORTRAIT_ID):
+            continue
+        seed = e.get("recheckSeed") if isinstance(e.get("recheckSeed"), dict) else {}
+        try:
+            at = float(seed.get("nextAt") or 0)
+        except (TypeError, ValueError):
+            at = 0.0
+        if at <= now:
+            out.append(str(k))
+    return sorted(out)
+
+
+def _seed_wait_s(tries: int) -> float:
+    return SEED_WAITS_S[tries - 1] if 1 <= tries <= len(SEED_WAITS_S) else SEED_STEADY_S
+
+
+def _seed_failed(user: Optional[str], sid: str, why: str, now: Optional[float]) -> None:
+    manifest = load_manifest(user)
+    cur = manifest.get(sid)
+    if not isinstance(cur, dict):
+        return
+    tries = int((cur.get("recheckSeed") or {}).get("tries") or 0) + 1 if isinstance(cur.get("recheckSeed"), dict) else 1
+    t = time.time() if now is None else now
+    cur["recheckSeed"] = {"tries": tries, "nextAt": round(t + _seed_wait_s(tries), 3), "why": why}
+    _save_manifest(user, manifest)
+    _note_recheck(user, sid, "cannot", why=why, tries=tries)
+
+
+async def seed_legacy_rechecks(user: Optional[str], house: list, *, now: Optional[float] = None, limit: int = 1) -> list:
+    """Queue up to `limit` unverified photos that have no stored facts: facts from the card as it stands, then the
+    re-check above judges them. `house` is the engine's roster (ids map the stored photo to its houseguest). Returns
+    [(id, 'queued' | 'cannot')]. Off the request path; waits while a turn or a cast generation runs. Never raises."""
+    out = []
+    try:
+        from src import orwell_engine
+        from src import orwell_portrait_check as C
+        if image_gen_disabled() or not C.check_enabled(user) or _generation_running(user) or _turn_open(user):
+            return out
+        ids = {_safe_id(str(h.get("id"))): str(h.get("id")) for h in (house or []) if isinstance(h, dict) and h.get("id")}
+        for sid in legacy_recheck_ids(load_manifest(user), now)[:max(0, limit)]:
+            hid = ids.get(sid)
+            if hid is None:
+                _seed_failed(user, sid, "not-in-the-house", now)
+                out.append((sid, "cannot"))
+                continue
+            try:
+                pp = await orwell_engine.get_portrait_prompt(hid, user=user)
+            except Exception as e:  # failsoft-ok: retried-later (recorded below with a growing wait)
+                pp, why = None, f"prompt-read-failed:{type(e).__name__}"
+            else:
+                why = "no-prompt"
+            if isinstance(pp, dict) and pp.get("prompt"):
+                try:
+                    from src import orwell_photo_brief as B
+                    if B.brief_enabled(user):  # one prompt at a time never authors a brief: only a cached one applies
+                        pp = (await B.apply_briefs([{"houseguestId": hid, **pp}], user) or [pp])[0]
+                except Exception as e:  # failsoft-ok: the engine's own prompt stands (the photo brief is enrichment)
+                    logger.info("[portraits] photo brief not applied for the re-check of %s: %s", sid, type(e).__name__)
+            if not (isinstance(pp, dict) and pp.get("prompt")):
+                _seed_failed(user, sid, why, now)
+                out.append((sid, "cannot"))
+                continue
+            entry = load_manifest(user).get(sid) or {}
+            fp_now = _look_fingerprint({**pp, "prompt": str(pp.get("enginePrompt") or pp["prompt"])})
+            if entry.get("fingerprint") and fp_now and entry.get("fingerprint") != fp_now:
+                _seed_failed(user, sid, "card-changed-since-the-photo", now)   # the staleness heal re-shoots it
+                out.append((sid, "cannot"))
+                continue
+            facts = C.facts_from_prompt(str(pp["prompt"]))
+            if not facts:
+                _seed_failed(user, sid, "no-facts-in-the-prompt", now)
+                out.append((sid, "cannot"))
+                continue
+            rec = photo_ledger(user)["npcs"].get(sid)
+            reshot = isinstance(rec, dict) and int(rec.get("shots") or 0) >= SHOTS_PER_LOOK
+            manifest = load_manifest(user)   # read-modify-write with no await in between
+            cur = manifest.get(sid)
+            if not isinstance(cur, dict) or cur.get("file") != entry.get("file") or isinstance(cur.get("recheck"), dict):
+                continue
+            rc = _recheck_record({"facts": facts, "reshot": reshot})
+            rc["nextAt"] = round(time.time() if now is None else now, 3)   # due at once: it has waited since the season was dealt
+            rc["from"] = "card"
+            cur["recheck"] = rc
+            cur.pop("recheckSeed", None)
+            _save_manifest(user, manifest)
+            _note_recheck(user, sid, "queued", source="card", reshot=reshot)
+            out.append((sid, "queued"))
+    except Exception as e:  # failsoft-ok: retried-later (the next upgrader tick tries again)
+        logger.info("[portraits] re-check seeding skipped: %s", type(e).__name__)
+    return out
+
+
 async def recheck_unverified(user: Optional[str], *, now: Optional[float] = None, limit: int = 1) -> list:
     """Look again at up to `limit` photos whose check gave no verdict and whose wait is over. Waits while a cast
     generation runs for this user (the burst that made the check time out). Returns [(id, outcome)], where outcome is
@@ -2422,7 +2624,7 @@ async def recheck_unverified(user: Optional[str], *, now: Optional[float] = None
     out = []
     try:
         from src import orwell_portrait_check as C
-        if image_gen_disabled() or not C.check_enabled(user) or _generation_running(user):
+        if image_gen_disabled() or not C.check_enabled(user) or _generation_running(user) or _turn_open(user):
             return out
         for sid in recheck_due_ids(load_manifest(user), now)[:max(0, limit)]:
             entry = load_manifest(user).get(sid) or {}
@@ -2431,6 +2633,16 @@ async def recheck_unverified(user: Optional[str], *, now: Optional[float] = None
             try:
                 png = await asyncio.to_thread(path.read_bytes)
             except OSError:
+                # ORW-1490: never a silent skip; the photo stays queued with a growing wait
+                manifest = load_manifest(user)
+                cur = manifest.get(sid)
+                if isinstance(cur, dict) and isinstance(cur.get("recheck"), dict):
+                    tries = int(cur["recheck"].get("tries") or 0) + 1
+                    t = time.time() if now is None else now
+                    cur["recheck"] = {**cur["recheck"], "tries": tries, "nextAt": round(t + recheck_wait_s(tries), 3)}
+                    _save_manifest(user, manifest)
+                _note_recheck(user, sid, "cannot", why="photo-file-unreadable")
+                out.append((sid, "cannot"))
                 continue
             verdict = await C.check_portrait(png, dict(rc.get("facts") or {}), user)
             if verdict is not None and C.has_border(png) and "frame-or-border" not in verdict["problems"]:
@@ -2440,6 +2652,7 @@ async def recheck_unverified(user: Optional[str], *, now: Optional[float] = None
             cur = manifest.get(sid)
             if (not isinstance(cur, dict) or not isinstance(cur.get("recheck"), dict)
                     or cur.get("file") != entry.get("file") or cur.get("fingerprint") != entry.get("fingerprint")):
+                _note_recheck(user, sid, "superseded", why="the photo was replaced while it was looked at")
                 continue
             t = time.time() if now is None else now
             if verdict is None:
@@ -2447,6 +2660,7 @@ async def recheck_unverified(user: Optional[str], *, now: Optional[float] = None
                 cur["recheck"] = {**cur["recheck"], "tries": tries, "nextAt": round(t + recheck_wait_s(tries), 3)}
                 _save_manifest(user, manifest)
                 logger.info("[portraits] re-check of %s gave no verdict again (look %d): next in %.0f s", sid, tries + 1, recheck_wait_s(tries))
+                _note_recheck(user, sid, "no-verdict", tries=tries)
                 out.append((sid, "no-verdict"))
                 continue
             cur.pop("checkUnverified", None)
@@ -2469,6 +2683,7 @@ async def recheck_unverified(user: Optional[str], *, now: Optional[float] = None
                 _photo_settled(user, sid, cur.get("fingerprint"), cur["check"])
             except Exception as e:  # failsoft-ok: best-effort-persistence
                 logger.info("[portraits] photo ledger not settled: %s", e)
+            _note_recheck(user, sid, outcome, problems=list(verdict["problems"]))
             out.append((sid, outcome))
     except Exception as e:  # failsoft-ok: retried-later (the photo keeps its unverified mark and its next look)
         logger.info("[portraits] re-check skipped: %s", type(e).__name__)
@@ -3193,8 +3408,13 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
         from src import orwell_photo_brief as _PB
         if _PB.brief_enabled(user) and isinstance(prompts, list) and prompts:
             prompts = await _PB.apply_briefs(prompts, user)
-    except Exception as e:  # failsoft-ok: best-effort-enrichment (the engine's own prompts stand)
+    except Exception as e:  # failsoft-ok: the engine's own prompts stand; ORW-1484 (PB9): recorded and the cast listed so the briefs are authored again, never a log line alone
         logger.info("[portraits] photo briefs skipped: %s", type(e).__name__)
+        try:
+            from src import orwell_photo_brief as _PB2
+            _PB2.list_unbriefed(user, "photo-brief:caller", f"the brief step could not be run: {type(e).__name__}")
+        except Exception:  # failsoft-ok: the recorder's own WARN carried it
+            pass
     if not isinstance(prompts, list) or not prompts:
         return {"generated": 0, "skipped": 0, "total": 0}
 
@@ -3899,9 +4119,11 @@ async def _record_image_beats(shown: list, user: Optional[str],
             try:
                 from src import log_rings
                 _cls = "portraits:image-budget-refused" if budget_refused else "portraits:image-beat-record-failed"  # ORW-1022: a budget refusal is its own counted class
-                log_rings.record_soft_failure(_cls, e, corrected=("portrait-shown-beat-pending" if budget_refused else "portrait-shown-beat-skipped"), user=user)
+                log_rings.record_soft_failure(_cls, e, corrected=("portrait-shown-beat-pending" if budget_refused else "portrait-shown-beat-parked"), outcome=log_rings.OUTCOME_PENDING, user=user)  # ORW-1485 (PG10): parked, a later drain records it
             except Exception:  # pragma: no cover — failsoft-ok: recorder-self
                 pass
+            if not budget_refused:
+                _defer_image_beats(user, ordered[idx:idx + 1])  # ORW-1485 (PG10): a genuine fault parks the beat too; the next drain tries again
             if budget_refused:
                 # ORW-1216: the engine's cap holds for the rest of this turn, so every later beat of the burst would be refused too
                 # (24 refusals in 9 minutes in production). Keep this beat and the rest PENDING (the sweep records them on later turns) and stop firing.
@@ -3944,10 +4166,10 @@ def kickoff_generation(prompts: list, user: Optional[str]) -> None:
                 logger.info("[portraits] background generation error: %s", e)
                 try:
                     from src import log_rings
-                    log_rings.record_soft_failure("portraits:generation-run-failed", e,
-                                                  corrected="placeholder-floor", user=user)
+                    log_rings.record_soft_failure("portraits:generation-run-failed", e, outcome=log_rings.OUTCOME_PENDING, user=user)  # the whole run is RED-recorded (#1599); the faces below carry the retry
                 except Exception:  # pragma: no cover — failsoft-ok: recorder-self
                     pass
+                _run_failed(user, "portraits:generation-run-failed", e, [(q or {}).get('houseguestId') for q in (prompts or [])])  # ORW-1485 (PG11): the faces of the failed run go on the persisted retry list
 
         task.add_done_callback(_done)
     else:  # pragma: no cover - non-async callers (tests call generate_and_store directly)
@@ -3959,10 +4181,10 @@ def kickoff_generation(prompts: list, user: Optional[str]) -> None:
             logger.info("[portraits] sync generation error: %s", e)
             try:
                 from src import log_rings
-                log_rings.record_soft_failure("portraits:generation-run-failed", e,
-                                              corrected="placeholder-floor", user=user)
+                log_rings.record_soft_failure("portraits:generation-run-failed", e, outcome=log_rings.OUTCOME_PENDING, user=user)  # the whole run is RED-recorded (#1599); the faces below carry the retry
             except Exception:  # pragma: no cover — failsoft-ok: recorder-self
                 pass
+            _run_failed(user, "portraits:generation-run-failed", e, [(q or {}).get('houseguestId') for q in (prompts or [])])  # ORW-1485 (PG11): the faces of the failed run go on the persisted retry list
 
 
 # ── G9 backfill: portraits for seasons that predate 0051 (or whose generation failed) ─────
@@ -4226,6 +4448,7 @@ async def backfill_missing(missing_ids: list, user: Optional[str]) -> dict:
         except Exception as e:  # failsoft-ok: handled-by-terminal (orwell_engine._call already recorded record_io(ok=False) RED for the failed getPortraitPrompt; also logged to the attempt ring — no double-record)
             logger.info("[portraits] backfill prompt fetch failed for %s: %s", hid, e)
             log_attempt(str(hid), False, "prompt-fetch-failed", 0)
+            _portrait_pending(user, str(hid), "portraits:prompt-fetch-failed", f"the portrait prompt for {_safe_id(str(hid))} could not be fetched ({type(e).__name__}); the retry list asks again")  # ORW-1485 (PG8)
             continue
         if isinstance(p, dict) and p.get("prompt"):
             # State changed for the better — re-arm the once-only no-prompt log for this slot.
@@ -4279,10 +4502,10 @@ def kickoff_backfill(missing_ids: list, user: Optional[str], force: bool = False
                 logger.info("[portraits] background backfill error: %s", e)
                 try:
                     from src import log_rings
-                    log_rings.record_soft_failure("portraits:backfill-run-failed", e,
-                                                  corrected="placeholder-floor", user=user)
+                    log_rings.record_soft_failure("portraits:backfill-run-failed", e, outcome=log_rings.OUTCOME_PENDING, user=user)  # the whole run is RED-recorded (#1599); the faces below carry the retry
                 except Exception:  # pragma: no cover — failsoft-ok: recorder-self
                     pass
+                _run_failed(user, "portraits:backfill-run-failed", e, list(missing_ids or []))  # ORW-1485 (PG11): the faces of the failed run go on the persisted retry list
 
         task.add_done_callback(_done)
     else:  # non-async callers (tests drive backfill_missing directly)
@@ -4294,10 +4517,10 @@ def kickoff_backfill(missing_ids: list, user: Optional[str], force: bool = False
             logger.info("[portraits] sync backfill error: %s", e)
             try:
                 from src import log_rings
-                log_rings.record_soft_failure("portraits:backfill-run-failed", e,
-                                              corrected="placeholder-floor", user=user)
+                log_rings.record_soft_failure("portraits:backfill-run-failed", e, outcome=log_rings.OUTCOME_PENDING, user=user)  # the whole run is RED-recorded (#1599); the faces below carry the retry
             except Exception:  # pragma: no cover — failsoft-ok: recorder-self
                 pass
+            _run_failed(user, "portraits:backfill-run-failed", e, list(missing_ids or []))  # ORW-1485 (PG11): the faces of the failed run go on the persisted retry list
     return True
 
 
@@ -4535,6 +4758,12 @@ async def _reconcile_user(user: Optional[str]) -> Optional[dict]:
         if attempts == RECONCILE_MAX_ATTEMPTS:
             logger.info("[portraits] reconciler: gave up on %s for %s after %d failed attempts — "
                         "the roster backfill and the manual lever still work", sid, safe, attempts)
+            try:  # ORW-1485 (PG12): a give-up is on the record, naming the face and the cap
+                from src import log_rings
+                log_rings.record_soft_failure("portraits:reconciler-gave-up", f"the reconciler gave up on {sid} after {attempts} failed attempts",
+                                              corrected="initials-placeholder", outcome=log_rings.OUTCOME_GAVE_UP, user=user, item=sid)
+            except Exception:  # failsoft-ok: the health record must never break the sweep
+                pass
     sidecar[safe] = counters
     _save_reconcile_state(sidecar)
     return {"missing": len(missing), "attempted": len(eligible), "healed": healed}

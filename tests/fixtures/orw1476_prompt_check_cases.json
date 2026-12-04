@@ -1,0 +1,119 @@
+{
+ "note": "ORW-1476: both halves of the prompt check (Python frontend/src/orwell_prompt_check.py, TypeScript src/domain/promptCheck.ts) must find these hits and make these repairs on the table's rules.",
+ "cases": [
+  {
+   "name": "gear vs work shirt",
+   "text": "Wearing short-sleeve navy work shirt, faded gray work pants, brown leather work boots, in their own everyday clothes and never a uniform, scrubs, apron, badge or work gear. Setting: a kitchen. Light: soft. The only person in the frame; no text or logos.",
+   "hits": [
+    "photo-gear-ban-vs-work-clothes"
+   ],
+   "repaired": "Wearing short-sleeve navy work shirt, faded gray work pants, brown leather work boots, in their own everyday clothes and never a uniform, scrubs, apron, badge or safety gear; the work clothes named are their own and show exactly as named, nothing worn over them. Setting: a kitchen. Light: soft. The only person in the frame; no text or logos."
+  },
+  {
+   "name": "gear with plain clothes",
+   "text": "Wearing a grey tee, dark jeans, in their own everyday clothes and never a uniform, scrubs, apron, badge or work gear. Setting: a kitchen. Light: soft. The only person in the frame; no text or logos.",
+   "hits": [],
+   "repaired": "Wearing a grey tee, dark jeans, in their own everyday clothes and never a uniform, scrubs, apron, badge or work gear. Setting: a kitchen. Light: soft. The only person in the frame; no text or logos."
+  },
+  {
+   "name": "gear already narrowed",
+   "text": "Wearing navy work shirt, in their own everyday clothes and never a uniform, scrubs, apron, badge or safety gear; the work clothes named are their own and show exactly as named, nothing worn over them. Setting: a kitchen.",
+   "hits": [],
+   "repaired": "Wearing navy work shirt, in their own everyday clothes and never a uniform, scrubs, apron, badge or safety gear; the work clothes named are their own and show exactly as named, nothing worn over them. Setting: a kitchen."
+  },
+  {
+   "name": "no text vs main street",
+   "text": "Wearing a grey tee. Setting: the main street of Chelan, a hardware store and a bank clock behind. Light: dawn. The moment: a grin. Framing, the same for the whole series: head and shoulders. The only person in the frame; no text or logos.",
+   "hits": [
+    "photo-no-text-vs-signage"
+   ],
+   "repaired": "Wearing a grey tee. Setting: the main street of Chelan, a hardware store and a bank clock behind. Every sign, menu, board and shopfront behind them is plain or turned away, with no readable words or numbers. Light: dawn. The moment: a grin. Framing, the same for the whole series: head and shoulders. The only person in the frame; no text or logos."
+  },
+  {
+   "name": "no text vs plain place",
+   "text": "Wearing a grey tee. Setting: a back garden with a fence. Light: dawn. The moment: a grin. Framing, the same for the whole series: head and shoulders. The only person in the frame; no text or logos.",
+   "hits": [],
+   "repaired": "Wearing a grey tee. Setting: a back garden with a fence. Light: dawn. The moment: a grin. Framing, the same for the whole series: head and shoulders. The only person in the frame; no text or logos."
+  },
+  {
+   "name": "no text vs signage already plain",
+   "text": "Wearing a grey tee. Setting: the main street, a diner. Every sign, menu, board and shopfront behind them is plain or turned away, with no readable words or numbers. Light: dawn. No text or logos.",
+   "hits": [],
+   "repaired": "Wearing a grey tee. Setting: the main street, a diner. Every sign, menu, board and shopfront behind them is plain or turned away, with no readable words or numbers. Light: dawn. No text or logos."
+  },
+  {
+   "name": "brief no text vs shopfront in the frame",
+   "text": "Wearing a grey tee. Setting: the quay. In the frame, theirs: a ferry sign and a rope coil. Light: dusk. No readable signs or text anywhere in the frame.",
+   "hits": [
+    "photo-no-text-vs-signage"
+   ],
+   "repaired": "Wearing a grey tee. Setting: the quay. In the frame, theirs: a ferry sign and a rope coil. Every sign, menu, board and shopfront behind them is plain or turned away, with no readable words or numbers. Light: dusk. No readable signs or text anywhere in the frame."
+  },
+  {
+   "name": "identity quota",
+   "text": "about 40% BIPOC overall; and a spread of ages. Do NOT make a monochrome or quota cast - make it look like a real American crew.",
+   "hits": [
+    "identity-no-quota-vs-share"
+   ],
+   "repaired": "about 40% BIPOC overall; and a spread of ages. Do NOT make a monochrome cast - make it look like a real American crew."
+  },
+  {
+   "name": "identity quota no share",
+   "text": "Do NOT make a monochrome or quota cast - make it look like a real American crew.",
+   "hits": [],
+   "repaired": "Do NOT make a monochrome or quota cast - make it look like a real American crew."
+  },
+  {
+   "name": "identity cap",
+   "text": "MATCH REAL U.S. POPULATION RATES across the WHOLE cast: roughly balanced men and women with at most one nonbinary houseguest; mostly straight.",
+   "hits": [
+    "identity-cap-vs-match-rates"
+   ],
+   "repaired": "MATCH REAL U.S. POPULATION RATES across the WHOLE cast: roughly balanced men and women with usually no nonbinary houseguest (most casts have none; never more than one); mostly straight."
+  },
+  {
+   "name": "cap without match",
+   "text": "Roughly balanced men and women with at most one nonbinary houseguest; mostly straight.",
+   "hits": [],
+   "repaired": "Roughly balanced men and women with at most one nonbinary houseguest; mostly straight."
+  },
+  {
+   "name": "genesis name or role",
+   "text": "write it with NO pronouns and NO gendered words (use the name or the role), NO number of years. Write the identity with NO first name for them (use the role).",
+   "hits": [
+    "genesis-identity-name-vs-no-first-name"
+   ],
+   "repaired": "write it with NO pronouns and NO gendered words (use the role), NO number of years. Write the identity with NO first name for them (use the role)."
+  },
+  {
+   "name": "genesis role only",
+   "text": "write it with NO pronouns and NO gendered words (use the role), NO number of years. Write the identity with NO first name for them (use the role).",
+   "hits": [],
+   "repaired": "write it with NO pronouns and NO gendered words (use the role), NO number of years. Write the identity with NO first name for them (use the role)."
+  },
+  {
+   "name": "brief signature",
+   "text": "signature: when the sheet has a lookSignature, write exactly that; otherwise one object. Anything worn (jewellery, painted nails, a chain, a patch on a sleeve) is part of wear, not an object.\nnext line",
+   "hits": [
+    "brief-signature-exact-vs-worn-not-object"
+   ],
+   "repaired": "signature: when the sheet has a lookSignature, write exactly that; otherwise one object. A signature you choose yourself that is worn (jewellery, painted nails, a chain, a patch on a sleeve) is part of wear, not an object; a lookSignature from the sheet is still written exactly, and then it counts as part of wear.\nnext line"
+  },
+  {
+   "name": "oncamera room",
+   "text": "(3) onCamera: the MOMENT: ONE still moment. It says where they are in the house, how they hold themselves, where they look, and one expression. It names no room of the house (the room of the photo is chosen separately).",
+   "hits": [
+    "oncamera-room-ask-vs-no-room"
+   ],
+   "repaired": "(3) onCamera: the MOMENT: ONE still moment. It says how they hold themselves, where they look, and one expression. It names no room of the house (the room of the photo is chosen separately)."
+  },
+  {
+   "name": "identity concept",
+   "text": "\"identityConcept\": ONE sentence naming who this exact person is, written about the name, gender, age; do not put the person's name in it, and make it one complete phrase.",
+   "hits": [
+    "identity-concept-naming-vs-no-name"
+   ],
+   "repaired": "\"identityConcept\": ONE sentence saying who this exact person is, written about the name, gender, age; do not put the person's name in it, and make it one complete phrase."
+  }
+ ]
+}

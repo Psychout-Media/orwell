@@ -276,8 +276,7 @@
   "input": {
    "text": "The wall clock says eleven at night."
   },
-  "expect": true,
-  "xfail": "ORW-1236"
+  "expect": true
  },
  {
   "id": "er-01",
