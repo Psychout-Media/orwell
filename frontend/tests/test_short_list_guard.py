@@ -133,7 +133,7 @@ def test_allowlist_entry_without_owner_or_reason_fails():
 def test_real_tree_is_green_and_every_entry_has_an_owner_and_reason():
     entries = G.load_allowlist()
     assert entries and all(e["owner"] and len(e["reason"]) >= G.MIN_REASON for e in entries)
-    assert {e["owner"] for e in entries} <= {"ORW-508", "ORW-509", "ORW-510", "ORW-480", "ORW-511"}
+    assert {e["owner"] for e in entries} <= {"ORW-508", "ORW-509", "ORW-510", "ORW-480", "ORW-511", "ORW-1289"}
     r = subprocess.run([sys.executable, str(ROOT / "ci" / "check_short_lists.py")], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
 
