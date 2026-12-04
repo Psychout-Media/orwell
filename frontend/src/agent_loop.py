@@ -1724,6 +1724,13 @@ def _fallback_required_lever_for_phase(phase):
     return "advanceGame" if str(phase or "").lower() in _CLOSED_SET_ADVANCE_PHASES else None
 
 
+def _schedule_owns_advance() -> bool:
+    """ORW-1297 (TC-3.9 slice 2): under world first the game's schedule moves the weekly beats (the pre-resolve of a due beat, before the narrator) and the player's own cards move the rest, so the narrator-advance
+    belts (the advance stall nudge, the silent forced commit, the #1154 wire force of advanceGame, the S1b escalation and its arm) stand down. Measured on the A64 week (test_orw1297_week_on_schedule): the week
+    completes with no belt, and these belts only added 9 wire demands, 4 unconverted-stall arms and 3 untold commits."""
+    return bool(world_first_enabled())
+
+
 def _forced_tool_choice_for_beat(framed_beat_key, turn_tool_names, *, pending_open: bool, required_lever):
     """Return the OpenAI/OpenRouter `tool_choice` to FORCE this round at a catastrophic-miss beat, or
     None to leave the call unconstrained (spontaneous interleaved calling — the default everywhere).
@@ -11784,6 +11791,8 @@ async def _stream_agent_loop_impl(
                 # production and the golden replay is untouched (see _fallback_required_lever_for_phase).
                 if _framed_required_lever is None and _framed_key is not None:
                     _framed_required_lever = _fallback_required_lever_for_phase(_framed_phase_force)
+                if _framed_required_lever == "advanceGame" and _schedule_owns_advance():
+                    _framed_required_lever = None  # ORW-1297: the schedule, not a wire-forced advanceGame, moves the beat
                 # Only force when a required lever is named for the framed beat (no per-turn ENGINE cost on
                 # ordinary social/lull turns — the status read below stays gated behind this). Byte-
                 # identical to the retired `_framed_phase_force in _FORCE_COMP_PHASES | _FORCE_ADVANCE_PHASES`
@@ -11886,7 +11895,7 @@ async def _stream_agent_loop_impl(
         # live game, kill-switch on, advanceGame actually on the wire, a non-rejecter model, and NO open
         # player pending (never override the card, never force submitDecision). One-shot: consumed here
         # whether or not the force is honored, so it never wedges forcing on.
-        if (_forced_tool_choice is None and _is_live_game and all_tool_schemas
+        if (_forced_tool_choice is None and _is_live_game and all_tool_schemas and not _schedule_owns_advance()  # ORW-1297: no S1b force when the schedule owns the advance
                 and bool(get_setting("force_tool_choice_at_beats", True))):
             try:
                 from routes import chat_helpers as _ch_esc
@@ -13339,6 +13348,9 @@ async def _stream_agent_loop_impl(
                     turn_advance_nudges=_turn_advance_nudges, max_advance_nudges=_MAX_ADVANCE_NUDGES_PER_TURN, previewed_uncommitted=_previewed_uncommitted,
                     decision_undelivered=_decision_undelivered, want_drain_eviction=_want_drain_eviction, milestone_due=_milestone_due, progressed=_progressed,
                     runway_holding=_runway_holding, loop_stalled=_loop_stalled, is_lull=_is_lull, stale=_stale)
+                if _want_advance and _schedule_owns_advance():
+                    _want_advance = False  # ORW-1297: the schedule owns the advance; no stall nudge, no silent commit, no overseer force
+                    logger.info(f"[orwell] advance belts stand down: the schedule owns the advance (user={owner})")
                 # ORW-919: a hidden BEAT cue voices a beat the engine already committed; that turn never advances the game (no stall nudge, no silent commit).
                 if _want_advance and _is_beat_cue(_extract_last_user_message(messages) or ""):
                     _want_advance = False
