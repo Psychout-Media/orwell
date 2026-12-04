@@ -184,7 +184,7 @@ def test_a_move_with_two_people_or_mixed_with_other_acts_stays_with_the_old_path
 
 
 def test_an_empty_reading_is_asked_once_more_and_the_second_answer_is_used():
-    answers = [{"proposals": []}, {"proposals": [{"kind": "bed", "targets": {}, "words": "bed", "pressed": []}]}]
+    answers = [[], [{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "bed", "targets": {}, "words": "bed", "pressed": []}]}}]]
     calls = []
 
     async def call(**k):
@@ -199,6 +199,6 @@ def test_two_empty_answers_fall_back_to_talk_after_exactly_two_calls():
 
     async def call(**k):
         calls.append(1)
-        return {"proposals": []}
+        return []
     r = asyncio.run(rc.read("I go to bed.", call=call, roster=ROSTER, rooms=["kitchen"], here="living-room"))
     assert r["outcome"] == "fallback:empty" and len(calls) == 2
