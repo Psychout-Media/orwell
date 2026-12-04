@@ -1724,6 +1724,14 @@ def _fallback_required_lever_for_phase(phase):
     return "advanceGame" if str(phase or "").lower() in _CLOSED_SET_ADVANCE_PHASES else None
 
 
+def _pitch_disposed(owner) -> bool:
+    try:
+        from src.reading_dispose import pitch_disposed
+        return bool(pitch_disposed(owner))
+    except Exception:  # failsoft-ok: no flag means today's belt runs
+        return False
+
+
 def _forced_tool_choice_for_beat(framed_beat_key, turn_tool_names, *, pending_open: bool, required_lever):
     """Return the OpenAI/OpenRouter `tool_choice` to FORCE this round at a catastrophic-miss beat, or
     None to leave the call unconstrained (spontaneous interleaved calling — the default everywhere).
@@ -13415,7 +13423,8 @@ async def _stream_agent_loop_impl(
                 # handshakes and the model records one; the belt back-fills the OTHERS (it skips the partners the
                 # model already dealt with, whether the engine took or refused them). Still one belt run per turn.
                 _want_deal = (_turn_deal_nudges < (2 if _turn_model_deal_partners else 1)
-                              and bool(_DEAL_SIGNAL_RE.search(_turn_narration)))
+                              and bool(_DEAL_SIGNAL_RE.search(_turn_narration))
+                              and not _pitch_disposed(owner))  # ORW-1291: the engine already answered this message's pitch before the narrator; no second, extracted deal
                 # 0075 confide belt: the player PRESSED an ally to open up but the model never called
                 # confide, so the trust-gated disclosure never fired. Gated on a cheap press-language
                 # pre-filter over the player's OWN last message (the player is the one pressing) and the

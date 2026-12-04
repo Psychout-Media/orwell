@@ -57,6 +57,18 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
     return acts
 
 
+_PITCH_DISPOSED: set = set()  # users whose CURRENT message's pitch the engine already answered (the post-reply deal extraction stands down for it)
+
+
+def pitch_disposed(user) -> bool:
+    """One-shot: True once after `_dispose_pitch` answered this user's pitch, then False (the next message starts clean)."""
+    k = user or "default"
+    if k in _PITCH_DISPOSED:
+        _PITCH_DISPOSED.discard(k)
+        return True
+    return False
+
+
 def pitch_from(proposals: list, *, roster: dict) -> Optional[dict]:
     """ORW-1291: the ONE deal the reading found, as {id, name, kind, terms}; None unless exactly one pitch names a known deal kind and exactly one roster houseguest (a vote deal naming two, an unclear kind, or two pitches stay with the old paths)."""
     pitches = [p for p in proposals if isinstance(p, dict) and p.get("kind") == "pitch"] if isinstance(proposals, list) else []
@@ -78,6 +90,7 @@ async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_
     if not isinstance(r, dict) or r.get("error"):
         return False
     from src import act_first as af
+    _PITCH_DISPOSED.add(user or "default")
     refused = r.get("refused") is True
     note = (f"The player proposed a {pitch['kind']} deal to {pitch['name']} and the game's answer is: DECLINED. {pitch['name']} does not agree and no deal exists. Voice the refusal in their own words"
             f"{(' (the stated reason is ' + str(r.get('reason')) + ')') if r.get('reason') else ''}; they may hedge or counter, but never accept.") if refused else (

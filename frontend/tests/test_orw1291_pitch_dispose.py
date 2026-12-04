@@ -85,3 +85,8 @@ def test_unclear_pitch_or_open_card_leaves_the_old_paths():
 
 def test_an_engine_error_leaves_the_old_paths():
     assert go(read(pitch()), DealEng({"error": "boom"})) is False
+
+
+def test_the_post_reply_deal_belt_stands_down_once_for_a_disposed_pitch():
+    go(read(pitch()), DealEng({"refused": True}))
+    assert rd.pitch_disposed("u") is True and rd.pitch_disposed("u") is False, "one-shot per message"
