@@ -38,7 +38,7 @@ def _read(*parts) -> str:
         return f.read()
 
 
-APP_JS = _read("static", "app.js")
+APP_JS = _read("static", "js", "sessionGuard.js")   # ORW-1460: the fetch wrapper moved from app.js to the shared guard (app.js installs it)
 DRAFT_JS = _read("static", "js", "orwellComposerDraft.js")
 LOGIN_HTML = _read("static", "login.html")
 
@@ -47,34 +47,34 @@ LOGIN_HTML = _read("static", "login.html")
 
 def test_fetch_wrapper_still_redirects_on_a_mid_session_401():
     assert "res.status === 401" in APP_JS
-    assert "window.location.href = '/login'" in APP_JS
+    assert "win.location.href = '/login'" in APP_JS
     # auth endpoints themselves must stay excluded (a failed login attempt is not a
     # mid-session expiry) — the original guard survives unchanged.
-    assert "!String(args[0]).includes('/api/auth/')" in APP_JS
+    assert "includes('/api/auth/')" in APP_JS and "!isAuth" in APP_JS
 
 
 def test_fetch_wrapper_never_redirect_loops_from_login_itself():
     # New guard: a 401 that somehow fires while already on /login must not re-trigger the
     # notice-flag + redirect dance.
-    assert "!window.location.pathname.startsWith('/login')" in APP_JS
+    assert "startsWith('/login')" in APP_JS and "!onLogin" in APP_JS
 
 
 def test_fetch_wrapper_flushes_the_composer_draft_before_navigating():
-    handler = APP_JS[APP_JS.index("window.fetch = async function"):]
-    handler = handler[:handler.index("\n};") + 3]
+    handler = APP_JS[APP_JS.index("win.fetch = async function"):]
+    handler = handler[:handler.index("\n  };") + 5]
     assert "_orwellComposerDraftFlush" in handler
     i_flush = handler.index("_orwellComposerDraftFlush")
-    i_redirect = handler.index("window.location.href = '/login'")
+    i_redirect = handler.index("win.location.href = '/login'")
     assert i_flush < i_redirect, \
         "the draft must be flushed BEFORE the navigation fires, not after"
 
 
 def test_fetch_wrapper_leaves_a_one_shot_notice_flag_before_navigating():
-    handler = APP_JS[APP_JS.index("window.fetch = async function"):]
-    handler = handler[:handler.index("\n};") + 3]
+    handler = APP_JS[APP_JS.index("win.fetch = async function"):]
+    handler = handler[:handler.index("\n  };") + 5]
     assert "sessionStorage.setItem('orwell-session-expired-notice'" in handler
     i_flag = handler.index("sessionStorage.setItem('orwell-session-expired-notice'")
-    i_redirect = handler.index("window.location.href = '/login'")
+    i_redirect = handler.index("win.location.href = '/login'")
     assert i_flag < i_redirect, \
         "the flag must be set BEFORE the navigation fires, or the login page can't see it"
 
@@ -82,10 +82,10 @@ def test_fetch_wrapper_leaves_a_one_shot_notice_flag_before_navigating():
 def test_fetch_wrapper_never_throws_if_the_draft_module_is_absent():
     # A degraded/headless page (no orwellComposerDraft.js loaded) must not break the 401
     # handler itself — the flush call is optionally-chained/guarded.
-    handler = APP_JS[APP_JS.index("window.fetch = async function"):]
-    handler = handler[:handler.index("\n};") + 3]
-    assert "window._orwellComposerDraftFlush &&" in handler or \
-           "window._orwellComposerDraftFlush?." in handler
+    handler = APP_JS[APP_JS.index("win.fetch = async function"):]
+    handler = handler[:handler.index("\n  };") + 5]
+    assert "win._orwellComposerDraftFlush &&" in handler or \
+           "win._orwellComposerDraftFlush?." in handler
 
 
 # ── 2. orwellComposerDraft.js: the new flush seam is the SAME save path G17 already uses ──
