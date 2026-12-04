@@ -84,9 +84,10 @@ describe("the minute step (TC-2.3 crit 1)", () => {
 describe("the player's room (TC-2.3 crit 2, and the owners' number)", () => {
   /** An entrance or exit the owners' bound counts: started by the engine and perceived by the player. Not what the player asked for (summoned) and not production (a gather, the tour, bedtime). */
   const counted = (e: any): boolean => e.category !== "summoned" && e.category !== "show-pacing" && e.kind !== "production" && e.kind !== "summoned" && e.kind !== "bedtime";
-  it("never more than two entrances or exits in ten messages, over three game days, on three seeds (strict: no allowance)", async () => {
+  // ORW-985: one test per seed (each seed plays its own game and asserts on its own; three 864-message games in one test took ~120 s).
+  it.each([21, 22, 31])("never more than two entrances or exits in ten messages, over three game days, on seed %i (strict: no allowance)", async (seed) => {
     const { max } = WORLD_FIRST_ROOM_RATE;
-    for (const seed of [21, 22, 31]) { // 22 carries the sequence the review found (a walk-out or waiting move on top of an approach and a step move)
+    { // 22 carries the sequence the review found (a walk-out or waiting move on top of an approach and a step move)
       const { mcp, sess } = await start(seed, `s4-cap-${seed}`);
       const me = sess.house.player.id as string;
       const changes: number[] = [];
@@ -118,7 +119,7 @@ describe("the player's room (TC-2.3 crit 2, and the owners' number)", () => {
       expect(changes.reduce((x, y) => x + y, 0), `seed ${seed}: the player's room does change`).toBeGreaterThan(10);
       expect(worst).toBeGreaterThan(0);
     }
-  }, 1_800_000);
+  }, 240_000);
 
   /** Puts a houseguest into the player's room as one of the engine's own moves, N messages ago, so the bound is full. */
   const fill = (sess: any, n: number) => { sess.worldFirstMsgNo = Math.max(sess.worldFirstMsgNo, 1); sess.playerRoomTouches = Array.from({ length: n }, () => sess.worldFirstMsgNo); };
