@@ -3427,19 +3427,22 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                         if _fixed["fixed"]:
                             problems = look_problems(profile, npc) + story_problems(profile, npc, cast) + _no_bio(profile)
                         _dropped = {}
-                    applied = apply_look_fallbacks(profile, npc, problems)
-                    look_fell_back += 1
-                    logger.warning(
-                        f"[cast-authoring] look fell back to the seeded brief for {hid} after the retry "
-                        f"({', '.join(applied)}) — look-fallback")
-                    try:  # ORW-1025: a counted, visible degrade (the photo may not match the written face)
-                        from src import log_rings
-                        log_rings.record_soft_failure(
-                            "cast-authoring:look-fallback",
-                            f"look for {hid} fell back to the seeded brief after the retry ({', '.join(applied)})",
-                            corrected="seeded-brief", user=user, houseguest=hid)
-                    except Exception:  # pragma: no cover - the health record must never break authoring
-                        pass
+                    # Kevin 12-04: when the repair cleared every problem there is nothing to fall back on: no count, no
+                    # warning, no soft-fail (prod logged "fell back ... after the retry ()" with an empty reason list).
+                    if problems:
+                        applied = apply_look_fallbacks(profile, npc, problems)
+                        look_fell_back += 1
+                        logger.warning(
+                            f"[cast-authoring] look fell back to the seeded brief for {hid} after the retry "
+                            f"({', '.join(applied)}) — look-fallback")
+                        try:  # ORW-1025: a counted, visible degrade (the photo may not match the written face)
+                            from src import log_rings
+                            log_rings.record_soft_failure(
+                                "cast-authoring:look-fallback",
+                                f"look for {hid} fell back to the seeded brief after the retry ({', '.join(applied)})",
+                                corrected="seeded-brief", user=user, houseguest=hid)
+                        except Exception:  # pragma: no cover - the health record must never break authoring
+                            pass
             elif _dropped and not _given_up(ukey, hid):
                 # ORW-956: nothing failed a look check, but a parse floor deleted the biography or identity line: ask for it once
                 _spend_attempt(ukey, hid)
