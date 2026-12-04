@@ -16,11 +16,14 @@ first and last name are scrubbed from every text sent to the writer and a brief 
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
 import re
 from typing import Awaitable, Callable, Optional, Union
+
+from src import orwell_retry_policy as RP  # ORW-1470: a failed brief call is retried before the floor shot card stands, and a floor is recorded
 
 logger = logging.getLogger(__name__)
 
@@ -968,20 +971,41 @@ def build_editor_messages(cards: list, anchors: dict, briefs: dict, failures: di
     return guard_messages([{"role": "system", "content": EDITOR_SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], "photo-brief-editor")
 
 
-async def _call(llm_fn: LlmFn, messages: list, ledger: list, kind: str) -> dict:
+BRIEF_CALL_BUDGET_S = 15.0   # ORW-1470: the most one brief call may spend retrying inline (the whole step is also bounded by BRIEF_STEP_TIMEOUT_S)
+BRIEF_CALL_BACKOFF_RETRIES = 1
+_CALL_USER: contextvars.ContextVar = contextvars.ContextVar("photo_brief_user", default=None)  # set by apply_briefs so a failure is recorded against the player
+
+
+def _record_brief_failure(kind: str, why: str, user) -> None:
+    """ORW-1470: a brief step that ended on the engine's floor is no longer silent. Recorded as what it is (nothing corrected it)."""
     try:
-        text = await llm_fn(messages)
-    except Exception as e:  # failsoft-ok: best-effort-enrichment (no brief: the floor shot card stands)
-        logger.info(f"[photo-brief] {kind} call failed: {type(e).__name__}")
-        ledger.append({"kind": kind, "ok": False})
-        return {}
-    ledger.append({"kind": kind, "ok": True})
+        from src import log_rings
+        log_rings.record_soft_failure(kind, why, user=user)
+    except Exception:  # failsoft-ok: the record must never break the shoot; the recorder already WARN-logs first
+        pass
+
+
+def _json_obj(text) -> dict:
     try:
         from src import orwell_cast_authoring as A
         obj = A._extract_json(text or "") or {}
-    except Exception:
+    except Exception:  # failsoft-ok: an unreadable reply is an empty answer; the caller (run_with_retry) retries it and records a persistent failure
         obj = {}
     return obj if isinstance(obj, dict) else {}
+
+
+async def _call(llm_fn: LlmFn, messages: list, ledger: list, kind: str) -> dict:
+    """One brief model call. ORW-1470: a raised call or a reply that is not a JSON object is tried again at once with the failure named, then once more after a
+    short growing wait; a call that is still failing is recorded (photo-brief:<kind>-call) and the caller falls to the next pass or the engine's floor."""
+    async def _once(note):
+        return await llm_fn(messages + ([{"role": "user", "content": note + " Answer with the JSON object only."}] if note else []))
+    out = await RP.run_with_retry(_once, step="photo-brief:%s-call" % kind, check=lambda t: None if _json_obj(t) else "not-json",
+                                  owner=_CALL_USER.get(), backoff_retries=BRIEF_CALL_BACKOFF_RETRIES, budget_s=BRIEF_CALL_BUDGET_S)
+    ledger.append({"kind": kind, "ok": bool(out.ok or not str(out.reason or "").startswith("raised:"))})
+    if not out.ok:
+        logger.info(f"[photo-brief] {kind} call failed: {out.reason}")
+        return {}
+    return _json_obj(out.value)
 
 
 def _objects_of(raw: dict, i: str) -> list:
@@ -1519,10 +1543,12 @@ async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, c
                     for i, b in part.items():
                         cache[i] = {"sheet": _sheet_key(by_id[i]), "brief": b, "anchors": deal.get(i)}
                     _save_cache(user, cache)
+                _CALL_USER.set(user)
                 try:
                     res = await asyncio.wait_for(author_briefs(cast, fn, seed=seed_val, anchors=deal, on_batch=_land, prior=prior), timeout=timeout_s or BRIEF_STEP_TIMEOUT_S)
                 except asyncio.TimeoutError:
                     logger.info("[photo-brief] timed out: the batches that landed are kept, the engine's own prompts stand for the rest")
+                    _record_brief_failure("photo-brief:timeout", "the brief step timed out; the batches that landed are kept and the engine's own prompts stand for the rest", user)
                     res = {"briefs": {}}
                 for i, b in res["briefs"].items():
                     cache[i] = {"sheet": _sheet_key(by_id[i]), "brief": b, "anchors": deal.get(i)}
@@ -1538,6 +1564,7 @@ async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, c
             new = final_prompt(raw, b, anc, by_id.get(i)) if i in by_id else raw
             out.append({**e, "prompt": new, "enginePrompt": raw} if new != raw else e)
         return out
-    except Exception as e:  # failsoft-ok: best-effort-enrichment (the engine's own shot card stands)
+    except Exception as e:  # failsoft-ok: best-effort-enrichment (the engine's own shot card stands); recorded just below
         logger.info(f"[photo-brief] skipped: {type(e).__name__}")
+        _record_brief_failure("photo-brief:apply-failed", f"the brief step raised {type(e).__name__}; the engine's own prompts stand", user)
         return prompts

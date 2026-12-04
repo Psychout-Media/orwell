@@ -1,3 +1,5 @@
+import { sameJson } from "../engine/jsonEqual";
+
 /**
  * ORW-323 - "did the live loop move?" for the orchestrator's off-screen tick decision (pure; no I/O).
  *
@@ -18,3 +20,15 @@ export function loopFingerprint(live: object | null | undefined, messageMode: bo
   for (const k of CHAT_SIDE_LIVE_KEYS) delete rest[k];
   return JSON.stringify(rest);
 }
+
+/**
+ * ORW-1464: the same answer as `loopFingerprint(a, m) !== loopFingerprint(b, m)`, without building two ~1 MB strings per commit. Both inputs are snapshot captures (a `fastClone` of the live loop, so JSON-safe
+ * with no undefined and a stable key order); this walks them side by side, leaves out the chat-side keys at the top level in message mode, and stops at the first difference (a beat commit, the case that
+ * matters most, usually differs early). Order-sensitive on keys, exactly like the string compare, so the two never disagree.
+ */
+export function loopMoved(a: object | null | undefined, b: object | null | undefined, messageMode: boolean): boolean {
+  if (!a || !b || !messageMode) return !sameJson(a ?? null, b ?? null, undefined);
+  return !sameJson(a, b, CHAT_SIDE_SET);
+}
+
+const CHAT_SIDE_SET: ReadonlySet<string> = new Set(CHAT_SIDE_LIVE_KEYS);

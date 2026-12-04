@@ -435,6 +435,32 @@ def _reset_cast_authoring_ledger() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _retry_policy_waits_cost_nothing(request):
+    """ORW-1470: casting stages retry a raised call after a short growing wait (src/orwell_retry_policy.py). A test stub that raises would then cost real seconds per
+    call, so the default inline wait is a no-op under the suite and the persisted retry list is emptied per test. The policy's own tests inject their sleep and clock,
+    and the wait arithmetic is asserted there directly (backoff_wait_s), so nothing about the waits themselves goes untested."""
+    try:
+        from src import orwell_retry_policy as rp
+    except Exception:  # failsoft-ok: a test run without the app on its path has nothing to patch
+        yield
+        return
+
+    async def _instant(_seconds):
+        await asyncio.sleep(0)
+    saved, saved_path = rp._default_sleep, rp.RETRY_LIST_PATH
+    rp._default_sleep = _instant
+    # The list's home is <frontend>/data, which every xdist worker shares: one worker's item showed up in another worker's test (an `authoring-fields` item where an
+    # `unauthored-card` was expected). Each process gets its own file under its own run folder; the per-test unlink below keeps each test's list empty.
+    rp.RETRY_LIST_PATH = type(saved_path)(os.path.join(_RUN_TMP, "orwell_retry_list.json"))
+    with contextlib.suppress(Exception):
+        rp.RETRY_LIST_PATH.unlink()
+    try:
+        yield
+    finally:
+        rp._default_sleep, rp.RETRY_LIST_PATH = saved, saved_path
+
+
+@pytest.fixture(autouse=True)
 def _reset_player_line_stash():
     """ORW-1336: the player line for getMomentPrompt is process-global state keyed by user. A chat-flow test stashes it for its user, and a later test that pins the
     exact getMomentPrompt args for the SAME user then sees playerLine/previousReply ride along. Reset it per test."""

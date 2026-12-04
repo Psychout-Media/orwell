@@ -148,13 +148,13 @@ Then("each houseguest's name coheres with their gender presentation", function (
   const incoherent = Object.values(layer.public).filter((p) => !p.nameCoheres).length;
   assert.equal(incoherent, 0, `name/presentation mismatches: ${incoherent}`);
   // Belt-and-braces: the houseguest's ACTUAL (possibly renamed) name on the live roster reads the SAME
-  // gender as the stored presentation — a gendered name matches, a nonbinary one keeps a unisex name.
+  // gender as the stored presentation — a gendered name matches. A nonbinary houseguest keeps the drawn name whatever it reads as
+  // (ORW-1471, owner ruling 2026-12-04; this used to require a unisex name): the layer records a gendered one.
   for (const n of npcs) {
     const g = n.character.genderPresentation;
     if (g === undefined) continue;
     const ng = nameGenderOf(n.name);
-    if (g === "nonbinary") assert.equal(ng, "unisex", `${n.id} nonbinary name not unisex: ${n.name}`);
-    else assert.equal(ng, g, `${n.id} name ${n.name} reads ${ng}, presentation ${g}`);
+    if (g !== "nonbinary") assert.equal(ng, g, `${n.id} name ${n.name} reads ${ng}, presentation ${g}`);
   }
 });
 

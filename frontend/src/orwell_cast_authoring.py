@@ -1069,7 +1069,7 @@ _BAND_BRAND_NAMES = (
     "nike", "adidas", "puma", "reebok", "gucci", "supreme", "carhartt", "levi's", "levis", "vans",
     "converse", "patagonia", "harley", "rolex", "birkenstock", "ray-ban", "dr. martens", "doc martens",
     "louis vuitton", "chanel", "prada", "champion", "yeezy", "jordans", "under armour", "north face",
-    "lululemon", "hollister", "abercrombie", "burberry", "versace", "off-white", "stussy", "timberland",
+    "lululemon", "hollister", "abercrombie", "burberry", "versace", "stussy", "timberland",
     "wrangler", "ariat", "stetson", "new balance", "columbia", "hanes", "fila", "asics", "hurley", "quiksilver",
     "oakley", "nautica", "ralph lauren", "tommy hilfiger", "calvin klein", "uniqlo", "dickies",
     "russell athletic", "fruit of the loom", "zara", "h&m", "fendi", "dior", "hermes", "tiffany",
@@ -1077,6 +1077,19 @@ _BAND_BRAND_NAMES = (
 )
 _BAND_BRAND_RE = re.compile(
     r"(?<![\w])(?:%s)(?![\w])" % "|".join(re.escape(n) for n in _BAND_BRAND_NAMES), re.I)
+# ORW-1389 (dev probe 2026-12-04): "off-white canvas sneakers" is a colour (3 of 5 wardrobe-shape fails, and the retry kept the colour). The
+# brand is matched only as written, capitalised "Off-White".
+_OFF_WHITE_BRAND_RE = re.compile(r"(?<![\w-])Off-White(?![\w])")
+# A writer told "no logos" often says so in the piece ("logo-free", "with no lettering"): a negated mention is not text on the clothes.
+_NEGATED_TEXT_RE = re.compile(
+    r"\b(?:no|without(?: any)?|free of|never any)\s+(?:visible\s+|printed\s+)?(?:logos?|lettering|words?|text|slogans?|branding)"
+    r"(?:\s+or\s+(?:logos?|lettering|words?|text|slogans?|branding|tags?))?\b|\b(?:logo|text|slogan|lettering)-free\b", re.I)
+
+
+def _has_wardrobe_text(s: str) -> bool:
+    """Words, a logo, a band or a brand on a piece (ORW-1389: a negated mention and the colour off-white are not)."""
+    s = str(s or "")
+    return bool(_WARDROBE_TEXT_RE.search(_NEGATED_TEXT_RE.sub("", s)) or _BAND_BRAND_RE.search(s) or _OFF_WHITE_BRAND_RE.search(s))
 _ONCAMERA_MAX = R.ONCAMERA_MAX_CHARS
 _SPOT_MAX = R.SPOT_MAX  # at most this many houseguests share one house spot in their on-camera moment
 _PHOTOHAIR_MAX = R.PHOTOHAIR_MAX_CHARS
@@ -1150,9 +1163,28 @@ def photohair_is_messy(text: str) -> bool:
     return len(t) > _PHOTOHAIR_MAX or bool(_PHOTOHAIR_BANNED_RE.search(t))
 
 
+# ORW-1467 (recorded dev replies): "elbows braced on his knees, hands loose and empty between them" and "knees wide, hands empty and loose on
+# them" failed pronoun-mismatch for a man: "them" was the knees, not a person. A "them" after a preposition ("between them", "on them") with a
+# plural body part or thing just before it names that thing; "daring them" (a verb) still names people.
+_PLURAL_THING_RE = re.compile(
+    r"\b(?:knees|hands|elbows|arms|legs|feet|shoulders|fingers|palms|thighs|hips|wrists|sleeves|pockets|cuffs|glasses|sunglasses|jeans|"
+    r"boots|sneakers|shoes|braids|curls|locs|keys|earrings|headphones|notes|cards|papers|books|tools|gloves)\b[^.;!?]{0,60}$", re.I)
+
+
+_THING_PREP_RE = re.compile(r"\b(?:between|on|over|across|under|around|into|in|behind|beside|against|with|through|atop|onto|of)\s+$", re.I)
+
+
 def pronoun_mismatch(text: str, gender) -> bool:
     rx = _PRONOUN_CONTRADICTIONS.get(str(gender or ""))
-    return bool(rx and rx.search(str(text or "")))
+    if not rx:
+        return False
+    t = str(text or "")
+    for m in rx.finditer(t):
+        if (m.group(0).lower() == "them" and _THING_PREP_RE.search(t[:m.start()])
+                and _PLURAL_THING_RE.search(t[:m.start()])):
+            continue
+        return True
+    return False
 
 
 def main_piece_key(piece) -> str:
@@ -1196,6 +1228,9 @@ _LOOK_PROBLEM_TEXT = {
     "wardrobe-multi": "a wardrobe piece is two things in one (a vest over a polo, sneakers with a gold chain): write each garment as its own piece",
     "wardrobe-not-garment": "a wardrobe piece names no garment or accessory a shop sells (it is hair, a person or a vibe); every piece must be a real garment",
     "wardrobe-taken": "the MAIN (first) wardrobe piece repeats one already taken in this cast; choose a different garment",
+    "signature-shape": f"lookSignature must be ONE thing, at most {R.SIGNATURE_MAX_CHARS} characters, never a whole outfit and never words, a brand or a tattoo",
+    "signature-hair": "lookSignature describes the hair with a cut, texture or colour that the card's own hair and photoHair lines do not carry; match them or pick another kind of signature",
+    "signature-not-worn": "lookSignature names a garment that no wardrobe piece carries; the wardrobe must carry the signature (add it as a piece or pick a signature the pieces show)",
 }
 
 _LOOK_RETRY_TAIL = (
@@ -1252,7 +1287,7 @@ def look_problems(profile: dict, npc: dict, taken: Optional[dict] = None) -> lis
             out.append("style-wrong-family")
     if "wardrobe" in pc and (
             not isinstance(wardrobe, list) or not R.WARDROBE_MIN_PIECES <= len(items) <= R.WARDROBE_MAX_PIECES
-            or any(len(i) > R.WARDROBE_PIECE_MAX_CHARS or _WARDROBE_TEXT_RE.search(i) or _BAND_BRAND_RE.search(i) for i in items)):
+            or any(len(i) > R.WARDROBE_PIECE_MAX_CHARS or _has_wardrobe_text(i) for i in items)):
         out.append("wardrobe-shape")
     if items or pc.get("style"):
         from src import orwell_cast_realism as _R
@@ -1267,7 +1302,7 @@ def look_problems(profile: dict, npc: dict, taken: Optional[dict] = None) -> lis
         out.append("label-leak")  # an internal category name ("red-pink") in a card text: the gate scrubs it, a first pass is asked again
     if "lookSignature" in pc:
         sg = pc.get("lookSignature")
-        if (not isinstance(sg, str) or not sg.strip() or len(sg) > R.SIGNATURE_MAX_CHARS or _WARDROBE_TEXT_RE.search(sg) or _BAND_BRAND_RE.search(sg)
+        if (not isinstance(sg, str) or not sg.strip() or len(sg) > R.SIGNATURE_MAX_CHARS or _has_wardrobe_text(sg)
                 or _INK_RE.search(sg)):
             out.append("signature-shape")
         else:
@@ -1278,6 +1313,10 @@ def look_problems(profile: dict, npc: dict, taken: Optional[dict] = None) -> lis
                 out.append("signature-hair")  # a hair signature that names a cut or texture the card's own hair does not carry
             elif _RH.is_multi_garment(sg):
                 out.append("signature-shape")  # ONE thing, not a whole outfit ("a polo tucked into jeans with clogs")
+            elif _RH.hair_colour_conflict(sg, hair_text):
+                out.append("signature-hair")  # ORW-1469: "over a neat dark-brown side part" on salt-and-pepper hair
+            elif _RH.signature_unworn(sg, pc.get("wardrobe")):
+                out.append("signature-not-worn")  # ORW-1469: "a plain black beanie" with no hat in the wardrobe
     if "onCamera" in pc:
         oc = str(pc.get("onCamera") or "")
         if oncamera_is_scene(oc):
@@ -1328,7 +1367,7 @@ def apply_look_fallbacks(profile: dict, npc: dict, problems: list) -> list:
             # writer's pieces (real garments are checked on their own) instead of blanking the wardrobe
         elif code == "wardrobe-shape":
             pc.pop("wardrobe", None)
-        elif code in ("signature-shape", "signature-hair"):
+        elif code in ("signature-shape", "signature-hair", "signature-not-worn"):
             pc.pop("lookSignature", None)  # the casting-director pass asks for another (it is shown the card's hair lines)
         elif code == "label-leak":
             from src import orwell_cast_realism as _RS
@@ -1781,9 +1820,25 @@ def _wrong_age_spans(text: str, npc: dict) -> list:
                         and not (re.search(r"\bat$", part[:m.start()].rstrip(), re.I) and abs(int(m.group(1)) - age) > _AT_AGE_WINDOW)
                         and not _age_after_other_name(part, m.start(), npc)]
             out += [(pos + m.start(2), pos + m.end(2)) for m in _AT_AGE_RE.finditer(part)
-                    if int(m.group(2)) != age and abs(int(m.group(2)) - age) <= _AT_AGE_WINDOW]
+                    if int(m.group(2)) != age and abs(int(m.group(2)) - age) <= _AT_AGE_WINDOW
+                    and not _at_age_is_past_event(part, m.start(), int(m.group(2)), age)]
         pos += len(part)
     return out
+
+
+# ORW-1467 (recorded dev replies): "came to the US at 22," and "landed in Queens at 22," for a 24-year-old are past life events, not a stated
+# age. An "at N" below the card age whose own clause already has a past-tense verb (and no "is", "now" ...) tells when something happened.
+_PAST_VERB_RE = re.compile(
+    r"\b(?:[a-z]+ed|was|were|had|came|left|went|began|became|got|took|made|met|ran|grew|fell|found|lost|quit|won|bought|sold|built|knew|"
+    r"drove|flew|wrote|gave|saw|told|kept|spent|taught|brought|caught|fought|thought|sent|held|stood|swore|chose|broke|stole|rode)\b", re.I)
+_PRESENT_MARK_RE = re.compile(r"\b(?:is|are|am|now|today|currently|still|turns|turning)\b|'s\b", re.I)
+
+
+def _at_age_is_past_event(part: str, start: int, n: int, age: int) -> bool:
+    if n >= age:
+        return False
+    clause = re.split(r"[.;:!?]", part[:start])[-1]
+    return bool(_PAST_VERB_RE.search(clause)) and not _PRESENT_MARK_RE.search(clause)
 
 
 def story_age_conflict(text: str, npc: dict) -> bool:
@@ -2332,12 +2387,38 @@ async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int =
         card = by_id[hid]
         phys = _pc(card)
         free = [_R.plain_label("signature", c) for c in _R.signature_categories() if len([h for h in held.get(c, []) if h != hid]) < cap]
-        ask = (f"A casting director found a problem with this look: {reason}. " + FIT_AUDIT_RULE
-               + " Rewrite the wardrobe (2-3 pieces, one garment each; keep the current one when it is fine) and the lookSignature (ONE memorable thing about "
-               f"how they look or dress, from their own life, never a whole outfit; its kind must be one of: {', '.join(free)}; when it is about hair it names "
-               "only the cut, length and texture that the card's own hair lines already carry). "
-               'Reply with ONLY {"wardrobe": [...], "lookSignature": "..."}.')
+        full = [_R.plain_label("signature", c) for c in _R.signature_categories() if len([h for h in held.get(c, []) if h != hid]) >= cap]
+        # ORW-1457 (prod 12-04: 2 of 6 rewrites "carried nothing usable"): a card that only lacks a signature keeps its clothes, so it is asked for
+        # the signature alone (the wardrobe it used to be asked for was thrown away), and the kinds already full are named (both replies chose hair, full).
+        sig_only = bool(_wd(card)) and "signature" in reason.lower() and "wardrobe" not in reason.lower() and "fit" not in reason.lower()
+        sig_rule = (f"the lookSignature (ONE memorable thing about how they look or dress, from their own life, never a whole outfit; its kind must be one "
+                    f"of: {', '.join(free)}"
+                    + (f"; these kinds are already taken by other cards, never use them: {', '.join(full)}" if full else "")
+                    + "; when it is about hair it names only the cut, length and texture that the card's own hair lines already carry)")
+        if sig_only:
+            ask = (f"A casting director found a problem with this look: {reason}. Keep the wardrobe as it is and write {sig_rule}. "
+                   'Reply with ONLY {"lookSignature": "..."}.')
+        else:
+            ask = (f"A casting director found a problem with this look: {reason}. " + FIT_AUDIT_RULE
+                   + f" Rewrite the wardrobe (2-3 pieces, one garment each; keep the current one when it is fine) and {sig_rule}. "
+                   'Reply with ONLY {"wardrobe": [...], "lookSignature": "..."}.')
         fresh = _extract_json(await llm_fn(compact_rewrite_messages(card, ask))) or {}
+
+        def _full_kinds(sig_text):
+            cats = [c for c in _R.tag_card({"physicalCharacteristics": {"lookSignature": str(sig_text or "")}}).get("signature", []) if c != "other"]
+            return [c for c in cats if len([h for h in held.get(c, []) if h != hid]) >= cap]
+        _taken = _full_kinds(fresh.get("lookSignature")) if isinstance(fresh.get("lookSignature"), str) else []
+        if _taken and "signature" in reason.lower():
+            # ORW-1457: ONE more ask naming the full kind the reply chose; the rest of the reply stands
+            again_ask = (f"Your lookSignature is about {', '.join(_R.plain_label('signature', c) for c in _taken)}, which other cards already have. "
+                         f"Write a different {sig_rule}. " 'Reply with ONLY {"lookSignature": "..."}.')
+            try:
+                again = _extract_json(await llm_fn(compact_rewrite_messages(card, again_ask))) or {}
+            except Exception as e:  # failsoft-ok: best-effort-enrichment (the first reply is judged as it is)
+                logger.info(f"[fit-audit] signature re-ask failed for {hid}: {type(e).__name__}")
+                again = {}
+            if isinstance(again.get("lookSignature"), str) and again["lookSignature"].strip():
+                fresh = {**fresh, "lookSignature": again["lookSignature"]}
         wd = fresh.get("wardrobe")
         wd = [" ".join(str(x).split()) for x in wd if isinstance(x, (str, int)) and str(x).strip()] if isinstance(wd, list) else []
         new: dict = {}
@@ -2350,17 +2431,48 @@ async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int =
             if not any(len([h for h in held.get(c, []) if h != hid]) >= cap for c in cats):
                 new["lookSignature"] = " ".join(sig.split())[:R.SIGNATURE_MAX_CHARS]
         new = {k: ([_R.scrub_labels(x) for x in v] if isinstance(v, list) else _R.scrub_labels(v)) for k, v in new.items()}
+
+        def _why_unusable(fr, wd_):
+            """ORW-1457: the exact rule that refused each part of the reply (codes only)."""
+            why = []
+            if not (2 <= len(wd_) <= 3):
+                why.append("wardrobe-count")
+            elif _wd(card) and "wardrobe" not in reason.lower() and "fit" not in reason.lower():
+                why.append("wardrobe-not-asked")
+            sg = fr.get("lookSignature")
+            if not (isinstance(sg, str) and sg.strip()):
+                why.append("signature-missing")
+            elif _full_kinds(sg):
+                why.append("signature-kind-full:" + ",".join(_full_kinds(sg)))
+            return "+".join(why) or "none"
         if not new:
             logger.info(f"[fit-audit] rewrite for {hid} carried nothing usable (reply keys={sorted(str(k) for k in fresh)[:6]}, wardrobe pieces={len(wd)}, "
                         f"signature kinds={[c for c in _R.tag_card({'physicalCharacteristics': {'lookSignature': str(fresh.get('lookSignature') or '')}}).get('signature', []) if c != 'other']}, "
-                        f"reason={reason.split(',')[0][:40]})")
+                        f"reason={reason.split(',')[0][:40]}, refused-by={_why_unusable(fresh, wd)})")
             return None
         cand = {**card, "physicalCharacteristics": {**phys, **new}}
         bad = [c for c in look_problems(cand, card) if c != "style-wrong-family"]
         fit = [x for x in _R.look_fits_life(cand) if x in ("upscale", "climate", "missing")]  # "family" and "family-worn" are about the dealt label, which this write-back cannot change
+        _SIG_CODES = ("signature-hair", "signature-shape", "signature-not-worn")
+        if bad and not fit and all(c in _SIG_CODES for c in bad):
+            # ORW-1469: the clothes passed but the signature (kept or new) contradicts the whole look: ask for the signature once, with the new
+            # wardrobe in view and the problem named, rather than store a contradiction or lose the clothes.
+            fix_ask = (f"The new wardrobe is {json.dumps(cand['physicalCharacteristics'].get('wardrobe'), ensure_ascii=False)}. The lookSignature fails: "
+                       + "; ".join(_LOOK_PROBLEM_TEXT.get(c, c) for c in bad) + f". Write {sig_rule}. " 'Reply with ONLY {"lookSignature": "..."}.')
+            try:
+                fixed = _extract_json(await llm_fn(compact_rewrite_messages(cand, fix_ask))) or {}
+            except Exception as e:  # failsoft-ok: best-effort-enrichment (judged below without it)
+                logger.info(f"[fit-audit] signature fix call failed for {hid}: {type(e).__name__}")
+                fixed = {}
+            fsig = fixed.get("lookSignature")
+            if isinstance(fsig, str) and fsig.strip() and not _full_kinds(fsig):
+                trial = {**new, "lookSignature": _R.scrub_labels(" ".join(fsig.split())[:R.SIGNATURE_MAX_CHARS])}
+                tcand = {**card, "physicalCharacteristics": {**phys, **trial}}
+                if not [c for c in look_problems(tcand, card) if c != "style-wrong-family"]:
+                    return trial
         if bad or fit:
             logger.info(f"[fit-audit] rewrite for {hid} rejected: {','.join(bad + fit)}")
-            if "signature-hair" in bad or "signature-shape" in bad:
+            if "signature-hair" in bad or "signature-shape" in bad or "signature-not-worn" in bad:
                 new.pop("lookSignature", None)  # keep the clothes the checks passed; the signature is re-asked later, never stored contradicting the hair
                 cand = {**card, "physicalCharacteristics": {**phys, **new}}
                 if new and not [c for c in look_problems(cand, card) if c != "style-wrong-family"] and not [x for x in _R.look_fits_life(cand) if x in ("upscale", "climate", "missing")]:

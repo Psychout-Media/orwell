@@ -9,10 +9,14 @@ import json
 import logging
 from typing import Optional
 
+from src import orwell_retry_policy as RP  # ORW-1470: a failed judge or rewrite call is retried (a corrective note, then a short growing wait) before a substitute stands
+
 logger = logging.getLogger(__name__)
 
 MAX_REPICK_SHARE = 1 / 3
 REASON_MAX = 160
+JUDGE_BUDGET_S = 20.0  # ORW-1470: the most the judge call may spend retrying inline (the cast waits on it); the rewrite call gets the same
+JUDGE_BACKOFF_RETRIES = 1
 
 JUDGE_RULE = (
     "One question per person: would a stranger who sees this person (the written wardrobe and style, the signature) and reads their card (job, town, "
@@ -101,11 +105,16 @@ async def decide_flags(cards: list, taken: set, llm_fn, user=None, stats: Option
         msgs = judge_messages(cards, candidates)
         stats["calls"] = stats.get("calls", 0) + 1
         stats["chars_in"] = stats.get("chars_in", 0) + sum(len(m["content"]) for m in msgs)
-        text = await llm_fn(msgs)
-        stats["chars_out"] = stats.get("chars_out", 0) + len(text or "")
-        flags = parse_verdict(text, set(cards_by_id), candidates)
+
+        async def _ask(note):
+            text = await llm_fn(msgs + ([{"role": "user", "content": note}] if note else []))
+            stats["chars_out"] = stats.get("chars_out", 0) + len(text or "")
+            return parse_verdict(text, set(cards_by_id), candidates)  # None (junk) is a failed attempt: it is asked again with the failure named
+        # ORW-1470: a raised call or a junk reply is retried (at once with the failure named, then after a short wait) before the deterministic check stands in
+        out = await RP.run_with_retry(_ask, step="cast-believability:judge-call", owner=user, backoff_retries=JUDGE_BACKOFF_RETRIES, budget_s=JUDGE_BUDGET_S)
+        flags = out.value if out.ok else None
         if flags is None:
-            why = "the reply was not the expected JSON"
+            why = "the reply was not the expected JSON" if (out.reason or "").startswith("no-answer") else f"the call failed ({out.reason})"
     except Exception as e:  # failsoft-ok: a failed judge falls back to the deterministic check
         why = f"the call failed ({type(e).__name__})"
     if flags is None:
@@ -151,7 +160,16 @@ async def believability_pass(cards: list, taken: set, llm_fn, write_fn, look_wri
             ask = ("A casting director found this look far from what this person's whole life would own (" + (fl.get("reason") or "it does not fit") + "). "
                    + A.FIT_AUDIT_RULE + " Rewrite the wardrobe (2-3 pieces, one garment each) and a short style line that describes those very clothes in plain "
                    'words and names no style family. Reply with ONLY {"wardrobe": [...], "style": "..."}.')
-            obj = A._extract_json(await llm_fn(A.compact_rewrite_messages(card, ask))) or {}
+            def _wardrobe_check(text, _A=A):  # ORW-1470: a reply without 2-3 wardrobe pieces is a failed attempt: asked again with the failure named
+                o = _A._extract_json(text or "")
+                w = o.get("wardrobe") if isinstance(o, dict) else None
+                return None if isinstance(w, list) and 2 <= len([x for x in w if isinstance(x, (str, int)) and str(x).strip()]) <= 3 else "wardrobe-count"
+
+            async def _rewrite(note, _card=card, _ask=ask):
+                return await llm_fn(A.compact_rewrite_messages(_card, _ask + (" " + note if note else "")))
+            rw = await RP.run_with_retry(_rewrite, step="cast-believability:rewrite-call", check=_wardrobe_check, owner=user, item=hid,
+                                         backoff_retries=JUDGE_BACKOFF_RETRIES, budget_s=JUDGE_BUDGET_S)
+            obj = A._extract_json(rw.value or "") or {}
             wd = obj.get("wardrobe")
             wd = [" ".join(str(x).split()) for x in wd if isinstance(x, (str, int)) and str(x).strip()] if isinstance(wd, list) else []
             if not 2 <= len(wd) <= 3:

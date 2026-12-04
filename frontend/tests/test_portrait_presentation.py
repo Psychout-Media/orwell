@@ -120,7 +120,7 @@ def test_a_wrong_gender_fails_the_pass_and_reshoots_with_the_fix_line(check_env,
 def test_an_empty_answer_is_recorded_unverified_never_as_a_pass(check_env, monkeypatch, tmp_path):
     check_env.replies = [types.SimpleNamespace(status_code=200, json=lambda: {"choices": [{"finish_reason": "stop", "message": {"content": ""}}]})]
     png, meta = _run(P._portrait_check_pass(b"PNG1", "The subject is a 30-year-old man.", "u", None))
-    assert png == b"PNG1" and meta == {"unverified": True}
+    assert png == b"PNG1" and meta["unverified"] is True and "ok" not in meta  # ORW-1456: plus the facts for the later re-check
     monkeypatch.setattr(P, "PORTRAITS_DIR", tmp_path / "portraits")
     P._write_portrait("u", "npc:1", png, "Zorvan", check=meta)
     entry = P.load_manifest("u")[P._safe_id("npc:1")]
