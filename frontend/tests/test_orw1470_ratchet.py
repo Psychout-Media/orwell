@@ -32,7 +32,6 @@ BASELINE = {
     "dealt-closed-facet": 1,                                   # authoring (ORW-1481)
     "deterministic-check": 1,                                  # believability judge and rewrite (ORW-1479; both calls now retried inline first)
     "dynamic:src/orwell_portraits.py": 1,                      # _note_generation_failure's `corrected` argument (ORW-1485)
-    "engine-version-stands": 1,                                # season checklist, after 4 persisted attempts (ORW-1486)
     "image-budget-precheck": 1,                                # portraits (ORW-1485)
     "kept-best-photo": 1,                                      # portraits: photo still failing after its one re-shoot (ORW-1456)
     "kept-existing-photos": 1,                                 # portraits: season budget (ORW-1485)
