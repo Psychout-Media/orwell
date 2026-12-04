@@ -3541,6 +3541,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                                **({"voice": profile["voice"]} if isinstance(profile.get("voice"), dict) else {}),
                                **({"biography": profile["biography"]} if isinstance(profile.get("biography"), str) and profile["biography"].strip() else {})}
         authored_ids.append(hid)
+        _WRITTEN.setdefault(_skey(user), set()).add(hid)  # ORW-1454: the casting cue counts this card now, not after the season passes
         return 1
 
     async def _author_and_land(npc) -> int:
@@ -3551,6 +3552,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             if _dedupe_walk is not None and hid_:
                 await _dedupe_walk.land(hid_)
 
+    _WRITTEN[_skey(user)] = set()  # ORW-1454: a fresh run counts its own written cards
     results = await asyncio.gather(*[_author_and_land(npc) for npc in (cast or [])])
     written = sum(results)
     _trial_authored_s = time.monotonic() - _trial_t0
@@ -4575,6 +4577,17 @@ def mark_strict_failed(user: Optional[str]) -> None:
 def clear_strict_failed(user: Optional[str]) -> None:
     _STRICT_FAILED.discard(_skey(user))
     _RUN_SEQ[_skey(user)] = _RUN_SEQ.get(_skey(user), 0) + 1  # any run still in flight is now superseded
+
+
+# ORW-1454: the cards this user's current authoring run has written (engine-accepted), counted the moment each lands. The
+# per-NPC `on_authored` signal (the portrait gate) fires only after the whole-cast passes, so the casting cue read
+# "0/15" for the whole writing stage; the cue reads this instead. Ids only, never card content.
+_WRITTEN: dict = {}
+
+
+def cards_written(user: Optional[str]) -> set:
+    """The houseguest ids the current authoring run has written so far (a copy; empty when none ran)."""
+    return set(_WRITTEN.get(_skey(user)) or ())
 
 
 def begin_authoring_run(user: Optional[str]) -> None:
