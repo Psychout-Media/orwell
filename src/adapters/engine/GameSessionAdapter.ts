@@ -135,6 +135,7 @@ import { CUNNING, LEAKY, SEEK, SPIN } from "../../engine/copresenceSpread";
 import { tieScenes, discretionCall, type PrivateTie, type DiscretionView } from "../../engine/discretion";
 import { desireFor, mostUrgent, urgency as desireUrgency, wantScale, desireForAction, goalDriven, streakHolds, nextStreak, DESIRE, type Candidate, type Desire } from "../../engine/desireClock";
 import { decideDealConsent } from "../../engine/dealConsent";
+import { sameJson } from "../../engine/jsonEqual";
 import { offerStandsAfterRefusedCounter } from "../../engine/dealCounterStands";
 import { sumVals, whyOption, type WhySink } from "../../engine/decisionWhy";
 import { weighDealBreak, decideDealBreak, isWeighableKind, renegotiatedKind } from "../../engine/dealTemptation";
@@ -7045,7 +7046,7 @@ export class GameSessionAdapter implements GameSession {
       // (JSON round-trip) but shares the unchanged souls' clones by reference, so the export re-clones
       // only the souls touched this turn — not the whole, ever-growing history. See `soulCloneCache`.
       house: this.house ? this.cloneHouse(this.house) : null,
-      live: this.live ? fastClone(this.live) : null,
+      live: this.live ? this.cloneLiveShared(this.live) : null,
       deals: this.deals.serialize(),
       // 0171: the append-only favor ledger (accumulates, never thins). Absent when no favor was ever owed => byte-shaped as a pre-0171 save.
       ...(this.favors.all.length ? { favors: this.favors.serialize() } : {}),
@@ -7301,6 +7302,31 @@ export class GameSessionAdapter implements GameSession {
    * checkpoint stays exact (baseline vs candidate counts differ precisely by what grew). Every cloned
    * leaf is an immutable primitive (string/number), so sharing it across snapshots is safe.
    */
+  /**
+   * ORW-1464 - the live loop's per-turn export. `fastClone(live)` re-copied the whole (growing, ~1 MB late in a season) loop every committed turn; most of its keys did not change between two exports.
+   * Each top-level key's previous clone is kept and handed out again, BY REFERENCE, when the live value still equals it (`sameJson`: key-order-sensitive, early exit, and a value it cannot prove equal
+   * is simply cloned again). The result is byte-identical to `fastClone(live)`: same keys in the same order, the same values, undefined/function-valued keys dropped. Snapshots are read-only captures
+   * (the same contract the soul clones already rely on), so a shared clone is never written to.
+   */
+  private liveCloneCache = new Map<string, unknown>();
+  private cloneLiveShared<T extends object>(live: T): T {
+    const src = live as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    const cache = this.liveCloneCache;
+    for (const k of Object.keys(src)) {
+      const v = src[k];
+      const t = typeof v;
+      if (t === "string" || t === "boolean" || (t === "number" && Number.isFinite(v as number))) { out[k] = v; continue; }
+      const prev = cache.get(k);
+      if (prev !== undefined && sameJson(v, prev)) { out[k] = prev; continue; }
+      const c = fastClone(v);
+      if (c === undefined) { cache.delete(k); continue; } // JSON: an undefined/function value is dropped
+      cache.set(k, c);
+      out[k] = c;
+    }
+    return out as T;
+  }
+
   private cloneHouse(house: GameHouse): GameHouse {
     return {
       player: this.cloneHouseguest(house.player),
