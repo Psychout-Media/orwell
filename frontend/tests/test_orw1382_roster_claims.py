@@ -54,3 +54,16 @@ def test_a_true_negation_is_never_a_finding_in_any_phase():
 def test_only_the_narrators_voice_counts():
     assert sc.contradictions('"Ana Reed was voted out," Eli Stone says.', LIVE) == []
     assert [c.kind for c in sc.contradictions('Eli Stone nods. "Fine." Ana Reed was voted out.', LIVE)] == ["evicted"]
+
+
+def test_the_breaker_reports_roster_claims_only_with_the_setting_on_and_counts_them(monkeypatch):
+    from routes import chat_helpers as ch
+    from src import guard_cuts
+    live = {"week": 3, "phase": "nominations", "hohName": "Bo Lane", "nomNames": [], "vetoHolderName": None, "evictedNames": [], "activeNames": ["Ana Reed", "Bo Lane"], "playerName": "Wren Alder"}
+    monkeypatch.delenv("ORWELL_SCENE_ROSTER_CLAIMS", raising=False)
+    assert ch.scene_break_verdict("The house voted Ana Reed out.", None, live) == []
+    monkeypatch.setenv("ORWELL_SCENE_ROSTER_CLAIMS", "1")
+    v = ch.scene_break_verdict("The house voted Ana Reed out.", None, live)
+    assert [(c.kind, c.fact_key, c.answered) for c in v] == [("roster", "evicted", True)]
+    monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
+    assert ch.scene_break_verdict("The house voted Ana Reed out.", None, live) == []
