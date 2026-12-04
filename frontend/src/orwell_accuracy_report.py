@@ -29,6 +29,10 @@ REMOVAL_SITES_COUNTED = (
 REMOVAL_SITES_NOT_COUNTED: tuple = ()  # ORW-1271: every removal site now feeds `sentencesCut` (the six above at their own site, the rest through `guard_cuts.record_cut`)
 
 
+#: ORW-1273 (TC-0.14): the share of engine events in the player's room that must be voiced the same turn; below it the report line says so.
+VOICED_TARGET = 0.95
+
+
 def strict_count(v: Any) -> int | None:
     """A count as stored: an int that is not a bool and not negative. Anything else is None (unreadable), never coerced."""
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
@@ -93,6 +97,9 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
 
     # ORW-1252 (Ryne 12-03): exits from the player's room the engine handed the narrator, and how many the reply voiced; mid-talk ones (the houseguest was in an active talk) separately, target 100%
     ex, exu, mt, mtu = _sum("exits-handed"), _sum("exits-unvoiced"), _sum("exits-midtalk"), _sum("exits-midtalk-unvoiced")
+    # ORW-1273 (TC-0.14): arrivals into the player's room the engine handed over and the reply did not voice. With the exits this is the share of engine events in the room voiced the same turn (target 95%).
+    arr, aru = _sum("arrivals-handed"), _sum("arrivals-unvoiced")
+    evh, evu = ex + arr, exu + aru
     # ORW-1289 (TC-3.1 criterion 4): the reading call's turns, its fallbacks, and the p95 of its latency over the turns that made one (`reading-ms` is that turn's call time)
     rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
     rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
@@ -105,7 +112,9 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "sentencesCutNote": f"counted at {counted} of {known} known removal sites",
             "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),
             "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None,
-            "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": "not measured",
+            "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": round((evh - evu) / evh, 3) if evh else "not measured", "voicedGoal": VOICED_TARGET, "voicedUnderGoal": bool(evh and (evh - evu) / evh < VOICED_TARGET),
+            "voicedEventsHanded": evh, "voicedNote": "arrivals and exits only; falling asleep, waking and production releases are not yet counted",
+            "arrivalsHanded": arr, "arrivalsUnvoiced": aru,
             "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
             "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
             "readingCalls": rcalls, "readingFallbacks": rfb, "readingFallbackRate": round(rfb / rcalls, 3) if rcalls else None,
@@ -173,9 +182,10 @@ def _pct(v: Any) -> str:
 def format_line(user: str, season: str, r: dict) -> str:
     med = "%dms" % r["ttfwMedianMs"] if r["ttfwMedianMs"] is not None else "n/a"
     return ("accuracy %s season %s (%d turns): sentences cut %d (in %d replies; %s), out of sync %d, replies written twice %d, plain-line fallbacks %d, "
-            "engine events not voiced %d (share voiced: not measured), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d"
+            "engine events not voiced %d (share voiced: %s, target 95%%%s; %s), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d"
             % (user, season or "-", r["turns"], r["sentencesCut"], r["repliesWithCuts"], r["sentencesCutNote"], r["desyncTurns"], r["redoTurns"],
-               r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], _pct(r.get("exitsVoicedRate")), r.get("midTalkDepartures", 0),
+               r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], _pct(r["voicedRate"]) if r["voicedRate"] != "not measured" else "not measured",
+               ", BELOW TARGET" if r.get("voicedUnderGoal") else "", r["voicedNote"], _pct(r.get("exitsVoicedRate")), r.get("midTalkDepartures", 0),
                _pct(r.get("midTalkVoicedRate")), med, r.get("readingCalls", 0), _pct(r.get("readingFallbackRate")),
                ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"]))
 

@@ -1836,6 +1836,11 @@ def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None, e
 # in the state. So each departure handed over is remembered here and the reply is checked: a houseguest named together with an exit cue (or the room they went to) in one sentence counts as voiced; an unvoiced one is
 # re-grounded into the next turn, the same way a committed ceremony beat the reply skipped is (`note_ceremony_beat_for_voicing`).
 _EXITS_UNVOICED: dict = {}  # runway key -> [{"name": full name, "to": room words or "", "why": reason or ""}]
+_ARRIVALS_HANDED: dict = {}  # ORW-1273 (TC-0.14): runway key -> [full name] of the houseguests the engine handed the narrator as walking into the player's room this turn (a count for the season report; nothing is re-grounded)
+_ARRIVAL_CUE_RE = re.compile(
+    r"\b(?:arriv(?:e|es|ed|ing)|walk(?:s|ed|ing)?\s+(?:in|into|over|up|through)|come(?:s)?\s+(?:in|into|over|up|through)|came\s+(?:in|into|over|up|through)|enter(?:s|ed|ing)?|join(?:s|ed|ing)?|"
+    r"step(?:s|ped|ping)?\s+(?:in|into|inside|through)|appear(?:s|ed|ing)?|show(?:s|ed|ing)?\s+up|stroll(?:s|ed|ing)?\s+in|drift(?:s|ed|ing)?\s+in|wander(?:s|ed|ing)?\s+in|slip(?:s|ped|ping)?\s+in|"
+    r"pop(?:s|ped|ping)?\s+in|duck(?:s|ed|ing)?\s+in|push(?:es|ed|ing)?\s+(?:in|through)|burst(?:s|ing)?\s+in|barge(?:s|d)?\s+in|swing(?:s|ing)?\s+(?:in|through)|in\s+the\s+doorway|at\s+the\s+door|through\s+the\s+door)\b", re.IGNORECASE)
 _EXIT_CUE_RE = re.compile(
     r"\b(?:left|leaves|leaving|leave|walk(?:s|ed|ing)?\s+(?:out|off|away)|step(?:s|ped|ping)?\s+(?:out|off|away)|head(?:s|ed|ing)?\s+(?:out|off|to|for|into|toward|towards)|slip(?:s|ped|ping)?\s+(?:out|off|away)|(?:strid(?:e|es|ing)|stroll(?:s|ed|ing)?|storm(?:s|ed|ing)?|march(?:es|ed|ing)?)\s+(?:out|off|away)"
     r"|gone|exit(?:s|ed|ing)?|excus(?:e|es|ed|ing)\s+(?:her|him|them)sel(?:f|ves)|disappear(?:s|ed|ing)?|retreat(?:s|ed|ing)?|wander(?:s|ed|ing)?\s+(?:off|out|away)|made\s+(?:her|his|their)\s+way|door\s+(?:clicks|closes|shuts|swings)"
@@ -1852,6 +1857,11 @@ def note_exits_for_voicing(user, whereabouts) -> None:
             _EXITS_UNVOICED[k] = [{"name": l["name"].strip(), "to": str(l.get("toName") or ""), "why": str(l.get("why") or ""), "midTalk": l.get("midTalk") is True} for l in left]
         else:
             _EXITS_UNVOICED.pop(k, None)
+        arrived = [a.strip() for a in (since.get("arrived") or []) if isinstance(a, str) and a.strip()]  # ORW-1273
+        if arrived:
+            _ARRIVALS_HANDED[k] = arrived
+        else:
+            _ARRIVALS_HANDED.pop(k, None)
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:note_exits_for_voicing:1", _fs_exc)
 
@@ -1884,10 +1894,26 @@ async def note_reply_delivered(user, text: str) -> None:
         _failsoft_note("chat_helpers:note_reply_delivered:1", _fs_exc)
 
 
+def _arrival_unvoiced(narration: str, name: str) -> bool:
+    """ORW-1273 (TC-0.14): true when no sentence of the reply names this houseguest together with a way in (walks in, arrives, joins, steps through the door...), in the same sentence or the next (the cue is often a pronoun
+    in the sentence after the name). A reply that never names them is unvoiced. A count only; it changes nothing the player sees."""
+    low = (name or "").lower()
+    parts = [low] + [p for p in re.split(r"\s+", low) if len(p) >= 3]
+    sents = [x for x in re.split(r"(?<=[.!?])\s+|\n+", narration or "") if x.strip()]
+    for i, sent in enumerate(sents):
+        if any(p and p in sent.lower() for p in parts) and _ARRIVAL_CUE_RE.search(sent + " " + (sents[i + 1] if i + 1 < len(sents) else "")):
+            return False
+    return True
+
+
 def check_exits_voiced(user, narration: str) -> None:
     """ORW-1160: post-turn. Each handed-over departure the reply did not voice is re-grounded into the next turn (one line, the exact houseguest, where to and why when the engine said). Never rewrites the reply; never raises."""
     try:
         k = _desync_key(user)
+        arrivals = _ARRIVALS_HANDED.pop(k, None)
+        if arrivals and narration:  # ORW-1273 (TC-0.14): the season report's arrivals handed over and how many the reply did not voice
+            _note_counter(user, "arrivals-handed", len(arrivals))
+            _note_counter(user, "arrivals-unvoiced", sum(1 for a in arrivals if _arrival_unvoiced(narration, a)))
         exits = _EXITS_UNVOICED.pop(k, None)
         if not exits or not narration:
             return
