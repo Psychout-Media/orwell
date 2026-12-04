@@ -526,7 +526,9 @@ _VOCATION_MAX_CHARS = 60
 # "Marcus Webb", "Priya Anand", "Mary-Kate O'Neil".
 _NAME_TOKEN = re.compile(r"^[A-Z][a-z]*([-'][A-Z]?[a-z]+)?$")
 _NAME_VOWEL = re.compile(r"[aeiouy]", re.I)
-_NAME_CONSONANT_RUN = re.compile(r"[bcdfghjklmnpqrstvwxz]{4,}", re.I)
+# ORW-1458 (prod 12-04: "Greg Schmitt" was dropped): real surnames carry up to 5 consonants in a row (Schmitt, Lindstrom, Hirschfeld);
+# gibberish is a run of 6 or more. Same number in the engine (castGenesis.ts, GameSessionAdapter.isReasonableName).
+_NAME_CONSONANT_RUN = re.compile(r"[bcdfghjklmnpqrstvwxz]{6,}", re.I)
 
 
 def _is_reasonable_name(s: str) -> bool:
