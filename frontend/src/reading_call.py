@@ -39,6 +39,13 @@ def _why(e: BaseException) -> str:
     return f" status={code} detail={d!r}"
 
 
+def _error_text(e: BaseException) -> str:
+    """The class and why, for the corpus run's result: the status and detail when the error has them, else its message; links blanked and cut, so no key or address is kept."""
+    import re
+    why = _why(e) or (" " + re.sub(r"https?://\S+", "<url>", str(e))[:160]).rstrip()
+    return (type(e).__name__ + why)[:240]
+
+
 def enabled() -> bool:
     """On only under the world-first path (ORW-1247) AND its own setting (`ORWELL_READING_CALL`, off by default until the dev corpus run passes the gate); the old paths run unchanged otherwise."""
     from src.settings import reading_call_enabled, world_first_enabled
@@ -139,7 +146,7 @@ async def read(text: str, *, call: Callable[..., Awaitable[list]], roster: dict,
         logger.warning("[reading-call] failed (%s%s): the turn proceeds as talk", type(e).__name__, _why(e))
         _count(user, "reading-fallback")
         _count(user, "reading-ms", max(1, int((time.monotonic() - t0) * 1000)))
-        return {"proposals": fallback(text), "outcome": "fallback:error", "latencyMs": (time.monotonic() - t0) * 1000.0}
+        return {"proposals": fallback(text), "outcome": "fallback:error", "latencyMs": (time.monotonic() - t0) * 1000.0, "error": _error_text(e)}  # the class and the status/detail, never a key
     _count(user, "reading-ms", max(1, int((time.monotonic() - t0) * 1000)))
     props = validate(raw, roster=roster, rooms=rooms)
     if not props:

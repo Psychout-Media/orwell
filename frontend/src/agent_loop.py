@@ -8881,7 +8881,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     except Exception as _fs_exc:
         _failsoft_note("agent_loop:_emit_guarded_scene:comp-repeat", _fs_exc)
         screened = _pre_repeat
-    counted = await _headcount_wall_guard(screened, owner) if screened.strip() else screened
+    counted = await _headcount_wall_guard(screened, owner) if (screened.strip() and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("headcount-wall"))) else screened  # ORW-1249 S7: a promoted count rule judges the count in the check
     emptied_by_count = (bool(screened.strip()) and not counted.strip()) or emptied_by_repeat
     guarded = await _pre_emission_outcome_guard(counted, owner, **({"oc_defer": True} if (oc_report or _OC_REWRITE_PASS.get()) else {})) if counted.strip() else counted  # ORW-1249 S5
     if not guarded.strip() and clean.strip() and not emitted_visible and not cutaway_emitted and not emptied_by_count:
@@ -8936,7 +8936,7 @@ def _ooc_segments(chunk: str, in_aside: bool) -> "tuple[list[tuple[str, bool]], 
     return segs, in_aside
 
 
-async def _screen_aside_text(text: str, owner) -> str:
+async def _screen_aside_text(text: str, owner, oc_defer: bool = False) -> str:
     """N-6: truth-check the sentences of one `((...))` aside segment against the LIVE board STATE (`chat_helpers._aside_claim_contradicts_board`).
     A sentence that makes a closed-set claim the board contradicts is DROPPED (never replaced by the cutaway line); a true restatement passes.
     If the engine is unreadable, a sentence carrying a closed-set claim is dropped (an unverifiable outcome must not stream); claim-free
@@ -8948,8 +8948,8 @@ async def _screen_aside_text(text: str, owner) -> str:
     try:
         from routes import chat_helpers
         parts = re.split(r"(?<=[.!?\n])", text)
-        board = any(chat_helpers._aside_sentence_makes_board_claim(p) for p in parts)
-        count = any(chat_helpers._sentence_has_headcount_claim(p) for p in parts)  # ORW-205
+        board = any(chat_helpers._aside_sentence_makes_board_claim(p) for p in parts) and not (oc_defer and _oc_defers("aside-board-claim"))  # ORW-1249 S7: a promoted rule judges it in the check
+        count = any(chat_helpers._sentence_has_headcount_claim(p) for p in parts) and not (oc_defer and _oc_defers("headcount-wall"))  # ORW-205; ORW-1249 S7 (the count rule reads the asides too)
         if not board and not count:
             return text
         live = await chat_helpers._capture_beat_signature(owner) if board else None
@@ -9056,7 +9056,7 @@ async def _guard_stream_chunk(clean: str, owner, *, ooc_open, scene_broken: bool
             else:
                 raw_seg = seg
             consumed.append(seg)
-            kept = await _screen_aside_text(seg, owner)
+            kept = await _screen_aside_text(seg, owner, **({"oc_defer": True} if (oc_report or _OC_REWRITE_PASS.get()) else {}))  # ORW-1249 S7
             if kept == seg:
                 out.append(seg)
                 shown = shown or bool(seg.strip())
@@ -12451,13 +12451,13 @@ async def _stream_agent_loop_impl(
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
                                             _pd_wall_case = False
-                                            from src.predisplay_check import split_at_first_conflict as _pd_split_fn
-                                            _pd_split = _pd_split_fn(_guarded_text, owner, in_quote=_pd_qopen(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
+                                            from src.predisplay_check import split_at_first_conflict_async as _pd_split_fn
+                                            _pd_split = await _pd_split_fn(_guarded_text, owner, in_quote=_pd_qopen(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))  # ORW-1493: off the loop
                                             if _pd_split is not None:
                                                 _pd_whole = bool(_hold_prose)  # ORW-1352: a hard-fact conflict under the hold redoes the WHOLE reply too: a kept prefix plus a continuation is two generations glued without a seam
                                             if _pd_split is None and _pw_in != _guarded_text:  # ORW-408: the presence wall cut a sentence: redo it once rather than show the hole
-                                                from src.predisplay_check import split_at_wall_drop as _pd_wall_fn
-                                                _pd_split = _pd_wall_fn(_pw_in, _guarded_text, owner)
+                                                from src.predisplay_check import split_at_wall_drop_async as _pd_wall_fn
+                                                _pd_split = await _pd_wall_fn(_pw_in, _guarded_text, owner)  # ORW-1493: off the loop
                                                 _pd_wall_case = _pd_split is not None
                                                 if _pd_split is not None:
                                                     _pw_carry.clear()  # the cut lines are never shown, so no quote or drop carries on from them
@@ -12810,9 +12810,9 @@ async def _stream_agent_loop_impl(
                     pass
                 if not (_oc_on and not _oc_done) and (_pd_rw_cont or (not _pd_rw_round and not _visible_halted)):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
                     try:  # ORW-408: the redo (or the trailing unterminated sentence) still states a hard-fact conflict -> drop that WHOLE sentence (never part of one), from the stream AND the stored text
-                        from src.predisplay_check import drop_conflicting_sentences as _pd_drop_fn
+                        from src.predisplay_check import drop_conflicting_sentences_async as _pd_drop_fn
                         from src.predisplay_check import quote_open_after as _pd_qopen2
-                        _pd_kept, _pd_dropped = _pd_drop_fn(_guarded_text, owner, in_quote=_pd_qopen2(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
+                        _pd_kept, _pd_dropped = await _pd_drop_fn(_guarded_text, owner, in_quote=_pd_qopen2(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
                     except Exception:  # failsoft-ok: orw408-drop-call
                         _pd_kept, _pd_dropped = _guarded_text, []
                     if _pd_dropped:  # ORW-1259: the whole sentence(s) the flush dropped: one ledger line

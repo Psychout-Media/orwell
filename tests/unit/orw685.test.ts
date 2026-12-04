@@ -67,7 +67,10 @@ describe("through the session: a planted lie, asked about", () => {
       s.resolvePlayerMove({ text: "Who told you that?" });
       const note = p.claimSourceNote!;
       expect(note).toBeTruthy();
-      expect(note).not.toMatch(/isTrue|mislead|intent|claim:|false|lie|mistak|wrong/i);
+      // The note carries the speaker's NAME, and a real given name can hold a leak word ("Julie" holds "lie"): ORW-1471 moved
+      // which names a seed draws, and seed 1..40 then met one. Scan everything in the note except that name, with the same words.
+      const speaker = s.getGameState().house.find((h) => h.id === a)?.name ?? "";
+      expect(speaker ? note.split(speaker).join("") : note).not.toMatch(/isTrue|mislead|intent|claim:|false|lie|mistak|wrong/i);
       if (/does not hold together/.test(note)) {
         slips++;
         expect(p.live.coverSlips).toHaveLength(1);
