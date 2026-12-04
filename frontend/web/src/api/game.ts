@@ -1,14 +1,25 @@
-import { getJson, postJson } from './http';
-import type { GameState, HistoryRow, Pending, RosterEntry } from './types';
+import { getJson } from './http';
+import type { GameState, GameStatus, HistoryRow, Pending, RosterEntry, Whereabouts } from './types';
 
 export async function fetchGameSession(): Promise<string | null> {
   const r = await getJson<{ sessionId: string | null }>('/api/orwell/game-session');
   return r.sessionId ?? null;
 }
 
-export async function fetchHistory(sessionId: string): Promise<HistoryRow[]> {
-  const r = await getJson<{ history: HistoryRow[] }>(`/api/history/${encodeURIComponent(sessionId)}`);
+/** The transcript. `afterSeq` reads only rows newer than the last one held (history_routes `page_history`). */
+export async function fetchHistory(sessionId: string, afterSeq?: number | null): Promise<HistoryRow[]> {
+  const q = typeof afterSeq === 'number' ? `?after_seq=${afterSeq}` : '';
+  const r = await getJson<{ history: HistoryRow[] }>(`/api/history/${encodeURIComponent(sessionId)}${q}`);
   return r.history ?? [];
+}
+
+export function fetchStatus(signal?: AbortSignal): Promise<GameStatus> {
+  return getJson<GameStatus>('/api/orwell/status', signal);
+}
+
+export async function fetchWhereabouts(signal?: AbortSignal): Promise<Whereabouts | null> {
+  const r = await getJson<{ whereabouts?: Whereabouts | null; unavailable?: boolean }>('/api/orwell/whereabouts', signal);
+  return r.unavailable ? null : (r.whereabouts ?? null);
 }
 
 export function fetchState(signal?: AbortSignal): Promise<GameState> {
@@ -18,11 +29,6 @@ export function fetchState(signal?: AbortSignal): Promise<GameState> {
 export async function fetchRoster(): Promise<RosterEntry[]> {
   const r = await getJson<{ roster: RosterEntry[] }>('/api/orwell/roster');
   return r.roster ?? [];
-}
-
-export async function fetchStreamStatus(sessionId: string): Promise<'streaming' | 'idle'> {
-  const r = await getJson<{ status?: string }>(`/api/chat/stream_status/${encodeURIComponent(sessionId)}`);
-  return r.status === 'streaming' ? 'streaming' : 'idle';
 }
 
 export interface DecisionPayload {
@@ -36,17 +42,6 @@ export interface DecisionPayload {
   appeal?: string;
   intent?: string;
   confirmed?: boolean;
-  idempotency_key?: string;
-}
-
-export const DECISION_TIMEOUT_MS = 30_000;
-
-/** Submit with a bound (N-12): a server that never answers must not wedge Confirm. Retrying is safe (stable idempotency key). */
-export function submitDecision(p: DecisionPayload, timeoutMs = DECISION_TIMEOUT_MS): Promise<{ beatSeq?: number }> {
-  return Promise.race([
-    postJson<{ beatSeq?: number }>('/api/orwell/decision', p),
-    new Promise<never>((_, reject) => setTimeout(() => reject(Object.assign(new Error('timeout'), { timedOut: true })), timeoutMs)),
-  ]);
 }
 
 /** Stable per-card key so a retried or double-tapped card is a verbatim replay on the server. */

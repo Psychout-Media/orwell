@@ -16,7 +16,7 @@ beforeEach(() => {
 /** A turn that ends inside an open <think> (Stop, dropped connection, out of tokens) is committed as-is; render the stored row. */
 function commitAndRender(buffer: string): { text: string; html: string } {
   const s = useStore.getState();
-  s.beginStream('c-1');
+  s.beginStream(null, 'c-1');
   s.appendStream(buffer, '');
   s.commitStream({ id: 'a1', moment: null });
   const row = useStore.getState().rows[0];
