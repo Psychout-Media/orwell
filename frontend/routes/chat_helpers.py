@@ -12682,12 +12682,22 @@ async def build_chat_context(
             # ORW-1168: an invitation along ("come with me", "invite her outside") commits the houseguest's walk as well as the player's, before the narrator speaks.
             from src.orwell_player_move import escort_before_narrator, apply_escort
             _recent_user = [m.content for m in reversed(_current_season_rows(getattr(sess, "history", None))) if getattr(m, "role", None) == "user" and isinstance(m.content, str)][:3]
-            _escort = await escort_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user)
+            # ORW-1290 (TC-3.2, world first + the reading call only): the ONE reading of this message comes first; when it holds a plain move / search / bed the engine commits it here and the old move slots below stand down (one path).
+            _reading_ran = False
+            _reading_owned = False
+            if _wf_on():
+                from src.reading_dispose import dispose_before_narrator
+                from src import reading_call as _rc_own
+                _reading_ran = _rc_own.enabled()
+                _reading_owned = await dispose_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply)
+            _escort = None if _reading_owned else await escort_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user)
             # ORW-1014: with ORWELL_ACT_FIRST on, act-first owns this message (ONE owner, one idempotency key); the parser runs only when it is off or its round failed.
             # ORW-1174: a plain yes to an invitation that stands (an open talk ask, or a houseguest here whose last line invited the player) commits BOTH walks; the player's own move parse must not then walk them away from the inviter.
             from src.orwell_player_move import follow_before_narrator, private_talk_before_narrator
             # ORW-1168 x ORW-1174: an escort that already committed this message's walks (the player's own invitation along) owns it; the follow slot never commits a second pair of walks over it.
-            if _escort is None and await follow_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply):
+            if _reading_owned:
+                pass
+            elif _escort is None and await follow_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply):
                 pass
             # ORW-1201: a plain request for a private talk ("start my one on one with Kai") commits askToTalkAlone (private) before the narrator; the houseguest may decline.
             elif _escort is None and await private_talk_before_narrator(message, user, client_msg_id, previous_reply=_prev_reply, recent_user=_recent_user):
@@ -12708,8 +12718,9 @@ async def build_chat_context(
                 from src.summon_call import summon_before_narrator
                 await summon_before_narrator(message, user, client_msg_id)
                 # ORW-1289 (TC-3.1 slice 2, world first only): the ONE reading call, once per message, before the narrator's prompt. Observation only for now: nothing consumes its proposals yet.
-                from src.reading_turn import read_before_narrator
-                await read_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply)
+                if not _reading_ran:  # ORW-1290: the reading is made once, before the move slots; this is only for a setting that turned on in between
+                    from src.reading_turn import read_before_narrator
+                    await read_before_narrator(message, user, client_msg_id, sess=sess, previous_reply=_prev_reply)
 
     # Game build (feature 0032): under the game build the front-end's own memory / RAG /
     # skills / web are off, so the engine's moment prompt is the only injected framing — no
