@@ -1648,7 +1648,7 @@ export class GameSessionAdapter implements GameSession {
       console.warn(`[world-first] waiting move dropped: ${why} (${d.cause.source})`);
       if (d.promised && why !== "already-there") this.retractSummons(d.id); // S9: the player was told they were coming
       if (d.cause.source === "approach" && this.live) { // the asker never came: nothing the approach set up for the narrator or the player is left standing without them
-        if (this.live.approachAsked) delete this.live.approachAsked[d.id]; // the question
+        const ask = this.live.approachAsked?.[d.id]; if (ask && ask.answered !== true) ask.withdrawn = true; // the question: closed as never put, not deleted (0007: an asked question is never un-asked; deleting it refused the turn as degradation)
         if (this.live.interruption?.npc === d.id) delete this.live.interruption; // "steps into your conversation: voice the entrance"
         if (this.live.talkAsk?.npc === d.id) delete this.live.talkAsk; // a rare private-word request they made on the way
       }
@@ -8921,7 +8921,7 @@ export class GameSessionAdapter implements GameSession {
       if (tetherHolds(mark, this.playerTurnNo, hour)) out.add(id); else this.convoTether.delete(id);
     }
     for (const [id, k] of Object.entries(live.approachAsked ?? {})) {
-      if (k.answered !== true && this.absHour() - k.shownAt < DESIRE.cooldownHours * (1 + k.n)) out.add(id as EntityId);
+      if (k.answered !== true && k.withdrawn !== true && this.absHour() - k.shownAt < DESIRE.cooldownHours * (1 + k.n)) out.add(id as EntityId);
     }
     // ORW-1006: a houseguest whose step AIMED AT the player has surfaced (a `shown` record) and is still waiting for the player's answer is held the same way (one approach cooldown, never longer), so the
     // answer reaches them in the room it was addressed in. Without the hold the engine's own movement could take them elsewhere before the reply: the answer then names someone placed in another room (a phantom
@@ -14968,7 +14968,7 @@ export class GameSessionAdapter implements GameSession {
     for (const id of ids) {
       const desire = desireFor(m?.beat, { isHoh: this.ceremony.hoh === id, isNominee: noms.has(id) });
       if (!desire) continue;
-      if (played && asked?.[id]?.q === qOf(id, desire)) continue; // ORW-709: already asked this question
+      if (played && asked?.[id]?.q === qOf(id, desire) && asked[id]!.withdrawn !== true) continue; // ORW-709: already asked this question (a withdrawn one was never put: it may be asked)
       cands.push({ npc: id, desire, drive: drive.get(id) ?? 0, hoursSinceApproach: since[id] === undefined ? undefined : this.absHour() - since[id]!, presses: pressesOf(id) });
     }
     const until = m ? Math.max(0, m.targetHour - (live.nightDepth ?? WAKE_HOUR)) : null;
@@ -15045,7 +15045,7 @@ export class GameSessionAdapter implements GameSession {
     (live.desireApproachedAt ??= {})[npc] = this.absHour();
     if (live.playedGame === true && q !== undefined) { // ORW-709: the question is asked now; the houseguest comes over to where the player is and waits for the answer
       const prev = live.approachAsked?.[npc];
-      (live.approachAsked ??= {})[npc] = { q, week: live.week, n: (prev?.week === live.week ? prev.n : 0) + 1, shownAt: this.absHour() };
+      (live.approachAsked ??= {})[npc] = { q, week: live.week, n: (prev?.q === q || prev?.week === live.week ? prev!.n : 0) + 1, shownAt: this.absHour() };
       if (!live.talkAsk && !this.talkHoldNow() && this.rel.edge(npc, PLAYER).trust >= DESIRE.goalMinTrust && agendaRoll(this.gameSeed ?? 0, npc, `talk-ask:w${live.week}:h${Math.floor(this.absHour())}`) < TALK_ALONE.askRarity) live.talkAsk = { npc, until: this.absHour() + TALK_ALONE.askHours }; // ORW-727b: rarely, they ask for a private word instead of the question here (a keyed roll; the player says yes through askToTalkAlone)
       const room = this.presence?.get(PLAYER);
       if (room && room !== "diary-room" && this.presence!.get(npc) !== room) this.engineMoveNpc(npc, room, { category: "routine-personality", source: "approach" }, { base: true });
@@ -18250,7 +18250,7 @@ export class GameSessionAdapter implements GameSession {
     if (roomIds.length >= 2) for (const p of this.roomLifePlans(events, roomIds, playerRoom!, { day, hour, repeat, stretchIndex }, (id, whereM, others) => planFor(id, whereM, whereM, others, true))) { plans.push(p); roomPlans.add(p); }
     // They walk there on purpose (one hour is enough to cross the house): both presence views, so the society and the map agree.
     // ORW-709: a houseguest who has just stepped up to the player and not yet been answered stays with them (patience is the desire clock's own rest period); they do not wander off before the answer can land.
-    const waiting = (id: EntityId): boolean => { const k = s.approachAsked?.[id]; return s.playedGame === true && k !== undefined && k.answered !== true && this.absHour() - k.shownAt < DESIRE.cooldownHours * (1 + k.n); };
+    const waiting = (id: EntityId): boolean => { const k = s.approachAsked?.[id]; return s.playedGame === true && k !== undefined && k.answered !== true && k.withdrawn !== true && this.absHour() - k.shownAt < DESIRE.cooldownHours * (1 + k.n); };
     for (let i = plans.length - 1; i >= 0; i--) { const q = plans[i]!; if (waiting(q.actor) && presence.get(q.actor) !== undefined && presence.get(q.actor) !== q.place) plans.splice(i, 1); }
     const talkHeld = this.talkHoldNow(); // ORW-727b: the houseguest who agreed to a private word is not planned elsewhere, and nobody else is planned into a private room that is closed
     if (talkHeld) for (let i = plans.length - 1; i >= 0; i--) { const q = plans[i]!; if (q.actor === talkHeld.npc ? q.place !== talkHeld.room : talkHeld.private && q.place === talkHeld.room) plans.splice(i, 1); }
@@ -24632,7 +24632,7 @@ export class GameSessionAdapter implements GameSession {
       const rows = e.goodbyeFrom.filter((id) => id !== player).map((id) => ({
         speaker: nm(id),
         record: goodbyeRecordLines({
-          approach: s.approachAsked?.[id] ? { week: s.approachAsked[id]!.week, answered: s.approachAsked[id]!.answered === true } : undefined,
+          approach: s.approachAsked?.[id] && s.approachAsked[id]!.withdrawn !== true ? { week: s.approachAsked[id]!.week, answered: s.approachAsked[id]!.answered === true } : undefined,
           playerScenes: events.filter((x) => x.witnessSet.includes(id) && x.initiator === player).length,
           speakerScenes: events.filter((x) => x.witnessSet.includes(id) && x.initiator === id).length,
           putOnBlockByPlayerWeeks: (s.weekDigests ?? []).filter((d) => d.hoh === player && (d.nominees.includes(id) || d.replacement === id)).map((d) => d.week),
