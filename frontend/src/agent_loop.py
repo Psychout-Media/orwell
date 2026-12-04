@@ -8137,7 +8137,7 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
             _drop_blank_after = max(0, _want - (1 if part.endswith("\n") else 0))
             _guard_cuts.record_cut("announcement-hold", part, owner)  # ORW-1259: every cut leaves a ledger line
             continue  # ORW-479: an announcement that the next event starts now, while the engine says it is minutes away
-        if part.strip() and _ann_active and chat_helpers.is_announcement_tail(part):
+        if part.strip() and _ann_active and not (oc_defer and _no_stitch_setting()) and chat_helpers.is_announcement_tail(part):  # ORW-1306 S13 (dark): the check judges the whole reply
             _guard_cuts.record_cut("announcement-tail", part, owner)  # ORW-1259
             continue  # ORW-479: the rest of the call ("Backyard." "Now.") arriving in the next chunk of the same announcement
         if part.strip():
@@ -10333,6 +10333,23 @@ def _hold_until_checked(game_mode) -> bool:
 _ONE_CHECK_NOTE = [False]
 
 
+def _no_stitch_setting() -> bool:
+    """ORW-1306 (S13, dark): the `game_one_check_no_stitch` setting alone. Fail-closed: any trouble reading it means False (today's paths run)."""
+    try:
+        from src import settings as _os
+        return bool(_os.get_setting("game_one_check_no_stitch", False))
+    except Exception as _fs_exc:  # failsoft-ok: an unreadable setting keeps today's paths
+        _failsoft_note("agent_loop:_no_stitch_setting", _fs_exc)
+        return False
+
+
+def one_check_no_stitch(game_mode) -> bool:
+    """ORW-1306 (TC-4.7, S13, dark): True only when the one check is active for this turn AND `game_one_check_no_stitch` is on. Then the stitching and continuation paths stand down and the
+    check's rewrite (else the plain line) is the only remedy for them: orphan-continuation cut, replay guard, announcement tail, scene-cut re-voice, the quiet notools continuation. Not here:
+    the round-end excision belt (it cuts wrong facts; it stands down when its families are promoted, S9) and the speaker-turn seams (they only repair what a cut left)."""
+    return one_check_active(game_mode) and _no_stitch_setting()
+
+
 def one_check_active(game_mode) -> bool:
     """ORW-1249 (contract step 4): True only for a GAME turn with `game_one_check` on AND the hold on (a whole-reply rewrite needs nothing streamed). The only place that reads both settings.
     Casting and chat never. With the hold off the setting is inert and one INFO line per process says so. Fail-closed: any trouble reading a setting means False."""
@@ -11182,6 +11199,7 @@ async def _stream_agent_loop_impl(
     _is_live_game = game_mode in (True, "game")
     _oc_on = bool(_hold_prose) and one_check_active(game_mode)  # ORW-1249: the one check owns the pre-display hard facts and the presence wall; off => every path below is unchanged
     _oc_done = False
+    _oc_no_stitch = _oc_on and _no_stitch_setting()  # ORW-1306 S13 (dark): the check's rewrite is the only remedy; the stitch and continuation paths stand down for the whole turn
     _oc_tail = ""
     _oc_regr0: list = []  # ORW-1249 S3: the re-ground queue as this turn found it; what a replaced-by-plain-line draft's rules queued on top of it is taken back
     if _oc_on:
@@ -12397,12 +12415,12 @@ async def _stream_agent_loop_impl(
                                 round_response, _complete = _mirror_placeholder_cut(round_response, _complete)  # ORW-442: the placeholder was CUT, not a dropped sentence: edit the raw text the same way first
                                 round_response = _mirror_wall_drop(
                                     round_response, _complete, _clean, split_pattern=r"(?<=[.!?\n;])")
-                                _orphan, _clean = _orphan_continuation_split(_clean, _prev_chunk_dropped)  # ORW-437
+                                _orphan, _clean = ("", _clean) if _oc_no_stitch else _orphan_continuation_split(_clean, _prev_chunk_dropped)  # ORW-437; ORW-1306 S13 (dark)
                                 if _orphan:
                                     _guard_cuts.record_cut("orphan-continuation", _orphan, owner)  # ORW-1259
                                     round_response = _apply_mirror_ops(round_response, ((_orphan, ""),))  # stored text agrees with what the player is shown
                                 _shown_piece = ""
-                                if (_clean and not _scene_broken and not _round_visible_emitted
+                                if (_clean and not _scene_broken and not _round_visible_emitted and not _oc_no_stitch  # ORW-1306 S13 (dark): no replay guard
                                         and _replays_shown(_clean, full_response)):
                                     # F-6: this later round opens by re-telling a scene already shown this turn — drop the whole round.
                                     _record_replay_drop(owner, _clean)  # ORW-1360
@@ -12455,7 +12473,7 @@ async def _stream_agent_loop_impl(
                                         await _pd_check(_guarded_text or "", owner, in_quote=_pd_inq)  # review of #2682: count what the player is shown (post-wall), not the pre-wall text
                                     except Exception:  # failsoft-ok: counter only
                                         pass
-                                    if (not (_oc_on and not _oc_done) and not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
+                                    if (not (_oc_on and not _oc_done) and not _oc_no_stitch and not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
                                             _pd_wall_case = False
@@ -12754,11 +12772,11 @@ async def _stream_agent_loop_impl(
             round_response = _mirror_wall_drop(
                 round_response, _pre_scrub_tail, _clean, split_pattern=r"(?<=[.!?\n;])")
             _game_buf = ""
-            _orphan_f, _clean = _orphan_continuation_split(_clean, _prev_chunk_dropped)  # ORW-437: same rule for the round's trailing fragment
+            _orphan_f, _clean = ("", _clean) if _oc_no_stitch else _orphan_continuation_split(_clean, _prev_chunk_dropped)  # ORW-437: same rule for the round's trailing fragment; ORW-1306 S13 (dark)
             if _orphan_f:
                 _guard_cuts.record_cut("orphan-continuation", _orphan_f, owner)  # ORW-1259
                 round_response = _apply_mirror_ops(round_response, ((_orphan_f, ""),))
-            if (_clean and not _scene_broken and not _round_visible_emitted and _replays_shown(_clean, full_response)):
+            if (_clean and not _scene_broken and not _round_visible_emitted and not _oc_no_stitch and _replays_shown(_clean, full_response)):  # ORW-1306 S13 (dark): no replay guard
                 _record_replay_drop(owner, _clean)  # ORW-1360
                 logger.info(f"[orwell] replay guard (flush): round {round_num} re-told the shown scene — dropped user={owner}")
                 _scene_broken = True
@@ -13004,7 +13022,7 @@ async def _stream_agent_loop_impl(
             continue
 
         # A/B 2026-11-04 — a whole-scene cut that left the player with only the cutaway: re-voice ONCE from the engine truth (bounded) instead of ending the turn on the hole.
-        if _is_live_game and not tool_blocks and _scene_broken:
+        if _is_live_game and not tool_blocks and _scene_broken and not _oc_no_stitch:  # ORW-1306 S13 (dark): no in-turn re-voice; the check rewrites
             _cut_retry = _scene_cut_retry_directive(_scene_broken, _scene_cut_retry_used, full_response, owner)
             if _cut_retry and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN:
                 _scene_cut_retry_used = True
