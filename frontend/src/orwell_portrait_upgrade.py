@@ -255,6 +255,8 @@ async def upgrade_tick(user, *, now: Optional[float] = None) -> str:
         return "busy"
     if P.image_gen_disabled():
         return "idle"
+    # ORW-1456: a photo whose check gave no verdict is looked at again once no cast generation runs (one per tick, growing wait)
+    await P.recheck_unverified(user, now=None)
     st = _st(user)
     try:
         state = await orwell_engine.get_game_state(user=user)
