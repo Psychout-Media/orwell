@@ -1103,6 +1103,19 @@ def defer_postreply_arrival_commit(user) -> bool:
         return True
     except Exception:
         return False
+def premiere_arrival_held_by_schedule(user) -> bool:
+    """ORW-1281 (TC-2.4): True while the staged premiere's release is HELD by its own rule this turn (the last arrival is not yet voiced, so `maybe_release_premiere_arrival` held the next one), or its end-of-turn commit was
+    DEFERRED to the next turn's pre-reply release. Nothing is stalled then: the schedule owns the pace, so no stall nudge counts and the S1b escalation neither arms nor forces (the prod 03:33 / 04:17 forced advances were
+    exactly a held arrival counted as an unconverted nudge). Never raises."""
+    try:
+        key = _runway_key(user)
+        if not premiere_entrance_active(user) or _PREMIERE_ENTRANCE_STAGE.get(key) not in ("entrances", "toast"):
+            return False
+        return bool(_ARRIVAL_VOICE_HOLDS.get(key, 0) > 0 or _ARRIVAL_POSTREPLY_DEFERS.get(key, 0) >= 1)
+    except Exception:
+        return False
+
+
 _TOAST_FLOW_BATCHES = 3  # ORW-997 / ORW-1131: an explicit next / continue plays up to this many toast batches (ONE speaker each since ORW-1131, Ryne's "keep going" default of 2-3) in one turn; never past the player's slot
 _TOAST_BATCH_NAMED: dict = {}   # runway key -> tuple of the toast batch a reply already voiced
 # ORW-997: the latest staged release (an arrival or a toast batch) and how many framed turns have handed it to the narrator. A release handed once and named in the reply (or handed twice) is VOICED: the next

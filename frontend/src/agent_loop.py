@@ -9105,6 +9105,15 @@ async def _explain_ledger_gap(owner, *, beat_seq_before, stale_before):
         return None
 
 
+def _premiere_held_now(owner) -> bool:
+    """ORW-1281: a staged premiere arrival is held by its own rule this turn (see `chat_helpers.premiere_arrival_held_by_schedule`). Never raises."""
+    try:
+        from routes import chat_helpers as _ch_h
+        return bool(_ch_h.premiere_arrival_held_by_schedule(owner))
+    except Exception:
+        return False
+
+
 def _record_sync_ledger_turn(owner, *, session_id, tool_events, beat_seq_before, stale_before,
                              nudges_fired, auto_backfills, turn_token=None, gap_explanation=None) -> None:
     """0065 Part D — emit ONE Vault-free sync-ledger entry for a finished live-game turn.
@@ -11870,7 +11879,7 @@ async def _stream_agent_loop_impl(
                 and bool(get_setting("force_tool_choice_at_beats", True))):
             try:
                 from routes import chat_helpers as _ch_esc
-                if _ch_esc.advance_escalation_armed(owner) and not _ch_esc.veto_draw_holds_force(owner or ""):  # ORW-505: a draw voiced this turn holds EVERY advance force
+                if _ch_esc.advance_escalation_armed(owner) and not _ch_esc.veto_draw_holds_force(owner or "") and not _ch_esc.premiere_arrival_held_by_schedule(owner):  # ORW-1281: a held / deferred premiere arrival holds the force too  # ORW-505: a draw voiced this turn holds EVERY advance force
                     if "advanceGame" in _tool_names_sent and _model_honors_forced_tool_choice(model, route=endpoint_url, site="stall"):
                         from src import orwell_engine as _oe_esc
                         _esc_status = await _oe_esc.game_status(user=_force_owner)
@@ -13940,7 +13949,7 @@ async def _stream_agent_loop_impl(
                             if _side:  # a belt that raised still waits for the side records, exactly as when they ran first
                                 await asyncio.gather(*_side, return_exceptions=True)
 
-                    if _want_advance and _phase in _ADVANCE_PHASES and not _peer_advanced and not _pre_resolved:
+                    if _want_advance and _phase in _ADVANCE_PHASES and not _peer_advanced and not _pre_resolved and not _premiere_held_now(owner):  # ORW-1281: a held premiere arrival is the schedule's pace, not a stall
                         # NAR-1: _belt_key on both the read and the write (was `owner or ""` read
                         # vs a raw-`owner`-gated write — L39b's forced-advance escalation could
                         # never climb single-tenant: every read saw the empty-key default).
@@ -14205,6 +14214,9 @@ async def _stream_agent_loop_impl(
                             if (not _previewed_uncommitted and not _decision_undelivered and _premiere_staged(owner)
                                     and _ch_defer.defer_postreply_arrival_commit(owner)):
                                 # ORW-1029: a staged arrival/toast batch committed AFTER the reply is never in that reply; the next turn's pre-reply release commits it where the narrator writes it.
+                                _turn_advance_nudges = max(0, _turn_advance_nudges - 1)  # ORW-1281: the deferral is the schedule holding the arrival, not a stall the model ignored: un-count the trigger so S1b never arms off it
+                                _ADVANCE_STALL_LEVEL[_sl_key] = _level
+                                _ADVANCE_STALL_FLAGS[_sl_key] = _stall_flags_prior
                                 _note_belt(owner, "premiere-arrival-postreply-deferred")
                                 logger.info(f"[orwell] premiere arrival commit deferred to the next turn's pre-reply release round {round_num} user={owner}")
                                 break
@@ -15765,7 +15777,10 @@ async def _stream_agent_loop_impl(
                         corrected="forced-advance-armed", user=owner)
                 except Exception as _lr_su_err:
                     logger.debug(f"[orwell] stall-unconverted soft-failure log skipped: {_lr_su_err}")
-                _ch_esc2._arm_advance_escalation(owner, "stall-nudges-unconverted")
+                if _ch_esc2.premiere_arrival_held_by_schedule(owner):  # ORW-1281: belt and braces: a held / deferred arrival never arms the force
+                    logger.info("[orwell] S1b not armed: premiere arrival held by the schedule user=%s", owner)
+                else:
+                    _ch_esc2._arm_advance_escalation(owner, "stall-nudges-unconverted")
             elif _s1_have_baseline and not _s1_beat_moved and _s1_desync:
                 # ORW-1166: a desync re-ground ALONE is not a stall (it fired a forced advanceGame on a
                 # social message). It no longer arms the force; a real stall signal above still does.
