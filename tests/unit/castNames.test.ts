@@ -22,7 +22,12 @@ describe("isReasonableName — the structural gate on an authored display name",
     expect(isReasonableName("Madonna")).toBe(false); // single token
     expect(isReasonableName("marcus webb")).toBe(false); // not capitalized
     expect(isReasonableName("X Y")).toBe(false); // too short / no vowel
-    expect(isReasonableName("Brrtthh Smith")).toBe(false); // 4+ consonant run
+    expect(isReasonableName("Brrtthh Smith")).toBe(false); // 7 consonants in a row (gibberish starts at 6)
+    expect(isReasonableName("Rrrtbkl Smith")).toBe(false); // ORW-1458: a 6-consonant run is still gibberish
+  });
+
+  it("ORW-1458: accepts real surnames with long consonant clusters (prod 12-04 dropped Greg Schmitt)", () => {
+    for (const n of ["Greg Schmitt", "Karin Lindstrom", "Paul Hirschfeld", "Anna Schneider", "Erik Holmgren"]) expect(isReasonableName(n)).toBe(true);
   });
 });
 

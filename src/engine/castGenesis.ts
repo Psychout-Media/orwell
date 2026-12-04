@@ -487,7 +487,8 @@ export function publicProseRepeatsHidden(prose: string, hiddenDetails: readonly 
 // ── Name validation (§3 "Names": validated, not pooled) ─────────────────────────────────────────────
 const NAME_TOKEN_RE = /^[A-Z][a-z]*([-'][A-Z]?[a-z]+)?$/;
 const NAME_VOWEL_RE = /[aeiouy]/i;
-const NAME_CONSONANT_RUN_RE = /[bcdfghjklmnpqrstvwxz]{4,}/i;
+// ORW-1458: real surnames carry up to 5 consonants in a row (Schmitt, Lindstrom, Hirschfeld); gibberish is a run of 6 or more.
+const NAME_CONSONANT_RUN_RE = /[bcdfghjklmnpqrstvwxz]{6,}/i;
 /** Max total display-name length (C8 cap) + token bounds — a name is prompt-echoed everywhere. */
 export const GENESIS_NAME_MAX_LEN = 48;
 const NAME_TOKEN_MIN = 2;
@@ -497,7 +498,7 @@ const NAME_TOKEN_MAX = 14;
  * Is `s` a plausibly-shaped human display name for the genesis path (a sibling of the adapter's
  * `isReasonableName`, kept engine-side so `src/engine` never imports an adapter): 2–4 whitespace tokens,
  * each a capitalized name part (optional hyphen/apostrophe compound), 2–14 chars, with a vowel and no
- * 4+ consonant run, and NO digits or markup (the token regex admits only letters + one hyphen/apostrophe,
+ * 6+ consonant run, and NO digits or markup (the token regex admits only letters + one hyphen/apostrophe,
  * so digits/markup fail structurally), under the total length cap. Rejects a single token, gibberish, and
  * anything smuggling structure. Pure.
  */
