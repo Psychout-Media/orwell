@@ -1067,7 +1067,7 @@ _BAND_BRAND_NAMES = (
     "nike", "adidas", "puma", "reebok", "gucci", "supreme", "carhartt", "levi's", "levis", "vans",
     "converse", "patagonia", "harley", "rolex", "birkenstock", "ray-ban", "dr. martens", "doc martens",
     "louis vuitton", "chanel", "prada", "champion", "yeezy", "jordans", "under armour", "north face",
-    "lululemon", "hollister", "abercrombie", "burberry", "versace", "off-white", "stussy", "timberland",
+    "lululemon", "hollister", "abercrombie", "burberry", "versace", "stussy", "timberland",
     "wrangler", "ariat", "stetson", "new balance", "columbia", "hanes", "fila", "asics", "hurley", "quiksilver",
     "oakley", "nautica", "ralph lauren", "tommy hilfiger", "calvin klein", "uniqlo", "dickies",
     "russell athletic", "fruit of the loom", "zara", "h&m", "fendi", "dior", "hermes", "tiffany",
@@ -1075,6 +1075,19 @@ _BAND_BRAND_NAMES = (
 )
 _BAND_BRAND_RE = re.compile(
     r"(?<![\w])(?:%s)(?![\w])" % "|".join(re.escape(n) for n in _BAND_BRAND_NAMES), re.I)
+# ORW-1389 (dev probe 2026-12-04): "off-white canvas sneakers" is a colour (3 of 5 wardrobe-shape fails, and the retry kept the colour). The
+# brand is matched only as written, capitalised "Off-White".
+_OFF_WHITE_BRAND_RE = re.compile(r"(?<![\w-])Off-White(?![\w])")
+# A writer told "no logos" often says so in the piece ("logo-free", "with no lettering"): a negated mention is not text on the clothes.
+_NEGATED_TEXT_RE = re.compile(
+    r"\b(?:no|without(?: any)?|free of|never any)\s+(?:visible\s+|printed\s+)?(?:logos?|lettering|words?|text|slogans?|branding)"
+    r"(?:\s+or\s+(?:logos?|lettering|words?|text|slogans?|branding|tags?))?\b|\b(?:logo|text|slogan|lettering)-free\b", re.I)
+
+
+def _has_wardrobe_text(s: str) -> bool:
+    """Words, a logo, a band or a brand on a piece (ORW-1389: a negated mention and the colour off-white are not)."""
+    s = str(s or "")
+    return bool(_WARDROBE_TEXT_RE.search(_NEGATED_TEXT_RE.sub("", s)) or _BAND_BRAND_RE.search(s) or _OFF_WHITE_BRAND_RE.search(s))
 _ONCAMERA_MAX = R.ONCAMERA_MAX_CHARS
 _SPOT_MAX = R.SPOT_MAX  # at most this many houseguests share one house spot in their on-camera moment
 _PHOTOHAIR_MAX = R.PHOTOHAIR_MAX_CHARS
@@ -1250,7 +1263,7 @@ def look_problems(profile: dict, npc: dict, taken: Optional[dict] = None) -> lis
             out.append("style-wrong-family")
     if "wardrobe" in pc and (
             not isinstance(wardrobe, list) or not R.WARDROBE_MIN_PIECES <= len(items) <= R.WARDROBE_MAX_PIECES
-            or any(len(i) > R.WARDROBE_PIECE_MAX_CHARS or _WARDROBE_TEXT_RE.search(i) or _BAND_BRAND_RE.search(i) for i in items)):
+            or any(len(i) > R.WARDROBE_PIECE_MAX_CHARS or _has_wardrobe_text(i) for i in items)):
         out.append("wardrobe-shape")
     if items or pc.get("style"):
         from src import orwell_cast_realism as _R
@@ -1265,7 +1278,7 @@ def look_problems(profile: dict, npc: dict, taken: Optional[dict] = None) -> lis
         out.append("label-leak")  # an internal category name ("red-pink") in a card text: the gate scrubs it, a first pass is asked again
     if "lookSignature" in pc:
         sg = pc.get("lookSignature")
-        if (not isinstance(sg, str) or not sg.strip() or len(sg) > R.SIGNATURE_MAX_CHARS or _WARDROBE_TEXT_RE.search(sg) or _BAND_BRAND_RE.search(sg)
+        if (not isinstance(sg, str) or not sg.strip() or len(sg) > R.SIGNATURE_MAX_CHARS or _has_wardrobe_text(sg)
                 or _INK_RE.search(sg)):
             out.append("signature-shape")
         else:
