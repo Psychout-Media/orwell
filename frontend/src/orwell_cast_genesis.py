@@ -47,10 +47,7 @@ import json
 import time
 from typing import Awaitable, Callable, Optional
 
-<<<<<<< HEAD
 from src import log_rings
-=======
->>>>>>> origin/main
 from src import orwell_retry_policy as RP  # ORW-1470: the one failure policy (retry until right, then record)
 
 try:  # the structured logger if present; a no-op stand-in keeps this importable in isolation
@@ -709,7 +706,6 @@ _SYSTEM = (
     "markdown, no ```json fences, no preamble. The first character MUST be '{' and the last MUST be '}'."
 )
 
-<<<<<<< HEAD
 GENESIS_REPAIR_ROUNDS = 2          # ORW-1478: after the slots, a missing slot or a field dropped for a collision is re-asked this many rounds (the named cap), each after a growing wait
 GENESIS_REPAIR_BUDGET_S = 25.0     # ORW-1478: the most the repair rounds may spend (waits included); game start never waits longer than this for them
 GENESIS_RESIDUAL_ROUNDS = 1        # ORW-1478: re-rolls past GENESIS_MAX_REROLLS while the engine still reports violations (the named cap), after a growing wait
@@ -733,8 +729,6 @@ def _retry_sync(step: str, fn, *, owner: Optional[str] = None, item: Optional[st
     return _FAILED
 
 
-=======
->>>>>>> origin/main
 GENESIS_SLOT_BACKOFF_RETRIES = 1   # ORW-1470: after the immediate strict retry, one more after a short growing wait
 GENESIS_SLOT_BUDGET_S = 20.0       # ORW-1470: the most one slot may spend retrying inline (the 15 slots run in waves, concurrently)
 
@@ -1271,11 +1265,7 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
 
         async def _ask(note):
             # ORW-1470: the first ask is the plain one; every retry is the strict-JSON ask with the failure named
-<<<<<<< HEAD
             _t = await llm_fn(messages + ([{"role": "user", "content": extra_note}] if extra_note else []) + ([{"role": "user", "content": _STRICT_RETRY + " " + note}] if note else []))
-=======
-            _t = await llm_fn(messages + ([{"role": "user", "content": _STRICT_RETRY + " " + note}] if note else []))
->>>>>>> origin/main
             return parse_genesis_proposal(_t or "", one_ids)
         # retry ONLY this houseguest (never re-grind the cast): at once with the strict ask, then after a short growing wait, inside the inline budget;
         # a slot that is still failing is recorded (cast-genesis:slot-failed) and the engine floors it. A provider out of credit ends the retries at once.
@@ -1283,7 +1273,6 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
                                       owner=owner, item=str(entry.get("id")), backoff_retries=GENESIS_SLOT_BACKOFF_RETRIES,
                                       budget_s=GENESIS_SLOT_BUDGET_S, give_up_if=_credit_down)
         return (out.value if out.ok else None) or None
-<<<<<<< HEAD
 
     def _admit(npc: dict) -> list:
         """The committed-facet dedupe for ONE proposed houseguest (ORW-1478: moved out of the loop unchanged; it now also says which fields it dropped, so they can be asked again)."""
@@ -1404,8 +1393,6 @@ async def _gather_chunked_proposal(roster: list, brief: dict, llm_fn: LlmFn, val
             log_rings.record_soft_failure(step, why, corrected=("re-asked" if outcome == log_rings.OUTCOME_FIXED else None), outcome=outcome, user=owner, item=hid)
         except Exception:  # failsoft-ok: the recorder's own WARN carried it
             pass
-=======
->>>>>>> origin/main
 
     waves = [entries[i:i + concurrency] for i in range(0, len(entries), concurrency)] if entries else []
     for wave in waves:
