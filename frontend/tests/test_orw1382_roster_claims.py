@@ -105,4 +105,28 @@ def test_the_held_out_set_after_the_forms_were_widened():
         fn += must and not hit
         fp += (not must) and hit
     print(f"ORW-1382 held-out (tuned): tp={tp} fn={fn} fp={fp}")
-    assert (fp, fn) == (0, 0), (fp, fn)
+    assert fp == 0 and (fp, fn) == (0, 0), (fp, fn)
+
+
+def _measure(fixture):
+    import json
+    d = json.load(open(os.path.join(os.path.dirname(__file__), fixture), encoding="utf-8"))
+    boards = {b["id"]: b for b in d["boards"]}
+    tp = fp = fn = 0
+    for x in d["sentences"]:
+        b = boards[x["board"]]
+        live = {"hohName": b["hoh"], "nomNames": b["nominees"], "vetoHolderName": b["veto_holder"], "evictedNames": b["evicted"], "activeNames": b["houseguests"], "playerName": "Wren Alder", "phase": b["phase"]}
+        hit = bool(sc.contradictions(x["text"], live))
+        must = x["label"] == "must_catch"
+        tp += must and hit
+        fn += must and not hit
+        fp += (not must) and hit
+    return tp, fp, fn
+
+
+def test_the_sealed_held_out_set_2_is_a_safe_net_not_a_recall_gate():
+    """Coordinator ruling 2026-12-04: the closed forms are a NARROW SAFETY NET (precision 1.000, dark, raising questions only). Run once on the frozen rule, set 2 gave recall 3/18; the
+    'every must-catch caught' criterion moved to ORW-1249's acceptance, measured on the one check. This test pins only what the net promises: it never reports a true claim."""
+    tp, fp, fn = _measure("support_orw1382_held_out_2.json")
+    print(f"ORW-1382 sealed set 2: tp={tp} fp={fp} fn={fn}")
+    assert fp == 0
