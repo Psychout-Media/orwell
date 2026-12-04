@@ -8000,6 +8000,17 @@ def _lead_closer_stripped(before_part: str, after_part: str) -> bool:
 
 
 _TURN_IS_CASTING: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwell_turn_is_casting", default=False)  # ORW-1208: set by the loop on a framed casting turn
+_OC_REWRITE_PASS: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwell_oc_rewrite_pass", default=False)  # ORW-1249 S5: the one check's rewrite is being run through the stream helpers
+
+
+def _oc_defers(rule: str) -> bool:
+    """ORW-1249 S5: the one check judges this family (the rule is promoted to a finding), so the pre-emission guard keeps the sentence. False on any error: today's cut stands."""
+    try:
+        from src.one_check_rules import outcome as _oc_outcome
+        return _oc_outcome.defers_to_check(rule)
+    except Exception as _fs_exc:  # failsoft-ok: an unreadable mode keeps today's cut
+        _failsoft_note("agent_loop:_oc_defers", _fs_exc)
+        return False
 
 
 def _game_known_not_started(owner) -> bool:
@@ -8014,7 +8025,7 @@ def _game_known_not_started(owner) -> bool:
         return False
 
 
-async def _pre_emission_outcome_guard(text: str, owner) -> str:
+async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) -> str:
     """0065 Part C — the PRE-EMISSION outcome guard, applied to already-leak-scrubbed text just
     before it streams to the player. Splits `text` into sentences and, for any sentence that asserts
     a CLOSED-SET board outcome (the cheap `chat_helpers._sentence_has_closed_set_claim` pre-filter),
@@ -8130,10 +8141,13 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
                 # the whole SENTENCE goes (review of #2754): a clause-level cut left "kitchen; and Sam yawned" on screen and the stored-text mirror could not follow it
                 _guard_cuts.record_cut("zero-clock", part, owner)  # ORW-1208: recorded and counted, never silent
                 continue
-            if chat_helpers._sentence_has_chyron_covered_claim(part):
+            # ORW-1249 S5: with the one check judging the outcome family (`oc_defer` and the rule promoted to a finding), a claim is no longer dropped on its words (TC-4.3): the rail stops and
+            # the check compares the claim with the engine over the whole reply. Count mode (the default) and the setting off keep both cuts exactly as before.
+            _oc_out = oc_defer and _oc_defers("outcome-claim")
+            if chat_helpers._sentence_has_chyron_covered_claim(part) and not _oc_out:
                 _guard_cuts.record_cut("chyron-rail", part, owner)  # ORW-1208
                 continue  # a chyron already carries this fact — the model's restatement never renders
-            if chat_helpers._sentence_has_closed_set_claim(part):
+            if chat_helpers._sentence_has_closed_set_claim(part) and not _oc_out:
                 if not await chat_helpers.screen_streamed_outcome(owner, part):
                     _guard_cuts.record_cut("outcome-guard", part, owner)  # ORW-1259
                     continue  # phantom closed-set outcome — DROP this sentence before emission
@@ -8146,7 +8160,7 @@ async def _pre_emission_outcome_guard(text: str, owner) -> str:
                     continue
             # #561: a non-nominee staged AS on the block is a false closed-set fact (who is on the
             # block is engine truth) — DROP it before the player sees it and re-ground next turn.
-            if chat_helpers._sentence_has_nominee_status(part):
+            if chat_helpers._sentence_has_nominee_status(part) and not (oc_defer and _oc_defers("nominee-status")):  # ORW-1249 S5
                 if not await chat_helpers.screen_streamed_nominee(owner, part):
                     _guard_cuts.record_cut("nominee-status", part, owner)  # ORW-1259
                     continue
@@ -8858,7 +8872,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
         screened = _pre_repeat
     counted = await _headcount_wall_guard(screened, owner) if screened.strip() else screened
     emptied_by_count = (bool(screened.strip()) and not counted.strip()) or emptied_by_repeat
-    guarded = await _pre_emission_outcome_guard(counted, owner) if counted.strip() else counted
+    guarded = await _pre_emission_outcome_guard(counted, owner, **({"oc_defer": True} if (oc_report or _OC_REWRITE_PASS.get()) else {})) if counted.strip() else counted  # ORW-1249 S5
     if not guarded.strip() and clean.strip() and not emitted_visible and not cutaway_emitted and not emptied_by_count:
         # T0-3: the pre-emission guard dropped EVERY sentence this chunk offered (each one asserted a
         # closed-set claim the board couldn't confirm) and the player has seen nothing yet this turn.
@@ -11165,7 +11179,11 @@ async def _stream_agent_loop_impl(
         clean = _scrub_inline_planning_leak(_scrub_game_leak(text, record_owner=owner, game=True), reasoning_empty=True, at_bubble_start=True, record_owner=owner)
         rr, clean, _rf, _to = _screen_reply_chunk(owner, round_num, rr, clean, "", text, False)
         rr, clean, _ = _strip_leading_recital(owner, round_num, rr, clean, "")
-        guarded, _ooc = await _guard_stream_chunk(clean, owner, ooc_open="", scene_broken=False, emitted_visible=False, cutaway_emitted=False, flush=True)
+        _oc_tok = _OC_REWRITE_PASS.set(True)  # ORW-1249 S5: the rewrite's outcome claims are judged by the re-check, not cut here, once that family is a finding
+        try:
+            guarded, _ooc = await _guard_stream_chunk(clean, owner, ooc_open="", scene_broken=False, emitted_visible=False, cutaway_emitted=False, flush=True)
+        finally:
+            _OC_REWRITE_PASS.reset(_oc_tok)
         guarded, _held_cut = _hold_generic_cutaway(guarded, False, _is_live_game)
         cf_text, _ops = await _confession_guard(guarded.text, owner, _pv_msg)
         from src.player_voice_guard import PlayerVoiceState as _PVS2
