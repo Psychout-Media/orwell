@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { playedGame } from "../support/playedGame";
+import { sayable } from "../../src/engine/claimsToPlayer";
 
 /**
  * ORW-1322 (TC-6.5; ADR 0023, the propagation rules, the Vault Wall): a houseguest who likes the player or wants something sometimes tells them what they saw or heard, truly or falsely by their own aims. The engine
@@ -25,7 +26,8 @@ const FORBIDDEN = /isTrue|"intent"|claim:\d|"origin"|truthful/;
 describe("a houseguest tells the player what they saw or heard (played seasons)", () => {
   it("what is told comes from the teller's own knowledge or is a marked lie by their aim; true and false both occur; the truth never reaches a player projection", async () => {
     const told: Claim[] = [];
-    let ownBelief = 0, planted = 0;
+    let ownBelief = 0, planted = 0, trueOwn = 0;
+    const seen = new Set<string>();
     for (const seed of SEEDS) {
       const g = playedGame({ seed, user: `tells-1322-${seed}` });
       const s = g.s as unknown as Sess;
@@ -43,14 +45,18 @@ describe("a houseguest tells the player what they saw or heard (played seasons)"
       }
       for (const c of s.live.claims?.items ?? []) {
         if (c.listener !== "player") continue;
+        if (seen.has(`${seed}:${c.id}`)) continue;
+        seen.add(`${seed}:${c.id}`);
         told.push(c);
-        const mine = (s.live.beliefs?.[c.speaker] ?? []).some((b) => b.kind === c.kind && b.subject === c.subject && (b.object ?? "") === (c.object ?? ""));
-        if (c.isTrue === false && !mine) { expect(c.intent, "a claim the teller does not hold, and that is false, is a lie told for an aim (never a plain inform)").not.toBe("inform"); planted++; }
-        else if (mine) ownBelief++;
+        // the claims core's own belief-to-claim mapping: the speaker's belief, said as this claim kind
+        const mine = (s.live.beliefs?.[c.speaker] ?? []).some((b) => { const m = sayable(b as never, c.speaker as never, "player" as never); return m !== undefined && m.kind === c.kind && m.subject === c.subject && (m.object ?? "") === (c.object ?? ""); });
+        if (mine) { ownBelief++; if (c.isTrue) trueOwn++; }
+        else if (c.isTrue === false) { expect(c.intent, "a claim the teller does not hold, and that is false, is a lie told for an aim (never a plain inform)").not.toBe("inform"); planted++; }
       }
     }
-    console.log(`TELLS intents=${JSON.stringify(told.reduce((m: Record<string, number>, c) => ({ ...m, [c.intent]: (m[c.intent] ?? 0) + 1 }), {}))} total=${told.length} true=${told.filter((c) => c.isTrue).length} false=${told.filter((c) => !c.isTrue).length} ownBelief=${ownBelief} planted=${planted}`);
+    console.log(`TELLS intents=${JSON.stringify(told.reduce((m: Record<string, number>, c) => ({ ...m, [c.intent]: (m[c.intent] ?? 0) + 1 }), {}))} total=${told.length} true=${told.filter((c) => c.isTrue).length} false=${told.filter((c) => !c.isTrue).length} ownBelief=${ownBelief} trueOwn=${trueOwn} planted=${planted}`);
     expect(told.length, "non-vacuous: houseguests told the player things").toBeGreaterThan(0);
+    expect(ownBelief, "non-vacuous: at least one tell matches the speaker's own belief by the claims mapping").toBeGreaterThan(0);
     expect(told.some((c) => c.isTrue), "some told claims are true").toBe(true);
     expect(told.some((c) => !c.isTrue), "some told claims are false").toBe(true);
   }, 900_000);
