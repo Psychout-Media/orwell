@@ -1724,6 +1724,14 @@ def _fallback_required_lever_for_phase(phase):
     return "advanceGame" if str(phase or "").lower() in _CLOSED_SET_ADVANCE_PHASES else None
 
 
+def _other_recorded(owner) -> bool:
+    try:
+        from src.reading_dispose import other_recorded
+        return bool(other_recorded(owner))
+    except Exception:  # failsoft-ok: no flag means today's belt runs
+        return False
+
+
 def _pitch_disposed(owner) -> bool:
     try:
         from src.reading_dispose import pitch_disposed
@@ -13299,7 +13307,7 @@ async def _stream_agent_loop_impl(
                 _tool_names = {(ev.get("tool") if isinstance(ev, dict) else None)
                                for ev in _landed_tool_events(tool_events)}
                 _progressed = bool(_tool_names & _PROGRESSION_TOOLS)
-                _recorded = bool(_tool_names & _RECORD_TOOLS)
+                _recorded = bool(_tool_names & _RECORD_TOOLS) or _other_recorded(owner)  # ORW-1296: the reading already recorded this message's unmatched act
                 _moved = bool(_tool_names & _MOVE_TOOLS)  # L21/L24: did the model call moveTo itself?
                 _npc_moved = "moveHouseguest" in _tool_names  # ADR 0009: did it move a houseguest itself?
                 # ADR 0009 (D1): the model moved a houseguest itself this turn — the FE has only a display
