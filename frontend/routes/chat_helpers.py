@@ -865,6 +865,51 @@ def _reconcile_hang_out_steer(steer: str, game_state, briefing=None) -> str:
     return steer
 
 
+def _event_kind(text) -> Optional[str]:
+    """ORW-1450: which scheduled event a phrase names ("the veto ceremony", "Power of Veto competition", "nominations", "eviction", "HOH"), or None. Used only to compare the event
+    the player's wait NAMED with the one the engine's schedule stopped it at; both sides come through here, so labels cannot drift apart."""
+    t = str(text or "").lower()
+    if re.search(r"\bveto\b[^.?!\n]{0,30}\bceremon", t) or "veto ceremony" in t:
+        return "veto-ceremony"
+    if re.search(r"\bveto\b[^.?!\n]{0,30}\bdraw\b|\bdraw\b[^.?!\n]{0,30}\bveto\b", t):
+        return "veto-draw"
+    if re.search(r"\bveto\b", t) and re.search(r"\bcomp(?:etition)?\b", t):
+        return "veto-competition"
+    if re.search(r"\bnominat", t):
+        return "nominations"
+    if re.search(r"\bevict", t):
+        return "eviction"
+    if re.search(r"\bhoh\b|head\s+of\s+household", t):
+        return "hoh-competition"
+    return None
+
+
+def _wait_stopped_short_line(player_msg, ds) -> str:
+    """ORW-1450: when a "wait until <event>" ends at the NEXT scheduled event and that is not the event the player named ("wait until the veto ceremony" while the veto competition comes
+    first), one engine-fact sentence saying so, so the reply never lets the player think the named event fired or was skipped. Public board fields only (`daySchedule.next`). Empty
+    when no event is named, the names match, or the board does not say."""
+    if not isinstance(ds, dict):
+        return ""
+    text = str(player_msg or "")
+    m = _wait_intent_match(text)
+    if not m:
+        return ""
+    tail = text[m.start():]
+    end = re.search(r"[.?!\n]", tail)
+    tail = tail[:end.start()] if end else tail
+    named = _event_kind(tail)
+    nxt_label = str(ds.get("next") or "").strip()
+    stopped = _event_kind(nxt_label)
+    if not named or not stopped or named == stopped:
+        return ""
+    return (" The wait ended at the %s, NOT at the %s the player named: the %s comes after it, not yet. Say plainly that the wait stopped at the %s." % (nxt_label, text_label(named), text_label(named), nxt_label))
+
+
+def text_label(kind: str) -> str:
+    return {"veto-ceremony": "veto ceremony", "veto-draw": "veto player draw", "veto-competition": "veto competition", "nominations": "nomination ceremony",
+            "eviction": "eviction", "hoh-competition": "HOH competition"}.get(kind, kind)
+
+
 @_counted_steer
 def _hang_out_steer(res: dict, asked_minutes=None) -> str:
     """The one-turn narrator steer for an engine-decided hang-out: the elapsed time and the STOP, both engine facts (invent nothing beyond them).
@@ -942,7 +987,10 @@ async def maybe_hang_out(user, game_state: dict, player_msg) -> bool:
         _refresh_beat_seq(user, res)
         if not isinstance(res, dict) or not res.get("ok"):
             return False
-        _HANGOUT_STEER[_runway_key(user)] = _hang_out_steer(res, _mins)
+        _steer = _hang_out_steer(res, _mins)
+        if res.get("stopReason") == "event-due":  # ORW-1450: the named event is not the one the schedule stopped at (the board read BEFORE the wait names the stopping event)
+            _steer += _wait_stopped_short_line(player_msg, (game_state or {}).get("daySchedule"))
+        _HANGOUT_STEER[_runway_key(user)] = _steer
         return True
     except Exception as e:  # never blocks a turn
         logger.warning("[orwell] hang-out skipped for user=%s: %s", user, e)
@@ -8074,24 +8122,32 @@ def _sentence_has_unbacked_sleep_claim(text: str) -> bool:
     return not (_UNBACKED_MORNING_EXEMPT_RE.search(text) or _NEGATION_RE.search(text))
 
 
-async def screen_streamed_unbacked_sleep(user, sentence: str) -> bool:
+def _hold_or_report(user, report: Optional[list], directive: str) -> None:
+    """ORW-1249 S6: a time screen's hold. `report` given (the one check): the directive is appended and nothing is stashed (no re-ground, no side effect). Else today's next-turn re-ground."""
+    if report is not None:
+        report.append(directive)
+        return
+    _stash_overclaim_reground(user, directive)
+
+
+async def screen_streamed_unbacked_sleep(user, sentence: str, status_in: Optional[dict] = None, report: Optional[list] = None) -> bool:
     """ORW-1154 mid-stream screen: HOLD (return False) a sentence asserting the player falls asleep while the engine clock still reads night / late-night (no `turnIn` committed); else EMIT (True).
     Fail-open: any hiccup, an absent clock or another band returns True."""
     try:
         if not _sentence_has_unbacked_sleep_claim(sentence):
             return True
         from src import orwell_engine
-        status = await orwell_engine.game_status(user=user)
+        status = status_in if isinstance(status_in, dict) else await orwell_engine.game_status(user=user)  # ORW-1249 S6: the one check passes its snapshot (no read)
         if not isinstance(status, dict):
             return True
         tod = str(status.get("timeOfDay") or "").strip().lower()
         if tod not in _UNBACKED_SLEEP_BOARD_TIMES or status.get("started") is False:
             return True
-        _stash_overclaim_reground(
-            user,
+        _hold_or_report(
+            user, report,
             "RE-GROUND ON THE GAME - you narrated the player falling asleep, but no `turnIn` ran: the engine clock still reads " + tod + " and the player is AWAKE. "
             "Do not write them asleep, a night passing or a morning. If they asked to go to bed, call `turnIn` FIRST and voice sleep only from what it returns; if the game holds it, say so in the fiction.")
-        logger.warning("[orwell] pre-emission guard HELD an unbacked-sleep claim for user=%s - engine clock still %s", user, tod)
+        report is None and logger.warning("[orwell] pre-emission guard HELD an unbacked-sleep claim for user=%s - engine clock still %s", user, tod)
         return False
     except Exception as e:
         logger.warning("[orwell] pre-emission unbacked-sleep guard skipped for user=%s: %s", user, _exc_detail(e))
@@ -8113,7 +8169,7 @@ async def _status_with_clock_label(user, status: dict) -> dict:
     return status
 
 
-async def screen_streamed_unbacked_morning(user, sentence: str) -> bool:
+async def screen_streamed_unbacked_morning(user, sentence: str, status_in: Optional[dict] = None, report: Optional[list] = None) -> bool:
     """ORW-310 mid-stream screen: HOLD (return False) a sentence asserting the morning/next day arrived while
     the engine clock still reads evening/night/late-night; else EMIT (True). Stashes a next-turn re-ground when
     it holds. Fail-open: any hiccup, an absent clock or a non-night band returns True (emit)."""
@@ -8121,10 +8177,10 @@ async def screen_streamed_unbacked_morning(user, sentence: str) -> bool:
         if not _sentence_has_unbacked_morning_claim(sentence):
             return True
         from src import orwell_engine
-        status = await orwell_engine.game_status(user=user)
+        status = status_in if isinstance(status_in, dict) else await orwell_engine.game_status(user=user)  # ORW-1249 S6: the one check passes its snapshot (no read)
         if not isinstance(status, dict):
             return True
-        status = await _status_with_clock_label(user, status)  # review of #2630: `gameStatus` carries no clockLabel, so every clock-aware branch below needs it read fresh
+        status = status if isinstance(status_in, dict) else await _status_with_clock_label(user, status)  # review of #2630: `gameStatus` carries no clockLabel, so every clock-aware branch below needs it read fresh
         tod = str(status.get("timeOfDay") or "").strip().lower()
         lab = status.get("clockLabel")
         # ORW-355: an EVENING bed wakes the player at bed+8h (4:15am), which the engine bands "morning" - but the clock is still the
@@ -8137,7 +8193,7 @@ async def screen_streamed_unbacked_morning(user, sentence: str) -> bool:
                 user,
                 "RE-GROUND ON THE CLOCK - you narrated the dead of night, but the engine clock reads " + (_zc_narrator_clock(lab) if lab else tod) + " (" + tod + "). "
                 "No night has passed; the player is still awake and the house is still up. Do not write them asleep or time passing.")
-            logger.warning("[orwell] pre-emission guard HELD an unbacked night claim for user=%s - engine clock still %s", user, tod)
+            report is None and logger.warning("[orwell] pre-emission guard HELD an unbacked night claim for user=%s - engine clock still %s", user, tod)
             return False
         if tod not in _UNBACKED_MORNING_BOARD_TIMES and not _clock_is_predawn(lab):
             return True
@@ -8147,14 +8203,14 @@ async def screen_streamed_unbacked_morning(user, sentence: str) -> bool:
                 user,
                 "RE-GROUND ON THE CLOCK - you narrated the morning arriving, but the engine clock reads " + (_zc_narrator_clock(lab) if lab else "the small hours") + ": it is still the small hours, before 7am. "
                 "The player already turned in and woke early; it is dark, the house is asleep, and morning does not come until the engine's own morning. Voice only the quiet dark.")
-            logger.warning("[orwell] pre-emission guard HELD a pre-dawn morning claim for user=%s - engine clock still pre-dawn", user)
+            report is None and logger.warning("[orwell] pre-emission guard HELD a pre-dawn morning claim for user=%s - engine clock still pre-dawn", user)
             return False
-        _stash_overclaim_reground(
-            user,
+        _hold_or_report(
+            user, report,
             "RE-GROUND ON THE CLOCK - you narrated the morning / the next day arriving, but the engine clock still "
             "reads " + (_zc_narrator_clock(lab) if lab else tod) + " (" + tod + "). The night is NOT over until the engine moves it: when the player "
             "goes to bed, call the `turnIn` tool FIRST and voice the morning only from what it returns.")
-        logger.warning("[orwell] pre-emission guard HELD an unbacked-morning claim for user=%s - engine clock still %s", user, tod)
+        report is None and logger.warning("[orwell] pre-emission guard HELD an unbacked-morning claim for user=%s - engine clock still %s", user, tod)
         return False
     except Exception as e:
         logger.warning("[orwell] pre-emission unbacked-morning guard skipped for user=%s: %s", user, _exc_detail(e))
@@ -8282,17 +8338,17 @@ def _sentence_has_house_awake_claim(text: str) -> bool:
                           or _sentence_has_morning_light_claim(text)))
 
 
-async def screen_streamed_house_awake(user, sentence: str) -> bool:
+async def screen_streamed_house_awake(user, sentence: str, status_in: Optional[dict] = None, report: Optional[list] = None) -> bool:
     """ORW-422: HOLD (False) a sentence asserting the house is up / greeting the player while the engine clock is before the 8am wake (houseguests asleep); else EMIT. Same hold + next-turn re-ground as the
     unbacked-morning screen. Fail-open: any hiccup, absent clock, 8am or later, or an explicitly empty asleep list returns True."""
     try:
         if not _sentence_has_house_awake_claim(sentence):
             return True
         from src import orwell_engine
-        status = await orwell_engine.game_status(user=user)
+        status = status_in if isinstance(status_in, dict) else await orwell_engine.game_status(user=user)  # ORW-1249 S6: the one check passes its snapshot (no read)
         if not isinstance(status, dict):
             return True
-        status = await _status_with_clock_label(user, status)
+        status = status if isinstance(status_in, dict) else await _status_with_clock_label(user, status)
         lab = status.get("clockLabel")
         if not (_clock_is_before_house_wake(lab) or status.get("earlyMorning") is True):
             return True
@@ -8307,13 +8363,13 @@ async def screen_streamed_house_awake(user, sentence: str) -> bool:
                 user,
                 "RE-GROUND ON THE CLOCK - you narrated morning light / daylight, but the engine says it is still the small hours (" + (_zc_narrator_clock(lab) if lab else "early morning")
                 + "), before the house's 8am wake-up. It is dark and quiet and the houseguests are asleep; no morning light, dawn or sun until the wake-up call.")
-            logger.warning("[orwell] pre-emission guard HELD a morning-light claim for user=%s - engine clock is before the house wake", user)
+            report is None and logger.warning("[orwell] pre-emission guard HELD a morning-light claim for user=%s - engine clock is before the house wake", user)
             return False
-        _stash_overclaim_reground(
-            user,
+        _hold_or_report(
+            user, report,
             "RE-GROUND ON THE CLOCK - you narrated the house awake / people greeting the player, but the engine says it is still the early-morning dark (" + (_zc_narrator_clock(lab) if lab else "early morning")
             + ") and the houseguests are asleep. The player woke ALONE; nobody greets them until the house's 8am wake-up call.")
-        logger.warning("[orwell] pre-emission guard HELD a house-awake claim for user=%s - engine clock is before the house wake", user)
+        report is None and logger.warning("[orwell] pre-emission guard HELD a house-awake claim for user=%s - engine clock is before the house wake", user)
         return False
     except Exception as e:
         logger.warning("[orwell] pre-emission house-awake guard skipped for user=%s: %s", user, _exc_detail(e))
@@ -8442,7 +8498,7 @@ def _sentence_has_in_the_clock_claim(text: str) -> bool:
     return bool(text and _CLOCK_IN_THE_RE.search(text) and not _UNBACKED_MORNING_EXEMPT_RE.search(text))
 
 
-async def screen_streamed_clock_time(user, sentence: str) -> bool:
+async def screen_streamed_clock_time(user, sentence: str, status_in: Optional[dict] = None, report: Optional[list] = None) -> bool:
     """ORW-355 mid-stream screen: HOLD (return False) a sentence stating "It's / The time is H:MM in the morning/afternoon/evening" that disagrees with the engine clock by more than the tolerance; else EMIT. Stashes a next-turn
     re-ground quoting the engine's label. Fail-open: any hiccup, an absent / unparseable clock returns True."""
     try:
@@ -8450,7 +8506,7 @@ async def screen_streamed_clock_time(user, sentence: str) -> bool:
         if not matches or not _sentence_has_in_the_clock_claim(sentence):
             return True
         from src import orwell_engine
-        status = await orwell_engine.game_status(user=user)
+        status = status_in if isinstance(status_in, dict) else await orwell_engine.game_status(user=user)  # ORW-1249 S6: the one check passes its snapshot (no read)
         lab = status.get("clockLabel") if isinstance(status, dict) else None
         mm = _CLOCK_LABEL_RE.match(lab.strip()) if isinstance(lab, str) else None
         if not mm:
@@ -8466,10 +8522,10 @@ async def screen_streamed_clock_time(user, sentence: str) -> bool:
                 break
         if m is None:
             return True
-        _stash_overclaim_reground(
-            user,
+        _hold_or_report(
+            user, report,
             "RE-GROUND ON THE CLOCK - you stated the time as " + m.group(0).strip() + ", but the engine clock reads " + _zc_narrator_clock(lab) + ". If you name a time use exactly that; never narrate a different hour or a morning the clock has not reached.")
-        logger.warning("[orwell] pre-emission guard HELD a misstated clock time for user=%s - engine clock %s", user, lab)
+        report is None and logger.warning("[orwell] pre-emission guard HELD a misstated clock time for user=%s - engine clock %s", user, lab)
         return False
     except Exception as e:
         logger.warning("[orwell] pre-emission clock-time guard skipped for user=%s: %s", user, _exc_detail(e))

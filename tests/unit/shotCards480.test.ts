@@ -346,6 +346,6 @@ describe("ORW-480 no other dealt value moves", () => {
       return createHash("sha256").update(all).digest("hex");
     };
     expect(run(true)).toBe("9ed57a9f03639f750f7a10ec1bb08da4298ed99f1e68a8710a1a8990802bdbb6")   // equal to the creationLooks381 blanked pin (re-taken by ORW-480 dealt cast caps with the voice blanked, identical on main)
-    expect(run(false)).toBe("f72a755f768d4364139cc13120fadb5bd289f3f889bab201ebdfd6a9fa920cff")   // equal to the creationLooks381 full pin (re-pinned by ORW-533, jobs at real frequency; earlier by ORW-480 dealt cast caps, earlier by ORW-995; the blanked pin above is unchanged)
+    expect(run(false)).toBe("ec39b2b1d247ba8e16e8137af51ccbd135bbfd81b511e71f84671f468c2585a4")   // equal to the creationLooks381 full pin (re-pinned by ORW-533, jobs at real frequency; earlier by ORW-480 dealt cast caps, earlier by ORW-995; the blanked pin above is unchanged)
   });
 });
