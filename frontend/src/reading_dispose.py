@@ -57,6 +57,42 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
     return acts
 
 
+def pitch_from(proposals: list, *, roster: dict) -> Optional[dict]:
+    """ORW-1291: the ONE deal the reading found, as {id, name, kind, terms}; None unless exactly one pitch names a known deal kind and exactly one roster houseguest (a vote deal naming two, an unclear kind, or two pitches stay with the old paths)."""
+    pitches = [p for p in proposals if isinstance(p, dict) and p.get("kind") == "pitch"] if isinstance(proposals, list) else []
+    if len(pitches) != 1:
+        return None
+    p = pitches[0]
+    t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
+    ids = [i for i in (t.get("ids") or []) if isinstance(i, str)]
+    from src.reading_call import DEAL_KINDS
+    if p.get("dealKind") not in DEAL_KINDS or len(ids) != 1 or ids[0] not in roster:
+        return None
+    return {"id": ids[0], "name": roster[ids[0]], "kind": p["dealKind"], "terms": str(p.get("words") or "")[:200] or "the player's proposal"}
+
+
+async def _dispose_pitch(pitch: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any) -> bool:
+    """Ask the engine the pitch BEFORE the narrator: it decides accept or refuse from the houseguest's own state (the player cannot talk them into what they would refuse) and records an accepted deal with its witnesses.
+    The narrator is told the answer as fact to voice. True when the engine answered (the narrator's own makeDeal and the post-reply extraction then stand down for this message); False when it did not."""
+    r = await engine.make_deal(pitch["id"], pitch["kind"], pitch["terms"], user=user)
+    if not isinstance(r, dict) or r.get("error"):
+        return False
+    from src import act_first as af
+    refused = r.get("refused") is True
+    note = (f"The player proposed a {pitch['kind']} deal to {pitch['name']} and the game's answer is: DECLINED. {pitch['name']} does not agree and no deal exists. Voice the refusal in their own words"
+            f"{(' (the stated reason is ' + str(r.get('reason')) + ')') if r.get('reason') else ''}; they may hedge or counter, but never accept.") if refused else (
+            f"The player proposed a {pitch['kind']} deal to {pitch['name']} and the game's answer is: ACCEPTED. The deal is recorded. Voice them agreeing; do not add or change terms.")
+    af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [] if refused else [("makeDeal", {"with": pitch["id"], "kind": pitch["kind"]}, True)],
+                                     "pending": [], "blocked": [("makeDeal", {"with": pitch["id"], "kind": pitch["kind"]})] if refused else [], "notes": [note]})
+    af.put_commit_memo(user or "default", client_msg_id, [note])
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(user, "reading-disposed", 1)
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+    return True
+
+
 async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None, previous_reply: Optional[str] = None,
                                   engine: Any = None, reading: Optional[dict] = None, call: Any = None) -> bool:
     """True when the reading owned this message's act (committed, or refused by the engine); False when the old paths must run."""
@@ -85,6 +121,12 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         here = (wa or {}).get("room") if isinstance(wa, dict) else None
         acts = acts_from(res.get("proposals") or [], roster=roster, here=here)
         if not acts:
+            pitch = pitch_from(res.get("proposals") or [], roster=roster)
+            if pitch is not None:
+                pst = await engine.game_status(user=user)
+                ppend = ((pst or {}).get("pending") or {}) if isinstance(pst, dict) else {}
+                if not (isinstance(ppend, dict) and (ppend.get("kind") or "").strip()):  # a card decision open: the card owns the turn
+                    return await _dispose_pitch(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
             return False
         status = await engine.game_status(user=user)
         pend = ((status or {}).get("pending") or {}) if isinstance(status, dict) else {}

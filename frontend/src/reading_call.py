@@ -17,6 +17,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 logger = logging.getLogger("orwell.reading_call")
 
+DEAL_KINDS = ("safety", "vote", "final-two", "target-other")  # ORW-1291: the closed deal kinds a pitch may name; anything else is left out and the old paths own the pitch
 KINDS = ("move", "talk", "pitch", "promise", "ask", "search", "call-over", "listen-in", "interrupt", "bed", "advance", "other")
 TOOL_NAME = "readPlayerMessage"
 #: What the call is forced to: the one tool, by name (never "required" - that would let the model pick another tool).
@@ -65,6 +66,7 @@ def tool_schema() -> dict:
                 "ids": {"type": "array", "maxItems": 8, "items": {"type": "string"}, "description": "Houseguest ids from the roster the act is directed at; never invent one."},
                 "room": {"type": "string", "description": "A room id from the room list the act is about, when it names one."}}},
             "words": {"type": "string", "description": "The player's own phrase for this act, copied from the message."},
+            "dealKind": {"type": "string", "enum": list(DEAL_KINDS), "description": "For a pitch only, when the player clearly proposes one of these: safety (promise not to nominate or target each other), vote (a vote deal), final-two (take each other to the final two), target-other (go after a named third houseguest together). Leave it out when unsure or for any other kind."},
             "pressed": {"type": "array", "maxItems": MAX_PRESSED, "items": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "The addressed houseguest's id."},
                 "question": {"type": "string", "description": "The question they are naturally pressed to answer, in a few words, as the houseguest would hear it."}}, "required": ["id", "question"]}}},
@@ -120,7 +122,10 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
             room = t.get("room") if isinstance(t.get("room"), str) and t.get("room") in set(rooms) else None
             pressed = [{"id": q["id"], "question": str(q.get("question") or "")[:160]} for q in (p.get("pressed") if isinstance(p.get("pressed"), list) else [])
                        if isinstance(q, dict) and isinstance(q.get("id"), str) and q["id"] in roster and str(q.get("question") or "").strip()][:MAX_PRESSED]
-            out.append({"kind": p["kind"], "targets": {"ids": list(dict.fromkeys(ids)), "room": room}, "words": str(p.get("words") or "")[:MAX_WORDS], "pressed": pressed})
+            item = {"kind": p["kind"], "targets": {"ids": list(dict.fromkeys(ids)), "room": room}, "words": str(p.get("words") or "")[:MAX_WORDS], "pressed": pressed}
+            if p["kind"] == "pitch" and p.get("dealKind") in DEAL_KINDS:
+                item["dealKind"] = p["dealKind"]  # ORW-1291: kept only when it is one of the closed kinds
+            out.append(item)
             if len(out) >= MAX_PROPOSALS:
                 return out
     return out
