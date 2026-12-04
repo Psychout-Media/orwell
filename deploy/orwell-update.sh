@@ -44,6 +44,11 @@ BRANCH="${BRANCH:-main}"
 #                                 by the composed Update + Reset tier (orwell-update-reset.sh) so the
 #                                 OOBE reset that follows owns the single final restart.
 REF="${REF:-}"
+# ORW-1459 — CI gate: the default (no REF) update deploys the newest commit on BRANCH whose `ci-gate` check is GREEN, never the bare
+# branch tip. A tip that is running, failed, cancelled or whose state cannot be read is not deployed; the script says which commit and
+# which state, and falls back to the newest green commit among the last ORWELL_CI_GATE_DEPTH (default 15). An unknown state is never
+# green. A deliberate override: `--skip-ci-gate` or ORWELL_UPDATE_SKIP_CI_GATE=1 (operator at the box; logged). REF=<sha|tag> pins as before.
+SKIP_CI_GATE=0; [[ "${ORWELL_UPDATE_SKIP_CI_GATE:-}" == "1" ]] && SKIP_CI_GATE=1
 ROLLBACK=0; SET_TOKEN=0; NO_RESTART=0
 # ORW-206 — live-game guard: before the build/restart the updater DEFERS while a player has chatted in the
 # last ORWELL_UPDATE_IDLE_MINUTES (default 30), polling until idle, then runs by itself. ORW-1074: it NEVER gives up and
@@ -69,6 +74,7 @@ for __a in "$@"; do
     --force)      FORCE=1 ;;
     --ignore-hold) export ORWELL_UPDATE_IGNORE_HOLD=1 ;;
     --force-now)  FORCE=1; FORCE_NOW=1 ;;
+    --skip-ci-gate) SKIP_CI_GATE=1 ;;
   esac
 done
 CT_HOSTNAME_SET="${CT_HOSTNAME:+1}"   # explicit override disables the legacy-name fallback
@@ -216,7 +222,7 @@ if command -v pct >/dev/null 2>&1 && ! find_app >/dev/null 2>&1; then
     esac
     case "$__k" in ORWELL_UPDATE_TURN_WAIT_SECONDS|ORWELL_UPDATE_WARM_WAIT_SECONDS|ORWELL_UPDATE_LOCK_WAIT) FWD_LG="${FWD_LG} ${__k}='${__v}'" ;; *) FWD_LG="${FWD_LG} ${__k}='${!__k}'" ;; esac
   done
-  FWD_ENV="export ${APP_DIR_EXPLICIT:+APP_DIR='${APP_DIR_EXPLICIT}' }BRANCH='${BRANCH}' REF='${REF}'${FWD_LG}$([[ $FORCE -eq 1 ]] && echo " ORWELL_UPDATE_FORCE_FROM_TTY='1'");"
+  FWD_ENV="export ${APP_DIR_EXPLICIT:+APP_DIR='${APP_DIR_EXPLICIT}' }BRANCH='${BRANCH}' REF='${REF}'$([[ $SKIP_CI_GATE -eq 1 ]] && echo " ORWELL_UPDATE_SKIP_CI_GATE='1'")${FWD_LG}$([[ $FORCE -eq 1 ]] && echo " ORWELL_UPDATE_FORCE_FROM_TTY='1'");"
   if [[ -n "${BASH_SOURCE[0]:-}" && -r "${BASH_SOURCE[0]:-}" ]]; then
     TMP_UPDATE="$(mktemp /tmp/orwell-update-XXXXXX.sh)"
     cp "${BASH_SOURCE[0]}" "$TMP_UPDATE"
@@ -495,6 +501,76 @@ install_frontend_deps() {   # cwd = frontend/
   fi
 }
 
+# ORW-1459 — the CI gate. ci_gate_state <sha> prints green | running | failed:<conclusion> | none | unknown:<why>. Only `green` (the newest
+# `ci-gate` check run on that commit completed with conclusion success) lets a commit deploy; every other word, including an API error or
+# a token that may not read checks (HTTP 403/404), means NOT green. The token goes to curl on stdin (never argv, never printed).
+ci_gate_api() {   # <path> -> the body on stdout; on any HTTP/network failure returns 1 and prints "ERR <what>" instead
+  local tok="${GIT_TOKEN:-}" body rc code
+  [[ -n "$tok" ]] || tok="$(sed -n 's/^GIT_TOKEN=//p' "${APP_DIR}/data/.env" 2>/dev/null | tail -1)"
+  body="$(printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -sS -K - --max-time 20 \
+      -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -w '\n%{http_code}' \
+      "${ORWELL_CI_API:-https://api.github.com}$1" 2>/dev/null)"; rc=$?
+  code="${body##*$'\n'}"; body="${body%$'\n'*}"
+  if [[ $rc -ne 0 || "$code" != "200" ]]; then printf 'ERR HTTP %s (curl rc %s)' "${code:-none}" "$rc"; return 1; fi
+  printf '%s' "$body"
+}
+ci_gate_repo() { printf '%s' "${ORWELL_CI_REPO:-$(git -C "$APP_DIR" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"; }
+ci_gate_state() {
+  local repo body; repo="$(ci_gate_repo)"
+  [[ -n "$repo" ]] || { echo "unknown:no repository"; return 0; }
+  body="$(ci_gate_api "/repos/${repo}/commits/$1/check-runs?check_name=ci-gate&filter=latest&per_page=10")" \
+    || { echo "unknown:${body#ERR } reading checks (the deploy token may lack Checks: read)"; return 0; }
+  printf '%s' "$body" | python3 -c '
+import json, sys
+try:
+    runs = json.load(sys.stdin).get("check_runs") or []
+except Exception:
+    print("unknown:unreadable reply"); sys.exit(0)
+runs = [r for r in runs if r.get("name") == "ci-gate"]
+if not runs:
+    print("none"); sys.exit(0)
+r = max(runs, key=lambda x: (x.get("started_at") or "", x.get("id") or 0))
+if r.get("status") != "completed":
+    print("running")
+elif r.get("conclusion") == "success":
+    print("green")
+else:
+    print("failed:%s" % (r.get("conclusion") or "unknown"))
+' 2>/dev/null || echo "unknown:parser failed"
+}
+# Sets TARGET to the newest green commit on BRANCH, or returns 1 with a plain message naming the tip and its CI state.
+ci_gate_pick() {
+  local repo list sha st tip="" tip_st="" depth="${ORWELL_CI_GATE_DEPTH:-15}" seen=0
+  repo="$(ci_gate_repo)"
+  if list="$(ci_gate_api "/repos/${repo}/commits?sha=${BRANCH}&per_page=${depth}")"; then
+    list="$(printf '%s' "$list" | python3 -c 'import json,sys
+for c in json.load(sys.stdin): print(c["sha"])' 2>/dev/null)" || list="ERR unreadable reply"
+  fi
+  if [[ -z "$list" || "$list" == ERR* ]]; then
+    echo "ERROR: refusing to update: cannot list the recent ${BRANCH} commits to check their CI (${list#ERR }). An unknown CI state is never treated as green. Run with --skip-ci-gate (or ORWELL_UPDATE_SKIP_CI_GATE=1) to override on purpose, or REF=<sha> to pin." >&2
+    return 1
+  fi
+  for sha in $list; do
+    st="$(ci_gate_state "$sha")"
+    if [[ $seen -eq 0 ]]; then tip="$sha"; tip_st="$st"; seen=1; fi
+    echo "==> ci-gate ${sha:0:12}: ${st}"
+    case "$st" in
+      green)
+        if [[ "$sha" != "$tip" ]]; then
+          echo "==> the ${BRANCH} tip ${tip:0:12} is not green (ci-gate: ${tip_st}); deploying the newest green commit ${sha:0:12} instead"
+        fi
+        git -C "$APP_DIR" fetch --depth 1 origin "$sha" || { echo "ERROR: cannot fetch the green commit ${sha}" >&2; return 1; }
+        TARGET="$(git -C "$APP_DIR" rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)"
+        [[ -n "$TARGET" ]] || return 1
+        return 0 ;;
+      unknown:*) echo "ERROR: refusing to update: cannot verify the CI state of ${sha} (${st#unknown:}). An unknown CI state is never treated as green. Override on purpose with --skip-ci-gate or ORWELL_UPDATE_SKIP_CI_GATE=1, or pin REF=<sha>." >&2
+                 return 1 ;;
+    esac
+  done
+  echo "ERROR: refusing to update: no green ci-gate among the last ${depth} ${BRANCH} commits. The tip ${tip:0:12} has ci-gate state: ${tip_st}. Wait for CI, or override on purpose with --skip-ci-gate / ORWELL_UPDATE_SKIP_CI_GATE=1, or pin REF=<sha>." >&2
+  return 1
+}
+
 # Sets TARGET to what to reset to. `git fetch origin <tag>` lands the ref in FETCH_HEAD ONLY (no local
 # tag is created), so the old `git reset --hard <tag>` exited 128 — resolve what was fetched to a commit
 # SHA and reset to that. Annotated tags peel to their commit; a full SHA is fetched directly. An
@@ -524,7 +600,12 @@ fetch_target() {
     echo "==> REF ${REF} -> ${TARGET}"
   else
     git -C "$APP_DIR" fetch --depth 1 origin "$BRANCH"
-    TARGET="origin/${BRANCH}"
+    if [[ $SKIP_CI_GATE -eq 1 ]]; then
+      echo "WARNING: CI GATE OVERRIDDEN (--skip-ci-gate / ORWELL_UPDATE_SKIP_CI_GATE=1): deploying origin/${BRANCH} ($(git -C "$APP_DIR" rev-parse --short=12 "origin/${BRANCH}" 2>/dev/null || echo '?')) without checking its ci-gate." >&2
+      TARGET="origin/${BRANCH}"
+    else
+      ci_gate_pick || return 1
+    fi
   fi
 }
 

@@ -1,0 +1,151 @@
+"""ORW-1459: the default update deploys the newest main commit whose `ci-gate` check is green, never the bare tip.
+The updater's own functions run in bash against a throwaway git origin and a fake GitHub API on localhost; nothing touches an install."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+UPDATE = (ROOT / "deploy" / "orwell-update.sh").read_text()
+pytestmark = pytest.mark.skipif(shutil.which("bash") is None or shutil.which("git") is None or shutil.which("curl") is None, reason="needs bash, git, curl")
+
+
+def _fn(name):
+    return re.search(rf"^{name}\(\) \{{.*?^\}}\n", UPDATE, re.S | re.M).group(0)
+
+
+FUNCS = "\n".join(_fn(n) for n in ("ci_gate_api", "ci_gate_repo", "ci_gate_state", "ci_gate_pick", "fetch_target"))
+
+
+def _git(cwd, *a):
+    return subprocess.run(["git", "-C", str(cwd), "-c", "user.email=t@t", "-c", "user.name=t", *a], capture_output=True, text=True, check=True).stdout.strip()
+
+
+class _Api:
+    """state per sha: 'success' | 'failure' | 'cancelled' | 'running' | 'none' ; or status=403 for every call."""
+
+    def __init__(self):
+        self.runs, self.order, self.status, self.calls = {}, [], 200, []
+        api = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                api.calls.append((self.path, self.headers.get("Authorization")))
+                if api.status != 200:
+                    self.send_response(api.status); self.end_headers(); return
+                if "/check-runs" in self.path:
+                    sha = self.path.split("/commits/")[1].split("/")[0]
+                    st = api.runs.get(sha, "none")
+                    runs = [] if st == "none" else [{"id": 1, "name": "ci-gate", "started_at": "2026-12-04T00:00:00Z",
+                                                     "status": "in_progress" if st == "running" else "completed",
+                                                     "conclusion": None if st == "running" else st}]
+                    body = {"check_runs": runs}
+                else:
+                    body = [{"sha": s} for s in api.order]
+                data = json.dumps(body).encode()
+                self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+
+        self.srv = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.srv.server_port}"
+
+
+@pytest.fixture
+def box(tmp_path):
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+    _git(origin, "config", "uploadpack.allowReachableSHA1InWant", "true")
+    work = tmp_path / "work"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
+    shas = []
+    for i in range(3):
+        (work / "f").write_text(str(i))
+        _git(work, "add", "f"); _git(work, "commit", "-qm", f"c{i}")
+        shas.append(_git(work, "rev-parse", "HEAD"))
+    _git(work, "push", "-q", str(origin), "main")
+    app = tmp_path / "app"
+    (app / "data").mkdir(parents=True)
+    subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{origin}", str(app / "co")], check=True)
+    api = _Api()
+    api.order = list(reversed(shas))   # newest first
+    yield {"app": app, "co": app / "co", "shas": shas, "api": api}
+    api.srv.shutdown()
+
+
+def _run(box, ref="", skip=0, api_url=None):
+    script = f'''set -uo pipefail
+APP_DIR="{box["co"]}"; BRANCH=main; REF="{ref}"; SKIP_CI_GATE={skip}; TARGET=""
+{FUNCS}
+fetch_target; rc=$?
+echo "RC=$rc TARGET=$TARGET"'''
+    env = {**os.environ, "ORWELL_CI_API": api_url or box["api"].url, "ORWELL_CI_REPO": "o/r", "GIT_TOKEN": "secret-token-value"}
+    p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60, env=env)
+    m = re.search(r"RC=(\d+) TARGET=(\S*)", p.stdout)
+    return int(m.group(1)), m.group(2), p.stdout + p.stderr
+
+
+def test_green_tip_deploys_the_tip(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "success"}
+    rc, target, out = _run(box)
+    assert rc == 0 and target == s[2]
+    assert "secret-token-value" not in out
+    assert all(h == "Bearer secret-token-value" for _, h in box["api"].calls)
+
+
+def test_running_tip_deploys_the_newest_green_commit_instead(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "running", s[1]: "success", s[0]: "success"}
+    rc, target, out = _run(box)
+    assert rc == 0 and target == s[1]
+    assert s[2][:12] in out and "running" in out
+
+
+def test_failed_tip_with_nothing_green_is_refused_naming_commit_and_state(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "failure", s[1]: "cancelled", s[0]: "none"}
+    rc, target, out = _run(box)
+    assert rc != 0 and target == ""
+    assert s[2][:12] in out and "failed:failure" in out and "refusing to update" in out
+
+
+def test_running_tip_with_nothing_green_is_refused(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "running"}
+    rc, _, out = _run(box)
+    assert rc != 0 and s[2][:12] in out and "running" in out
+
+
+def test_an_unreadable_ci_state_is_never_green(box):
+    box["api"].status = 403   # e.g. a token that may not read checks
+    rc, target, out = _run(box)
+    assert rc != 0 and target == "" and "never treated as green" in out and "403" in out
+
+
+def test_unreachable_api_is_never_green(box):
+    rc, target, out = _run(box, api_url="http://127.0.0.1:9")
+    assert rc != 0 and target == "" and "never treated as green" in out
+
+
+def test_explicit_override_deploys_the_tip_and_says_so(box):
+    s = box["shas"]; box["api"].runs = {s[2]: "failure"}
+    rc, target, out = _run(box, skip=1)
+    assert rc == 0 and target == "origin/main" and "CI GATE OVERRIDDEN" in out
+    assert box["api"].calls == []
+
+
+def test_pinned_ref_is_not_gated(box):
+    s = box["shas"]; box["api"].status = 403
+    rc, target, out = _run(box, ref=s[1])
+    assert rc == 0 and target == s[1] and box["api"].calls == []
+
+
+def test_the_override_flag_and_env_are_wired_and_forwarded():
+    assert "--skip-ci-gate) SKIP_CI_GATE=1" in UPDATE
+    assert 'ORWELL_UPDATE_SKIP_CI_GATE:-}" == "1"' in UPDATE
+    assert "ORWELL_UPDATE_SKIP_CI_GATE='1'" in UPDATE   # forwarded over the host bridge

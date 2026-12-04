@@ -159,6 +159,7 @@ class Box:
             STUB_LOG=str(self.log),
             STUB_PYTHON=sys.executable,
             ORWELL_UPDATE_LOCK=str(self.lock),
+            ORWELL_UPDATE_SKIP_CI_GATE="1",   # ORW-1459: these fixtures test the build/revert, not the CI gate (test_orw1459_update_ci_gate.py does)
         )
         env.update(extra)
         return env
