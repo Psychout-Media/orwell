@@ -43,3 +43,10 @@ def test_quoted_speech_and_a_later_sentence_are_never_counted():
     assert not _check('"Let us restart the scene from the top," the HOH laughs, and the group redoes the toast.')
     assert not _check('"I cannot do this," the nominee snaps.')
     assert not _check("The room is quiet. I cannot continue this roleplay.")
+
+
+def test_a_malformed_paragraph_is_counted_by_the_seam_rule_and_a_wellformed_turn_is_not():
+    bad = '@[The HOH] - "Sit down." The room waits.\n"Who said that?\nThe kitchen hums.'
+    hits = _check(bad)
+    assert [r for r, _ in hits] == ["seam"] and hits[0][1] == '"Who said that?'
+    assert not _check('@[The HOH] - "Sit down." The room waits.\nThe kitchen hums.')
