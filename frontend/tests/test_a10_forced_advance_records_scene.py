@@ -188,3 +188,9 @@ def test_forced_advance_still_runs_the_secret_back_fills(monkeypatch, lever, use
 def test_no_press_or_trade_language_leaves_the_secret_back_fills_quiet(monkeypatch):
     _drive(monkeypatch, loop_stalled=True)
     assert _LEVERS["confide"] == [] and _LEVERS["expose"] == [] and _LEVERS["trade"] == []
+
+
+@pytest.fixture(autouse=True)
+def _orw1297_world_first_off(monkeypatch):
+    """ORW-1297 slice 2: under world first the schedule moves the weekly beats and these narrator-advance belts stand down (pinned in test_orw1297_s2_belts_stand_down.py). This file pins the belt itself, so it runs with world first off."""
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")

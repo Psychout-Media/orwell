@@ -2358,6 +2358,12 @@ export interface GatedLeverFlags {
 }
 
 /** ORW-1247 (world first, S2): drop the sentence that invites `feltMinutes` from the recordInteraction bullet (the clock moves by the engine's own steps; the schemas under the setting no longer ask for it either). */
+/** ORW-1297 slice 3: under world first the narrator is not given advanceGame; the game moves each beat on its schedule and the player's cards. Appended last so it overrides every earlier "call advanceGame". */
+function withoutAdvanceLever(base: string): string {
+  return base + "\n\nTHE GAME MOVES THE BEATS (this game): you are NOT given advanceGame and never try to call it. The game starts each competition, nomination, veto and eviction on its own schedule and on the player's own cards; "
+    + "when it hands you a result or an event, voice exactly that, in the fiction, and nothing past it. Any earlier line telling you to advanceGame does not apply to you.";
+}
+
 function withoutFeltMinutes(base: string): string {
   const a = "You may\n    include `feltMinutes`";
   const b = "never by what you propose. Use\n";
@@ -2755,7 +2761,7 @@ export function buildSystemPrompt(
   if (levers?.dodging === true) base = withDodgingInstruction(base);
   if (levers?.askSource === true) base = withAskSourceInstruction(base);
   if (levers?.confrontMisfire === false) base = withoutConfrontMisfire(base);
-  if (levers?.worldFirst === true) base = withoutFeltMinutes(base);
+  if (levers?.worldFirst === true) base = withoutAdvanceLever(withoutFeltMinutes(base));
   const gate = uncommittedCeremonyGate(moment, view);
   return [
     base,

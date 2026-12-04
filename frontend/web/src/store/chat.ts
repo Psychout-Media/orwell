@@ -15,7 +15,7 @@ import { StreamController } from '../stream/controller';
 import { GameSocket, WsRequestError, type ChatAck, type HelloAck, type SocketListener, type SocketOptions } from '../ws/socket';
 import { onEdge, startEdges } from './edges';
 import { useStore } from './gameStore';
-import { highestSeq, rowsFromHistory } from './merge';
+import { highestSeq, isSkippableUserPrompt, rowsFromHistory } from './merge';
 import { loadOutbox, newClientMsgId, pendingFor, releaseSend, trackSend, type OutboxItem } from './outbox';
 import type { ChatRow } from './types';
 
@@ -52,8 +52,13 @@ function sink() {
     setWorking: s.setWorking,
     setStreamPhase: s.setStreamPhase,
     beat: s.beat,
-    adoptUserMessage: (cmid: string, id: string | null, seq: number | null) => {
-      useStore.getState().adoptUserMessage(cmid, id, seq);
+    adoptUserMessage: (cmid: string, id: string | null, seq: number | null, content?: string) => {
+      const st = useStore.getState();
+      const mine = st.rows.some((r) => r.role === 'user' && r.clientMsgId === cmid);
+      // ADR 0012 mirror: a line another window sent shows here as it is stored (production cues never do).
+      if (!mine && content && content.trim() && !isSkippableUserPrompt(content) && !ownTurns.has(cmid) && !(id && st.rows.some((r) => r.id === id))) {
+        st.addLocalRow({ key: id ?? cmid, id, seq, role: 'user', text: content.trim(), reasoning: '', clientMsgId: cmid, moment: null, state: 'sent' });
+      } else st.adoptUserMessage(cmid, id, seq);
       releaseSend(cmid); // the server holds the line: the outbox copy is no longer needed (F1)
     },
     commitStream: s.commitStream,
@@ -158,7 +163,9 @@ const listener: SocketListener = {
     onEdge();
     const reason = d.reason;
     const runId = typeof d.runId === 'string' ? d.runId : null;
-    if (reason === 'run-started' && runId && !doneRuns.has(runId) && tail?.runId !== runId && !tail) sock?.subscribeChat(0);
+    // A run another window started (ADR 0012 mirror): attach to it. An edge without a runId (the run was not yet
+    // registered, or was evicted) attaches too; the subscribe's ack says which run, and a finished one is skipped.
+    if (reason === 'run-started' && !tail && !(runId && doneRuns.has(runId))) sock?.subscribeChat(0);
     else if (reason === 'message-added' && !tail) void reconcile();
   },
   onRefused() {
@@ -186,6 +193,8 @@ async function settle(t: Tail): Promise<void> {
   let cmid = out.clientMsgId;
   if (!cmid) for (const [c, r] of ownTurns) if (r === t.runId) cmid = c;
   if (out.paused || out.sawReply) st.setNotice(out.paused ? useStore.getState().notice : null);
+  // Only this window's own line turns into a failed bubble with Retry; another window's run is that window's to retry.
+  if (cmid && !ownTurns.has(cmid) && !loadOutbox().some((i) => i.clientMsgId === cmid)) cmid = null;
   if (cmid) {
     ownTurns.delete(cmid);
     if (out.failed) {

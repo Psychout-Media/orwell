@@ -17,7 +17,8 @@ export interface StreamSink {
   setWorking(label: string | null): void;
   setStreamPhase(phase: 'waiting' | 'checking' | 'writing'): void;
   beat(): void;
-  adoptUserMessage(clientMsgId: string, id: string | null, seq: number | null): void;
+  /** The run's stored user line. Ours is adopted by clientMsgId; another window's (the two-window mirror) is added. */
+  adoptUserMessage(clientMsgId: string, id: string | null, seq: number | null, content?: string): void;
   commitStream(saved: { id: string | null; moment: string | null }): void;
   setPending(p: Pending | null): void;
   setNotice(n: string | null): void;
@@ -69,7 +70,7 @@ export class StreamController {
       case 'user_message':
         if (ev.clientMsgId) {
           this.outcome.clientMsgId = ev.clientMsgId;
-          this.sink.adoptUserMessage(ev.clientMsgId, ev.id ?? null, typeof ev.seq === 'number' ? ev.seq : null);
+          this.sink.adoptUserMessage(ev.clientMsgId, ev.id ?? null, typeof ev.seq === 'number' ? ev.seq : null, typeof ev.content === 'string' ? ev.content : undefined);
         }
         this.sink.setStreamPhase('checking');
         break;
