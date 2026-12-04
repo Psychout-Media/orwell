@@ -21,11 +21,17 @@ _NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "listen-in", "interrupt"
 
 #: ORW-1294: owners whose CURRENT message had a promise the reading proposed and the engine disposed (recorded or refused). While set, the promise belts and the plan-commit pledge stand down for that message,
 #: so one promise is never decided twice. Cleared at the start of each message's reading.
-_PROMISE_TOOK: set = set()
+_PROMISE_TOOK: dict = {}
 
 
-def promise_took(user: Optional[str]) -> bool:
-    return (user or "default") in _PROMISE_TOOK
+def _msg_key(text: Any) -> str:
+    return " ".join(str(text or "").split())[:400]
+
+
+def promise_took(user: Optional[str], text: Any = None) -> bool:
+    """True when the reading's promise for THIS message was disposed. With `text` given, the mark counts only for that very message (a later message never inherits it); without, only the owner's current mark."""
+    got = _PROMISE_TOOK.get(user or "default")
+    return got is not None and (text is None or got == _msg_key(text))
 
 
 async def dispose_promises(proposals: Any, *, user: Optional[str], text: str, roster: dict, client_msg_id: Optional[str] = None, engine: Any = None) -> int:
@@ -47,7 +53,7 @@ async def dispose_promises(proposals: Any, *, user: Optional[str], text: str, ro
                                                idempotency_key=(f"promise:{client_msg_id}:{i}" if client_msg_id else None))
             if not isinstance(res, dict):
                 continue
-            _PROMISE_TOOK.add(key)  # the engine answered: its verdict (recorded or refused) stands for this message
+            _PROMISE_TOOK[key] = _msg_key(text)  # the engine answered: its verdict (recorded or refused) stands for this message
             if res.get("outcome") == "recorded":
                 n += 1
         if n:
@@ -107,6 +113,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
                                   engine: Any = None, reading: Optional[dict] = None, call: Any = None) -> bool:
     """True when the reading owned this message's act (committed, or refused by the engine); False when the old paths must run."""
     try:
+        _PROMISE_TOOK.pop(user or "default", None)  # ORW-1294: a new message ends last message's promise verdict, even when this one returns early
         from src import reading_call as rc
         if not rc.enabled() or not isinstance(text, str) or not text.strip():
             return False
@@ -117,7 +124,6 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         if engine is None:
             from src import orwell_engine as engine  # type: ignore[no-redef]
         key = user or "default"
-        _PROMISE_TOOK.discard(key)  # a new message: last message's promise verdict is over
         from src import act_first as af
         memo = af.take_retry_memo(key, text, client_msg_id)
         if memo is not None:

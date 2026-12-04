@@ -50,7 +50,7 @@ def test_a_promise_proposal_goes_to_the_engine_and_marks_the_message():
 def test_a_conditional_is_sent_with_its_flag_and_the_engines_refusal_still_stands_for_the_message():
     eng = _Engine("refused")
     props = [{"kind": "promise", "targets": {"ids": ["npc:1"]}, "words": "if you win I'd keep you", "pressed": [], "promise": {"what": "no-nominate", "conditional": True}}]
-    rd._PROMISE_TOOK.discard("u3")
+    rd._PROMISE_TOOK.pop("u3", None)
     n = asyncio.run(rd.dispose_promises(props, user="u3", text="t", roster=ROSTER, engine=eng))
     assert n == 0 and eng.calls[0]["conditional"] is True
     assert rd.promise_took("u3")  # a refusal is the engine's verdict: the belts do not write it anyway
@@ -58,7 +58,7 @@ def test_a_conditional_is_sent_with_its_flag_and_the_engines_refusal_still_stand
 
 def test_no_typed_promise_or_no_one_named_marks_nothing_so_the_old_paths_run():
     eng = _Engine()
-    rd._PROMISE_TOOK.discard("u4")
+    rd._PROMISE_TOOK.pop("u4", None)
     for props in ([{"kind": "promise", "targets": {"ids": ["npc:1"]}, "words": "w"}],
                   [{"kind": "promise", "targets": {"ids": []}, "words": "w", "promise": {"what": "final-two", "conditional": False}}],
                   [{"kind": "talk", "targets": {"ids": ["npc:1"]}, "words": "w"}]):
@@ -70,16 +70,45 @@ def test_an_engine_failure_is_fail_soft_and_marks_nothing():
     class _Down:
         async def dispose_promise(self, *a, **k):
             raise RuntimeError("engine down")
-    rd._PROMISE_TOOK.discard("u5")
+    rd._PROMISE_TOOK.pop("u5", None)
     props = [{"kind": "promise", "targets": {"ids": ["npc:1"]}, "words": "w", "promise": {"what": "final-two", "conditional": False}}]
     assert asyncio.run(rd.dispose_promises(props, user="u5", text="t", roster=ROSTER, engine=_Down())) == 0
     assert not rd.promise_took("u5")
 
 
-def test_the_belts_and_the_plan_commit_pledge_stand_down_when_the_reading_took_the_promise():
+def test_the_mark_belongs_to_its_own_message_and_a_new_message_clears_it():
+    eng = _Engine()
+    props = [{"kind": "promise", "targets": {"ids": ["npc:1"]}, "words": "w", "pressed": [], "promise": {"what": "final-two", "conditional": False}}]
+    rd._PROMISE_TOOK.pop("u6", None)
+    asyncio.run(rd.dispose_promises(props, user="u6", text="I'll take you to the final two", roster=ROSTER, engine=eng))
+    assert rd.promise_took("u6", "I'll take you to the final two") and rd.promise_took("u6")
+    assert not rd.promise_took("u6", "a different message later")  # a later message never inherits it
+
+
+def test_a_new_message_clears_the_mark_even_when_the_reading_returns_early():
+    rd._PROMISE_TOOK["u7"] = rd._msg_key("old words")
+    ok = asyncio.run(rd.dispose_before_narrator("", "u7", None))  # an empty message returns before any reading
+    assert ok is False and not rd.promise_took("u7")
+
+
+def test_the_belts_read_the_mark_only_with_the_reading_on_so_off_is_byte_identical(monkeypatch):
+    from src import agent_loop as al
+    rd._PROMISE_TOOK["u8"] = rd._msg_key("I won't put you up")
+    monkeypatch.setattr(rc, "enabled", lambda: False)
+    assert al._reading_promised("u8", "I won't put you up") is False  # off after a mark: the belts run exactly as before
+    monkeypatch.setattr(rc, "enabled", lambda: True)
+    assert al._reading_promised("u8", "I won't put you up") is True
+    assert al._reading_promised("u8", "something else") is False
+    assert al._reading_promised("nobody", "I won't put you up") is False  # a failed reading marked nothing
+
+
+def test_the_scene_belt_drops_only_the_players_own_promise_when_the_reading_took_it():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     src = open(os.path.join(here, "src", "agent_loop.py")).read()
-    assert "and not _reading_promised(owner))  # ORW-1294" in src            # the voiced-promise belt
-    assert "if not _reading_promised(owner) and _gates.want_promise_backfill(" in src  # the ORW-860 back-fill
+    i = src.index("if _reading_promised(owner, last_user):  # ORW-1294")
+    block = src[i:i + 500]
+    assert 'assurance and "from" not in assurance' in block and 'promise and "from" not in promise' in block  # a houseguest's promise ("from" set) is untouched
+    assert "and not _reading_promised(owner, _last_user_for_confide))  # ORW-1294" in src                    # the voiced-promise belt
+    assert "if not _reading_promised(owner, _extract_last_user_message(messages)) and _gates.want_promise_backfill(" in src  # the ORW-860 back-fill
     pc = open(os.path.join(here, "src", "plan_commit.py")).read()
-    assert "_rd.promise_took(owner)" in pc
+    assert "_rc_pc.enabled() and _rd.promise_took(owner)" in pc
