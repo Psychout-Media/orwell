@@ -7573,19 +7573,26 @@ _REAL_HOST_SURNAMES: tuple[str, ...] = (
     "Chen", "Grodner",  # Big Brother
     # Short curated list; extend as needed.
 )
-_REAL_NETWORKS: tuple[str, ...] = ("CBS", "Fox", "ABC", "NBC", "MTV", "Bravo", "Netflix", "Hulu")
+_REAL_NETWORKS: tuple[str, ...] = ("CBS", "NBC", "MTV", "Netflix", "Hulu")
+# ORW-1305 (TC-4.6): "Fox", "ABC" and "Bravo" are ordinary words and names ("a fox", "easy as ABC", "Bravo!"); they are the real network only in a network context ("on Fox", "Fox News", "the Bravo channel"), capitalised.
+# Parity-locked with the JS _REAL_NETWORK_CONTEXT_RE.
+_REAL_NETWORKS_AMBIGUOUS_RE = re.compile(
+    r"\b(?i:on|watch(?:ed|ing)?|aired?|airs|via|network|channel)\s+(?i:the\s+)?(?:Fox|ABC|Bravo)\b|\b(?:Fox|ABC|Bravo)\s+(?i:as\s+(?:the|our|a)\s+(?:network|channel|broadcaster)|network|news|channel|studios?|broadcast|TV|television|reality)\b")
 # Season-numbering / continuity — "Season 25", "BB25", "BB 25" when used as a real-continuity claim
 _SEASON_CONTINUITY_RE = re.compile(
-    r"\bSeason\s+\d+\b|"      # "Season 25"
+    r"\bSeason\s+\d+\b(?!\s+of\s+(?:my|his|her|their|our|your|its)\b)|"      # "Season 25" (not "Season 2 of my life", ORW-1305)
     r"\bBB\s?\d+\b",            # "BB25" or "BB 25"
     re.IGNORECASE,
 )
 # ORW-1360 (R4-D3): "the engine / the system" is ordinary English in a game house. Ordinary chat keeps the sentence rule (`_ENGINE_SYSTEM_ALT`); a game turn does not run it and only counts what it would have matched.
 _ENGINE_SYSTEM_ALT = r"|\bthe (?:engine|system)\b"
 _ENGINE_SYSTEM_RE = re.compile(_ENGINE_SYSTEM_ALT[1:], re.IGNORECASE)
+# ORW-1305 (TC-4.6): the ambiguous process verbs ("call", "use", "pull", "fetch", "present", "place") are machinery only when what they act on is an engine object ("I'll call the tool", "let me use the engine"); "I'll call my mom
+# tomorrow" is a houseguest talking. The unambiguous ones (advance, record, resolve, re-read...) stay bare. Parity-locked with the JS _MACHINERY_ASIDE_RE (tests/test_orw1305_oc_scrub_narrowing.py drives both).
+_ENGINE_OBJECT_LOOKAHEAD = r"(?=\s+(?:the\s+|this\s+|that\s+|a\s+|an\s+)?(?:tool|tools|function|functions|engine|game|state|roster|board|command|api|interaction|scene|beat|decision|vote|competition|comp|numbers|status|pending)s?\b)"
 _OPERATOR_VERB_ALT = (  # ORW-1259 (R5-5): the first-person operator-verb branch of the leak rule, kept apart so a casting turn can stand it down and count it
     r"|\blet me\s+(?:now\s+|first\s+|then\s+|also\s+|just\s+)?"
-      r"(?:call|advance|record|resolve|use|pull|fetch|place|see what|"
+      r"(?:advance|record|resolve|place|see what|(?:call|use|pull|fetch)" + _ENGINE_OBJECT_LOOKAHEAD + r"|"
       r"walk through|re-?read|re-?check|reconsider"
       r"|run(?=\s+(?:th(?:e|is|at)\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\b)"
       r"|check(?=\s+(?:th(?:e|is|at)\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\b)"
@@ -7593,7 +7600,7 @@ _OPERATOR_VERB_ALT = (  # ORW-1259 (R5-5): the first-person operator-verb branch
       r"(?:interaction|event|scene|beat|consequence|decision|vote|state|move)s?\b))\b"
     r"|\bi(?:'ll|'d| will| should| need to| have to| am going to| must| can)\s+"
       r"(?:now\s+|first\s+|then\s+|also\s+|just\s+)?"
-      r"(?:call|advance|record|resolve|use|pull|fetch|present|place|"
+      r"(?:advance|record|resolve|present|place|(?:call|use|pull|fetch)" + _ENGINE_OBJECT_LOOKAHEAD + r"|"
       r"walk through|re-?read|re-?check|reconsider"
       r"|run(?=\s+(?:th(?:e|is|at)\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\b)"
       r"|check(?=\s+(?:th(?:e|is|at)\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\b)"
@@ -7654,7 +7661,7 @@ _OPERATOR_VERBS = (
     # state", "run the command"); bare "Let me log that." / "Let me check on the others." /
     # "Let me run to the door." is legitimate narration and must survive (same narrowing as
     # _GAME_LEAK_SENTENCE_RE above; parity-locked with the JS _MACHINERY_ASIDE_RE).
-    r"record|advance|resolve|call|use|pull|fetch|present|place|see what|walk through|"
+    r"record|advance|resolve|present|place|see what|(?:call|use|pull|fetch)" + _ENGINE_OBJECT_LOOKAHEAD + r"|walk through|"
     r"re-?read|re-?check|reconsider"
     r"|run(?=\s+(?:th(?:e|is|at)\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\b)"
     r"|check(?=\s+(?:th(?:e|is|at)\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\b)"
@@ -7806,6 +7813,15 @@ def _join_title_abbreviations(parts: list) -> list:
     return out
 
 
+def _ooc_without_notes(p: str) -> str:
+    """ORW-1305: the sentence with its out-of-character note spans set aside (only for JUDGING it; the note itself stays for the one check). Fail-open to the sentence as is."""
+    try:
+        from src import ooc_artefact as _ooc
+        return _ooc.cut_notes(p)[0]
+    except Exception:  # failsoft-ok: judge the sentence as it is
+        return p
+
+
 def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> str:
     """Drop whole sentences that are operator asides / tool-process narration; keep the rest
     verbatim (delimiters preserved). Used both on the live stream and on the saved message.
@@ -7823,6 +7839,14 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> 
     # ORW-540: stray call-tail closers / DSML tags first (they sit after the envelope's closing bracket), then the result-envelope wrapper.
     text = _cut_markup_keeping_one_space(_STRAY_CALL_CLOSER_RE, text)
     text = _strip_result_envelope(text)
+    if record_owner is _NO_RECORD or not _OC_JUDGES_NOTES.get():  # ORW-1305 (the saved-text pass always cuts): a bracketed planning/tool note is cut by its own span, never with the sentence (or the quote) around it; the one check judges it instead once promoted
+        try:
+            from src import ooc_artefact as _ooc
+            text, _ooc_n = _ooc.cut_notes(text)
+            if _ooc_n and record_owner is not _NO_RECORD:
+                _guard_cuts.record_cut("ooc-note", "", record_owner, chars=0)
+        except Exception as _fs_exc:  # failsoft-ok: no note cut; the sentence scrub below still runs
+            _failsoft_note("agent_loop:ooc-note-cut", _fs_exc)
     parts = re.split(r"(?<=[.!?\n;])", text)
     if game:
         parts = _join_title_abbreviations(parts)  # ORW-1360: "Mrs. Lopez ..." is one sentence, so a drop never leaves "Mrs." behind
@@ -7845,6 +7869,8 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> 
         for net in _REAL_NETWORKS:
             if re.search(rf"\b{re.escape(net)}\b", p, re.IGNORECASE):
                 return False
+        if _REAL_NETWORKS_AMBIGUOUS_RE.search(p):
+            return False
         if _SEASON_CONTINUITY_RE.search(p):
             return False
         return True
@@ -7853,8 +7879,9 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> 
     kept_parts = []
     _would_es = 0
     _would_op = 0
+    _judging_notes = _OC_JUDGES_NOTES.get()  # ORW-1305: a note left for the check must not make the sentence scrub drop the sentence (and the quote) around it
     for p in parts:  # ORW-1208: the live-stream call records each sentence it removes (guard id, hash, chars; never the text); the saved-message call does not, so a cut is counted once
-        if _keep_sentence(p):
+        if _keep_sentence(_ooc_without_notes(p) if _judging_notes else p):
             kept_parts.append(p)
             if game and _ENGINE_SYSTEM_RE.search(p):
                 _would_es += 1
@@ -8054,7 +8081,8 @@ def _lead_closer_stripped(before_part: str, after_part: str) -> bool:
     return after_part in (stripped, stripped.lstrip(" \t"))
 
 
-_TURN_IS_CASTING: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwell_turn_is_casting", default=False)  # ORW-1208: set by the loop on a framed casting turn
+_TURN_IS_CASTING: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwell_turn_is_casting", default=False)
+_OC_JUDGES_NOTES: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwell_oc_judges_notes", default=False)  # ORW-1305: set per turn; True only while the one check will judge planning notes (promoted)  # ORW-1208: set by the loop on a framed casting turn
 _OC_REWRITE_PASS: "contextvars.ContextVar[bool]" = contextvars.ContextVar("orwell_oc_rewrite_pass", default=False)  # ORW-1249 S5: the one check's rewrite is being run through the stream helpers
 
 
@@ -11287,6 +11315,7 @@ async def _stream_agent_loop_impl(
     _is_live_game = game_mode in (True, "game")
     _oc_on = bool(_hold_prose) and one_check_active(game_mode)  # ORW-1249: the one check owns the pre-display hard facts and the presence wall; off => every path below is unchanged
     _oc_done = False
+    _OC_JUDGES_NOTES.set(bool(_oc_on and _oc_defers("planning-note")))  # ORW-1305: until the check runs, notes stay in the held reply for it (edge: stripped; in prose: rewritten)
     _oc_no_stitch = _oc_on and _no_stitch_setting()  # ORW-1306 S13 (dark): the check's rewrite is the only remedy; the stitch and continuation paths stand down for the whole turn
     _oc_tail = ""
     _oc_regr0: list = []  # ORW-1249 S3: the re-ground queue as this turn found it; what a replaced-by-plain-line draft's rules queued on top of it is taken back
@@ -11384,6 +11413,17 @@ async def _stream_agent_loop_impl(
         if _oc_done or not draft.strip():
             return
         _oc_done = True
+        _oc_notes_judged = _OC_JUDGES_NOTES.get()
+        _OC_JUDGES_NOTES.set(False)  # prose after the check (and the rewrite pass) has its notes cut by span, as when the rule counts
+        _oc_edge = 0
+        if _oc_notes_judged:
+            try:  # ORW-1305: an edge note (before or after the whole scene) is a separable artefact: stripped when the rest is a whole reply; an in-prose one stays for the check
+                from src import ooc_artefact as _ooc
+                draft, _oc_edge, _ = _ooc.strip_edge_notes(draft)
+                if _oc_edge:
+                    _guard_cuts.record_cut("ooc-note-edge", "", owner, chars=0)
+            except Exception as _fs_exc:  # failsoft-ok: no strip; the check judges the notes as they are
+                _failsoft_note("agent_loop:ooc-edge-strip", _fs_exc)
         evts: list = []
         task = asyncio.ensure_future(_oct.check_turn(owner, draft, messages=messages, rewrite=_oc_rewrite, tool_events=tool_events, alt_state=_pre_bed_state,
                                                      skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts), tail=_oc_tail, player_msg=_pv_msg))
@@ -11428,6 +11468,10 @@ async def _stream_agent_loop_impl(
             yield f'data: {json.dumps({"type": _HELD_EVT, "replace": text, "fallback": int(v.result == "plain")})}\n\n'
             full_response = cleaned_round = _round_emitted_text = text
             round_texts[:] = [""] * (len(round_texts) - 1) + [text]  # rounds joined == the text shown and stored
+        elif v.result == "pass" and _oc_edge:  # ORW-1305: the passed reply is the draft without its edge notes (nothing was shown yet: the hold takes the stripped text)
+            yield f'data: {json.dumps({"type": _HELD_EVT, "replace": draft, "fallback": 0})}\n\n'
+            full_response = cleaned_round = _round_emitted_text = draft
+            round_texts[:] = [""] * (len(round_texts) - 1) + [draft]
         elif v.result == "pause":
             _note_counter(owner, "one-check-pause")
             try:
