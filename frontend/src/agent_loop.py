@@ -7518,19 +7518,26 @@ _REAL_HOST_SURNAMES: tuple[str, ...] = (
     "Chen", "Grodner",  # Big Brother
     # Short curated list; extend as needed.
 )
-_REAL_NETWORKS: tuple[str, ...] = ("CBS", "Fox", "ABC", "NBC", "MTV", "Bravo", "Netflix", "Hulu")
+_REAL_NETWORKS: tuple[str, ...] = ("CBS", "NBC", "MTV", "Netflix", "Hulu")
+# ORW-1305 (TC-4.6): "Fox", "ABC" and "Bravo" are ordinary words and names ("a fox", "easy as ABC", "Bravo!"); they are the real network only in a network context ("on Fox", "Fox News", "the Bravo channel"), capitalised.
+# Parity-locked with the JS _REAL_NETWORK_CONTEXT_RE.
+_REAL_NETWORKS_AMBIGUOUS_RE = re.compile(
+    r"\b(?i:on|watch(?:ed|ing)?|aired?|airs|via|network|channel)\s+(?i:the\s+)?(?:Fox|ABC|Bravo)\b|\b(?:Fox|ABC|Bravo)\s+(?i:network|news|channel|studios?|broadcast|TV|television|reality)\b")
 # Season-numbering / continuity — "Season 25", "BB25", "BB 25" when used as a real-continuity claim
 _SEASON_CONTINUITY_RE = re.compile(
-    r"\bSeason\s+\d+\b|"      # "Season 25"
+    r"\bSeason\s+\d+\b(?!\s+of\s+(?:my|his|her|their|our|your|its)\b)|"      # "Season 25" (not "Season 2 of my life", ORW-1305)
     r"\bBB\s?\d+\b",            # "BB25" or "BB 25"
     re.IGNORECASE,
 )
 # ORW-1360 (R4-D3): "the engine / the system" is ordinary English in a game house. Ordinary chat keeps the sentence rule (`_ENGINE_SYSTEM_ALT`); a game turn does not run it and only counts what it would have matched.
 _ENGINE_SYSTEM_ALT = r"|\bthe (?:engine|system)\b"
 _ENGINE_SYSTEM_RE = re.compile(_ENGINE_SYSTEM_ALT[1:], re.IGNORECASE)
+# ORW-1305 (TC-4.6): the ambiguous process verbs ("call", "use", "pull", "fetch", "present", "place") are machinery only when what they act on is an engine object ("I'll call the tool", "let me use the engine"); "I'll call my mom
+# tomorrow" is a houseguest talking. The unambiguous ones (advance, record, resolve, re-read...) stay bare. Parity-locked with the JS _MACHINERY_ASIDE_RE (tests/test_orw1305_oc_scrub_narrowing.py drives both).
+_ENGINE_OBJECT_LOOKAHEAD = r"(?=\s+(?:the\s+|this\s+|that\s+|a\s+|an\s+)?(?:tool|tools|function|functions|engine|game|state|roster|board|command|api|interaction|scene|beat|decision|vote|competition|comp|numbers|status|pending)s?\b)"
 _OPERATOR_VERB_ALT = (  # ORW-1259 (R5-5): the first-person operator-verb branch of the leak rule, kept apart so a casting turn can stand it down and count it
     r"|\blet me\s+(?:now\s+|first\s+|then\s+|also\s+|just\s+)?"
-      r"(?:call|advance|record|resolve|use|pull|fetch|place|see what|"
+      r"(?:advance|record|resolve|place|see what|(?:call|use|pull|fetch)" + _ENGINE_OBJECT_LOOKAHEAD + r"|"
       r"walk through|re-?read|re-?check|reconsider"
       r"|run(?=\s+(?:th(?:e|is|at)\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\b)"
       r"|check(?=\s+(?:th(?:e|is|at)\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\b)"
@@ -7538,7 +7545,7 @@ _OPERATOR_VERB_ALT = (  # ORW-1259 (R5-5): the first-person operator-verb branch
       r"(?:interaction|event|scene|beat|consequence|decision|vote|state|move)s?\b))\b"
     r"|\bi(?:'ll|'d| will| should| need to| have to| am going to| must| can)\s+"
       r"(?:now\s+|first\s+|then\s+|also\s+|just\s+)?"
-      r"(?:call|advance|record|resolve|use|pull|fetch|present|place|"
+      r"(?:advance|record|resolve|present|place|(?:call|use|pull|fetch)" + _ENGINE_OBJECT_LOOKAHEAD + r"|"
       r"walk through|re-?read|re-?check|reconsider"
       r"|run(?=\s+(?:th(?:e|is|at)\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\b)"
       r"|check(?=\s+(?:th(?:e|is|at)\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\b)"
@@ -7599,7 +7606,7 @@ _OPERATOR_VERBS = (
     # state", "run the command"); bare "Let me log that." / "Let me check on the others." /
     # "Let me run to the door." is legitimate narration and must survive (same narrowing as
     # _GAME_LEAK_SENTENCE_RE above; parity-locked with the JS _MACHINERY_ASIDE_RE).
-    r"record|advance|resolve|call|use|pull|fetch|present|place|see what|walk through|"
+    r"record|advance|resolve|present|place|see what|(?:call|use|pull|fetch)" + _ENGINE_OBJECT_LOOKAHEAD + r"|walk through|"
     r"re-?read|re-?check|reconsider"
     r"|run(?=\s+(?:th(?:e|is|at)\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\b)"
     r"|check(?=\s+(?:th(?:e|is|at)\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\b)"
@@ -7790,6 +7797,8 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> 
         for net in _REAL_NETWORKS:
             if re.search(rf"\b{re.escape(net)}\b", p, re.IGNORECASE):
                 return False
+        if _REAL_NETWORKS_AMBIGUOUS_RE.search(p):
+            return False
         if _SEASON_CONTINUITY_RE.search(p):
             return False
         return True

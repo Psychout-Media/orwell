@@ -435,14 +435,21 @@ const _MACHINERY_NOUN_VERBS = 'decided|decides|deciding|says?|said|thinks?|thoug
 // The narrator must NEVER name a real host, network, or real-season continuity.
 // "Big Brother" is ALLOWED — it is the product's own name.
 const _REAL_HOST_SURNAMES = ['Chen', 'Grodner'];
-const _REAL_NETWORKS = ['CBS', 'Fox', 'ABC', 'NBC', 'MTV', 'Bravo', 'Netflix', 'Hulu'];
+const _REAL_NETWORKS = ['CBS', 'NBC', 'MTV', 'Netflix', 'Hulu'];
+// ORW-1305 (TC-4.6): "Fox", "ABC" and "Bravo" are ordinary words and names; they are the real network only in a network context, capitalised. PARITY-LOCKED with the Python _REAL_NETWORKS_AMBIGUOUS_RE.
+const _REAL_NETWORK_CONTEXT_RE = new RegExp(
+  '\\b(?:[Oo]n|[Ww]atch(?:ed|ing)?|[Aa]ired?|[Aa]irs|[Vv]ia|[Nn]etwork|[Cc]hannel)\\s+(?:[Tt]he\\s+)?(?:Fox|ABC|Bravo)\\b'
+  + '|\\b(?:Fox|ABC|Bravo)\\s+(?:[Nn]etwork|[Nn]ews|[Cc]hannel|[Ss]tudios?|[Bb]roadcast|TV|[Tt]elevision|[Rr]eality)\\b'
+);
 const _REAL_WORLD_DENY_RE = new RegExp(
   '\\b(?:' + _REAL_HOST_SURNAMES.join('|') + ')\\b'
   + '|\\b(?:' + _REAL_NETWORKS.join('|') + ')\\b'
-  + '|\\bSeason\\s+\\d+\\b'
+  + '|\\bSeason\\s+\\d+\\b(?!\\s+of\\s+(?:my|his|her|their|our|your|its)\\b)'
   + '|\\bBB\\s?\\d+\\b',
   'i'
 );
+// ORW-1305 (TC-4.6): "call", "use", "pull" and "fetch" are machinery only when they act on an engine object ("I'll call the tool"); "I'll call my mom tomorrow" is a houseguest talking.
+// The object lookahead is written out in both branches below (the 989 parity harness extracts this regex alone); PARITY-LOCKED with the Python _ENGINE_OBJECT_LOOKAHEAD.
 const _MACHINERY_ASIDE_RE = new RegExp(
   '\\b(?:' + _GAME_TOOL_WORDS.join('|') + ')\\b'
   // #1109(a)/FEDEEP-3 — machinery NOUNS that never appear in in-character BB narration (parity
@@ -479,7 +486,7 @@ const _MACHINERY_ASIDE_RE = new RegExp(
   // src/agent_loop.py — tests/test_989_letme_narration_scrub.py drives BOTH scrubs over the
   // same cases and fails on any behavioral drift.
   + '|\\blet me\\s+(?:now\\s+|first\\s+|then\\s+|also\\s+|just\\s+)?'
-    + '(?:call|advance|record|resolve|use|pull|fetch|place|see what|'
+    + '(?:advance|record|resolve|place|see what|(?:call|use|pull|fetch)' + '(?=\\s+(?:the\\s+|this\\s+|that\\s+|a\\s+|an\\s+)?(?:tool|tools|function|functions|engine|game|state|roster|board|command|api|interaction|scene|beat|decision|vote|competition|comp|numbers|status|pending)s?\\b)' + '|'
     + 'walk through|re-?read|re-?check|reconsider'
     + '|run(?=\\s+(?:th(?:e|is|at)\\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\\b)'
     + '|check(?=\\s+(?:th(?:e|is|at)\\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\\b)'
@@ -487,7 +494,7 @@ const _MACHINERY_ASIDE_RE = new RegExp(
       + '(?:interaction|event|scene|beat|consequence|decision|vote|state|move)s?\\b))\\b'
   + '|\\bi(?:\'ll|\'d| will| should| need to| have to| am going to| must| can)\\s+'
     + '(?:now\\s+|first\\s+|then\\s+|also\\s+|just\\s+)?'
-    + '(?:call|advance|record|resolve|use|pull|fetch|present|place|'
+    + '(?:advance|record|resolve|present|place|(?:call|use|pull|fetch)' + '(?=\\s+(?:the\\s+|this\\s+|that\\s+|a\\s+|an\\s+)?(?:tool|tools|function|functions|engine|game|state|roster|board|command|api|interaction|scene|beat|decision|vote|competition|comp|numbers|status|pending)s?\\b)' + '|'
     + 'walk through|re-?read|re-?check|reconsider'
     + '|run(?=\\s+(?:th(?:e|is|at)\\s+)?(?:game|competition|comp|command|tool|check|numbers|state)s?\\b)'
     + '|check(?=\\s+(?:th(?:e|is|at)\\s+)?(?:game|state|engine|roster|board|status|pending|interaction|event|beat|decision|vote)s?\\b)'
@@ -586,6 +593,7 @@ export function scrubRealWorldDeny(text) {
       const rx = new RegExp('\\b' + net + '\\b', 'i');
       if (rx.test(p)) return false;
     }
+    if (_REAL_NETWORK_CONTEXT_RE.test(p)) return false; // ORW-1305: Fox / ABC / Bravo only in a network context
     // Season continuity
     if (_REAL_WORLD_DENY_RE.test(p)) return false;
     return true;
