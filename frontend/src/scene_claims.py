@@ -97,6 +97,7 @@ def _forms(aliases):
         ("hoh", re.compile(pre + n + r"\s+(?:holds|holding|keeps|kept|has)\s+(?:the\s+)?" + hoh_w, I)),
         ("veto", re.compile(pre + n + r"\s+(?:won|wins|has\s+won|had\s+won)\s+(?:the\s+)?(?:power\s+of\s+)?veto\b", I)),
         ("veto", re.compile(pre + n + r"\s+(?:holds|holding|keeps|kept|has)\s+(?:the\s+)?(?:power\s+of\s+)?veto\b", I)),
+        ("veto", re.compile(pre + n + r"\s+(?:takes|took|taking)\s+(?:the\s+)?(?:power\s+of\s+)?veto\s+home\b", I)),
     ]
 
 
