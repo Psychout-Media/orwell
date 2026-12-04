@@ -33,11 +33,6 @@ BASELINE = {
     "deterministic-check": 1,                                  # believability judge and rewrite (ORW-1479; both calls now retried inline first)
     "dynamic:src/orwell_portraits.py": 1,                      # _note_generation_failure's `corrected` argument (ORW-1485)
     "image-budget-precheck": 1,                                # portraits (ORW-1485)
-    # engine-deal-stands (ORW-1471, on main): a SUBSTITUTE with no later retry. run_identity already tries the model call 3 times with growing waits inside a wall-clock
-    # window (_IDENTITY_MAX_ATTEMPTS), which is a real inline retry; but when all three fail, or the write-back is refused, the engine's seeded deal stands and nothing
-    # asks again (no retry list item, no later pass; mark_applied is simply never set). It is recorded loudly, so it is not silent, but it keeps a substitute and ends.
-    # Follow-up: ORW-1477 moves it onto run_with_retry/defer_now ("identity-card" handler) and removes this entry.
-    "engine-deal-stands": 1,                                   # identity (ORW-1477)
     "kept-best-photo": 1,                                      # portraits: photo still failing after its one re-shoot (ORW-1456)
     "kept-existing-photos": 1,                                 # portraits: season budget (ORW-1485)
     "kept-marked-unverified": 1,                               # portraits: photo check gave no verdict (ORW-1456)
@@ -48,7 +43,6 @@ BASELINE = {
     "placeholder-fallback": 1,                                 # portraits: the default `corrected` of the generation-failure recorder (ORW-1485)
     "portrait-shown-beat-pending|portrait-shown-beat-skipped": 1,  # portraits shown-beat (ORW-1485)
     "seeded-brief": 1,                                         # authoring look fallback (ORW-1389, ORW-1457, ORW-1469)
-    "seeded-identity-floor": 1,                                # identity (ORW-1477, ORW-1471)
     "seeded-voice-dial": 1,                                    # authoring (ORW-1481)
 }
 
