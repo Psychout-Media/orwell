@@ -111,7 +111,9 @@ def test_the_inline_phase_never_runs_past_its_budget(monkeypatch):
     seen = _soft_failures(monkeypatch)
     out, notes, clock = _go([RuntimeError("x")] * 10, step="s", budget_s=3.0, immediate_retries=1, backoff_retries=5)
     assert not out.ok and clock.t <= 3.0 and out.attempts < 7  # the second wait (6 s) would pass the budget, so it stops there
-    assert out.outcome == log_rings.OUTCOME_GAVE_UP and seen[0][2]["outcome"] == log_rings.OUTCOME_GAVE_UP  # nothing will try again: said so
+    # Changed on purpose (ORW-1470): with no retry list behind the step, "gave-up-at-cap" would be wrong (there is no cap and no list item to stay open),
+    # so the exhausted inline phase records an uncorrected soft failure with no outcome; a step that must stay open passes a Defer.
+    assert out.outcome is None and seen[0][2].get("outcome") is None and seen[0][2].get("corrected") is None
 
 
 def test_still_failing_with_a_defer_lists_the_item_and_says_pending(monkeypatch):

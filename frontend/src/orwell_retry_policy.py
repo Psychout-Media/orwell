@@ -150,6 +150,11 @@ def _record(step: str, reason: str, *, corrected: Optional[str], outcome: str, o
         logger.debug("[retry-policy] record failed: %s", e)
 
 
+async def _default_sleep(seconds: float) -> None:
+    """The inline wait between attempts. A module-level seam so the test suite (tests/conftest.py) can make a stub that raises cost no wall-clock time."""
+    await asyncio.sleep(seconds)
+
+
 def defer_now(step: str, why: str, *, kind: str, owner: Optional[str], item: str, payload: Optional[dict] = None,
               substitute: str = "substitute-in-place", reason: Optional[str] = None) -> bool:
     """A stage that already put its substitute in place: list the item for the worker and record ``substitute-in-place-retry-pending``
@@ -184,7 +189,7 @@ async def run_with_retry(call: Callable[[Optional[str]], Awaitable[Any]], *, ste
     n_imm = IMMEDIATE_RETRIES if immediate_retries is None else max(0, int(immediate_retries))
     n_back = BACKOFF_RETRIES if backoff_retries is None else max(0, int(backoff_retries))
     budget = INLINE_BUDGET_S if budget_s is None else float(budget_s)
-    _sleep = sleep or asyncio.sleep
+    _sleep = sleep or _default_sleep
     _clock = clock or time.monotonic
     t0 = _clock()
     res = RetryOutcome(ok=False)
