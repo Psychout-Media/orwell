@@ -18,7 +18,7 @@ export function StatusBar() {
   const chips = [v.week, v.day, v.timeOfDay, v.phase].filter((x): x is string => !!x);
   const connText = CONN_LABEL[conn] ?? (!healthy ? 'Reconnecting…' : null);
   return (
-    <header className={styles.bar} data-testid="status-bar">
+    <header className={styles.bar} data-testid="status-bar" data-surface="status-bar">
       <strong className={styles.brand}>Orwell</strong>
       <div className={styles.chips}>
         {chips.map((c) => (
