@@ -386,6 +386,9 @@ def style_fit_weight(family_id: str, vocation=None, hometown=None, age=None) -> 
         w *= 0.4
     if town == "big" and hometown and not is_big_city(hometown):
         w *= 0.4
+    world = f["family-sector"].get(family_id)  # ORW-563: a family tied to one world is rare outside it (same rule as styleFitWeight in TS)
+    if world and life_sector(vocation) not in world:
+        w *= 0.25
     if family_id in f["sector-families"].get(life_sector(vocation), []):
         w *= 2
     return w
