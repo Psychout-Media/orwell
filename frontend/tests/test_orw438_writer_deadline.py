@@ -206,11 +206,12 @@ _NO_BIO = json.dumps({"vocation": "sommelier", "physicalCharacteristics": _PC})
 def test_writer_omits_the_biography_once_the_card_is_retried_by_the_backfill_and_then_finishes():
     ca.reset_attempts("u438b")
     npc = {**_NPC, "biography": DRAFT, "biographyDraft": True, "authored": True, "identityConcept": "A calm wine person who hums."}
-    replies = [_NO_BIO, _NO_BIO, _GOOD]  # first pass: the writer and its one strict retry both omit it; backfill pass: returns it
+    # first pass: the writer and every inline retry (ORW-1470: the strict retry, then more after growing waits) omit it; backfill pass: returns it
+    phase = {"n": 1}
     writes = []
 
     async def llm_fn(messages):
-        return replies.pop(0)
+        return _NO_BIO if phase["n"] == 1 else _GOOD
 
     async def write_fn(p):
         writes.append(p)
@@ -223,6 +224,7 @@ def test_writer_omits_the_biography_once_the_card_is_retried_by_the_backfill_and
     assert ca.unauthored_ids("u438b", [npc]) == ["npc:1"]
     assert ca.unauthored_ids("u438b", [{"id": "npc:1", "status": "active", "authored": True, "storyMissing": True}]) == ["npc:1"]
     # pass 2 (the backfill): the writer returns the biography and the card is written
+    phase["n"] = 2
     assert _run(ca.author_cast([dict(npc)], llm_fn, write_fn, user="u438b")) == 1
     assert "biography" in writes[0]
     finished = {**npc, "biography": writes[0]["biography"]}

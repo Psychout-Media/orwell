@@ -1,6 +1,9 @@
 import { memo, useMemo } from 'react';
 import { reasoningVisible, renderLive, renderReply } from '../markdown/render';
-import type { ChatRow } from '../store/types';
+import { retryMessage } from '../store/chat';
+import { useStore } from '../store/gameStore';
+import type { ChatRow, LiveStream } from '../store/types';
+import { Waiting } from './Waiting';
 import { Blocks } from './Markdown';
 import { ReasoningBox } from './ReasoningBox';
 import styles from './Message.module.css';
@@ -23,23 +26,36 @@ export const MessageView = memo(function MessageView({ row }: { row: ChatRow }) 
         <div className={styles.body}>{mine ? <p className={styles.plain}>{row.text}</p> : <Blocks blocks={rendered?.blocks ?? []} />}</div>
       ) : null}
       {showReasoning ? <ReasoningBox text={reasoning} /> : null}
-      {row.state === 'failed' ? <div className={styles.failed}>Not delivered. It will be retried when you reload.</div> : null}
+      {row.state === 'queued' ? (
+        <div className={styles.queued} data-testid="msg-queued">
+          {row.note ?? 'Waiting for the connection. It goes out by itself.'}
+        </div>
+      ) : null}
+      {row.state === 'failed' && row.clientMsgId ? (
+        <div className={styles.failed} role="alert" data-testid="msg-failed" data-surface="msg-failed">
+          <span>{row.note ?? "That didn't go through."}</span>
+          <button type="button" className={styles.retry} onClick={() => void retryMessage(row.clientMsgId as string)} data-testid="retry">
+            Retry
+          </button>
+        </div>
+      ) : null}
     </article>
   );
 });
 
-export function LiveMessage({ reply, reasoning, working }: { reply: string; reasoning: string; working: string | null }) {
-  const rendered = useMemo(() => renderLive(reply), [reply]);
-  const allReasoning = joinReasoning(reasoning, rendered.reasoning);
+export function LiveMessage({ stream }: { stream: LiveStream }) {
+  const conn = useStore((s) => s.conn);
+  const rendered = useMemo(() => renderLive(stream.reply), [stream.reply]);
+  const allReasoning = joinReasoning(stream.reasoning, rendered.reasoning);
   const hasText = rendered.blocks.length > 0;
+  const showReasoning = reasoningVisible() && allReasoning.trim().length > 0;
   return (
     <article className={`${styles.msg} ${styles.theirs}`} data-testid="msg-live" aria-busy="true">
       <div className={styles.body}>
-        {hasText ? <Blocks blocks={rendered.blocks} /> : null}
-        {!hasText ? <p className={styles.working}>{working ?? 'Thinking'}...</p> : null}
-        {hasText && working ? <p className={styles.working}>{working}...</p> : null}
+        {hasText ? <Blocks blocks={rendered.blocks} /> : <Waiting stream={stream} conn={conn} />}
+        {hasText && stream.working ? <p className={styles.working}>{stream.working}…</p> : null}
       </div>
-      {allReasoning ? <ReasoningBox text={allReasoning} /> : null}
+      {showReasoning ? <ReasoningBox text={allReasoning} /> : null}
     </article>
   );
 }

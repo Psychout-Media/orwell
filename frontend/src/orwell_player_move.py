@@ -141,7 +141,24 @@ async def escort_before_narrator(text: Any, user: Optional[str], client_msg_id: 
         intent = af.escort_intent(text, ctx)
         if not intent:
             return None
-        hid, who, dest = intent["id"], intent["name"], intent["room"]
+        return await escort_commit(intent["id"], intent["name"], intent["room"], here=here, user=user, engine=engine, ch=_ch)
+    except Exception as exc:
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("escort:failed", exc, corrected="the ordinary path runs", user=user)
+        except Exception:  # failsoft-ok: the recorder itself is down
+            logger.warning("[orwell] escort failed (fail-soft): %s", exc)
+        return None
+
+
+async def escort_commit(hid: str, who: str, dest: str, *, here: str, user: Optional[str], engine: Any, ch: Any = None) -> Optional[dict]:
+    """The commit half of an escort (ORW-1168), shared by the text reading above and the reading call (ORW-1290): the houseguest's walk through `askToTalkAlone` (they come or DECLINE), then the
+    player's own move. Returns {notes, done, committed} for `apply_escort`."""
+    try:
+        if ch is None:
+            from routes import chat_helpers as ch  # type: ignore[no-redef]
+        _ch = ch
+        from src import act_first as af
         res = await engine.ask_to_talk_alone(hid, dest, False, user=user)
         outcome = res.get("outcome") if isinstance(res, dict) else None
         if isinstance(res, dict):
@@ -684,6 +701,79 @@ async def private_talk_before_narrator(text: Any, user: Optional[str], client_ms
 _AF_ROOMS_ID = None
 
 
+async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_id: Optional[str], engine: Any, here: Optional[str], names: Any, ctx: dict,
+                      previous_reply: Optional[str], outcome: str) -> None:
+    """ORW-1290 (TC-3.2): commit a list of the player's acts - (tool, args) pairs, tool in moveTo | claimBed | search | followInvite | turnIn | advance | submitDecision - through the engine's doors, once, before the narrator:
+    the move / bed / search commit here, the loop tools ride the stash to the agent loop, the blocked ones become notes the narrator voices. The ONE commit routine: act-first (its own forced round) and the reading call
+    (`reading_dispose`) both end here, so a move can only be committed one way. Moved out of `act_first_before_narrator` unchanged."""
+    key = user or "default"
+    from src import act_first as af
+    done, blocked, notes, pending = [], [], [], []
+    from src import tool_implementations as _ti
+    msgid = client_msg_id or "nomsgid"
+    for act in acts:
+        tool, args = act
+        why = af.blocked_precondition(act, blocked)
+        if why:
+            blocked.append(act)
+            notes.append(f"The player's {tool} was NOT run: {why}.")
+            af.note_commit(tool, False)
+            continue
+        if tool in af.LOOP_TOOLS:
+            pending.append(act)
+            continue
+        ok = False
+        if tool == "followInvite":
+            fr = await commit_follow({"id": args["id"], "name": (ctx.get("roster") or {}).get(args["id"]) or "the houseguest", "room": args.get("room"), "source": args.get("source")},
+                                     text, user, engine=engine, here=here, room_names=names)
+            if fr is None:
+                continue  # nothing to move (no place named): the ordinary path below reads the words
+            notes.extend(fr["notes"])
+            ok = bool(fr["committed"])
+            for d_ in fr["done"]:
+                done.append(d_)
+                af.note_commit(d_[0], bool(d_[2]))
+            if not ok:
+                blocked.append(act)
+            af.note_commit("followInvite", ok)
+            continue
+        if tool == "moveTo":
+            import json as _json
+            res = await _ti.do_move_to(_json.dumps(args), owner=user)
+            try:
+                out = _json.loads(res.get("output") or "{}") if isinstance(res, dict) else {}
+            except Exception:
+                out = {}
+            ok = isinstance(res, dict) and not res.get("error") and str(out.get("room") or "").lower() == args["room"]
+            if ok:
+                notes.append(f"The player is NOW in {args['room']}: voice the move.")
+        elif tool == "claimBed":
+            room_word = args["room"].replace("-", " ")  # "bedroom a": the engine's own bed-claim reader takes this sentence
+            kind_word = {"single": "single ", "double": "double "}.get(args.get("kind"), "")
+            r = await engine.resolve_player_move(f"I take a {kind_word}bed in {room_word}.", f"actfirst-bed:{msgid}:{len(done)}", user=user)
+            ok = isinstance(r, dict)
+        elif tool == "search":
+            r = await engine.resolve_player_move(f"I look for {args['who']}.", f"actfirst-search:{msgid}", user=user, max_legs=af.SEARCH_MAX_LEGS)  # ORW-1135: capped legs
+            sr = r.get("search") if isinstance(r, dict) and isinstance(r.get("search"), dict) else None
+            ok = isinstance(r, dict) and bool(sr or r.get("playerMove"))
+            if sr is not None and sr.get("outcome") == "found" and not sr.get("legs"):
+                # ORW-1136: the target is already in the player's room: a success, not a block; no walk, no clock spent
+                notes.append(f"{args['who']} is right here in the player's current room: no walk was needed. Voice them present in this room; do not send them or the player anywhere.")
+            elif sr is not None and sr.get("outcome") == "stopped":
+                notes.append(f"The player's search for {args['who']} ended early: {sr.get('reason') or 'it was capped'}. Voice only the legs the engine returned and where the player now stands.")
+        if not ok:
+            blocked.append(act)
+            notes.append(f"The player's {tool} was BLOCKED by the game: voice that in the fiction.")
+        af.note_commit(tool, ok)
+        done.append((tool, args, ok))
+    # the engine's other text resolvers still run; the move / bed / search text parses are the model's now. Skipped when the model's own commit already ran the real text.
+    extra = {"previous_reply": previous_reply} if previous_reply else {}
+    await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)
+    af.put_stash(key, {"outcome": outcome, "text": text, "done": done, "pending": pending, "blocked": blocked, "notes": notes})
+    if done:
+        af.put_commit_memo(key, client_msg_id, notes)
+
+
 async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None,
                                     previous_reply: Optional[str] = None, engine: Any = None, call: Any = None) -> bool:
     """Take resolvePlayerMove's slot when the act-first flag is on. ONE owner per message: ONE forced call over a closed toolset decides the player's acts; the engine commits
@@ -750,70 +840,7 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
             # the model). It must not own the message then: the engine's ordinary text parser (move + bed) runs, so a move can never be silently dropped. The outcome still rides a stash for the ledger.
             af.put_stash(key, {"outcome": outcome, "text": text, "done": [], "pending": [], "blocked": [], "notes": []})
             return False
-        done, blocked, notes, pending = [], [], [], []
-        from src import tool_implementations as _ti
-        msgid = client_msg_id or "nomsgid"
-        for act in d["acts"]:
-            tool, args = act
-            why = af.blocked_precondition(act, blocked)
-            if why:
-                blocked.append(act)
-                notes.append(f"The player's {tool} was NOT run: {why}.")
-                af.note_commit(tool, False)
-                continue
-            if tool in af.LOOP_TOOLS:
-                pending.append(act)
-                continue
-            ok = False
-            if tool == "followInvite":
-                fr = await commit_follow({"id": args["id"], "name": (ctx.get("roster") or {}).get(args["id"]) or "the houseguest", "room": args.get("room"), "source": args.get("source")},
-                                         text, user, engine=engine, here=here, room_names=names)
-                if fr is None:
-                    continue  # nothing to move (no place named): the ordinary path below reads the words
-                notes.extend(fr["notes"])
-                ok = bool(fr["committed"])
-                for d_ in fr["done"]:
-                    done.append(d_)
-                    af.note_commit(d_[0], bool(d_[2]))
-                if not ok:
-                    blocked.append(act)
-                af.note_commit("followInvite", ok)
-                continue
-            if tool == "moveTo":
-                import json as _json
-                res = await _ti.do_move_to(_json.dumps(args), owner=user)
-                try:
-                    out = _json.loads(res.get("output") or "{}") if isinstance(res, dict) else {}
-                except Exception:
-                    out = {}
-                ok = isinstance(res, dict) and not res.get("error") and str(out.get("room") or "").lower() == args["room"]
-                if ok:
-                    notes.append(f"The player is NOW in {args['room']}: voice the move.")
-            elif tool == "claimBed":
-                room_word = args["room"].replace("-", " ")  # "bedroom a": the engine's own bed-claim reader takes this sentence
-                kind_word = {"single": "single ", "double": "double "}.get(args.get("kind"), "")
-                r = await engine.resolve_player_move(f"I take a {kind_word}bed in {room_word}.", f"actfirst-bed:{msgid}:{len(done)}", user=user)
-                ok = isinstance(r, dict)
-            elif tool == "search":
-                r = await engine.resolve_player_move(f"I look for {args['who']}.", f"actfirst-search:{msgid}", user=user, max_legs=af.SEARCH_MAX_LEGS)  # ORW-1135: capped legs
-                sr = r.get("search") if isinstance(r, dict) and isinstance(r.get("search"), dict) else None
-                ok = isinstance(r, dict) and bool(sr or r.get("playerMove"))
-                if sr is not None and sr.get("outcome") == "found" and not sr.get("legs"):
-                    # ORW-1136: the target is already in the player's room: a success, not a block; no walk, no clock spent
-                    notes.append(f"{args['who']} is right here in the player's current room: no walk was needed. Voice them present in this room; do not send them or the player anywhere.")
-                elif sr is not None and sr.get("outcome") == "stopped":
-                    notes.append(f"The player's search for {args['who']} ended early: {sr.get('reason') or 'it was capped'}. Voice only the legs the engine returned and where the player now stands.")
-            if not ok:
-                blocked.append(act)
-                notes.append(f"The player's {tool} was BLOCKED by the game: voice that in the fiction.")
-            af.note_commit(tool, ok)
-            done.append((tool, args, ok))
-        # the engine's other text resolvers still run; the move / bed / search text parses are the model's now. Skipped when the model's own commit already ran the real text.
-        extra = {"previous_reply": previous_reply} if previous_reply else {}
-        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)
-        af.put_stash(key, {"outcome": outcome, "text": text, "done": done, "pending": pending, "blocked": blocked, "notes": notes})
-        if done:
-            af.put_commit_memo(key, client_msg_id, notes)
+        await commit_acts(d["acts"], text=text, user=user, client_msg_id=client_msg_id, engine=engine, here=here, names=names, ctx=ctx, previous_reply=previous_reply, outcome=outcome)
         return True
     except Exception as exc:
         try:

@@ -43,6 +43,7 @@ except Exception:  # pragma: no cover
 from src import log_rings
 from src import orwell_retry_policy as RP  # ORW-1470 / ORW-1480: the one failure policy (retry until right, then record)
 from src import orwell_cast_rules as R  # ORW-956: the one table of rules the prompt and the checks are built from
+from src import orwell_retry_policy as RP  # ORW-1470: the one failure policy (retry until right, then the persisted retry list)
 from src.orwell_cast_gate import BIO_ASK_CHARS  # ORW-952: the prompt states the length the gate checks
 
 
@@ -1494,6 +1495,21 @@ def fields_a_fallback_changes(profile: dict, npc: dict, problems: list) -> list:
     return out
 
 
+LOOK_KIND = "look-card"  # ORW-1470: the retry-list kind for a card whose look fell back to the seeded brief (handler: `_redo_look_card`)
+_LOOK_EXTRA_FIELDS = ("wardrobe", "onCamera", "photoHair", "lookSignature", "style")  # what the engine's look-only write (recordLookExtras) stores
+
+
+def _look_fields_owed(profile: dict, npc: dict, problems: list) -> dict:
+    """ORW-1470: {field: [rule codes]} for every field the seeded-brief fallback would delete or replace for these problems: what the
+    look retry-list item must win back. Field names and codes only (the retry list stores it)."""
+    out: dict = {}
+    for f in fields_a_fallback_changes(profile, npc, problems):
+        codes = [r.code for r in R.rules_for_field(f, problems) if r.repair]
+        if codes:
+            out[f] = codes
+    return out
+
+
 def _repair_card(profile: dict, npc: dict) -> dict:
     card = {k: v for k, v in (npc or {}).items()}
     for k, v in (profile or {}).items():
@@ -1540,13 +1556,15 @@ def _clean_repair_value(field: str, v):
 
 
 async def repair_failing_fields(profile: dict, npc: dict, problems: list, llm_fn, taken: Optional[dict] = None,
-                                dropped: Optional[dict] = None) -> dict:
+                                dropped: Optional[dict] = None, asked: Optional[dict] = None) -> dict:
     """Re-ask, ONCE and in ONE model call, every field a fallback would delete or replace (and the biography / identityConcept a parse
     floor dropped: `dropped` = `parse_dropped(...)`), with the sentence of the rule it failed. Mutates `profile` with each new value
     that clears the rules it was asked for and brings no new look problem; returns {"asked": [...], "fixed": [...]} (no call, and empty
     lists, when nothing is at risk). Call failures and unusable replies leave `profile` as it was. Codes and field names only in logs."""
-    asked: dict = {}
-    for f in fields_a_fallback_changes(profile, npc, problems):
+    # ORW-1470: `asked` ({field: [codes]}) names the fields outright: the look retry-list handler re-asks fields the fallback already
+    # replaced, which `fields_a_fallback_changes` can no longer see on the stored card.
+    asked = {str(f): list(c) for f, c in (asked or {}).items() if c}
+    for f in ([] if asked else fields_a_fallback_changes(profile, npc, problems)):
         codes = [r.code for r in R.rules_for_field(f, problems) if r.repair]
         if codes:
             asked[f] = codes
@@ -2330,31 +2348,50 @@ def fit_audit_messages(cards: list) -> list[dict]:
     return [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(people, ensure_ascii=False)}]
 
 
-async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int = 6) -> int:
+FIT_KIND = "fit-audit"  # ORW-1470 / ORW-1457: the retry-list kind for a cast whose fit audit did not finish (handler: `_redo_fit_audit`)
+FIT_ITEM = "cast"
+
+
+async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int = 6, *, owner: Optional[str] = None,
+                         defer: bool = True, report: Optional[dict] = None) -> int:
     """The cast-level look pass (ORW-480). ONE model call over the finished cast applies the fit rule to every person and names the cards with a
     piece that does not fit the life. Those cards, plus cards left with NO wardrobe, NO signature, or a signature whose category is full, get ONE
     field-only rewrite each (at most `limit`, in that order of importance) that must pass the look checks and the table's look-fit check. A
     rewritten wardrobe also rewrites the style line (so no style names a garment that is gone), and the rewrites are re-audited ONCE together (one
     more call): a rewrite the audit flags again gets one more attempt with that reason, then whatever passes the checks is stored with
-    `write_look_fn`. A failure at any step leaves the original look. The audit is advisory: it can miss a misfit. Returns how many cards changed.
-    Logs counts only."""
+    `write_look_fn`. The audit is advisory: it can miss a misfit. Returns how many cards changed. Logs counts only.
+
+    ORW-1470 (Kevin 12-04: "If something fails it doesn't fail and avoid. It must fail and retry."): the audit call is retried through the shared
+    policy (a raise or an unparseable reply), and whatever the pass could not finish (the audit call still failing, a planned rewrite that did not
+    land, cards past `limit`) leaves the looks as written only IN PLACE: the cast goes on the persisted retry list (FIT_KIND), whose handler runs the
+    pass again over the live cast until it finishes. `report`, when given, is filled with audit_ok / owed / overflow / rewritten (ids only)."""
     by_id = {str(c["id"]): c for c in (cards or []) if isinstance(c, dict) and c.get("id")}
     if len(by_id) < 2:
         return 0
     from src import orwell_cast_realism as _R
     flagged: list = []
-    try:
-        got = _extract_json(await llm_fn(fit_audit_messages(list(by_id.values())))) or {}
-        flagged = got.get("misfits") if isinstance(got.get("misfits"), list) else []
-    except Exception as e:  # failsoft-ok: best-effort-enrichment (the looks stand; the missing-field rewrites below still run)
-        logger.info(f"[fit-audit] audit call failed: {type(e).__name__}")
+
+    async def _audit_call(note):
+        msgs = fit_audit_messages(list(by_id.values()))
+        return _extract_json(await llm_fn(msgs + ([{"role": "user", "content": note}] if note else [])))
+    _defer = RP.Defer(FIT_KIND, owner, FIT_ITEM, substitute="looks-as-written") if defer else None
+    _ar = await RP.run_with_retry(_audit_call, step="cast-authoring:fit-audit-call", check=lambda g: None if isinstance(g, dict) else "unparseable",
+                                  owner=owner, item=FIT_ITEM, defer=_defer)
+    if _ar.ok:
+        flagged = _ar.value.get("misfits") if isinstance(_ar.value.get("misfits"), list) else []
+    else:
+        logger.info(f"[fit-audit] audit call failed after {_ar.attempts} attempt(s): {_ar.reason}")  # the missing-field rewrites below still run
     jobs: list = []  # (hid, reason)
     seen: set = set()
+    overflow: list = []  # ORW-1470: cards that needed a rewrite past `limit`; the retry list runs the pass again for them
 
     def add(hid, reason):
-        if hid in by_id and hid not in seen and len(jobs) < limit:
+        if hid in by_id and hid not in seen:
             seen.add(hid)
-            jobs.append((hid, reason))
+            if len(jobs) < limit:
+                jobs.append((hid, reason))
+            else:
+                overflow.append(hid)
 
     def _pc(c):
         return c.get("physicalCharacteristics") if isinstance(c.get("physicalCharacteristics"), dict) else {}
@@ -2486,7 +2523,7 @@ async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int =
     for hid, reason in jobs:
         try:
             new = await propose(hid, reason)
-        except Exception as e:  # failsoft-ok: best-effort-enrichment (the original look stands)
+        except Exception as e:  # failsoft-ok: the look as written stands in place; the card is owed and the retry list runs the pass again
             logger.info(f"[fit-audit] rewrite skipped for {hid}: {type(e).__name__}")
             continue
         if new:
@@ -2507,22 +2544,31 @@ async def fit_audit_pass(cards: list, llm_fn: LlmFn, write_look_fn, limit: int =
                         cands[hid] = (cands[hid][0], retry)
                     else:
                         del cands[hid]  # the original look stands rather than a second misfit
-        except Exception as e:  # failsoft-ok: best-effort-enrichment (the first rewrites stand)
+        except Exception as e:  # failsoft-ok: the first rewrites stand (each passed the look checks); the retry list audits the cast again
             logger.info(f"[fit-audit] re-audit skipped: {type(e).__name__}")
     done = 0
+    rewritten: list = []
     for hid, (_, new) in cands.items():
         try:
             res = await write_look_fn(hid, new)
-        except Exception as e:  # failsoft-ok: best-effort-enrichment (the original look stands)
+        except Exception as e:  # failsoft-ok: the look as written stands in place; the card is owed and the retry list runs the pass again
             logger.info(f"[fit-audit] write skipped for {hid}: {type(e).__name__}")
             continue
         if isinstance(res, dict) and res.get("accepted"):
             by_id[hid]["physicalCharacteristics"] = {**_pc(by_id[hid]), **new}
             done += 1
+            rewritten.append(hid)
             logger.info(f"[fit-audit] look rewritten for {hid} ({','.join(new)})")
         else:
             logger.info(f"[fit-audit] write for {hid} not accepted: {(res or {}).get('reason') if isinstance(res, dict) else type(res).__name__}")
-    logger.info(f"[fit-audit] rewritten={done} of {len(jobs)}")
+    owed = [hid for hid, _ in jobs if hid not in rewritten]
+    logger.info(f"[fit-audit] rewritten={done} of {len(jobs)}" + (f" owed={len(owed)}" if owed else "") + (f" over-limit={len(overflow)}" if overflow else ""))
+    if report is not None:
+        report.update(audit_ok=_ar.ok, owed=list(owed), overflow=list(overflow), rewritten=list(rewritten))
+    if defer and (owed or overflow) and not _ar.deferred:
+        RP.defer_now("cast-authoring:fit-audit", f"{len(owed)} planned rewrite(s) did not land and {len(overflow)} card(s) were past the limit; "
+                     "the looks as written stand in place; on the retry list", kind=FIT_KIND, owner=owner, item=FIT_ITEM,
+                     payload={"cards": (owed + overflow)[:30]}, substitute="looks-as-written", reason="rewrites-owed")
     return done
 
 
@@ -2790,9 +2836,11 @@ def parse_authored_profile(text: str, houseguest_id: str) -> Optional[dict]:
         if _is_reasonable_name(name):
             out["name"] = name
         else:
+            # ORW-1458 / ORW-1470 (audit AU10): not a substitute. Every rostered houseguest already carries its committed name and the writer is
+            # told to KEEP it, so a refused name loses nothing: the committed name is the right answer, not a floor.
             logger.warning(
-                f"[cast-authoring] unreasonable name for {houseguest_id} ({name!r}) — "
-                "dropping so the corpus name stands")
+                f"[cast-authoring] name refused by the name check for {houseguest_id} ({name!r}) — "
+                "not forwarded; the committed name stands (the writer is told to keep it)")
 
     if isinstance(obj.get("biography"), str) and obj["biography"].strip():
         bio = obj["biography"].strip()
@@ -3489,47 +3537,60 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
                         corrected="strict-retry", user=user, houseguest=hid)
                 except Exception:  # pragma: no cover - the health record must never break authoring
                     pass
-                _spend_attempt(ukey, hid)
-                try:
+                # ORW-1470 (Kevin 12-04: "If something fails it doesn't fail and avoid. It must fail and retry."): the look is retried
+                # through the shared policy until it is right. Attempts alternate: a strict retry of the whole card (ORW-437: the draft
+                # rides along so the retry FIXES it), then the ORW-956 targeted re-ask of only the failing fields, then the same again
+                # after growing jittered waits, each naming what is still wrong. Still failing: the seeded-brief fallback stands IN PLACE
+                # and the card goes on the persisted retry list (LOOK_KIND), whose handler re-asks those fields until they pass.
+                _ls = {"profile": profile, "problems": list(problems), "n": 0}
+                _look_payload = {"fields": _look_fields_owed(profile, npc, problems)}
+
+                async def _look_call(note):
+                    i = _ls["n"]
+                    _ls["n"] += 1
+                    if i > 0 and _given_up(ukey, hid):
+                        return None  # the season attempt cap is spent: no call (the retry list carries on after it)
+                    _spend_attempt(ukey, hid)
+                    if i % 2 == 1:
+                        trial = _copy_profile(_ls["profile"])
+                        rep = await repair_failing_fields(trial, npc, _ls["problems"], llm_fn, dropped=_dropped)
+                        return trial  # nothing fixed => the same problems fail the check, and the next attempt names them
                     look_messages = build_authoring_messages(npc, taken=_taken_for(hid), hand=hand_by_id.get(hid))
-                    # ORW-437: the first draft rides along as the assistant turn, so the retry FIXES it (the accepted voice and
-                    # hidden storyline stay) instead of replacing it with a fresh draft.
+                    ask = look_retry_message(_ls["problems"]) + ("\n\n" + note if note else "")
                     look_text = await llm_fn(look_messages + [
-                        {"role": "assistant", "content": json.dumps(profile, ensure_ascii=False)},
-                        {"role": "user", "content": look_retry_message(problems)}])
-                    look_profile = parse_authored_profile(look_text or "", hid)
-                except Exception as e:
-                    logger.warning(f"[cast-authoring] look-check retry call failed for {hid}: look-retry-call-failed ({type(e).__name__})")
-                    look_profile = None
-                if (look_profile is not None and not look_problems(look_profile, npc)
-                        and not story_problems(look_profile, npc, cast) and not _no_bio(look_profile)
-                        and not facet_hand_conflicts(look_profile, npc) and _lint_identity(look_profile)):
-                    profile = look_profile
-                    _dropped = {}
+                        {"role": "assistant", "content": json.dumps(_ls["profile"], ensure_ascii=False)},
+                        {"role": "user", "content": ask}])
+                    return parse_authored_profile(look_text or "", hid)
+
+                def _look_check(lp):
+                    left = look_problems(lp, npc) + story_problems(lp, npc, cast) + _no_bio(lp)
+                    if left:
+                        # A draft with fewer problems that keeps the dealt facets and the identity becomes the one the next attempt fixes.
+                        if (len(left) <= len(_ls["problems"]) and not facet_hand_conflicts(lp, npc)
+                                and _lint_identity(_copy_profile(lp))):
+                            _ls["profile"], _ls["problems"] = lp, left
+                            _look_payload["fields"] = _look_fields_owed(lp, npc, left)
+                        return "look:" + left[0]
+                    if facet_hand_conflicts(lp, npc):
+                        return "facet-conflict"
+                    if not _lint_identity(lp):
+                        return "identity-lint"
+                    return None
+
+                _lr = await RP.run_with_retry(
+                    _look_call, step="cast-authoring:look-retry", check=_look_check, owner=user, item=hid,
+                    defer=RP.Defer(LOOK_KIND, user, hid, payload=_look_payload, substitute="seeded-brief"),
+                    give_up_if=lambda: _given_up(ukey, hid))
+                _dropped = {}
+                if _lr.ok:
+                    profile = _lr.value
                 else:
-                    # ORW-956: ONE targeted repair call for the fields a fallback would delete, before it does
-                    if not _given_up(ukey, hid):
-                        _spend_attempt(ukey, hid)
-                        _fixed = await repair_failing_fields(profile, npc, problems, llm_fn, dropped=_dropped)
-                        if _fixed["fixed"]:
-                            problems = look_problems(profile, npc) + story_problems(profile, npc, cast) + _no_bio(profile)
-                        _dropped = {}
-                    # Kevin 12-04: when the repair cleared every problem there is nothing to fall back on: no count, no
-                    # warning, no soft-fail (prod logged "fell back ... after the retry ()" with an empty reason list).
-                    if problems:
-                        applied = apply_look_fallbacks(profile, npc, problems)
-                        look_fell_back += 1
-                        logger.warning(
-                            f"[cast-authoring] look fell back to the seeded brief for {hid} after the retry "
-                            f"({', '.join(applied)}) — look-fallback")
-                        try:  # ORW-1025: a counted, visible degrade (the photo may not match the written face)
-                            from src import log_rings
-                            log_rings.record_soft_failure(
-                                "cast-authoring:look-fallback",
-                                f"look for {hid} fell back to the seeded brief after the retry ({', '.join(applied)})",
-                                corrected="seeded-brief", user=user, houseguest=hid)
-                        except Exception:  # pragma: no cover - the health record must never break authoring
-                            pass
+                    profile, problems = _ls["profile"], _ls["problems"]
+                    applied = apply_look_fallbacks(profile, npc, problems)
+                    look_fell_back += 1
+                    logger.warning(
+                        f"[cast-authoring] look fell back to the seeded brief for {hid} after {_lr.attempts} attempt(s) "
+                        f"({', '.join(applied)}) — look-fallback; on the retry list")
             elif _dropped and not _given_up(ukey, hid):
                 # ORW-956: nothing failed a look check, but a parse floor deleted the biography or identity line: ask for it once
                 _spend_attempt(ukey, hid)
@@ -3654,15 +3715,17 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             # is the next-season holding store (`live_look_sink=False`, no `look_write_fn`) skips the pass: there is no
             # holding-store look write, and a live write would put next-season sheets on the running season's cards.
             if look_write_fn is not None:
-                await fit_audit_pass(list(authored_cards.values()), llm_fn, look_write_fn)  # ORW-480: the cast-level look-fits-life audit
+                await fit_audit_pass(list(authored_cards.values()), llm_fn, look_write_fn, owner=user)  # ORW-480: the cast-level look-fits-life audit
                 try:  # ORW-563: ONE batched believability judgement per cast (a far outlier is re-picked and its clothes rewritten)
                     from src import orwell_cast_believability as _B
                     _taken = {str(c.get("presentation") or "") for c in (cast or []) if isinstance(c, dict)} - {""}
                     _taken |= {str(c.get("presentation") or "") for c in authored_cards.values()} - {""}
                     await _B.believability_pass(list(authored_cards.values()), _taken, llm_fn, write_fn, look_write_fn, user=user, stats=season_gate.believe)
                     logger.info(season_gate.believability_line())
-                except Exception as e:  # failsoft-ok: best-effort-enrichment (the dealt looks stand)
+                except Exception as e:  # failsoft-ok: best-effort-enrichment (the dealt looks stand); ORW-1479 (GT12): now on the retry list, not silent
                     logger.warning(f"[cast-authoring] believability pass failed: {type(e).__name__}")
+                    from src import orwell_cast_believability as _B2
+                    _B2._soft_failure("pass-raised", f"the believability pass raised {type(e).__name__}; the dealt looks stand and the pass is queued", user)
         except Exception as e:  # failsoft-ok: best-effort-enrichment (the original sheets stand)
             logger.warning(f"[cast-authoring] photo-sheet de-duplication failed: {type(e).__name__}")
     for _hid, _card in authored_cards.items():
@@ -4418,6 +4481,11 @@ async def pipeline_cast_for(owner: Optional[str]) -> Optional[dict]:
     return pc
 
 
+async def full_cast_for(owner: Optional[str]) -> Optional[dict]:
+    """ORW-1479: ``pipeline_cast_for`` under a name the retry handlers in other modules can use (the ORW-969 wall allows only this module and the engine client to name the read)."""
+    return await pipeline_cast_for(owner)
+
+
 async def whole_cast_or(owner: Optional[str], cast: list) -> list:
     """ORW-1224: the whole cast for a casting job given the arrival-filtered public view `cast`: the pipeline read when it lists more houseguests, else `cast` unchanged."""
     full = await pipeline_cast_for(owner)
@@ -4978,3 +5046,104 @@ async def _kick_backfill_for_stragglers(owner: Optional[str]) -> None:
         missing_ids = []
     if missing_ids:
         kickoff_authoring_backfill(missing_ids, owner)
+
+
+async def _redo_look_card(owner, hid, payload) -> None:
+    """ORW-1470: the retry-list handler for a card whose look fell back to the seeded brief. It re-asks exactly the fields the fallback
+    replaced or deleted (the ORW-956 targeted re-ask, each with the sentence of the rule it failed), accepts them only when every asked
+    field clears its rules and the look brings no problem at all, writes them back (look-only fields through recordLookExtras, hair and
+    build through recordCastProfile) and asks for the photo to be re-shot from the corrected look. It returns when the look is right (the
+    worker closes the item, retried-and-fixed) and raises ``RetryFailure`` while it is not (the worker backs off, up to its named cap)."""
+    owed = {str(f): [str(c) for c in cs] for f, cs in ((payload or {}).get("fields") or {}).items()
+            if isinstance(cs, list) and cs}
+    if not owed:
+        raise RP.Obsolete()  # nothing the fallback took: no look field to win back
+    state = await pipeline_cast_for(owner)
+    if state is None:
+        raise RP.RetryFailure("no-cast")
+    if not isinstance(state, dict) or state.get("started") is False:
+        raise RP.Obsolete()
+    hg = next((h for h in (state.get("house") if isinstance(state.get("house"), list) else [])
+               if isinstance(h, dict) and str(h.get("id") or h.get("name")) == str(hid)), None)
+    if hg is None:
+        raise RP.Obsolete()  # the houseguest is gone (a new season)
+    llm_fn = await resolve_authoring_llm_fn(owner)
+    if llm_fn is None:
+        raise RP.RetryFailure("no-model")
+    phys = hg.get("physicalCharacteristics") if isinstance(hg.get("physicalCharacteristics"), dict) else {}
+    profile: dict = {"physicalCharacteristics": dict(phys)}
+    if isinstance(hg.get("biography"), str) and hg["biography"].strip():
+        profile["biography"] = hg["biography"]
+    codes = sorted({c for cs in owed.values() for c in cs})
+    rep = await repair_failing_fields(profile, hg, codes, llm_fn, asked=owed)
+    missing = [f for f in owed if f not in rep["fixed"]]
+    if missing:
+        raise RP.RetryFailure("not-fixed:" + missing[0])
+    left = look_problems(profile, hg)
+    if left:
+        raise RP.RetryFailure("look:" + left[0])
+    from src import orwell_engine
+    pc = profile["physicalCharacteristics"]
+    look_part = {f: pc[f] for f in owed if f in _LOOK_EXTRA_FIELDS and pc.get(f)}
+    profile_part = [f for f in owed if f not in _LOOK_EXTRA_FIELDS]
+    if look_part:
+        res = await orwell_engine.record_look_extras(str(hid), look_part, user=owner)
+        if not (isinstance(res, dict) and res.get("accepted")):
+            raise RP.RetryFailure("look-write-refused")
+    if profile_part:
+        prof: dict = {"houseguestId": str(hid)}
+        if any(f in pc for f in profile_part if f not in _REPAIR_TOP_FIELDS):
+            prof["physicalCharacteristics"] = {**phys, **{f: pc[f] for f in profile_part if f in pc}}
+        for f in profile_part:
+            if f in _REPAIR_TOP_FIELDS and profile.get(f):
+                prof[f] = profile[f]
+        res = await orwell_engine.record_cast_profile(prof, user=owner)
+        if not (isinstance(res, dict) and res.get("accepted")):
+            raise RP.RetryFailure("profile-write-refused")
+    logger.info(f"[cast-authoring] look for {hid} won back from the seeded brief ({', '.join(owed)}) — look-retry-fixed")
+    try:  # the photo was shot from the seeded-brief look: shoot it again from the corrected one
+        from src import orwell_portraits
+        orwell_portraits.kickoff_authored_reshoot(str(hid), owner)
+    except Exception as e:  # failsoft-ok: the look is right now; the reshoot kick is logged and the portrait reconciler checks faces again
+        logger.info(f"[cast-authoring] look-retry re-shoot kick for {hid} failed: {type(e).__name__}")
+
+
+RP.register_handler(LOOK_KIND, _redo_look_card)
+
+
+async def _redo_fit_audit(owner, item, payload) -> None:
+    """ORW-1470 / ORW-1457: the retry-list handler for a cast whose fit audit did not finish (the audit call kept failing, a planned rewrite did
+    not land, or cards were past the job limit). It runs the same pass again over the live cast, storing through the engine's look-only write, and
+    asks for a new photo of every card it rewrote. It returns when the pass finished (the audit answered and every planned rewrite landed) and
+    raises ``RetryFailure`` otherwise, so the worker backs off up to its named cap."""
+    state = await pipeline_cast_for(owner)
+    if state is None:
+        raise RP.RetryFailure("no-cast")
+    if not isinstance(state, dict) or state.get("started") is False:
+        raise RP.Obsolete()
+    cards = [h for h in (state.get("house") if isinstance(state.get("house"), list) else [])
+             if isinstance(h, dict) and h.get("id") and h.get("id") != "player"]
+    if len(cards) < 2:
+        raise RP.Obsolete()
+    llm_fn = await resolve_authoring_llm_fn(owner)
+    if llm_fn is None:
+        raise RP.RetryFailure("no-model")
+    from src import orwell_engine
+
+    async def _write(h: str, fields: dict) -> dict:
+        return await orwell_engine.record_look_extras(h, fields, user=owner)
+    rep: dict = {}
+    await fit_audit_pass(cards, llm_fn, _write, owner=owner, defer=False, report=rep)
+    for hid in rep.get("rewritten") or []:
+        try:  # the photo was shot from the look before this rewrite: shoot it again from the new one
+            from src import orwell_portraits
+            orwell_portraits.kickoff_authored_reshoot(str(hid), owner)
+        except Exception as e:  # failsoft-ok: the look is stored; the kick is logged and the portrait reconciler checks faces again
+            logger.info(f"[fit-audit] re-shoot kick for {hid} failed: {type(e).__name__}")
+    if not rep.get("audit_ok"):
+        raise RP.RetryFailure("audit-call")
+    if rep.get("owed") or rep.get("overflow"):
+        raise RP.RetryFailure("rewrites-owed")
+
+
+RP.register_handler(FIT_KIND, _redo_fit_audit)

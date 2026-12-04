@@ -619,3 +619,9 @@ def test_zero_tool_call_forced_round_records_exactly_one_ignored_attempt(monkeyp
     # forced call is NEVER an applied correction, so beltsFired must stay empty (the
     # success-gated `note_belt_fire` semantics this fix must not redefine).
     assert ledger.get_belt_totals("t04-zero-tool-owner") == {}
+
+
+@pytest.fixture(autouse=True)
+def _orw1297_world_first_off(monkeypatch):
+    """ORW-1297 slice 2: under world first the schedule moves the weekly beats and these narrator-advance belts stand down (pinned in test_orw1297_s2_belts_stand_down.py). This file pins the belt itself, so it runs with world first off."""
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")

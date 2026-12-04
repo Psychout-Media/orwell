@@ -7,7 +7,7 @@ import { StatusBar } from './components/StatusBar';
 import { Transcript } from './components/Transcript';
 import { bootstrap } from './store/chat';
 import { useStore } from './store/gameStore';
-import { startPolling, stopPolling } from './store/poller';
+import { stopEdges } from './store/edges';
 import styles from './App.module.css';
 
 export function App() {
@@ -17,8 +17,7 @@ export function App() {
 
   useEffect(() => {
     void bootstrap();
-    startPolling();
-    return stopPolling;
+    return stopEdges;
   }, []);
 
   if (auth === 'loggedOut') return <LoggedOut />;
