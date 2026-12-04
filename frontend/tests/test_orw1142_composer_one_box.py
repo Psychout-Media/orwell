@@ -18,6 +18,8 @@ import urllib.request
 
 import pytest
 
+import _no_engine_page
+
 from _settle import app_ready
 
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -95,9 +97,10 @@ def test_composer_is_one_box_that_wraps_and_grows(_app, name):
         page.goto(_app)
         page.wait_for_selector("#message", state="attached")
         page.wait_for_function("() => !!document.getElementById('message')._resizeClone", timeout=30000)
-        page.wait_for_timeout(1500)
-        page.evaluate("() => { const d = document.querySelector('#orwell-onboarding [data-ob-dismiss]'); if (d) d.click(); }")
-        page.wait_for_timeout(300)
+        # ORW-1507: with no engine, route() mounts the dark-house holding card (and its scrim) AFTER boot and re-mounts it on
+        # orwell:models-changed; a one-shot dismiss at +1.5 s ran before it came up at 4k, so the click below landed on the scrim
+        # and fill typed nowhere. The shared A84 recipe waits the loader out, stops the re-mount and dismisses until no scrim is left.
+        assert _no_engine_page.ready(page), "the onboarding card or a scrim is still over the composer"
         page.click("#message", force=True)
         page.focus("#message")
         one = page.evaluate(PROBE)
