@@ -343,7 +343,9 @@ def test_bounded_reroll_echoes_violations_then_settles():
     assert "duplicate name within the cast" in prompts[1]
 
 
-def test_reroll_is_bounded_by_the_budget():
+def test_reroll_is_bounded_by_the_budget(monkeypatch):
+    monkeypatch.setattr(G, "GENESIS_REPAIR_ROUNDS", 0)  # ORW-1478: this test counts one authoring pass; the repair rounds have their own tests
+    monkeypatch.setattr(G, "GENESIS_RESIDUAL_ROUNDS", 0)
     calls = {"write": 0}
 
     async def llm(_messages):
@@ -468,6 +470,8 @@ def test_reset_state_clears_the_latch():
 # ── idempotency: genesis is kicked from BOTH the pre-warm AND the pre-finalize belt — run once ───────────
 
 def test_run_genesis_is_idempotent_per_seed(monkeypatch):
+    monkeypatch.setattr(G, "GENESIS_REPAIR_ROUNDS", 0)  # ORW-1478: this test counts one authoring pass; the repair rounds have their own tests
+    monkeypatch.setattr(G, "GENESIS_RESIDUAL_ROUNDS", 0)
     from src import enrichment_policy as ep
     G.reset_state("u-idem")
     monkeypatch.setattr(ep, "is_strict", lambda: False)
