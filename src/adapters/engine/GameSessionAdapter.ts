@@ -20498,9 +20498,7 @@ export class GameSessionAdapter implements GameSession {
       const running = d.vague === true || (d.expiresWeek !== undefined && d.expiresWeek - week <= 1);
       lines.push(owed ? `a promise you owe ${who}: still open` : `a deal with ${who}: ${running ? "running out" : "still standing"}`);
     }
-    const known = this.playerKnowledgeReader?.() ?? [];
-    const from = Math.min(this.live.dailyRecapKnowledgeCursor ?? 0, known.length);
-    if (known.slice(from).some((f) => f.pathway !== NO_NPC_PATHWAY)) lines.push("a rumor that reached you: unconfirmed");
+    // ORW-1330 (TC-7.6): no generic "a rumor that reached you: unconfirmed" line. It named no one and no fact, so the narrator had nothing to voice or to act on (0 percent use); what reached the player is in the day recap and the knowledge layer.
     return lines;
   }
 

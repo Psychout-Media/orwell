@@ -257,50 +257,72 @@ def test_chyron_renders_and_dedups_in_a_real_browser(tmp_path):
             browser.close()
 
 
-# ── the scripted-ceremony AC: a full week's model prose carries ZERO surviving outcome tokens ── #
+# ── TC-4.3: a weekly-loop claim is checked against the board, not cut on its words: a TRUE claim reaches the player, a FALSE one (a wrong winner, a phantom result) never does ── #
 
 _USER = "u-t0-3-scripted"
 
 
-def test_scripted_ceremony_sequence_has_zero_closed_set_outcome_tokens_in_surviving_prose(monkeypatch):
-    """The DoD/AC bar in one place: script a model narrating EVERY weekly-loop ceremony outcome in
-    its own prose — HOH crown, nominations, veto win, the veto decision, an eviction vote tally, and
-    the eviction result — each run through the SAME `_pre_emission_outcome_guard` the live stream
-    uses, and assert NONE of the claim language survives to what the player sees. The chyron
-    (dispatched separately off `AdvanceView.announcements`, proven above) is the only surviving
-    voice for each fact; the model's restatement is hard-dropped outright, regardless of whether the
-    board would have confirmed it — the AC's literal wording."""
-    chat_helpers._LAST_BEAT_SIG.pop(_USER, None)
-    chat_helpers._DESYNC_REGROUND.pop(_USER, None)
+def _board(monkeypatch, *, phase, hoh, hoh_id, evicted=()):
+    house = [{"id": "player", "name": "Sam", "status": "active"}, {"id": "npc:1", "name": "Jordan", "status": "active"}, {"id": "npc:2", "name": "Priya", "status": "active"}]
+    house += [{"id": f"npc:{9 + i}", "name": n, "status": "evicted"} for i, n in enumerate(evicted)]
 
     async def fake_status(user=None):
-        return {"week": 4, "phase": "eviction", "hoh": {"id": "npc:1"},
-                "nominees": [{"id": "npc:2"}, {"id": "npc:3"}],
-                "veto": {"holder": {"id": "npc:2"}, "used": True, "players": []},
-                "pending": None, "beatSeq": 20}
+        return {"week": 4, "phase": phase, "hoh": {"id": hoh_id, "name": hoh} if hoh else None, "nominees": [], "veto": {"holder": None, "used": False, "players": []}, "pending": None, "beatSeq": 20}
 
     async def fake_state(user=None, **kw):
-        return {"week": 4, "phase": "eviction", "finished": False, "beatSeq": 20,
-                "house": [{"id": "player", "status": "active"},
-                          {"id": "npc:2", "status": "active"}, {"id": "npc:3", "status": "evicted"}]}
+        return {"week": 4, "phase": phase, "finished": False, "beatSeq": 20, "house": house}
 
     monkeypatch.setattr(orwell_engine, "game_status", fake_status)
     monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
+    return fake_status, fake_state
 
-    script = [
-        ("HOH", "Jordan wins the Head of Household competition, sealing the new reign."),
-        ("nominations", "The new HOH nominates Priya and Marcus for eviction at the ceremony."),
-        ("veto win", "In a stunning finish, Priya wins the Power of Veto."),
-        ("veto used", "Priya uses the veto on herself at the ceremony."),
-        ("tally", "The count comes in at nine votes to two — that's the majority."),
-        ("eviction result", "By a vote of the house, Marcus is evicted and walks out the front door."),
-    ]
-    for label, narration in script:
-        out = _run(agent_loop._pre_emission_outcome_guard(narration, _USER))
-        assert out.strip() == "", f"[{label}] a closed-set outcome token survived the hard-drop rail: {out!r}"
-    # The hard-drop rail never stashes a re-ground (there is nothing to reconcile — the chyron IS
-    # the record); confirms none of the six turns fell through to the older verify-then-correct path.
-    assert _USER not in chat_helpers._DESYNC_REGROUND
+
+def _baseline(monkeypatch, **kw):
+    """The turn's BEFORE signature, taken from the board as it stood before the turn."""
+    st, gs = _board(monkeypatch, **kw)
+    chat_helpers._LAST_BEAT_SIG[chat_helpers._desync_key(_USER)] = chat_helpers._beat_signature(_run(st()), _run(gs()))
+
+
+def _reset():
+    chat_helpers._LAST_BEAT_SIG.pop(chat_helpers._desync_key(_USER), None)
+    chat_helpers._DESYNC_REGROUND.pop(chat_helpers._desync_key(_USER), None)
+
+
+def test_a_crown_the_board_backs_reaches_the_player_and_a_wrong_winner_never_does(monkeypatch):
+    _reset()
+    _baseline(monkeypatch, phase="hoh", hoh=None, hoh_id=None)
+    _board(monkeypatch, phase="hoh", hoh="Jordan", hoh_id="npc:1")
+    true_claim = "Jordan wins the Head of Household competition, sealing the new reign."
+    assert _run(agent_loop._pre_emission_outcome_guard(true_claim, _USER)).strip() == true_claim
+    assert chat_helpers._desync_key(_USER) not in chat_helpers._DESYNC_REGROUND
+    false_claim = "Priya wins the Head of Household competition, sealing the new reign."
+    assert _run(agent_loop._pre_emission_outcome_guard(false_claim, _USER)).strip() == ""
+    assert chat_helpers._DESYNC_REGROUND.get(chat_helpers._desync_key(_USER)), "the correction is stashed for the next turn"
+
+
+def test_a_wrong_winner_is_caught_even_when_the_crown_did_not_move_this_turn(monkeypatch):
+    """The gap the old hard-drop rail covered: the board's HOH is unchanged since the turn began, and the narration names someone else as the winner."""
+    _reset()
+    _baseline(monkeypatch, phase="hoh", hoh="Jordan", hoh_id="npc:1")
+    false_claim = "Priya wins the Head of Household competition, sealing the new reign."
+    assert _run(agent_loop._pre_emission_outcome_guard(false_claim, _USER)).strip() == ""
+
+
+def test_a_result_the_engine_never_committed_never_reaches_the_player(monkeypatch):
+    _reset()
+    _baseline(monkeypatch, phase="eviction", hoh="Jordan", hoh_id="npc:1")
+    phantom = "By a vote of the house, Priya is evicted and walks out the front door."
+    assert _run(agent_loop._pre_emission_outcome_guard(phantom, _USER)).strip() == ""
+
+
+def test_an_eviction_the_board_backs_reaches_the_player_and_the_wrong_evictee_never_does(monkeypatch):
+    _reset()
+    _baseline(monkeypatch, phase="eviction", hoh="Jordan", hoh_id="npc:1")
+    _board(monkeypatch, phase="eviction", hoh="Jordan", hoh_id="npc:1", evicted=("Marcus",))
+    ok = "By a vote of the house, Marcus is evicted and walks out the front door."
+    assert _run(agent_loop._pre_emission_outcome_guard(ok, _USER)).strip() == ok
+    wrong = "By a vote of the house, Priya is evicted and walks out the front door."
+    assert _run(agent_loop._pre_emission_outcome_guard(wrong, _USER)).strip() == ""
 
 
 # ── Greptile P2 (PR #1830): the veto-use rail must not hard-drop open-set SPECULATIVE color ──── #
@@ -339,29 +361,33 @@ def test_speculative_veto_use_color_survives_the_hard_drop_rail(monkeypatch):
     assert _SPEC_USER not in chat_helpers._DESYNC_REGROUND
 
 
-def test_assertive_veto_use_claims_still_hard_drop(monkeypatch):
-    """The flip side of the test above, pinned in the SAME file so the two can never silently drift
-    apart: a genuinely ASSERTIVE (declarative, committed-tense) veto-use claim still hard-drops —
-    tightening the regex against speculative color must not have quietly reopened the original T0-3
-    gap (the whole reason `_CLAIM_VETO_USE_RE` exists)."""
+def test_assertive_veto_use_claims_are_checked_against_the_board(monkeypatch):
+    """TC-4.3: an ASSERTIVE (declarative, committed-tense) veto-use claim is still nominated by `_CLAIM_VETO_USE_RE`, but the board answers: with no veto decision committed this turn it never reaches the player;
+    when the decision really committed it does."""
     chat_helpers._LAST_BEAT_SIG.pop(_SPEC_USER, None)
     chat_helpers._DESYNC_REGROUND.pop(_SPEC_USER, None)
+    key = chat_helpers._desync_key(_SPEC_USER)
 
-    async def boom(user=None, **kw):
-        raise AssertionError("an assertive weekly-loop claim must hard-drop WITHOUT ever reading the board")
-    monkeypatch.setattr(orwell_engine, "game_status", boom)
-    monkeypatch.setattr(orwell_engine, "get_game_state", boom)
+    def board(used):
+        async def st(user=None):
+            return {"week": 4, "phase": "veto-ceremony", "hoh": {"id": "npc:1", "name": "Jordan"}, "nominees": [{"id": "npc:2", "name": "Priya"}, {"id": "npc:3", "name": "Marcus"}],
+                    "veto": {"holder": {"id": "npc:2", "name": "Priya"}, "used": used, "players": []}, "pending": None, "beatSeq": 20}
 
-    assertive = [
-        "Priya uses the veto on herself.",
-        "Priya has used the veto on herself.",
-        "Marcus does not use the veto.",
-        "The veto goes unused this week.",
-    ]
-    for narration in assertive:
-        out = _run(agent_loop._pre_emission_outcome_guard(narration, _SPEC_USER))
-        assert out.strip() == "", f"an assertive veto-use claim survived the rail: {narration!r} -> {out!r}"
-    assert _SPEC_USER not in chat_helpers._DESYNC_REGROUND
+        async def gs(user=None, **kw):
+            return {"week": 4, "phase": "veto-ceremony", "finished": False, "beatSeq": 20, "house": [{"id": "player", "name": "Sam", "status": "active"}, {"id": "npc:2", "name": "Priya", "status": "active"}]}
+        monkeypatch.setattr(orwell_engine, "game_status", st)
+        monkeypatch.setattr(orwell_engine, "get_game_state", gs)
+        return st, gs
+
+    st, gs = board(False)
+    chat_helpers._LAST_BEAT_SIG[key] = chat_helpers._beat_signature(_run(st()), _run(gs()))
+    claim = "Priya uses the veto on herself."
+    assert _run(agent_loop._pre_emission_outcome_guard(claim, _SPEC_USER)).strip() == "", "no decision committed: the claim never reaches the player"
+    assert chat_helpers._DESYNC_REGROUND.get(key)
+    chat_helpers._DESYNC_REGROUND.pop(key, None)
+    board(True)
+    assert _run(agent_loop._pre_emission_outcome_guard(claim, _SPEC_USER)).strip() == claim, "the decision committed: the board backs the claim"
+    assert key not in chat_helpers._DESYNC_REGROUND
 
 
 def test_veto_use_speculative_regex_source_pin():
