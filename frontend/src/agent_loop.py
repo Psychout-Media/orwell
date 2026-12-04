@@ -1724,6 +1724,11 @@ def _fallback_required_lever_for_phase(phase):
     return "advanceGame" if str(phase or "").lower() in _CLOSED_SET_ADVANCE_PHASES else None
 
 
+def _narrator_game_allowed(allowed):
+    """ORW-1297 slice 3 (TC-3.9 acceptance 1): under world first the game's schedule and the player's own cards advance the game, so the narrator is not offered `advanceGame` (the FE and the pre-resolve still call the engine's advance themselves). Otherwise the set is returned as it was."""
+    return frozenset(set(allowed) - {"advanceGame"}) if _schedule_owns_advance() else allowed
+
+
 def _schedule_owns_advance() -> bool:
     """ORW-1297 (TC-3.9 slice 2): under world first the game's schedule moves the weekly beats (the pre-resolve of a due beat, before the narrator) and the player's own cards move the rest, so the narrator-advance
     belts (the advance stall nudge, the silent forced commit, the #1154 wire force of advanceGame, the S1b escalation and its arm) stand down. Measured on the A64 week (test_orw1297_week_on_schedule): the week
@@ -10867,6 +10872,7 @@ async def _stream_agent_loop_impl(
             except Exception:
                 _opted_in = set()
             _game_allowed = GAME_TOOL_KEEP | _opted_in
+            _game_allowed = _narrator_game_allowed(_game_allowed)
             if _relevant_tools is None:
                 _relevant_tools = set(_game_allowed)
                 logger.info(
