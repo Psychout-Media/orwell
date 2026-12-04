@@ -533,7 +533,7 @@ async def follow_before_narrator(text: Any, user: Optional[str], client_msg_id: 
             af.put_commit_memo(key, client_msg_id, r["notes"])
         _DECIDED.add(user or "")
         extra = {"previous_reply": previous_reply} if previous_reply else {}
-        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)  # the other text resolvers still run; the walk is the engine's already
+        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["bed"] if shared else ["move", "bed"], **extra)  # the other text resolvers still run; a private walk is the engine's already, a named public room is walked by the player's own words
         return True
     except Exception as exc:
         try:
@@ -619,10 +619,16 @@ async def private_talk_before_narrator(text: Any, user: Optional[str], client_ms
             return await _go_off_alone(text, user, client_msg_id, here, engine, previous_reply=previous_reply)
         hid, who = intent["id"], intent["name"]
         from routes import chat_helpers as _ch
-        said_room = named_room_phrase(text)  # ORW-1290: "Can we talk in private? I go to the backyard with her": the place the player named is where they go
-        res = await engine.ask_to_talk_alone(hid, said_room, True, user=user)
-        if said_room and isinstance(res, dict) and res.get("outcome") in ("unknown-room", "ambiguous-room"):
-            res = await engine.ask_to_talk_alone(hid, None, True, user=user)  # the phrase was not one room: the engine picks, as before
+        # ORW-1290 ("Can we talk in private? I go to the backyard with her" ended in the bathroom): the engine's rule (ORW-727b) is that a named room which is not private falls back to a private one. When the
+        # player's own words name a place, the ask is made as a plain one to that place (not private), and their own words walk them there below; the houseguest's consent is the same ask. A phrase the
+        # engine cannot read as one room falls back to the private ask.
+        said_room = named_room_phrase(text)
+        res = await engine.ask_to_talk_alone(hid, said_room, False, user=user) if said_room else None
+        shared = isinstance(res, dict) and res.get("outcome") == "accepted"
+        if said_room and not shared and isinstance(res, dict) and res.get("outcome") in ("unknown-room", "ambiguous-room"):
+            res = None
+        if res is None:
+            res = await engine.ask_to_talk_alone(hid, None, True, user=user)
         if not isinstance(res, dict):
             return False
         outcome = res.get("outcome")
@@ -635,12 +641,12 @@ async def private_talk_before_narrator(text: Any, user: Optional[str], client_ms
         label = str(res.get("roomName") or (room or "").replace("-", " ") or "a private room")
         done: list = []
         if came:
-            if room and room != here:
+            if room and room != here and not shared:
                 done = [("moveTo", {"room": room}, True)]
                 af.note_commit("moveTo", True)
-            if res.get("shared"):  # ORW-1290: the room the player named is not a private one
-                notes = [f"The player asked {who} for a private talk in {label} and {who} AGREED: the engine has the two of them in {label} now"
-                         + (" (the player walked there too)" if done else "") + f". It is not a walled-off room: anyone the game shows there is there; voice {who} and the player together."]
+            if shared:  # ORW-1290: the room the player named is not a private one
+                notes = [f"The player asked {who} for a private talk in {label} and {who} AGREED: the engine has the houseguest in {label} now, and the player's own move takes them there"
+                         + f". It is not a walled-off room: anyone the game shows there is there; voice {who} and the player together."]
             else:
                 notes = [f"The player asked {who} for a private talk and {who} AGREED: the engine has the two of them alone in {label} now"
                          + (" (the player walked there too)" if done else "") + ". PRIVATE TALK: voice only the two of them, alone together; no other houseguest speaks or walks in."]

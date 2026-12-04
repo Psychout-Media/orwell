@@ -1,4 +1,4 @@
-"""ORW-1290 (dev practice season, turn 110): a private-talk ask that names a place sends the place to the engine; a phrase the engine cannot read falls back to its own pick. Roles only."""
+"""ORW-1290 (dev practice season, turn 110): a private-talk ask that names a place asks the engine for that place (not private); a phrase the engine cannot read falls back to its own pick. Roles only."""
 import asyncio
 import importlib
 
@@ -33,7 +33,7 @@ class _Engine:
         return {"room": "bathroom", "present": [{"id": "npc:1", "name": "Role Alpha"}]}
 
     async def ask_to_talk_alone(self, npc_id, room=None, private=None, **kw):
-        self.calls.append(room)
+        self.calls.append((room, private))
         return self.results[min(len(self.calls) - 1, len(self.results) - 1)]
 
     async def resolve_player_move(self, *a, **k):
@@ -45,12 +45,12 @@ def _run(eng, text):
 
 
 def test_the_named_room_goes_to_the_engine_and_the_note_says_shared():
-    eng = _Engine({"outcome": "accepted", "room": "backyard", "roomName": "the backyard", "shared": True})
+    eng = _Engine({"outcome": "accepted", "room": "backyard", "roomName": "the backyard"})
     assert _run(eng, "Role Alpha, can we talk in private? I go to the backyard with her.") is True
-    assert eng.calls == ["backyard"]
+    assert eng.calls == [("backyard", False)]  # a plain ask to that place; the player's own words walk them there
 
 
 def test_an_unreadable_room_falls_back_to_the_engines_own_pick():
     eng = _Engine({"outcome": "unknown-room"}, {"outcome": "accepted", "room": "storage-room", "roomName": "the storage room"})
     assert _run(eng, "Role Alpha, can we talk in private? I go to the zorp with her.") is True
-    assert eng.calls == ["zorp", None]
+    assert eng.calls == [("zorp", False), (None, True)]
