@@ -42,7 +42,7 @@ describe("TC-1.12 crit 2 (engine level): every arrived houseguest is in the one 
       expect(mp.worldBlock, `step ${steps}: a block goes out`).toBeDefined();
       const listed = blockList(mp.worldBlock!);
       const inside = pe.order.slice(0, pe.arrived).filter((id) => id !== "player");
-      for (const id of inside) expect(listed, `arrived ${pe.arrived} of ${pe.order.length}`).toContain(s.nameOf(id as never));
+      for (const id of inside) expect(listed, `arrived ${pe.arrived} of ${pe.order.length}`).toContain((s as unknown as { nameOf: (x: string) => string }).nameOf(id));
       s.advanceGame();
     }
     expect(pe.arrived).toBe(pe.order.length);
