@@ -11,8 +11,9 @@
  *
  * This keeps a houseguest's NAME and PRESENTATION coherent (a "James" presents as a man) while the
  * balance-floor repair (feature 0063) only ever re-targets UNISEX names, so a repaired cast never reads
- * as "a woman's name on a man" — coherence holds. Nonbinary presentation is likewise assigned only to
- * unisex names. Plain data, no stat vocabulary — never crosses the Vault in any leak-scannable form.
+ * as "a woman's name on a man" — coherence holds. Nonbinary presentation is NOT limited to unisex names
+ * (ORW-1471: a nonbinary houseguest with a traditionally gendered name is allowed and recorded, not "corrected").
+ * Plain data, no stat vocabulary — never crosses the Vault in any leak-scannable form.
  *
  * Determinism: this is a fixed lookup, so the derived presentation is seed-stable + player-independent.
  * A name not in the lexicon falls back to "unisex" (treated as fully flexible) — safe by construction.

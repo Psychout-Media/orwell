@@ -8852,7 +8852,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     # role cue is untouched. Fail-open. The stripped units are mirrored into the raw round buffer whole (`role_drops`).
     screened, role_drops = clean, ()
     try:
-        if chat_helpers is not None:
+        if chat_helpers is not None and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("role-claim")):  # ORW-1249 S8: a promoted rule judges role claims in the check
             screened, role_drops = await chat_helpers.screen_role_claims_ex(owner, clean)
     except Exception:
         screened, role_drops = clean, ()
@@ -8868,7 +8868,9 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     try:
         from src import orwell_comp_repeat as _cr
         await _cr.ensure(owner)  # ORW-1189: a restart mid-competition re-seeds the told exits from the engine
-        screened, _cr_drops = _cr.screen(owner, screened)
+        _oc_judging = bool(oc_report or _OC_REWRITE_PASS.get())  # ORW-1249 S8: each promoted half of the comp-repeat screen is left to the check
+        _cr_skip = tuple(k for k, r in (("fact", "comp-repeat-fact"), ("verbatim", "comp-repeat-verbatim")) if _oc_judging and _oc_defers(r))
+        screened, _cr_drops = _cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}))  # passed only when set: the setting-off call is unchanged
         if _cr_drops:
             for _cr_r, _cr_s in _cr_drops:  # ORW-1259: each repeated competition sentence cut leaves a ledger line
                 _guard_cuts.record_cut("comp-repeat", _cr_s, owner)
@@ -12451,13 +12453,13 @@ async def _stream_agent_loop_impl(
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
                                             _pd_wall_case = False
-                                            from src.predisplay_check import split_at_first_conflict as _pd_split_fn
-                                            _pd_split = _pd_split_fn(_guarded_text, owner, in_quote=_pd_qopen(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
+                                            from src.predisplay_check import split_at_first_conflict_async as _pd_split_fn
+                                            _pd_split = await _pd_split_fn(_guarded_text, owner, in_quote=_pd_qopen(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))  # ORW-1493: off the loop
                                             if _pd_split is not None:
                                                 _pd_whole = bool(_hold_prose)  # ORW-1352: a hard-fact conflict under the hold redoes the WHOLE reply too: a kept prefix plus a continuation is two generations glued without a seam
                                             if _pd_split is None and _pw_in != _guarded_text:  # ORW-408: the presence wall cut a sentence: redo it once rather than show the hole
-                                                from src.predisplay_check import split_at_wall_drop as _pd_wall_fn
-                                                _pd_split = _pd_wall_fn(_pw_in, _guarded_text, owner)
+                                                from src.predisplay_check import split_at_wall_drop_async as _pd_wall_fn
+                                                _pd_split = await _pd_wall_fn(_pw_in, _guarded_text, owner)  # ORW-1493: off the loop
                                                 _pd_wall_case = _pd_split is not None
                                                 if _pd_split is not None:
                                                     _pw_carry.clear()  # the cut lines are never shown, so no quote or drop carries on from them
@@ -12810,9 +12812,9 @@ async def _stream_agent_loop_impl(
                     pass
                 if not (_oc_on and not _oc_done) and (_pd_rw_cont or (not _pd_rw_round and not _visible_halted)):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
                     try:  # ORW-408: the redo (or the trailing unterminated sentence) still states a hard-fact conflict -> drop that WHOLE sentence (never part of one), from the stream AND the stored text
-                        from src.predisplay_check import drop_conflicting_sentences as _pd_drop_fn
+                        from src.predisplay_check import drop_conflicting_sentences_async as _pd_drop_fn
                         from src.predisplay_check import quote_open_after as _pd_qopen2
-                        _pd_kept, _pd_dropped = _pd_drop_fn(_guarded_text, owner, in_quote=_pd_qopen2(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
+                        _pd_kept, _pd_dropped = await _pd_drop_fn(_guarded_text, owner, in_quote=_pd_qopen2(_round_emitted_text), skip=_pd_bed_skip(_pre_bed_state))
                     except Exception:  # failsoft-ok: orw408-drop-call
                         _pd_kept, _pd_dropped = _guarded_text, []
                     if _pd_dropped:  # ORW-1259: the whole sentence(s) the flush dropped: one ledger line
@@ -15857,19 +15859,23 @@ async def _stream_agent_loop_impl(
         # hurt a turn. Counters that aren't cheaply available (idempotencyHits) pass 0 by design.
         _ledger_gap_explanation = await _explain_ledger_gap(  # ORW-439: only does anything when the ledger would raise the dropped-fold alarm
             owner, beat_seq_before=_ledger_beat_seq_before, stale_before=_ledger_stale_before)
-        _record_sync_ledger_turn(
-            owner,
-            session_id=session_id,
-            tool_events=tool_events,
-            beat_seq_before=_ledger_beat_seq_before,
-            stale_before=_ledger_stale_before,
-            turn_token=_ledger_turn_token,
-            gap_explanation=_ledger_gap_explanation,
-            nudges_fired=(_turn_advance_nudges + _turn_approach_nudges
-                          + _turn_narrate_nudges + _turn_reapproach_nudges + _intent_nudge_count),
-            auto_backfills=(_turn_record_nudges + _turn_deal_nudges + _turn_move_nudges
-                            + _turn_npc_move_nudges),
-        )
+        # ORW-1497: the ledger write is atomic_write_json with an fsync (~440 ms on the dev box's disk). It runs on a worker thread so the event loop (every connected socket) is never held; the turn
+        # still AWAITS it, so entries stay in turn order, and `atomic_write_json` still writes a sibling tmp file then `os.replace`s, so a kill leaves the previous complete file.
+        await asyncio.to_thread(
+            functools.partial(
+                _record_sync_ledger_turn,
+                owner,
+                session_id=session_id,
+                tool_events=tool_events,
+                beat_seq_before=_ledger_beat_seq_before,
+                stale_before=_ledger_stale_before,
+                turn_token=_ledger_turn_token,
+                gap_explanation=_ledger_gap_explanation,
+                nudges_fired=(_turn_advance_nudges + _turn_approach_nudges
+                              + _turn_narrate_nudges + _turn_reapproach_nudges + _intent_nudge_count),
+                auto_backfills=(_turn_record_nudges + _turn_deal_nudges + _turn_move_nudges
+                                + _turn_npc_move_nudges),
+            ))
 
         # VERBOSE OVERSEER/CORRECTOR DEBUG TELEMETRY (opt-in, default OFF — byte-identical when off).
         # One Vault-free entry per live-game turn: which engine tools the MODEL called itself, and
