@@ -2,7 +2,7 @@
 // time. The hand-over: old quiesces (running calls finish and save), new adopts (final catch-up, then the owner record changes). These tests
 // fail if two engines could ever write one game, or if a call in flight at the switch is cut.
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, readdirSync, existsSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, existsSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -251,5 +251,24 @@ describe("ORW-1475 hand-over between two engines over one data dir", () => {
     try {
       expect((await fetch(`http://127.0.0.1:${(plain.address() as AddressInfo).port}/ops/state`)).status).toBe(404);
     } finally { await new Promise<void>((r) => plain.close(() => r())); }
+  });
+});
+
+describe("ORW-1475 a standby's catch-up", () => {
+  it("builds a game the owner created, forgets one whose save was removed (a season rotated away), and skips a save it cannot resume", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "orw1475-catchup-"));
+    const a = await boot(dir, "blue", false);
+    const b = await boot(dir, "green", true);
+    try {
+      await call(a, "p", "createCharacter", { playerName: "P", seed: 3 });
+      await call(a, "q", "createCharacter", { playerName: "Q", seed: 4 });
+      const first = (await ops(b, "catchup")).body;
+      expect(first).toMatchObject({ ok: true, warmed: 2, reloaded: 0, dropped: 0 });
+      rmSync(join(dir, hex("q")), { recursive: true, force: true });   // the owner rotated this player's game away
+      writeFileSync(join(dir, hex("p"), "v000099.json"), "{ not a snapshot");  // a newest save this build cannot resume
+      const second = (await ops(b, "catchup")).body;
+      expect(second).toMatchObject({ ok: true, dropped: 1 });
+      expect(b.rt.registry.usernames()).toEqual(["p"]);
+    } finally { await stop(a); await stop(b); }
   });
 });
