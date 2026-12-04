@@ -334,6 +334,7 @@ def test_concurrent_genesis_kicks_share_one_in_flight_run(monkeypatch):
     latch engages only AFTER a commit). They must share ONE in-flight run — a second concurrent
     kick awaits the same task instead of starting a second full sketch grind (double LLM spend, and
     the finalize kick is awaited inside the chat turn — a fresh grind there hangs the casting chat)."""
+    monkeypatch.setattr(G, "GENESIS_REPAIR_ROUNDS", 0)  # ORW-1478: this test counts one authoring pass; the repair rounds have their own tests
     from src import enrichment_policy as ep
     G.reset_state("u-flight")
     monkeypatch.setattr(ep, "is_strict", lambda: False)

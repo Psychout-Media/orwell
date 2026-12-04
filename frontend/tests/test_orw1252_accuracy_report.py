@@ -343,3 +343,33 @@ def test_every_guard_that_records_a_cut_feeds_the_sentence_count_once():
     _turn()
     row = ledger.get_recent("p")[0]
     assert row["sentencesCut"] == 3 and row["cutsByGuard"] == {"refusal": 2, "fourth-wall": 1}, row
+
+
+def test_a_stub_turn_with_two_arrivals_one_voiced_gives_fifty_percent():
+    """ORW-1273 (TC-0.14 criterion 2): the engine hands two arrivals, the reply voices one: the report's voiced share is 50% and it is flagged below the 95% target."""
+    ch = importlib.import_module("routes.chat_helpers")
+    ch.note_exits_for_voicing("p", {"sinceSend": {"arrived": ["Alpha Seat", "Bravo Desk"]}})
+    ch.check_exits_voiced("p", "Alpha Seat walks in from the garden and drops onto the couch. Nobody else says a word.")
+    _turn()
+    r = ledger.accuracy_report("p")
+    assert (r["arrivalsHanded"], r["arrivalsUnvoiced"]) == (2, 1)
+    assert r["voicedRate"] == 0.5 and r["voicedUnderGoal"] is True and r["voicedEventsHanded"] == 2
+    line = importlib.import_module("src.orwell_accuracy_report").format_line("p", "s1", r)
+    assert "share voiced: 50%, target 95%, BELOW TARGET" in line
+
+
+def test_exits_and_arrivals_count_together_and_a_voiced_group_meets_the_target():
+    ch = importlib.import_module("routes.chat_helpers")
+    ch.note_exits_for_voicing("p", {"sinceSend": {"arrived": ["Alpha Seat"], "left": [{"id": "b", "name": "Bravo Desk", "toName": "the kitchen"}]}})
+    ch.check_exits_voiced("p", "Bravo Desk heads off to the kitchen. A moment later Alpha Seat comes in through the door.")
+    _turn()
+    r = ledger.accuracy_report("p")
+    assert r["voicedEventsHanded"] == 2 and r["voicedRate"] == 1.0 and r["voicedUnderGoal"] is False
+    assert "share voiced: 100%, target 95%;" in importlib.import_module("src.orwell_accuracy_report").format_line("p", "s1", r)
+
+
+def test_an_arrival_named_in_one_sentence_and_walking_in_the_next_counts_as_voiced_and_a_name_alone_does_not():
+    ch = importlib.import_module("routes.chat_helpers")
+    assert ch._arrival_unvoiced("Alpha Seat laughs at something. She steps into the room.", "Alpha Seat") is False
+    assert ch._arrival_unvoiced("Alpha Seat laughs at something across the room.", "Alpha Seat") is True
+    assert ch._arrival_unvoiced("Someone walks in.", "Alpha Seat") is True
