@@ -21,10 +21,17 @@ def test_the_prose_request_carries_no_state_changing_tool(monkeypatch):
     assert "getGameState" in out and "whereabouts" in out, "the reads stay"
 
 
-def test_off_by_default_the_set_is_what_it_was(monkeypatch):
+def test_with_world_first_off_the_set_is_what_it_was(monkeypatch):
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")
-    monkeypatch.delenv("ORWELL_PROSE_TOOLLESS", raising=False)
     assert al._narrator_game_allowed(at.GAME_TOOL_KEEP) is at.GAME_TOOL_KEEP
+
+
+def test_on_by_default_once_the_reading_call_is_on(monkeypatch):
+    _on(monkeypatch)
+    monkeypatch.delenv("ORWELL_PROSE_TOOLLESS", raising=False)
+    assert "recordInteraction" not in al._narrator_game_allowed(at.GAME_TOOL_KEEP)
+    monkeypatch.delenv("ORWELL_READING_CALL", raising=False)
+    assert "recordInteraction" in al._narrator_game_allowed(at.GAME_TOOL_KEEP)
 
 
 @pytest.mark.parametrize("missing", ["ORWELL_READING_CALL", "ORWELL_WORLD_FIRST", "ORWELL_PROSE_TOOLLESS"])
