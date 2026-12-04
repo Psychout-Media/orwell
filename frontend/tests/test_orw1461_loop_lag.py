@@ -158,6 +158,8 @@ def test_a_slow_engine_call_is_named_with_the_calls_in_flight(monkeypatch, caplo
     import logging
     E = importlib.import_module("src.orwell_engine")
     monkeypatch.setattr(E, "ENGINE_SLOW_MS", 100)
+    # a fresh in-flight count: an earlier test whose engine call never finished (its loop was closed under it) must not leak in
+    monkeypatch.setattr(E, "_ENGINE_INFLIGHT", {"n": 0})
 
     async def inner(name, args=None, user=None, timeout=None, quiet=False):
         await asyncio.sleep(0.15 if name == "getState" else 0.01)
