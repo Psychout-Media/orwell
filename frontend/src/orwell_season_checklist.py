@@ -48,6 +48,12 @@ from src.constants import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
+# ORW-1486: the checklist's retry-list kinds (handlers at the bottom). A step that spent its attempts is no longer final: it stays
+# `failed` for the admin view and the alert, and the retry list keeps a slow tail on it (growing waits, LIST_MAX_ATTEMPTS).
+STEP_KIND = "season-step"       # item: the step name
+RESUME_KIND = "season-resume"   # item: "season" (a startup resume that could not reach the engine, or raised)
+RECORD_WRITE_ATTEMPTS = 3       # SC2: a failed record write is tried this many times at once, then recorded gave-up-at-cap
+
 CHECKLIST_PATH = Path(DATA_DIR) / "orwell_season_checklist.json"
 
 HOUSE_HOLD = "house_hold"
@@ -113,6 +119,8 @@ def _clean_step(s) -> dict:
     }
     if s.get("detail"):
         out["detail"] = _reason(s["detail"])
+    if s.get("tail") is True:
+        out["tail"] = True  # ORW-1486: re-opened by the retry list's slow tail for one more run past the attempts
     return out
 
 
@@ -154,18 +162,43 @@ def _save(owners: dict) -> None:
 def _update(owner: Optional[str], fn: Callable[[dict], Any], sid: Optional[str] = None) -> bool:
     """Read-modify-write one owner's record under the lock. False when there is no record, or `sid` no longer matches (a newer
     season replaced it), or the write failed. Never raises."""
+    why = None
+    for _n in range(RECORD_WRITE_ATTEMPTS):  # ORW-1486 (SC2): a failed write is tried again at once
+        try:
+            with _LOCK:
+                owners = _load()
+                rec = owners.get(_key(owner))
+                if rec is None or (sid is not None and rec["sid"] != sid):
+                    return False
+                fn(rec)
+                _save(owners)
+                return True
+        except Exception as e:  # failsoft-ok: the record is bookkeeping, it must never break a season; recorded at the cap below
+            why = "raised:" + type(e).__name__
+            logger.warning("[season-checklist] update failed for %s: %s", _key(owner), e)
+    _bookkeeping_gave_up(owner, "update", why)
+    return False
+
+
+def _bookkeeping_gave_up(owner: Optional[str], what: str, why: Optional[str]) -> None:
+    """SC2: a record write still failing after RECORD_WRITE_ATTEMPTS. Not listed: the next write (the step's own finish, the next
+    resume) rewrites the record whole, so the retry is the next event. Recorded gave-up-at-cap so it is never silent."""
     try:
-        with _LOCK:
-            owners = _load()
-            rec = owners.get(_key(owner))
-            if rec is None or (sid is not None and rec["sid"] != sid):
-                return False
-            fn(rec)
-            _save(owners)
-            return True
-    except Exception as e:  # failsoft-ok: the record is bookkeeping, it must never break a season
-        logger.warning("[season-checklist] update failed for %s: %s", _key(owner), e)
-        return False
+        from src import log_rings
+        log_rings.record_soft_failure("season-checklist:%s-failed" % what,
+                                      "gave up after %d attempts: %s" % (RECORD_WRITE_ATTEMPTS, why or "unknown"),
+                                      corrected="record-not-written", outcome=log_rings.OUTCOME_GAVE_UP, user=owner)
+    except Exception:  # pragma: no cover - failsoft-ok: recorder-self
+        pass
+
+
+def _defer(owner: Optional[str], kind: str, item: str, why: str, substitute: str) -> None:
+    try:
+        from src import orwell_retry_policy as RP
+        RP.defer_now("season-start:%s" % item.replace("_", "-"), why, kind=kind, owner=owner, item=item, substitute=substitute,
+                     reason=why)
+    except Exception:  # pragma: no cover - failsoft-ok: recorder-self
+        pass
 
 
 def get_record(owner: Optional[str]) -> Optional[dict]:
@@ -204,16 +237,23 @@ def begin_season(owner: Optional[str], *, hold: bool) -> Optional[str]:
             rec["steps"][HOUSE_HOLD]["detail"] = "held"
         else:
             rec["steps"][HOUSE_HOLD].update(status="done", detail="not-held")
-        with _LOCK:
-            owners = _load()
-            owners[_key(owner)] = rec
-            _save(owners)
+        for n in range(1, RECORD_WRITE_ATTEMPTS + 1):  # ORW-1486 (SC2): tried again at once
+            try:
+                with _LOCK:
+                    owners = _load()
+                    owners[_key(owner)] = rec
+                    _save(owners)
+                break
+            except Exception:  # failsoft-ok: tried again; the last failure is raised to the recorder below
+                if n == RECORD_WRITE_ATTEMPTS:
+                    raise
         for k, t in list(_RETRY_TASKS.items()):
             if k[0] == _key(owner):
                 t.cancel()  # an old season's pending retry must not fire into the new one
         return sid
-    except Exception as e:  # failsoft-ok
+    except Exception as e:  # failsoft-ok: the season goes on without a record, as before; ORW-1486 (SC2): recorded
         logger.warning("[season-checklist] could not begin a record for %s: %s", _key(owner), e)
+        _bookkeeping_gave_up(owner, "begin", "raised:" + type(e).__name__)
         return None
 
 
@@ -281,11 +321,13 @@ async def _already_done(owner: Optional[str], step: str) -> Optional[str]:
 
 
 def _alert(owner: Optional[str], step: str, why: str) -> None:
+    """The step spent its attempts. ORW-1486: not final any more. The engine's version stands in, the step shows `failed`, and the
+    retry list keeps a slow tail on it (`_redo_step`) until it lands or the list's own cap is reached."""
     try:
-        from src import log_rings
-        log_rings.record_soft_failure("season-start:%s-failed" % step.replace("_", "-"),
-                                      "gave up after %d attempt(s): %s" % (max_attempts(), why),
-                                      corrected="engine-version-stands", user=owner)
+        from src import orwell_retry_policy as RP
+        RP.defer_now("season-start:%s-failed" % step.replace("_", "-"),
+                     "spent %d attempt(s): %s; on the retry list" % (max_attempts(), why),
+                     kind=STEP_KIND, owner=owner, item=step, substitute="engine-version-stands", reason=why)
     except Exception:  # pragma: no cover - failsoft-ok: recorder-self
         pass
 
@@ -301,7 +343,7 @@ async def tracked(owner: Optional[str], step: str, fn: Callable[..., Awaitable[A
     ak = (_key(owner), step)
     if cur["status"] in ("done", "failed") or ak in _ACTIVE:
         return {"skipped": cur["status"]}
-    if cur["attempts"] >= max_attempts():  # attempts persist: a restart loop cannot buy extra tries
+    if cur["attempts"] >= max_attempts() and not cur.get("tail"):  # attempts persist: a restart loop cannot buy extra tries
         why = cur["reason"] or "attempts-exhausted"
         _update(owner, lambda r: _set(r, step, "failed", reason=why, next_at=None), sid)
         _alert(owner, step, why)
@@ -333,8 +375,10 @@ def _finish(owner: Optional[str], step: str, sid: str, attempts: int, ok: bool, 
         return
     why = _reason(why)
     if attempts >= max_attempts():
-        _update(owner, lambda r: _set(r, step, "failed", reason=why, next_at=None), sid)
-        _alert(owner, step, why)
+        cur = (_current(owner, sid) or {}).get("steps", {}).get(step) or {}
+        _update(owner, lambda r: _set(r, step, "failed", reason=why, next_at=None, tail=False), sid)
+        if not cur.get("tail"):  # a slow-tail run that failed is already listed; the worker backs off
+            _alert(owner, step, why)
         return
     delay = retry_delay(attempts)
     _update(owner, lambda r: _set(r, step, "owed", reason=why, next_at=time.time() + delay), sid)
@@ -361,8 +405,9 @@ def _schedule_retry(owner: Optional[str], step: str, sid: str, delay: float) -> 
                 _kick(owner, step)
         except asyncio.CancelledError:
             raise
-        except Exception as e:  # failsoft-ok
+        except Exception as e:  # failsoft-ok: ORW-1486 (SC2): listed for the retry worker
             logger.warning("[season-checklist] retry of %s for %s failed to start: %s", step, _key(owner), e)
+            _defer(owner, STEP_KIND, step, "kick-raised:" + type(e).__name__, "step-owed")
         finally:
             if _RETRY_TASKS.get((_key(owner), step)) is asyncio.current_task():
                 _RETRY_TASKS.pop((_key(owner), step), None)
@@ -384,8 +429,9 @@ def kick_owed_steps(owner: Optional[str]) -> list:
             try:
                 _kick(owner, step)
                 kicked.append(step)
-            except Exception as e:  # failsoft-ok
+            except Exception as e:  # failsoft-ok: ORW-1486 (SC2): listed for the retry worker
                 logger.warning("[season-checklist] could not start %s for %s: %s", step, _key(owner), e)
+                _defer(owner, STEP_KIND, step, "kick-raised:" + type(e).__name__, "step-owed")
     return kicked
 
 
@@ -428,6 +474,7 @@ async def resume_owner(owner: Optional[str]) -> str:
         await asyncio.sleep(delay * (2 ** i))
     if live is None:
         logger.warning("[season-checklist] engine unreachable at startup: %s left as recorded (owed steps stay owed)", _key(owner))
+        _defer(owner, RESUME_KIND, "season", "engine-unreachable", "owed-steps-wait")  # ORW-1486 (SC2): resumed by the retry worker
         return "engine-unreachable"
     if not live:
         close(owner, "no-live-season", sid)
@@ -464,9 +511,10 @@ async def resume_all() -> dict:
     for owner in owners:
         try:
             out[owner] = await resume_owner(None if owner == "default" else owner)
-        except Exception as e:  # failsoft-ok
+        except Exception as e:  # failsoft-ok: ORW-1486 (SC2): listed for the retry worker
             logger.warning("[season-checklist] resume failed for %s: %s", owner, e)
             out[owner] = "error"
+            _defer(None if owner == "default" else owner, RESUME_KIND, "season", "raised:" + type(e).__name__, "owed-steps-wait")
     if any(v not in ("none", "complete", "closed", "superseded") for v in out.values()):
         logger.info("[season-checklist] startup resume: %s", out)
     return out
@@ -539,8 +587,9 @@ def release_hold(owner: Optional[str], reason: str = "admin-release") -> dict:
             try:
                 _kick(owner, step)
                 kicked.append(step)
-            except Exception as e:  # failsoft-ok
+            except Exception as e:  # failsoft-ok: ORW-1486 (SC2): listed for the retry worker
                 logger.warning("[season-checklist] could not start %s for %s: %s", step, _key(owner), e)
+                _defer(owner, STEP_KIND, step, "kick-raised:" + type(e).__name__, "step-owed")
     try:
         from src import orwell_game_session
         orwell_game_session.publish_game_updated(owner)
@@ -548,3 +597,40 @@ def release_hold(owner: Optional[str], reason: str = "admin-release") -> dict:
         pass
     logger.info("[season-checklist] hold on %s released (%s); kicked %s", _key(owner), reason, kicked)
     return {"released": True, "owner": _key(owner), "kicked": kicked}
+
+
+# -- ORW-1486: the retry-list handlers ---------------------------------------------------------------------------------------------------
+
+async def _redo_step(owner, step, payload) -> None:
+    """The slow tail of a post-start step: done once the step is done. Otherwise it is re-opened for one more run (past the inline
+    attempts) and kicked; the next attempt sees how that run ended. A closed record (the season is over or replaced) drops the item."""
+    from src import orwell_retry_policy as RP
+    rec = get_record(owner)
+    if rec is None or rec.get("closed") or step not in rec["steps"]:
+        raise RP.Obsolete()
+    cur = rec["steps"][step]
+    if cur["status"] == "done":
+        return
+    if cur["status"] == "running" or (_key(owner), step) in _ACTIVE:
+        raise RP.RetryFailure("running")
+    if step == HOUSE_HOLD:
+        raise RP.Obsolete()  # the hold is released by its own watch or by hand, never kicked
+    _update(owner, lambda r: _set(r, step, "owed", next_at=None, tail=True), rec["sid"])
+    _kick(owner, step)
+    raise RP.RetryFailure("re-kicked")
+
+
+async def _redo_resume(owner, item, payload) -> None:
+    from src import orwell_retry_policy as RP
+    out = await resume_owner(owner)
+    if out in ("engine-unreachable",):
+        raise RP.RetryFailure(out)
+
+
+def _register_retry_handlers() -> None:
+    from src import orwell_retry_policy as RP
+    RP.register_handler(STEP_KIND, _redo_step)
+    RP.register_handler(RESUME_KIND, _redo_resume)
+
+
+_register_retry_handlers()
