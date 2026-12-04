@@ -2788,9 +2788,11 @@ def parse_authored_profile(text: str, houseguest_id: str) -> Optional[dict]:
         if _is_reasonable_name(name):
             out["name"] = name
         else:
+            # ORW-1458 / ORW-1470 (audit AU10): not a substitute. Every rostered houseguest already carries its committed name and the writer is
+            # told to KEEP it, so a refused name loses nothing: the committed name is the right answer, not a floor.
             logger.warning(
-                f"[cast-authoring] unreasonable name for {houseguest_id} ({name!r}) — "
-                "dropping so the corpus name stands")
+                f"[cast-authoring] name refused by the name check for {houseguest_id} ({name!r}) — "
+                "not forwarded; the committed name stands (the writer is told to keep it)")
 
     if isinstance(obj.get("biography"), str) and obj["biography"].strip():
         bio = obj["biography"].strip()
