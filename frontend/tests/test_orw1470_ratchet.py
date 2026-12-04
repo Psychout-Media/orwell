@@ -26,24 +26,14 @@ RETRY_HANDLERS = frozenset({"strict-retry", "doubled-cap-retry", "billing-breake
 
 # handler name (or "dynamic:<file>" when the name is a variable) -> number of call sites that keep a substitute with no later retry. May only shrink.
 BASELINE = {
-    "accepted-backfill-later": 1,                              # cast-gate: non-blocking codes other than look-missing (ORW-1479)
     "committed-roster-identity": 1,                            # authoring (ORW-1481)
     "committed-roster-vocation": 1,                            # authoring (ORW-1481)
     "dealt-closed-facet": 1,                                   # authoring (ORW-1481)
-    "deterministic-check": 1,                                  # believability judge and rewrite (ORW-1479; both calls now retried inline first)
-    "dynamic:src/orwell_portraits.py": 1,                      # _note_generation_failure's `corrected` argument (ORW-1485)
-    "engine-version-stands": 1,                                # season checklist, after 4 persisted attempts (ORW-1486)
-    "image-budget-precheck": 1,                                # portraits (ORW-1485)
     "kept-best-photo": 1,                                      # portraits: photo still failing after its one re-shoot (ORW-1456)
-    "kept-existing-photos": 1,                                 # portraits: season budget (ORW-1485)
     "kept-marked-unverified": 1,                               # portraits: photo check gave no verdict (ORW-1456)
     "left-for-backfill": 1,                                    # authoring (ORW-1483)
     "left-unauthored": 2,                                      # authoring (ORW-1481); the gate's own left-unauthored now carries an outcome and a retry-list item
     "photo-kept-unchecked": 1,                                 # portrait check timeout / exception (ORW-1456)
-    "placeholder-floor": 4,                                    # portraits whole-run crashes (ORW-1485)
-    "placeholder-fallback": 1,                                 # portraits: the default `corrected` of the generation-failure recorder (ORW-1485)
-    "portrait-shown-beat-pending|portrait-shown-beat-skipped": 1,  # portraits shown-beat (ORW-1485)
-    "seeded-brief": 1,                                         # authoring look fallback (ORW-1389, ORW-1457, ORW-1469)
     "seeded-voice-dial": 1,                                    # authoring (ORW-1481)
 }
 

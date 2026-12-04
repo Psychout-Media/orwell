@@ -16,8 +16,11 @@ from typing import Any, Callable, Iterable, NamedTuple, Optional
 logger = logging.getLogger(__name__)
 
 MODE_FINDING, MODE_COUNT = "finding", "count"
+# ORW-1285 (world first S10): a rule in `once` mode enters the FIRST check's rewrite and is only counted on the re-check, so what it finds asks for one rewrite and never, by itself, turns a reply into
+# the plain line (a reply that leaves an arrival out is still better than a bare engine line in its place).
+MODE_ONCE = "once"
 RESULT_PASS, RESULT_FINDINGS, RESULT_UNREADABLE, RESULT_INACTIVE = "pass", "findings", "state_unreadable", "inactive"
-FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character")
+FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice")
 MAX_HITS_PER_RULE = 20  # ORW-1383: the most hits one rule may contribute in one check
 MAX_REWRITE_FINDINGS = 6  # the rewrite note names at most this many sentences (the first ones, in text order)
 _MAX_VALUE_CHARS, _MAX_LIST_ITEMS = 80, 12
@@ -28,6 +31,7 @@ WHITELIST: "dict[str, tuple[str, ...]]" = {
     "presence": ("present",), "asleep": ("asleep_here",), "part-of-day": ("part_of_day",), "clock": ("part_of_day",), "bed": ("beds",), "count": ("present_count",),
     "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result"), "result": ("tool_outcome",),
     "knowledge": (), "player-voice": (), "out-of-character": (),
+    "must-voice": ("arrived", "left"),  # ORW-1285 (S10): the names the turn's world block told the narrator to voice as arriving or leaving (the block itself went to the narrator, so they are public)
 }
 PLAIN_KEYS = ("present", "part_of_day", "outcomes")  # plain_line reads these facts and no others
 
@@ -83,7 +87,7 @@ def register_rule(name: str, fact_kind: str, fn: Callable[[str, dict, "CheckCont
     if fact_kind not in FACT_KINDS:
         raise ValueError("unknown fact kind")
     if mode is not None:
-        if mode not in (MODE_FINDING, MODE_COUNT):
+        if mode not in (MODE_FINDING, MODE_COUNT, MODE_ONCE):
             raise ValueError("unknown mode")
         RULE_MODES[name] = mode
     with _lock:
@@ -95,8 +99,32 @@ def registered_rules() -> "tuple[str, ...]":
         return tuple(_RULES)
 
 
+JUDGE_REDUNDANT = frozenset({"role-claim"})  # ORW-1249 C.2: the judge owns role and outcome claims; a name-plus-role pattern cannot read a quoted joke or a true negation
+
+
 def rule_mode(name: str) -> str:
+    """The rule's mode. With the fact judge on, a rule the judge makes redundant (`role-claim`) is count-only whatever the table says."""
+    if name in JUDGE_REDUNDANT and _judge_on():
+        return MODE_COUNT
     return RULE_MODES.get(name, MODE_COUNT)
+
+
+def _judge_on() -> bool:
+    try:
+        from src.settings import get_setting
+        return bool(get_setting("game_one_check_judge", False))
+    except Exception:  # failsoft-ok: no settings, the table decides
+        return False
+
+
+def go_live_rules() -> "tuple[str, ...]":
+    """ORW-1249 C.2: the rules the verdict scores with the judge on (setting `game_one_check_go_live_rules`)."""
+    try:
+        from src.settings import get_setting
+        v = get_setting("game_one_check_go_live_rules", ["fact-judge", "scene-breaker"])
+        return tuple(str(x) for x in (v or ()) if str(x))
+    except Exception:  # failsoft-ok: the default set
+        return ("fact-judge", "scene-breaker")
 
 
 def reset_registry() -> None:
@@ -299,6 +327,16 @@ def snapshot_facts(snap: Optional[dict], ctx: Optional[CheckContext] = None) -> 
         out["evicted"] = _names([ev["evictee"]])
     if ctx is not None and ctx.tool_outcomes:
         out["tool_outcome"] = list(ctx.tool_outcomes)
+    if ctx is not None:  # ORW-1285 (S10): this turn's world block must-voice names (empty unless a world-first turn sent a block)
+        try:
+            from src import world_first_turn as _wft
+            arrived, left = _wft.must_voice_names(ctx.owner)
+            if arrived:
+                out["arrived"] = sorted(arrived)
+            if left:
+                out["left"] = sorted(left)
+        except Exception:  # failsoft-ok: no block items, no must-voice facts
+            pass
     return public_fact_all(out)
 
 
@@ -330,6 +368,12 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
     n = int(sentence_no)
     if fact_kind in ("knowledge", "player-voice", "out-of-character"):
         return _content_free(n)
+    if fact_kind == "must-voice":  # an omission: no sentence of the reply is wrong, something the game says happened is missing
+        if subject and subject in (f.get("arrived") or []):
+            return f"{subject} came into the room this turn: show them arriving, in a clause, before anything else happens."
+        if subject and subject in (f.get("left") or []):
+            return f"{subject} left the room this turn: show them going, in a clause, before anything else happens."
+        return "show every arrival and departure the THIS TURN block lists, once, before anything else happens."
     if not f:
         return _content_free(n, announced=fact_kind != "outcome")
     if fact_kind == "presence" and "present" in f:
@@ -358,7 +402,8 @@ def _validate_hit(h: Any, text: str) -> Hit:
     n, sp = h.sentence_no, h.span
     if not isinstance(n, int) or isinstance(n, bool) or n < 0:
         raise ValueError("sentence_no")
-    if not (isinstance(sp, tuple) and len(sp) == 2 and all(isinstance(x, int) and not isinstance(x, bool) for x in sp) and 0 <= sp[0] < sp[1] <= len(text)):
+    omission = h.sentence == "" and sp == (0, 0) and n == 0  # ORW-1285 (S10): a must-voice miss points at no sentence
+    if not omission and not (isinstance(sp, tuple) and len(sp) == 2 and all(isinstance(x, int) and not isinstance(x, bool) for x in sp) and 0 <= sp[0] < sp[1] <= len(text)):
         raise ValueError("span")
     if not isinstance(h.sentence, str) or not isinstance(h.key, str) or not isinstance(h.subject, str) or not isinstance(h.source, tuple):
         raise TypeError("hit fields")
@@ -371,6 +416,8 @@ def _finding(r: Rule, h: Hit, facts: dict, text: str, beat: str, mode: str, atte
     keys = (h.key,) if h.key in WHITELIST[r.fact_kind] else WHITELIST[r.fact_kind]
     fact = public_fact(r.fact_kind, {k: facts[k] for k in keys if k in facts})
     subj = h.subject.strip()[:_MAX_VALUE_CHARS] if (r.fact_kind == "presence" and h.subject.strip() and h.subject.strip() in h.sentence) else ""
+    if r.fact_kind == "must-voice" and h.subject.strip() in (fact.get("arrived") or []) + (fact.get("left") or []):
+        subj = h.subject.strip()  # ORW-1285: the name must be one the block handed over (from the frame's own projection), never free text from the rule
     return Finding(r.name, r.fact_kind, h.span, h.sentence_no, h.sentence, fact, tuple(str(x) for x in h.source) + (beat,),
                    build_correction(r.fact_kind, fact, h.sentence_no, subj), mode, int(attempt))
 
@@ -403,6 +450,8 @@ async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckR
     for r in rules:
         ran.append(r.name)
         mode = rule_mode(r.name)
+        if mode == MODE_ONCE:
+            mode = MODE_FINDING if int(attempt) == 0 else MODE_COUNT  # ORW-1285: enters the first rewrite only
         try:
             out = r.fn(text, copy.deepcopy(snap), ctx)
             if hasattr(out, "__await__"):  # S2: a rule may be async (the presence adapter awaits the wall's own predicate)
@@ -438,9 +487,14 @@ def rewrite_messages(messages: "list[dict]", draft: str, findings: "Iterable[Fin
     items = list(findings)[:(MAX_REWRITE_FINDINGS if limit is None else max(1, int(limit)))]  # S2 passes its own cap (12); the default stays
     if not items:
         raise ValueError("rewrite_messages needs at least one finding")
-    lines = " ".join(f'({i}) "{_one_line(f.sentence)}" - {_one_line(f.correction)}' for i, f in enumerate(items, 1))
-    note = ("Production note, not for the player. These sentences of your reply contradict the game: " + lines +
-            " Write the whole reply again from its first word. Keep everything else that was right. Call no tools. Do not mention this note.")
+    wrong = [f for f in items if f.sentence]
+    missing = [f for f in items if not f.sentence]  # ORW-1285 (S10): omissions name no sentence
+    lines = " ".join(f'({i}) "{_one_line(f.sentence)}" - {_one_line(f.correction)}' for i, f in enumerate(wrong, 1))
+    gaps = " ".join(f"({i}) {_one_line(f.correction)}" for i, f in enumerate(missing, 1))
+    note = ("Production note, not for the player. "
+            + (("These sentences of your reply contradict the game: " + lines + " ") if wrong else "")
+            + (("Your reply leaves out what the game says happened in the room this turn: " + gaps + " ") if missing else "")
+            + "Write the whole reply again from its first word. Keep everything else that was right. Call no tools. Do not mention this note.")
     return _flatten_tool_history(messages) + [{"role": "assistant", "content": draft}, {"role": "user", "content": note}]
 
 

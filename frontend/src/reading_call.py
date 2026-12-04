@@ -17,7 +17,11 @@ from typing import Any, Awaitable, Callable, Optional
 
 logger = logging.getLogger("orwell.reading_call")
 
+DEAL_KINDS = ("safety", "vote", "final-two", "target-other")  # ORW-1291: the closed deal kinds a pitch may name; anything else is left out and the old paths own the pitch
+SOCIAL_KINDS = ("join-alliance", "favour")  # ORW-1292: the closed social acts the engine disposes besides deals (a vote ask is a pitch with dealKind vote)
 KINDS = ("move", "talk", "pitch", "promise", "ask", "search", "call-over", "listen-in", "interrupt", "bed", "advance", "other")
+#: ORW-1294: the closed set of what a player can promise (the engine's own list, `promiseTerms.ts`); the engine re-checks every one.
+PROMISE_WHATS = ("no-nominate", "no-evict-vote", "use-veto-on", "not-use-veto-on", "final-two", "share-info")
 TOOL_NAME = "readPlayerMessage"
 #: What the call is forced to: the one tool, by name (never "required" - that would let the model pick another tool).
 TOOL_CHOICE = {"type": "function", "function": {"name": TOOL_NAME}}
@@ -65,6 +69,12 @@ def tool_schema() -> dict:
                 "ids": {"type": "array", "maxItems": 8, "items": {"type": "string"}, "description": "Houseguest ids from the roster the act is directed at; never invent one."},
                 "room": {"type": "string", "description": "A room id from the room list the act is about, when it names one."}}},
             "words": {"type": "string", "description": "The player's own phrase for this act, copied from the message."},
+            "promise": {"type": "object", "description": "Only for kind promise: what is promised and whether it is only a condition.", "properties": {
+                "what": {"type": "string", "enum": list(PROMISE_WHATS), "description": "no-nominate: will not put them up. no-evict-vote: will not vote them out. use-veto-on / not-use-veto-on: will / will not use the veto on them. final-two: will take them to the final two. share-info: will tell them what they learn."},
+                "conditional": {"type": "boolean", "description": "true when the player only says what they would do IF something happens (\"if I win, I'd keep you\"), not a commitment."},
+                "subject": {"type": "string", "description": "The houseguest it concerns when that is not who it was said to."}}, "required": ["what"]},
+            "socialKind": {"type": "string", "enum": list(SOCIAL_KINDS), "description": "For a pitch only: join-alliance when the player says yes to a houseguest who asked them into an alliance; favour when the player asks ONE houseguest to honour a favour they owe. Leave it out otherwise or when unsure."},
+            "dealKind": {"type": "string", "enum": list(DEAL_KINDS), "description": "For a pitch only, when the player clearly proposes one of these: safety (promise not to nominate or target each other), vote (a vote deal), final-two (take each other to the final two), target-other (go after a named third houseguest together). Leave it out when unsure or for any other kind."},
             "pressed": {"type": "array", "maxItems": MAX_PRESSED, "items": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "The addressed houseguest's id."},
                 "question": {"type": "string", "description": "The question they are naturally pressed to answer, in a few words, as the houseguest would hear it."}}, "required": ["id", "question"]}}},
@@ -77,6 +87,7 @@ _SYSTEM = (
     "move: the player goes to a room named in the Rooms list below, or goes to or follows a named houseguest. A statement of where the player already is, and walking up to someone only to speak to them, are not moves. Going somewhere that is not in the list (a group, a general area, a place production decides) is NOT a move: it is other. "
     "search: the player looks for a named houseguest. call-over: the player calls a named houseguest to come to them. bed: the player goes to bed, sleeps or turns in, including waiting in bed until morning or waiting until a time and then going to bed. "
     "advance: ONLY a bare request that the story carry on, with nothing to wait for or do. "
+    "For a promise, also fill the promise object: what is promised, and conditional true when it is only what the player would do IF something happens. "
     "talk: the player says something to a houseguest or the room that is not a question, a deal or a promise. ask: the player puts a question to someone, or asks for a word with them. pitch: the player proposes a deal, an alliance or a plan to someone. promise: the player commits to doing or not doing something. "
     "listen-in: only secretly listening in on others' private talk. interrupt: cutting into others' talk. "
     "A wait after speech, or staying where they are, is not an act that changes the game: the speech kind stands. "
@@ -120,7 +131,16 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
             room = t.get("room") if isinstance(t.get("room"), str) and t.get("room") in set(rooms) else None
             pressed = [{"id": q["id"], "question": str(q.get("question") or "")[:160]} for q in (p.get("pressed") if isinstance(p.get("pressed"), list) else [])
                        if isinstance(q, dict) and isinstance(q.get("id"), str) and q["id"] in roster and str(q.get("question") or "").strip()][:MAX_PRESSED]
-            out.append({"kind": p["kind"], "targets": {"ids": list(dict.fromkeys(ids)), "room": room}, "words": str(p.get("words") or "")[:MAX_WORDS], "pressed": pressed})
+            item = {"kind": p["kind"], "targets": {"ids": list(dict.fromkeys(ids)), "room": room}, "words": str(p.get("words") or "")[:MAX_WORDS], "pressed": pressed}
+            pr = p.get("promise") if isinstance(p.get("promise"), dict) else None
+            if p["kind"] == "promise" and pr and pr.get("what") in PROMISE_WHATS:  # ORW-1294: the typed promise; anything else is dropped, never passed on
+                subj = pr.get("subject") if isinstance(pr.get("subject"), str) and pr.get("subject") in roster else None
+                item["promise"] = {"what": pr["what"], "conditional": pr.get("conditional") is True, **({"subject": subj} if subj else {})}
+            if p["kind"] == "pitch" and p.get("socialKind") in SOCIAL_KINDS:
+                item["socialKind"] = p["socialKind"]  # ORW-1292
+            if p["kind"] == "pitch" and p.get("dealKind") in DEAL_KINDS:
+                item["dealKind"] = p["dealKind"]  # ORW-1291: kept only when it is one of the closed kinds
+            out.append(item)
             if len(out) >= MAX_PROPOSALS:
                 return out
     return out

@@ -2,8 +2,9 @@
 html, body { margin: 0; height: 100%; }
 body { font-family: var(--font); background: var(--surface-0); color: var(--text); font-size: 1rem; }
 a { color: var(--accent); }
-.center-card { max-width: 30rem; margin: 4rem auto; padding: 0 var(--space-4); }
-.btn-link { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+.center-card { max-width: 30rem; margin: 0 auto; padding: 4rem var(--space-4) 0; }
+.btn-link { font: inherit; color: var(--accent); background: none; border: 0; padding: 0 var(--space-2); text-decoration: underline; cursor: pointer; display: inline-flex; align-items: center; min-height: 2.75rem; min-width: 2.75rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 /* Rendered markdown (inside .md-block) and speaker chips */
 .md-block > :first-child { margin-top: 0; }
@@ -17,7 +18,7 @@ a { color: var(--accent); }
 .ow-aside { font-style: italic; color: var(--text-dim); border-left: 3px solid var(--warn); padding-left: var(--space-3); }
 .ow-speaker-line { display: block; }
 .ow-speaker-name { margin-right: 0.15rem; }
-.ow-chip { display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem; margin-right: 0.4rem; border-radius: 50%; font-size: 0.65rem; font-weight: 700; color: #fff; vertical-align: middle; background: hsl(210 45% 40%); }
+.ow-chip { display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem; margin-right: 0.4rem; border-radius: 50%; font-size: 0.7rem; font-weight: 700; color: #fff; vertical-align: middle; background: hsl(210 45% 40%); }
 .ow-hue-0 { background: hsl(0 45% 42%); } .ow-hue-1 { background: hsl(30 50% 38%); } .ow-hue-2 { background: hsl(55 45% 34%); }
 .ow-hue-3 { background: hsl(90 38% 34%); } .ow-hue-4 { background: hsl(140 38% 32%); } .ow-hue-5 { background: hsl(170 42% 32%); }
 .ow-hue-6 { background: hsl(200 48% 38%); } .ow-hue-7 { background: hsl(230 42% 46%); } .ow-hue-8 { background: hsl(260 40% 48%); }

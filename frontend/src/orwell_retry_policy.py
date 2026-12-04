@@ -72,8 +72,12 @@ RETRY_LIST_PATH = Path(DATA_DIR) / "orwell_retry_list.json"
 # drains an item a previous process left behind.
 HANDLER_MODULES: tuple = (
     "src.orwell_cast_gate",
+    "src.orwell_cast_believability",
+    "src.orwell_prewarm",  # ORW-1486: cast-warm, warm-stage, world-capture, pregame-buffer, next-season-warm, portrait-start
+    "src.orwell_season_checklist",  # ORW-1486: season-step, season-resume
     "src.orwell_cast_identity",
     "src.orwell_cast_genesis",
+    "src.orwell_photo_brief",
     "src.orwell_cast_authoring",  # ORW-1470: the authoring retry-list kinds (look-card, fit-audit)
 )
 

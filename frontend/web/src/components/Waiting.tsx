@@ -27,7 +27,7 @@ export function Waiting({ stream, conn }: { stream: LiveStream; conn: ConnState 
   const secs = Math.max(0, Math.floor((now - stream.since) / 1000));
   const quiet = conn === 'live' && now - stream.lastBeat > QUIET_MS;
   return (
-    <div className={styles.wait} role="status" data-testid="waiting" data-phase={stream.phase}>
+    <div className={styles.wait} role="status" data-testid="waiting" data-surface="waiting" data-phase={stream.phase}>
       <span className={styles.dot} aria-hidden="true" />
       <span>{waitingLabel(stream, conn)}…</span>
       <span className={styles.secs} aria-label={`${secs} seconds`}>
