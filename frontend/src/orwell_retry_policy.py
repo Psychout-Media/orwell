@@ -72,7 +72,6 @@ RETRY_LIST_PATH = Path(DATA_DIR) / "orwell_retry_list.json"
 # drains an item a previous process left behind.
 HANDLER_MODULES: tuple = (
     "src.orwell_cast_gate",
-    "src.orwell_cast_genesis",
 )
 
 _LOCK = threading.Lock()

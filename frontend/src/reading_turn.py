@@ -41,6 +41,13 @@ def clear(user=None) -> None:
             _STASH.pop(user or "default", None)
 
 
+def deal_pitch_of(res: Optional[dict]) -> Optional[bool]:
+    """Did the reading find a pitch? True/False only for a real reading (`outcome == "read"`); None for no reading or a fallback, so the engine keeps today's behaviour."""
+    if not isinstance(res, dict) or res.get("outcome") != "read":
+        return None
+    return any(isinstance(p, dict) and p.get("kind") == "pitch" for p in (res.get("proposals") or []))
+
+
 async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None, previous_reply: Optional[str] = None,
                                call: Any = None, engine: Any = None) -> Optional[dict]:
     """Make (or reuse) this message's reading. Returns the `reading_call.read` result, or None when nothing was read (flag off, no game started, a card decision open, nothing to read)."""

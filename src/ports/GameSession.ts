@@ -1347,6 +1347,8 @@ export interface MomentPromptReq {
   worldFirst?: boolean;
   /** ORW-1247 (world first): the `snapshotId` `settleWorld` returned for this turn, sent with `worldFirst`. Carried for the world block (S6); ignored while the engine builds none. */
   snapshotId?: string;
+  /** ORW-1291 (TC-3.3, behind ORWELL_READING_CALL): the reading call's verdict on whether the player pitched a deal this turn. `false` => the narration view carries no `dealConsent` (the narrator is told what a pitch would get only on a turn that has one). Absent/true => byte-identical. */
+  dealPitch?: boolean;
   /** ORW-1336 / ORW-1335: the player's own message this turn (never the narration), so the brief can say who it is aimed at and who it asks about. Presentation only; absent => byte-identical. */
   playerLine?: string;
   /** ORW-1336: the story's previous reply, to find the one houseguest who spoke last (the "you" of a two-person exchange). Read only with `playerLine`. */
