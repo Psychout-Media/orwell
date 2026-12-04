@@ -196,7 +196,7 @@ function CeremonyStep({ pending }: { pending: Pending }) {
     }
   };
   return (
-    <section className={styles.card} data-testid="ceremony-step" data-kind="ceremony-step" aria-label={ceremonyTitle(cer.kind)}>
+    <section className={styles.card} data-testid="ceremony-step" data-surface="ceremony-step" data-kind="ceremony-step" aria-label={ceremonyTitle(cer.kind)}>
       <div className={styles.head}>
         <strong>
           {ceremonyTitle(cer.kind)}
@@ -253,13 +253,13 @@ function Card({ pending, onDismiss }: { pending: Pending; onDismiss: () => void 
 
   if (state === 'done') {
     return (
-      <section className={styles.card} data-testid="decision-card" data-done="true">
+      <section className={styles.card} data-testid="decision-card" data-surface="decision-card" data-done="true">
         <strong>Locked in.</strong>
       </section>
     );
   }
   return (
-    <section className={`${styles.card} ${risky ? styles.risk : ''}`} data-testid="decision-card" data-kind={pending.kind} aria-label={title(pending)}>
+    <section className={`${styles.card} ${risky ? styles.risk : ''}`} data-testid="decision-card" data-surface="decision-card" data-kind={pending.kind} aria-label={title(pending)}>
       <div className={styles.head}>
         <strong>{title(pending)}</strong>
         {risky ? <span className={styles.badge}>Binding. No taking it back.</span> : null}
