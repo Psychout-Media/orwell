@@ -23,13 +23,10 @@ UNVOICED_BELT_MARKER = "unvoiced"
 REMOVAL_SITES_COUNTED = (
     "screen_presence_wall", "_confession_guard", "_knowledge_wall_guard",
     "_player_voice_guard", "_screen_role_claims_core", "_emit_guarded_scene (comp-repeat)",
+    "every other guard that calls guard_cuts.record_cut (refusal, fourth-wall, recital, leak-scrub, inline-planning, orphan-continuation, replay-round, replay-prefix, predisplay-withhold, "
+    "predisplay-drop, speaker-turn-seam, aside-screen, headcount-wall, engine-count-wall, wrong-tally-sentence, early-claim-sentence, scene-breaker and the outcome guards)",
 )
-REMOVAL_SITES_NOT_COUNTED = (
-    "_scrub_game_leak", "_scrub_inline_planning_leak", "_orphan_continuation_split", "_replays_shown (replay guard)",
-    "_withhold_leading_refusal", "_strip_fourth_wall", "_strip_leading_recital", "screen_streamed_scene_break",
-    "drop_early_claim_sentences", "screen_headcount_wall", "_pre_emission_outcome_guard", "_turn_seam_apply",
-    "split_at_first_conflict (pre-display withhold)", "_aside_matches (aside screen)",
-)
+REMOVAL_SITES_NOT_COUNTED: tuple = ()  # ORW-1271: every removal site now feeds `sentencesCut` (the six above at their own site, the rest through `guard_cuts.record_cut`)
 
 
 def strict_count(v: Any) -> int | None:

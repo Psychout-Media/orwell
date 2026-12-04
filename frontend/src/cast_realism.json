@@ -1729,6 +1729,16 @@
   ]
  },
  "garment-nouns": [
+  "earring",
+  "hoop",
+  "pin",
+  "brooch",
+  "anorak",
+  "roper",
+  "moccasin",
+  "mule",
+  "brogue",
+  "espadrille",
   "shirt",
   "tee",
   "t-shirt",
@@ -1912,6 +1922,7 @@
    "shacket"
   ],
   "outer": [
+   "anorak",
    "jacket",
    "coat",
    "blazer",
@@ -1954,6 +1965,11 @@
    "bodysuit"
   ],
   "shoes": [
+   "roper",
+   "moccasin",
+   "mule",
+   "brogue",
+   "espadrille",
    "boots",
    "boot",
    "sneakers",
@@ -1983,6 +1999,10 @@
    "sunhat"
   ],
   "jewelry": [
+   "earring",
+   "hoop",
+   "pin",
+   "brooch",
    "necklace",
    "chain",
    "earrings",
@@ -2017,6 +2037,8 @@
   ]
  },
  "_garment-groups-note": "wardrobe-multi: a piece that names garments from two different groups AND joins them ('a vest over a polo', 'sneakers with a gold chain', 'jeans and a scarf') is two things, not one. A belt-or-scarf-group word alone with a garment (jeans with a plain belt) is allowed.",
+ "_garment-parts-note": "ORW-1389: a garment word used as a material or style word right before another garment word or one of these parts (a knit beanie, a fleece collar, a sweater vest) names one garment, not two.",
+ "garment-parts": ["collar", "hood", "lining", "trim", "cuff", "cuffs", "sleeve", "sleeves", "panel", "pocket", "pockets", "zip", "zipper", "patch", "band", "brim", "yoke", "hem"],
  "garment-joiners": [
   "over",
   "with",
