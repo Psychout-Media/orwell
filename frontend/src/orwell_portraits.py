@@ -3349,8 +3349,13 @@ async def generate_and_store(prompts: list, user: Optional[str], *, record_beats
         from src import orwell_photo_brief as _PB
         if _PB.brief_enabled(user) and isinstance(prompts, list) and prompts:
             prompts = await _PB.apply_briefs(prompts, user)
-    except Exception as e:  # failsoft-ok: best-effort-enrichment (the engine's own prompts stand)
+    except Exception as e:  # failsoft-ok: the engine's own prompts stand; ORW-1484 (PB9): recorded and the cast listed so the briefs are authored again, never a log line alone
         logger.info("[portraits] photo briefs skipped: %s", type(e).__name__)
+        try:
+            from src import orwell_photo_brief as _PB2
+            _PB2.list_unbriefed(user, "photo-brief:caller", f"the brief step could not be run: {type(e).__name__}")
+        except Exception:  # failsoft-ok: the recorder's own WARN carried it
+            pass
     if not isinstance(prompts, list) or not prompts:
         return {"generated": 0, "skipped": 0, "total": 0}
 
