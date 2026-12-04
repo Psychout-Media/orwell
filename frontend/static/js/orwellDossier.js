@@ -71,11 +71,16 @@
         #orwell-dossier { width: min(360px, 92vw); }
         /* ORW-437: the kit's viewport re-clamp measures the window's max-content width. The 100%-wide photo contributes nothing to it, so a short
            dossier measured ~240 px and was shrunk to that, leaving a 216 px photo. The head holds the window's own width, so the photo keeps it. */
+        /* ORW-1466: the card may use the viewport's height (the kit still caps the window to the room it has). */
+        #orwell-dossier .ow-body { max-height: min(88vh, 860px); max-height: min(88dvh, 860px); }
         #orwell-dossier .od-head { display: flex; flex-direction: column; align-items: stretch; gap: .5rem; margin-bottom: .5rem; min-width: calc(min(360px, 92vw) - 40px); max-width: 100%; box-sizing: border-box; }
         /* ORW-359: the photo is shown large, full width, square, above the name. When a photo
            exists it is a button that opens the full-size viewer (no right-click needed). */
         #orwell-dossier .od-portrait {
-          display: block; width: 100%; max-width: 320px; aspect-ratio: 1 / 1; box-sizing: border-box;
+          display: block; width: 100%; max-width: 320px; aspect-ratio: 1 / 1;
+          /* ORW-1466: on a short viewport (a TV at page zoom) the square photo took the whole card and pushed the biography under the fold;
+             it never takes more than ~38% of the viewport height, so the name, the status and the first lines of biography always show. */
+          max-width: min(320px, 38vh); max-width: min(320px, 38dvh); box-sizing: border-box;
           border-radius: 10px; overflow: hidden; padding: 0; margin: 0 auto 0 0; position: relative;
           border: 1px solid var(--border, #355a66); background: rgba(255,255,255,.05);
         }
