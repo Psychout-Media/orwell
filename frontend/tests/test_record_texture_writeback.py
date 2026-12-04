@@ -99,7 +99,7 @@ def _wire(monkeypatch, *, setting, brief=True, msg_id="m1", engine_reply=None):
     oe._NOTED_MESSAGE_ID.clear()
     if msg_id:
         oe.stash_noted_message_id("u", msg_id)
-    calls = {"llm": 0, "record": []}
+    calls = {"llm": 0, "record": [], "temps": []}
 
     async def wa(user=None, **kw):
         return {"room": "kitchen", "present": PRESENT, "nearby": []}
@@ -110,6 +110,7 @@ def _wire(monkeypatch, *, setting, brief=True, msg_id="m1", engine_reply=None):
 
     async def llm_call_async(**kw):
         calls["llm"] += 1
+        calls["temps"].append(kw.get("temperature"))
         return REPLY
 
     monkeypatch.setattr(oe, "whereabouts", wa)
@@ -123,19 +124,19 @@ def _wire(monkeypatch, *, setting, brief=True, msg_id="m1", engine_reply=None):
 def test_hook_is_a_strict_noop_when_the_setting_is_off(monkeypatch):
     calls, belts = _wire(monkeypatch, setting=False)
     assert run(tx.after_turn(NARR, "u", "http://x", "m", {})) == 0
-    assert calls == {"llm": 0, "record": []} and belts == []
+    assert {k: calls[k] for k in ("llm", "record")} == {"llm": 0, "record": []} and belts == []
 
 
 def test_hook_is_a_noop_when_the_show_brief_is_off(monkeypatch):
     calls, belts = _wire(monkeypatch, setting=True, brief=False)
     assert run(tx.after_turn(NARR, "u", "http://x", "m", {})) == 0
-    assert calls == {"llm": 0, "record": []} and belts == []
+    assert {k: calls[k] for k in ("llm", "record")} == {"llm": 0, "record": []} and belts == []
 
 
 def test_hook_skips_when_no_message_id_was_stashed(monkeypatch):
     calls, belts = _wire(monkeypatch, setting=True, msg_id=None)
     assert run(tx.after_turn(NARR, "u", "http://x", "m", {})) == 0
-    assert calls == {"llm": 0, "record": []} and belts == []
+    assert {k: calls[k] for k in ("llm", "record")} == {"llm": 0, "record": []} and belts == []
 
 
 @pytest.mark.parametrize("mid", ["client-msg-1", "srv-0123456789abcdef0123456789abcdef"])
@@ -143,6 +144,7 @@ def test_the_stashed_message_id_reaches_the_engine_call_and_the_belt_fires(monke
     calls, belts = _wire(monkeypatch, setting=True, msg_id=mid)
     assert run(tx.after_turn(NARR, "u", "http://x", "m", {})) == 1
     assert calls["llm"] == 1 and len(calls["record"]) == 1
+    assert calls["temps"] == [0]  # TC-5.8 criterion 1 (this hook): ONE recorder call per shown reply, at temperature 0
     assert calls["record"][0][0] == mid and calls["record"][0][2] == "u"
     assert belts == [("u", "record-texture")]
 
