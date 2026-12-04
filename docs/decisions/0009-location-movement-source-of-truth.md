@@ -118,7 +118,7 @@ snapshot skew:
   in `_pending_barrier_directive`) minimizes impossible claims at the source. A next-turn re-ground
   (the beat-signature checkpoint) survives ONLY as a supplementary belt to stop the model *repeating*
   an error — **never** as the player-facing fix, because a later correction leaves the original
-  conflict visible in the transcript (the constraint above forbids that).
+  conflict visible in the transcript (the constraint above forbids that). *(ORW-1263: this next-turn re-ground is retired by 0023 step 5 once TC-4.8 ships; 0023 restates this ruling 2, "scrubbed/regenerated, never corrected on a later turn".)*
 - **D4 — Pin the dual-map contract (ADR 0005).** Make explicit that `presence` is the **open**,
   player-facing/narratable occupancy (the gadget + narration + the D2 fold bind here) and
   `presenceBase` is the **closed**, calibration-neutral occupancy (seeded society pairing binds here).
