@@ -1,4 +1,4 @@
-"""World first, slice S0 (ORW-1247 / TC-2.2): the setting ORWELL_WORLD_FIRST (off by default), the per-turn opt-in carried to the engine, and no felt minutes under the setting.
+"""World first, slice S0 (ORW-1247 / TC-2.2): the setting ORWELL_WORLD_FIRST (on by default since the turn contract was accepted), the per-turn opt-in carried to the engine, and no felt minutes under the setting.
 Invented names only; no model is called."""
 import asyncio
 import importlib
