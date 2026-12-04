@@ -13,7 +13,7 @@ export function RoomStrip() {
   if (!w || !w.room) return null;
   const present = w.present ?? [];
   return (
-    <section className={styles.strip} aria-label="Who is in the room" data-testid="room-strip">
+    <section className={styles.strip} aria-label="Who is in the room" data-testid="room-strip" data-surface="room-strip">
       <span className={styles.room}>{roomLabel(w.room, w.roomNames)}</span>
       <ul className={styles.list}>
         {present.map((p) => (
@@ -21,7 +21,7 @@ export function RoomStrip() {
             <span className={`ow-chip ow-hue-${hueFor(p.id) % 12}`} aria-hidden="true">
               {initials(p.name)}
             </span>
-            <span>{p.name}</span>
+            <span className={styles.name}>{p.name}</span>
           </li>
         ))}
         {present.length === 0 ? <li className={styles.empty}>Just you.</li> : null}

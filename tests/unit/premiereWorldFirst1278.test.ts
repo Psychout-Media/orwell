@@ -64,5 +64,11 @@ describe("TC-1.12 crit 3 (prompt level): the player's entrance comes before any 
     expect(mp.systemPrompt).toContain("THIS ARRIVAL IS THE PLAYER");
     expect(mp.systemPrompt).not.toMatch(HERE_LIST);
     expect(mp.showBrief?.text ?? "").not.toMatch(HERE_LIST);
+    // ORW-1278 crit 3, pinned in the order the narrator reads it (the front end puts the block LAST): the entrance beat comes before the first list of who is with the player.
+    const assembled = [mp.systemPrompt, mp.hardConstraints ?? "", mp.showBrief?.text ?? "", mp.worldBlock ?? ""].join("\n");
+    const beat = assembled.indexOf("THIS ARRIVAL IS THE PLAYER");
+    const firstList = assembled.search(HERE_LIST);
+    expect(beat).toBeGreaterThanOrEqual(0);
+    if (firstList >= 0) expect(firstList, "a who-is-with-you list precedes the entrance beat").toBeGreaterThan(beat);
   });
 });

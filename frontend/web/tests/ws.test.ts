@@ -255,3 +255,37 @@ describe('the outbox over the socket (F1)', () => {
     expect(useStore.getState().stream).toBeNull();
   });
 });
+
+describe('the two-window mirror (ADR 0012)', () => {
+  it("another window's turn shows here: its line, the wait, then the reply, with no Retry of someone else's line", async () => {
+    const ws = await bootLive();
+    ws.chatAck({ fromSeq: 0, headSeq: -1, hasRun: false });
+    await flush();
+    ws.recv({ t: 'state', ch: 'state', d: { beatSeq: 4, reason: 'run-started' } }); // no runId: not yet registered
+    ws.chatAck({ fromSeq: 0, headSeq: 0, hasRun: true, runId: 'peer-1', running: true });
+    ws.event(0, { type: 'user_message', id: 'u7', seq: 1, clientMsgId: 'c-peer', role: 'user', content: 'Sent from the other window' });
+    ws.event(1, { type: 'keepalive' });
+    let st = useStore.getState();
+    expect(st.rows.filter((r) => r.role === 'user').map((r) => [r.text, r.state])).toEqual([['Sent from the other window', 'sent']]);
+    expect(st.stream?.phase).toBe('checking');
+    ws.event(2, { delta: 'The other window gets its answer.' });
+    ws.event(3, { type: 'message_saved', id: 'a7' });
+    ws.event(4, { done: true, runId: 'peer-1' });
+    await flush();
+    st = useStore.getState();
+    expect(st.rows.map((r) => r.text)).toEqual(['Welcome to the house.', 'Sent from the other window', 'The other window gets its answer.']);
+    expect(st.rows.some((r) => r.state === 'failed')).toBe(false);
+  });
+
+  it("a production cue from the other window never shows as a line, and its failed run marks nothing here", async () => {
+    const ws = await bootLive();
+    ws.chatAck({ fromSeq: 0, headSeq: 0, hasRun: true, runId: 'peer-2', running: true });
+    ws.event(0, { type: 'user_message', id: 'u8', seq: 1, clientMsgId: 'c-cue', role: 'user', content: '(Production cue — the player locked in their decision on the card.)' });
+    ws.event(1, { event: 'error', error: 'boom' });
+    ws.event(2, { done: true, runId: 'peer-2' });
+    await flush();
+    const st = useStore.getState();
+    expect(st.rows.filter((r) => r.role === 'user')).toEqual([]);
+    expect(st.stream).toBeNull();
+  });
+});

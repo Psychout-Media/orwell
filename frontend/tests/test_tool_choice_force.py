@@ -747,3 +747,9 @@ def test_orw142_bl007_block_computes_its_own_turn_tool_names():
     assert "_turn_tool_names_force" not in block
     assert "tool_events" in block
     assert "_forced_tool_choice_for_whereabouts(" in block
+
+
+@pytest.fixture(autouse=True)
+def _orw1297_world_first_off(monkeypatch):
+    """ORW-1297 slice 2: under world first the schedule moves the weekly beats and these narrator-advance belts stand down (pinned in test_orw1297_s2_belts_stand_down.py). This file pins the belt itself, so it runs with world first off."""
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")

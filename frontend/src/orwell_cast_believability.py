@@ -43,7 +43,8 @@ def judge_messages(cards: list, candidates: dict) -> list:
     system = ("You are the casting director of a reality show checking that every person is believable as a whole person. " + JUDGE_RULE
               + ' Reply with STRICT JSON only: {"flagged": [{"id": "...", "reason": "one short line", "pick": "one of that person\'s candidates, or empty"}]}, '
               'or {"flagged": []}.')
-    return [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(people, ensure_ascii=False)}]
+    from src.orwell_prompt_check import guard_messages  # ORW-1476
+    return guard_messages([{"role": "system", "content": system}, {"role": "user", "content": json.dumps(people, ensure_ascii=False)}], "cast-believability")
 
 
 def parse_verdict(text, valid_ids: set, candidates: dict) -> Optional[dict]:

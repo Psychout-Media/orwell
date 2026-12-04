@@ -37,7 +37,7 @@ export function Composer() {
   return (
     <>
       {notice ? (
-        <div className={styles.notice} role="status" data-testid="notice">
+        <div className={styles.notice} role="status" data-testid="notice" data-surface="notice">
           <span>{notice}</span>
           <button
             type="button"
@@ -49,7 +49,7 @@ export function Composer() {
           </button>
         </div>
       ) : null}
-      <form className={styles.form} onSubmit={submit}>
+      <form className={styles.form} onSubmit={submit} data-surface="composer">
         <textarea
           className={styles.input}
           aria-label="Say or do something"

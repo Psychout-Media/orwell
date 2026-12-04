@@ -89,14 +89,19 @@ def measure(path: Path) -> dict:
     return asyncio.run(measure_async(path))
 
 
-async def measure_async(path: Path, baseline: Optional[str] = None) -> dict:
+async def measure_async(path: Path, baseline: Optional[str] = None, score: "Optional[tuple[str, ...]]" = None) -> dict:
+    """`score` (ORW-1249 C.2): when given, only these rules count toward caught and false positives (the rules that would act at go-live);
+    every rule's catches and false positives stay in `by_rule`, and the others are listed in `counted_beside`. None scores every rule."""
     doc = json.loads(path.read_text(encoding="utf-8"))
     boards = {b["id"]: b for b in doc["boards"]}
     out = {"set": path.name, "must_catch": 0, "caught": 0, "keep": 0, "false_positives": 0,
            "by_rule": {}, "missed_ids": [], "flagged_keep_ids": []}
+    if score is not None:
+        out["scored_rules"] = sorted(score)
     by_rule: "dict[str, Counter]" = {}
     for s in doc["sentences"]:
-        rules = await judge_async(s["text"], boards[s["board"]], baseline)
+        all_rules = await judge_async(s["text"], boards[s["board"]], baseline)
+        rules = all_rules if score is None else [r for r in all_rules if r in score]
         must = s["label"] == "must_catch"
         out["must_catch" if must else "keep"] += 1
         if must:
@@ -106,9 +111,11 @@ async def measure_async(path: Path, baseline: Optional[str] = None) -> dict:
         elif rules:
             out["false_positives"] += 1
             out["flagged_keep_ids"].append(s["id"])
-        for r in rules:
+        for r in all_rules:
             by_rule.setdefault(r, Counter())["catch" if must else "fp"] += 1
     out["by_rule"] = {r: dict(c) for r, c in sorted(by_rule.items())}
+    if score is not None:
+        out["counted_beside"] = {r: c for r, c in out["by_rule"].items() if r not in score}
     return out
 
 
