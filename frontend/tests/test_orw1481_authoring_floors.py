@@ -57,7 +57,9 @@ def _author(replies, npc=None, **kw):
 
 
 def _listed():
-    return [(f["kind"], f["item"]) for f in RP.open_faults()]
+    # ORW-1483 lists a card whose look still lacks wardrobe / onCamera / photoHair (reason look-missing; these stubs never author the look stage). That is its own
+    # item, asserted in test_orw1483_persisted_authoring_retries.py; every other listed item is still compared exactly.
+    return [(f["kind"], f["item"]) for f in RP.open_faults() if f["reason"] != "look-missing"]
 
 
 # -- the pure parts --------------------------------------------------------------------------------------------------------------------
