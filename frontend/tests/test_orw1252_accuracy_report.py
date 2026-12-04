@@ -142,7 +142,7 @@ def test_the_report_says_how_many_removal_sites_are_counted():
     r = ledger.accuracy_report("nobody")
     assert r["removalSitesCounted"] == len(ledger.REMOVAL_SITES_COUNTED)
     assert r["removalSitesKnown"] == len(ledger.REMOVAL_SITES_COUNTED) + len(ledger.REMOVAL_SITES_NOT_COUNTED)
-    assert r["removalSitesKnown"] > r["removalSitesCounted"]
+    assert r["removalSitesKnown"] >= r["removalSitesCounted"]  # ORW-1271: every site is counted now, so the two are equal
     assert r["sentencesCutNote"] == "counted at %d of %d known removal sites" % (r["removalSitesCounted"], r["removalSitesKnown"])
     assert not set(ledger.REMOVAL_SITES_COUNTED) & set(ledger.REMOVAL_SITES_NOT_COUNTED)
 
@@ -329,3 +329,17 @@ def test_check_exits_voiced_counts_what_it_was_handed_and_what_the_reply_missed(
     r = ledger.accuracy_report("p")
     assert (r["exitsHanded"], r["exitsUnvoiced"]) == (2, 1)
     assert (r["midTalkDepartures"], r["midTalkUnvoiced"]) == (1, 0) and r["midTalkVoicedRate"] == 1.0
+
+
+def test_every_guard_that_records_a_cut_feeds_the_sentence_count_once():
+    """ORW-1271 (TC-0.12): a guard cut recorded through `guard_cuts.record_cut` adds its sentences to the turn row's `sentencesCut` (one count, never two), a rewrite and a whole-draft line add none, and the
+    guards that count at their own site are not counted a second time."""
+    from src import guard_cuts
+    guard_cuts.record_cut("refusal", "I cannot do that. Sorry about it.", "p")                        # two sentences
+    guard_cuts.record_cut("fourth-wall", "Cut.", "p")                                                # one
+    guard_cuts.record_cut("outcome-guard", "A draft that was replaced.", "p", rewrite=True)          # a rewrite: not a removal from a shown reply
+    guard_cuts.record_cut("one-check", "Whole draft swapped.", "p", turn=False)                      # the check's whole-draft line: not counted
+    guard_cuts.record_cut("player-voice", "Counted at its own site. Not here.", "p")                 # counts itself with note_guard_sample, so not again here
+    _turn()
+    row = ledger.get_recent("p")[0]
+    assert row["sentencesCut"] == 3 and row["cutsByGuard"] == {"refusal": 2, "fourth-wall": 1}, row

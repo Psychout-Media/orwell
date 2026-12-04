@@ -171,6 +171,24 @@ def ledger_snapshot(owner=None, session=None) -> Dict[str, dict]:
     return {r: {"cuts": v[0], "chars": v[1]} for r, v in sorted(out.items())}
 
 
+# ORW-1271 (TC-0.12): these guards already feed `sentencesCut` themselves (`orwell_sync_ledger.note_guard_sample` at their own site, with the exact sentence count); every other guard that calls `record_cut`
+# is counted here, so the one cut ledger and the sentence count can never disagree about which guard cut. A rewrite (the draft was replaced before anything was shown) and the check's whole-draft lines
+# (`turn=False`) are not removals from a shown reply and are never counted.
+_SENTENCES_COUNTED_AT_SITE = frozenset({"presence-wall", "invented-confession", "knowledge-wall", "role-claim", "player-voice", "comp-repeat"})
+_SENTENCE_END = __import__("re").compile(r"[.!?]+[\"')\]]*(?:\s+|$)")
+
+
+def _count_sentences(owner, guard: str, text, chars: int) -> None:
+    """Feed one removal into the turn row's `sentencesCut`: the number of sentences in the removed text (at least one). Never raises."""
+    try:
+        t = str(text or "").strip()
+        n = max(1, len(_SENTENCE_END.findall(t))) if t else 1
+        from src import orwell_sync_ledger as _led
+        _led.note_guard_sample(owner, guard, "cut", n, int(chars))
+    except Exception:  # failsoft-ok: a count never breaks the reply it describes
+        pass
+
+
 def record_cut(guard_id: str, text: str, owner=None, *, corrected: Optional[str] = None, chars: Optional[int] = None,
                round_no=None, turn_id=None, rewrite: bool = False, session=None, turn: bool = True) -> None:
     """Record one guard cut: guard id, sentence hash, chars removed. Never logs the text. Never raises. `turn=False` (the one check's ledger lines: a draft that was replaced whole, not a cut) writes the ledger and the counts but adds nothing to the turn's cut totals, so it can never trip the heavy-cut re-voice."""
@@ -193,6 +211,8 @@ def record_cut(guard_id: str, text: str, owner=None, *, corrected: Optional[str]
                 _last_guard[sentence_hash(text)] = gid
                 if "?" in str(text or ""):
                     _question_cut[_key(owner)] = time.monotonic()
+        if turn and not rewrite and gid not in _SENTENCES_COUNTED_AT_SITE:
+            _count_sentences(owner, gid, text, n_chars)  # ORW-1271 (TC-0.12): every other guard's removed sentences feed the turn row's `sentencesCut` here, once
         from src import log_rings
         log_rings.record_soft_failure(f"guard:cut:{gid}", f"guard={gid} sha={sentence_hash(text)} chars={n_chars}", corrected=corrected, user=owner)
     except Exception:  # failsoft-ok: the audit record must never break the reply it describes
