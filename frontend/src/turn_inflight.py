@@ -21,8 +21,38 @@ _warned_unreadable = False
 _ADMIT_TTL_S = 15.0                 # an admitted turn that never registers (it failed first) stops counting after this long
 
 
+def _instance() -> str:
+    """ORW-1475: set (ORWELL_FE_INSTANCE) when two front ends share one data dir during an in-place update: each writes its OWN count file, so neither overwrites the other's."""
+    raw = os.environ.get("ORWELL_FE_INSTANCE", "").strip()
+    return "".join(c for c in raw if c.isalnum() or c in "-_")[:32]
+
+
 def signal_path() -> str:
-    return os.path.join(os.environ.get("ORWELL_INFLIGHT_DIR") or DATA_DIR, SIGNAL_NAME)
+    name = SIGNAL_NAME + (("." + _instance()) if _instance() else "")
+    return os.path.join(os.environ.get("ORWELL_INFLIGHT_DIR") or DATA_DIR, name)
+
+
+def read_total_in_dir(directory: str) -> Optional[int]:
+    """The sum of every front end's count in `directory` (the plain file and each `turns-in-flight.<instance>`), or None when none is readable. What the updater and the switch read."""
+    total, seen = 0, False
+    try:
+        names = [n for n in os.listdir(directory) if n == SIGNAL_NAME or (n.startswith(SIGNAL_NAME + ".") and ".tmp" not in n)]
+    except OSError:
+        return None
+    for n in names:
+        try:
+            with open(os.path.join(directory, n), "r", encoding="utf-8") as fh:
+                total += max(0, int(fh.read(32).strip() or "0"))
+                seen = True
+        except (OSError, ValueError):
+            return None   # an unreadable count is "unknown", never "0": the caller waits or retries
+    return total if seen else None
+
+
+def current_total() -> int:
+    """This process's own count right now (turn streams, admissions and after-reply work)."""
+    with _lock:
+        return _total_locked()
 
 
 def hold_path() -> str:
@@ -56,6 +86,23 @@ def hold_until(now: Optional[float] = None) -> Optional[float]:
                 return None
             return until
     return None
+
+
+def hold_retry_ms() -> int:
+    """How long the page should wait before re-sending a refused turn. The updater's hold file may carry `retry_ms=<ms>` (an in-place switch is over in well under a second, so it asks for 500);
+    absent or malformed: HOLD_RETRY_AFTER_MS. Clamped to 500..5000 (the page clamps the same way)."""
+    try:
+        with open(hold_path(), "r", encoding="utf-8") as fh:
+            text = fh.read(256)
+    except OSError:
+        return HOLD_RETRY_AFTER_MS
+    for line in text.splitlines():
+        if line.startswith("retry_ms="):
+            try:
+                return min(5000, max(500, int(line[9:].strip())))
+            except ValueError:
+                return HOLD_RETRY_AFTER_MS
+    return HOLD_RETRY_AFTER_MS
 
 
 # A turn that passed the hold check is counted as in flight from that moment until its stream registers in the registry below, so there is no gap in which the updater reads

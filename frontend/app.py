@@ -225,6 +225,7 @@ if AUTH_ENABLED:
         # sends every other caller to require_admin; owner ids, ages, counts and machine words, never game or cast content.
         "/api/admin/season-holds",
         "/api/admin/provider-credit",
+        "/api/admin/fe-state",   # ORW-1475: standby/promoted + turns in flight, for the update's slot manager (direct loopback only, else admin)
         # ORW-1470: casting steps still open (substitute in place, retry pending or gave up), for the doctor. Direct loopback only, else require_admin; kinds, ids and counts.
         "/api/admin/cast-open-faults",
         # ORW-396: the client failure beacon (POST) promises "always 204": it must work logged-out (login page / expired session).
@@ -1237,6 +1238,20 @@ async def _startup_event():
     except Exception as _e:
         logger.warning("DeepSeek endpoint seed skipped (fail-open): %s", _e)
     webhook_manager.set_loop(asyncio.get_running_loop())
+    from src import fe_standby as _fe_standby
+    if _fe_standby.standby_enabled():
+        # ORW-1475: a standby front end (the new build, waiting beside the live one) does none of the once-per-system startup work until it is promoted.
+        _fe_standby.STATE.standby = True
+        app.state._startup_tasks = getattr(app.state, "_startup_tasks", [])
+        app.state._fe_promote_task = asyncio.create_task(_fe_standby.watch_promote(_startup_activate))
+        logger.info("Application started in STANDBY (waiting for the promote flag %s)", _fe_standby.promote_flag_path())
+        return
+    await _startup_activate()
+
+
+async def _startup_activate():
+    """The startup work that must run in exactly one process: a normal boot runs it at once; a standby front end runs it when it is promoted (ORW-1475)."""
+    global upload_cleanup_task
     # Wipe any leftover incognito sessions from previous process — they're
     # ephemeral by design and must not survive a restart.
     try:
@@ -1599,6 +1614,9 @@ async def _shutdown_event():
         _bsp_shutdown.save_now()
     except Exception:  # failsoft-ok: best-effort durability
         pass
+    _promote_task = getattr(app.state, "_fe_promote_task", None)   # ORW-1475: a standby that was never promoted stops waiting
+    if _promote_task is not None and not _promote_task.done():
+        _promote_task.cancel()
     if upload_cleanup_task:
         upload_cleanup_task.cancel()
         try:
