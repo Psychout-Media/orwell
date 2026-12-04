@@ -57,10 +57,13 @@ function fieldText(card: RealismCard, field: string, firstItem: boolean): string
   return "";
 }
 
+const FABRIC_DYED_RE = /\b(hand|tie|garment|piece|vat|indigo|yarn)-dyed\b/gi;
+
 /** The values of one kind a card carries ([] when none). */
 export function tagKind(kindId: string, card: RealismCard): string[] {
   const kind = CAST_REALISM.kinds[kindId]!;
-  const text = fieldText(card, kind.field, kind.scope === "first-item");
+  // ORW-1389: a hand-dyed scarf is a scarf, not a hair colour (mirrors orwell_cast_realism._FABRIC_DYED_RE)
+  const text = fieldText(card, kind.field, kind.scope === "first-item").replace(FABRIC_DYED_RE, "$1dyed");
   if (text.trim() === "") return [];
   if (kind.rule === "rules") {
     for (const rule of kind.rules ?? []) {
@@ -140,11 +143,27 @@ export function isGarment(item: string): boolean {
 }
 
 /** The garment groups a single wardrobe piece names; two groups in one piece means it is two things. */
-export function garmentGroups(item: string): string[] {
-  return Object.entries(CAST_REALISM["garment-groups"]).filter(([, nouns]) => nouns.some((n) => new RegExp(`\\b${esc(n).replace(/ /g, "[ -]")}s?\\b`, "i").test(item))).map(([g]) => g);
+export function garmentGroups(item: string, skipModifiers = false): string[] {
+  return Object.entries(CAST_REALISM["garment-groups"]).filter(([, nouns]) => nouns.some((n) => {
+    const re = new RegExp(`\\b${esc(n).replace(/ /g, "[ -]")}s?\\b`, "gi");
+    for (let m = re.exec(item); m !== null; m = re.exec(item)) {
+      if (!skipModifiers || !modifierHit(item, m.index + m[0].length)) return true;
+    }
+    return false;
+  })).map(([g]) => g);
+}
+/** ORW-1389: a garment word used as a material or style word right before another garment word or a garment part ("knit beanie",
+ *  "fleece collar", "sweater vest") names one garment, not two (mirrors orwell_cast_realism._modifier_hit). */
+function modifierHit(item: string, end: number): boolean {
+  const m = /^[ -]([a-z]+)/.exec(item.slice(end).toLowerCase());
+  if (!m) return false;
+  const t = CAST_REALISM as unknown as { "garment-nouns": string[]; "garment-groups": Record<string, string[]>; "garment-parts"?: string[] };
+  const nouns = new Set<string>([...t["garment-nouns"], ...Object.values(t["garment-groups"]).flat(), ...(t["garment-parts"] ?? [])]);
+  const nxt = m[1]!;
+  return nouns.has(nxt) || nouns.has(nxt.replace(/s+$/, ""));
 }
 export function isMultiGarment(item: string): boolean {
-  const groups = garmentGroups(item).filter((g) => g !== "belt-scarf");
+  const groups = garmentGroups(item, true).filter((g) => g !== "belt-scarf");
   if (groups.length < 2) return false;
   return new RegExp(`\\b(?:${CAST_REALISM["garment-joiners"].map(esc).join("|")})\\b|,`, "i").test(item);
 }
