@@ -18,17 +18,31 @@ describe("the Show Brief's RIGHT NOW section is there in every part of day (play
     for (let i = 0; i < 400 && p.live.timeOfDay === undefined; i++) g.turn();
     const ids = p.house.npcs.map((n) => n.id);
     const seen: Record<string, { turns: number; shown: number }> = {};
+    const skipped = { asleep: 0, slipped: 0 };
     for (let turn = 0; turn < 300; turn++) {
       g.turn();
       const room = s.whereabouts()?.room, part = p.live.timeOfDay;
-      const awake = (s as unknown as { awakeNow(): Set<string> | undefined }).awakeNow(), at = (s as unknown as { presence: Map<string, string> }).presence;
-      if (!room || !part || !ids.some((i) => at.get(i) === room && (awake?.has(i) ?? true))) continue; // a whole-house gathering (a ceremony) seats people outside the room map: that is a scene, not routine texture
-      for (const id of ids) p.live.routines = { ...(p.live.routines ?? {}), [id]: [{ slot: part, place: room, action: "stretching", company: "alone", strength: 1, source: "authored" }] };
+      const here = (s.whereabouts()?.present ?? []).filter((x) => !(x as { outOfEarshot?: boolean }).outOfEarshot); // awake, in the room and within earshot (the brief's own set)
+      if (!room || !part || here.length === 0) continue; // a whole-house gathering (a ceremony) seats people outside the room map: that is a scene, not routine texture
+      // The player is awake: a player who is asleep sees nothing, so the brief is meant to say nothing (routinePickNow).
+      const sa = s as unknown as { awakeNow(): Set<string> | null; routinePickNow(id: string): { slot: string; place: string; source: string } | undefined };
+      if (!(sa.awakeNow()?.has("player") ?? true)) { skipped.asleep++; continue; }
+      // ADD a routine for this part and room, and lead the slot with it (never replace or remove: the save check forbids a houseguest's routines ever shrinking, sessionCore.routines).
+      // The engine picks ONE routine per houseguest for the part of day: authored first, then the strongest, so an injected routine must outrank the ones it added on earlier turns in other rooms.
+      for (const id of ids) {
+        const mine = (p.live.routines?.[id] ?? []) as Array<{ slot: string; place: string; action: string; strength: number }>;
+        const own = mine.find((r) => r.slot === part && r.place === room && r.action === "stretching");
+        if (own) own.strength = 1_000_000 + turn;
+        else p.live.routines = { ...(p.live.routines ?? {}), [id]: [...mine, { slot: part, place: room, action: "stretching", company: "alone", strength: 1_000_000 + turn, source: "authored" }] };
+      }
+      // The brief's precondition: an awake houseguest in earshot whose routine the ENGINE says is for this part and this room now (a habit it says has slipped on the block or at a low mood is never stated).
+      if (!here.some((h) => { const pk = sa.routinePickNow(h.id); return pk !== undefined && pk.source === "authored" && pk.slot === part && pk.place === room; })) { skipped.slipped++; continue; }
       const c = (seen[part] ??= { turns: 0, shown: 0 });
       c.turns++;
       if (/RIGHT NOW, what they are doing/.test(s.getMomentPrompt({ brief: {} }).showBrief?.text ?? "")) c.shown++;
     }
     expect(Object.keys(seen).sort(), "the season played through more than the afternoon").toEqual(expect.arrayContaining(["afternoon", "evening", "morning"]));
-    for (const [part, c] of Object.entries(seen)) expect(c.shown, `${part}: shown on ${c.shown} of ${c.turns} turns with an awake houseguest in the room`).toBe(c.turns);
+    expect(Object.values(seen).reduce((n, c) => n + c.turns, 0), "non-vacuous: many turns met the precondition").toBeGreaterThan(60);
+    for (const [part, c] of Object.entries(seen)) expect(c.shown, `${part}: shown on ${c.shown} of ${c.turns} turns with an awake houseguest whose routine is for this part and room (skipped: ${JSON.stringify(skipped)})`).toBe(c.turns);
   }, 240000);
 });
