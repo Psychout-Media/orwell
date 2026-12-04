@@ -1893,6 +1893,103 @@ def _arrival_unvoiced(narration: str, name: str) -> bool:
     return True
 
 
+# ORW-963: an open pitch or offer the engine hands the narrator (a standing deal offer, a vote pitch, an alliance pitch) need not be voiced the turn it appears, but it should be
+# voiced soon. Each one is counted once, when it first appears, and followed for OFFER_VOICE_WINDOW replies: named with an offer cue in one of them => voiced; never => unvoiced.
+# A count for the season report only (the ORW-1273 voiced share); nothing is re-grounded and the player sees nothing different.
+OFFER_VOICE_WINDOW = 3
+_OFFERS_FOLLOWED: dict = {}  # runway key -> {item key: {"kind", "names", "left"}}
+_OFFERS_SEEN: dict = {}  # runway key -> item keys already counted (so a standing offer is counted once, not once per turn)
+_OFFERS_SEEN_CAP = 400
+_OFFER_CUE_RE = re.compile(
+    r"\b(?:deal|offer(?:s|ed|ing)?|pitch(?:es|ed|ing)?|allian(?:ce|ces)|vote(?:s|d)?|voting|favou?r(?:s)?|owe(?:s|d)?|terms|promis(?:e|es|ed|ing)|work(?:ing)?\s+together|"
+    r"on\s+(?:my|our|your)\s+side|keep\s+(?:you|each\s+other)|safe(?:ty)?|protect|in\s+on|let\s+you\s+in|team\s+up|final\s+(?:two|three|four|\d))\b", re.IGNORECASE)
+
+
+def _open_offer_items(game_state, status) -> list:
+    """ORW-963: (item key, kind, [names to look for]) for each open pitch or offer on the turn's own reads: `openDealOffer` and `openVotePitch` (the state read) and
+    `alliancePitches` (the status read the framing already makes). Vault-free views; names only."""
+    out = []
+    gs = game_state if isinstance(game_state, dict) else {}
+    for field in ("openDealOffer", "openVotePitch"):
+        o = gs.get(field)
+        if not isinstance(o, dict):
+            continue
+        frm = o.get("from") if isinstance(o.get("from"), dict) else {}
+        name = str(frm.get("name") or "").strip()
+        if not name:
+            continue
+        kind = "vote-pitch" if (field == "openVotePitch" or str(o.get("kind") or "") == "vote") else "deal-offer"
+        key = str(o.get("id") or f"{field}:{frm.get('id') or name}:{o.get('kind')}:{o.get('madeWeek')}")
+        out.append((key, kind, [name]))
+    st = status if isinstance(status, dict) else {}
+    for a in (st.get("alliancePitches") or []):
+        if not isinstance(a, dict) or not a.get("id"):
+            continue
+        names = [str(m.get("name") or "").strip() for m in (a.get("members") or []) if isinstance(m, dict)]
+        names = [n for n in names if n] + ([str(a.get("name")).strip()] if a.get("name") else [])
+        if names:
+            out.append(("alliance:" + str(a["id"]), "alliance-pitch", names))
+    return out
+
+
+def note_offers_for_voicing(user, game_state, status) -> None:
+    """ORW-963: framing time. Each open pitch or offer seen for the first time starts being followed (counted `offers-opened`). Best-effort; never raises."""
+    try:
+        k = _desync_key(user)
+        seen = _OFFERS_SEEN.setdefault(k, set())
+        followed = _OFFERS_FOLLOWED.setdefault(k, {})
+        for key, kind, names in _open_offer_items(game_state, status):
+            if key in seen:
+                continue
+            if len(seen) >= _OFFERS_SEEN_CAP:
+                seen.clear()
+            seen.add(key)
+            followed[key] = {"kind": kind, "names": names, "left": OFFER_VOICE_WINDOW}
+            _note_counter(user, "offers-opened", 1)
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:note_offers_for_voicing:1", _fs_exc)
+
+
+def _offer_voiced(narration: str, names) -> bool:
+    """ORW-963: true when a sentence of the reply names the houseguest (or the alliance) together with an offer cue (deal, pitch, vote, favor, keep you safe...), in the same
+    sentence or the next."""
+    sents = [x for x in re.split(r"(?<=[.!?])\s+|\n+", narration or "") if x.strip()]
+    parts = set()
+    for n in names or []:
+        low = (n or "").lower()
+        parts.add(low)
+        parts.update(p for p in re.split(r"\s+", low) if len(p) >= 3)
+    parts.discard("")
+    for i, sent in enumerate(sents):
+        if any(p in sent.lower() for p in parts) and _OFFER_CUE_RE.search(sent + " " + (sents[i + 1] if i + 1 < len(sents) else "")):
+            return True
+    return False
+
+
+def check_offers_voiced(user, narration: str) -> None:
+    """ORW-963: post-turn. A followed pitch or offer named with an offer cue in this reply is `offers-voiced`; one not voiced within OFFER_VOICE_WINDOW replies is `offers-unvoiced`
+    (and `offers-unvoiced:<kind>`). Never rewrites the reply; never raises."""
+    try:
+        if not narration:
+            return
+        followed = _OFFERS_FOLLOWED.get(_desync_key(user))
+        if not followed:
+            return
+        for key in list(followed):
+            item = followed[key]
+            if _offer_voiced(narration, item["names"]):
+                _note_counter(user, "offers-voiced", 1)
+                followed.pop(key, None)
+                continue
+            item["left"] -= 1
+            if item["left"] <= 0:
+                _note_counter(user, "offers-unvoiced", 1)
+                _note_counter(user, "offers-unvoiced:" + item["kind"], 1)
+                followed.pop(key, None)
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:check_offers_voiced:1", _fs_exc)
+
+
 def check_exits_voiced(user, narration: str) -> None:
     """ORW-1160: post-turn. Each handed-over departure the reply did not voice is re-grounded into the next turn (one line, the exact houseguest, where to and why when the engine said). Never rewrites the reply; never raises."""
     try:
@@ -4744,6 +4841,7 @@ async def record_post_turn_desync_check(user, narration: str, this_turn_progress
             _note_belt(user, "ceremony-unvoiced-reground")
             logger.warning("[orwell] committed ceremony beat %r was not voiced in the narration - re-grounding next turn for user=%s", _cnote["label"], user)
         check_exits_voiced(user, narration)  # ORW-1160: a departure the engine handed over that the reply did not voice
+        check_offers_voiced(user, narration)  # ORW-963: an open pitch or offer not voiced within a few replies (a count only)
         after = await _capture_beat_signature(user)
         before = _LAST_BEAT_SIG.get(_dkey)
         if not before or not after:
@@ -11320,12 +11418,14 @@ async def apply_game_framing(
         # comp/eviction) and pin it to bringing the player to THAT decision. The engine is the
         # source of truth; the fiction must not advance past an unresolved player pending. Best-
         # effort / fail-open: any hiccup must not break the turn.
+        _status_for_offers = None  # ORW-963: the same status read, kept for the offer-voicing count below (no extra read)
         try:
             # F-PY-4 (perf audit): the pending-barrier read is per-turn framing — bound it to the
             # tight framing timeout (via wait_for, no signature change) so a hung engine skips the
             # barrier fast (fail-open) rather than stalling the turn on gameStatus's 30s default.
             _status = await asyncio.wait_for(
                 orwell_engine.game_status(user=user), orwell_engine._FRAMING_TIMEOUT)
+            _status_for_offers = _status
             _barrier = _pending_barrier_directive((_status or {}).get("pending")) if isinstance(_status, dict) else None
             if _barrier:
                 gm_prompt = gm_prompt + "\n\n" + _barrier
@@ -11377,6 +11477,7 @@ async def apply_game_framing(
             logger.warning("[orwell] player-search framing skipped for user=%s: %s", _gkey, e)
         # ORW-1160: remember each departure from the player's room the engine hands the narrator this turn, so the reply can be checked for voicing it. Best-effort / fail-open.
         note_exits_for_voicing(user, game_state.get("whereabouts"))
+        note_offers_for_voicing(user, game_state, _status_for_offers)  # ORW-963: each open pitch or offer, followed for a few replies (a count only)
         # ORW-473: the player walked in on a private talk this turn - each houseguest's reaction comes from their own sheet (engine-chosen); the narrator voices it. Best-effort / fail-open.
         try:
             _walk = _walked_in_directive(game_state.get("walkedIn"))
