@@ -1251,6 +1251,18 @@ def setup_orwell_routes() -> APIRouter:
             _warn_throttled("moment", f"[orwell] moment failed: {detail}")
             return JSONResponse(status_code=502, content={"error": f"engine unreachable: {detail}"})
 
+    @router.post("/admin/reading-corpus")
+    async def orwell_admin_reading_corpus(request: Request, limit: int = 0):
+        """ORW-1289 (TC-3.1 criteria 2 and 4): ADMIN-GATED. Runs the real model through the reading call over the labelled corpus INSIDE this app (its own model, endpoint and auth). Returns counts and
+        latencies only (no message text, no key). 200 real calls: run once."""
+        from core.middleware import require_admin
+        require_admin(request)
+        from src.reading_corpus_run import run
+        try:
+            return await run(max(0, min(int(limit), 500)))
+        except Exception as e:  # failsoft-ok: an admin diagnostic; the reason is returned, nothing else changes
+            return JSONResponse(status_code=500, content={"error": type(e).__name__})
+
     @router.get("/status")
     async def orwell_status(request: Request):
         """Vault-free public ceremony status for the status panel (week/phase/HOH/nominees/veto).

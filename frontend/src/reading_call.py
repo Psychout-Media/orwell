@@ -28,6 +28,17 @@ MAX_PRESSED = 6
 DEFAULT_TIMEOUT_S = 6.0
 
 
+def _why(e: BaseException) -> str:
+    """Status and a short detail for a failed call, so a failure says why (ORW-1289). Links are blanked and the text is cut; headers and keys are never part of an exception text here."""
+    code = getattr(e, "status_code", None)
+    detail = getattr(e, "detail", None)
+    if code is None and detail is None:
+        return ""
+    import re
+    d = re.sub(r"https?://\S+", "<url>", str(detail or ""))[:160]
+    return f" status={code} detail={d!r}"
+
+
 def enabled() -> bool:
     """On only under the world-first path (ORW-1247) AND its own setting (`ORWELL_READING_CALL`, off by default until the dev corpus run passes the gate); the old paths run unchanged otherwise."""
     from src.settings import reading_call_enabled, world_first_enabled
@@ -125,7 +136,7 @@ async def read(text: str, *, call: Callable[..., Awaitable[list]], roster: dict,
         _count(user, "reading-ms", max(1, int((time.monotonic() - t0) * 1000)))
         return {"proposals": fallback(text), "outcome": "fallback:timeout", "latencyMs": (time.monotonic() - t0) * 1000.0}
     except Exception as e:  # failsoft-ok: logged and counted; the turn proceeds as a plain talk and nothing is committed
-        logger.warning("[reading-call] failed (%s): the turn proceeds as talk", type(e).__name__)
+        logger.warning("[reading-call] failed (%s%s): the turn proceeds as talk", type(e).__name__, _why(e))
         _count(user, "reading-fallback")
         _count(user, "reading-ms", max(1, int((time.monotonic() - t0) * 1000)))
         return {"proposals": fallback(text), "outcome": "fallback:error", "latencyMs": (time.monotonic() - t0) * 1000.0}
