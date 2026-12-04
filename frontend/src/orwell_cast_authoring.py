@@ -40,6 +40,8 @@ except Exception:  # pragma: no cover
         def debug(self, *a, **k): pass
     logger = _L()
 
+from src import log_rings
+from src import orwell_retry_policy as RP  # ORW-1470 / ORW-1480: the one failure policy (retry until right, then record)
 from src import orwell_cast_rules as R  # ORW-956: the one table of rules the prompt and the checks are built from
 from src.orwell_cast_gate import BIO_ASK_CHARS  # ORW-952: the prompt states the length the gate checks
 
@@ -3130,11 +3132,8 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
     async def _call_with_retries(npc: dict, hid: str):
         """Issue the authoring call(s) for one NPC and return its parsed profile (or None).
 
-        Layered, bounded, fail-soft recovery for the live failure modes:
-          1. first call;
-          2. #1057 — EMPTY or TRUNCATED visible body ⇒ re-issue (up to `_EMPTY_TRUNCATED_RETRIES`,
-             small backoff) asking for the COMPLETE object (the dominant burst-truncation failure);
-          3. #1002 — a NON-empty body with NO parseable JSON (genuine prose) ⇒ ONE strict-JSON reparse.
+        ORW-1480: the recovery ladder is the shared retry policy (`src/orwell_retry_policy.run_with_retry`): every failure shape (a raised call, a stalled stream, an EMPTY or
+        TRUNCATED body (#1057), prose with NO JSON (#1002)) is tried again at once and then after growing waits, each retry asking for what the shape needs.
 
         Returns ``(profile_or_None, last_text, call_error)`` where ``call_error`` is the message of a
         provider EXCEPTION on ANY attempt that left no usable profile (RC6 S6c: `_call_with_retries`
@@ -3147,70 +3146,44 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
         failure class for the exception path."""
         # T0-6: every lane's prompt gets its NPC's dealt hand + the cast-wide taken-list.
         messages = build_authoring_messages(npc, taken=_taken_for(hid), hand=hand_by_id.get(hid))
-        _spend_attempt(ukey, hid)  # M1-10: every real provider call spends from the season budget
-        call_error = None  # RC6 S6c: the message of the last provider EXCEPTION (None ⇒ every call returned)
-        try:
-            text = await llm_fn(messages)
-        except AuthoringDeadline as e:
-            # ORW-438: the ceiling cancelled a stalled call. ONE immediate retry on a fresh request (a new connection),
-            # spending from the same per-houseguest attempt budget; a second stall falls to the floor as before.
-            logger.warning(f"[cast-authoring] llm stalled for {hid}: {e} - retrying once on a fresh connection")
-            if _given_up(ukey, hid):
-                return None, "", str(e)
-            _spend_attempt(ukey, hid)
+        # ORW-1480 (AU1-AU5): the whole ladder is the shared policy. A raised call (transport / provider frame), a stalled stream (AuthoringDeadline), an empty or truncated body
+        # (finish=length lands here too) and prose with no JSON are each tried again: at once, then after growing jittered waits, inside the inline budget. Each retry carries
+        # the instruction for the shape that failed (the complete object / JSON only); every real call spends from the season budget (M1-10) and the loop stops at it. The
+        # concurrency slot is handed back during a wait. A card still failing goes on the persisted retry list (the same item the gate uses) and the floor stands for now.
+        state = {"text": "", "err": None, "shape": None}
+
+        async def _ask(note):
+            _spend_attempt(ukey, hid)  # M1-10: every real provider call spends from the season budget
+            extra: list = []
+            if state["shape"] in ("empty", "truncated"):
+                extra = [{"role": "user", "content": _TRUNCATION_RETRY}]
+            elif state["shape"] == "no_json":
+                extra = [{"role": "user", "content": _STRICT_RETRY}]
+            if state["shape"] in ("empty", "truncated"):
+                _trial["truncated_retries"] += 1
             try:
-                text = await llm_fn(messages)
-            except Exception as e2:
-                logger.warning(f"[cast-authoring] llm failed for {hid} after the stall retry: {e2}")
-                return None, "", str(e2)
-        except Exception as e:  # the model can fail for one houseguest; carry on
-            logger.warning(f"[cast-authoring] llm failed for {hid}: {e}")
-            return None, "", str(e)  # a raised call with NO completion body — never a misroute
-        profile = parse_authored_profile(text or "", hid)
-        # #1057: retry on EMPTY / TRUNCATED visible body — the provider returned nothing usable because the
-        # body was empty or the object was clipped mid-stream (burst truncation), NOT because it emitted
-        # prose instead of JSON. Re-issue asking for the complete object; reasoning is already OFF and the
-        # roomy _AUTHOR_MIN_OUTPUT_TOKENS floor is applied in `_resolve_llm_fn`.
-        attempt = 0
-        while profile is None and _classify_visible_body(text or "") in ("empty", "truncated") \
-                and attempt < _EMPTY_TRUNCATED_RETRIES and not _given_up(ukey, hid):
-            attempt += 1
-            shape = _classify_visible_body(text or "")
-            logger.info(
-                f"[cast-authoring] {shape} visible body for {hid} (attempt {attempt}/"
-                f"{_EMPTY_TRUNCATED_RETRIES}) — re-issuing for the complete object")
-            if _RETRY_BACKOFF_SECONDS:
-                # M1-10: EXPONENTIAL backoff (0.4 → 0.8 → 1.6 …) — a struggling provider gets
-                # air between attempts instead of a same-second hammer (audit A11).
-                await asyncio.sleep(_RETRY_BACKOFF_SECONDS * (2 ** (attempt - 1)))
-            _spend_attempt(ukey, hid)
-            _trial["truncated_retries"] += 1
+                text = await llm_fn(messages + extra)
+            except Exception as e:  # recorded below by the policy; the message is kept for the caller's tally
+                state["err"], state["shape"] = str(e), None
+                raise
+            state["err"], state["text"] = None, text or ""
+            prof = parse_authored_profile(text or "", hid)
+            state["shape"] = None if prof is not None else _classify_visible_body(text or "")
+            return {"profile": prof, "retry": prof is None and state["shape"] in ("empty", "truncated", "no_json")}  # JSON that parsed but fell below the quality floor is NOT a call failure: no retry
+
+        async def _slot_sleep(seconds: float):
+            sem.release()  # a wait never holds one of the concurrency slots
             try:
-                text = await llm_fn(messages + [{"role": "user", "content": _TRUNCATION_RETRY}])
-            except Exception as e:
-                logger.warning(f"[cast-authoring] llm empty/truncated retry failed for {hid}: {e}")
-                call_error = str(e)  # RC6 S6c: a raised retry is a call failure, not the prior empty body
-                break
-            profile = parse_authored_profile(text or "", hid)
-        # #1002: one-shot reparse retry — a NON-empty body with NO JSON object at all (genuine prose).
-        # Distinct from the empty/truncated case above; only fires when there WAS a full body to reparse.
-        if profile is None and _classify_visible_body(text or "") == "no_json" \
-                and not _given_up(ukey, hid):
-            logger.info(
-                f"[cast-authoring] no JSON in reply for {hid} — retrying once with a "
-                "strict JSON-only instruction")
-            _spend_attempt(ukey, hid)
-            try:
-                text = await llm_fn(messages + [{"role": "user", "content": _STRICT_RETRY}])
-            except Exception as e:
-                logger.warning(f"[cast-authoring] llm retry failed for {hid}: {e}")
-                call_error = str(e)  # RC6 S6c: a raised retry is a call failure, not the prior body
-            else:
-                profile = parse_authored_profile(text or "", hid)
-        # RC6 S6c: report the exception whenever ANY attempt raised without yielding a usable profile —
-        # a raised retry is preserved even after a prior completion (a completion then a timeout is a
-        # call failure, never the prior empty body's misroute). None ⇒ every attempt returned.
-        return profile, (text or ""), call_error
+                await RP._default_sleep(seconds)
+            finally:
+                await sem.acquire()
+
+        out = await RP.run_with_retry(
+            _ask, step="cast-authoring:call", check=lambda v: (state["shape"] or "no-usable-profile") if v["retry"] else None,
+            owner=user, item=hid, defer=RP.Defer(kind=_gate.UNAUTHORED_KIND, owner=user, item=hid, substitute="seeded-floor"),
+            give_up_if=lambda: _given_up(ukey, hid), sleep=_slot_sleep)
+        profile = out.value["profile"] if out.ok else None
+        return profile, state["text"], (state["err"] if profile is None else None)
 
     async def _write_with_retries(profile: dict, hid: str):
         """#1057: commit one profile through the SERIALIZED single-flight write-back, retrying a transient
@@ -3887,22 +3860,30 @@ async def _resolve_llm_fn(owner: Optional[str], *, prefix: str = "utility",
     # ADR 0010: the background-authoring reasoning + output budget (admin-overridable). Fail-open.
     _policy = None
     _max_tokens = 0
-    try:
-        from src.token_policy import resolve_token_policy
-        from src.settings import get_setting as _gs
-        _policy = resolve_token_policy("background-authoring", {
-            "reasoning_budget": _gs("reasoning_budget", {}),
-            "max_tokens_budget": _gs("max_tokens_budget", {}),
-        })
-        # #1002: APPLY the per-class output cap (raised to a comfortable floor in token_policy) as the
-        # call's max_tokens — a full authored JSON profile must fit even on a reasoning model that counts
-        # reasoning+visible against the same budget. Without this the call ran with no positive cap.
-        _mt = _policy.get("max_tokens") if isinstance(_policy, dict) else None
-        if isinstance(_mt, int) and not isinstance(_mt, bool) and _mt > 0:
-            _max_tokens = _mt
-    except Exception:
-        _policy = None
-        _max_tokens = 0
+    _pol_err: Optional[BaseException] = None
+    for _pol_try in range(2):  # ORW-1480 (AU9): the sizing policy is asked twice; a second failure is recorded, not swallowed
+        try:
+            from src.token_policy import resolve_token_policy
+            from src.settings import get_setting as _gs
+            _policy = resolve_token_policy("background-authoring", {
+                "reasoning_budget": _gs("reasoning_budget", {}),
+                "max_tokens_budget": _gs("max_tokens_budget", {}),
+            })
+            # #1002: APPLY the per-class output cap (raised to a comfortable floor in token_policy) as the
+            # call's max_tokens — a full authored JSON profile must fit even on a reasoning model that counts
+            # reasoning+visible against the same budget. Without this the call ran with no positive cap.
+            _mt = _policy.get("max_tokens") if isinstance(_policy, dict) else None
+            if isinstance(_mt, int) and not isinstance(_mt, bool) and _mt > 0:
+                _max_tokens = _mt
+            _pol_err = None
+            break
+        except Exception as _pe:  # failsoft-ok: asked once more; a second failure is recorded just below
+            _policy, _max_tokens, _pol_err = None, 0, _pe
+    if _pol_err is not None:
+        try:
+            log_rings.record_soft_failure("cast-authoring:token-policy", RP._exc_reason(_pol_err), corrected=None, outcome=log_rings.OUTCOME_GAVE_UP, user=owner)
+        except Exception:  # failsoft-ok: the recorder's own WARN carried it
+            pass
 
     # #1044 — the SECOND root cause (the live 0/15 that survived the #1007 budget raise): the resolved
     # `background-authoring` policy turns reasoning ON (effort "low") on a reasoning model. On
@@ -4021,8 +4002,11 @@ async def _resolve_llm_fn(owner: Optional[str], *, prefix: str = "utility",
                     cost_estimated=_usage.get("cost_estimated"), model=_usage.get("model"),
                     cache_miss_tokens=_usage.get("cache_miss_tokens"),
                 )
-            except Exception:
-                pass
+            except Exception as _le:  # ORW-1480 (AU9): the spend entry could not be written; recorded (the card's call itself is fine), never silent
+                try:
+                    log_rings.record_soft_failure("cast-authoring:cost-ledger", RP._exc_reason(_le), corrected=None, outcome=log_rings.OUTCOME_GAVE_UP, user=owner)
+                except Exception:  # failsoft-ok: the recorder's own WARN carried it
+                    pass
         if _error_frame is not None:
             # ORW-437 (review of #2668): an error frame mid-stream means everything before it is a partial response (a
             # cut-off summary would be stored as the day's memory); `_fn` turns it into a raised failure.
@@ -4211,7 +4195,11 @@ async def run_authoring(cast: list[dict], owner: Optional[str],
     Under the STRICT enrichment policy a missing model is LOUD (an ERROR + a failure-ledger entry,
     never a silent floor); under `soft` the legacy silent no-op stands byte-identical."""
     begin_authoring_run(owner)  # ORW-260: a fresh run re-evaluates from clean (and supersedes any older run still in flight)
-    llm_fn = await resolve_authoring_llm_fn(owner)
+    # ORW-1480 (AU7): a resolver that raised used to end the run (and turn the house-entry gate off); one that found no model was taken as final. Both are asked again (at once, then after a growing wait)
+    # before "no model" is decided; only when it is still missing does the strict path below latch the loud pre-finalize gate.
+    _res = await RP.run_with_retry(lambda _note: resolve_authoring_llm_fn(owner), step="cast-authoring:no-model", owner=owner, item="resolve",
+                                   immediate_retries=1, backoff_retries=1, budget_s=15.0)
+    llm_fn = _res.value if _res.ok else None
     if llm_fn is None:
         try:
             from src import enrichment_policy

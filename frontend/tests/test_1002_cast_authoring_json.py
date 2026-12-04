@@ -17,6 +17,7 @@ import json
 
 from conftest import _run
 from src import orwell_cast_authoring as A
+from src import orwell_retry_policy as RP
 
 pytestmark = pytest.mark.usefixtures("non_game_text_routing")  # ORW-287: pins the OpenRouter payload shape (non-game build)
 
@@ -250,7 +251,7 @@ def test_prose_reply_triggers_one_retry_then_logs_no_json_no_op():
         n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
 
     assert n == 0
-    assert calls["n"] == 2, "expected exactly one retry (two model calls total)"
+    assert calls["n"] == 1 + RP.IMMEDIATE_RETRIES + RP.BACKOFF_RETRIES, "ORW-1480: the ladder retries the prose reply through the shared policy (at once, then after growing waits)"
     if sink.available:
         text = sink.text.lower()
         assert "no json found" in text, "the no-JSON no-op must be logged distinctly"
