@@ -560,8 +560,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-    name: fe-unit (${{ matrix.shard }}/2)
+        shard: [1, 2, 3]
+    name: fe-unit (${{ matrix.shard }}/3)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -574,7 +574,7 @@ jobs:
         env:
           ORWELL_SKIP_GUARD: "1"   # A41: fail the lane if the skip count rises above frontend/tests/skip_ceiling.json
           ORWELL_SKIP_LANE: unit
-          ORWELL_CI_SHARD: ${{ matrix.shard }}/2
+          ORWELL_CI_SHARD: ${{ matrix.shard }}/3
           # ORW-218: front-end coverage on every shard (pytest-cov, branch; config in frontend/pyproject.toml [tool.coverage]). One data file per shard,
           # covdata/fe-shard<i>, merged from the xdist workers by pytest-cov; the `fe-coverage` job combines both and enforces frontend/coverage_floor.json.
           COVERAGE_FILE: covdata/fe-shard${{ matrix.shard }}
@@ -592,7 +592,7 @@ jobs:
       # ORW-413: py_compile of the front end and the ES-module syntax check of every static/js file moved to the `fast-checks` job (ci/fast-checks.sh), where they fail in a minute.
 
   # ── Front-end coverage gate (ORW-218) ───────────────────────────────────────────
-  # Mirrors the engine `coverage` job: the two fe-unit shards each upload their coverage data (`fe-coverage-data-<i>`); this job combines them into ONE
+  # Mirrors the engine `coverage` job: the three fe-unit shards each upload their coverage data (`fe-coverage-data-<i>`); this job combines them into ONE
   # measurement and runs ci/check-fe-coverage.py against the per-directory line + branch floors in frontend/coverage_floor.json. It fails below a floor and
   # prints "ratchet up: raise ..." when a directory is 2+ points above its floor (raise the floor in the same PR; floors only go up).
   fe-coverage:
@@ -610,14 +610,14 @@ jobs:
           pattern: fe-coverage-data-*
           path: frontend/covdata
           merge-multiple: true
-      - name: both shards' data must be present
+      - name: all three shards' data must be present
         run: |
           ls frontend/covdata | sed 's/^/  /'
-          for i in 1 2; do ls frontend/covdata/fe-shard$i >/dev/null || { echo "::error::no coverage data from fe-unit shard $i"; exit 1; }; done
+          for i in 1 2 3; do ls frontend/covdata/fe-shard$i >/dev/null || { echo "::error::no coverage data from fe-unit shard $i"; exit 1; }; done
       - name: combine the shards and check the floors
         run: |
           cd frontend
-          python3 -m coverage combine covdata/fe-shard1 covdata/fe-shard2
+          python3 -m coverage combine covdata/fe-shard1 covdata/fe-shard2 covdata/fe-shard3
           python3 -m coverage json -o ../fe-coverage.json
           python3 -m coverage report --skip-covered --format=total
           python3 ../ci/check-fe-coverage.py ../fe-coverage.json coverage_floor.json | tee ../fe-coverage.txt
