@@ -643,6 +643,15 @@ def world_first_startup_line() -> str:
     return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
 
 
+def reground_withheld_enabled() -> bool:
+    """ORW-1308 (TC-4.8): the storyteller is never told in the next turn that it got the last one wrong. When on, the queued next-turn correction notes (the RE-GROUND family) are still queued and logged, and drained as always, but
+    NOT added to the prompt: the belt `desync-reground-withheld` counts them instead of `desync-reground-voiced`. Its OWN setting, OFF by default: it is the card's removal gate (one dev season with notes logged but not sent shows no rise in
+    the wrong-fact rate, TC-0.11, against the season before), and the code that queues the notes goes only after that gate passes. ``ORWELL_REGROUND_WITHHELD=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_REGROUND_WITHHELD", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
 def reading_call_enabled() -> bool:
     """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, OFF by default and separate from world first: it goes live only in its own change, after the corpus run on dev
     passes the 98 percent gate. ``ORWELL_READING_CALL=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
