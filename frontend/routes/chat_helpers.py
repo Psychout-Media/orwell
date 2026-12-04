@@ -9076,29 +9076,40 @@ def _note_engine_count_hold(user, bad, c: dict) -> None:
 _PREMIERE_COUNT_KINDS = ("empty", "asleep", "asleep-only", "room-gathered")  # ORW-1175: + the circle's ring count
 
 
-async def screen_headcount_wall(user, text: str) -> str:
+async def screen_headcount_wall(user, text: str, state_in: Optional[dict] = None, report: Optional[list] = None) -> str:
     """ORW-205 — the same-turn headcount wall for one streamed chunk: `text` with every sentence whose
     stated headcount the engine's live entrance count contradicts DROPPED (delimiters preserved for the
     rest, the same `[.!?\\n]` split the presence wall uses, so `_mirror_wall_drop` can mirror it). Cheap hot
     path: no headcount statement anywhere ⇒ `text` verbatim with no engine read; otherwise ONE
     `premiereIntros` read for the chunk. ORW-376: outside the entrances/toast the same wall checks a stated
     room / house / vote count against the engine's `whereabouts.counts` (ONE read, player included).
-    Fail-open: any hiccup returns `text` unchanged."""
+    Fail-open: any hiccup returns `text` unchanged.
+    ORW-1249 (one check, counts): `state_in` is the check's game-state snapshot (its `premiere.entrance` and `whereabouts.counts` stand in for the two reads: nothing is read) and `report`
+    a list that receives each contradicted sentence as (offset, sentence, kind): nothing is dropped, noted, ledgered or re-grounded, and `text` comes back whole."""
     try:
         _rn = turn_room_names(user)  # ORW-466: "the Galley is empty" is a room claim too (no engine read)
         # ORW-1377: the cheap pre-filter reads the OLD (wide) claims so a sentence the narrowed predicate lets through is still COUNTED (`engine-count-narrowed`); the same engine read as before
         if not text or not text.strip() or _turn_is_casting() or not (_headcount_claims(text) or _engine_count_claims(text, _rn, narrow=False)):
             return text
-        ent = await _live_headcount_entrance(user)
+        _snap = state_in if isinstance(state_in, dict) else None
+        ent = _headcount_entrance(_snap.get("premiere")) if _snap is not None else await _live_headcount_entrance(user)
+        _counts_now = (lambda: _engine_counts_of(_snap.get("whereabouts"))) if _snap is not None else None
         counts = None
         if ent is None:
-            counts = await _live_engine_counts(user)
+            counts = _counts_now() if _counts_now else await _live_engine_counts(user)
             if counts is None:
                 return text
         elif any(c.kind in _PREMIERE_COUNT_KINDS for c in _engine_count_claims(text, _rn)):
-            counts = await _live_engine_counts(user)
-        kept = []
+            counts = _counts_now() if _counts_now else await _live_engine_counts(user)
+        kept, _off = [], 0
         for part in re.split(r"(?<=[.!?\n])", text):
+            _at, _off = _off, _off + len(part)
+            if report is not None:  # ORW-1249: report each contradicted sentence; drop, note and ledger nothing
+                _bad = (_headcount_mismatch(part, ent) if ent is not None else None) or _engine_count_mismatch(part, counts, ([c for c in _engine_count_claims(part, _rn) if c.kind in _PREMIERE_COUNT_KINDS] if ent is not None else None), user=None)  # no user: the narrowed-reading ledger count is not written from the check
+                if _bad is not None and part.strip():
+                    report.append((_at, part, "headcount" if (ent is not None and _headcount_mismatch(part, ent) is not None) else "engine-count"))
+                kept.append(part)
+                continue
             if ent is not None:
                 bad = _headcount_mismatch(part, ent)
                 if bad is not None:
