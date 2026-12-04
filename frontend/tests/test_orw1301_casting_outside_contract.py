@@ -92,7 +92,7 @@ def _drive(monkeypatch, *, model_events, extraction_reply="", last_user="My name
     return deltas, recorded, forbidden
 
 
-_SETTINGS_ON = {"game_hold_until_checked": True, "game_one_check": True, "game_one_check_judge": True}
+_SETTINGS_ON = {"game_hold_until_checked": True, "game_one_check": True}
 _NARRATION = 'data: {"delta": "The producer smiles. Tell me who you are outside the house."}\n\n'
 
 
