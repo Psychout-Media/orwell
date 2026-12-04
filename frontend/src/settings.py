@@ -57,6 +57,10 @@ DEFAULT_SETTINGS = {
     "game_one_check_judge": False,
     "game_one_check_judge_timeout_s": 2.0,
     "game_one_check_judge_max_rewrite_rate": 0.05,
+    # ORW-1249 C.2 (the Coordinator 2026-12-04): with the judge on, the rules that would ACT at go-live, and the only rules the C.2 verdict scores
+    # (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule stays count-only and is reported beside the score. This names the
+    # set; it promotes nothing by itself (promotion follows the verdict, in its own change). `role-claim` is never promoted while the judge is on.
+    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker"],
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
     # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
     "act_first_enabled": True,
