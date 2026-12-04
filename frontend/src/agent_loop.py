@@ -8852,7 +8852,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     # role cue is untouched. Fail-open. The stripped units are mirrored into the raw round buffer whole (`role_drops`).
     screened, role_drops = clean, ()
     try:
-        if chat_helpers is not None:
+        if chat_helpers is not None and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("role-claim")):  # ORW-1249 S8: a promoted rule judges role claims in the check
             screened, role_drops = await chat_helpers.screen_role_claims_ex(owner, clean)
     except Exception:
         screened, role_drops = clean, ()
@@ -8868,7 +8868,9 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     try:
         from src import orwell_comp_repeat as _cr
         await _cr.ensure(owner)  # ORW-1189: a restart mid-competition re-seeds the told exits from the engine
-        screened, _cr_drops = _cr.screen(owner, screened)
+        _oc_judging = bool(oc_report or _OC_REWRITE_PASS.get())  # ORW-1249 S8: each promoted half of the comp-repeat screen is left to the check
+        _cr_skip = tuple(k for k, r in (("fact", "comp-repeat-fact"), ("verbatim", "comp-repeat-verbatim")) if _oc_judging and _oc_defers(r))
+        screened, _cr_drops = _cr.screen(owner, screened, **({"skip": _cr_skip} if _cr_skip else {}))  # passed only when set: the setting-off call is unchanged
         if _cr_drops:
             for _cr_r, _cr_s in _cr_drops:  # ORW-1259: each repeated competition sentence cut leaves a ledger line
                 _guard_cuts.record_cut("comp-repeat", _cr_s, owner)
