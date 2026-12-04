@@ -1836,6 +1836,11 @@ def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None, e
 # in the state. So each departure handed over is remembered here and the reply is checked: a houseguest named together with an exit cue (or the room they went to) in one sentence counts as voiced; an unvoiced one is
 # re-grounded into the next turn, the same way a committed ceremony beat the reply skipped is (`note_ceremony_beat_for_voicing`).
 _EXITS_UNVOICED: dict = {}  # runway key -> [{"name": full name, "to": room words or "", "why": reason or ""}]
+_ARRIVALS_HANDED: dict = {}  # ORW-1273 (TC-0.14): runway key -> [full name] of the houseguests the engine handed the narrator as walking into the player's room this turn (a count for the season report; nothing is re-grounded)
+_ARRIVAL_CUE_RE = re.compile(
+    r"\b(?:arriv(?:e|es|ed|ing)|walk(?:s|ed|ing)?\s+(?:in|into|over|up|through)|come(?:s)?\s+(?:in|into|over|up|through)|came\s+(?:in|into|over|up|through)|enter(?:s|ed|ing)?|join(?:s|ed|ing)?|"
+    r"step(?:s|ped|ping)?\s+(?:in|into|inside|through)|appear(?:s|ed|ing)?|show(?:s|ed|ing)?\s+up|stroll(?:s|ed|ing)?\s+in|drift(?:s|ed|ing)?\s+in|wander(?:s|ed|ing)?\s+in|slip(?:s|ped|ping)?\s+in|"
+    r"pop(?:s|ped|ping)?\s+in|duck(?:s|ed|ing)?\s+in|push(?:es|ed|ing)?\s+(?:in|through)|burst(?:s|ing)?\s+in|barge(?:s|d)?\s+in|swing(?:s|ing)?\s+(?:in|through)|in\s+the\s+doorway|at\s+the\s+door|through\s+the\s+door)\b", re.IGNORECASE)
 _EXIT_CUE_RE = re.compile(
     r"\b(?:left|leaves|leaving|leave|walk(?:s|ed|ing)?\s+(?:out|off|away)|step(?:s|ped|ping)?\s+(?:out|off|away)|head(?:s|ed|ing)?\s+(?:out|off|to|for|into|toward|towards)|slip(?:s|ped|ping)?\s+(?:out|off|away)|(?:strid(?:e|es|ing)|stroll(?:s|ed|ing)?|storm(?:s|ed|ing)?|march(?:es|ed|ing)?)\s+(?:out|off|away)"
     r"|gone|exit(?:s|ed|ing)?|excus(?:e|es|ed|ing)\s+(?:her|him|them)sel(?:f|ves)|disappear(?:s|ed|ing)?|retreat(?:s|ed|ing)?|wander(?:s|ed|ing)?\s+(?:off|out|away)|made\s+(?:her|his|their)\s+way|door\s+(?:clicks|closes|shuts|swings)"
@@ -1852,6 +1857,11 @@ def note_exits_for_voicing(user, whereabouts) -> None:
             _EXITS_UNVOICED[k] = [{"name": l["name"].strip(), "to": str(l.get("toName") or ""), "why": str(l.get("why") or ""), "midTalk": l.get("midTalk") is True} for l in left]
         else:
             _EXITS_UNVOICED.pop(k, None)
+        arrived = [a.strip() for a in (since.get("arrived") or []) if isinstance(a, str) and a.strip()]  # ORW-1273
+        if arrived:
+            _ARRIVALS_HANDED[k] = arrived
+        else:
+            _ARRIVALS_HANDED.pop(k, None)
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:note_exits_for_voicing:1", _fs_exc)
 
@@ -1884,10 +1894,26 @@ async def note_reply_delivered(user, text: str) -> None:
         _failsoft_note("chat_helpers:note_reply_delivered:1", _fs_exc)
 
 
+def _arrival_unvoiced(narration: str, name: str) -> bool:
+    """ORW-1273 (TC-0.14): true when no sentence of the reply names this houseguest together with a way in (walks in, arrives, joins, steps through the door...), in the same sentence or the next (the cue is often a pronoun
+    in the sentence after the name). A reply that never names them is unvoiced. A count only; it changes nothing the player sees."""
+    low = (name or "").lower()
+    parts = [low] + [p for p in re.split(r"\s+", low) if len(p) >= 3]
+    sents = [x for x in re.split(r"(?<=[.!?])\s+|\n+", narration or "") if x.strip()]
+    for i, sent in enumerate(sents):
+        if any(p and p in sent.lower() for p in parts) and _ARRIVAL_CUE_RE.search(sent + " " + (sents[i + 1] if i + 1 < len(sents) else "")):
+            return False
+    return True
+
+
 def check_exits_voiced(user, narration: str) -> None:
     """ORW-1160: post-turn. Each handed-over departure the reply did not voice is re-grounded into the next turn (one line, the exact houseguest, where to and why when the engine said). Never rewrites the reply; never raises."""
     try:
         k = _desync_key(user)
+        arrivals = _ARRIVALS_HANDED.pop(k, None)
+        if arrivals and narration:  # ORW-1273 (TC-0.14): the season report's arrivals handed over and how many the reply did not voice
+            _note_counter(user, "arrivals-handed", len(arrivals))
+            _note_counter(user, "arrivals-unvoiced", sum(1 for a in arrivals if _arrival_unvoiced(narration, a)))
         exits = _EXITS_UNVOICED.pop(k, None)
         if not exits or not narration:
             return
@@ -2654,15 +2680,15 @@ def veto_draw_holds_force(user) -> bool:
 
 
 def mark_pre_resolved_advance(user) -> None:
-    """Record that the pre-resolve walked a real beat for `user` this turn (#670 double-advance guard)."""
-    if user is not None:
-        _PRE_RESOLVED_ADVANCE[user] = True
+    """Record that the pre-resolve walked a real beat for `user` this turn (#670 double-advance guard). ORW-1297: keyed exactly as the agent loop consumes it (`owner or ""`), so an auth-off
+    owner (None) is marked too: before, a None owner was never marked, and the end-of-turn backstop walked a SECOND beat right after the reply, which the narrator never told."""
+    _PRE_RESOLVED_ADVANCE[user or ""] = True
 
 
 def consume_pre_resolved_advance(user) -> bool:
     """Read-and-clear the pre-resolve-advanced flag for `user` (one-shot per turn). Returns True iff the
     pre-resolve already walked a beat this turn, so the agent loop must not double-advance (#670)."""
-    return bool(_PRE_RESOLVED_ADVANCE.pop(user, False))
+    return bool(_PRE_RESOLVED_ADVANCE.pop(user or "", False))
 
 
 # Count of 409 `stale-beat` rejections the FE reconciled this process-run — a sync-spine diagnostic
@@ -6256,7 +6282,7 @@ def _line_is_only_a_quoted_confession(ln: str) -> bool:
     return len(re.findall(r"[A-Za-z]{2,}", outside)) <= 2
 
 
-def screen_invented_confession(user, text: str, player_msg=None) -> "tuple[str, list]":
+def screen_invented_confession(user, text: str, player_msg=None, report: bool = False) -> "tuple[str, list]":
     """N-17 - replace each SENTENCE that voices an invented first-person confession (no engine disclosure this turn) with a short in-voice deflection; the rest of its line (other speakers, actions, the quote
     that follows) stays (ORW-1059; the unit used to be the whole line). Returns (new_text, [(old, new)]) so the caller can mirror the same replacement into the raw round buffer. The player's own quoted words
     are never judged. No-op (text, []) when an engine disclosure lever ran this turn, nothing matches, or anything hiccups."""
@@ -6303,6 +6329,8 @@ def screen_invented_confession(user, text: str, player_msg=None) -> "tuple[str, 
             out_lines.append("".join(new_pieces))
         if not ops:
             return text, []
+        if report:  # ORW-1249 S10: the one check asks what would be replaced; nothing is counted or logged
+            return "\n".join(out_lines), ops
         try:
             from src import orwell_sync_ledger as _led
             _led.note_belt_fire(user, "invented-confession", len(ops))  # ORW-1061: counted on an APPLIED replacement
@@ -6372,7 +6400,7 @@ def _narration_only(piece: str, quote_open: bool):
 _tell_line_violation = _tell_sentence_violation  # the unit is one SENTENCE now (ORW-1060); the old name stays for callers and tests
 
 
-def screen_tell_faithfulness(user, text: str) -> "tuple[str, list]":
+def screen_tell_faithfulness(user, text: str, report: bool = False) -> "tuple[str, list]":
     """A50 - replace each SENTENCE that contradicts the engine's tell for the single houseguest it names with a neutral in-voice line (ORW-1060: not the whole line; cues inside quotes or about a thing are ignored).
     (new_text, [(old, new)]) so the caller mirrors it into the raw buffer. Counts the belt only on an APPLIED replacement. Fail-open."""
     if not text or not text.strip():
@@ -6399,6 +6427,8 @@ def screen_tell_faithfulness(user, text: str) -> "tuple[str, list]":
             out.append("".join(new_pieces) if pieces else ln)
         if not ops:
             return text, []
+        if report:  # ORW-1249 S10: the one check asks what would be replaced; nothing is counted or logged
+            return "\n".join(out), ops
         try:
             from src import orwell_sync_ledger as _led
             _led.note_belt_fire(user, "tell_faithfulness", len(ops))
@@ -10544,6 +10574,11 @@ async def _pre_resolve_npc_ceremony(user, game_state: dict, *, retry: bool, play
             # pending also means the night is genuinely theirs, so drop any held runway: the next
             # turn after they decide should drive the result, not linger.
             clear_social_runway(user)
+            if isinstance(status, dict) and _is_watch_step(status.get("pending")):
+                # ORW-1297 (TC-3.9, ORW-281 4a, ORW-846): an open ceremony WATCH step is the player's to move (Continue, or a typed 'next' above). A message that is neither is talk, and talk moves
+                # nothing: hold the event this turn exactly as a paused competition is held (ORW-281 slice 5), so neither the end-of-turn stall belt nor a narrator advanceGame reads a ballot or
+                # closes a step on a social message. Measured: a talk turn at an eviction ballot step had a ballot read by "committed advanceGame silently (stall L0, phase=eviction)".
+                event_pause_begin(user, "ceremony-step")
             return game_state
 
         sig = _runway_sig(game_state)

@@ -263,7 +263,7 @@ def test_a_claim_with_no_request_is_counted_not_rewritten(monkeypatch):
 def test_a_rewrite_is_handled_by_a_still_deleting_rule_exactly_as_a_draft_is(monkeypatch):
     from src import agent_loop as al
 
-    async def wall(text, owner):
+    async def wall(text, owner, **kw):
         return " ".join(x for x in re.split(r"(?<=[.!?])\s+", text) if "SEALED" not in x)
     monkeypatch.setattr(al, "_knowledge_wall_guard", wall)
     _on(monkeypatch)
@@ -278,7 +278,7 @@ def test_a_rewrite_is_handled_by_a_still_deleting_rule_exactly_as_a_draft_is(mon
 def test_a_rewrite_that_a_still_deleting_rule_empties_gives_the_plain_line(monkeypatch):
     from src import agent_loop as al
 
-    async def wall(text, owner):
+    async def wall(text, owner, **kw):
         return "" if "Ana Reed waits." in text else text
     monkeypatch.setattr(al, "_knowledge_wall_guard", wall)
     _on(monkeypatch)

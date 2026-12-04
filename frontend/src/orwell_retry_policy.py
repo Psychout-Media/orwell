@@ -73,6 +73,7 @@ RETRY_LIST_PATH = Path(DATA_DIR) / "orwell_retry_list.json"
 HANDLER_MODULES: tuple = (
     "src.orwell_cast_gate",
     "src.orwell_cast_believability",
+    "src.orwell_cast_genesis",
 )
 
 _LOCK = threading.Lock()
