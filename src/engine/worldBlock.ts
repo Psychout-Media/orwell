@@ -191,6 +191,8 @@ export function renderWorldBlock(b: WorldBlock): string {
         const far = b.here.acrossRoom.map((g) => `${nameList(g.people.map((p) => p.name), Infinity)} (${zoneWord(g.zone)})`).join("; ");
         L.push(`OUT OF EARSHOT (engine truth, across this big room): ${far}. ${WORLD_BLOCK_ZONE_SENTENCE}`);
       }
+    } else if (b.here.length && !b.place.playerInside) {
+      L.push(`Already inside the house (they have not seen you yet): ${nameList(b.here.map(personText), Infinity)}.`); // ORW-1285 (S7): the player has not walked in
     } else if (b.here.length) {
       L.push(`Here with you: ${nameList(b.here.map(personText), Infinity)}.`);
     } else if (roomEmpty) {

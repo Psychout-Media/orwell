@@ -29,9 +29,55 @@ def _bounded(d: dict) -> None:
 
 
 def clear(session_id: Any, owner: Any) -> None:
-    """Forget this owner's snapshot facts and drift marks (called at the start of EVERY turn, so a turn that does not settle never reads the previous turn's). `session_id` is unused, kept for callers."""
+    """Forget this owner's snapshot facts, drift marks and world-block items (called at the start of EVERY turn, so a turn that does not settle never reads the previous turn's)."""
     _FACTS.pop(_okey(owner), None)
     _DRIFT_SEEN.pop(_okey(owner), None)
+    _ITEMS.pop(_okey(owner), None)
+    _BLOCK.pop(_okey(session_id), None)
+
+
+# ---- slice S7 (ORW-1285 / TC-2.8): the world block goes to the narrator as the LAST message -------------------------------------------------------------------------------
+_BLOCK: "dict[str, str]" = {}  # session key -> this turn's world block text (the engine's `worldBlock`), consumed once by the context builder
+_ITEMS: "dict[str, dict]" = {}  # owner key -> this turn's must-voice items (`worldBlockItems`), for the presence check's excused names
+
+
+def stash_block(session_id: Any, owner: Any, mp: Any) -> bool:
+    """Keep this turn's world block from the moment-prompt answer. True when there is one (the turn then frames who is where from the block alone). A missing or blank block CLEARS any earlier one
+    for this session and owner, so a stale block never rides onto a turn whose own prompt had none."""
+    text = mp.get("worldBlock") if isinstance(mp, dict) else None
+    items = mp.get("worldBlockItems") if isinstance(mp, dict) else None
+    if isinstance(text, str) and text.strip():
+        _bounded(_BLOCK)
+        _BLOCK[_okey(session_id)] = text
+        if isinstance(items, dict):
+            _bounded(_ITEMS)
+            _ITEMS[_okey(owner)] = items
+        else:
+            _ITEMS.pop(_okey(owner), None)
+        return True
+    _BLOCK.pop(_okey(session_id), None)
+    _ITEMS.pop(_okey(owner), None)
+    return False
+
+
+def has_block(session_id: Any) -> bool:
+    """Is a world block waiting for this session's context (stashed this turn, not yet consumed)?"""
+    return _okey(session_id) in _BLOCK
+
+
+def pop_block(session_id: Any) -> Optional[str]:
+    """Consume this session's world block (one-shot, like the hard constraints), or None."""
+    return _BLOCK.pop(_okey(session_id), None)
+
+
+def must_voice_names(owner: Any) -> "tuple[set, set]":
+    """(arriving, leaving): the names the block told the narrator to voice this turn. An arrival may be written present; a departure is excused only in a sentence that shows the exit."""
+    items = _ITEMS.get(_okey(owner)) or {}
+    arrived, left = set(), set()
+    for it in (items.get("mustVoice") or []) if isinstance(items, dict) else []:
+        if isinstance(it, dict) and isinstance(it.get("name"), str) and it["name"].strip():
+            (arrived if it.get("kind") == "arrival" else left if it.get("kind") == "departure" else set()).add(it["name"].strip())
+    return arrived, left
 
 
 def present_from_facts(present: Any, asleep_ids: Any, facts: Any) -> Any:

@@ -1196,6 +1196,11 @@ async def _startup_event():
         logger.info(_wf_line())
     except Exception:  # failsoft-ok: a log line must never block startup
         pass
+    try:  # ORW-1461: log the code that holds the event loop when any stall passes 250 ms
+        from src import loop_lag_guard as _llg
+        _llg.start()
+    except Exception:  # failsoft-ok: observability (the app runs without the guard)
+        pass
     try:  # ORW-406: a fresh process has no turn in flight; clear a stale signal left by the last one
         from src.turn_inflight import publish_inflight as _pub_inflight
         _pub_inflight(0)
@@ -1562,6 +1567,11 @@ async def _startup_event():
 
 async def _shutdown_event():
     logger.info("Application shutting down...")
+    try:
+        from src import loop_lag_guard as _llg_stop
+        _llg_stop.stop()
+    except Exception:  # failsoft-ok: observability
+        pass
     try:  # ORW-1355: running turns and their after-reply work get a bounded grace (not cancelled at once), so the stop never stores a half-processed turn
         from src import turn_inflight as _ti_stop
         _left = await _ti_stop.wait_idle(_ti_stop.shutdown_grace_s())

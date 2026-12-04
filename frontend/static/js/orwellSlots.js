@@ -98,6 +98,26 @@
     return 14;
   }
 
+  // ORW-1466: the mirror of leftBase() for right-anchored slots. A docked right rail (#gadget-rail, e.g. the Cast panel docked
+  // into it) holds tiles that open a window (a houseguest's card); pinned at the bare right margin the window landed ON TOP of the
+  // tile it was opened from. Clear the rail's LIVE left edge instead, so a right-slot window sits beside the rail - when there
+  // is room to the left of it (the window then stays right of the left sidebar); otherwise the old right-margin anchor.
+  function rightBase(w) {
+    const bare = window.innerWidth - 14 - w;
+    try {
+      const rail = document.getElementById("gadget-rail");
+      if (rail) {
+        const r = rail.getBoundingClientRect();
+        const shown = r.width > 0 && getComputedStyle(rail).display !== "none" && getComputedStyle(rail).visibility !== "hidden";
+        if (shown && r.right >= window.innerWidth - 2 && r.left > 0) {
+          const beside = Math.round(r.left) - GAP - w;
+          if (beside >= leftBase()) return Math.min(bare, beside);
+        }
+      }
+    } catch (_) {}
+    return bare;
+  }
+
   // slot → [{ el, key, draggable }]
   // "top-center" anchors a focused dialog horizontally-centered under the header (the
   // (window.innerWidth - w) / 2 base branch already handles the centering, same as
@@ -261,7 +281,7 @@
   }
 
   function fitHeight(el, name, w) {
-    const base = name.endsWith("right") ? (window.innerWidth - 14 - w)
+    const base = name.endsWith("right") ? rightBase(w)
       : name.endsWith("left") ? leftBase() : (window.innerWidth - w) / 2;
     const cap = Math.max(120, Math.floor(visibleBottom(base, w) - (4 + bannerInset()) - 4));
     const explicit = parseFloat(el.style.height);
@@ -295,7 +315,7 @@
 
       setStyle(el, "position", "fixed");
       // Derive the slot's anchor coordinates numerically — no intermediate writes.
-      const baseLeft = name.endsWith("right") ? (window.innerWidth - 14 - w)
+      const baseLeft = name.endsWith("right") ? rightBase(w)
         : name.endsWith("left") ? leftBase()
         : (window.innerWidth - w) / 2;
       const baseTop = top !== null ? top : (window.innerHeight - bottom - h);

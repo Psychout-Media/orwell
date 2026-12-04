@@ -820,7 +820,15 @@ def _casting_finalize_overlay(st):
         return st
 
 
-def _roster_payload(user: Optional[str], cards: list, *, stale: bool) -> dict:
+async def _images_available(user: Optional[str]) -> bool:
+    """ORW-1461: the image-provider check, off the event loop (it can probe a /models catalog); never raises."""
+    try:
+        return bool(await orwell_portraits.image_generation_available_async(user))
+    except Exception:  # failsoft-ok: expected-empty (unknown means no images, as before)
+        return False
+
+
+def _roster_payload(user: Optional[str], cards: list, *, stale: bool, images_available: bool = False) -> dict:
     """The /roster response body from a set of roster cards: the cards plus the portrait-set
     counters, whether an image provider is configured, the live generation progress (L15), and a
     `stale` flag when these cards came from the last-good cache (a transient read failure). Every
@@ -831,11 +839,7 @@ def _roster_payload(user: Optional[str], cards: list, *, stale: bool) -> dict:
         counts = orwell_portraits.completeness(user, cards)
     except Exception:
         pass
-    images_available = False
-    try:
-        images_available = orwell_portraits.image_generation_available(user)
-    except Exception:
-        images_available = False
+    # ORW-1461: `images_available` is checked by the async caller, off the event loop
     # L15: the live run progress (counts only, never a name) so the panel reports honest
     # "Generating N of M…" and stays on the fast cadence ONLY while a run is genuinely active.
     progress = None
@@ -1461,7 +1465,7 @@ def setup_orwell_routes() -> APIRouter:
             cached = _last_good_roster(user)
             if cached is not None:
                 _warn_throttled("roster", f"[orwell] roster read failed — serving last-good roster: {_err_detail(e)}")
-                return _roster_payload(user, cached, stale=True)
+                return _roster_payload(user, cached, stale=True, images_available=await _images_available(user))
             _warn_throttled("roster", f"[orwell] roster failed: {_err_detail(e)}")
             return {"roster": [], "imagesAvailable": False}
 
@@ -1477,8 +1481,9 @@ def setup_orwell_routes() -> APIRouter:
         # portraits — once a provider IS configured, generate the missing set in the background
         # via the engine's live `getPortraitPrompt` tool. Debounced per user in orwell_portraits
         # (one attempt per process per window); fire-and-forget, NEVER blocks this response.
+        images_available = await _images_available(user)
         try:
-            if orwell_portraits.image_generation_available(user):
+            if images_available:
                 missing = orwell_portraits.missing_portrait_ids(user, cards)
                 if missing:
                     orwell_portraits.kickoff_backfill(missing, user)
@@ -1496,7 +1501,7 @@ def setup_orwell_routes() -> APIRouter:
         except Exception as e:
             logger.info(f"[orwell] cast-authoring backfill kick failed: {e}")
 
-        return _roster_payload(user, cards, stale=False)
+        return _roster_payload(user, cards, stale=False, images_available=images_available)
 
     @router.get("/knowledge")
     async def orwell_knowledge(request: Request):
@@ -1622,10 +1627,7 @@ def setup_orwell_routes() -> APIRouter:
         debounce with the roster-driven backfill (a failing provider is never hammered).
         Returns {kicked, missing, available}; fail-open shapes, never a 5xx to the player."""
         user = _current_user(request)
-        try:
-            available = orwell_portraits.image_generation_available(user)
-        except Exception:
-            available = False
+        available = await _images_available(user)
         try:
             state = await orwell_engine.get_game_state(user=user)
         except Exception as e:
