@@ -2235,6 +2235,15 @@ def reground_dropped_count() -> int:
     return _REGROUND_DROPPED["overflow"]
 
 
+def _reground_withheld_on() -> bool:
+    """ORW-1308 (TC-4.8): true when the next-turn correction notes are logged but not sent (the card's removal gate). Fail-open: any hiccup sends them as before."""
+    try:
+        from src import settings as _st
+        return bool(_st.reground_withheld_enabled())
+    except Exception:  # failsoft-ok: a broken read keeps the notes flowing as they always did
+        return False
+
+
 def _reground_segments(key):
     """The queued correction segments for `key` (FIFO order), or []. Tolerates a legacy single string
     or a list value (defence in depth)."""
@@ -11465,7 +11474,11 @@ async def apply_game_framing(
             # established above (the game-active branch bound it before this checkpoint).
             _dkey = _desync_key(user)
             _reground = _DESYNC_REGROUND.pop(_dkey, None)
-            if _reground:
+            if _reground and _reground_withheld_on():
+                # ORW-1308 (TC-4.8): the notes are logged and counted, never sent (the removal gate's measurement run).
+                logger.info("[orwell] re-ground withheld user=%s: %s", _gkey, _reground.replace("\n", " ")[:600])
+                _note_belt(user, "desync-reground-withheld", _reground.count(_REGROUND_SEP) + 1)
+            elif _reground:
                 gm_prompt = gm_prompt + "\n\n" + _reground
                 # BL-004: the queued correction(s) are now VOICED (drained into the prompt). The
                 # SUCCESS-GATED belt (one per segment) makes voiced-vs-queued measurable.
