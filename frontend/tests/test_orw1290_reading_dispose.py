@@ -138,7 +138,7 @@ def test_off_means_off(monkeypatch):
     monkeypatch.delenv("ORWELL_READING_CALL")
     assert run("go to the kitchen", read(P("move", room="kitchen")))[0] is False and moved == []
     monkeypatch.setenv("ORWELL_READING_CALL", "1")
-    monkeypatch.delenv("ORWELL_WORLD_FIRST")
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # world first is on by default now: off means set off
     assert run("go to the kitchen", read(P("move", room="kitchen")))[0] is False and moved == []
 
 
