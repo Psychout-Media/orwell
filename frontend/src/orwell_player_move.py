@@ -815,7 +815,7 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
         ctx = {
             "pending_kind": kind or None,
             "required_lever": _ch._LAST_FRAMED_REQUIRED_LEVER.get(key),
-            "social_hold": bool(_ch.veto_draw_holds_force(user or "") or _ch.event_pause_holds(user)),
+            "social_hold": bool(_ch.veto_draw_holds_force(user or "") or (_ch.event_pause_holds(user) and _ch.event_pause_kind(user) != "ceremony-step")),  # ORW-1297: a watch-step hold is for the talk turn that set it; the next message may be the player's own continue
             "room_names": names, "here": here, "people": people,
             "sleep_ok": bool(_player_means_bed_now(text, user) and _bedtime_board_allows(status)),
         }

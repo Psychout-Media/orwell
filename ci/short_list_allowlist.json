@@ -2966,6 +2966,22 @@
    "owner": "ORW-508",
    "reason": "part of a composed look field: the field is the base value with one short word from this list (100 to 407 distinct values per field, measured in src/domain/poolRecurrence.json), so it is a part, not the pool; the cast writer authors the look live where it runs",
    "decision": "composed part, not a menu: the dealt value is base x word; the writer authors the look line per person live and this is the offline floor"
+  },
+  {
+   "path": "frontend/src/reading_call.py",
+   "kind": "example",
+   "name": "text",
+   "max": 1,
+   "owner": "ORW-1289",
+   "reason": "classification samples in the reading call's instructions: the quoted phrases are PLAYER INPUT the reader must classify (what counts as a move, a lead-in, a keep-going), taught from the corpus the call is gated on; the call returns structured proposals and never writes text a player reads, so a sample here cannot be copied into the game"
+  },
+  {
+   "path": "frontend/src/reading_call.py",
+   "kind": "menu",
+   "name": "text",
+   "max": 4,
+   "owner": "ORW-1289",
+   "reason": "classification samples in the reading call's instructions: the quoted phrases are PLAYER INPUT the reader must classify (what counts as a move, a lead-in, a keep-going), taught from the corpus the call is gated on; the call returns structured proposals and never writes text a player reads, so a sample here cannot be copied into the game"
   }
  ]
 }

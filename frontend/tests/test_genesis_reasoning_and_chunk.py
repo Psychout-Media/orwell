@@ -178,8 +178,9 @@ def test_chunked_gather_commits_the_full_cast_in_one_write():
     assert len(writes) == 1 and writes[0] == 15, "the chunks combine into ONE atomic write-back"
 
 
-def test_failed_npc_call_is_retried_alone_not_the_whole_cast():
+def test_failed_npc_call_is_retried_alone_not_the_whole_cast(monkeypatch):
     """A per-NPC call that returns nothing on the first try is retried ONCE alone; others are untouched."""
+    monkeypatch.setattr(G, "GENESIS_REPAIR_ROUNDS", 0)  # ORW-1478: this test counts one authoring pass; the repair rounds have their own tests
     state = {"calls": 0, "npc6_first": True}
 
     async def llm(messages):
