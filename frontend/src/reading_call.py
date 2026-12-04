@@ -100,10 +100,10 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
     return out
 
 
-def _count(user, name: str) -> None:
+def _count(user, name: str, n: int = 1) -> None:
     try:
         from src import orwell_sync_ledger as _led
-        _led.note_counter(user, name)
+        _led.note_counter(user, name, n)
     except Exception:  # failsoft-ok: telemetry only
         pass
 
@@ -122,11 +122,14 @@ async def read(text: str, *, call: Callable[..., Awaitable[list]], roster: dict,
     except asyncio.TimeoutError:
         logger.warning("[reading-call] timed out after %.1fs: the turn proceeds as talk", timeout_s)
         _count(user, "reading-fallback")
+        _count(user, "reading-ms", max(1, int((time.monotonic() - t0) * 1000)))
         return {"proposals": fallback(text), "outcome": "fallback:timeout", "latencyMs": (time.monotonic() - t0) * 1000.0}
     except Exception as e:  # failsoft-ok: logged and counted; the turn proceeds as a plain talk and nothing is committed
         logger.warning("[reading-call] failed (%s): the turn proceeds as talk", type(e).__name__)
         _count(user, "reading-fallback")
+        _count(user, "reading-ms", max(1, int((time.monotonic() - t0) * 1000)))
         return {"proposals": fallback(text), "outcome": "fallback:error", "latencyMs": (time.monotonic() - t0) * 1000.0}
+    _count(user, "reading-ms", max(1, int((time.monotonic() - t0) * 1000)))
     props = validate(raw, roster=roster, rooms=rooms)
     if not props:
         logger.warning("[reading-call] no usable proposal: the turn proceeds as talk")

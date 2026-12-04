@@ -95,3 +95,13 @@ def test_only_under_world_first(monkeypatch):
     assert rc.enabled() is False
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
     assert rc.enabled() is True
+
+
+def test_the_accuracy_report_counts_reading_calls_fallbacks_and_p95():
+    rep = importlib.import_module("src.orwell_accuracy_report")
+    rows = [{"session": "s", "counters": {"reading-calls": 1, "reading-ms": 100 * (i + 1), **({"reading-fallback": 1} if i == 0 else {})}} for i in range(20)] + [{"session": "s"}]
+    r = rep.report_from_rows(rows)
+    assert r["readingCalls"] == 20 and r["readingFallbacks"] == 1 and r["readingFallbackRate"] == 0.05
+    assert r["readingP95Ms"] == 2000  # the 19th of 20 sorted values is index int(20 * 0.95) = 19
+    assert "reading calls 20 (fallbacks 5%, p95 2000ms)" in rep.format_line("u", "s", r)
+    assert rep.report_from_rows([{"session": "s"}])["readingP95Ms"] is None
