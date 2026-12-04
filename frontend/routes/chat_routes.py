@@ -2009,7 +2009,7 @@ def setup_chat_routes(
                                         except Exception:
                                             pass
                                     yield chunk
-                                elif data.get("type") == "keepalive":
+                                elif data.get("type") in ("keepalive", "held", "held_end"):  # ORW-1331 B1: held / held_end ride the same relay (ignored by the classic page)
                                     # ORW-408: the agent loop's "still working" beat while a withheld sentence is waited out. The chain used to have no branch for it (the old SSE comment line
                                     # was dropped here), so both the SSE and the WS leg starved. Relay it as is: a `data:` event of a type the client ignores (never saved, never text).
                                     yield chunk
