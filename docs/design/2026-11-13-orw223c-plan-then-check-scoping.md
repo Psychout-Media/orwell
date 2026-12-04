@@ -147,7 +147,7 @@ Measured per 100 turns on the dev replay and then in prod:
 * **0** player acts narrated but not recorded.
 * **0** player acts recorded but not narrated.
 * Desync turns from 8 in 47 to near 0.
-* Tool-driven share: the share of engine changes made by a narrator tool call versus a belt, per turn (ORW-1014 metric, admin page). Baseline: a tool call on 5 of 47 turns. This is reported, with no fixed target, since NPC-side belts stay.
+* Tool-driven share: the share of engine changes made by a narrator tool call versus a belt, per turn (ORW-1014 metric, admin page). Baseline: a tool call on 5 of 47 turns. This is reported, with no fixed target, since NPC-side belts stay. (ADR 0023 principle 4 now rules who places houseguests; ORW-1260.)
 * Latency to first token, p50 and p95, before and after.
 * A labelled replay corpus: the 47 prod turns, relabelled by hand with the act each player message performed (turn text stays out of the repo and out of the board; the labels and ids go in). Precision and recall per action, with false commits weighted above misses.
 * The non-collapse tests (ADR 0005) stay green, and the belt rate stays counted and alarmed.

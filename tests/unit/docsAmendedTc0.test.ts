@@ -28,6 +28,6 @@ describe("TC-0 records", () => {
   it("1265: the champagne circle doc cites ORW-1131 and its toast batch is the number in code", () => {
     const l = read("docs/design/premiere-entrances.md").split("\n").find((x) => x.includes("Toast batch is"))!;
     expect(l).toContain("ORW-1131");
-    expect(Number(/Toast batch is \*\*(\d+)\*\*/.exec(l)![1])).toBe(TOAST_BATCH);
+    expect(Number(/Toast batch is (\d+)/.exec(l)![1])).toBe(TOAST_BATCH);
   });
 });
