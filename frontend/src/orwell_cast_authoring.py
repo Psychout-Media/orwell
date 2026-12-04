@@ -2206,7 +2206,59 @@ async def write_photo_sheet(card: dict, taken: Optional[dict], llm_fn: LlmFn) ->
     return out, problems
 
 
-async def _dedupe_one(card: dict, taken: dict, llm_fn: LlmFn, write_look_fn, guard=None) -> bool:
+SHEET_KIND = "photo-sheet"  # ORW-1482: the retry-list kind for a card whose photo sheet could not be written (the handler is `_redo_photo_sheet` below)
+
+
+def _sheet_pending(owner: Optional[str], card: dict, why: str) -> None:
+    """ORW-1482 (AU29-AU31): the card's original sheet stands for now; list it for the worker and record substitute-in-place-retry-pending. Never raises."""
+    hid = str((card or {}).get("id") or "")
+    if not hid:
+        return
+    try:
+        from src import orwell_retry_policy as _RP
+        _RP.defer_now("cast-authoring:photo-sheet", f"card {hid}: {why}; the original sheet stands and the retry list asks again", kind=SHEET_KIND, owner=owner, item=hid,
+                      substitute="original-sheet")
+    except Exception as e:  # failsoft-ok: the list is recovery bookkeeping
+        logger.info(f"[cast-authoring] could not list the photo sheet of {hid}: {type(e).__name__}")
+
+
+async def _redo_photo_sheet(owner, hid, payload) -> None:
+    """ORW-1482: the retry-list handler. The real step is the photo-sheet writer over the LIVE card, checked against the other live cards, written through the look write-back.
+    Returns when the sheet is written clean; raises RetryFailure while the writer, the checks or the write still fail; Obsolete when no game runs."""
+    from src import orwell_engine, orwell_retry_policy as _RP
+    from routes.orwell_routes import roster_cards
+    state = await pipeline_cast_for(owner)
+    if state is None:
+        state = await orwell_engine.get_game_state(user=owner)
+    if not isinstance(state, dict) or state.get("started") is False:
+        raise _RP.Obsolete()
+    cards = [c for c in roster_cards(state, owner) if isinstance(c, dict) and c.get("id")]
+    card = next((c for c in cards if str(c.get("id")) == str(hid)), None)
+    if card is None:
+        raise _RP.Obsolete()
+    llm_fn = await resolve_authoring_llm_fn(owner)
+    if llm_fn is None:
+        raise _RP.RetryFailure("no-model")
+    taken = photo_sheet_taken([c for c in cards if str(c.get("id")) != str(hid)])
+    fields, codes = await write_photo_sheet(card, taken, llm_fn)
+    fields = {k: v for k, v in fields.items() if k in SHEET_FIELDS}
+    if not fields:
+        raise _RP.RetryFailure("writer-gave-nothing")
+    if codes:
+        raise _RP.RetryFailure("sheet-still-failing:" + str(codes[0])[:30])
+    res = await orwell_engine.record_look_extras(str(hid), fields, user=owner)
+    if not (isinstance(res, dict) and res.get("accepted")):
+        raise _RP.RetryFailure("write-refused")
+
+
+try:
+    from src import orwell_retry_policy as _RP0
+    _RP0.register_handler(SHEET_KIND, _redo_photo_sheet)
+except Exception:  # failsoft-ok: an import-time registration failure leaves the item listed; the worker names "no-handler" for it
+    pass
+
+
+async def _dedupe_one(card: dict, taken: dict, llm_fn: LlmFn, write_look_fn, guard=None, owner: Optional[str] = None) -> bool:
     """One step of the de-duplication walk (`dedupe_photo_sheets`): check `card` against the `taken` lists built from
     the houseguests before it in id order, rewrite its photo sheet when it is an offender, then add its (final) main
     piece and spot to `taken` in place. Returns whether the sheet was rewritten. Never raises. `guard` (an async
@@ -2226,6 +2278,10 @@ async def _dedupe_one(card: dict, taken: dict, llm_fn: LlmFn, write_look_fn, gua
                 fields, codes = await write_photo_sheet(card, {"mainPieces": list(taken["mainPieces"]),
                                                                "spots": dict(taken["spots"])}, llm_fn)
             fields = {k: v for k, v in fields.items() if k in SHEET_FIELDS}
+            if not fields:  # ORW-1482 (AU29): the writer failed or gave nothing: the original sheet stands for now and the retry list asks again
+                _sheet_pending(owner, card, "the photo-sheet writer gave no usable sheet")
+            elif codes:  # ORW-1482 (AU30): the sheet still fails checks after the repair: the fallback sheet is written and the retry list asks again
+                _sheet_pending(owner, card, "the photo sheet still failed " + ", ".join(str(c) for c in codes[:4]) + " after the repair")
             # ORW-437 (review of #2665): a failing field is OMITTED by the writer, so the old value would stand. When
             # the omitted field is the offending one (the repeated main piece, the full spot) it is cleared, never
             # left stored and counted for later guests; the backfill refills a cleared field.
@@ -2239,8 +2295,11 @@ async def _dedupe_one(card: dict, taken: dict, llm_fn: LlmFn, write_look_fn, gua
                     phys = merged
                     rewritten = True
                     logger.info(f"[cast-authoring] photo sheet rewritten for {card['id']} (de-duplication)")
-        except Exception as e:  # failsoft-ok: best-effort-enrichment (the original sheet stands)
+                else:  # ORW-1482 (AU31): the look write was refused: recorded, and on the retry list
+                    _sheet_pending(owner, card, "the engine refused the photo-sheet write")
+        except Exception as e:  # failsoft-ok: best-effort-enrichment (the original sheet stands); ORW-1482 (AU31): no longer silent
             logger.info(f"[cast-authoring] photo-sheet de-duplication skipped for {card.get('id')}: {type(e).__name__}")
+            _sheet_pending(owner, card, f"the de-duplication step raised {type(e).__name__}")
     now = photo_sheet_taken([{"physicalCharacteristics": phys}])
     taken["mainPieces"].extend(now["mainPieces"])
     for k, v in now["spots"].items():
@@ -2272,12 +2331,13 @@ class IncrementalDedupe:
     not authored and is skipped, as in the batch walk). `guard` (optional) is an async context manager held around an
     offender's rewrite (the authoring semaphore, so the walk never adds a call above the concurrency cap)."""
 
-    def __init__(self, order: list, cards: dict, llm_fn: LlmFn, write_look_fn, guard=None) -> None:
+    def __init__(self, order: list, cards: dict, llm_fn: LlmFn, write_look_fn, guard=None, owner: Optional[str] = None) -> None:
         self.order = sorted({str(h) for h in order}, key=str)
         self.cards = cards
         self.llm_fn = llm_fn
         self.write_look_fn = write_look_fn
         self.guard = guard
+        self.owner = owner
         self.taken: dict = {"mainPieces": [], "spots": {}}
         self.landed: set = set()
         self.walked: list = []
@@ -2300,7 +2360,7 @@ class IncrementalDedupe:
                     continue
                 self.walked.append(h)
                 try:
-                    if await _dedupe_one(card, self.taken, self.llm_fn, self.write_look_fn, guard=self.guard):
+                    if await _dedupe_one(card, self.taken, self.llm_fn, self.write_look_fn, guard=self.guard, owner=self.owner):
                         self.rewritten += 1
                 except Exception as e:  # failsoft-ok: best-effort-enrichment (the original sheet stands)
                     logger.info(f"[cast-authoring] incremental de-duplication skipped for {h}: {type(e).__name__}")
@@ -3035,19 +3095,31 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
               if isinstance(n, dict) and n.get("id") and n.get("id") != "player"]
     hand_by_id: dict = dict(hands) if isinstance(hands, dict) else {}
     if not hand_by_id and seed is not None and npc_ids:
-        try:
-            from src.orwell_cast_genesis import assign_genesis_slots
-            from src.orwell_facet_ledger import mint_facet_ledger
-            slots = assign_genesis_slots(seed, len(npc_ids))
-            physical = [bool(s.get("physical")) for s in slots]
-            _cards = {str(n.get("id")): n for n in (cast or []) if isinstance(n, dict) and n.get("id")}
-            # ORW-1127: the look is dealt from each slot's heritage and age on the committed card, so it fits the person.
-            people = [{"ethnicity": (_cards.get(h) or {}).get("ethnicity"), "age": _age_of(_cards.get(h) or {})} for h in npc_ids]
-            ledger = mint_facet_ledger(seed, len(npc_ids), physical, people)
-            if len(ledger) == len(npc_ids):
-                hand_by_id = {hid: ledger[i] for i, hid in enumerate(npc_ids)}
-        except Exception as e:  # pragma: no cover - defensive: a ledger hiccup never breaks authoring
-            logger.warning(f"[cast-authoring] facet-ledger mint failed (plain prompts stand): {e}")
+        _mint_err = None
+        for _try in range(2):  # ORW-1482 (AU38): a pure deal is tried again once before the steering is given up
+            try:
+                from src.orwell_cast_genesis import assign_genesis_slots
+                from src.orwell_facet_ledger import mint_facet_ledger
+                slots = assign_genesis_slots(seed, len(npc_ids))
+                physical = [bool(s.get("physical")) for s in slots]
+                _cards = {str(n.get("id")): n for n in (cast or []) if isinstance(n, dict) and n.get("id")}
+                # ORW-1127: the look is dealt from each slot's heritage and age on the committed card, so it fits the person.
+                people = [{"ethnicity": (_cards.get(h) or {}).get("ethnicity"), "age": _age_of(_cards.get(h) or {})} for h in npc_ids]
+                ledger = mint_facet_ledger(seed, len(npc_ids), physical, people)
+                if len(ledger) == len(npc_ids):
+                    hand_by_id = {hid: ledger[i] for i, hid in enumerate(npc_ids)}
+                _mint_err = None
+                break
+            except Exception as e:  # failsoft-ok: retried once; then recorded below
+                _mint_err = e
+        if _mint_err is not None:
+            logger.warning(f"[cast-authoring] facet-ledger mint failed (plain prompts stand): {type(_mint_err).__name__}")
+            try:  # ORW-1482 (AU38): the dealt hands steer the prompts; losing them is a recorded fault, not a silent one
+                from src import log_rings
+                log_rings.record_soft_failure("cast-authoring:facet-ledger", f"the dealt facet ledger could not be minted ({type(_mint_err).__name__}) twice; this run's prompts go without the dealt hands",
+                                              corrected="plain-prompts", outcome=log_rings.OUTCOME_GAVE_UP, user=user)
+            except Exception:  # failsoft-ok: the record must never break authoring
+                pass
 
     slot_of = {str(n.get("id")): i for i, n in enumerate(n for n in (cast or []) if isinstance(n, dict))}
     _npc_cards = [n for n in (cast or []) if isinstance(n, dict) and n.get("id") and n.get("id") != "player"]
@@ -3100,7 +3172,7 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
         async def _locked_look_write(h: str, fields: dict) -> dict:
             async with write_lock:
                 return await _look_inner(h, fields)
-        _dedupe_walk = IncrementalDedupe(npc_ids, authored_cards, llm_fn, _locked_look_write, guard=sem)
+        _dedupe_walk = IncrementalDedupe(npc_ids, authored_cards, llm_fn, _locked_look_write, guard=sem, owner=user)
     # #1002 / #1057: per-season tallies for the end-of-run diagnostic counter — how many NPCs fell back to
     # the deterministic floor, and WHY. The breakdown distinguishes every no-op cause so a live-verify can
     # read exactly where the loss is (no-JSON prose vs. empty/truncated provider output vs. a write-back
@@ -3609,10 +3681,12 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             res = await _write_with_retries(profile, hid)
         if res == "degradation":
             floor_degradation += 1
+            _list_for_retry(hid, "write-back degraded after its retries", "write-back-degraded")  # ORW-1482 (AU26): on the retry list, not given up
             return 0
         if not (isinstance(res, dict) and res.get("accepted")):
             # FEPY-5 (#621): a rejected/odd write-back was silently dropped here — already logged inside
             # `_write_with_retries`; the seeded floor still stands (best-effort, never aborts).
+            _list_for_retry(hid, "write-back rejected or failed", "write-back-failed")  # ORW-1482 (AU27): classified and recorded; the backfill tries the card again
             return 0
         # ORW-431b: verify what the engine STORED. A card is never accepted as authored with an empty identity line: the engine
         # reports "identityConcept" in `publicFields` when the card now holds the writer's text. If the writer sent one and the
@@ -3661,6 +3735,15 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
         _WRITTEN.setdefault(_skey(user), set()).add(hid)  # ORW-1454: the casting cue counts this card now, not after the season passes
         return 1
 
+    def _list_for_retry(hid_: str, why: str, code: str) -> None:
+        """ORW-1482: a card whose authoring write-back did not land stays on the floor and goes on the persisted retry list (the unauthored-card handler runs the backfill for it)."""
+        try:
+            from src import orwell_retry_policy as _RP
+            _RP.defer_now("cast-authoring:write-back", f"card {hid_}: {why}; left on the floor, the retry list asks the backfill again",
+                          kind="unauthored-card", owner=user, item=hid_, reason=code, substitute="left-unauthored")
+        except Exception as e_:  # failsoft-ok: the list is recovery bookkeeping
+            logger.warning(f"[cast-authoring] could not list {hid_} for retry: {type(e_).__name__}")
+
     async def _author_and_land(npc) -> int:
         try:
             return await _author_one(npc)
@@ -3705,11 +3788,13 @@ async def author_cast(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
             except Exception:  # pragma: no cover - the health record must never break authoring
                 pass
     if on_authored is not None:
+        from src import orwell_retry_policy as _RPcb
         for _hid in authored_ids:
-            try:
-                on_authored(_hid)
-            except Exception as e:  # pragma: no cover - defensive: a gate callback must never abort
-                logger.warning(f"[cast-authoring] on_authored({_hid}) failed: {e}")
+            async def _cb(_note, _h=_hid):
+                on_authored(_h)
+                return True
+            # ORW-1482 (AU28): a callback that raises is tried again (growing waits), then recorded with its outcome; it never aborts the run
+            await _RPcb.run_with_retry(_cb, step="cast-authoring:on-authored", owner=user, item=_hid, backoff_retries=1, budget_s=10.0)
     # #1002 / #1057: the per-season diagnostic counter — the headline "did the LLM actually enrich the
     # cast, or did it all fall back to the thin deterministic floor?" line. `total` counts the authorable
     # NPCs (the player is human-authored and skipped); the floor tallies break down EVERY no-op cause so a
@@ -4241,9 +4326,13 @@ async def run_authoring(cast: list[dict], owner: Optional[str],
     if written and is_live_write:
         try:
             from src import orwell_game_session
-            orwell_game_session.publish_game_updated(owner)
-        except Exception:
-            pass
+            from src import orwell_retry_policy as _RPg
+            async def _pub(_note):
+                orwell_game_session.publish_game_updated(owner)
+                return True
+            await _RPg.run_with_retry(_pub, step="cast-authoring:game-updated", owner=owner, backoff_retries=1, budget_s=10.0)  # ORW-1482 (AU28): retried, then recorded
+        except Exception as e:  # failsoft-ok: the push is best-effort; the poll reconciles
+            logger.info("[cast-authoring] game-updated push failed: %s", type(e).__name__)
     return written
 
 
