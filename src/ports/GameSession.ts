@@ -484,6 +484,9 @@ export interface PipelineCastView {
 
 export interface GameStateView {
   started: boolean;
+  /** ORW-1285 (world first S7, TC-2.8): set on the NARRATION view only, when this turn's world block (built from the frozen snapshot) goes to the narrator. The game context, the hard constraints and the
+   * Show Brief then point at that block instead of listing who is here, so the prompt holds one list of who is where. Never on the getGameState / HUD view. */
+  worldBlockOn?: true;
   /**
    * The monotonic per-sandbox beat counter (0065 Part A) — increments by one on every committed state
    * mutation; stable on a no-op. NOT secret (a counter carries no Vault content), so it crosses freely.

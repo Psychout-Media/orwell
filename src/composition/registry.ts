@@ -598,6 +598,14 @@ export class GameSessionRegistry {
   private static readonly DEFAULT_MAX_RESIDENT = 64;
 
   private readonly sandboxes = new Map<string, UserSandbox>();
+  /**
+   * ORW-1475: the save version each resident sandbox was built from (0 = built fresh, no save). A STANDBY engine (the new build
+   * waiting to take over) compares it with the newest version on disk and reloads a game the owner has saved since.
+   */
+  private readonly loadedVersion = new Map<string, number>();
+  /** ORW-1475: false while this process must not write (a standby engine, or one that has handed its games over). Unset = always allowed. */
+  private writeGate?: () => boolean;
+  setWriteGate(gate: () => boolean): void { this.writeGate = gate; }
   private readonly maxResident: number;
 
   /** R3 — per-user mutation revision; bumped on every commit and every sandbox replacement. */
@@ -860,7 +868,9 @@ export class GameSessionRegistry {
     if (!sb) {
       sb = buildUserSandbox(user);
       let resumedFromSave = false;
+      let builtFromVersion = 0;
       if (this.saveStore?.hasSave(user)) {
+        builtFromVersion = this.saveStore.latestVersionOf?.(user) ?? 0; // read BEFORE the load: a save landing meanwhile makes the next catch-up reload, never skip
         const snap = this.saveStore.loadLatest(user);
         // Resume from the durable save — but an incompatible/corrupt snapshot must REJECT into a fresh
         // sandbox (B40/B35), never crash the resume. The bad save is left on disk for inspection.
@@ -887,6 +897,7 @@ export class GameSessionRegistry {
       }
       this.wireHooks(user, sb);
       this.sandboxes.set(user, sb);
+      this.loadedVersion.set(user, resumedFromSave ? builtFromVersion : 0);
       this.bumpRev(user); // R3 — a freshly built/resumed object graph; never reuse a prior life's cache
       // Review of #2720: a sandbox resumed from disk must have a non-degradation baseline BEFORE its first
       // player-turn commit, whichever path built it (the boot warm-up, or a request that arrives first).
@@ -901,6 +912,40 @@ export class GameSessionRegistry {
   }
 
   /**
+   * ORW-1475: drop a resident sandbox WITHOUT saving it (the disk copy is the truth). For a standby engine whose copy is older than the
+   * owner's newest save, or whose owner rotated the user's season away.
+   */
+  dropSandbox(user: string): boolean {
+    const sb = this.sandboxes.get(user);
+    if (!sb) return false;
+    sb.engine.soul.discardPending();
+    this.sandboxes.delete(user);
+    this.snapshotCache.delete(user);
+    this.rev.delete(user);
+    this.loadedVersion.delete(user);
+    this.resumedTick.delete(user);
+    try { this.onUnload?.(user); } catch { /* releasing a baseline never breaks the drop */ }
+    return true;
+  }
+
+  /**
+   * ORW-1475: bring a resident sandbox up to the newest save on disk. True when it reloaded. A sandbox that is not resident is not built
+   * here (`sandboxFor` builds it on first use); a store that cannot report versions never reloads.
+   */
+  reloadIfStale(user: string): boolean {
+    if (!this.sandboxes.has(user)) return false;
+    const latest = this.saveStore?.latestVersionOf?.(user);
+    if (latest === undefined) return false;
+    if (latest === (this.loadedVersion.get(user) ?? 0)) return false;
+    this.dropSandbox(user);
+    this.sandboxFor(user);
+    return true;
+  }
+
+  /** ORW-1475: the version a resident sandbox was loaded from (undefined when it is not resident). */
+  loadedVersionOf(user: string): number | undefined { return this.sandboxes.has(user) ? (this.loadedVersion.get(user) ?? 0) : undefined; }
+
+  /**
    * Idle-sandbox LRU unload (audit R4): resident sandboxes were never evicted — +1.6MB RSS per
    * user, permanently. With a durable store, a sandbox provably rebuilds from its save, so beyond
    * `maxResident` the least-recently-used ones are saved and dropped from memory; their next
@@ -913,7 +958,7 @@ export class GameSessionRegistry {
     while (this.sandboxes.size > this.maxResident) {
       const next = this.sandboxes.entries().next().value;
       if (next === undefined || next[0] === current) return; // never unload the sandbox being served
-      this.saveUser(next[0]); // park the latest state before dropping the object graph
+      if (!this.writeGate || this.writeGate()) this.saveUser(next[0]); // park the latest state before dropping the object graph (a process that must not write has nothing newer than disk to park)
       // G12: the parked graph's queued soul-index work is derived state for indexes about to be
       // garbage (the resume re-derives them) — drop it from the shared breathing lane.
       next[1].engine.soul.discardPending();
@@ -922,6 +967,7 @@ export class GameSessionRegistry {
       // rev; a later resume rebuilds the sandbox (rev bumps) and re-exports fresh.
       this.snapshotCache.delete(next[0]);
       this.rev.delete(next[0]);
+      this.loadedVersion.delete(next[0]);
       try { this.onUnload?.(next[0]); } catch { /* releasing a baseline never breaks the unload */ }
     }
   }

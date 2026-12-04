@@ -67,10 +67,11 @@ describe("#1140 — portrait and narration voice the SAME stored gender presenta
         // (4) #1140 Fix A — the NAME itself now reads the SAME gender. The diversity layer RE-PICKS the
         // given name to match the final presentation (the portrait puts the NAME in the prompt, so a
         // unisex-overlap / flipped name would otherwise make the image model render the name's gender). A
-        // gendered presentation ⇒ the name reads that gender; nonbinary ⇒ a unisex (any-presentation) name.
+        // gendered presentation ⇒ the name reads that gender; nonbinary ⇒ any name (ORW-1471, owner ruling 2026-12-04:
+        // a nonbinary houseguest with a traditionally gendered name is fine and is not "corrected"; this used to require
+        // a unisex name. The engine records the case as `nonbinaryKeepsGenderedName`, asserted in diversity.test.ts).
         const ng = nameGenderOf(card.name);
-        if (g === "nonbinary") expect(ng, `${card.id} ${card.name}`).toBe("unisex");
-        else expect(ng, `${card.id} ${card.name}`).toBe(g);
+        if (g !== "nonbinary") expect(ng, `${card.id} ${card.name}`).toBe(g);
       }
     }
   });

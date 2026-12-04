@@ -7,7 +7,7 @@ def test_a_failed_note_message_is_a_warning_with_the_error_and_never_raises(monk
     from src import orwell_engine
     from routes import chat_helpers
 
-    async def boom(message_id, user=None):
+    async def boom(message_id, user=None, **_kw):  # ORW-1247: world first (on by default) adds world_first=True
         raise orwell_engine.EngineToolError("turn refused: integrity check", status=409)
 
     monkeypatch.setattr(orwell_engine, "note_message", boom)

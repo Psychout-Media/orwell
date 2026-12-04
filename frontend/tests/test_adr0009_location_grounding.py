@@ -112,7 +112,7 @@ def test_framing_appends_the_location_barrier_fail_open():
     assert "_whereabouts_barrier_directive(" in src
     # It reads the whereabouts off the SAME game_state snapshot (no extra round-trip; supports D1).
     # deliberate re-pin (ORW-311): the call also passes the engine's public `asleep` list so the narrator is barred from voicing houseguests who have turned in.
-    assert '_whereabouts_barrier_directive(game_state.get("whereabouts"), game_state.get("asleep"), game_state.get("playerMove"), entrance_stage=_entrance_stage_of(game_state))' in src
+    assert '_whereabouts_barrier_directive(game_state.get("whereabouts"), game_state.get("asleep"), game_state.get("playerMove"), entrance_stage=_entrance_stage_of(game_state), world_block_on=_wb_on)' in src
     # The fetch is wrapped in try/except (fail-open) and warns on failure.
     loc_call = src.index('_loc = _whereabouts_barrier_directive(')
     # the FIRST `except Exception` after the call is this try's handler, and it is the one that logs the skip (a precise binding, not a character window)
