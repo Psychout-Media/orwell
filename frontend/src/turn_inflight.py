@@ -88,6 +88,23 @@ def hold_until(now: Optional[float] = None) -> Optional[float]:
     return None
 
 
+def hold_retry_ms() -> int:
+    """How long the page should wait before re-sending a refused turn. The updater's hold file may carry `retry_ms=<ms>` (an in-place switch is over in well under a second, so it asks for 500);
+    absent or malformed: HOLD_RETRY_AFTER_MS. Clamped to 500..5000 (the page clamps the same way)."""
+    try:
+        with open(hold_path(), "r", encoding="utf-8") as fh:
+            text = fh.read(256)
+    except OSError:
+        return HOLD_RETRY_AFTER_MS
+    for line in text.splitlines():
+        if line.startswith("retry_ms="):
+            try:
+                return min(5000, max(500, int(line[9:].strip())))
+            except ValueError:
+                return HOLD_RETRY_AFTER_MS
+    return HOLD_RETRY_AFTER_MS
+
+
 # A turn that passed the hold check is counted as in flight from that moment until its stream registers in the registry below, so there is no gap in which the updater reads
 # "0 in flight" while a turn it did not refuse is about to start. Keyed by the turn's clientMsgId, one stamp per admission: the same clientMsgId admitted twice (a re-send queued
 # behind the first) counts twice, and each registration releases one (review of #2805).
