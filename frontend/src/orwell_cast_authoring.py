@@ -1148,9 +1148,28 @@ def photohair_is_messy(text: str) -> bool:
     return len(t) > _PHOTOHAIR_MAX or bool(_PHOTOHAIR_BANNED_RE.search(t))
 
 
+# ORW-1467 (recorded dev replies): "elbows braced on his knees, hands loose and empty between them" and "knees wide, hands empty and loose on
+# them" failed pronoun-mismatch for a man: "them" was the knees, not a person. A "them" after a preposition ("between them", "on them") with a
+# plural body part or thing just before it names that thing; "daring them" (a verb) still names people.
+_PLURAL_THING_RE = re.compile(
+    r"\b(?:knees|hands|elbows|arms|legs|feet|shoulders|fingers|palms|thighs|hips|wrists|sleeves|pockets|cuffs|glasses|sunglasses|jeans|"
+    r"boots|sneakers|shoes|braids|curls|locs|keys|earrings|headphones|notes|cards|papers|books|tools|gloves)\b[^.;!?]{0,60}$", re.I)
+
+
+_THING_PREP_RE = re.compile(r"\b(?:between|on|over|across|under|around|into|in|behind|beside|against|with|through|atop|onto|of)\s+$", re.I)
+
+
 def pronoun_mismatch(text: str, gender) -> bool:
     rx = _PRONOUN_CONTRADICTIONS.get(str(gender or ""))
-    return bool(rx and rx.search(str(text or "")))
+    if not rx:
+        return False
+    t = str(text or "")
+    for m in rx.finditer(t):
+        if (m.group(0).lower() == "them" and _THING_PREP_RE.search(t[:m.start()])
+                and _PLURAL_THING_RE.search(t[:m.start()])):
+            continue
+        return True
+    return False
 
 
 def main_piece_key(piece) -> str:
@@ -1779,9 +1798,25 @@ def _wrong_age_spans(text: str, npc: dict) -> list:
                         and not (re.search(r"\bat$", part[:m.start()].rstrip(), re.I) and abs(int(m.group(1)) - age) > _AT_AGE_WINDOW)
                         and not _age_after_other_name(part, m.start(), npc)]
             out += [(pos + m.start(2), pos + m.end(2)) for m in _AT_AGE_RE.finditer(part)
-                    if int(m.group(2)) != age and abs(int(m.group(2)) - age) <= _AT_AGE_WINDOW]
+                    if int(m.group(2)) != age and abs(int(m.group(2)) - age) <= _AT_AGE_WINDOW
+                    and not _at_age_is_past_event(part, m.start(), int(m.group(2)), age)]
         pos += len(part)
     return out
+
+
+# ORW-1467 (recorded dev replies): "came to the US at 22," and "landed in Queens at 22," for a 24-year-old are past life events, not a stated
+# age. An "at N" below the card age whose own clause already has a past-tense verb (and no "is", "now" ...) tells when something happened.
+_PAST_VERB_RE = re.compile(
+    r"\b(?:[a-z]+ed|was|were|had|came|left|went|began|became|got|took|made|met|ran|grew|fell|found|lost|quit|won|bought|sold|built|knew|"
+    r"drove|flew|wrote|gave|saw|told|kept|spent|taught|brought|caught|fought|thought|sent|held|stood|swore|chose|broke|stole|rode)\b", re.I)
+_PRESENT_MARK_RE = re.compile(r"\b(?:is|are|am|now|today|currently|still|turns|turning)\b|'s\b", re.I)
+
+
+def _at_age_is_past_event(part: str, start: int, n: int, age: int) -> bool:
+    if n >= age:
+        return False
+    clause = re.split(r"[.;:!?]", part[:start])[-1]
+    return bool(_PAST_VERB_RE.search(clause)) and not _PRESENT_MARK_RE.search(clause)
 
 
 def story_age_conflict(text: str, npc: dict) -> bool:
