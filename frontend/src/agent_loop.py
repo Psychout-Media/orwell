@@ -10640,7 +10640,10 @@ async def stream_agent_loop(*args, **kwargs) -> AsyncGenerator[str, None]:
             if kwargs.get("game_mode") in (True, "game") and kwargs.get("owner"):
                 from src import orwell_sync_ledger as _led_rows2
                 if _led_rows2.recorded_count(kwargs.get("owner")) == _rows_before:
-                    _led_rows2.record_unledgered_turn(kwargs.get("owner"), session=kwargs.get("session_id"), reason=_unledgered_why)
+                    # ORW-1507: the same fsync'd ledger write ORW-1497 moved off the loop for record_turn (held the loop 937 ms on a loaded box);
+                    # awaited, so the row still lands before the turn ends.
+                    await asyncio.to_thread(functools.partial(
+                        _led_rows2.record_unledgered_turn, kwargs.get("owner"), session=kwargs.get("session_id"), reason=_unledgered_why))
         except Exception as _e:  # failsoft-ok: accounting only
             logger.debug("ORW-1014: unledgered turn row failed: %s", _e)
         try:  # ORW-499: the season restarted mid-turn, so any pacing this turn wrote since is last season's: drop it
