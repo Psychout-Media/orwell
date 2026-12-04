@@ -533,7 +533,7 @@ async def follow_before_narrator(text: Any, user: Optional[str], client_msg_id: 
             af.put_commit_memo(key, client_msg_id, r["notes"])
         _DECIDED.add(user or "")
         extra = {"previous_reply": previous_reply} if previous_reply else {}
-        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["bed"] if shared else ["move", "bed"], **extra)  # the other text resolvers still run; a private walk is the engine's already, a named public room is walked by the player's own words
+        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)  # the other text resolvers still run; the walk is the engine's already
         return True
     except Exception as exc:
         try:
@@ -669,7 +669,7 @@ async def private_talk_before_narrator(text: Any, user: Optional[str], client_ms
             pass
         logger.info("[orwell] private-talk user=%s outcome=%s", user, outcome)  # no content
         extra = {"previous_reply": previous_reply} if previous_reply else {}
-        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)  # the other text resolvers still run; the walk is the engine's already
+        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["bed"] if shared else ["move", "bed"], **extra)  # the other text resolvers still run; a private walk is the engine's already, a named public room is walked by the player's own words
         return True
     except Exception as exc:
         try:
