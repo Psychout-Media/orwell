@@ -361,29 +361,33 @@ def test_speculative_veto_use_color_survives_the_hard_drop_rail(monkeypatch):
     assert _SPEC_USER not in chat_helpers._DESYNC_REGROUND
 
 
-def test_assertive_veto_use_claims_still_hard_drop(monkeypatch):
-    """The flip side of the test above, pinned in the SAME file so the two can never silently drift
-    apart: a genuinely ASSERTIVE (declarative, committed-tense) veto-use claim still hard-drops —
-    tightening the regex against speculative color must not have quietly reopened the original T0-3
-    gap (the whole reason `_CLAIM_VETO_USE_RE` exists)."""
+def test_assertive_veto_use_claims_are_checked_against_the_board(monkeypatch):
+    """TC-4.3: an ASSERTIVE (declarative, committed-tense) veto-use claim is still nominated by `_CLAIM_VETO_USE_RE`, but the board answers: with no veto decision committed this turn it never reaches the player;
+    when the decision really committed it does."""
     chat_helpers._LAST_BEAT_SIG.pop(_SPEC_USER, None)
     chat_helpers._DESYNC_REGROUND.pop(_SPEC_USER, None)
+    key = chat_helpers._desync_key(_SPEC_USER)
 
-    async def boom(user=None, **kw):
-        raise AssertionError("an assertive weekly-loop claim must hard-drop WITHOUT ever reading the board")
-    monkeypatch.setattr(orwell_engine, "game_status", boom)
-    monkeypatch.setattr(orwell_engine, "get_game_state", boom)
+    def board(used):
+        async def st(user=None):
+            return {"week": 4, "phase": "veto-ceremony", "hoh": {"id": "npc:1", "name": "Jordan"}, "nominees": [{"id": "npc:2", "name": "Priya"}, {"id": "npc:3", "name": "Marcus"}],
+                    "veto": {"holder": {"id": "npc:2", "name": "Priya"}, "used": used, "players": []}, "pending": None, "beatSeq": 20}
 
-    assertive = [
-        "Priya uses the veto on herself.",
-        "Priya has used the veto on herself.",
-        "Marcus does not use the veto.",
-        "The veto goes unused this week.",
-    ]
-    for narration in assertive:
-        out = _run(agent_loop._pre_emission_outcome_guard(narration, _SPEC_USER))
-        assert out.strip() == "", f"an assertive veto-use claim survived the rail: {narration!r} -> {out!r}"
-    assert _SPEC_USER not in chat_helpers._DESYNC_REGROUND
+        async def gs(user=None, **kw):
+            return {"week": 4, "phase": "veto-ceremony", "finished": False, "beatSeq": 20, "house": [{"id": "player", "name": "Sam", "status": "active"}, {"id": "npc:2", "name": "Priya", "status": "active"}]}
+        monkeypatch.setattr(orwell_engine, "game_status", st)
+        monkeypatch.setattr(orwell_engine, "get_game_state", gs)
+        return st, gs
+
+    st, gs = board(False)
+    chat_helpers._LAST_BEAT_SIG[key] = chat_helpers._beat_signature(_run(st()), _run(gs()))
+    claim = "Priya uses the veto on herself."
+    assert _run(agent_loop._pre_emission_outcome_guard(claim, _SPEC_USER)).strip() == "", "no decision committed: the claim never reaches the player"
+    assert chat_helpers._DESYNC_REGROUND.get(key)
+    chat_helpers._DESYNC_REGROUND.pop(key, None)
+    board(True)
+    assert _run(agent_loop._pre_emission_outcome_guard(claim, _SPEC_USER)).strip() == claim, "the decision committed: the board backs the claim"
+    assert key not in chat_helpers._DESYNC_REGROUND
 
 
 def test_veto_use_speculative_regex_source_pin():
