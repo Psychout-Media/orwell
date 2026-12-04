@@ -21,7 +21,7 @@ export function Transcript() {
   }, [rows, stream]);
 
   return (
-    <div className={styles.scroll} ref={ref} onScroll={onScroll} role="log" aria-live="polite" aria-label="Story" data-testid="transcript">
+    <div className={styles.scroll} ref={ref} onScroll={onScroll} role="log" aria-live="polite" aria-label="Story" data-testid="transcript" data-surface="transcript">
       <div className={styles.inner}>
         {rows.map((r) => (
           <MessageView key={r.key} row={r} />

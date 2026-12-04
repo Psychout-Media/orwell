@@ -7,6 +7,6 @@
 .working { color: var(--text-dim); margin: var(--space-2) 0 0; font-style: italic; }
 .failed { color: var(--danger); font-size: var(--text-xs); margin-top: var(--space-2); display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .queued { color: var(--warn); font-size: var(--text-xs); margin-top: var(--space-2); }
-.retry { font: inherit; font-size: var(--text-sm); color: var(--on-accent); background: var(--accent); border: 0; border-radius: var(--radius-2); padding: var(--space-1) var(--space-3); min-height: 2.25rem; cursor: pointer; }
+.retry { font: inherit; font-size: var(--text-sm); color: var(--on-accent); background: var(--accent); border: 0; border-radius: var(--radius-2); padding: var(--space-1) var(--space-3); min-height: 2.75rem; min-width: 2.75rem; cursor: pointer; }
 .reasoning { margin-top: var(--space-2); font-size: var(--text-xs); color: var(--text-dim); }
 .reasoning pre { white-space: pre-wrap; margin: var(--space-2) 0 0; font-family: inherit; }
