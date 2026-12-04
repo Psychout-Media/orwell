@@ -4849,6 +4849,17 @@ _INANIMATE_OWNED_NOUNS = (
     "legacy", "presence", "empty",
 )
 _INANIMATE_OWNED_ALT = "|".join(_INANIMATE_OWNED_NOUNS)
+# ORW-1512: a PLACE or a piece of furniture that is theirs ("Bo's HOH room stands open", "Bo's chair sits empty", "Bo's door stays shut") is the subject of the verb, never the person: the
+# presence wall read "where Bo Lane's HOH room stands open" as Bo Lane staged in the player's room. Up to two modifiers ("Bo's empty HOH room"). Only the possessive span is masked, so the
+# same name staged elsewhere in the sentence is still caught, and a body part or a contraction ("Bo's head turns", "Bo's leaning") is untouched.
+_PLACE_OWNED_NOUNS = (
+    "room", "rooms", "suite", "bedroom", "bed", "beds", "bunk", "bunks", "chair", "seat", "spot", "corner", "door", "doorway", "side",
+)
+_PLACE_OWNED_ALT = "|".join(_PLACE_OWNED_NOUNS)
+# A modifier between the possessive and the place is an adjective or a noun ("empty", "HOH"): never a preposition, an article, a pronoun or a verb form, so "Bo's at the door" / "Bo's
+# sitting in his chair" (the contraction "Bo is") stay placements.
+_PLACE_MODIFIER = (r"(?!(?:at|by|on|in|near|beside|behind|against|to|into|from|over|under|with|across|the|a|an|his|her|their|its|my|your|our|been|being|just|still|now|back|out|up|down|off)\b)"
+                   r"(?!\w+(?:ing|ed)\b)\w+")
 
 # NARR-4 — copula/existential single-token phantom names ("There's a new houseguest named Zephyr",
 # "Zephyr is a new contestant"). `_sentence_names_invented` below only ever looked for a Capitalized
@@ -4869,6 +4880,11 @@ _COPULA_NAME_RE = re.compile(
 )
 
 
+def _mask_owned_places(text: str, name: str) -> str:
+    """ORW-1512: `text` with each "<name>'s [modifier] <place>" span blanked ("Bo's HOH room", "Bo's empty chair"); a contraction ("Bo's at the door", "Bo's sitting in his chair") is left."""
+    return re.sub(rf"\b{re.escape(name)}(?:['’]s)\s+(?:{_PLACE_MODIFIER}\s+){{0,2}}(?:{_PLACE_OWNED_ALT})\b", " ", text or "", flags=re.IGNORECASE)
+
+
 def _stages_in_scene(narration: str, name: str) -> bool:
     """True if `name` is STAGED as acting in the scene — their name (optionally possessive), then
     within a word or two an in-scene verb, OR their name immediately before a quoted line. A whole-
@@ -4882,6 +4898,7 @@ def _stages_in_scene(narration: str, name: str) -> bool:
     # where it directly precedes an inanimate-object noun).
     inanimate_pat = rf"\b{n}(?:['’]s)\s+(?:\w+\s+)?(?:{_INANIMATE_OWNED_ALT})\b"
     scanned = re.sub(inanimate_pat, " ", narration, flags=re.IGNORECASE)
+    scanned = _mask_owned_places(scanned, name)  # ORW-1512: "<Name>'s HOH room stands open" is the room, not the person
     # "Nia perched", "Kendall pauses", "Ana's leaning", "Connor's been leaning" (≤2 filler words).
     verb_pat = rf"\b{n}(?:['’]s)?\b(?:\s+\w+){{0,2}}\s+(?:{_VERB_ALT})\b"
     if re.search(verb_pat, scanned, re.IGNORECASE):
