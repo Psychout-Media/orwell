@@ -5130,11 +5130,12 @@ def _presence_desync_directive(narration: str, facts: dict) -> Optional[str]:
 #       are mentioned anywhere (not merely unstaged) — a scene that focuses on one of three present
 #       houseguests and leaves the other two silent is normal storytelling, not a population swap.
 
-def _narration_outside_quotes(sentence: str, quote_before=None) -> str:
+def _narration_outside_quotes(sentence: str, quote_before=None, unclosed_is_speech: bool = False) -> str:
     """ORW-1235: `sentence` with each closed quote reduced to an empty quote mark, so only what the NARRATION says is left. `quote_before` is the quote mark already open where the sentence
     starts (the presence wall's carried state): the text up to its closing mark is speech too, and the pairing starts after it (pairing from the sentence start would blank a speaker tag
-    between two halves of a split line). A sentence that starts inside a quote and does not close it is speech throughout (the middle of a longer quotation). A quote OPENED in the
-    sentence with no close is left as written (the old reading)."""
+    between two halves of a split line). A sentence that starts inside a quote and does not close it is speech throughout (the middle of a longer quotation). ORW-1515: a quote OPENED
+    in the sentence with no close is speech to the end too when `unclosed_is_speech` (the staging check's reading: the splitter cuts 'Ana says, "Bo leans at the door, waiting."' before its
+    closing mark), reduced to an empty quote mark so a speaker line ('Bo: "Hey') still reads as staged. Without it the open quote is left as written (the floor carry blanks it itself)."""
     s = sentence or ""
     head = ""
     if quote_before is not None:
@@ -5142,7 +5143,13 @@ def _narration_outside_quotes(sentence: str, quote_before=None) -> str:
         if close is None:
             return '""'
         head, s = '""', s[close:]
-    return head + _QUOTED_SPEECH_RE.sub('""', s)
+    out = _QUOTED_SPEECH_RE.sub('""', s)
+    m = _UNCLOSED_QUOTE_RE.search(out) if unclosed_is_speech else None
+    return head + (out[:m.start()] + '""' if m else out)
+
+
+# ORW-1515: what is left open after every closed quote is paired: a straight mark with no partner after it (outside the "" left by the pairing), or a curly opening mark with no closer.
+_UNCLOSED_QUOTE_RE = re.compile(r'(?<!")"(?!")[^"]*$|\u201c[^\u201d]*$')
 
 
 def _exempt_in(facts: dict, text: str) -> set:
@@ -5163,7 +5170,7 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
     _exempt = _exempt_in(facts, sentence)
     # ORW-1235: a houseguest TALKED ABOUT inside a closed quote ("Mara sits upstairs most nights," Ana says) is a mention, not a placement. Judge the NARRATION with each closed quote reduced to an
     # empty quote mark, so a speaker line ("Name: \"...\"", "@[Name] - \"...\"") still reads as staged. An unclosed quote is left as written (the old reading).
-    _narr_only = _narration_outside_quotes(sentence, quote_before)
+    _narr_only = _narration_outside_quotes(sentence, quote_before, unclosed_is_speech=True)  # ORW-1515: words in a quote the splitter left open are speech, never a staging
     # ORW-1139: a line opening with a speaker tag IS that houseguest speaking here, whatever action sits between the tag and the words ("@[Name] — *sits on the dresser* \"Night.\"").
     _tagged = _LINE_TAG_RE.match(_narr_only or "")
     if _tagged:
