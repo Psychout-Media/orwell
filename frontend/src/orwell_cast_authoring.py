@@ -5059,17 +5059,17 @@ async def _redo_look_card(owner, hid, payload) -> None:
         raise RP.RetryFailure("look:" + left[0])
     from src import orwell_engine
     pc = profile["physicalCharacteristics"]
-    extras = {f: pc[f] for f in owed if f in _LOOK_EXTRA_FIELDS and pc.get(f)}
-    rest = [f for f in owed if f not in _LOOK_EXTRA_FIELDS]
-    if extras:
-        res = await orwell_engine.record_look_extras(str(hid), extras, user=owner)
+    look_part = {f: pc[f] for f in owed if f in _LOOK_EXTRA_FIELDS and pc.get(f)}
+    profile_part = [f for f in owed if f not in _LOOK_EXTRA_FIELDS]
+    if look_part:
+        res = await orwell_engine.record_look_extras(str(hid), look_part, user=owner)
         if not (isinstance(res, dict) and res.get("accepted")):
             raise RP.RetryFailure("look-write-refused")
-    if rest:
+    if profile_part:
         prof: dict = {"houseguestId": str(hid)}
-        if any(f in pc for f in rest if f not in _REPAIR_TOP_FIELDS):
-            prof["physicalCharacteristics"] = {**phys, **{f: pc[f] for f in rest if f in pc}}
-        for f in rest:
+        if any(f in pc for f in profile_part if f not in _REPAIR_TOP_FIELDS):
+            prof["physicalCharacteristics"] = {**phys, **{f: pc[f] for f in profile_part if f in pc}}
+        for f in profile_part:
             if f in _REPAIR_TOP_FIELDS and profile.get(f):
                 prof[f] = profile[f]
         res = await orwell_engine.record_cast_profile(prof, user=owner)
