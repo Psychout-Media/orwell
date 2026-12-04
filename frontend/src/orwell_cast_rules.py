@@ -56,7 +56,8 @@ SENTENCES = {
         "\"they\" or \"their\" for a man or a woman, and do not refer to anyone else. "),
     "wardrobe-shape": (
         f"(1) wardrobe: an array of {WARDROBE_MIN_PIECES}-{WARDROBE_MAX_PIECES} pieces, each under {WARDROBE_PIECE_MAX_CHARS} characters, "
-        "in camera-ready condition, with no visible words, logos, band names or brand names, "),
+        "in camera-ready condition, with no visible words, logos, band names or brand names (describe only what IS on a piece: never "
+        "write that it has no logo or no lettering), "),
     "wardrobe-garment": (
         "and each a real garment or accessory a shop sells, chosen from this person's job, hometown, age, money and personality "
         "(the style family is only a lean). "),
@@ -71,7 +72,7 @@ SENTENCES = {
         "Every piece is ONE garment or accessory a shop sells (a shirt, a jacket, jeans, boots, a watch): no piece that combines two "
         "things (not \"a vest over a polo\", not \"sneakers with a gold chain\": two pieces), no uniform worn as a style (never "
         "\"worn like a uniform\"), no costume, no work badge, name tag or lanyard, no bare skin under a blazer, no hand-sewn or DIY "
-        "decoration. "),
+        "decoration. When the outfit is layered, list the outer layer and leave the shirt under it out (the photo fills it in). "),
     "style-family": (
         "The pieces and the style line keep to the presentation's own style family when they read as one, and never blend two families. "),
     "label-leak": (
@@ -102,7 +103,7 @@ SENTENCES = {
         "hobby or a habit), is something they could really buy or do where they live on their own money, and is something nobody else in "
         "the cast has: a different kind of thing from every signature in taken.signatures. It is a real, ordinary choice (a hairstyle, "
         "jewellery, glasses, a garment worn a certain way, facial hair, nails), never a costume, a uniform, a prop, a tattoo or anything "
-        "with words on it, and the wardrobe carries it (the pieces and this line agree). It is ONE thing, never a whole outfit. When it is "
+        "with words on it, and the wardrobe carries it (the pieces and this line agree). It is ONE thing, never a whole outfit, and names no second garment (not \"a jacket worn open over a polo\"). When it is "
         "about hair it names only the cut, length and texture that this card's own hair and photoHair lines already carry. "),
     # the first-draft prompt (_SYSTEM) and its per-card user message
     "identity-length": f"ONE sentence (at least {IDENTITY_MIN_CHARS} and under {IDENTITY_MAX_CHARS} characters)",
