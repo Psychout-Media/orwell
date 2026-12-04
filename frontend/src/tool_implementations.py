@@ -4919,10 +4919,13 @@ async def do_create_character(
             _cast_seed = _warm.get("seed")
             # #1713: bounded by _GENESIS_WALL_CLOCK_BACKSTOP_S (see comment above) — never let this
             # inline grind hold the player's turn anywhere near the old multi-minute worst case.
-            await asyncio.wait_for(
-                _genesis_kick.run_genesis(_warm.get("house") or [], _cast_seed, owner),
-                timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S,
-            )
+            try:
+                await asyncio.wait_for(
+                    _genesis_kick.run_genesis(_warm.get("house") or [], _cast_seed, owner),
+                    timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S,
+                )
+            except asyncio.TimeoutError:  # ORW-1478 (GN11): released onto the floor, and RECORDED + listed until the run commits (it keeps going, shielded)
+                _genesis_kick.note_wall_clock(owner, _cast_seed)
         # ORW-480: the same belt for the identity step. When the interview-time warm failed (an outage), genesis is re-run just above but nothing re-ran identity, so the
         # engine's dealt genders, heritages and ages stood beside names the writer chose later (a man named Beth, a "Greek American" Marisol Vega).
         if isinstance(_warm, dict) and _warm.get("warmed") and _warm.get("house"):
@@ -5499,6 +5502,9 @@ async def do_advance_game(content: str, owner: Optional[str] = None) -> Dict:
     try:  # ORW-232 slice 2: a paused competition is the player's turn - the model's advanceGame must not run the rest through the pause
         from routes import chat_helpers as _ch_pause3
         if _ch_pause3.event_pause_holds(owner):
+            if _ch_pause3.event_pause_kind(owner) == "ceremony-step":  # ORW-1297: an open ceremony watch step is the player's to continue; talk moves nothing
+                return {"output": json.dumps({"held": True, "note": "The ceremony is waiting on the player: they continue it themselves. Do not advance it, read a vote or announce a result this turn. "
+                                              "Play the moment they are in; their Continue or a typed 'next' moves it on."}), "exit_code": 0}
             return {"output": json.dumps({"held": True, "note": "The competition is PAUSED for the player to speak. Do not advance or resolve it this turn, and do not narrate further rounds or the winner. "
                                           "End on a moment the player can answer; their next message continues it."}), "exit_code": 0}
     except Exception:

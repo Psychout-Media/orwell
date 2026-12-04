@@ -447,14 +447,17 @@ def _retry_policy_waits_cost_nothing(request):
 
     async def _instant(_seconds):
         await asyncio.sleep(0)
-    saved = rp._default_sleep
+    saved, saved_path = rp._default_sleep, rp.RETRY_LIST_PATH
     rp._default_sleep = _instant
+    # The list's home is <frontend>/data, which every xdist worker shares: one worker's item showed up in another worker's test (an `authoring-fields` item where an
+    # `unauthored-card` was expected). Each process gets its own file under its own run folder; the per-test unlink below keeps each test's list empty.
+    rp.RETRY_LIST_PATH = type(saved_path)(os.path.join(_RUN_TMP, "orwell_retry_list.json"))
     with contextlib.suppress(Exception):
         rp.RETRY_LIST_PATH.unlink()
     try:
         yield
     finally:
-        rp._default_sleep = saved
+        rp._default_sleep, rp.RETRY_LIST_PATH = saved, saved_path
 
 
 @pytest.fixture(autouse=True)
