@@ -65,7 +65,7 @@ describe("ORW-740b - the event room is ONE engine read", () => {
       if (a.finished) break;
     }
     let steps = 0;
-    while (seen.length < 5 && steps++ < 1500) {
+    while (seen.length < 3 && steps++ < 1500) { // ORW-985: the first three due events (the HOH competition, the nominations, the veto competition) already cover both staging rooms; the walk to a fifth cost most of the time {
       const live = liveOf(s); // ORW-985: the adapter's own live state, not a full snapshot() copy per step
       if (!live || live.finished) break;
       const pend = live.pending as AdvanceView["pending"] | undefined | null;
@@ -101,7 +101,7 @@ describe("ORW-740b - the event room is ONE engine read", () => {
       expect(e.said, `${e.next}: the due line names that room, not a fixed one`).toContain(e.named || (want === "backyard" ? "backyard" : "living room"));
       expect(e.seated, `${e.next}: the advance seats the player in the staging room`).toBe(want);
     }
-  });
+  }, 90_000); // ORW-985: its own ceiling, like the other long played-game tests: CI's shard 1/10 ran it at 66 s under load
 
   it("flag OFF is the old wording, byte for byte: 'the living room' for every event, no stagingRoom", () => {
     const sb = harness(13, "u-740b-off");
