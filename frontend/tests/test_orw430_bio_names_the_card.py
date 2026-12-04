@@ -180,8 +180,9 @@ def test_missing_biography_gets_one_strict_retry_naming_the_field_and_the_fixed_
 
 def test_still_missing_after_the_retry_the_card_is_not_written_and_not_authored():
     n, sent, writes = _drive430([_reply430(None), _reply430("Too short.")])
-    # ORW-1470: the strict retry, then one more after a growing wait (the shared retry policy); still no biography, so the card is not written
-    assert n == 0 and writes == [] and len(sent) == 3
+    # ORW-1470: the strict retry, then one more after a growing wait (the shared retry policy); ORW-1481: then the floored biography is re-asked once more through
+    # the policy (a corrective message naming the field and its rule). Still no biography, so the card is not written.
+    assert n == 0 and writes == [] and len(sent) == 4
 
 
 def test_final_check_names_codes_only_and_is_clean_on_a_good_card():

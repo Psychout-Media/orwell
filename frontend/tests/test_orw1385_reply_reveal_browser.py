@@ -85,6 +85,31 @@ def _settled_wait(page, last):
         arg=last, timeout=60000)
 
 
+_SETTLED_JS = ("(last) => { const els = Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).filter(e => (e.textContent || '').includes(last)); "
+               "return els.length === 1 && !!(els[0].dataset && els[0].dataset.dbId) && !document.querySelector('[data-reveal-sr]'); }")
+TICK_MS = 16  # the reveal's own tick (static/js/replyReveal.js)
+
+
+def _send_on_a_driven_clock(page, text):
+    """ORW-1504: the reveal is paced by the page clock (a 16 ms timer, performance.now), so on a starved runner the same reveal paints in a few big steps
+    (#3884's queue run: 6, then 3, against the 8 this test asks for; reproduced every time with CPU throttling). The page's clock is installed before the
+    send and then driven one reveal tick at a time from here, so the reveal paints the same states however slow the runner is."""
+    page.wait_for_function("() => { const m = document.querySelector('#message'); return !!m && !m.disabled; }", timeout=60000)
+    page.clock.install()
+    page.click("#message", timeout=30000)
+    page.fill("#message", text, timeout=30000)
+    page.keyboard.press("Enter")
+
+
+def _settled_on_the_driven_clock(page, last, limit_s=90.0):
+    end = time.time() + limit_s
+    while time.time() < end:
+        page.clock.run_for(TICK_MS)
+        if page.evaluate(_SETTLED_JS, last):
+            return
+    _settled(page, last)  # not settled in time: the shared wait reports what the page shows
+
+
 @pytest.mark.parametrize("vw,vh,dsf,touch", CASES)
 def test_a_held_reply_is_revealed_word_by_word_and_settles_unchanged(_stack, vw, vh, dsf, touch):
     from playwright.sync_api import sync_playwright
@@ -98,8 +123,8 @@ def test_a_held_reply_is_revealed_word_by_word_and_settles_unchanged(_stack, vw,
             pytest.skip(f"chromium unavailable: {e}")
         tag, REPLY = f"ra{vw}x", _reply(f"ra{vw}x", WORDS)
         STUB.script.append({"deltas": [REPLY], "delay": 0})
-        _type_send(page, "Look around the room for a while.")
-        _settled(page, f"{tag}{WORDS - 1:03d}")
+        _send_on_a_driven_clock(page, "Look around the room for a while.")
+        _settled_on_the_driven_clock(page, f"{tag}{WORDS - 1:03d}")
         snaps = [s for s in page.evaluate("() => window.__snaps") if s["text"].startswith(tag)]
         texts = [_norm(s["text"]) for s in snaps]
         distinct = list(dict.fromkeys(texts))
