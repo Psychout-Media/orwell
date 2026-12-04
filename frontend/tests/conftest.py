@@ -334,6 +334,17 @@ def non_game_text_routing(monkeypatch) -> None:
     monkeypatch.setattr(_tr, "active", lambda: False)
 
 
+@pytest.fixture
+def engine_contradicts_zero_clock(monkeypatch) -> None:
+    """ORW-1303 (TC-4.3): the zero-clock pattern only nominates a sentence; the engine clock answers. Tests that pin the sentence-CUT mechanics (quote closers, stored-text mirror, the ledger line) opt in
+    to the 'yes, contradiction' answer here; the question itself is pinned in test_orw1303_question_not_cut.py."""
+    from routes import chat_helpers as _ch
+
+    async def _yes(*a, **k):
+        return False
+    monkeypatch.setattr(_ch, "screen_streamed_zero_clock", _yes)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_game_session_store(tmp_path, monkeypatch) -> None:
     """The canonical game-session binding (feature 0064) persists to a JSON file at a MODULE-CONSTANT

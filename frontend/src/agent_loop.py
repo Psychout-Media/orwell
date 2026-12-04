@@ -8227,24 +8227,14 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
             _ann_active = False
             _ANN_HELD.pop(owner, None)
         try:
-            # T0-3 (issue #1778, D1 2026-07-21) — the HARD-DROP rail: a weekly-loop closed-set claim
-            # (HOH/noms/veto/eviction — the kinds an engine `BeatAnnouncement` chyron now carries
-            # authoritatively, `src/engine/beatAnnouncement.ts`) is dropped OUTRIGHT here, BEFORE the
-            # board-verify below ever runs — never emitted, regardless of whether it would have been
-            # correct. See `chat_helpers._sentence_has_chyron_covered_claim`'s doc comment for the full
-            # T9 rationale; the older verify-then-correct path right below stays live, UNCHANGED, for
-            # the two claim kinds not yet chyron-covered (the season winner, a player expulsion).
             # ORW-377 (zero clocks in the house): a stated clock time ("6:15", "3am", "quarter past eight") is dropped as a SENTENCE - never the scene. Closed-set only; fail-open.
-            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner) and not (oc_defer and _oc_defers("zero-clock") and _oc_time_in_narration(part)):  # ORW-1208: the casting interview has no house clock to protect; ORW-1249 S6: a promoted rule judges the narrator's own stated time (a time in speech is still cut: owner question open)
-                # the whole SENTENCE goes (review of #2754): a clause-level cut left "kitchen; and Sam yawned" on screen and the stored-text mirror could not follow it
-                _guard_cuts.record_cut("zero-clock", part, owner)  # ORW-1208: recorded and counted, never silent
-                continue
-            # ORW-1249 S5: with the one check judging the outcome family (`oc_defer` and the rule promoted to a finding), a claim is no longer dropped on its words (TC-4.3): the rail stops and
-            # the check compares the claim with the engine over the whole reply. Count mode (the default) and the setting off keep both cuts exactly as before.
+            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner) and not (oc_defer and _oc_defers("zero-clock") and _oc_time_in_narration(part)):  # ORW-1208: the casting interview has no house clock to protect; ORW-1249 S6: a promoted rule judges the narrator's own stated time
+                # ORW-1303 (TC-4.3): the pattern only NOMINATES the sentence; the engine clock answers "does the stated time contradict it?" and only a yes cuts the whole SENTENCE
+                if not await chat_helpers.screen_streamed_zero_clock(owner, part):
+                    _guard_cuts.record_cut("zero-clock", part, owner)  # ORW-1208: recorded and counted, never silent
+                    continue
+            # ORW-1303 (TC-4.3): the T0-3 hard-drop rail ("chyron-rail": cut a weekly-loop claim whether or not it was true) is REMOVED. Those claim kinds now take the closed-set screen below, which asks the engine board.
             _oc_out = oc_defer and _oc_defers("outcome-claim")
-            if chat_helpers._sentence_has_chyron_covered_claim(part) and not _oc_out:
-                _guard_cuts.record_cut("chyron-rail", part, owner)  # ORW-1208
-                continue  # a chyron already carries this fact — the model's restatement never renders
             if chat_helpers._sentence_has_closed_set_claim(part) and not _oc_out:
                 if not await chat_helpers.screen_streamed_outcome(owner, part):
                     _guard_cuts.record_cut("outcome-guard", part, owner)  # ORW-1259
