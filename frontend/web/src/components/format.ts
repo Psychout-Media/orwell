@@ -1,4 +1,4 @@
-import type { GameState, NamedRef } from '../api/types';
+import type { GameStatus, NamedRef } from '../api/types';
 
 export function refName(r: NamedRef | string | null | undefined): string | null {
   if (!r) return null;
@@ -17,7 +17,7 @@ export interface StatusView {
 }
 
 /** Status bar contents from the shared game slice. Missing fields simply leave their chip out. */
-export function statusView(g: GameState | null): StatusView {
+export function statusView(g: GameStatus | null): StatusView {
   if (!g || !g.started) return { day: null, timeOfDay: null, phase: null, week: null };
   return {
     week: typeof g.week === 'number' ? `Week ${g.week}` : null,

@@ -4933,8 +4933,15 @@ async def do_create_character(
             if not _identity_belt.applied_for(owner, _cast_seed):
                 _roster = await orwell_engine.pre_seed_cast(seed=args.get("seed"), user=owner)
                 if isinstance(_roster, dict) and _roster.get("house"):
-                    await asyncio.wait_for(_identity_belt.ensure_identity(_roster["house"], owner, _cast_seed),
-                                           timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S)
+                    try:
+                        await asyncio.wait_for(_identity_belt.ensure_identity(_roster["house"], owner, _cast_seed),
+                                               timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S)
+                    except asyncio.TimeoutError:
+                        # ORW-1477 (I6): the 90 s wall used to cancel the create-time identity belt with no record at all. It now goes on the persisted retry list (the worker redoes it
+                        # after game start) and is recorded as an open fault; game start still never waits longer than the wall.
+                        from src import orwell_retry_policy as _rp_ident
+                        _rp_ident.defer_now("cast-identity:create-belt-timeout", f"the create-time identity belt passed its {_GENESIS_WALL_CLOCK_BACKSTOP_S:g} s wall",
+                                            kind=_identity_belt.IDENTITY_KIND, owner=owner, item=str(_cast_seed), payload={"seed": _cast_seed}, substitute="engine-identity-floor")
     except Exception as e:
         logger.warning("[cast-genesis] pre-finalize genesis kick failed open for %s: %s", owner, e)
     # 0116 — the model-authored cast-genesis LOUD PRE-FINALIZE GATE (§4 / #1313 precedent). Genesis

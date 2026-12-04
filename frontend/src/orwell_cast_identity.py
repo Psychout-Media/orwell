@@ -359,14 +359,24 @@ async def seed_cast_identity(cast: list[dict], llm_fn: LlmFn, write_fn: WriteFn,
 # ── the live wiring (best-effort, background; graceful no-op when no model) ─────
 
 async def _resolve_llm_fn(owner: Optional[str]) -> Optional[LlmFn]:
-    """Reuse the shared utility-LLM resolver (background-safe, image-model-filtered, token-metered) the
-    cast-authoring driver uses. Returns None when no usable text model resolves — identity seeding then
-    silently no-ops and the engine's deterministic floor stands."""
+    """Reuse the shared utility-LLM resolver (background-safe, image-model-filtered, token-metered) the cast-authoring driver uses. Returns None when no usable text model resolves.
+    ORW-1477 (I5): a resolver that CRASHES is no longer the same as "no model": the crash raises with its cause, so the retry policy tries it again and the record names it."""
     try:
         from src.orwell_cast_authoring import _resolve_llm_fn as _shared
-    except Exception:
-        return None
+    except Exception as e:
+        raise RuntimeError(f"resolver-import-failed: {type(e).__name__}") from e
     return await _shared(owner)
+
+
+_LAST: dict = {}  # (owner, seed) -> (outcome, attempts, detail) of the last try, for the failure record (ids and codes only)
+
+
+class NoModelResolved(RuntimeError):
+    """ORW-1477 (I5): no usable text model resolved; its name is the cause the retry record carries."""
+
+
+IDENTITY_KIND = "cast-identity"          # ORW-1477: the retry-list kind for the identity stage (item = the season seed)
+LEDGER_KIND = "cast-identity-ledger"     # ORW-1477 (I8): the warm-ledger write that did not stick
 
 
 # ORW-480: which season seed's identity the model has already applied, per user. The interview-time warm runs the identity step once; when it fails (an
@@ -380,8 +390,17 @@ def applied_for(owner: Optional[str], seed) -> bool:
     try:  # ORW-1205: durable across a restart (the in-memory map above is lost on one)
         from src import orwell_warm_ledger
         return orwell_warm_ledger.step_done(owner, seed, orwell_warm_ledger.IDENTITY)
-    except Exception:  # failsoft-ok: a ledger read failure is the old in-memory behaviour
+    except Exception as e:  # ORW-1477 (I8): the in-memory answer stands for now, but the failed read is recorded (it was silent)
+        _record_ledger_failure("read", e, owner, seed)
         return False
+
+
+def _record_ledger_failure(what: str, e: BaseException, owner, seed) -> None:
+    try:
+        from src import log_rings
+        log_rings.record_soft_failure(f"cast-identity:warm-ledger-{what}", f"{type(e).__name__}", corrected=None, outcome=(log_rings.OUTCOME_PENDING if what == "write" else None), user=owner, item=str(seed))
+    except Exception as _e:  # failsoft-ok: the recorder itself must never break the step
+        logger.debug(f"[cast-identity] ledger record failed: {_e}")
 
 
 def mark_applied(owner: Optional[str], seed) -> None:
@@ -389,8 +408,13 @@ def mark_applied(owner: Optional[str], seed) -> None:
     try:
         from src import orwell_warm_ledger
         orwell_warm_ledger.mark_step(owner, seed, orwell_warm_ledger.IDENTITY)
-    except Exception:  # failsoft-ok: best-effort-persistence
-        pass
+    except Exception as e:  # ORW-1477 (I8): the ledger write did not stick: it goes on the persisted retry list (the worker marks it again), and the failure is recorded
+        _record_ledger_failure("write", e, owner, seed)
+        try:
+            from src import orwell_retry_policy as RP
+            RP.enqueue(LEDGER_KIND, owner, str(seed), payload={"seed": seed}, reason=type(e).__name__)
+        except Exception as _e:  # failsoft-ok: nothing more can be done here; the failure above is recorded
+            logger.debug(f"[cast-identity] ledger retry listing failed: {_e}")
 
 
 async def ensure_identity(cast: list[dict], owner: Optional[str], seed=None, *, run=None) -> int:
@@ -405,56 +429,107 @@ async def ensure_identity(cast: list[dict], owner: Optional[str], seed=None, *, 
         return 0
 
 
-async def run_identity(cast: list[dict], owner: Optional[str], *,
-                       write: Optional[WriteFn] = None, seed=None) -> int:
-    """Resolve the live deps and seed the cast's identity (returns how many houseguests were applied). A missing model leaves
-    the engine's deal standing (returns 0). A failed or unusable model call is retried with backoff first (ORW-1471); when
-    nothing is applied the failure is RECORDED naming which thing happened: under the DEFAULT `strict` policy (owner directive
-    2026-07-11) an ERROR + an admin-visible failure-ledger entry, under `soft` the shared soft-failure record. No player identity
-    is threaded in — the cast identity is proposed player-independently."""
-    strict = False
-    try:
-        from src import enrichment_policy
-        strict = enrichment_policy.is_strict()
-    except Exception:
-        strict = False
+async def _identity_once(cast: list[dict], owner: Optional[str], *, write: Optional[WriteFn], seed) -> int:
+    """One real attempt: resolve, propose, write back. Raises (a named cause) or returns 0 when it did not get applied, so the retry policy tries again."""
     llm_fn = await _resolve_llm_fn(owner)
     if llm_fn is None:
-        if strict:
-            enrichment_policy.record_failure(
-                owner, "cast-identity", "no model resolved for the cast-identity call class",
-                detail="the deterministic identity floor must not stand silently under the strict policy")
-        else:
-            logger.debug("[cast-identity] no utility model — keeping the seeded floor")
-        return 0
+        raise NoModelResolved("no model resolved")
     from src import orwell_engine
 
     async def _write(facets: dict) -> dict:
         return await orwell_engine.record_cast_identity(facets, user=owner)
 
     result = await seed_cast_identity(cast, llm_fn, write or _write, seed)
-    applied = int(result)
-    outcome = getattr(result, "outcome", "unknown")  # a stand-in that returns a plain count carries no outcome
+    outcome = getattr(result, "outcome", "unknown")  # ORW-1471: which thing happened; a stand-in that returns a plain count carries no outcome
+    _LAST[(str(owner or ""), str(seed))] = (outcome, getattr(result, "attempts", 0), getattr(result, "detail", ""))
+    return result
+
+
+async def run_identity(cast: list[dict], owner: Optional[str], *,
+                       write: Optional[WriteFn] = None, seed=None) -> int:
+    """Seed the cast's identity until it is right (ORW-1477, the shared policy of ORW-1470): the resolver, the proposal and the write-back are tried again at once and
+    then after growing waits; a step still failing is put on the persisted retry list (the engine's deterministic floor stands meanwhile) and recorded as an OPEN fault,
+    never swallowed. Under the `soft` enrichment policy a missing model stays the legacy quiet no-op (no retry, returns 0). No player identity is threaded in: the cast
+    identity is proposed player-independently."""
+    strict = False
+    try:
+        from src import enrichment_policy
+        strict = enrichment_policy.is_strict()
+    except Exception:  # failsoft-ok: no policy module means the legacy quiet behaviour
+        strict = False
+    if not strict:
+        try:
+            if await _resolve_llm_fn(owner) is None:
+                logger.debug("[cast-identity] no utility model — keeping the seeded floor")
+                return 0
+        except Exception as e:  # failsoft-ok: soft policy keeps the legacy quiet floor; the cause is logged
+            logger.debug(f"[cast-identity] resolver failed under the soft policy: {e}")
+            return 0
+    from src import orwell_retry_policy as RP
+
+    async def _call(_note):
+        return await _identity_once(cast, owner, write=write, seed=seed)
+
+    out = await RP.run_with_retry(_call, step="cast-identity:run", check=lambda v: None if (v or getattr(v, "outcome", "") == "no-cast") else (getattr(v, "outcome", None) or "seeded-nothing"), owner=owner, item=str(seed),
+                                  defer=RP.Defer(kind=IDENTITY_KIND, owner=owner, item=str(seed), payload={"seed": seed}, substitute="engine-identity-floor"))
+    applied = int(out.value or 0) if out.ok else 0
     if applied:
         mark_applied(owner, seed)
-    # A run that seeded NOTHING is recorded, naming WHICH thing happened (ORW-1471): the model call failed after N attempts, the reply was
-    # unusable after N attempts, or the engine failed/refused the write-back. The engine's own deal (its seeded roll and floors) stands.
-    # STRICT: the loud ledger entry. Soft: the shared soft-failure record, corrected by the engine's deal.
-    if not applied and cast and outcome != "no-cast":
-        _attempts, _detail = getattr(result, "attempts", 0), getattr(result, "detail", "")
-        _which = f"{outcome} after {_attempts} model call(s)"
-        if strict:
-            enrichment_policy.record_failure(
-                owner, "cast-identity", f"cast-identity seeding applied nothing: {_which}",
-                detail=f"{_detail}; the engine's deal stands, but the failure is loud + ledgered".lstrip("; "))
-        else:
-            try:
-                from src import log_rings
-                log_rings.record_soft_failure(f"cast-identity:{outcome}", _detail or _which,
-                                              corrected="engine-deal-stands", user=owner, attempts=_attempts)
-            except Exception:  # failsoft-ok: recorder-self
-                pass
+    elif strict and cast:
+        _o, _n, _d = _LAST.get((str(owner or ""), str(seed)), ("unknown", 0, ""))
+        enrichment_policy.record_failure(
+            owner, "cast-identity", f"cast-identity seeding applied nothing: {_o} after {_n} model call(s); it is on the retry list",
+            detail=f"{_d}; the engine's deal stands until the retry succeeds, and the failure is loud + ledgered".lstrip("; "))
     return applied
+
+
+async def _redo_identity(owner, item, payload) -> None:
+    """ORW-1477: the retry-list handler for the identity stage. Re-reads the cast the way the create-time belt does and runs ONE attempt; returns when applied (the worker closes
+    the item), raises RetryFailure while it is still failing. No game running: the item no longer applies."""
+    from src import orwell_engine, orwell_retry_policy as RP
+    seed = (payload or {}).get("seed")
+    if applied_for(owner, seed):
+        return
+    state = await orwell_engine.get_game_state(user=owner)
+    if isinstance(state, dict) and state.get("started") is False:
+        raise RP.Obsolete()
+    roster = await orwell_engine.pre_seed_cast(seed=seed, user=owner)
+    house = roster.get("house") if isinstance(roster, dict) else None
+    if not house:
+        raise RP.RetryFailure("no-cast")
+    try:
+        applied = await _identity_once(house, owner, write=None, seed=seed)
+    except Exception as e:
+        raise RP.RetryFailure(type(e).__name__) from e
+    if not applied:
+        raise RP.RetryFailure("seeded-nothing")
+    mark_applied(owner, seed)
+
+
+async def _redo_ledger_mark(owner, item, payload) -> None:
+    """ORW-1477 (I8): mark the identity step done in the warm ledger again."""
+    from src import orwell_warm_ledger
+    orwell_warm_ledger.mark_step(owner, (payload or {}).get("seed"), orwell_warm_ledger.IDENTITY)
+
+
+def _register() -> None:
+    from src import orwell_retry_policy as RP
+    RP.register_handler(IDENTITY_KIND, _redo_identity)
+    RP.register_handler(LEDGER_KIND, _redo_ledger_mark)
+
+
+_register()
+
+
+async def _run_then(then: Callable[[], None], owner, seed) -> None:
+    """ORW-1477 (I7): the hook that starts deep authoring after the identity step. A hook that raises used to be swallowed, so authoring was skipped without a trace. It is now
+    tried again (the shared policy); a hook still failing is recorded as an open fault naming it (it has no retry-list handler: the hook is an in-process closure)."""
+    from src import orwell_retry_policy as RP
+
+    async def _call(_note):
+        then()
+        return True
+    await RP.run_with_retry(_call, step="cast-identity:then-hook", owner=owner, item=str(seed))
 
 
 def kickoff_identity(cast: list[dict], owner: Optional[str],
@@ -473,22 +548,16 @@ def kickoff_identity(cast: list[dict], owner: Optional[str],
         try:
             await run_identity(cast, owner, write=write, seed=seed)
         except Exception as e:  # pragma: no cover - defensive
-            # #1599: run_identity records its OWN failures + never expects to raise; if it DID
-            # (an un-wrapped resolver raise), the whole cast-identity seed silently degraded with
-            # no record — surface it RED. The engine's deterministic identity floor stands.
-            logger.warning(f"[cast-identity] background run failed: {e}")
+            # ORW-1477 (I7): run_identity records and lists its own failures; if it DID raise (an un-wrapped seam), the run goes on the persisted retry list and the cause is recorded.
+            logger.warning(f"[cast-identity] background run failed: {type(e).__name__}")
             try:
-                from src import log_rings
-                log_rings.record_soft_failure("cast-identity:background-run-failed", e,
-                                              corrected="seeded-identity-floor", user=owner)
-            except Exception:  # pragma: no cover — failsoft-ok: recorder-self
-                pass
+                from src import orwell_retry_policy as RP
+                RP.defer_now("cast-identity:background-run-failed", type(e).__name__, kind=IDENTITY_KIND, owner=owner, item=str(seed), payload={"seed": seed}, substitute="engine-identity-floor")
+            except Exception as _e:  # pragma: no cover — failsoft-ok: recorder-self
+                logger.debug(f"[cast-identity] listing failed: {_e}")
         finally:
             if then is not None:
-                try:
-                    then()
-                except Exception:
-                    pass
+                await _run_then(then, owner, seed)
     try:
         loop = asyncio.get_running_loop()
         loop.create_task(_runner())

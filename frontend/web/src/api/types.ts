@@ -2,6 +2,8 @@
 
 export interface HistoryRow {
   role: string;
+  id?: string;
+  seq?: number;
   content: string | Array<{ type: string; text?: string }>;
   metadata?: {
     _db_id?: string;
@@ -35,6 +37,10 @@ export interface PendingOption {
 export interface Pending {
   kind: string;
   prompt?: string;
+  /** A ceremony watch step's one line (ORW-281 4b). */
+  text?: string;
+  juror?: NamedRef;
+  ceremony?: { kind?: string; step?: number; of?: number };
   options?: PendingOption[];
   pick?: number;
   binding?: boolean;
@@ -48,30 +54,55 @@ export interface Pending {
   jurorBrief?: Array<{ finalist?: NamedRef; heard?: string[] }>;
 }
 
-export interface Ceremony {
-  hoh: NamedRef | string | null;
-  nominees: Array<NamedRef | string>;
-  veto: { holder: NamedRef | string | null; used: boolean };
-}
-
-export interface GameState {
-  started: boolean;
+/** GET /api/orwell/status (`_BROWSER_STATUS_SHAPE`, ORW-768): the HUD, the season bar and the decision card. */
+export interface GameStatus {
+  started?: boolean;
   beatSeq?: number;
   week?: number;
   phase?: string;
-  moment?: string;
   timeOfDay?: string;
+  earlyMorning?: boolean;
   dayNumber?: number;
-  pending?: Pending | null;
-  ceremony?: Ceremony;
-  whereabouts?: { room: string; present: NamedRef[] } | null;
   finished?: boolean;
-  house?: Array<{ id: string; name: string; status: string }>;
-  player?: { id: string; name: string };
+  winner?: NamedRef | null;
+  lastEviction?: { evictee?: NamedRef | null } | null;
+  hoh?: NamedRef | null;
+  nominees?: NamedRef[];
+  veto?: { holder?: NamedRef | null; used?: boolean; players?: NamedRef[] } | null;
+  pending?: Pending | null;
+  castingHouse?: { state?: string; authored?: number; total?: number; missing?: number } | null;
 }
 
-/** One parsed SSE `data:` payload from /api/chat_stream or /api/chat/resume. */
+/** GET /api/orwell/whereabouts (`_BROWSER_WHEREABOUTS_SHAPE`): the room strip and presence. */
+export interface Whereabouts {
+  room?: string;
+  roomNames?: Record<string, string>;
+  zone?: string;
+  present?: Array<{ id: string; name: string; tell?: string }>;
+  nearby?: Array<{ room: string; present: NamedRef[] }>;
+  tracked?: Array<{ id: string; name: string; room: string; stale?: boolean }>;
+  conspicuous?: string[];
+  privateTalk?: { with?: NamedRef | null } | null;
+}
+
+/** GET /api/orwell/state (`_BROWSER_STATE_SHAPE`, ORW-707): the cast wall and the player. No whereabouts, no pending. */
+export interface GameState {
+  started: boolean;
+  beatSeq?: number;
+  house?: Array<{ id: string; name: string; status: string }>;
+  player?: { id: string; name: string; status?: string };
+}
+
+/** One `chat` event body: the unchanged chat_stream payload (`d` of an `event` frame; ws_routes `_sse_to_payload`). */
 export interface StreamEvent {
+  /** `data: [DONE]` arrives as `{done: true, runId}`. */
+  done?: boolean;
+  /** An SSE `event: error` is tagged `event: "error"`. */
+  event?: string;
+  terminal?: boolean;
+  reason?: string;
+  message?: string;
+  beat?: string;
   type?: string;
   delta?: string;
   thinking?: boolean;
@@ -89,5 +120,5 @@ export interface StreamEvent {
   pending?: Pending | null;
   status?: number;
   text?: string;
-  error?: { message?: string };
+  error?: string | { message?: string };
 }

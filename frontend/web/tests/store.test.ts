@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { initialState, useStore } from '../src/store/gameStore';
 import { isSkippableUserPrompt, mergeHistory, rowsFromHistory } from '../src/store/merge';
 import { loadOutbox, pendingFor, releaseSend, trackSend, type KV } from '../src/store/outbox';
-import { nextDelay } from '../src/store/poller';
 import { buildPayload } from '../src/components/DecisionCard';
 import { statusView } from '../src/components/format';
 
@@ -67,7 +66,7 @@ describe('store actions', () => {
 
   it('streams reply and reasoning separately and commits only the public text to a row', () => {
     const s = useStore.getState();
-    s.beginStream('c-1');
+    s.beginStream(null, 'c-1');
     s.appendStream('Hello ', 'private ');
     s.appendStream('world', 'thoughts');
     expect(useStore.getState().stream).toMatchObject({ reply: 'Hello world', reasoning: 'private thoughts' });
@@ -80,7 +79,7 @@ describe('store actions', () => {
 
   it('never commits an empty bubble', () => {
     const s = useStore.getState();
-    s.beginStream(null);
+    s.beginStream(null, null);
     s.commitStream({ id: 'a1', moment: null });
     expect(useStore.getState().rows).toHaveLength(0);
   });
@@ -99,14 +98,6 @@ describe('outbox', () => {
     expect(loadOutbox(kv).map((i) => i.clientMsgId)).toEqual(['c-2']);
     releaseSend('c-2', kv);
     expect(loadOutbox(kv)).toEqual([]);
-  });
-});
-
-describe('poller backoff', () => {
-  it('doubles per failure and caps', () => {
-    expect(nextDelay(0)).toBe(20_000);
-    expect(nextDelay(1)).toBe(40_000);
-    expect(nextDelay(10)).toBe(120_000);
   });
 });
 
@@ -137,10 +128,35 @@ describe('status bar view', () => {
   });
 });
 
-describe('decision cards show what the player must see', () => {
-  it('has a cue for each kind and a generic fallback', async () => {
-    const { prefillCueFor } = await import('../src/components/DecisionCard');
-    expect(prefillCueFor('nominations')).toMatch(/named my nominees/);
-    expect(prefillCueFor('something-new')).toMatch(/made my decision/);
+describe('every engine decision kind has a /play surface', () => {
+  it('each kind in DECISION_KINDS is a card, a Continue step, or answered in conversation', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const { KIND_SURFACE } = await import('../src/components/DecisionCard');
+    const py = readFileSync(resolve(process.cwd(), '../src/orwell_engine.py'), 'utf8');
+    const block = py.slice(py.indexOf('DECISION_KINDS: frozenset = frozenset({'), py.indexOf('})', py.indexOf('DECISION_KINDS: frozenset')));
+    const kinds = [...block.replace(/#.*$/gm, '').matchAll(/"([a-z-]+)"/g)].map((m) => m[1] as string);
+    expect(kinds.length).toBeGreaterThan(20);
+    expect(kinds.filter((k) => !(k in KIND_SURFACE))).toEqual([]);
+    expect(Object.keys(KIND_SURFACE).filter((k) => !kinds.includes(k))).toEqual([]);
+  });
+  it('every card kind builds a payload once picked (no card the player cannot confirm)', async () => {
+    const { KIND_SURFACE, buildPayload } = await import('../src/components/DecisionCard');
+    for (const [kind, surface] of Object.entries(KIND_SURFACE)) {
+      if (surface !== 'card') continue;
+      const sel = kind === 'nominations' ? ['a', 'b'] : kind === 'veto-decision' ? ['__dont__'] : kind === 'secret-veto' ? ['__hold__'] : ['a'];
+      expect(buildPayload({ kind }, { sel, text: 'x' }), kind).not.toBeNull();
+    }
+  });
+});
+
+describe('decision errors are told in the player\'s words', () => {
+  it('maps the server codes', async () => {
+    const { decisionError } = await import('../src/components/DecisionCard');
+    const { WsRequestError } = await import('../src/ws/socket');
+    expect(decisionError(new WsRequestError('stale-beat'))).toMatch(/board moved/);
+    expect(decisionError(new WsRequestError('unknown-kind'))).toMatch(/isn't legal/);
+    expect(decisionError({ timedOut: true })).toMatch(/too long/);
+    expect(decisionError(new WsRequestError('ws-closed'))).toMatch(/Connection problem/);
   });
 });
