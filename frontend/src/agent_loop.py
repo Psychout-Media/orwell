@@ -10362,6 +10362,10 @@ class _HeldReply:
     plain line from the engine's facts goes out instead (except a narrator outage, which the route handles as aired-nothing). One `[held-reply]` log line per turn."""
     _FLUSH_BEFORE = ("metrics",)  # the ONE release point: the turn's metrics follow every check and belt that can alter the reply ("truncated" / "rounds_exhausted" come before the overclaim belt)
 
+    # ORW-1331 B1: two additive wire events for a client that shows the wait honestly (/play): `held` once, when the first piece of prose is taken into the hold, and
+    # `held_end` just before the one delivered delta, with the turn's rewrites and whether the engine's plain line stood in. The classic page ignores both (unknown types).
+    _HELD_START = 'data: {"type": "held"}\n\n'
+
     def __init__(self, owner, armed: bool = True):
         self.owner, self.text, self.redo, self.fallback = owner, "", 0, False
         self.armed = armed  # ORW-1351: a casting turn starts UNARMED (pure pass-through, as before) and arms when the finalize lands, so the move-in narration is held
@@ -10370,6 +10374,7 @@ class _HeldReply:
         self.ttft = None
         self.logged = self.sent = self.paused = False
         self.tools: list = []
+        self.announced = False  # ORW-1331 B1: `held` has gone out for this turn
         self.prejudger = None  # ORW-1249 C.2
 
     def _flush(self) -> list:
@@ -10377,6 +10382,8 @@ class _HeldReply:
             from src.predisplay_check import plain_line
             self.text, self.fallback = plain_line(self.owner), True
         out = [f'data: {json.dumps({"delta": self.text})}\n\n'] if self.text else []
+        if out and not self.sent:
+            out.insert(0, f'data: {json.dumps({"type": "held_end", "redo": int(self.redo), "fallback": bool(self.fallback)})}\n\n')
         self.text = ""
         if out:
             self.sent = True
@@ -10448,6 +10455,10 @@ class _HeldReply:
                     except Exception:  # failsoft-ok: only a head start
                         pass
                 now = time.monotonic()
+                if not self.announced and d["delta"]:  # ORW-1331 B1: the hold has started
+                    self.announced = True
+                    self.t_beat = now
+                    return [self._HELD_START]
                 if now - self.t_beat >= _PD_BEAT_S:
                     self.t_beat = now
                     return [_PD_KEEPALIVE]
