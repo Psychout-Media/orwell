@@ -110,9 +110,9 @@ def test_studio_needs_a_photo_then_generates_image_to_image_options(tmp, monkeyp
     assert op.candidate_count("u") == 3
     assert all(r is not None for r in refs)              # every option is image-to-image off the photo
 
-    # a fresh call REPLACES the set (back-and-forth), still 3
+    # ORW-1463: a fresh call ("Generate 3 more") ADDS options; nothing the player has not discarded is deleted
     _run(op.generate_studio_candidates("u", 3))
-    assert op.candidate_count("u") == 3
+    assert op.candidate_count("u") == 6
 
 
 def test_studio_needs_a_provider(tmp, monkeypatch):
