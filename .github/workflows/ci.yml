@@ -73,6 +73,7 @@ jobs:
       deploy: ${{ steps.filter.outputs.deploy }}
       heavy: ${{ steps.filter.outputs.heavy }}
       fe_render: ${{ steps.filter.outputs.fe_render }}
+      web: ${{ steps.filter.outputs.web }}
       full: ${{ steps.tier.outputs.full }}
       reuse: ${{ steps.verdict.outputs.reuse }}
       proved_by: ${{ steps.verdict.outputs.proved_by }}
@@ -970,6 +971,56 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/orwell-a11y-engine.log" || true
 
+  # ── /play (the new React front end): typecheck, build + size budget, unit, Playwright smoke ──
+  # HEAVY TIER (needs `changes.full`; a draft without `full-ci` skips it) and PATH-GATED (`changes.web`): runs only when frontend/web/**, the /play route, the fake model harness or this file change.
+  # The smoke boots the real engine + front end + the deterministic fake model (no API key) via frontend/web/scripts/run-smoke.sh.
+  fe-web:
+    needs: changes
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/web/package-lock.json
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
+      - name: web — install, typecheck, build
+        working-directory: frontend/web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: web — size budget (JS <= 200 KB gzip, CSS <= 40 KB gzip)
+        working-directory: frontend/web
+        run: npm run size
+      - name: web — unit tests
+        working-directory: frontend/web
+        run: npm test
+      - name: build the engine (dist/main.js the smoke boots)
+        run: |
+          npm ci
+          npm run build
+      - name: front-end venv (the smoke runs frontend/.venv/bin/python; it sees the cached deps above, so nothing is installed twice) + /play route test
+        run: |
+          python3 -m venv --system-site-packages frontend/.venv
+          cd frontend && .venv/bin/python -m pytest tests/test_play_routes.py -q
+      - name: install Chromium for Playwright (bounded)
+        working-directory: frontend/web
+        run: |
+          for attempt in 1 2; do
+            if timeout 150 npx playwright install --with-deps chromium; then exit 0; fi
+          done
+          npx playwright install chromium
+      - name: web — Playwright smoke (load, history, send, stream, reload, no dupes)
+        run: bash frontend/web/scripts/run-smoke.sh
+
   # ── Keep the backlog whole (ORW-758) ────────────────────────────────────────────────
   # Ryne: "if the backlog has holes, then the code that it's built off of also has holes." Every PR, docs-only included, and never reused (the PR body
   # differs even when the tree does not): a line that says work is left names its ORW card (feature docs and the PR body), a spec-only feature says
@@ -1022,6 +1073,7 @@ jobs:
       - fe-perf-report
       - mirror-parity
       - heavy-sims
+      - fe-web
       - season-mix-shard
       - season-mix
     if: always()
@@ -1046,6 +1098,7 @@ jobs:
             fe-perf-report=${{ needs.fe-perf-report.result }}
             mirror-parity=${{ needs.mirror-parity.result }}
             heavy-sims=${{ needs.heavy-sims.result }}
+            fe-web=${{ needs.fe-web.result }}
             season-mix-shard=${{ needs.season-mix-shard.result }}
             season-mix=${{ needs.season-mix.result }}
           FULL: ${{ needs.changes.outputs.full }}
@@ -1054,12 +1107,13 @@ jobs:
           DEPLOY: ${{ needs.changes.outputs.deploy }}
           FRONTEND: ${{ needs.changes.outputs.frontend }}
           FE_RENDER: ${{ needs.changes.outputs.fe_render }}
+          WEB: ${{ needs.changes.outputs.web }}
           REUSE: ${{ needs.changes.outputs.reuse }}
           PROVED_BY: ${{ needs.changes.outputs.proved_by }}
         run: |
           set -euo pipefail
           echo "Needed job results: $RESULTS"
-          echo "Tier: full=$FULL  filters: engine=$ENGINE heavy=$HEAVY deploy=$DEPLOY frontend=$FRONTEND fe_render=$FE_RENDER"
+          echo "Tier: full=$FULL  filters: engine=$ENGINE heavy=$HEAVY deploy=$DEPLOY frontend=$FRONTEND fe_render=$FE_RENDER web=$WEB"
           # Which path filter makes each job APPLICABLE. A skipped job is only acceptable when its filter is false: GitHub treats a skipped
           # required check as passing, so a job that SHOULD have run but was skipped (e.g. a draft's heavy tier) must fail the gate (ORW-218).
           applicable() {
@@ -1071,6 +1125,7 @@ jobs:
               smoke) echo "$DEPLOY" ;;
               fe-unit|fe-coverage|fe-browser-tests) echo "$FRONTEND" ;;
               fe-browser|fe-responsive|fe-perf-report|mirror-parity) echo "$FE_RENDER" ;;
+              fe-web) echo "$WEB" ;;
               *) echo true ;;
             esac
           }
@@ -1079,7 +1134,7 @@ jobs:
           fail=0
           # The tier and filter outputs decide which skips are acceptable, so each must be exactly `true` or `false` (ORW-218 review). An empty or
           # garbled value (e.g. a broken `changes` job) fails the gate instead of silently accepting every skip.
-          for kv in "reuse=$REUSE" "full=$FULL" "engine=$ENGINE" "heavy=$HEAVY" "deploy=$DEPLOY" "frontend=$FRONTEND" "fe_render=$FE_RENDER"; do
+          for kv in "reuse=$REUSE" "full=$FULL" "engine=$ENGINE" "heavy=$HEAVY" "deploy=$DEPLOY" "frontend=$FRONTEND" "fe_render=$FE_RENDER" "web=$WEB"; do
             case "${kv#*=}" in
               true|false) ;;
               *)

@@ -8014,6 +8014,10 @@ def _oc_time_in_narration(part: str) -> bool:
         return False
 
 
+class _OcBeltDeferred(Exception):
+    """ORW-1249 S9: the round-end overclaim belt stands down because the one check judges every family it covers (the belt's own fail-open `except` takes it)."""
+
+
 def _oc_defers(rule: str) -> bool:
     """ORW-1249 S5: the one check judges this family (the rule is promoted to a finding), so the pre-emission guard keeps the sentence. False on any error: today's cut stands."""
     try:
@@ -8133,7 +8137,7 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
             _drop_blank_after = max(0, _want - (1 if part.endswith("\n") else 0))
             _guard_cuts.record_cut("announcement-hold", part, owner)  # ORW-1259: every cut leaves a ledger line
             continue  # ORW-479: an announcement that the next event starts now, while the engine says it is minutes away
-        if part.strip() and _ann_active and chat_helpers.is_announcement_tail(part):
+        if part.strip() and _ann_active and not (oc_defer and _no_stitch_setting()) and chat_helpers.is_announcement_tail(part):  # ORW-1306 S13 (dark): the check judges the whole reply
             _guard_cuts.record_cut("announcement-tail", part, owner)  # ORW-1259
             continue  # ORW-479: the rest of the call ("Backyard." "Now.") arriving in the next chunk of the same announcement
         if part.strip():
@@ -8238,7 +8242,7 @@ def _mirror_confession_replace(round_response: str, ops) -> str:
     return round_response
 
 
-async def _knowledge_wall_guard(text: str, owner) -> str:
+async def _knowledge_wall_guard(text: str, owner, oc_defer: bool = False) -> str:
     """A0 — the PRE-EMISSION knowledge-wall scan, applied to already-leak-scrubbed + outcome-guarded
     text just before it streams. Drops any sentence that puts the player's SEALED content (the always-
     walled Diary-Room class) in a houseguest's mouth — a structural Vault-Wall leak with no in-game
@@ -8247,6 +8251,8 @@ async def _knowledge_wall_guard(text: str, owner) -> str:
     fail-open by construction. Fires single-tenant too (`owner` None ⇒ the desync key falls back to the
     canonical game-session id, NAR-1-safe). Any hiccup returns the text unchanged."""
     if not text:
+        return text
+    if oc_defer and _oc_defers("knowledge-wall"):  # ORW-1249 S10: the one check judges this reply with the manifest in its one read; a leak is a finding (rewrite, else the plain line), and the check fails closed
         return text
     try:
         from routes import chat_helpers
@@ -10336,6 +10342,23 @@ def _hold_until_checked(game_mode) -> bool:
 _ONE_CHECK_NOTE = [False]
 
 
+def _no_stitch_setting() -> bool:
+    """ORW-1306 (S13, dark): the `game_one_check_no_stitch` setting alone. Fail-closed: any trouble reading it means False (today's paths run)."""
+    try:
+        from src import settings as _os
+        return bool(_os.get_setting("game_one_check_no_stitch", False))
+    except Exception as _fs_exc:  # failsoft-ok: an unreadable setting keeps today's paths
+        _failsoft_note("agent_loop:_no_stitch_setting", _fs_exc)
+        return False
+
+
+def one_check_no_stitch(game_mode) -> bool:
+    """ORW-1306 (TC-4.7, S13, dark): True only when the one check is active for this turn AND `game_one_check_no_stitch` is on. Then the stitching and continuation paths stand down and the
+    check's rewrite (else the plain line) is the only remedy for them: orphan-continuation cut, replay guard, announcement tail, scene-cut re-voice, the quiet notools continuation. Not here:
+    the round-end excision belt (it cuts wrong facts; it stands down when its families are promoted, S9) and the speaker-turn seams (they only repair what a cut left)."""
+    return one_check_active(game_mode) and _no_stitch_setting()
+
+
 def one_check_active(game_mode) -> bool:
     """ORW-1249 (contract step 4): True only for a GAME turn with `game_one_check` on AND the hold on (a whole-reply rewrite needs nothing streamed). The only place that reads both settings.
     Casting and chat never. With the hold off the setting is inert and one INFO line per process says so. Fail-closed: any trouble reading a setting means False."""
@@ -11205,6 +11228,7 @@ async def _stream_agent_loop_impl(
     _is_live_game = game_mode in (True, "game")
     _oc_on = bool(_hold_prose) and one_check_active(game_mode)  # ORW-1249: the one check owns the pre-display hard facts and the presence wall; off => every path below is unchanged
     _oc_done = False
+    _oc_no_stitch = _oc_on and _no_stitch_setting()  # ORW-1306 S13 (dark): the check's rewrite is the only remedy; the stitch and continuation paths stand down for the whole turn
     _oc_tail = ""
     _oc_regr0: list = []  # ORW-1249 S3: the re-ground queue as this turn found it; what a replaced-by-plain-line draft's rules queued on top of it is taken back
     if _oc_on:
@@ -11230,7 +11254,7 @@ async def _stream_agent_loop_impl(
         cf_text, _ops = await _confession_guard(guarded.text, owner, _pv_msg)
         from src.player_voice_guard import PlayerVoiceState as _PVS2
         pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, (_PVS2() if _pv_state is not None else None), False)  # a FRESH carry: the draft's open quote and recent words are not the rewrite's
-        shown = await _knowledge_wall_guard(pv_text, owner)
+        shown = await _knowledge_wall_guard(pv_text, owner, oc_defer=True)  # the rewrite is re-checked
         seam = _speaker_turns.TurnSeam()
         shown, rr = _turn_seam_apply(seam, clean, shown or "", rr, owner)
         held, rr = _turn_seam_release(seam, rr, owner)
@@ -11303,7 +11327,7 @@ async def _stream_agent_loop_impl(
         _oc_done = True
         evts: list = []
         task = asyncio.ensure_future(_oct.check_turn(owner, draft, messages=messages, rewrite=_oc_rewrite, tool_events=tool_events, alt_state=_pre_bed_state,
-                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts), tail=_oc_tail))
+                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts), tail=_oc_tail, player_msg=_pv_msg))
         try:
             while not (await asyncio.wait({task}, timeout=_PD_BEAT_S))[0]:
                 yield _PD_KEEPALIVE
@@ -12420,12 +12444,12 @@ async def _stream_agent_loop_impl(
                                 round_response, _complete = _mirror_placeholder_cut(round_response, _complete)  # ORW-442: the placeholder was CUT, not a dropped sentence: edit the raw text the same way first
                                 round_response = _mirror_wall_drop(
                                     round_response, _complete, _clean, split_pattern=r"(?<=[.!?\n;])")
-                                _orphan, _clean = _orphan_continuation_split(_clean, _prev_chunk_dropped)  # ORW-437
+                                _orphan, _clean = ("", _clean) if _oc_no_stitch else _orphan_continuation_split(_clean, _prev_chunk_dropped)  # ORW-437; ORW-1306 S13 (dark)
                                 if _orphan:
                                     _guard_cuts.record_cut("orphan-continuation", _orphan, owner)  # ORW-1259
                                     round_response = _apply_mirror_ops(round_response, ((_orphan, ""),))  # stored text agrees with what the player is shown
                                 _shown_piece = ""
-                                if (_clean and not _scene_broken and not _round_visible_emitted
+                                if (_clean and not _scene_broken and not _round_visible_emitted and not _oc_no_stitch  # ORW-1306 S13 (dark): no replay guard
                                         and _replays_shown(_clean, full_response)):
                                     # F-6: this later round opens by re-telling a scene already shown this turn — drop the whole round.
                                     _record_replay_drop(owner, _clean)  # ORW-1360
@@ -12467,7 +12491,7 @@ async def _stream_agent_loop_impl(
                                     _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
                                     round_response = _mirror_confession_replace(round_response, _pv_ops)
                                     _guarded = _guarded._replace(text=_pv_text)
-                                    _guarded_text = await _knowledge_wall_guard(_guarded.text, owner)
+                                    _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
                                     _pw_in = _guarded_text
                                     if not (_oc_on and not _oc_done):  # ORW-1249: before the check the wall only REPORTS (the check runs it over the whole reply); after it, prose of the same turn is cut as today
                                         _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
@@ -12478,7 +12502,7 @@ async def _stream_agent_loop_impl(
                                         await _pd_check(_guarded_text or "", owner, in_quote=_pd_inq)  # review of #2682: count what the player is shown (post-wall), not the pre-wall text
                                     except Exception:  # failsoft-ok: counter only
                                         pass
-                                    if (not (_oc_on and not _oc_done) and not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
+                                    if (not (_oc_on and not _oc_done) and not _oc_no_stitch and not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
                                             _pd_wall_case = False
@@ -12777,11 +12801,11 @@ async def _stream_agent_loop_impl(
             round_response = _mirror_wall_drop(
                 round_response, _pre_scrub_tail, _clean, split_pattern=r"(?<=[.!?\n;])")
             _game_buf = ""
-            _orphan_f, _clean = _orphan_continuation_split(_clean, _prev_chunk_dropped)  # ORW-437: same rule for the round's trailing fragment
+            _orphan_f, _clean = ("", _clean) if _oc_no_stitch else _orphan_continuation_split(_clean, _prev_chunk_dropped)  # ORW-437: same rule for the round's trailing fragment; ORW-1306 S13 (dark)
             if _orphan_f:
                 _guard_cuts.record_cut("orphan-continuation", _orphan_f, owner)  # ORW-1259
                 round_response = _apply_mirror_ops(round_response, ((_orphan_f, ""),))
-            if (_clean and not _scene_broken and not _round_visible_emitted and _replays_shown(_clean, full_response)):
+            if (_clean and not _scene_broken and not _round_visible_emitted and not _oc_no_stitch and _replays_shown(_clean, full_response)):  # ORW-1306 S13 (dark): no replay guard
                 _record_replay_drop(owner, _clean)  # ORW-1360
                 logger.info(f"[orwell] replay guard (flush): round {round_num} re-told the shown scene — dropped user={owner}")
                 _scene_broken = True
@@ -12820,7 +12844,7 @@ async def _stream_agent_loop_impl(
                 _pv_text, _pv_ops = await _player_voice_guard(_guarded.text, owner, _pv_msg, _pv_state, _pd_qopen_pv(_round_emitted_text))  # ORW-725
                 round_response = _mirror_confession_replace(round_response, _pv_ops)
                 _guarded = _guarded._replace(text=_pv_text)
-                _guarded_text = await _knowledge_wall_guard(_guarded.text, owner)
+                _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
                 _pw_in_f = _guarded_text
                 if not (_oc_on and not _oc_done):  # ORW-1249
                     _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
@@ -13028,7 +13052,7 @@ async def _stream_agent_loop_impl(
 
         # A/B 2026-11-04 — a whole-scene cut that left the player with only the cutaway: re-voice ONCE from the engine truth (bounded) instead of ending the turn on the hole.
         if _is_live_game and not tool_blocks and _scene_broken:
-            _cut_retry = _scene_cut_retry_directive(_scene_broken, _scene_cut_retry_used, full_response, owner)
+            _cut_retry = None if _oc_no_stitch else _scene_cut_retry_directive(_scene_broken, _scene_cut_retry_used, full_response, owner)  # ORW-1306 S13 (dark): no in-turn re-voice; the check rewrites
             if _cut_retry and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN:
                 _scene_cut_retry_used = True
                 _guardrail_reprompts += 1
@@ -15712,6 +15736,9 @@ async def _stream_agent_loop_impl(
         try:
             from routes.chat_helpers import (enforce_grounded_draft as _enforce_grounded,
                                              strip_ungrounded_closed_set as _strip_cs)
+            from src.one_check_rules import overclaim as _oc_belt
+            if _oc_on and all(_oc_defers(r) for r in _oc_belt.BELT_RULES):  # ORW-1249 S9: every family the belt covers is judged by the check before display
+                raise _OcBeltDeferred()
             _s2a = await _enforce_grounded(owner, _turn_narration_full, _desync_tool_names)
             if _s2a.action == "replaced" and _s2a.text and _s2a.text.strip():
                 logger.warning("[orwell] S2a REALIGNED an ungrounded closed-set draft in-turn "
@@ -15763,6 +15790,8 @@ async def _stream_agent_loop_impl(
                 # The route repairs its OWN persisted buffer under the SAME excision guard; the event
                 # fires regardless (a strip that no-ops there just declines the append too).
                 yield f'data: {json.dumps({"type": "realign_body", "beat": _s2a.text})}\n\n'
+        except _OcBeltDeferred:
+            pass  # ORW-1249 S9: the one check judged this reply before display
         except Exception as _s2a_err:
             logger.warning(f"[orwell] S2a in-turn realignment belt skipped: {_s2a_err}")
         try:
