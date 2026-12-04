@@ -248,7 +248,7 @@ def test_prose_reply_triggers_one_retry_then_logs_no_json_no_op():
         raise AssertionError("must not write when nothing parsed")
 
     with _LogSink() as sink:
-        n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+        n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
 
     assert n == 0
     assert calls["n"] == 1 + RP.IMMEDIATE_RETRIES + RP.BACKOFF_RETRIES, "ORW-1480: the ladder retries the prose reply through the shared policy (at once, then after growing waits)"
@@ -275,7 +275,7 @@ def test_retry_recovers_when_the_second_reply_is_valid_json():
         writes.append(profile["houseguestId"])
         return {"accepted": True}
 
-    n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+    n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
     assert n == 1
     assert calls["n"] == 2
     assert writes == ["npc:1"]
@@ -295,7 +295,7 @@ def test_below_floor_json_logs_the_distinct_below_floor_no_op():
         raise AssertionError("nothing usable should reach the write")
 
     with _LogSink() as sink:
-        n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+        n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
 
     assert n == 0
     assert calls["n"] == 1, "JSON was present — must NOT retry"
@@ -319,7 +319,7 @@ def test_valid_json_authors_the_profile_with_no_retry():
         writes.append(profile["houseguestId"])
         return {"accepted": True}
 
-    n = _run(A.author_cast([{"id": "npc:1", "name": "A"}], llm_fn, write_fn))
+    n = _run(A.author_cast([{"id": "npc:1"}], llm_fn, write_fn))
     assert n == 1
     assert calls["n"] == 1, "valid first reply must not retry"
     assert writes == ["npc:1"]

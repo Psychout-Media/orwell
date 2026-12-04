@@ -29,7 +29,7 @@ def _pc(**kw):
 
 
 def _profile(**kw):
-    return json.dumps({"biography": "A blunt rancher from Texas who came up the hard way. Friends call him loyal.", "vocation": "rancher",
+    return json.dumps({"biography": "A blunt rancher from Texas who came up the hard way and never lost the habit of an early start. Friends call him loyal to a fault, and he would rather lose a bet than a friend.", "vocation": "rancher",
                        "physicalCharacteristics": _pc(**kw)})
 
 
