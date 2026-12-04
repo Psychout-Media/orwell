@@ -91,7 +91,10 @@ def test_a_blank_message_makes_no_call():
 
 
 def test_only_under_world_first(monkeypatch):
-    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")
     assert rc.enabled() is False
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
     assert rc.enabled() is True
+    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
+    assert rc.enabled() is True  # ORW-1247: world first is on by default
