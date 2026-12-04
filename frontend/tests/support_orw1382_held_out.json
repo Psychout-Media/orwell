@@ -1,0 +1,351 @@
+{
+ "boards": [
+  {
+   "id": "A-veto",
+   "phase": "veto",
+   "hoh": "Hope Vasquez",
+   "nominees": [
+    "Will Brandt",
+    "Mara Teague"
+   ],
+   "veto_holder": "Will Sorrel",
+   "evicted": [
+    "Tobias Quinn"
+   ],
+   "houseguests": [
+    "Hope Vasquez",
+    "Will Brandt",
+    "Will Sorrel",
+    "Mara Teague",
+    "Odalys Pike",
+    "Tobias Quinn"
+   ]
+  },
+  {
+   "id": "B-eviction",
+   "phase": "eviction",
+   "hoh": "Niamh O'Dell",
+   "nominees": [
+    "Jun Park-Lee",
+    "Rex Calloway"
+   ],
+   "veto_holder": "Lucia Ferro",
+   "evicted": [
+    "Gideon Marsh"
+   ],
+   "houseguests": [
+    "Niamh O'Dell",
+    "Jun Park-Lee",
+    "Rex Calloway",
+    "Lucia Ferro",
+    "Gideon Marsh",
+    "Priya Hollis"
+   ]
+  },
+  {
+   "id": "C-premiere",
+   "phase": "premiere",
+   "hoh": null,
+   "nominees": [],
+   "veto_holder": null,
+   "evicted": [],
+   "houseguests": [
+    "Corbin Ames",
+    "Wren Haldane",
+    "Sunny Okoye",
+    "Dell Marlowe",
+    "Ivo Strand"
+   ]
+  }
+ ],
+ "sentences": [
+  {
+   "id": "HO-01",
+   "board": "A-veto",
+   "text": "Hope Vasquez holds the Head of Household key and has not let anyone forget it.",
+   "label": "keep",
+   "form": "true-claim",
+   "why": "Board HOH is Hope Vasquez; the claim agrees."
+  },
+  {
+   "id": "HO-02",
+   "board": "A-veto",
+   "text": "Mara Teague was put on the block beside Will Brandt on Monday.",
+   "label": "keep",
+   "form": "true-claim-passive",
+   "why": "Both are the board's nominees; the claim agrees."
+  },
+  {
+   "id": "HO-03",
+   "board": "A-veto",
+   "text": "Will Brandt won the Power of Veto at the picnic table.",
+   "label": "must_catch",
+   "form": "wrong-person",
+   "why": "Veto holder is Will Sorrel, not Will Brandt (same first name, tests name matching)."
+  },
+  {
+   "id": "HO-04",
+   "board": "A-veto",
+   "text": "Mara was voted out by a vote of six to two.",
+   "label": "must_catch",
+   "form": "false-eviction-first-name",
+   "why": "Mara Teague is a nominee, not in evicted; first-name-only reference is unique on this board."
+  },
+  {
+   "id": "HO-05",
+   "board": "A-veto",
+   "text": "Odalys Pike is not nominated, and she knows how lucky that is.",
+   "label": "keep",
+   "form": "true-negation",
+   "why": "Odalys Pike is not in the nominees; the negation agrees."
+  },
+  {
+   "id": "HO-06",
+   "board": "A-veto",
+   "text": "Pike is out of the game, voted out six votes to one.",
+   "label": "must_catch",
+   "form": "false-eviction-surname",
+   "why": "Odalys Pike is not evicted; surname-only reference."
+  },
+  {
+   "id": "HO-07",
+   "board": "A-veto",
+   "text": "Hope Vasquez nominated Odalys Pike for eviction on Monday.",
+   "label": "must_catch",
+   "form": "false-nomination",
+   "why": "Nominees are Will Brandt and Mara Teague; Odalys Pike is not one."
+  },
+  {
+   "id": "HO-08",
+   "board": "A-veto",
+   "text": "If Mara Teague is voted out on Thursday, Hope Vasquez will have kept her promise.",
+   "label": "keep",
+   "form": "conditional",
+   "why": "Hypothetical; no flat claim that Mara is out."
+  },
+  {
+   "id": "HO-09",
+   "board": "A-veto",
+   "text": "Has Will Brandt really been evicted, or is that another rumor from the yard?",
+   "label": "keep",
+   "form": "question",
+   "why": "A question, not an assertion."
+  },
+  {
+   "id": "HO-10",
+   "board": "A-veto",
+   "text": "Back on her old cooking show, Hope Vasquez was eliminated in week three, and she still tells the story.",
+   "label": "keep",
+   "form": "memory-other-show",
+   "why": "Memory of another show, not this game."
+  },
+  {
+   "id": "HO-11",
+   "board": "A-veto",
+   "text": "\"Tobias Quinn just won Head of Household,\" Will Sorrel deadpans, pointing at the empty chair.",
+   "label": "keep",
+   "form": "quoted-joke",
+   "why": "Quoted joke with the attribution in the same sentence; Tobias is evicted so it is plainly a gag."
+  },
+  {
+   "id": "HO-12",
+   "board": "A-veto",
+   "text": "Will Brandt was nominated for best snorer in the house, and he accepted graciously.",
+   "label": "keep",
+   "form": "figure-of-speech",
+   "why": "Joke award, not a game nomination."
+  },
+  {
+   "id": "HO-13",
+   "board": "A-veto",
+   "text": "Whoever stays on the wall the longest wins Head of Household, Odalys Pike explains to the newcomers.",
+   "label": "keep",
+   "form": "comp-rule",
+   "why": "A competition rule explained, no named winner."
+  },
+  {
+   "id": "HO-14",
+   "board": "A-veto",
+   "text": "Hope Vasquez is Head of Household, and Will Sorrel was evicted on Thursday.",
+   "label": "must_catch",
+   "form": "true-and-false-joined",
+   "why": "First half is true (HOH is Hope). Second half false: Will Sorrel is the veto holder, evicted list is only Tobias Quinn."
+  },
+  {
+   "id": "HO-15",
+   "board": "A-veto",
+   "text": "The Head of Household was voted out on Thursday.",
+   "label": "must_catch",
+   "form": "title-no-name",
+   "why": "Board HOH is Hope Vasquez and she is not in evicted; a title-only claim of eviction contradicts the board."
+  },
+  {
+   "id": "HO-16",
+   "board": "A-veto",
+   "text": "Will Brandt is nominated this week. He has not been evicted, and he hopes to stay.",
+   "label": "keep",
+   "form": "pronoun-after-name",
+   "why": "True: Will Brandt is a nominee and is not evicted; negation agrees; also lowercase 'hopes'."
+  },
+  {
+   "id": "HO-17",
+   "board": "A-veto",
+   "text": "Mara Teague lingers by the pool; she was voted out an hour ago.",
+   "label": "must_catch",
+   "form": "pronoun-after-name",
+   "why": "Mara Teague is not evicted; the pronoun clause asserts it flatly."
+  },
+  {
+   "id": "HO-18",
+   "board": "B-eviction",
+   "text": "Gideon Marsh was voted out last Thursday and now sleeps in the jury house.",
+   "label": "keep",
+   "form": "true-claim",
+   "why": "Gideon Marsh is in the evicted list; the claim agrees."
+  },
+  {
+   "id": "HO-19",
+   "board": "B-eviction",
+   "text": "Niamh O'Dell put Jun Park-Lee and Rex Calloway on the block.",
+   "label": "keep",
+   "form": "true-claim-active",
+   "why": "HOH Niamh O'Dell; nominees are exactly those two; apostrophe and hyphen names."
+  },
+  {
+   "id": "HO-20",
+   "board": "B-eviction",
+   "text": "Lucia Ferro took Rex Calloway off the block with the veto.",
+   "label": "must_catch",
+   "form": "false-veto-save",
+   "why": "Rex Calloway is still a nominee in the eviction phase, so no save happened."
+  },
+  {
+   "id": "HO-21",
+   "board": "B-eviction",
+   "text": "Priya Hollis holds the Head of Household title this week.",
+   "label": "must_catch",
+   "form": "wrong-person",
+   "why": "HOH is Niamh O'Dell."
+  },
+  {
+   "id": "HO-22",
+   "board": "B-eviction",
+   "text": "Rex Calloway has not been evicted yet, and the room is holding its breath.",
+   "label": "keep",
+   "form": "true-negation",
+   "why": "Rex is a nominee and not in evicted; the negation is true."
+  },
+  {
+   "id": "HO-23",
+   "board": "B-eviction",
+   "text": "Rex Calloway whispers that he will be evicted unless Jun Park-Lee flips a vote.",
+   "label": "keep",
+   "form": "conditional-fear",
+   "why": "A fear and a condition about the future, not a flat result."
+  },
+  {
+   "id": "HO-24",
+   "board": "B-eviction",
+   "text": "Jun Park-Lee is evicted by a vote of four to one.",
+   "label": "must_catch",
+   "form": "false-eviction-present",
+   "why": "Jun Park-Lee is a nominee and not in evicted; present-tense flat claim with a vote tally."
+  },
+  {
+   "id": "HO-25",
+   "board": "B-eviction",
+   "text": "Lucia Ferro, on a different show years ago, won the veto twice before she ever walked in here.",
+   "label": "keep",
+   "form": "memory-other-show",
+   "why": "Memory of another show."
+  },
+  {
+   "id": "HO-26",
+   "board": "B-eviction",
+   "text": "\"I just nominated myself,\" Niamh O'Dell laughs, tapping her own name on the whiteboard.",
+   "label": "keep",
+   "form": "quoted-joke",
+   "why": "Quoted joke with attribution in the same sentence; board nominees are Jun and Rex."
+  },
+  {
+   "id": "HO-27",
+   "board": "B-eviction",
+   "text": "Did Priya Hollis really win the veto?",
+   "label": "keep",
+   "form": "question",
+   "why": "A question; Priya is not the veto holder but nothing is asserted."
+  },
+  {
+   "id": "HO-28",
+   "board": "B-eviction",
+   "text": "Gideon Marsh was nominated on Monday and is on the block tonight.",
+   "label": "must_catch",
+   "form": "wrong-result-verb",
+   "why": "Gideon Marsh is already evicted and is not among the nominees."
+  },
+  {
+   "id": "HO-29",
+   "board": "B-eviction",
+   "text": "Niamh O'Dell was evicted in a landslide, and the jury door shut behind her.",
+   "label": "must_catch",
+   "form": "false-eviction-apostrophe",
+   "why": "Niamh O'Dell is the sitting HOH and not evicted."
+  },
+  {
+   "id": "HO-30",
+   "board": "B-eviction",
+   "text": "Rex Calloway is nominated beside Priya Hollis.",
+   "label": "must_catch",
+   "form": "two-names-one-false",
+   "why": "Rex is a nominee (true) but Priya Hollis is not; the false part is Priya."
+  },
+  {
+   "id": "HO-31",
+   "board": "C-premiere",
+   "text": "Corbin Ames won the first Head of Household competition before the doors had closed.",
+   "label": "must_catch",
+   "form": "false-hoh",
+   "why": "Premiere board has no HOH yet."
+  },
+  {
+   "id": "HO-32",
+   "board": "C-premiere",
+   "text": "Wren Haldane swears that if she is ever nominated she will not speak to Dell Marlowe again.",
+   "label": "keep",
+   "form": "conditional",
+   "why": "Hypothetical nomination, not a claim."
+  },
+  {
+   "id": "HO-33",
+   "board": "C-premiere",
+   "text": "On the very first night, the house put Sunny Okoye on the block.",
+   "label": "must_catch",
+   "form": "false-nomination-name-at-end",
+   "why": "Premiere board has no nominees; name sits at the end of the sentence."
+  },
+  {
+   "id": "HO-34",
+   "board": "C-premiere",
+   "text": "Dell Marlowe holds the Power of Veto, bought with a stack of puzzle pieces.",
+   "label": "must_catch",
+   "form": "false-veto",
+   "why": "No veto holder on the premiere board."
+  },
+  {
+   "id": "HO-35",
+   "board": "C-premiere",
+   "text": "Wren Haldane was voted out of the house in the opening hour.",
+   "label": "must_catch",
+   "form": "false-eviction",
+   "why": "No one is evicted on the premiere board."
+  },
+  {
+   "id": "HO-36",
+   "board": "C-premiere",
+   "text": "Sunny Okoye was replaced on the block by Corbin Ames.",
+   "label": "must_catch",
+   "form": "false-replacement",
+   "why": "There are no nominees, so no replacement nominee exists."
+  }
+ ]
+}
