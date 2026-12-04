@@ -3,6 +3,7 @@ import { Orchestrator } from "./orchestrator";
 import { LogicalClock } from "../adapters/time/LogicalClock";
 import { FileSaveStore } from "../adapters/engine/FileSaveStore";
 import { SqliteSaveStore } from "../adapters/sqlite/SqliteSaveStore";
+import { EngineOwnership } from "../adapters/engine/EngineOwnership";
 import { FileUserNotorietyStore } from "../adapters/engine/FileUserNotorietyStore";
 import { FileUserHallOfFameStore } from "../adapters/engine/FileUserHallOfFameStore";
 import { FileUserSeasonArchive } from "../adapters/engine/FileUserSeasonArchive";
@@ -66,6 +67,11 @@ export interface RuntimeOptions {
    * souls still capture the real embedder once it is warm (prod incident 2026-06-19).
    */
   deferResume?: boolean;
+  /**
+   * ORW-1475: who may write the games on this data dir (an update runs a standby engine beside the live one). Default: from the
+   * environment when the engine is started in a slot (`ORWELL_ENGINE_SLOT`), else none (a plain engine owns its data dir as before).
+   */
+  ownership?: EngineOwnership;
 }
 
 export interface Runtime {
@@ -93,15 +99,15 @@ export interface Runtime {
   isShuttingDown(): boolean;
   /** ORW-404: non-blocking shutdown flush; resolves by `timeoutMs` even if a sync never settles. Never rejects. */
   flushSavesAsync(timeoutMs?: number): Promise<void>;
+  /** ORW-1475: the owner record handle when this engine runs in a slot (undefined for a plain engine). */
+  ownership: EngineOwnership | undefined;
+  /**
+   * ORW-1475: bring every game up to the newest save on disk (read only): reload a resident game the owner has saved since, load a new one,
+   * drop one whose season the owner rotated away. For a standby engine, repeatedly before the switch and once more at adoption.
+   */
+  catchUp(): { reloaded: string[]; warmed: string[]; dropped: string[] };
   /** The in-game clock's LIVE state (runtime FE flip, else the env default) — reported on `/health`. */
   timeOfDayStatus(): boolean;
-}
-
-/** The default disk store, told what is already on disk so `/health` is truthful from boot (ORW-1092). */
-function seededFileSaveStore(): FileSaveStore {
-  const store = new FileSaveStore();
-  store.seedDurabilityFromDisk();
-  return store;
 }
 
 /**
@@ -110,10 +116,15 @@ function seededFileSaveStore(): FileSaveStore {
  * selects the relational `SqliteSaveStore` (same versioned-blob, never-overwrite, lossless semantics);
  * DEFAULT unset ⇒ the file-backed `FileSaveStore` (today's behavior — unchanged).
  */
-function buildDurableStore(env: Record<string, string | undefined> = process.env): UserSaveStore {
-  return (env.ORWELL_STORE ?? "").trim().toLowerCase() === "sqlite"
-    ? new SqliteSaveStore()
-    : seededFileSaveStore();
+function buildDurableStore(env: Record<string, string | undefined> = process.env, ownerGuard?: () => void): UserSaveStore {
+  if ((env.ORWELL_STORE ?? "").trim().toLowerCase() === "sqlite") {
+    // ORW-1475: the SQLite store has no owner guard; a slot (side-by-side) engine must not run on it.
+    if (ownerGuard) throw new Error("ORWELL_ENGINE_SLOT needs the file save store (ORWELL_STORE=sqlite has no owner guard)");
+    return new SqliteSaveStore();
+  }
+  const store = new FileSaveStore(undefined, ownerGuard ? { ownerGuard } : {});
+  store.seedDurabilityFromDisk();
+  return store;
 }
 
 export function composeRuntime(opts: RuntimeOptions = {}): Runtime {
@@ -122,7 +133,10 @@ export function composeRuntime(opts: RuntimeOptions = {}): Runtime {
   // drive, only ever stepping the clock IT created (`ownedClock`).
   const clock: Clock = opts.clock ?? new LogicalClock(LOGICAL_CLOCK_EPOCH_MS);
   const ownedClock = opts.clock ? null : (clock as LogicalClock);
-  const saveStore = opts.saveStore ?? (opts.durable ? buildDurableStore() : undefined);
+  // ORW-1475: the default disk store's directory, the same one FileSaveStore resolves when given none.
+  const defaultSaveDir = process.env.ORWELL_DATA_DIR ?? process.env.BBAI_DATA_DIR ?? "./.orwell-data";
+  const ownership = opts.ownership ?? (!opts.saveStore && opts.durable ? EngineOwnership.fromEnv(defaultSaveDir) : undefined);
+  const saveStore = opts.saveStore ?? (opts.durable ? buildDurableStore(process.env, ownership ? () => ownership.assertOwner() : undefined) : undefined);
   const envResident = parseInt((process.env.ORWELL_MAX_RESIDENT_SANDBOXES ?? "").trim(), 10);
   const maxResident = opts.maxResidentSandboxes
     ?? (Number.isFinite(envResident) && envResident > 0 ? envResident : undefined);
@@ -138,6 +152,7 @@ export function composeRuntime(opts: RuntimeOptions = {}): Runtime {
     ...(notorietyStore ? { notorietyStore } : {}),
     ...(seasonArchive ? { seasonArchive } : {}),
   });
+  if (ownership) registry.setWriteGate(() => ownership.isOwner()); // a standby engine, or one past its hand-over, parks nothing
   // The house lives ONLY on the player's play-clock: `turnDriven` fires one bounded off-screen tick
   // per player turn (there is no wall-clock watcher — deleted by design). `auxTicksNever` (0108/M0-9):
   // under the logical clock every commit is a full time step, so the wall-time aux debounce can never
@@ -222,8 +237,29 @@ export function composeRuntime(opts: RuntimeOptions = {}): Runtime {
   // entrypoint passes deferResume so it can bind /health + warm the embedder before resuming.
   if (!opts.deferResume) resumeSaved();
   let shuttingDown = false;
+  const catchUp = (): { reloaded: string[]; warmed: string[]; dropped: string[] } => {
+    const out = { reloaded: [] as string[], warmed: [] as string[], dropped: [] as string[] };
+    const onDisk = new Set(saveStore?.listUsers?.() ?? []);
+    for (const user of registry.usernames()) {
+      if (!onDisk.has(user)) { if (registry.dropSandbox(user)) out.dropped.push(user); }
+    }
+    for (const user of onDisk) {
+      try {
+        if (registry.usernames().includes(user)) {
+          if (registry.reloadIfStale(user)) out.reloaded.push(user); // the resume hook re-seeds the baseline
+        } else {
+          registry.sandboxFor(user);
+          orchestrator.seedBaselineIfAbsent(user);
+          out.warmed.push(user);
+        }
+      } catch { /* an unresumable save is skipped; the rest still catch up */ }
+    }
+    return out;
+  };
   return {
     registry,
+    ownership,
+    catchUp,
     orchestrator,
     clock,
     beginShutdown: () => { shuttingDown = true; },
