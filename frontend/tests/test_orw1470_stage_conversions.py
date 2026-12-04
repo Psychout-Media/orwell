@@ -144,3 +144,49 @@ def test_a_photo_brief_step_that_raises_is_recorded_not_silent(monkeypatch):
     prompts = [{"houseguestId": "npc:1", "prompt": "p"}]
     assert run(pb.apply_briefs(prompts, "u")) == prompts
     assert seen and seen[0][0] == "photo-brief:apply-failed"
+
+
+def _handler_world(monkeypatch, *, state, unauthored, backfill):
+    from src import orwell_cast_authoring as A, orwell_engine
+    from routes import orwell_routes as R
+
+    async def get_state(user=None):
+        return state
+    monkeypatch.setattr(orwell_engine, "get_game_state", get_state)
+    monkeypatch.setattr(R, "roster_cards", lambda s, u: [{"id": "npc:1"}])
+    monkeypatch.setattr(A, "unauthored_ids", lambda u, cards, include_look=False: list(unauthored))
+    calls = []
+
+    async def fake_backfill(ids, user):
+        calls.append(list(ids))
+        return backfill
+    monkeypatch.setattr(A, "backfill_unauthored", fake_backfill)
+    return calls
+
+
+def test_the_unauthored_handler_ends_when_the_game_is_gone(monkeypatch):
+    calls = _handler_world(monkeypatch, state={"started": False}, unauthored=["npc:1"], backfill=1)
+    try:
+        run(gate._redo_unauthored_card("u", "npc:1", {}))
+        raise AssertionError("expected Obsolete")
+    except rp.Obsolete:
+        pass
+    assert calls == []
+
+
+def test_the_unauthored_handler_does_nothing_when_another_route_already_authored_the_card(monkeypatch):
+    calls = _handler_world(monkeypatch, state={"started": True}, unauthored=[], backfill=1)
+    run(gate._redo_unauthored_card("u", "npc:1", {}))
+    assert calls == []                                          # no second model spend for a card that is already right
+
+
+def test_the_unauthored_handler_backfills_and_fails_until_the_card_is_authored(monkeypatch):
+    calls = _handler_world(monkeypatch, state={"started": True}, unauthored=["npc:1"], backfill=1)
+    run(gate._redo_unauthored_card("u", "npc:1", {}))
+    assert calls == [["npc:1"]]
+    _handler_world(monkeypatch, state={"started": True}, unauthored=["npc:1"], backfill=0)
+    try:
+        run(gate._redo_unauthored_card("u", "npc:1", {}))
+        raise AssertionError("expected RetryFailure")
+    except rp.RetryFailure as e:
+        assert e.reason == "still-unauthored"
