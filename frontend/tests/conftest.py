@@ -465,13 +465,17 @@ def _retry_policy_waits_cost_nothing(request):
 def _reset_player_line_stash():
     """ORW-1336: the player line for getMomentPrompt is process-global state keyed by user. A chat-flow test stashes it for its user, and a later test that pins the
     exact getMomentPrompt args for the SAME user then sees playerLine/previousReply ride along. Reset it per test."""
+    # ORW-1291: the deal-pitch reading (`_DEAL_PITCH`) is the same kind of process-global per-user stash. A turn test that leaves dealPitch=False
+    # for its user otherwise rides into a later test's exact getMomentPrompt args (a shard reorder put one before test_world_first_turn_order).
     oe = sys.modules.get("src.orwell_engine")
-    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
-        oe._PLAYER_LINE.clear()
+    for _stash in ("_PLAYER_LINE", "_DEAL_PITCH"):
+        if oe is not None and hasattr(oe, _stash):
+            getattr(oe, _stash).clear()
     yield
     oe = sys.modules.get("src.orwell_engine")
-    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
-        oe._PLAYER_LINE.clear()
+    for _stash in ("_PLAYER_LINE", "_DEAL_PITCH"):
+        if oe is not None and hasattr(oe, _stash):
+            getattr(oe, _stash).clear()
 
 
 @pytest.fixture(autouse=True)

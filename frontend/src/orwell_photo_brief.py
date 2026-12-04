@@ -976,13 +976,22 @@ BRIEF_CALL_BACKOFF_RETRIES = 1
 _CALL_USER: contextvars.ContextVar = contextvars.ContextVar("photo_brief_user", default=None)  # set by apply_briefs so a failure is recorded against the player
 
 
-def _record_brief_failure(kind: str, why: str, user) -> None:
-    """ORW-1470: a brief step that ended on the engine's floor is no longer silent. Recorded as what it is (nothing corrected it)."""
+def _record_brief_failure(kind: str, why: str, user, outcome: Optional[str] = None, item: Optional[str] = None) -> None:
+    """ORW-1470: a brief step that ended on the engine's floor is no longer silent. Recorded as what it is. ORW-1484: with an ``outcome`` it states how it ended (retried-and-fixed / substitute-in-place-retry-pending / gave-up-at-cap)."""
     try:
         from src import log_rings
-        log_rings.record_soft_failure(kind, why, user=user)
+        log_rings.record_soft_failure(kind, why, user=user, **({"outcome": outcome} if outcome else {}), **({"item": item} if item else {}))
     except Exception:  # failsoft-ok: the record must never break the shoot; the recorder already WARN-logs first
         pass
+
+
+BRIEF_KIND = "photo-brief-cast"   # ORW-1484: the retry-list kind for a cast whose briefs are not all authored (the handler is registered at the bottom of this file)
+
+
+def list_unbriefed(user, step: str, why: str, n: int = 0) -> bool:
+    """ORW-1484 (PB2 to PB7, PB9): people are shot on the engine's own prompt for now; the cast is LISTED so the worker authors the missing briefs again (growing waits, a named cap)
+    and the record says substitute-in-place-retry-pending. One item per user: the handler finds who is still unbriefed itself."""
+    return RP.defer_now(step, why, kind=BRIEF_KIND, owner=user, item="cast", payload={"n": int(n)}, substitute="engine-floor-prompt")
 
 
 def _json_obj(text) -> dict:
@@ -1454,14 +1463,18 @@ MIN_CAST = 3
 
 def brief_enabled(user) -> bool:
     """The setting `portrait_brief_enabled` (default off until the briefs are approved on real photos)."""
-    try:
-        from src.settings import get_user_setting
-        v = get_user_setting("portrait_brief_enabled", owner=user or "", default=False)
-        if isinstance(v, str):
-            return v.strip().lower() in ("true", "1", "on", "yes")
-        return bool(v)
-    except Exception:
-        return False
+    last: Optional[BaseException] = None
+    for _ in range(2):  # ORW-1484 (PB1): a failed read of the setting is asked again; a second failure is recorded (the engine's own prompts stand), not silent
+        try:
+            from src.settings import get_user_setting
+            v = get_user_setting("portrait_brief_enabled", owner=user or "", default=False)
+            if isinstance(v, str):
+                return v.strip().lower() in ("true", "1", "on", "yes")
+            return bool(v)
+        except Exception as e:  # failsoft-ok: asked once more; recorded just below
+            last = e
+    _record_brief_failure("photo-brief:setting-read", RP._exc_reason(last) if last is not None else "failed", user, outcome="gave-up-at-cap", item="setting")
+    return False
 
 
 def _cache_path(user):
@@ -1473,21 +1486,29 @@ def _load_cache(user) -> dict:
     try:
         d = json.loads(_cache_path(user).read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
-    except Exception:
+    except FileNotFoundError:
+        return {}  # no brief has been saved yet: nothing to read
+    except Exception as e:  # failsoft-ok: the briefs are authored again; recorded (PB8) so a cache that cannot be read is never silent
+        _record_brief_failure("photo-brief:cache-read", RP._exc_reason(e), user, outcome="gave-up-at-cap", item="cache")
         return {}
 
 
 def _save_cache(user, cache: dict) -> None:
     import os
     import secrets
-    try:
-        path = _cache_path(user)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-        tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
-    except Exception as e:  # failsoft-ok: best-effort-enrichment (an unsaved brief is authored again next time)
-        logger.info(f"[photo-brief] cache not saved: {type(e).__name__}")
+    last: Optional[BaseException] = None
+    for _ in range(2):  # ORW-1484 (PB8): a failed save is tried again; a second failure is recorded (an unsaved brief is authored again next time)
+        try:
+            path = _cache_path(user)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+            tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
+            return
+        except Exception as e:  # failsoft-ok: asked once more; recorded just below
+            last = e
+    logger.info(f"[photo-brief] cache not saved: {type(last).__name__}")
+    _record_brief_failure("photo-brief:cache-write", RP._exc_reason(last) if last is not None else "failed", user, outcome="gave-up-at-cap", item="cache")
 
 
 def _sheet_key(card: dict) -> str:
@@ -1514,7 +1535,7 @@ def season_seed(user, cards: list) -> str:
     return hashlib.sha256(f"{user}|{key}".encode("utf-8")).hexdigest()[:16]
 
 
-async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, cards: Optional[list] = None, seed=None, timeout_s: Optional[float] = None) -> list:
+async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, cards: Optional[list] = None, seed=None, timeout_s: Optional[float] = None, defer: bool = True) -> list:
     """The engine's ``[{houseguestId, name, prompt}]`` with each person's clothes, setting, light and moment sentences replaced by their authored brief.
     Briefs are authored once for the whole cast (when 3 or more people lack one) and cached per user together with the anchors they were written for; a single re-shoot
     reuses both. Every changed entry also carries ``enginePrompt``, the engine's own prompt, which is what the staleness fingerprint is taken from.
@@ -1536,6 +1557,8 @@ async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, c
             if fn is None:
                 from src import orwell_cast_authoring as A
                 fn = await A.resolve_authoring_llm_fn(user, min_output_tokens=9000)
+            if fn is None and defer:  # ORW-1484 (PB2): no model for the brief step: the people are shot on the engine's prompt for now and the cast is listed
+                list_unbriefed(user, "photo-brief:no-model", "no model resolved for the brief step", len(fresh))
             if fn is not None:
                 cast = [by_id[i] for i in ids if i in by_id]
                 prior = {i: (cache.get(i) or {}).get("brief") for i in ids if i in by_id and (cache.get(i) or {}).get("sheet") == _sheet_key(by_id[i])}
@@ -1548,11 +1571,20 @@ async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, c
                     res = await asyncio.wait_for(author_briefs(cast, fn, seed=seed_val, anchors=deal, on_batch=_land, prior=prior), timeout=timeout_s or BRIEF_STEP_TIMEOUT_S)
                 except asyncio.TimeoutError:
                     logger.info("[photo-brief] timed out: the batches that landed are kept, the engine's own prompts stand for the rest")
-                    _record_brief_failure("photo-brief:timeout", "the brief step timed out; the batches that landed are kept and the engine's own prompts stand for the rest", user)
+                    if defer:  # ORW-1484 (PB6): the step timed out: what landed is kept; the rest are listed and the worker authors them again
+                        list_unbriefed(user, "photo-brief:timeout", "the brief step timed out; the batches that landed are kept and the engine's own prompts stand for the rest", len(fresh))
+                    else:
+                        _record_brief_failure("photo-brief:timeout", "the brief step timed out", user)
                     res = {"briefs": {}}
                 for i, b in res["briefs"].items():
                     cache[i] = {"sheet": _sheet_key(by_id[i]), "brief": b, "anchors": deal.get(i)}
                 _save_cache(user, cache)
+                still = [i for i in fresh if (cache.get(i) or {}).get("sheet") != _sheet_key(by_id[i])]
+                if still and defer and res.get("briefs") is not None and res.get("floor") is not None:
+                    # ORW-1484 (PB4, PB5): people whose brief failed the checks (or whose objects pass gave nothing usable) stand on the engine's prompt now and are listed to be authored again
+                    list_unbriefed(user, "photo-brief:floor", "%d of %d people have no accepted brief" % (len(still), len(fresh)), len(still))
+                elif not still and defer:
+                    RP.resolve(BRIEF_KIND, user, "cast")
         out = []
         for e in prompts:
             i = str(e.get("houseguestId") or e.get("id")) if isinstance(e, dict) else ""
@@ -1566,5 +1598,47 @@ async def apply_briefs(prompts: list, user, *, llm_fn: Optional[LlmFn] = None, c
         return out
     except Exception as e:  # failsoft-ok: best-effort-enrichment (the engine's own shot card stands); recorded just below
         logger.info(f"[photo-brief] skipped: {type(e).__name__}")
-        _record_brief_failure("photo-brief:apply-failed", f"the brief step raised {type(e).__name__}; the engine's own prompts stand", user)
+        if defer:  # ORW-1484 (PB7): an outer failure: the engine's own prompts stand and the cast is listed
+            list_unbriefed(user, "photo-brief:apply-failed", f"the brief step raised {type(e).__name__}; the engine's own prompts stand")
+        else:
+            _record_brief_failure("photo-brief:apply-failed", f"the brief step raised {type(e).__name__}", user)
         return prompts
+
+
+# ── ORW-1484: the worker authors the missing briefs again ────────────────────────────────────────────────────────────────────
+async def _redo_briefs(owner, item: str, payload: dict) -> None:
+    """Author the briefs this cast still lacks (the ones already landed are kept) and cache them, so the next shot of each person is made from a brief. Done when nobody is unbriefed."""
+    import asyncio
+    cards = await _roster_cards(owner)
+    by_id = {str(c.get("id")): c for c in cards if isinstance(c, dict) and c.get("id")}
+    if len(by_id) < MIN_CAST:
+        raise RP.Obsolete()  # no cast of this size is warmed any more: the season moved on
+    cache = _load_cache(owner)
+    ids = list(by_id)
+    stale = [i for i in ids if (cache.get(i) or {}).get("sheet") != _sheet_key(by_id[i])]
+    if not stale:
+        return
+    from src import orwell_cast_authoring as A
+    fn = await A.resolve_authoring_llm_fn(owner, min_output_tokens=9000)
+    if fn is None:
+        raise RP.RetryFailure("no-model")
+    seed_val = season_seed(owner, list(by_id.values()))
+    deal = deal_anchors(list(by_id.values()), seed_val)
+    prior = {i: (cache.get(i) or {}).get("brief") for i in ids if i not in stale and (cache.get(i) or {}).get("brief")}
+
+    def _land(part: dict) -> None:
+        for i, b in part.items():
+            cache[i] = {"sheet": _sheet_key(by_id[i]), "brief": b, "anchors": deal.get(i)}
+        _save_cache(owner, cache)
+    _CALL_USER.set(owner)
+    try:
+        res = await asyncio.wait_for(author_briefs([by_id[i] for i in ids], fn, seed=seed_val, anchors=deal, on_batch=_land, prior=prior), timeout=BRIEF_STEP_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        raise RP.RetryFailure("timeout")
+    _land(res.get("briefs") or {})
+    left = [i for i in stale if (cache.get(i) or {}).get("sheet") != _sheet_key(by_id[i])]
+    if left:
+        raise RP.RetryFailure("unbriefed:%d" % len(left))
+
+
+RP.register_handler(BRIEF_KIND, _redo_briefs)

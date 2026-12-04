@@ -532,6 +532,24 @@ def _roster_cards(state: dict, user: Optional[str]) -> list:
     return cards
 
 
+def _defer_unauthored(user: Optional[str], cards: list, step: str, e) -> None:
+    """ORW-1486 (RT2): a failed authoring-backfill kick: list each card still unauthored for the unauthored-card retry. If even the
+    list of cards cannot be worked out, the failure is recorded (the next roster poll kicks again)."""
+    try:
+        from src import orwell_cast_authoring, orwell_cast_gate, orwell_retry_policy as RP
+        ids = orwell_cast_authoring.unauthored_ids(user, cards, include_look=True)
+        for hid in ids or []:
+            RP.defer_now("roster:" + step, "raised:" + type(e).__name__, kind=orwell_cast_gate.UNAUTHORED_KIND, owner=user,
+                         item=str(hid), substitute="floor-card-stands")
+    except Exception as e2:  # failsoft-ok: the next roster poll kicks the backfill again; recorded so it is never silent
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("roster:" + step, "raised:" + type(e).__name__ + "; listing raised:" + type(e2).__name__,
+                                          user=user)
+        except Exception:  # pragma: no cover - failsoft-ok: recorder-self
+            pass
+
+
 def roster_cards(state: dict, user: Optional[str]) -> list:
     """#1313 — the PUBLIC accessor for the one roster-card derivation above. `orwell_cast_authoring`
     derives authoring completeness (and the house-entry gate's readiness) from the SAME cards the
@@ -1495,8 +1513,10 @@ def setup_orwell_routes() -> APIRouter:
                 missing = orwell_portraits.missing_portrait_ids(user, cards)
                 if missing:
                     orwell_portraits.kickoff_backfill(missing, user)
-        except Exception as e:
+        except Exception as e:  # failsoft-ok: ORW-1486 (RT2): the owed faces are listed
             logger.info(f"[orwell] portrait backfill kick failed: {e}")
+            from src import orwell_prewarm
+            orwell_prewarm.defer("roster-portrait-kick", e, kind=orwell_prewarm.PORTRAIT_KIND, user=user, substitute="no-photo-yet")
 
         # Deep-authoring backfill: NPCs still on the deterministic floor (the LLM author never ran, or
         # ran without a model) get re-authored in the background so no houseguest stays a thin template
@@ -1506,8 +1526,9 @@ def setup_orwell_routes() -> APIRouter:
             unauthored = orwell_cast_authoring.unauthored_ids(user, cards, include_look=True)
             if unauthored:
                 orwell_cast_authoring.kickoff_authoring_backfill(unauthored, user)
-        except Exception as e:
+        except Exception as e:  # failsoft-ok: ORW-1486 (RT2): each card still unauthored is listed for the unauthored-card retry
             logger.info(f"[orwell] cast-authoring backfill kick failed: {e}")
+            _defer_unauthored(user, cards, "roster-authoring-kick", e)
 
         return _roster_payload(user, cards, stale=False, images_available=images_available)
 
@@ -1638,8 +1659,10 @@ def setup_orwell_routes() -> APIRouter:
         available = await _images_available(user)
         try:
             state = await orwell_engine.get_game_state(user=user)
-        except Exception as e:
+        except Exception as e:  # failsoft-ok: ORW-1486 (RT2): the lever's work is listed
             logger.warning(f"[orwell] portraits/backfill failed: {e}")
+            from src import orwell_prewarm
+            orwell_prewarm.defer("lever-portraits", e, kind=orwell_prewarm.PORTRAIT_KIND, user=user, substitute="no-photo-yet")
             return {"kicked": False, "missing": [], "available": available}
         if not isinstance(state, dict) or state.get("started") is False:
             return {"kicked": False, "missing": [], "available": available}
@@ -1664,8 +1687,10 @@ def setup_orwell_routes() -> APIRouter:
         user = _current_user(request)
         try:
             state = await orwell_engine.get_game_state(user=user)
-        except Exception as e:
+        except Exception as e:  # failsoft-ok: ORW-1486 (RT2): the unauthored cards are listed once the state can be read again
             logger.warning(f"[orwell] cast-authoring/backfill failed: {e}")
+            from src import orwell_prewarm
+            orwell_prewarm.defer("lever-authoring", e, kind=orwell_prewarm.WARM_KIND, user=user, substitute="floor-cards-stand")
             return {"kicked": False, "missing": []}
         if not isinstance(state, dict) or state.get("started") is False:
             return {"kicked": False, "missing": []}
@@ -1690,8 +1715,10 @@ def setup_orwell_routes() -> APIRouter:
             if isinstance(res, dict) and res.get("warmed"):
                 orwell_prewarm.start_world_capture(user)  # ORW-1205: the move-in snapshot starts with the cast
             return res
-        except Exception as e:  # never block onboarding on a pre-warm hiccup
+        except Exception as e:  # never block onboarding on a pre-warm hiccup; ORW-1486 (PW8): the warm is listed
             logger.info(f"[orwell] prewarm-cast failed: {e}")
+            from src import orwell_prewarm
+            orwell_prewarm.defer("route-prewarm-cast", e, kind=orwell_prewarm.WARM_KIND, user=user, substitute="no-warm-yet")
             return {"warmed": False, "count": 0}
 
     @router.get("/cast-progress")
@@ -1725,8 +1752,10 @@ def setup_orwell_routes() -> APIRouter:
         try:
             from src import orwell_prewarm
             return await orwell_prewarm.warm_portraits(user)
-        except Exception as e:
+        except Exception as e:  # failsoft-ok: ORW-1486 (PW8): the owed faces are listed
             logger.info(f"[orwell] warm-portraits failed: {e}")
+            from src import orwell_prewarm
+            orwell_prewarm.defer("route-warm-portraits", e, kind=orwell_prewarm.PORTRAIT_KIND, user=user, substitute="no-photo-yet")
             return {"started": False}
 
     @router.post("/prewarm-next-season")
@@ -1743,8 +1772,11 @@ def setup_orwell_routes() -> APIRouter:
         try:
             from src import orwell_prewarm
             return orwell_prewarm.prewarm_next_season(user)
-        except Exception as e:  # never disturb the finale on a pre-warm hiccup
+        except Exception as e:  # never disturb the finale on a pre-warm hiccup; ORW-1486 (PW8): listed
             logger.info(f"[orwell] prewarm-next-season failed: {e}")
+            from src import orwell_prewarm
+            orwell_prewarm.defer("route-prewarm-next-season", e, kind=orwell_prewarm.NEXT_KIND, user=user, item="next-season",
+                                 substitute="warm-at-cutover")
             return {"armed": False}
 
     # ── G26/G27: the player's own casting headshot + the account avatar ───────────────────
@@ -2313,8 +2345,9 @@ def setup_orwell_routes() -> APIRouter:
                 prompts = res.get("portraitPrompts") if isinstance(res, dict) else None
                 if prompts:
                     orwell_portraits.kickoff_generation(prompts, user)
-            except Exception:
-                pass
+            except Exception as e:  # failsoft-ok: ORW-1486 (RT1): the owed faces are listed
+                from src import orwell_prewarm
+                orwell_prewarm.defer("new-season-portraits", e, kind=orwell_prewarm.PORTRAIT_KIND, user=user, substitute="no-photo-yet")
             # M1-2 / ADR 0006 (audit A2): a sandbox now exists, so re-apply the persisted in-game
             # clock immediately — the boot apply legitimately failed pre-game ("no active game"),
             # and this debug/ops door may start a season with no framed chat turn to lazy-apply it.
@@ -2484,8 +2517,9 @@ def setup_orwell_routes() -> APIRouter:
                 prompts = res.get("portraitPrompts") if isinstance(res, dict) else None
                 if prompts:
                     orwell_portraits.kickoff_generation(prompts, user)
-            except Exception:
-                pass
+            except Exception as e:  # failsoft-ok: ORW-1486 (RT1): the owed faces are listed
+                from src import orwell_prewarm
+                orwell_prewarm.defer("new-season-portraits", e, kind=orwell_prewarm.PORTRAIT_KIND, user=user, substitute="no-photo-yet")
             return {"season": season, "kept": bool(body.keep), "state": res}
         except Exception as e:
             logger.warning(f"[orwell] next-season failed: {e}")
