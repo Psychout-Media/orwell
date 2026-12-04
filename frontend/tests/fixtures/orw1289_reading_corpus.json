@@ -842,6 +842,9 @@
    ],
    "acts": [
     {
+     "kind": "ask"
+    },
+    {
      "kind": "search"
     },
     {
@@ -857,10 +860,10 @@
    ],
    "acts": [
     {
-     "kind": "search"
+     "kind": "talk"
     },
     {
-     "kind": "talk"
+     "kind": "search"
     }
    ]
   },
@@ -931,6 +934,9 @@
     "Role Alpha"
    ],
    "acts": [
+    {
+     "kind": "talk"
+    },
     {
      "kind": "search"
     },
@@ -2137,10 +2143,10 @@
    "roles": [],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "bed"
     },
     {
-     "kind": "bed"
+     "kind": "talk"
     }
    ]
   },
