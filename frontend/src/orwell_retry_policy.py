@@ -77,6 +77,7 @@ HANDLER_MODULES: tuple = (
     "src.orwell_season_checklist",  # ORW-1486: season-step, season-resume
     "src.orwell_cast_identity",
     "src.orwell_cast_genesis",
+    "src.orwell_photo_brief",
     "src.orwell_cast_authoring",  # ORW-1470: the authoring retry-list kinds (look-card, fit-audit)
 )
 
