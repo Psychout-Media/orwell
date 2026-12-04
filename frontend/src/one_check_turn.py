@@ -148,6 +148,9 @@ async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callab
     if good:
         text, dropped = await with_tail(good)
         return Verdict("rewritten", text, *base, dropped)
+    if all(one_check.rule_mode(f.rule) == one_check.MODE_ONCE for f in res.findings):
+        # ORW-1285 (S10): only omissions (a must-voice item left out), and the one rewrite failed or still missed: the draft stands (nothing in it is wrong; a missed departure is re-grounded next turn by the exit check)
+        return Verdict("pass", None, *base)
     line = _plain(snap_facts, outs)
     if not line:
         return Verdict("pause", None, *base)
