@@ -251,6 +251,7 @@ def _engine_client_no_retry_backoff(request, monkeypatch) -> None:
         from src import orwell_engine
         monkeypatch.setattr(orwell_engine, "_ENGINE_UNREACHABLE_SINCE", None)  # ORW-404: the "unreachable since" stamp never leaks between tests
         monkeypatch.setattr(orwell_engine, "_ENGINE_UNREACHABLE_LAST", None)
+        orwell_engine._DEAL_PITCH.clear()  # ORW-1291: the per-user "the reading found no pitch" mark is module state; a reading turn in one test must not leave `dealPitch` on another test's fixed request
     except Exception:
         pass
     if request.node.get_closest_marker("engine_retry"):
