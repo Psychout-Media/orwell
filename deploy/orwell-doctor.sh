@@ -363,6 +363,18 @@ backup_status_check() {
 # appends an auth error to data/ops-update.log with no other signal. Reuse the git credential
 # helper orwell.sh already installed (`git config --system credential.helper`) via a lightweight
 # `git ls-remote`; only meaningful when a token-based (private-repo) install is in play.
+# ORW-1465: the HTTP status the GitHub API gives the deploy PAT on a repo call (200 accepted, 401 rejected, anything else = could not tell).
+# The token goes to curl on stdin, never in argv or output. ORWELL_CI_API / ORWELL_CI_REPO exist for the tests.
+git_token_api_code() {
+  local tok repo
+  tok="$(sed -n 's/^GIT_TOKEN=//p' "$ENV_FILE" 2>/dev/null | tail -1)"
+  [[ -n "$tok" ]] || return 0
+  repo="${ORWELL_CI_REPO:-$(git -C "${APP_DIR}" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"
+  [[ -n "$repo" ]] || return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  printf 'header = "Authorization: Bearer %s"\n' "$tok" | curl -sS -K - --max-time 10 -o /dev/null -w '%{http_code}' \
+    -H 'Accept: application/vnd.github+json' "${ORWELL_CI_API:-https://api.github.com}/repos/${repo}" 2>/dev/null || true
+}
 git_remote_check() {
   command -v git >/dev/null 2>&1 || return 0
   # `-e`, not `-d`: a plain checkout's .git is a directory, but a git WORKTREE's .git is a file
@@ -373,7 +385,14 @@ git_remote_check() {
   out="$(cd "${APP_DIR}" 2>/dev/null && timeout 10 git ls-remote --exit-code origin HEAD 2>&1)"
   rc=$?
   if [[ $rc -eq 0 ]]; then
-    pass "git remote auth (deploy PAT still valid)"
+    # ORW-1465: `git ls-remote` succeeds on a PUBLIC repo whatever the token is, so it proves nothing about the token. Ask the API itself.
+    local api_code
+    api_code="$(git_token_api_code)"
+    case "$api_code" in
+      200) pass "git remote auth (deploy PAT accepted by the GitHub API)" ;;
+      401) warn "git remote auth: token rejected by the GitHub API (401 Bad credentials); the repo is public so updates still work; rotate with: bash ${APP_DIR}/deploy/orwell-update.sh --set-token" ;;
+      *)   info "git remote auth: origin reachable; could not test the deploy PAT against the GitHub API (answer: ${api_code:-none})" ;;
+    esac
   elif grep -Eiq 'authentication|401|403|invalid[- ]?(credentials|token)|could not read (username|password)|terminal prompts disabled|access denied' <<<"$out"; then
     warn "git remote auth FAILED (PAT-expiry-shaped error) — the web-triggered auto-update path is likely broken; rotate with: bash ${APP_DIR}/deploy/orwell-update.sh --set-token"
   else
