@@ -469,6 +469,13 @@ import { onNarrowChange } from './platform.js';
     return (ds && typeof ds.headerPhase === "string" && ds.headerPhase) || (st && st.phase);
   }
 
+  // ORW-1448: the phase row. While today's event is over and the next waits behind its night, it reads "<event> done · <next> tomorrow" (the same words the reply stamp uses, routes/chat_helpers.py).
+  function phaseHeaderLabel(st) {
+    const label = phaseLabel(headerPhase(st));
+    const next = window.OrwellWhen && window.OrwellWhen.headerNextTomorrow ? window.OrwellWhen.headerNextTomorrow(st) : null;
+    return next ? label + " done \u00b7 " + phaseLabel(next).toLowerCase() + " tomorrow" : label;
+  }
+
   // ADR 0006 — the in-game clock. A simple time-of-day graphic (no 12/24h), morning → late night.
   const TOD_LABELS = {
     "morning": "🌅 Morning", "afternoon": "🌞 Afternoon", "evening": "🌆 Evening",
@@ -585,7 +592,7 @@ import { onNarrowChange } from './platform.js';
     if (doneEl) doneEl.hidden = true;
 
     setText(el.querySelector("#os-week"), "Week " + st.week);
-    setText(el.querySelector("#os-phase"), phaseLabel(headerPhase(st)));
+    setText(el.querySelector("#os-phase"), phaseHeaderLabel(st));
     // ADR 0006: the in-game clock (ORWELL_TIME_OF_DAY is default-ON engine side and the FE setting time_of_day_enabled is True; absent timeOfDay ⇒ the chip simply stays hidden).
     { const todEl = el.querySelector("#os-tod"); const tod = todLabel(st.timeOfDay, st.earlyMorning) + (todLabel(st.timeOfDay, st.earlyMorning) && Number.isInteger(st.dayNumber) && st.dayNumber > 0 ? ", Day " + st.dayNumber : ""); // ORW-115: "Morning, Day 1" (time of day only, not minutes)
       if (todEl) { if (tod) { setText(todEl, tod); todEl.hidden = false; } else todEl.hidden = true; } }

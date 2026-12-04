@@ -9678,8 +9678,8 @@ export class GameSessionAdapter implements GameSession {
       return finish({ outcome: reason, ...(resolved.kind === "ambiguous" ? { candidates: [...resolved.candidates] } : {}) });
     }
     const named: Room | null = resolved === null ? null : resolved.room;
-    const priv = req.private !== false;
     const hoh = this.ceremony.hoh;
+    const priv = req.private !== false;
     const dest: Room | null = priv
       ? talkAloneRoom({ from: here, named, hohInvolved: hoh === npc, occupiedByOthers: (r) => [...this.presence!].some(([id, where]) => where === r && id !== PLAYER && id !== npc) })
       : named !== null && WALKABLE_ROOMS.includes(named) ? named : here !== "diary-room" ? here : null;
@@ -9793,6 +9793,12 @@ export class GameSessionAdapter implements GameSession {
   private roomOfSightedHouseguest(text: string, here: Room | null): Room | null {
     const phrase = parsePlayerPersonIntent(text, here, this.themedAliases());
     if (phrase === null) return null;
+    // ORW-1290 (dev practice season, turn 115: "I go to Maya's room" did nothing): the Head of Household's room is public, the keys go with the crown. "<the HOH>'s room" is the HOH room; any other houseguest's room is not a place the player can name.
+    const owner = /^(.+?)'s\s+(?:room|bedroom)$/.exec(phrase);
+    if (owner) {
+      const hohId = this.ceremony.hoh;
+      return hohId && this.house && matchHouseguestName(owner[1]!, [{ id: hohId, name: this.nameOf(hohId) }]) !== null ? "hoh-room" : null;
+    }
     const w = this.whereaboutsBase();
     if (!w || w.houseEvent) return null;
     if (matchHouseguestName(phrase, w.present) !== null) return null; // already with them: no move

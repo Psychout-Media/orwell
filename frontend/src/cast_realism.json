@@ -2129,6 +2129,9 @@
     55
    ]
   },
+  "family-sector": {
+   "healthcare": ["care-and-public-service"]
+  },
   "family-town": {
    "western": "small",
    "camo": "small",
