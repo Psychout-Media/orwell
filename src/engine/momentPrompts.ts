@@ -2053,10 +2053,10 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
     "implied by the transcript above; obey them exactly:",
   ];
   lines.push(
-    view.worldBlockOn === true // ORW-1285 (S7, TC-2.8): the THIS TURN block is the one list of who is with the player; this line points at it
-      ? "- The ONLY people with the player right now are the ones the THIS TURN block (the last message) lists with the player, plus anyone it lists as arriving. Do NOT place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the house and cannot appear."
-      : playerOutsideNow(view)
+    playerOutsideNow(view)
       ? "- The player is OUTSIDE the front door and has not walked in. Seat the player in no room and give them no one to talk to until the game stages their own entrance."
+      : view.worldBlockOn === true // ORW-1285 (S7, TC-2.8): the THIS TURN block is the one list of who is with the player; this line points at it
+      ? "- The ONLY people with the player right now are the ones the THIS TURN block (the last message) lists with the player, plus anyone it lists as arriving. Do NOT place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the house and cannot appear."
       : wa.present.length
       ? (() => {
           const aware = wa.zoneAware === true;

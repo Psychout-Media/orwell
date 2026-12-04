@@ -320,7 +320,7 @@ import {
   type Trajectory, type FoldSignal,
 } from "../../engine/trajectory";
 import { TRAJECTORY_CONSTANTS } from "../../engine/trajectoryConstants";
-import { buildSystemPrompt, momentForPhase, requiredLeverForPhase, renderStoryFacts, renderSurfacedFacts, renderHardConstraints, dedupeKeepNewest } from "../../engine/momentPrompts";
+import { buildSystemPrompt, momentForPhase, requiredLeverForPhase, renderStoryFacts, renderSurfacedFacts, renderHardConstraints, dedupeKeepNewest, playerOutsideNow } from "../../engine/momentPrompts";
 import {
   producerForSeed, renderProducerVoice, mergeProducer, validateProducerProfile,
   type Producer, type ProducerProfileOverlay,
@@ -25088,6 +25088,7 @@ export class GameSessionAdapter implements GameSession {
       band: facts.partOfDay || undefined,
       room: facts.room,
       roomName: roomRef(room, this.live?.houseTheme),
+      ...(playerOutsideNow(view) ? { playerInside: false } : {}), // S7 (ORW-1285): before the player's own entrance the block says they are outside and who is already inside, never "with you"
       zoned,
       ...(zoned ? { playerZone: this.seatedZone(this.house.player.id, room) } : {}),
       here: facts.here.map((id, i) => {

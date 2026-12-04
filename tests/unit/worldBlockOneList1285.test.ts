@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
-import { WORLD_BLOCK_HEADING } from "../../src/engine/worldBlock";
+import { WORLD_BLOCK_HEADING, buildWorldBlock, renderWorldBlock } from "../../src/engine/worldBlock";
+import { renderHardConstraints } from "../../src/engine/momentPrompts";
 
 /**
  * World first, slice S7 (ORW-1285 / TC-2.8 crit 1): with this turn's world block going to the narrator, the prompt holds exactly ONE list of who is here. The game context, the hard constraints and the
@@ -107,5 +108,24 @@ describe("S7 wires the block's remaining fields", () => {
     if (on.showBrief) expect(on.showBrief.text).not.toContain("RIGHT NOW, what they are doing");
     const off = sess.getMomentPrompt({ moment: "social", worldFirst: true, brief: {} });
     if (off.showBrief) expect(off.showBrief.text).toContain("folding laundry"); // without the block the brief still says it
+  });
+});
+
+describe("before the player's own entrance (premiere): outside the door, nobody is with the player", () => {
+  it("the block says who is already inside, never \"with you\"", () => {
+    const t = renderWorldBlock(buildWorldBlock({ snapshotId: "3:m1", room: "living-room", roomName: "the living room", playerInside: false, here: [{ id: "npc:1", name: "Houseguest One" }], asleep: [], moves: [] }));
+    expect(t).toContain("outside the door of the living room");
+    expect(t).toContain("Already inside the house (they have not seen you yet): Houseguest One");
+    expect(t).not.toMatch(/^(Here with you|With you):/m);
+  });
+  it("the hard constraints keep the player-outside line even with the block on", async () => {
+    const { sess, v } = await turn("s7-outside", 23);
+    const view = sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: v.snapshotId }) && (sess.getGameState() as any);
+    const outside = { ...view, worldBlockOn: true, premiere: { ...(view.premiere ?? {}), entrance: { stage: "entrances", playerInside: false } } };
+    const hc = renderHardConstraints(outside);
+    if (hc) {
+      expect(hc).toContain("The player is OUTSIDE the front door");
+      expect(hc).not.toContain("the ones the THIS TURN block");
+    }
   });
 });
