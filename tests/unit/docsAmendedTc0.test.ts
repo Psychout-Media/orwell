@@ -31,3 +31,14 @@ describe("TC-0 records", () => {
     expect(Number(/Toast batch is (\d+)/.exec(l)![1])).toBe(TOAST_BATCH);
   });
 });
+
+describe("TC-0.7 one written premiere order (ORW-1266)", () => {
+  it("exactly one decision record has a 'Premiere order' heading, and the older documents say they are superseded by it", async () => {
+    const { readdirSync } = await import("node:fs");
+    const hits = readdirSync("docs/decisions").filter((f) => f.endsWith(".md") && /^#{1,6}\s+Premiere order\s*$/m.test(read(`docs/decisions/${f}`)));
+    expect(hits).toEqual(["0025-the-premiere-order.md"]);
+    expect(read("docs/design/premiere-entrances.md").slice(0, 600)).toContain("ADR 0025");
+    expect(read("docs/features/0206-the-self-guided-tour.md").slice(0, 600)).toContain("ADR 0025");
+    expect(read("docs/decisions/PO-DECISIONS-LOG.md")).toContain("superseded by ADR 0025");
+  });
+});
