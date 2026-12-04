@@ -31,7 +31,6 @@ BASELINE = {
     "committed-roster-vocation": 1,                            # authoring (ORW-1481)
     "dealt-closed-facet": 1,                                   # authoring (ORW-1481)
     "deterministic-check": 1,                                  # believability judge and rewrite (ORW-1479; both calls now retried inline first)
-    "engine-version-stands": 1,                                # season checklist, after 4 persisted attempts (ORW-1486)
     "kept-best-photo": 1,                                      # portraits: photo still failing after its one re-shoot (ORW-1456)
     "kept-marked-unverified": 1,                               # portraits: photo check gave no verdict (ORW-1456)
     "left-for-backfill": 1,                                    # authoring (ORW-1483)
