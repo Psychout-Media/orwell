@@ -1924,6 +1924,28 @@ async def record_room_canon(room_id: str, feature: str, user: str | None = None)
     return await _call("recordRoomCanon", {"roomId": room_id, "feature": feature}, user=user)
 
 
+#: ORW-1250 (step 5, R2): the message id the engine heard for each user's latest player message (``noteMessage``), kept so the end-of-turn recorder can name the SHOWN reply it belongs to. Memory only; a missing id means "skip".
+_NOTED_MESSAGE_ID: dict = {}
+
+
+def stash_noted_message_id(user: str | None, message_id: str | None) -> None:
+    if message_id:
+        if len(_NOTED_MESSAGE_ID) > 2000:
+            _NOTED_MESSAGE_ID.clear()
+        _NOTED_MESSAGE_ID[user or ""] = str(message_id)
+
+
+def noted_message_id(user: str | None) -> str | None:
+    return _NOTED_MESSAGE_ID.get(user or "")
+
+
+async def record_texture(message_id: str, items: list, user: str | None = None) -> dict:
+    """ORW-1250 (step 5, R2): hand the open texture of ONE shown reply back to the engine in one call (``recordTexture``). Sends exactly ``{messageId, items}``, each item ``{type: "ledger"|"roomCanon", entry}``
+    (a ledger entry is the ``recordOpenLedger`` argument object, a room-canon entry is ``{roomId, feature}``). The engine re-validates each item, records at most once per message id, and answers
+    ``{accepted, reason?, repeated?, results?}``. Vault-free; played games only."""
+    return await _call("recordTexture", {"messageId": str(message_id), "items": list(items)}, user=user)
+
+
 async def record_narration_use(text: str, user: str | None = None) -> dict:
     """ORW-510 (live season memory): hand the VISIBLE narration of one finished turn back to the engine (``recordNarrationUse``). Sends exactly
     ``{text}``; the engine reads it (no model call), checks it against its short rolling record of what the narration already used, counts the
@@ -1931,11 +1953,8 @@ async def record_narration_use(text: str, user: str | None = None) -> dict:
     return await _call("recordNarrationUse", {"text": text}, user=user)
 
 
-async def record_open_ledger(entry: dict, user: str | None = None) -> dict:
-    """ORW-407 (open ledger, first slice): keep ONE commitment or claim made to or by the player, as free text
-    (``recordOpenLedger``). Sends ``{text, speaker, addressedTo, kind}`` plus, when present, ``parties`` (a group pact) and ``about`` (free text); the engine re-validates, derives the
-    witnesses from its own presence, de-duplicates, and answers ``{accepted, reason?, entryId?, duplicate?}``. Vault-free;
-    played games only; changes no relationship number."""
+def open_ledger_args(entry: dict) -> dict:
+    """The exact ``recordOpenLedger`` arguments for one cleaned open-ledger entry (shared by ``record_open_ledger`` and the ORW-1250 ``record_texture`` door, so the two never drift)."""
     args = {"text": entry["text"], "speaker": entry["speaker"], "addressedTo": list(entry["addressedTo"]), "kind": entry["kind"]}
     if entry.get("parties"):  # slice 2: a group pact (optional)
         args["parties"] = list(entry["parties"])
@@ -1945,6 +1964,15 @@ async def record_open_ledger(entry: dict, user: str | None = None) -> dict:
         args["due"] = dict(entry["due"])
     if entry.get("claim"):  # 0155 (ORW-330 slice 6): the structured claim, when the entry is one; the engine gives it its truth
         args["claim"] = dict(entry["claim"])
+    return args
+
+
+async def record_open_ledger(entry: dict, user: str | None = None) -> dict:
+    """ORW-407 (open ledger, first slice): keep ONE commitment or claim made to or by the player, as free text
+    (``recordOpenLedger``). Sends ``{text, speaker, addressedTo, kind}`` plus, when present, ``parties`` (a group pact) and ``about`` (free text); the engine re-validates, derives the
+    witnesses from its own presence, de-duplicates, and answers ``{accepted, reason?, entryId?, duplicate?}``. Vault-free;
+    played games only; changes no relationship number."""
+    args = open_ledger_args(entry)
     return await _call("recordOpenLedger", args, user=user)
 
 
