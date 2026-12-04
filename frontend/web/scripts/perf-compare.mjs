@@ -1,6 +1,6 @@
 // Compare the classic page (/) with the new page (/play) under 4x CPU throttle:
 //   - bytes + requests to load,
-//   - script / task time and long tasks while one reply streams,
+//   - script / task time and long tasks from the send until the reply has landed (over the game WebSocket),
 //   - requests per minute while idle.
 // Usage: PLAY_BASE_URL=http://127.0.0.1:7000 node scripts/perf-compare.mjs [out.json] [--idle-seconds=60]
 // Needs a stack with a started game bound to a chat session and the deterministic fake model
@@ -25,6 +25,12 @@ const TARGETS = {
       await page.keyboard.press('Enter');
     },
     aiCount: (page) => page.locator('#chat-history .msg-ai').count(),
+    // The game build is WebSocket-only (ADR 0017 amendment): the reply has landed when a new AI bubble carries its footer.
+    settled: (page, ai0) =>
+      page.waitForFunction((n) => {
+        const e = document.querySelectorAll('#chat-history .msg-ai');
+        return e.length > n && !!e[e.length - 1].querySelector('.msg-footer');
+      }, ai0, { timeout: 120_000, polling: 250 }),
   },
   play: {
     path: '/play',
@@ -34,6 +40,11 @@ const TARGETS = {
       await page.getByTestId('send').click();
     },
     aiCount: (page) => page.getByTestId('msg-ai').count(),
+    settled: (page, ai0) =>
+      page.waitForFunction((n) => document.querySelectorAll('[data-testid="msg-ai"]').length > n && !document.querySelector('[data-testid="msg-live"]'), ai0, {
+        timeout: 120_000,
+        polling: 250,
+      }),
   },
 };
 
@@ -88,18 +99,8 @@ async function run(name, browser) {
   const lt0 = await page.evaluate(() => window.__lt.length);
   const ai0 = await t.aiCount(page);
   const sendStart = Date.now();
-  // The stream is done when its request finishes OR is cancelled by the client (the new app cancels the
-  // reader on [DONE]); CDP reports both.
-  const done = new Promise((resolve, reject) => {
-    const to = setTimeout(() => reject(new Error('stream did not finish in 120s')), 120_000);
-    let id = null;
-    cdp.on('Network.requestWillBeSent', (e) => { if (e.request.url.includes('/api/chat_stream')) id = e.requestId; });
-    const end = (e) => { if (id && e.requestId === id) { clearTimeout(to); resolve(); } };
-    cdp.on('Network.loadingFinished', end);
-    cdp.on('Network.loadingFailed', end);
-  });
   await t.send(page, `Perf turn ${name} ${Date.now()}`);
-  await done;
+  await t.settled(page, ai0);
   log('stream finished');
   await page.waitForTimeout(1500);
   const streamMs = Date.now() - sendStart;

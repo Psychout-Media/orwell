@@ -32,7 +32,7 @@ export const MessageView = memo(function MessageView({ row }: { row: ChatRow }) 
         </div>
       ) : null}
       {row.state === 'failed' && row.clientMsgId ? (
-        <div className={styles.failed} role="alert" data-testid="msg-failed">
+        <div className={styles.failed} role="alert" data-testid="msg-failed" data-surface="msg-failed">
           <span>{row.note ?? "That didn't go through."}</span>
           <button type="button" className={styles.retry} onClick={() => void retryMessage(row.clientMsgId as string)} data-testid="retry">
             Retry

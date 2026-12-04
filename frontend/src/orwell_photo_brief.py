@@ -128,7 +128,7 @@ SYSTEM = (
     "or mid-motion); natural and not acted. This sentence alone says how they stand or sit and what their hands are doing.\n"
     "inFrame: an array of exactly two OBJECTS in the frame that belong to their life in this place, taken from their sheet; not clothes or jewellery or nails they are wearing and not the signature item.\n"
     "wear: what they wear today, taken from their wardrobe, in their own everyday clothes, dressed for the dealt season and weather as a real person would: no tank top, shorts, sundress or flip-flops on a winter or cold, wet or windy day, and no parka, heavy coat or knit hat on a hot one.\n"
-    "signature: when the sheet has a lookSignature, write exactly that; otherwise one object or detail of theirs that makes them memorable and fits their life; it is not one of the clothes listed in wear and it must show in a half-length frame (head to mid-torso with the hands): never footwear or anything below the belt. Anything worn (jewellery, painted nails, a chain, a patch on a sleeve) is part of wear, not an object.\n"
+    "signature: when the sheet has a lookSignature, write exactly that; otherwise one object or detail of theirs that makes them memorable and fits their life; it is not one of the clothes listed in wear and it must show in a half-length frame (head to mid-torso with the hands): never footwear or anything below the belt. A signature you choose yourself that is worn (jewellery, painted nails, a chain, a patch on a sleeve) is part of wear, not an object; a lookSignature from the sheet is still written exactly, and then it counts as part of wear.\n"
     "timeLight: the time of day, the light and the weather. The anchors given for each person (the facet of life to feature, the time, the season and weather, the "
     "energy, and the body: how they stand or sit in the frame) are fixed facts: follow them (doing follows the body anchor: not squared and centred with the hands clasped or folded unless the anchor says so); if the weather does not fit the town and season, keep the time and use the nearest plausible weather. When the weather is cold, wet or windy "
     "and their clothes would not do for it, add a layer from their own style (a jacket, an overshirt, a cardigan), as a real person would.\n"
@@ -242,7 +242,8 @@ def build_messages(cards: list, anchors: dict, used: Optional[dict] = None) -> l
     payload = {"cast": cast, "maxCharacters": LIMITS}
     if used and any(used.values()):
         payload["alreadyUsed"] = used
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
+    from src.orwell_prompt_check import guard_messages  # ORW-1476
+    return guard_messages([{"role": "system", "content": SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], "photo-brief")
 
 
 # ---------------------------------------------------------------------------------------------------- the checks (narrow, deterministic)
@@ -966,7 +967,8 @@ def build_editor_messages(cards: list, anchors: dict, briefs: dict, failures: di
     payload = {"rewrite": bad, "alreadyAccepted": kept, "alreadyUsed": used_summary({i: b for i, b in briefs.items() if i not in failures}), "maxCharacters": LIMITS}
     if top:
         payload["complete"] = top
-    return [{"role": "system", "content": EDITOR_SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}]
+    from src.orwell_prompt_check import guard_messages  # ORW-1476
+    return guard_messages([{"role": "system", "content": EDITOR_SYSTEM}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], "photo-brief-editor")
 
 
 BRIEF_CALL_BUDGET_S = 15.0   # ORW-1470: the most one brief call may spend retrying inline (the whole step is also bounded by BRIEF_STEP_TIMEOUT_S)
@@ -1113,7 +1115,8 @@ async def _objects_pass(cards: list, anchors: dict, accepted: dict, llm_fn: LlmF
     avoid = sorted({*taken["objects"], *taken["signatures"]})
     payload = {i: {**sheet_of(by_id[i]), "anchors": anchors.get(i, {}), "alreadyInFrame": accepted[i].get("inFrame") or [], "needCount": n,
                    "notAnyOf": avoid + [accepted[i].get("wear", ""), str(accepted[i].get("signature") or "")]} for i, n in need.items() if i in by_id}
-    raw = await _call(llm_fn, [{"role": "system", "content": OBJECTS_SYSTEM}, {"role": "user", "content": json.dumps({"needObjects": payload}, ensure_ascii=False)}], ledger, "objects")
+    from src.orwell_prompt_check import guard_messages  # ORW-1476
+    raw = await _call(llm_fn, guard_messages([{"role": "system", "content": OBJECTS_SYSTEM}, {"role": "user", "content": json.dumps({"needObjects": payload}, ensure_ascii=False)}], "photo-brief-objects"), ledger, "objects")
     if diag is not None:
         diag["raw"] = raw
     landed = 0
@@ -1440,7 +1443,8 @@ def final_prompt(floor_prompt: str, brief: Optional[dict], anchors: Optional[dic
         out = _insert_body(compose_prompt(floor_prompt, brief, proper_words(card)), body_sentence((anchors or {}).get("body"), card))
     else:
         out = floor_with_anchors(floor_prompt, anchors, card)
-    return _insert_presentation(out, presentation_sentence(card))
+    from src.orwell_prompt_check import guard_text  # ORW-1476: the final photo prompt, checked against itself before it goes to the image model
+    return guard_text(_insert_presentation(out, presentation_sentence(card)), "photo-prompt")
 
 
 # ---------------------------------------------------------------------------------------------------- the production seam
