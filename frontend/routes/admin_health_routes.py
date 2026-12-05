@@ -1621,7 +1621,7 @@ def _cast_faults_section() -> dict:
 
 def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_totals=None,
                     sandbox=None, faithfulness=None, capability=None, season=None, backup=None, credit=None,
-                    cast_faults=None, overseer_escalations: int = 0) -> list:
+                    cast_faults=None, overseer_escalations: int = 0, held_per_turn=None) -> list:
     """WI3 — derive the RED alarms for game-breaking signals from the rollup + the snapshot reads.
     Pure over its inputs (unit-testable): returns a list of ``{code, severity:'red', label, count,
     detail, autoCorrected}``. Vault-free — every input is a count / flag / class token."""
@@ -1807,6 +1807,14 @@ def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_tot
         alarms.append(_alarm("overseer-escalate", "Overseer escalated", overseer_escalations,
                              "the overseer chose `escalate`: the right fix is outside its levers and needs an operator"))
 
+    # 4j) ORW-1021: reply guards holding text on more than 2 percent of recent turns (the section already requires a minimum sample).
+    if isinstance(held_per_turn, dict) and held_per_turn.get("alert"):
+        alarms.append(_alarm(
+            "held-per-turn", "Reply guards holding too many turns", held_per_turn.get("held", 0),
+            f"{held_per_turn.get('held')} of the last {held_per_turn.get('turns')} turns had a guard hold, cut or withhold text "
+            f"({round(float(held_per_turn.get('share') or 0) * 100, 1)} percent, line is {round(float(held_per_turn.get('alertShare') or 0) * 100, 1)}); by guard: "
+            + ", ".join(f"{g} {n}" for g, n in (held_per_turn.get("byGuard") or {}).items())))
+
     # 5) Embeddings degraded (semantic recall fell back).
     if isinstance(embeddings, dict) and embeddings.get("degraded"):
         alarms.append(_alarm(
@@ -1924,7 +1932,7 @@ async def _rollup_and_alarms(user: str | None, engine: dict,
                                  sync_recent=sync_recent, belt_totals=belt_totals, sandbox=sandbox,
                                  faithfulness=faithfulness, capability=capability, season=_season_section(),
                                  backup=_backup_section(), credit=_credit_section(), cast_faults=_cast_faults_section(),
-                                 overseer_escalations=_overseer_escalations(user))
+                                 overseer_escalations=_overseer_escalations(user), held_per_turn=_held_per_turn_section(user))
     except Exception:
         alarms = []
     return rollup, alarms
@@ -1935,6 +1943,15 @@ def _turn_drivers_section(user: str | None) -> dict | None:
     try:
         from src import orwell_sync_ledger as _sl
         return _sl.get_driver_totals(user)
+    except Exception:
+        return None
+
+
+def _held_per_turn_section(user: str | None) -> dict | None:
+    """ORW-1021: the share of recent turns in which a reply guard held, cut or withheld something, split by guard id; `alert` above 2 percent. Numbers only."""
+    try:
+        from src import orwell_sync_ledger as _sl
+        return _sl.get_held_per_turn(user)
     except Exception:
         return None
 
@@ -2110,6 +2127,7 @@ async def _health_snapshot(user: str | None) -> dict:
         "turnDrivers": _turn_drivers_section(user),
         # ORW-1042: how many times each steer / re-ground directive was produced (process-wide since start; names and counts only).
         "steerCounts": _steer_counts_section(),
+        "heldPerTurn": _held_per_turn_section(user),  # ORW-1021: {share, turns, held, byGuard, alert}; counts only
         # ORW-1061: the newest editing-guard drops (guard, reason, user, sentences, chars, time; never the sentence text), for sampling false positives.
         "guardSamples": _guard_samples_section(),
         # ORW-1042: per belt, gate passed (attempts) vs correction applied, and the misses between them (process-wide since start; names and counts only).

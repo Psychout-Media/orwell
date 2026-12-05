@@ -1392,6 +1392,58 @@ def get_recent(user: str | None, limit: int = 50) -> list[dict]:
     return [e for e in bucket if isinstance(e, dict)][-n:]
 
 
+# ORW-1021: the held-per-turn metric. The share of recent turns in which at least one reply guard held, cut or withheld something.
+# One place for the numbers: the window is the ledger's own retained-turn cap, the alert line is 2 percent, and a sample smaller than the
+# minimum never alarms (1 held turn of 10 is noise, not a rate).
+HELD_PER_TURN_WINDOW = _MAX_PER_USER
+HELD_PER_TURN_ALERT_SHARE = 0.02
+HELD_PER_TURN_MIN_TURNS = 50
+_HELD_IGNORED_RULES = ("round-text-mismatch",)   # a save-time disagreement, not a guard holding text back
+
+
+def _guards_that_held(row: Any) -> set[str]:
+    """The guard ids that held, cut or withheld something in one turn row (ids only, never text)."""
+    out: set[str] = set()
+    if not isinstance(row, dict):
+        return out
+    cbg = row.get("cutsByGuard")
+    if isinstance(cbg, dict):
+        out.update(str(g) for g, n in cbg.items() if _clean_int(n) > 0)
+    cl = row.get("cutLedger")
+    if isinstance(cl, dict):
+        for rule, v in cl.items():
+            if str(rule) not in _HELD_IGNORED_RULES and isinstance(v, dict) and _clean_int(v.get("cuts")) > 0:
+                out.add(str(rule))
+    if not out and _clean_int(row.get("sentencesCut")) > 0:
+        out.add("unattributed")
+    return out
+
+
+def held_per_turn(rows: Any, *, window: int = HELD_PER_TURN_WINDOW, alert_share: float = HELD_PER_TURN_ALERT_SHARE,
+                  min_turns: int = HELD_PER_TURN_MIN_TURNS) -> dict:
+    """Pure over turn rows: ``{share, turns, held, byGuard, alert}`` for the last ``window`` rows. ``byGuard`` is turns held per guard id;
+    ``alert`` is true only when ``turns >= min_turns`` and the share is strictly above ``alert_share``. Counts only."""
+    clean = [r for r in (rows if isinstance(rows, (list, tuple)) else []) if isinstance(r, dict)]
+    sample = clean[-int(window):] if int(window) > 0 else []
+    by_guard: dict[str, int] = {}
+    held = 0
+    for r in sample:
+        gs = _guards_that_held(r)
+        if gs:
+            held += 1
+            for g in gs:
+                by_guard[g] = by_guard.get(g, 0) + 1
+    turns = len(sample)
+    share = (held / turns) if turns else 0.0
+    return {"share": round(share, 4), "turns": turns, "held": held, "byGuard": dict(sorted(by_guard.items())),
+            "alertShare": alert_share, "minTurns": min_turns,
+            "alert": bool(turns >= min_turns and share > alert_share)}
+
+
+def get_held_per_turn(user: str | None) -> dict:
+    return held_per_turn(get_recent(user, limit=HELD_PER_TURN_WINDOW))
+
+
 def clear(user: str | None) -> None:
     """Drop the user's ledger (used by a full account/factory reset). Per-user scoped."""
     k = _key(user)
