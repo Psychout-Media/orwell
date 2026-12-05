@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { playedGame } from "../support/playedGame";
 import { PLAYER } from "../../src/domain/ids";
+import { SCENE_FOLDS } from "../../src/engine/bondRecord";
 
 /**
  * ORW-1451: a hang-out "observed" event (a whisper, a row, someone crossing) is witnessed by everyone who could see it - the people present, awake and in earshot of where it happened - the same rule
@@ -21,6 +22,10 @@ describe("ORW-1451: who witnessed a hang-out observed event", () => {
           if (!SEEN.test(e.content)) continue;
           checked++;
           expect(e.hidden, "the player saw it: not secret").toBe(false);
+          // The premise the Coordinator asked to guard (12-05): an observed sighting is content-free and has NO pair fold (its type is not a scene-fold kind and it carries no interactionKind), so the extra
+          // witnesses cannot stop a pair fold from running or turn the pair into bystanders. If a fold is ever added for these events, it must read the pair from the event, not from the witness count.
+          expect(SCENE_FOLDS.has(e.type), `observed sighting type ${e.type} has no scene fold`).toBe(false);
+          expect((e as { interactionKind?: string }).interactionKind, "no interaction kind: nothing folds").toBeUndefined();
           expect(e.witnessSet).toContain(PLAYER);
           const named = e.witnessSet.filter((id) => id !== PLAYER);
           expect(named.length).toBeGreaterThan(0);
