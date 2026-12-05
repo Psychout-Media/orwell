@@ -9175,7 +9175,7 @@ export class GameSessionAdapter implements GameSession {
       if (hl.at === undefined || nowHour - hl.at > WALK_IN_MAX_HOURS || nowHour < hl.at) continue; // recent in GAME time, not only by event count
       if (this.walkInDone.includes(e.id)) continue; // a talk is walked in on once
       const people = [...new Set(e.witnessSet)].filter((x) => x !== me);
-      if (ordinary && !strategic && people.length !== 2) continue; // the ordinary-talk branch is a pair
+      if (ordinary && !strategic && !(this.walkInGroupsEnabled && hl.nightOwl === true) && people.length !== 2) continue; // the ordinary-talk branch is a pair (a night-owl group is its own door)
       if (people.length < 2 || (people.length > 2 && !this.walkInGroupsEnabled) || !people.every((x) => there.has(x))) continue; // a group of three or more is caught too (ORWELL_WALKIN_GROUPS); every one of them must be there and awake
       const day = this.live.dayNumber ?? 1;
       const reactions = people.map((id) => {
