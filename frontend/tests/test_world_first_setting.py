@@ -98,14 +98,18 @@ def test_chat_helper_passes_the_setting(monkeypatch):
 
 # ---- TC-2.2 crit 1 and 2: no felt minutes under the setting -------------------------------------------------------------------------------------------------------
 
-def test_setting_off_prompts_and_schemas_are_unchanged():
+def test_setting_off_prompts_and_schemas_are_unchanged(monkeypatch):
     msgs = pc.build_messages("I ask Wren how she is", _view())
     assert "feltMinutes" in msgs[0]["content"]  # main's text, unchanged
     assert pc.SYSTEM in msgs[0]["content"]
     assert msgs[0]["content"] == pc.SYSTEM
-    assert al._scene_extract_instructions() is al._SCENE_EXTRACT_INSTRUCTIONS or al._scene_extract_instructions() == al._SCENE_EXTRACT_INSTRUCTIONS
+    # ORW-1443 (S0c): compare against literal facts, not the code against itself. Off: the extraction text is the base text and names feltMinutes; the schemas still carry the field.
+    assert al._scene_extract_instructions() == al._SCENE_EXTRACT_INSTRUCTIONS and "feltMinutes" in al._SCENE_EXTRACT_INSTRUCTIONS
     assert "feltMinutes" in al._merged_extract_instructions()
-    assert ts.without_felt_minutes(ts.FUNCTION_TOOL_SCHEMAS) is ts.FUNCTION_TOOL_SCHEMAS  # the same list object: off is byte-identical
+    assert "feltMinutes" in json.dumps(ts.FUNCTION_TOOL_SCHEMAS) and '"feltMinutes"' in json.dumps(ts.without_felt_minutes(ts.FUNCTION_TOOL_SCHEMAS))
+    # and the setting does change them: the same call under the setting on loses the field (so the off assertions above can fail)
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    assert "feltMinutes" not in al._scene_extract_instructions() and "feltMinutes" not in json.dumps(ts.without_felt_minutes(ts.FUNCTION_TOOL_SCHEMAS))
 
 
 def test_setting_on_no_schema_sent_to_a_model_names_felt_minutes(monkeypatch):
