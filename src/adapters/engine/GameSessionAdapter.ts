@@ -20660,9 +20660,10 @@ export class GameSessionAdapter implements GameSession {
     const consumed = (e: (typeof allEvents)[number]): boolean => DIGEST_EVENT_TYPES.has(e.type as string);
     // ORW-382 (Ryne, playtest 11-15: no day-in-review when he went to bed on Day 1): the premiere night and any quiet day have no ceremony/deal, so the review was EMPTY and the narrator rightly skipped it. The scenes the player
     // witnessed themselves (never hidden, in their own witness set) are their own knowledge - the review is built from those too. Capped, trimmed, no rng.
-    const yourDay = allEvents.slice(evFrom)
+    const yourDayEvents = allEvents.slice(evFrom)
       .filter((e) => !e.hidden && !isHighlight(e) && !consumed(e) && e.type !== "surfacing" && e.type !== "gossip" && e.type !== "said-aloud" && e.type !== "diary-room" && !(e.type === "diary-call" && e.initiator === PLAYER) && e.witnessSet.includes(PLAYER) && e.content.trim().length > 0 && !e.content.startsWith("surfaced to player via ")) // ORW-385: the player's own Diary Room is out-of-character and never enters "your day" (0013, 0102). review of #2664/#2672: by kind, never by matching text (a separate scene with identical words stays); bookkeeping kinds never ride // the provenance bookkeeping event is not a scene (live check: it reached the model raw)
-      .map((e) => e.content.trim().slice(0, 200)).filter((c) => !namesStranger(c)).slice(-5);
+      .map((e) => ({ e, text: e.content.trim().slice(0, 200) })).filter((x) => !namesStranger(x.text)).slice(-5);
+    const yourDay = yourDayEvents.map((x) => x.text);
     const knownAll = this.playerKnowledgeReader?.() ?? [];
     const knFrom = Math.min(s.dailyRecapKnowledgeCursor ?? 0, knownAll.length);
     // ORW-707 (PT-7): a recap line may only name a houseguest the player has actually been introduced to or shared a scene with. A rumor about two houseguests one of whom the player has never met is a
@@ -20678,6 +20679,8 @@ export class GameSessionAdapter implements GameSession {
     const surfaced = [...new Set(surfacedRaw)].filter((l) => !prevDay?.has(l));
     const hook = this.buildDailyRecapHook(day, surfaced);
     const recap: DailyRecapView = { day, highlights, ...(digest.length > 0 ? { digest } : {}), surfaced, ...(yourDay.length > 0 ? { yourDay } : {}), ...(hook ? { hook } : {}) };
+    // ORW-831: where every line of the recap came from, so a playtest can trace any leak: the event TYPE and ID of each yourDay and digest line, one log line a recap (ids and type names only, never any text; Vault-free: the lines are witnessed events, none hidden).
+    if (s.playedGame === true) console.info(`[recap-source] day ${day} yourDay=[${yourDayEvents.map((x) => `${String(x.e.type)}#${x.e.id}`).join(",")}] digest=[${digest.map((d) => `${d.kind}#${d.eventCursor.join("+")}`).join(",")}]`);
     s.lastDailyRecap = recap;
     if (s.playedGame === true && flagDefaultOn("ORWELL_DAY_CONDENSE")) {
       // ORW-271: the floor ledger entry (no model, no rng; built only from the player-visible recap).
