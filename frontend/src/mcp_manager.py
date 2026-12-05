@@ -152,6 +152,57 @@ def mcp_tool_is_readonly(tool: Dict) -> bool:
     return name.startswith(_MCP_READONLY_VERBS)
 
 
+
+class _OwnedStack:
+    """ORW-1334: an MCP client's contexts entered AND exited by ONE task. `open(enter)` runs `enter(stack)` in a dedicated task and returns `(its result, self)`;
+    `aclose()` tells that task to unwind the stack (its own exit, in its own task) and waits a bounded time. A failed `enter` unwinds in the same task and re-raises here."""
+
+    def __init__(self):
+        self._stop = None
+        self._task = None
+
+    @classmethod
+    async def open(cls, enter):
+        import asyncio
+        from contextlib import AsyncExitStack
+        owner = cls()
+        owner._stop = asyncio.Event()
+        ready = asyncio.get_running_loop().create_future()
+
+        async def _run():
+            try:
+                async with AsyncExitStack() as stack:
+                    try:
+                        result = await enter(stack)
+                    except BaseException as exc:  # failsoft-ok: handed to the caller through `ready`, then the stack unwinds here
+                        if not ready.done():
+                            ready.set_exception(exc)
+                        return
+                    if not ready.done():
+                        ready.set_result(result)
+                    await owner._stop.wait()
+            except BaseException as exc:  # failsoft-ok: a close fault in the owner task is logged, never raised into the shutdown path
+                logger.debug(f"MCP owner task closed with {type(exc).__name__}: {exc}")
+                if not ready.done():
+                    ready.set_exception(exc)
+
+        owner._task = asyncio.ensure_future(_run())
+        result = await ready
+        return result, owner
+
+    async def aclose(self, timeout: float = 10.0) -> None:
+        import asyncio
+        if self._stop is not None:
+            self._stop.set()
+        task = self._task
+        if task is None or task.done():
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout)
+        except asyncio.TimeoutError:
+            task.cancel()
+            logger.warning("MCP server did not close in %ss; its owner task was cancelled", timeout)
+
 class McpManager:
     """Manages MCP server connections and tool routing."""
 
@@ -214,19 +265,16 @@ class McpManager:
                 env={**os.environ, **env} if env else None,
             )
 
-            stack = AsyncExitStack()
-            try:
+            async def _enter(stack):
                 transport = await stack.enter_async_context(stdio_client(server_params))
                 read_stream, write_stream = transport
                 session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
-
                 await session.initialize()
+                return session, await session.list_tools()  # discover the tools
 
-                # Discover tools
-                tools_result = await session.list_tools()
-            except Exception:
-                await stack.aclose()
-                raise
+            # ORW-1334: mcp 2's stdio client keeps task groups inside the contexts entered here, and they must be exited by the task that entered them; the old
+            # enter-here / close-from-the-shutdown-task shape hung the loop at close (every TestClient lifespan teardown). One owner task enters and exits them.
+            (session, tools_result), stack = await _OwnedStack.open(_enter)
             tools = []
             for tool in tools_result.tools:
                 tools.append({
