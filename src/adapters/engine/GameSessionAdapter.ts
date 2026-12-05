@@ -17,7 +17,7 @@ import type {
   RecordCastProfileReq, RecordCastProfileResult, FinaleFastForwardView, WeekDigestView, JuryHouseView, JuryHouseJurorView, JurorBearing,
   RecordCastIdentityReq, RecordCastIdentityResult, ProposedCastIdentityFacets,
   RecordCastGenesisReq, RecordCastGenesisResult, GenesisViolationDTO,
-  WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordLookExtrasResult,
+  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordLookExtrasResult,
   RecordProducerProfileReq, RecordProducerProfileResult,
   PremiereIntrosView, FirstImpressionView, MarkHouseguestMetOpts,
   StateDeltaView, DeltaEventView, BeatLogView, BeatBumpEntry,
@@ -25682,6 +25682,34 @@ export class GameSessionAdapter implements GameSession {
    * shape, the speakers (the player or a houseguest in the house) and that everyone involved is present now, derives the
    * witnesses from the engine's own presence, de-duplicates, and appends. No Vault handle, no rng, no relationship change.
    */
+  /** ORW-1250 (step 5, R1): the message ids whose texture was recorded (memory only, bounded; a repeat after a restart is caught by each writer's own dedupe). */
+  private textureMessageIds: string[] = [];
+  /** The most items one shown reply may carry. */
+  static readonly TEXTURE_ITEMS_MAX = 12;
+  /**
+   * ORW-1250 / ORW-1317 (step 5, R1): the one recorder door. Runs each item through the writer its own door uses, so every rule (the hearer set, the
+   * Vault sweep, dedupe, contradiction refusal, the bounds) is the engine's. Once per message id. Inert until the front end calls it.
+   */
+  recordTexture(req: RecordTextureReq): RecordTextureResult {
+    const id = typeof req?.messageId === "string" ? req.messageId.trim() : "";
+    if (id.length === 0 || id.length > 120) return { accepted: false, reason: "bad-message" };
+    if (!Array.isArray(req.items) || req.items.length === 0 || req.items.length > GameSessionAdapter.TEXTURE_ITEMS_MAX) return { accepted: false, reason: "bad-items" };
+    if (!this.house || !this.live || this.live.playedGame !== true) return { accepted: false, reason: "no-game" };
+    if (this.textureMessageIds.includes(id)) return { accepted: true, repeated: true, results: [] };
+    this.textureMessageIds.push(id);
+    if (this.textureMessageIds.length > 256) this.textureMessageIds.shift();
+    const results = req.items.map((it): { type: string; accepted: boolean; reason?: string; duplicate?: boolean } => {
+      const type = String(it?.type);
+      const entry = it?.entry;
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return { type, accepted: false, reason: "bad-entry" };
+      const r = type === "ledger" ? this.recordOpenLedger(entry as unknown as RecordOpenLedgerReq)
+        : type === "roomCanon" ? this.recordRoomCanon(entry as unknown as RecordRoomCanonReq)
+        : undefined;
+      if (r === undefined) return { type, accepted: false, reason: "bad-type" };
+      return { type, accepted: r.accepted, ...(r.reason !== undefined ? { reason: r.reason } : {}), ...("duplicate" in r && r.duplicate === true ? { duplicate: true } : {}) };
+    });
+    return { accepted: results.some((r) => r.accepted), results };
+  }
   recordOpenLedger(req: RecordOpenLedgerReq): RecordOpenLedgerResult {
     if (!this.openLedgerEnabled) return { accepted: false, reason: "off" };
     if (!this.house || !this.live || this.live.playedGame !== true) return { accepted: false, reason: "no-game" };

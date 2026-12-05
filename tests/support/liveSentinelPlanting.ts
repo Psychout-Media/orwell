@@ -244,6 +244,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "recordAllianceName": return { ticket: "nt-00000000", name: "A Quiet Table" };
     case "recordGroupIdentity": return { groupId: "alliance:1", name: "The Porch Crowd", ritual: "a quiet check-in after the week" };
     case "recordOpenLedger": return { text: "I will keep your secret", speaker: "player", addressedTo: [], kind: "promise" };
+    case "recordTexture": return { messageId: "sentinel-texture", items: [{ type: "ledger", entry: { text: "I will keep your secret", speaker: "player", addressedTo: [], kind: "promise" } }, { type: "roomCanon", entry: { roomId: "kitchen", feature: "a worn butcher-block counter" } }] };
     // 0070: the FE texture write-back addresses a planted HIDDEN off-screen event by id and writes
     // voiced prose — content-only. Point it at the real sentinel-bearing hidden event so the sweep
     // exercises the live write path; its result is a bare {ok} status that never echoes hidden content.
