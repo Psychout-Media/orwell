@@ -831,26 +831,9 @@ _HANGOUT_NOT_DUE_LINE = "the house is still waiting - production hasn't called t
 
 
 def _counted_steer(fn=None, *, always: bool = False):
-    """ORW-1042: every steer / re-ground builder writes ONE INFO line (name only, no content) and ONE counter when it produces something, so a directive that
-    changes the next narration is never invisible. The counter is process-wide (`orwell_sync_ledger.get_steer_counts`, on the admin health snapshot as
-    `steerCounts`); a stash that is never drained still shows here, and the drain sites keep their own belt counts. The result is returned unchanged."""
-    import functools
-    if fn is None:  # @_counted_steer(always=True): a STASH function that returns nothing - every call is one stash
-        return lambda f: _counted_steer(f, always=True)
-
-    @functools.wraps(fn)
-    def _w(*a, **k):
-        out = fn(*a, **k)
-        try:
-            if out or always:
-                from src import orwell_sync_ledger as _led
-                _led.note_steer(fn.__name__)
-                logger.info("[orwell] steer %s", fn.__name__)
-        except Exception:  # failsoft-ok: telemetry must never hurt the turn
-            pass
-        return out
-    return _w
-
+    """ORW-1042: see ``orwell_sync_ledger.counted_steer`` (the one implementation, shared with agent_loop)."""
+    from src import orwell_sync_ledger as _led
+    return _led.counted_steer(fn, always=always)
 
 
 @_counted_steer
@@ -2282,6 +2265,11 @@ def _reground_enqueue(key, directive) -> bool:
             _DESYNC_REGROUND[key] = _REGROUND_SEP.join(segs)  # normalise (legacy value → canonical)
             return True  # already queued — de-duped, but it IS queued
         segs.append(directive)
+        try:  # ORW-1042: one counter per directive newly queued (a de-duplicated repeat above is not one), so a stash that is never drained still shows
+            from src import orwell_sync_ledger as _led
+            _led.note_steer("reground-enqueue")
+        except Exception:  # failsoft-ok: telemetry must never hurt the turn
+            pass
         while len(segs) > _REGROUND_QUEUE_CAP:
             dropped = segs.pop(0)
             _REGROUND_DROPPED["overflow"] += 1
