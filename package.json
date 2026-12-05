@@ -61,7 +61,7 @@
   },
   "dependencies": {
     "better-sqlite3": "12.11.1",
-    "fastembed": "2.1.0",
+    "fastembed": "2.1.1",
     "patch-package": "^8.0.0",
     "sqlite-vec": "0.1.9"
   },
