@@ -5078,6 +5078,10 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
    *  local indicator below is purely transient UI feedback for the tab that clicked Stop. */
   function _renderCancelledBubble(holder) {
     if (!holder) return;
+    // ORW-1427: "cancelled" means NOTHING was shown. A reply that is already on screen (a held reply being revealed word by word, or one the socket round no longer owns) is kept as shown:
+    // Stop must never replace text the player has read with "[Cancelled by user]".
+    const _shown = holder.querySelector('.body');
+    if (_shown && (_shown.textContent || '').trim()) { holder.classList.remove('streaming'); return; }
     holder.dataset.raw = '';
     const body = holder.querySelector('.body');
     if (body) {

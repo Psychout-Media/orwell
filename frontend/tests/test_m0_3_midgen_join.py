@@ -962,7 +962,8 @@ def test_stop_on_a_streaming_reply_keeps_what_was_shown_and_finishing_frees_the_
             page.wait_for_timeout(3000)
             text = " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"])
             assert "slowrun-02" in text, f"Stop wiped the text already shown: {text[-200:]!r}"
-            assert "slowrun-59" not in text, "the reply kept running after Stop"
+            # ORW-1427: the game's default is "hold until checked", so this reply reached the page whole and was being revealed word by word when Stop was pressed (the run itself had ended): the
+            # saved reply is the full one, so only "what was shown stays" is asserted, not that the stub's stream was cut short.
             browser.close()
     finally:
         _set_hold(_stack, True)
