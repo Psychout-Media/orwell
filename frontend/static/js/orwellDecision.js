@@ -648,12 +648,27 @@
     card.setAttribute("tabindex", "-1");
     _focusCardUnlessTyping(card);
   }
-  // ORW-1427: a card appearing (or re-rendering) moves focus to itself so keyboard/SR users know a decision arrived, but never away from a composer the player is TYPING in:
-  // an Enter pressed a moment later would land on the card (a div) and the typed line would be left in the box, unsent. Empty or unfocused composer: focus moves as before.
+  // ORW-1427: a card appearing (or re-rendering) moves focus to itself so keyboard/SR users know a decision arrived (J3-18), but NEVER away from the composer while it is focused, empty or not:
+  // a player who has just clicked in to type would have their first keystrokes land on the card, and an Enter a moment after typing would land on it too and leave the line unsent. When the
+  // composer holds focus the card is ANNOUNCED instead, through one polite live region, so the J3-18 intent for screen readers is kept without moving focus.
   function _focusCardUnlessTyping(card) {
     const m = document.getElementById("message");
-    if (m && document.activeElement === m && String(m.value || "").trim()) return;
+    if (m && document.activeElement === m) { _announceCard(card); return; }
     card.focus();
+  }
+  function _announceCard(card) {
+    let live = document.getElementById("orwell-decision-announce");
+    if (!live) {
+      live = document.createElement("div");
+      live.id = "orwell-decision-announce";
+      live.setAttribute("aria-live", "polite");
+      live.setAttribute("role", "status");
+      live.style.cssText = "position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;padding:0";
+      document.body.appendChild(live);
+    }
+    live.textContent = "";
+    const say = (card.getAttribute("aria-label") || "A decision is waiting") + " - in the conversation";
+    setTimeout(() => { live.textContent = say; }, 50);
   }
   // ORW-281: a decision card that is one step of a staged ceremony reads "... · 2 of 4" like the watch cards do.
   function _stepSuffix(pending) {
