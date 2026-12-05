@@ -1724,6 +1724,14 @@ def _fallback_required_lever_for_phase(phase):
     return "advanceGame" if str(phase or "").lower() in _CLOSED_SET_ADVANCE_PHASES else None
 
 
+def _other_recorded(owner) -> bool:
+    try:
+        from src.reading_dispose import other_recorded
+        return bool(other_recorded(owner))
+    except Exception:  # failsoft-ok: no flag means today's belt runs
+        return False
+
+
 def _pitch_disposed(owner) -> bool:
     try:
         from src.reading_dispose import pitch_disposed
@@ -10065,7 +10073,8 @@ async def _predisplay_redo_text(messages, shown: str, split, endpoint_url, model
         from src.llm_core import llm_call_async
         from src.predisplay_check import continuation_messages, drop_repeated_prefix
         msgs = continuation_messages(messages, shown, split.conflicts)
-        raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=0.7,
+        from src.settings import narration_temperature  # ORW-1327: the continuation is narration, so it follows the narration setting (it was a literal 0.7)
+        raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(),
                                    max_tokens=max(64, min(int(max_tokens or _PD_REDO_MAX_TOKENS), _PD_REDO_MAX_TOKENS)),
                                    timeout=_PD_REDO_TIMEOUT_S, user=_meter_user(owner))
         raw = raw or ""
@@ -10106,9 +10115,11 @@ async def _pd_redo_with_keepalive(*args):
 
 
 async def _one_check_rewrite_text(msgs, endpoint_url, model, headers, max_tokens, owner) -> str:
-    """ORW-1249: the check's ONE rewrite call: same model, temperature 0, no tools, non-streaming, no retry (the caller bounds it at 12 s). Returns the reply text, "" when it is empty."""
+    """ORW-1249: the check's ONE rewrite call: same model, no tools, non-streaming, no retry (the caller bounds it at 12 s). ORW-1327 (TC-7.2): it runs at the narration temperature, the same as the first draft it replaces (it was 0.0).
+    Returns the reply text, "" when it is empty."""
     from src.llm_core import llm_call_async
-    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=0.0, max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=0, user=_meter_user(owner))
+    from src.settings import narration_temperature
+    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=0, user=_meter_user(owner))
     return _MOVE_THINK_RE.sub("", raw or "").strip()
 
 
@@ -13088,7 +13099,7 @@ async def _stream_agent_loop_impl(
                     }]
                     _raw = await llm_call_async(
                         url=endpoint_url, model=model, messages=_synth_messages,
-                        headers=headers, temperature=0.3, max_tokens=_effective_max_tokens, timeout=60,
+                        headers=headers, temperature=temperature, max_tokens=_effective_max_tokens, timeout=60,  # ORW-1327: the loop's own temperature (the narration temperature on a game turn), not a literal 0.3
                     )
                     _synth = _THINK_RE.sub("", strip_tool_blocks(_raw or "")).strip()
                 except Exception as _e:
@@ -13314,7 +13325,7 @@ async def _stream_agent_loop_impl(
                 _tool_names = {(ev.get("tool") if isinstance(ev, dict) else None)
                                for ev in _landed_tool_events(tool_events)}
                 _progressed = bool(_tool_names & _PROGRESSION_TOOLS)
-                _recorded = bool(_tool_names & _RECORD_TOOLS)
+                _recorded = bool(_tool_names & _RECORD_TOOLS) or _other_recorded(owner)  # ORW-1296: the reading already recorded this message's unmatched act
                 _moved = bool(_tool_names & _MOVE_TOOLS)  # L21/L24: did the model call moveTo itself?
                 _npc_moved = "moveHouseguest" in _tool_names  # ADR 0009: did it move a houseguest itself?
                 # ADR 0009 (D1): the model moved a houseguest itself this turn — the FE has only a display

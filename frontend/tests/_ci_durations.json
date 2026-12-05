@@ -189,7 +189,7 @@
  "test_859_login_centered.py": 0.1,
  "test_872_casting_error_resilience.py": 0.67,
  "test_872_chat_error_diegetic.py": 0.01,
- "test_873_dedup_received.py": 78.83,
+ "test_873_dedup_received.py": 35.0,
  "test_887_single_scroll_bottom.py": 0.06,
  "test_890_659_settings_kit.py": 0.24,
  "test_891_delivery_state.py": 19.82,

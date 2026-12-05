@@ -52,6 +52,16 @@ describe("re-shard wiring", () => {
     expect(job("fe-unit")).toMatch(/run: cd frontend && python3 -m pytest tests\/ -m "not browser" -n 4 .*--durations=0\n/);
     expect(job("fe-browser-tests")).toMatch(/run: cd frontend && python3 -m pytest tests\/ -m browser .*--durations=0\n/);
   });
+  it("ORW-1503: fe-unit runs three shards, every leg's coverage data is required and combined, and ci-gate still waits on the job", () => {
+    const j = job("fe-unit");
+    expect(j).toContain("shard: [1, 2, 3]");
+    expect(j).toContain("ORWELL_CI_SHARD: ${{ matrix.shard }}/3");
+    expect(j).toContain("name: fe-unit (${{ matrix.shard }}/3)");
+    const cov = job("fe-coverage");
+    expect(cov).toContain("for i in 1 2 3; do");
+    expect(cov).toContain("covdata/fe-shard1 covdata/fe-shard2 covdata/fe-shard3");
+    expect(job("ci-gate")).toContain("- fe-unit");
+  });
   it("the new bdd job is a required input of ci-gate", () => {
     const gate = job("ci-gate");
     expect(gate).toMatch(/needs:\n(?:\s+- [\w-]+\n)*\s+- bdd\n/);
