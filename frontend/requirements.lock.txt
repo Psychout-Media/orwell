@@ -176,7 +176,7 @@ opentelemetry-sdk==1.45.2
     # via
     #   chromadb-client
     #   opentelemetry-exporter-otlp-proto-grpc
-opentelemetry-semantic-conventions==0.66b2
+opentelemetry-semantic-conventions==0.66b3
 opentelemetry-exporter-otlp-common==0.66b2
     # via opentelemetry-exporter-otlp-proto-grpc
     # via opentelemetry-sdk
