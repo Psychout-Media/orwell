@@ -25193,7 +25193,13 @@ export class GameSessionAdapter implements GameSession {
           ...(ev && m.kind === "arrival" && ev.from && seen.has(ev.from) ? { from: roomRef(ev.from, this.live?.houseTheme) } : {}),
         };
       }),
-      inView: (wa?.nearby ?? []).filter((n) => n.present.length > 0).map((n) => ({ roomName: roomRef(n.room as Room, this.live?.houseTheme), people: n.present.filter((p) => !facts.asleep.includes(p.id)).map((p) => ({ name: p.name })) })),
+      inView: (wa?.nearby ?? []).filter((n) => n.present.length > 0).map((n) => {
+        // ORW-1320: what the player can see HAPPENING in a room in view: a houseguest who went into it THIS message, with the public cue the room event log recorded for that move (the fixed table, never the hidden reason). Awake, and still there.
+        const thisMsg = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1] : undefined;
+        const people = n.present.filter((p) => !facts.asleep.includes(p.id)).map((p) => ({ name: p.name, id: p.id as string }));
+        const moved = thisMsg === undefined ? [] : people.flatMap((p) => { const ev = [...this.roomEvents].reverse().find((e) => e.id === p.id); return ev && ev.to === n.room && ev.msg === thisMsg ? [{ name: p.name, cue: ev.cue }] : []; });
+        return { roomName: roomRef(n.room as Room, this.live?.houseTheme), people: people.map((p) => ({ name: p.name })), ...(moved.length ? { moved } : {}) };
+      }),
       ...(view.beds ? { beds: view.beds } : {}),
       ...((): { pairs?: Array<{ a: string; b: string; word: string }> } => { // ORW-1492: a public footing word for a pair here, from the HOH and the block only
         const ps = pairFooting(facts.here, { ...(this.live?.hoh ? { hoh: this.live.hoh as string } : {}), ...(this.live?.nominees ? { nominees: this.live.nominees as readonly string[] } : {}), alliances: this.alliances.forMember(PLAYER).map((al) => [...al.members] as string[]) });
