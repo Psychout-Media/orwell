@@ -157,7 +157,7 @@ def test_no_baseline_phantom_hoh_win_still_cut(monkeypatch):
     player-removal branch never regresses its sibling."""
     _board(monkeypatch, phase="premiere", player_status="active", finished=False)
     directive = _run(chat_helpers.screen_streamed_scene_break(
-        _USER, "Confetti rains down as a houseguest wins the Head of Household competition!"))
+        _USER, "Confetti rains down as Alpha wins the Head of Household competition!"))  # ORW-1376: the breaker acts on a named houseguest
     assert directive
     assert "HEAD OF HOUSEHOLD" in directive
     assert _USER in chat_helpers._DESYNC_REGROUND

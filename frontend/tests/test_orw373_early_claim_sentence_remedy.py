@@ -8,6 +8,7 @@ import importlib
 import pytest
 
 ch = importlib.import_module("routes.chat_helpers")
+guard_cuts = importlib.import_module("src.guard_cuts")
 agent_loop = importlib.import_module("src.agent_loop")
 
 _USER = "u-orw373"
@@ -105,6 +106,11 @@ CASES = {
 }
 
 
+# ORW-1376: these three fixtures state the claim INSIDE a quotation (a host's rules / announcement / a houseguest's speech). The breaker now reports only the narrator's own
+# voice outside any quotation, so such a claim is counted (`scene-breaker-narrowed`), not acted on: the scene streams whole. The narrator-voice fixtures keep their sentence remedy.
+SPEECH_ONLY = ("hoh-rules-quote", "hoh-crown", "key-ritual")
+
+
 def _run(coro):
     return asyncio.get_event_loop().run_until_complete(coro)
 
@@ -133,8 +139,13 @@ def test_real_reply_keeps_its_sound_sentences_and_loses_only_the_early_claim(nam
     text, sig, gone, kept_bits = CASES[name]
     _state.arm(sig)
     assert ch._narration_claims_outcome(text, sig, sig)  # the old whole-scene cut trigger
+    guard_cuts.reset_for_tests()
     assert _run(ch.screen_streamed_scene_break(_USER, text)) is None  # not cut
     kept = ch.take_scene_rewrite(_USER)
+    if name in SPEECH_ONLY:
+        assert kept is None and not ch._DESYNC_REGROUND.get(_USER)  # ORW-1376: spoken inside a quotation: counted, the scene stands untouched
+        assert guard_cuts.would_snapshot().get("scene-breaker-narrowed", 0) >= 1
+        return
     assert kept
     for g in gone:
         assert g not in kept
@@ -173,6 +184,8 @@ def test_whole_stream_chunk_by_chunk_keeps_the_scene_and_balanced_quotes(_state)
     """The live path: the stream is cut into sentence chunks, each screened alone; no chunk may halt the scene."""
     for name in ("hoh-rules-quote", "hoh-crown", "key-ritual", "veto-won", "comp-result-recap"):
         text, sig, gone, kept_bits = CASES[name]
+        if name in SPEECH_ONLY:
+            gone = []  # ORW-1376: the claim is inside a quotation: nothing is dropped, the whole scene shows
         _state.arm(sig)
         buf, shown, raw, broken = text, "", text, False
         while buf:
@@ -185,6 +198,8 @@ def test_whole_stream_chunk_by_chunk_keeps_the_scene_and_balanced_quotes(_state)
             raw = agent_loop._apply_mirror_ops(raw, agent_loop._scene_ops(done, g))
         assert not broken, name
         assert agent_loop._SCENE_CUTAWAY_LINE not in shown
+        if name in SPEECH_ONLY:
+            continue  # ORW-1376: the breaker no longer acts on a quoted claim; what the OTHER guards (chyron rail, role-claim) do to it is theirs to test
         for gsub in gone:
             assert gsub not in shown, name
             assert gsub not in raw, name  # persisted text equals what was shown
@@ -227,12 +242,13 @@ def test_a_flagged_sentence_with_a_mid_sentence_dangling_quote_is_cut_whole(_sta
     _state.arm(sig)
     text = 'The yard goes still. He says "ready, set, Gamma Person wins the Power of Veto. Then nothing.'
     assert ch.drop_early_claim_sentences(text, sig, sig) is None
-    assert _run(ch.screen_streamed_scene_break(_USER, text))
+    # ORW-1376: the open quotation makes the claim speech (when in doubt the breaker does not act): counted, the scene streams
+    assert _run(ch.screen_streamed_scene_break(_USER, text)) is None
     assert ch.take_scene_rewrite(_USER) is None
 
 
 def test_when_the_stripped_text_still_claims_the_outcome_the_scene_is_cut_whole(_state, monkeypatch):
-    text, sig, _g, _k = CASES["hoh-crown"]
+    text, sig, _g, _k = CASES["veto-won"]  # ORW-1376: a narrator-voice case (the quoted one is no longer reported)
     _state.arm(sig)
     # a drop that leaves a claim behind (here: nothing could be removed) must not rescue: the re-verify of the stripped text is the gate
     monkeypatch.setattr(ch, "drop_early_claim_sentences", lambda t, b, a: (t, 1))

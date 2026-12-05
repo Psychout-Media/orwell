@@ -235,7 +235,7 @@ def test_scene_break_cuts_premiere_hoh_absence(monkeypatch):
     BEFORE baseline needed) — the phase + absence is the impossibility, so msg53 never fully streams."""
     _premiere_board(monkeypatch)  # no _LAST_BEAT_SIG set — the absence cut needs no baseline
     directive = _run(chat_helpers.screen_streamed_scene_break(
-        _USER, "Confetti falls as a houseguest wins the Head of Household competition!"))
+        _USER, "Confetti falls as Alpha wins the Head of Household competition!"))  # ORW-1376: the breaker acts on a named houseguest
     assert directive
     assert "HEAD OF HOUSEHOLD" in directive
     assert _USER in chat_helpers._DESYNC_REGROUND

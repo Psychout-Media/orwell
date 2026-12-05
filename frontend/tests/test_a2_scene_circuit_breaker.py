@@ -256,7 +256,7 @@ def test_scene_break_fails_closed_when_engine_unreachable(monkeypatch):
         return None  # engine unreachable / odd shape
     monkeypatch.setattr(chat_helpers, "_capture_beat_signature", none_capture)
     d = _run(chat_helpers.screen_streamed_scene_break(
-        _USER, "After the vote, one houseguest is evicted from the house."))
+        _USER, "After the vote, Sofia is evicted from the house."))  # ORW-1376: the claim names a houseguest (the breaker acts on a named claim only)
     assert d is chat_helpers._ENGINE_UNREACHABLE_REGROUND
     assert _USER in chat_helpers._DESYNC_REGROUND
 
