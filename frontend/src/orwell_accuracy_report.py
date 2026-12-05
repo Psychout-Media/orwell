@@ -7,6 +7,7 @@ service, and leave nothing behind. The app's ``orwell_sync_ledger.accuracy_repor
 from __future__ import annotations
 
 import json
+import re
 import os
 import sys
 from typing import Any, Optional
@@ -31,6 +32,9 @@ REMOVAL_SITES_NOT_COUNTED: tuple = ()  # ORW-1271: every removal site now feeds 
 
 #: ORW-1273 (TC-0.14): the share of engine events in the player's room that must be voiced the same turn; below it the report line says so.
 VOICED_TARGET = 0.95
+#: ORW-1269 (TC-0.10): the contract's targets for the measures that have a number today (decision record 0023, "How we will know it is accurate").
+REDO_MAX_RATE = 0.05          # replies written twice: under 5% of turns
+MIDTALK_TARGET = 1.0          # mid-talk departures voiced with a visible exit and a reason: 100%
 
 
 def strict_count(v: Any) -> int | None:
@@ -226,6 +230,39 @@ def reports_all(data: Any, ttfw_path: str | None = None) -> list[tuple[str, str,
     return out
 
 
+def missed_targets(r: dict) -> list[str]:
+    """ORW-1269 (TC-0.10): the names of the contract measures this report misses, one short phrase each; empty when every measured one is met. A measure with nothing to measure yet
+    (no events handed, no departures, no turns) is not a miss. Closed-fact contradictions shown and new facts recorded are not here: nothing counts them yet (TC-0.11, TC-0.15)."""
+    out: list[str] = []
+    if r.get("sentencesCut", 0) > 0:
+        out.append("sentences deleted from a shown reply: %d (target 0)" % r["sentencesCut"])
+    if r.get("desyncTurns", 0) > 0:
+        out.append("turns flagged out of sync: %d (target 0)" % r["desyncTurns"])
+    if r.get("voicedUnderGoal"):
+        out.append("engine events voiced the same turn: %s (target %d%%)" % (_pct(r.get("voicedRate")), round(VOICED_TARGET * 100)))
+    mt = r.get("midTalkVoicedRate")
+    if isinstance(mt, (int, float)) and not isinstance(mt, bool) and mt < MIDTALK_TARGET:
+        out.append("mid-talk departures voiced: %s (target 100%%)" % _pct(mt))
+    rr = r.get("redoRate")
+    if isinstance(rr, (int, float)) and not isinstance(rr, bool) and rr >= REDO_MAX_RATE:
+        out.append("replies written twice: %s of turns (target under %d%%)" % (_pct(rr), round(REDO_MAX_RATE * 100)))
+    return out
+
+
+def save_season_files(rows: list, directory: str) -> int:
+    """ORW-1269 (TC-0.10): write each season's report as `<directory>/<user>-<season>.json` (names reduced to letters, digits, dash and underscore); returns how many files were written."""
+    os.makedirs(directory, exist_ok=True)
+    n = 0
+    for user, season, r in rows:
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", "%s-%s" % (user, season or "none"))[:120]
+        tmp = os.path.join(directory, "." + name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"user": user, "season": season, "report": r, "misses": missed_targets(r)}, fh, indent=1)
+        os.replace(tmp, os.path.join(directory, name + ".json"))
+        n += 1
+    return n
+
+
 def _pct(v: Any) -> str:
     return "%d%%" % round(v * 100) if isinstance(v, (int, float)) and not isinstance(v, bool) else "n/a"
 
@@ -302,6 +339,19 @@ def main(argv: list[str]) -> int:
         print(json.dumps(rows_since(data, int(argv[i + 1]) if len(argv) > i + 1 else 0)))
         return 0
     rows = reports_all(data, ttfw)
+    if "--save" in argv:  # ORW-1269: --save <dir>: one file per user and season, `<dir>/<user>-<season>.json`, numbers and row ids only; written whole by rename, so a reader never sees half a file
+        i = argv.index("--save")
+        if len(argv) <= i + 1:
+            return 2
+        return 0 if save_season_files(rows, argv[i + 1]) or not rows else 1
+    if "--misses" in argv:  # ORW-1269: one line per season that misses a target, `MISS <user> season <s>: <a>; <b>`; exit 3 when any, 0 when none, 1 when there is nothing to read
+        missed = False
+        for user, season, r in rows:
+            m = missed_targets(r)
+            if m:
+                missed = True
+                print("MISS %s season %s: %s" % (user, season or "-", "; ".join(m)))
+        return 3 if missed else (0 if rows else 1)
     if "--json" in argv:  # ORW-1249: the whole report per user and season, numbers and row ids only
         print(json.dumps([{"user": u, "season": s, "report": r} for u, s, r in rows], indent=1))
         return 0 if rows else 1
