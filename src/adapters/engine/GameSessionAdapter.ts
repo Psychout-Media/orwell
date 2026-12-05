@@ -78,7 +78,8 @@ import { ROUTINES, knowsRoutine, upBeforeTheCall, type Routine } from "../../eng
 import type { Habit } from "../../engine/houseLifeConstants";
 import { HOUSE_LIFE, ROOM_LIFE } from "../../engine/houseLifeConstants";
 import { REASONS } from "../../engine/agendaConstants";
-import { askDisposition, askRoll } from "../../engine/askAround";
+import { askRoll } from "../../engine/askAround";
+import { whereaboutsAnswer } from "../../engine/askAnswer";
 import { noteToldLead, resolveToldLeads, recentWrongLeads } from "../../engine/toldLeads";
 import { heldApproachReaction, heldSheetOf } from "../../engine/heldApproach";
 import { isPrivateTalk, isOrdinaryTalk, walkInReaction, walkInSlipChance, walkInLine, WALK_IN_MAX_HOURS, WALK_IN_DONE_CAP, WALK_IN_ORDINARY_RATE, WALK_IN_SLIP_NOTE, type WalkInReaction } from "../../engine/walkIn";
@@ -11300,14 +11301,18 @@ export class GameSessionAdapter implements GameSession {
       const character = this.agendaCharacterOf(v);
       const candor = Math.max(0, Math.min(1, (REASONS.candorByArchetype[character?.archetype ?? ""] ?? 0.5) + (REASONS.candorByStyle[character?.strategyStyle ?? ""] ?? 0)));
       const key = hashSeed(`${this.gameSeed ?? ""}:ask:${v}:${id}:${this.live?.dayNumber ?? 1}:${this.live?.timeOfDay ?? ""}`);
-      const outcome = askDisposition({ candor, affinityToPlayer: this.rel.edge(v, me).affinity, affinityToSubject: this.rel.edge(v, id).affinity }, askRoll(key));
-      if (outcome === "dodges") return { id, name, status: "unknown", toldBy: speaker, fact: `${speaker.name} does not give a straight answer about where ${name} is: say they dodge or change the subject; nothing is given away` };
-      let room = rec.room;
-      if (outcome === "misleads") {
-        const truth = this.presence?.get(id);
-        const pool = WALKABLE_ROOMS.filter((r) => r !== rec.room && r !== truth && r !== myRoom);
-        room = pool[askRoll(hashSeed(`${key}:room`)) * pool.length | 0] ?? rec.room;
-      }
+      // ORW-1293 (TC-3.5): the engine's answer to a whereabouts ask is one pure decision (`whereaboutsAnswer`: tells, dodges or misleads from the asked houseguest's own sheet); the pool a mislead may name and its roll are the same as before.
+      const truth = this.presence?.get(id);
+      const answer = whereaboutsAnswer<Room>({
+        sighting: { room: rec.room, ...(rec.heading ? { heading: true } : {}) },
+        sheet: { candor, affinityToPlayer: this.rel.edge(v, me).affinity, affinityToSubject: this.rel.edge(v, id).affinity },
+        roll: askRoll(key),
+        misleadRooms: WALKABLE_ROOMS.filter((r) => r !== rec.room && r !== truth && r !== myRoom),
+        roomRoll: askRoll(hashSeed(`${key}:room`)),
+      });
+      if (answer.kind === "dodge") return { id, name, status: "unknown", toldBy: speaker, fact: `${speaker.name} does not give a straight answer about where ${name} is: say they dodge or change the subject; nothing is given away` };
+      const room: Room = answer.kind === "room" ? answer.room : rec.room;
+      const outcome = answer.mode === "lie" ? "misleads" : "tells";
       // 0197 / ORW-631: keep the lead (played games, flag on): the room named, and - engine-only - where the person really was and whether it was meant to mislead. Idempotent per speaker, subject and part of day.
       if (this.catchMisdirectionEnabled && this.live?.playedGame === true) {
         const day = this.live.dayNumber ?? 1;
