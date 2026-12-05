@@ -17,6 +17,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 logger = logging.getLogger("orwell.reading_call")
 
+NATURE_WORDS = tuple(sorted({"bonding", "betrayal", "conflict", "strategy", "alliance", "gossip", "showmance"}))  # ORW-1295 (TC-3.7): the ENGINE's own interaction natures; the reading only names one, the engine sizes the fold
 DEAL_KINDS = ("safety", "vote", "final-two", "target-other")  # ORW-1291: the closed deal kinds a pitch may name; anything else is left out and the old paths own the pitch
 SOCIAL_KINDS = ("join-alliance", "favour")  # ORW-1292: the closed social acts the engine disposes besides deals (a vote ask is a pitch with dealKind vote)
 KINDS = ("move", "talk", "pitch", "promise", "ask", "search", "call-over", "listen-in", "interrupt", "bed", "advance", "other")
@@ -75,6 +76,7 @@ def tool_schema() -> dict:
                 "subject": {"type": "string", "description": "The houseguest it concerns when that is not who it was said to."}}, "required": ["what"]},
             "socialKind": {"type": "string", "enum": list(SOCIAL_KINDS), "description": "For a pitch only: join-alliance when the player says yes to a houseguest who asked them into an alliance; favour when the player asks ONE houseguest to honour a favour they owe. Leave it out otherwise or when unsure."},
             "dealKind": {"type": "string", "enum": list(DEAL_KINDS), "description": "For a pitch only, when the player clearly proposes one of these: safety (promise not to nominate or target each other), vote (a vote deal), final-two (take each other to the final two), target-other (go after a named third houseguest together). Leave it out when unsure or for any other kind."},
+            "nature": {"type": "string", "enum": list(NATURE_WORDS), "description": "For an other act aimed at named houseguests only: how it lands between the player and them, as the engine's nature word. Leave it out when unsure; the engine decides how much it matters."},
             "pressed": {"type": "array", "maxItems": MAX_PRESSED, "items": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "The addressed houseguest's id."},
                 "question": {"type": "string", "description": "The question they are naturally pressed to answer, in a few words, as the houseguest would hear it."}}, "required": ["id", "question"]}}},
@@ -140,6 +142,8 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                 item["socialKind"] = p["socialKind"]  # ORW-1292
             if p["kind"] == "pitch" and p.get("dealKind") in DEAL_KINDS:
                 item["dealKind"] = p["dealKind"]  # ORW-1291: kept only when it is one of the closed kinds
+            if p["kind"] == "other" and p.get("nature") in NATURE_WORDS:
+                item["nature"] = p["nature"]  # ORW-1295: kept only when it is one of the engine's natures
             out.append(item)
             if len(out) >= MAX_PROPOSALS:
                 return out

@@ -1,4 +1,5 @@
 /**
+ * ORW-1261 (TC-0.2): ADR 0023 principle 5 replaces the 11-28 ruling below ("never moved away mid-talk"): a houseguest the player is talking to can be pulled away, always with a visible exit and a reason the player sees. That agrees with P4c (sleepConstants: houseguests can interrupt mid-conversation). Until the pull-away is built (TC-2.6) this tether still holds the engine's own movement.
  * ORW-1159 (Ryne 2026-11-28: "Valerie asked a question, and within the next message she walked out to a different room and wasn't there to hear the answer"): a houseguest who is IN a conversation with the player is
  * tethered to the player's room, so the engine's own movement (the presence tick, wander, intent, routines) never takes them out of it mid-talk. Pure: marks, expiry, and the one decision; the adapter owns the marks.
  * A tether always expires by itself, in player replies and in game hours, so nobody is stuck in a room.

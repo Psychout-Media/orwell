@@ -107,6 +107,7 @@ def test_the_sleep_cut_stops_only_for_a_promoted_rule_the_check_is_judging(monke
     assert (s in _guard(monkeypatch, s, NIGHT, oc_defer, promote)) is kept
 
 
+@pytest.mark.usefixtures("engine_contradicts_zero_clock")
 def test_a_promoted_zero_clock_rule_keeps_the_narrators_time_for_the_check_and_still_cuts_a_time_in_speech(monkeypatch):
     _zc(monkeypatch, True)
     narr, speech = "It's 6:15 and the kitchen is quiet.", '"Meet me at 6:15," Bo Lane whispers.'

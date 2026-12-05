@@ -98,6 +98,13 @@ def _board(phase, **kw):
     return sig
 
 
+def _board_answers(monkeypatch, phase):
+    """ORW-1303: the pattern only nominates; the board (unmoved, in `phase`) answers through the real comparison."""
+    async def screen(user, sentence):
+        return not chat_helpers._narration_claims_outcome(sentence, _board(phase), _board(phase))
+    monkeypatch.setattr(chat_helpers, "screen_streamed_outcome", screen)
+
+
 def _boom_reads(monkeypatch):
     async def boom(*a, **k):
         raise AssertionError("a hypothetical must never send the guard to the board")
@@ -133,7 +140,8 @@ def test_a_lead_in_outside_the_claims_clause_never_hides_a_fabrication(phase, te
     assert chat_helpers._narration_claims_outcome(text, board, dict(board)), text
 
 
-def test_the_stream_guard_drops_a_review_fabrication_and_keeps_the_hypothetical():
+def test_the_stream_guard_drops_a_review_fabrication_and_keeps_the_hypothetical(monkeypatch):
+    _board_answers(monkeypatch, "veto-competition")
     chat_helpers._LAST_BEAT_SIG[_USER] = _board("veto-competition")
     out = _run(agent_loop._pre_emission_outcome_guard("As if on cue, Marcus wins the veto. " + _A96, _USER))
     assert "Marcus wins the veto" not in out
@@ -216,7 +224,8 @@ def test_the_round_end_belt_still_replaces_a_phantom_veto_win(monkeypatch):
     assert res.action == "replaced"
 
 
-def test_the_stream_guard_still_drops_a_committed_claim_beside_a_hypothetical():
+def test_the_stream_guard_still_drops_a_committed_claim_beside_a_hypothetical(monkeypatch):
+    _board_answers(monkeypatch, "veto-competition")
     chat_helpers._LAST_BEAT_SIG[_USER] = _board("veto-competition")
     out = _run(agent_loop._pre_emission_outcome_guard("The houseguest wins the veto. " + _A96, _USER))
     assert "The houseguest wins the veto." not in out

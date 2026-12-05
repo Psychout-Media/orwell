@@ -1955,6 +1955,28 @@ def _guard_samples_section() -> list | None:
         return None
 
 
+def _reply_tics_section(user: str | None, limit: int = 300) -> dict | None:
+    """ORW-1032 (a): the phrases the narrator reuses most across this user's latest chat's shown replies (a count over text the player already read)."""
+    try:
+        from core.database import SessionLocal, Session as DbSession, ChatMessage as DbChatMessage
+        from src import reply_tics as _rt
+        db = SessionLocal()
+        try:
+            q = db.query(DbSession)
+            if user:
+                q = q.filter(DbSession.owner == user)
+            s = q.order_by(DbSession.last_message_at.desc()).first()
+            if s is None:
+                return None
+            rows = (db.query(DbChatMessage.content).filter(DbChatMessage.session_id == s.id, DbChatMessage.role == "assistant")
+                    .order_by(DbChatMessage.seq.desc()).limit(limit).all())
+            return _rt.tic_report([r[0] for r in rows])
+        finally:
+            db.close()
+    except Exception:  # failsoft-ok: a diagnostic section; absent is None
+        return None
+
+
 def _belt_precision_section() -> dict | None:
     try:
         from src import orwell_sync_ledger as _sl
@@ -2083,6 +2105,7 @@ async def _health_snapshot(user: str | None) -> dict:
         "guardSamples": _guard_samples_section(),
         # ORW-1042: per belt, gate passed (attempts) vs correction applied, and the misses between them (process-wide since start; names and counts only).
         "beltPrecision": _belt_precision_section(),
+        "replyTics": _reply_tics_section(user),   # ORW-1032 (a)
         # ORW-1014 PR 2: the act-first round's flag state, outcome counts, misses and latency p50/p95 (ms).
         "actFirst": _act_first_section(),
         "gates": _gates_section(),

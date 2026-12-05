@@ -121,6 +121,56 @@ def pitch_disposed(user) -> bool:
     return False
 
 
+_OTHER_RECORDED: set = set()  # users whose CURRENT message's unmatched act was recorded here (the scene-record belt stands down: one scene record per message)
+
+
+def other_recorded(user) -> bool:
+    """One-shot: True once after `_record_other` wrote this user's record, then False."""
+    k = user or "default"
+    if k in _OTHER_RECORDED:
+        _OTHER_RECORDED.discard(k)
+        return True
+    return False
+
+
+def other_from(proposals: list, *, roster: dict) -> Optional[dict]:
+    """ORW-1296: the ONE unmatched act, as {ids, words}; None unless the message holds exactly one "other" proposal with words and at least one roster houseguest named (nothing else the engine disposes)."""
+    if not isinstance(proposals, list) or not proposals:
+        return None
+    others = [p for p in proposals if isinstance(p, dict) and p.get("kind") == "other"]
+    if len(others) != 1 or any(isinstance(p, dict) and p.get("kind") not in ("other", "talk") for p in proposals):
+        return None
+    p = others[0]
+    t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
+    ids = [i for i in (t.get("ids") or []) if isinstance(i, str) and i in roster][:8]
+    words = str(p.get("words") or "").strip()[:300]
+    if not (ids and words):
+        return None
+    return {"ids": ids, "words": words, **({"nature": p["nature"]} if isinstance(p.get("nature"), str) and p.get("nature") else {})}
+
+
+async def _record_other(rec: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any, roster: dict) -> bool:
+    """Record what the player did, in their own words, with who was there, so it is never dropped. The engine decides the witnesses and keeps no nature fold without a proposed nature (TC-3.7), so the consequence here is the record itself."""
+    # ORW-1295 (TC-3.7): the reading proposes the nature; the engine sizes the fold (bounded, seeded) and records once. A stable key per message makes a retried turn fold once.
+    kw: dict = {"kind": rec["nature"]} if rec.get("nature") else {}
+    if kw and client_msg_id:
+        kw["idempotency_key"] = f"reading-scene:{client_msg_id}"
+    r = await engine.record_interaction(rec["words"], with_ids=rec["ids"], initiator="player", user=user, **kw)
+    if not isinstance(r, dict) or r.get("error"):
+        return False
+    from src import act_first as af
+    _OTHER_RECORDED.add(user or "default")
+    note = "What the player just did is recorded in the game in their own words: " + rec["words"] + ". Voice it as the player's own act; the game has no rule for it, so add no outcome, prize or rule."
+    af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [("recordInteraction", {"with": rec["ids"]}, True)], "pending": [], "blocked": [], "notes": [note]})
+    af.put_commit_memo(user or "default", client_msg_id, [note])
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(user, "reading-disposed", 1)
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+    return True
+
+
 def pitch_from(proposals: list, *, roster: dict) -> Optional[dict]:
     """ORW-1291: the ONE deal the reading found, as {id, name, kind, terms}; None unless exactly one pitch names a known deal kind and exactly one roster houseguest (a vote deal naming two, an unclear kind, or two pitches stay with the old paths)."""
     pitches = [p for p in proposals if isinstance(p, dict) and p.get("kind") == "pitch"] if isinstance(proposals, list) else []
@@ -231,6 +281,12 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
                 ppend = ((pst or {}).get("pending") or {}) if isinstance(pst, dict) else {}
                 if not (isinstance(ppend, dict) and (ppend.get("kind") or "").strip()):  # a card decision open: the card owns the turn
                     return await _dispose_pitch(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
+            rec = other_from(res.get("proposals") or [], roster=roster)
+            if rec is not None:
+                ost = await engine.game_status(user=user)
+                opend = ((ost or {}).get("pending") or {}) if isinstance(ost, dict) else {}
+                if not (isinstance(opend, dict) and (opend.get("kind") or "").strip()):
+                    return await _record_other(rec, text=text, user=user, client_msg_id=client_msg_id, engine=engine, roster=roster)
             return False
         status = await engine.game_status(user=user)
         pend = ((status or {}).get("pending") or {}) if isinstance(status, dict) else {}

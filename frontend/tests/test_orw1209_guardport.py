@@ -37,8 +37,12 @@ def test_casting_reply_skips_the_headcount_wall(casting):
     assert _run(ch.screen_headcount_wall("u-gp", t)) == t
 
 
-def test_live_game_outcome_guard_still_drops_the_same_vote_claim():
+def test_live_game_outcome_guard_still_drops_the_same_vote_claim(monkeypatch):
     from src import agent_loop as al
+
+    async def board_contradicts(user, sentence):  # ORW-1303: the engine answers; the pattern alone never cuts
+        return False
+    monkeypatch.setattr(ch, "screen_streamed_outcome", board_contradicts)
     assert _run(al._pre_emission_outcome_guard(VOTE_Q, "u-gp")) != VOTE_Q
 
 

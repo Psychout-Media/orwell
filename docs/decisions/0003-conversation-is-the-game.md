@@ -199,6 +199,8 @@ as redundant (and exactly as capable of silently disagreeing with the chyron, F4
 wrong one. The remaining 2 (the season winner — finale scope, an explicit follow-up; a player (ORW-886)
 expulsion — no ceremony-fact analogue) keep the pre-existing verify-then-correct behavior unchanged.
 
+> **Amendment (ORW-1263, TC-0.4): the hard-drop rail above is superseded by ADR 0023 (principle 9, step 5).** A wrong game fact is fixed by one clean rewrite, never by cutting sentences or by correcting the narrator on a later turn. A keyword match only nominates a sentence and a question; the engine's state answers it (TC-4.3, ORW-1303). The rail's text is kept as the record of what was built.
+
 **Scope is exact — the open set is untouched.** This amendment governs *only* the closed-set weekly
 loop as defined above. It does **not** extend to: the finale (statements, jury Q&A, the vote reveal,
 the crowned winner) — an explicit, scoped-out follow-up, not yet chyron-covered; twist/battle-back (ORW-886)
