@@ -7201,27 +7201,27 @@ export class GameSessionAdapter implements GameSession {
       ...(this.introducedNames.size > 0 ? { introducedNames: [...this.introducedNames] } : {}),
       // 0062 — the FROZEN move-in zeitgeist snapshot persists so it is RECALLED (never re-searched) all
       // season and survives a restart byte-identical (§3/§9). Outward-safe public flavor (§6).
-      ...(this.worldSnapshot ? { worldSnapshot: cloneSession(this.worldSnapshot) } : {}),
+      ...(this.worldSnapshot ? { worldSnapshot: fastClone(this.worldSnapshot) } : {}),
       // A half-done casting interview is durable state too (0050/0030).
-      ...(intakeIsEmpty(this.intake) ? {} : { casting: cloneSession(this.intake) }),
+      ...(intakeIsEmpty(this.intake) ? {} : { casting: fastClone(this.intake) }),
       // 0065 — a pre-warmed (possibly FE-authored) cast is durable pre-game state: persist it so a
       // half-warmed cast resumes after a restart rather than re-warming from scratch. Cleared on adoption.
-      ...(this.prewarm ? { prewarm: cloneSession(this.prewarm) } : {}),
+      ...(this.prewarm ? { prewarm: fastClone(this.prewarm) } : {}),
       // 0065 (advance-warm) — the durable NEXT-season holding store mirror. Persisted so an advance-warm
       // begun during the finale survives an engine restart and is adopted at the cutover. Engine-only
       // (the snapshot never crosses the wall); cleared once the cutover consumes it.
-      ...(this.nextSeasonWarm ? { nextSeasonWarm: cloneSession(this.nextSeasonWarm) } : {}),
+      ...(this.nextSeasonWarm ? { nextSeasonWarm: fastClone(this.nextSeasonWarm) } : {}),
       // 0058: the engine-only HIDDEN deep layer — persisted so an ACTIVATED thread stays activated and
       // the Day-1 perception re-seeds identically. ENGINE-ONLY (the snapshot never crosses the wall).
-      ...(Object.keys(this.deepProfiles).length ? { deepProfiles: cloneSession(this.deepProfiles) } : {}),
-      ...(this.storyThreads.length ? { storyThreads: cloneSession(this.storyThreads) } : {}),
+      ...(Object.keys(this.deepProfiles).length ? { deepProfiles: fastClone(this.deepProfiles) } : {}),
+      ...(this.storyThreads.length ? { storyThreads: fastClone(this.storyThreads) } : {}),
       // 0060 — the scheduler's hidden bookkeeping (nominated-twice ledger + the season surfacing cap),
       // persisted so a driven thread stays driven and the cap is never re-opened by a reload.
-      ...(Object.keys(this.nominationWeeks).length ? { nominationWeeks: cloneSession(this.nominationWeeks) } : {}),
+      ...(Object.keys(this.nominationWeeks).length ? { nominationWeeks: fastClone(this.nominationWeeks) } : {}),
       ...(this.surfacedThreadCount > 0 ? { surfacedThreadCount: this.surfacedThreadCount } : {}),
       // 0101/#1401 — the showrunner's Vault-held production bible (append-only per beat) + its monotonic
       // count, persisted so the season's producer notes survive a restart and only ever deepen (#4).
-      ...(this.showrunnerNotes.length ? { showrunnerNotes: cloneSession(this.showrunnerNotes) } : {}),
+      ...(this.showrunnerNotes.length ? { showrunnerNotes: fastClone(this.showrunnerNotes) } : {}),
       ...(this.showrunnerNoteCount > 0 ? { showrunnerNoteCount: this.showrunnerNoteCount } : {}),
       // 0101/#1401 Phase-2 (#1455) — the monotonic reweight-fired count (a `SessionCoreCounts` dimension).
       // Absent ⇒ 0 (byte-shaped like a pre-Phase-2 save / the reweight sub-flag off).
@@ -7241,11 +7241,11 @@ export class GameSessionAdapter implements GameSession {
       ...(this.pacingDripWeek > 0 ? { pacingDripWeek: this.pacingDripWeek } : {}),
       ...(this.pacingDripCount > 0 ? { pacingDripCount: this.pacingDripCount } : {}),
       ...(this.pacingTickCount > 0 ? { pacingTickCount: this.pacingTickCount } : {}),
-      ...(Object.keys(this.pacingLastDrippedWeek).length ? { pacingLastDrippedWeek: cloneSession(this.pacingLastDrippedWeek) } : {}),
+      ...(Object.keys(this.pacingLastDrippedWeek).length ? { pacingLastDrippedWeek: fastClone(this.pacingLastDrippedWeek) } : {}),
       // 0075 — the confidence ledger (what each houseguest has confided + the season lie count),
       // persisted so a restored game remembers exactly what the player was told and never re-opens the
       // lie cap or re-tells a secret at a lower tier (non-degradation, 0007/0030).
-      ...(Object.keys(this.confideState).length ? { confideState: cloneSession(this.confideState) } : {}),
+      ...(Object.keys(this.confideState).length ? { confideState: fastClone(this.confideState) } : {}),
       ...(this.jurorTold.size ? { jurorTold: [...this.jurorTold] } : {}),
       ...(this.lieCount > 0 ? { confideLieCount: this.lieCount } : {}),
       ...(Object.keys(this.confideLiesBy).length ? { confideLiesBy: { ...this.confideLiesBy } } : {}),
@@ -7253,18 +7253,18 @@ export class GameSessionAdapter implements GameSession {
       // 0093/0099 — secrets as power: which learned secrets the player has SPENT (`usedAs`) + the per-
       // season expose/trade/bluff counts. Persisted so a restored game remembers a spent secret can't be
       // re-wielded and the season caps don't reopen (non-degradation, 0007/0030). Engine-only.
-      ...(Object.keys(this.secretUsedAs).length ? { secretUsedAs: cloneSession(this.secretUsedAs) } : {}),
+      ...(Object.keys(this.secretUsedAs).length ? { secretUsedAs: fastClone(this.secretUsedAs) } : {}),
       ...(this.exposeCount > 0 ? { secretExposeCount: this.exposeCount } : {}),
       ...(this.tradeCount > 0 ? { secretTradeCount: this.tradeCount } : {}),
       ...(this.playerBluffCount > 0 ? { secretPlayerBluffCount: this.playerBluffCount } : {}),
-      ...(Object.keys(this.playerBluffBelief).length ? { secretPlayerBluffBelief: cloneSession(this.playerBluffBelief) } : {}),
+      ...(Object.keys(this.playerBluffBelief).length ? { secretPlayerBluffBelief: fastClone(this.playerBluffBelief) } : {}),
       ...(this.seededRels.ties.length || this.seededRels.showmances.length
-        ? { seededRelationships: cloneSession(this.seededRels) } : {}),
+        ? { seededRelationships: fastClone(this.seededRels) } : {}),
       // 0116 — the model-authored world-gen artifact: the seeded season brief (mandate #4 — the committed
       // genesis is the persisted artifact, recalled never regenerated) + the authored-skeleton provenance.
       // (The genesis TIE graph is NOT persisted here — pre-game it rides the `prewarm`, and post-createCharacter
       // it lives in `seededRelationships` above with exposure "sealed"; so it is durable without a third copy.)
-      ...(this.seasonBrief ? { seasonBrief: cloneSession(this.seasonBrief) } : {}),
+      ...(this.seasonBrief ? { seasonBrief: fastClone(this.seasonBrief) } : {}),
       ...(this.genesisAuthored ? { genesisAuthored: true } : {}),
       // 0059 §5 — the tie-surfacing scheduler's hidden bookkeeping: the season player-surface cap counter,
       // the subjects already surfaced to the player (so a tie never re-spends the cap), and the dedicated
@@ -7283,7 +7283,7 @@ export class GameSessionAdapter implements GameSession {
       // sealed orientation survives a restart losslessly and never silently resets. ENGINE-ONLY (the
       // snapshot never crosses the wall). The PUBLIC facets ride on the persisted Character (byte-stable).
       ...(Object.keys(this.privateOrientations).length
-        ? { privateOrientations: cloneSession(this.privateOrientations) } : {}),
+        ? { privateOrientations: fastClone(this.privateOrientations) } : {}),
       // 0070 — the additive prose texture layer: persisted so voiced scenes survive a restart
       // byte-identical (0030). Absent when no texture has been written back (pre-0070 saves).
       ...(this.textureOverrides.size > 0
@@ -7291,15 +7291,15 @@ export class GameSessionAdapter implements GameSession {
       // Showrunner memory (K4 §2.5) — the canon ledger. Absent while nothing is recorded (byte-identical saves); a
       // ledger that could not be fully read on load is saved back exactly as it was loaded (never thinned).
       ...(this.canonAsLoaded !== undefined
-        ? { canon: cloneSession(this.canonAsLoaded) }
+        ? { canon: fastClone(this.canonAsLoaded) }
         : this.canonLedger.entries.length > 0 || this.canonLedger.recent.length > 0
           ? { canon: serializeCanon(this.canonLedger) } : {}),
       // ORW-407: the open ledger. Absent while nothing is kept (byte-identical saves); an unreadable one is saved back as loaded.
       ...(this.openLedgerAsLoaded !== undefined
-        ? { openLedger: cloneSession(this.openLedgerAsLoaded) as OpenLedger }
-        : this.openLedger.entries.length > 0 ? { openLedger: cloneSession(this.openLedger) } : {}),
+        ? { openLedger: fastClone(this.openLedgerAsLoaded) as OpenLedger }
+        : this.openLedger.entries.length > 0 ? { openLedger: fastClone(this.openLedger) } : {}),
       // ORW-510: the narration-use record. Absent until a turn is recorded (byte-identical saves); bounded by constants.
-      ...(this.narrationUse.turns > 0 ? { narrationUse: cloneSession(this.narrationUse) } : {}),
+      ...(this.narrationUse.turns > 0 ? { narrationUse: fastClone(this.narrationUse) } : {}),
     };
   }
 
