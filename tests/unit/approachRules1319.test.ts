@@ -30,6 +30,12 @@ describe("never two approaches in a row without a player message (TC-6.2)", () =
     expect(calls, "every call site of desireApproach").toHaveLength(2);
   });
 
+  it("the picker refuses a second approach on the same player turn, and a real approach marks the turn", () => {
+    const i = SRC.indexOf("private desireApproach(");
+    expect(SRC.slice(i, i + 3000)).toContain("this.approachTurn === this.playerTurnNo) return null");
+    expect(SRC).toContain("this.approachTurn = this.playerTurnNo;");
+  });
+
   it("the per-message tick runs once per player message (it sits in noteMessage, after the turn counter moves)", () => {
     const i = SRC.indexOf("const hit = this.desireApproach(ids);");
     const before = SRC.slice(0, i);

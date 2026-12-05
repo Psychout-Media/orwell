@@ -3365,6 +3365,8 @@ export class GameSessionAdapter implements GameSession {
   setVoicedClaimsEnabled(on: boolean): void { this.voicedClaimsEnabled = on; }
   private narrationEchoSeen = false;
   private playerTurnNo = 0;
+  /** ORW-1319 (hard rule): the player turn on which a houseguest last came to the player. At most one approach per player message (memory only: a restart forgets it). */
+  private approachTurn: number | undefined;
   private heldTells = new Map<EntityId, { input: ClaimInput; turn: number }>();
   private voicedClaimsNow(): boolean { return this.voicedClaimsEnabled && this.narrationEchoSeen && this.live?.playedGame === true; }
   /** Tell the player now, or hold it for the narration's echo. The `alreadyHeard` mark is read before the telling, from what the player has already been told. */
@@ -15011,6 +15013,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-709: the Diary Room is private. Nobody approaches a player who is in it, and a houseguest who is in it is away and cannot make an approach.
     if (live.playedGame === true && this.presence?.get(PLAYER) === "diary-room") return null;
     if (live.playedGame === true && this.talkHoldNow()?.private) return null; // ORW-727b: nobody steps in on a private word
+    if (live.playedGame === true && this.approachTurn === this.playerTurnNo) return null; // ORW-1319: never two approaches without a player message between
     if (live.playedGame === true && this.presence) ids = ids.filter((id) => this.presence!.get(id) !== "diary-room");
     if (ids.length === 0) return null;
     const played = live.playedGame === true;
@@ -15106,6 +15109,7 @@ export class GameSessionAdapter implements GameSession {
       return;
     }
     (live.desireApproachedAt ??= {})[npc] = this.absHour();
+    if (live.playedGame === true && !capped) this.approachTurn = this.playerTurnNo; // ORW-1319
     if (live.playedGame === true && !capped) { const day = live.dayNumber ?? 1; live.approachDay = { day, n: (live.approachDay?.day === day ? live.approachDay.n : 0) + 1 }; } // ORW-1319
     if (live.playedGame === true && q !== undefined) { // ORW-709: the question is asked now; the houseguest comes over to where the player is and waits for the answer
       const prev = live.approachAsked?.[npc];
