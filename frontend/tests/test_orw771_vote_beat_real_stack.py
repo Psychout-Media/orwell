@@ -49,3 +49,26 @@ def test_a_press_that_carries_the_vote_beat_arms_the_cue_and_the_cue_turn_does_n
     print("ORW790 presses that armed the cue:", armed)
     assert now["roles"]["out"], f"Continue never reached the result: {now}"
     assert armed, "no press of a played eviction vote carried the sealed vote beat (voteBeatCue never set)"
+
+
+PLEAS = [
+    "Please keep me. I have been loyal to every one of you, and I never turned on anyone in this house.",
+    "Listen, whatever you were told about me, ask me first. I would never put any of you up. That's all I have to say.",
+    "I'm done talking, I trust you to do the right thing.",
+]
+
+
+def test_a_plea_typed_during_the_eviction_ceremony_never_moves_it(_stack):  # noqa: F811
+    """ORW-790 / ORW-738 (the plea turn at 01:23: the FE's forced stall advance during the ceremony ate the plea reply and the next turn jumped about 20 beats). With a narrator that calls NO tools, every typed plea
+    during an open eviction ceremony - closing remarks like "That's all" and "I'm done" included - must leave the ceremony exactly where it was: no ballot read, no result, the same open card. The ceremony
+    moves on the player's own Continue press only."""
+    sid, _obs = _walk_seeded_week(_stack, NOMINEE_SEEDS, "block", "orw790p", stop_at_eviction_ceremony=True)
+    _, now = _read(_stack)
+    assert now["pending"] == "ceremony-step" and now["roles"]["cer"] == "eviction" and not now["roles"]["out"], f"the walk did not stop at the open eviction ceremony: {now}"
+    for i, plea in enumerate(PLEAS):
+        before = _read(_stack)[1]
+        _send(_stack, sid, plea, f"orw790-plea-{i}")
+        after = _read(_stack)[1]
+        for k in ("pending", "revealed"):
+            assert after[k] == before[k], f"plea {i} moved the ceremony ({k}): {before} -> {after}"
+        assert after["roles"]["out"] == before["roles"]["out"], f"plea {i} ended the eviction: {before} -> {after}"
