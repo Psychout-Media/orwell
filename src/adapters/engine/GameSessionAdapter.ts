@@ -3365,6 +3365,8 @@ export class GameSessionAdapter implements GameSession {
   setVoicedClaimsEnabled(on: boolean): void { this.voicedClaimsEnabled = on; }
   private narrationEchoSeen = false;
   private playerTurnNo = 0;
+  /** ORW-1319 (hard rule): the player turn on which a houseguest last came to the player. At most one approach per player message (memory only: a restart forgets it). */
+  private approachTurn: number | undefined;
   private heldTells = new Map<EntityId, { input: ClaimInput; turn: number }>();
   private voicedClaimsNow(): boolean { return this.voicedClaimsEnabled && this.narrationEchoSeen && this.live?.playedGame === true; }
   /** Tell the player now, or hold it for the narration's echo. The `alreadyHeard` mark is read before the telling, from what the player has already been told. */
@@ -15109,6 +15111,7 @@ export class GameSessionAdapter implements GameSession {
       return;
     }
     (live.desireApproachedAt ??= {})[npc] = this.absHour();
+    if (live.playedGame === true && !capped) this.approachTurn = this.playerTurnNo; // ORW-1319
     if (live.playedGame === true && !capped) { const day = live.dayNumber ?? 1; live.approachDay = { day, n: (live.approachDay?.day === day ? live.approachDay.n : 0) + 1 }; } // ORW-1319
     if (live.playedGame === true && q !== undefined) { // ORW-709: the question is asked now; the houseguest comes over to where the player is and waits for the answer
       const prev = live.approachAsked?.[npc];
@@ -21075,7 +21078,7 @@ export class GameSessionAdapter implements GameSession {
         approach: (r) => {
           if (this.desireClockEnabled) {
             // A8: the NPC whose own desire clock has crossed its threshold approaches (no flat roll); recorded for the hours-based cooldown.
-            const hit = approachOpen ? this.desireApproach(awakeNpcs()) : null;
+            const hit = approachOpen && !(live.playedGame === true && this.approachTurn === this.playerTurnNo) ? this.desireApproach(awakeNpcs()) : null; // ORW-1319: a wait never raises a second approach on a player turn that already had one
             if (!hit) return null;
             this.noteApproach(hit.npc, hit.desire, hit.capped, hit.q);
             if (hit.capped) { if (live.playedGame === true) live.approachHeld = true; return null; } // ORW-423: the want is spent (3 h cooldown), the player is not stopped; ORW-452: narration-only held flag, as the conversation tick
