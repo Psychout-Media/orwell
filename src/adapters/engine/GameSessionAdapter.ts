@@ -10635,6 +10635,7 @@ export class GameSessionAdapter implements GameSession {
     if (theirs.length === 0 && named.length > 0) { this.claimSourceNote = noRecordNote(this.nameOf(named[0]!)); return false; }
     // ORW-685: answer about the claim the player asked about (one they named, else the newest), never an older one that happens to be easier to answer.
     const asking = this.coverSlipsOn() ? pickAskedClaim(theirs, text, (id) => this.nameOf(id)) : undefined;
+    let noBelief: EntityId | undefined;
     for (const claim of asking ? [asking] : theirs) {
       const held = heldBeliefFor(this.live.beliefs, claim);
       if (!held) {
@@ -10651,6 +10652,7 @@ export class GameSessionAdapter implements GameSession {
           }
           return false;
         }
+        noBelief ??= claim.speaker; // ORW-862: a told claim whose holder has no recorded belief behind it still gets an engine answer below (never left to the narrator to invent)
         continue;
       }
       const answer = decideSourceAnswer({
@@ -10659,7 +10661,7 @@ export class GameSessionAdapter implements GameSession {
         sourceTrust: held.source !== undefined ? this.rel.edge(claim.speaker, held.source).trust : 0.5,
         playerTrust: this.rel.edge(claim.speaker, PLAYER).trust,
       });
-      if (!answer) continue;
+      if (!answer) { noBelief ??= claim.speaker; continue; } // ORW-862: a belief with no source on record cannot be answered by the engine; the narrator is still told so
       const holderName = this.nameOf(claim.speaker);
       this.claimSourceNote = sourceNote(answer, holderName, held.source !== undefined ? this.nameOf(held.source) : undefined);
       if (answer !== "name" || held.source === undefined || held.source === PLAYER || !this.onConfide) return false;
@@ -10667,6 +10669,7 @@ export class GameSessionAdapter implements GameSession {
       if ((this.playerKnowledgeReader?.() ?? []).some((k) => k.content === content)) return false; // already learned: asking again adds nothing
       return this.onConfide(claim.speaker, content, 0.7);
     }
+    if (noBelief !== undefined && this.claimSourceNote === null) this.claimSourceNote = noRecordNote(this.nameOf(noBelief)); // ORW-862: no source on record: they name no one, and the narrator is told so
     return false;
   }
 
