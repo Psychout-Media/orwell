@@ -110,7 +110,8 @@ def _send(page, text, expect_consumed_from=None):
         if accepted and _wait_consumed(expect_consumed_from, timeout_s=110):
             _lap(f"send consumed late {text[:24]!r}")
             return
-    raise AssertionError(f"the narrator never consumed the turn after 3 sends: {text!r}")
+    # ORW-1427: say WHY in the failure itself (the captured laps are not in the CI summary): the last laps and the page and stub state at the stall.
+    raise AssertionError(f"the narrator never consumed the turn after 3 sends: {text!r}; laps={_LAPS[-6:]}; now={_diag(page)}")
 
 
 def _wait_settled(page, reply_text):
