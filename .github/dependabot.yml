@@ -42,6 +42,9 @@ updates:
     ignore:
       - dependency-name: "typescript"
         versions: [">= 7.0.0, < 7.1.0"]
+      # The engine's patch-package patch for fastembed does not apply to 3.x; closed Dependabot's 2 -> 3 bump until the patch is ported.
+      - dependency-name: "fastembed"
+        versions: [">= 3.0.0"]
     groups:
       npm-minor-patch:
         update-types: ["minor", "patch"]
