@@ -101,10 +101,16 @@ async function withPending(page: Page, pending: (house: Array<{ id: string; name
   const st = (await (await page.request.get('/api/orwell/state')).json()) as { house?: Array<{ id: string; name: string }> };
   const p = pending((st.house ?? []).slice(0, 4));
   await page.route('**/api/orwell/status', async (route) => {
-    const r = await route.fetch();
-    const j = await r.json();
-    j.pending = p;
-    await route.fulfill({ response: r, json: j });
+    try {
+      const r = await route.fetch();
+      const j = await r.json();
+      j.pending = p;
+      await route.fulfill({ response: r, json: j });
+    } catch (e) {
+      // ORW-1516: the page can move on (a reload, a navigation, the test ending) while a status request is in flight; Playwright then disposes that response and
+      // `r.json()` rejects with "Response has been disposed". That request is no longer wanted: let it go. Any other failure still fails the test.
+      if (!/disposed|closed|aborted|Target page/i.test(String(e))) throw e;
+    }
   });
 }
 
