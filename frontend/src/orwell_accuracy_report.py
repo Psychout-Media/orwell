@@ -94,6 +94,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     mismatches = ledger.get("round-text-mismatch", {}).get("cuts", 0)
     ledger_cuts = {r: v for r, v in sorted(ledger.items()) if r != "round-text-mismatch"}
     redo = sum(1 for e in rows if any(b.startswith(REDO_BELTS) for b in _counters(e)))
+    asked = sum(1 for e in rows if "player-rewrite" in _counters(e))   # ORW-1275: the player asked for the reply again; reported, no target, never in the redo rate
     fb = sum(1 for e in rows if any(b.startswith(FALLBACK_LINE_BELT_PREFIXES) for b in _counters(e) + _belts(e)))
     unv = sum(1 for e in rows if any(UNVOICED_BELT_MARKER in b for b in _belts(e)))
     def _sum(name: str) -> int:
@@ -140,7 +141,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "removalSitesCounted": counted, "removalSitesKnown": known,
             "sentencesCutNote": f"counted at {counted} of {known} known removal sites",
             "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),
-            "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None,
+            "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None, "playerRewriteTurns": asked,
             "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": round((evh - evu) / evh, 3) if evh else "not measured", "voicedGoal": VOICED_TARGET, "voicedUnderGoal": bool(evh and (evh - evu) / evh < VOICED_TARGET),
             "voicedEventsHanded": evh, "voicedNote": "arrivals and exits only; falling asleep, waking and production releases are not yet counted",
             "arrivalsHanded": arr, "arrivalsUnvoiced": aru,
@@ -270,12 +271,12 @@ def _pct(v: Any) -> str:
 def _format_base(user: str, season: str, r: dict) -> str:
     med = "%dms" % r["ttfwMedianMs"] if r["ttfwMedianMs"] is not None else "n/a"
     return ("accuracy %s season %s (%d turns): sentences cut %d (in %d replies; %s), out of sync %d, replies written twice %d, plain-line fallbacks %d, "
-            "engine events not voiced %d (share voiced: %s, target 95%%%s; %s), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d"
+            "engine events not voiced %d (share voiced: %s, target 95%%%s; %s), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d, player-asked rewrites %d (no target)"
             % (user, season or "-", r["turns"], r["sentencesCut"], r["repliesWithCuts"], r["sentencesCutNote"], r["desyncTurns"], r["redoTurns"],
                r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], _pct(r["voicedRate"]) if r["voicedRate"] != "not measured" else "not measured",
                ", BELOW TARGET" if r.get("voicedUnderGoal") else "", r["voicedNote"], _pct(r.get("exitsVoicedRate")), r.get("midTalkDepartures", 0),
                _pct(r.get("midTalkVoicedRate")), med, r.get("readingCalls", 0), _pct(r.get("readingFallbackRate")),
-               ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"]))
+               ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"], r.get("playerRewriteTurns", 0)))
 
 
 def format_line(user: str, season: str, r: dict) -> str:
