@@ -169,7 +169,7 @@ class _OwnedStack:
         owner._stop = asyncio.Event()
         ready = asyncio.get_running_loop().create_future()
 
-        async def _run():
+        async def _hold_open():
             try:
                 async with AsyncExitStack() as stack:
                     try:
@@ -186,7 +186,7 @@ class _OwnedStack:
                 if not ready.done():
                     ready.set_exception(exc)
 
-        owner._task = asyncio.ensure_future(_run())
+        owner._task = asyncio.ensure_future(_hold_open())
         result = await ready
         return result, owner
 
