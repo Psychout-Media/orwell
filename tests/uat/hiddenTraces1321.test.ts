@@ -34,7 +34,7 @@ describe("a talk that stops when the player walks in (played, from real hidden t
           // a hidden private talk, recent in game time, whose whole company is in one room (not the player's) and awake
           const talk = [...events].reverse().slice(0, 40).find((e) => {
             const hl = e.houseLife;
-            if (!e.hidden || !hl || hl.at === undefined || !isPrivateTalk(hl.action) || hour - hl.at > WALK_IN_MAX_HOURS || hour < hl.at || s!.walkInDone.includes(e.id)) return false;
+            if (!e.hidden || !hl || hl.place === "hoh-room" || hl.at === undefined || !isPrivateTalk(hl.action) || hour - hl.at > WALK_IN_MAX_HOURS || hour < hl.at || s!.walkInDone.includes(e.id)) return false;
             const people = [...new Set(e.witnessSet)].filter((x) => x !== me);
             return people.length === 2 && people.every((x) => here(x) === hl.place && (!awake || awake.has(x))) && here(me) !== hl.place;
           });
