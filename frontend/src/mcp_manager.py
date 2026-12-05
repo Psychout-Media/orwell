@@ -349,7 +349,8 @@ class McpManager:
         """Connect to a Streamable HTTP MCP server (with automatic OAuth)."""
         try:
             from mcp import ClientSession
-            from mcp.client.streamable_http import streamablehttp_client
+            from mcp.client.streamable_http import streamable_http_client
+            import httpx2
             from contextlib import AsyncExitStack
             from src.mcp_oauth import build_provider, clear_auth_url
 
@@ -363,8 +364,9 @@ class McpManager:
 
             provider = build_provider(server_id, url, on_redirect=_on_redirect)
             stack = AsyncExitStack()
-            transport = await stack.enter_async_context(streamablehttp_client(url, auth=provider))
-            read_stream, write_stream, _get_session_id = transport
+            # mcp 2.x (ORW-1334): the transport takes a configured httpx2 client (the OAuth provider rides on it) and yields (read, write).
+            transport = await stack.enter_async_context(streamable_http_client(url, http_client=httpx2.AsyncClient(auth=provider)))
+            read_stream, write_stream = transport[0], transport[1]
             session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
             await session.initialize()
 
