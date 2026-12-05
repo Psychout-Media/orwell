@@ -646,6 +646,13 @@
     }
     card.scrollIntoView({ block: "nearest" });
     card.setAttribute("tabindex", "-1");
+    _focusCardUnlessTyping(card);
+  }
+  // ORW-1427: a card appearing (or re-rendering) moves focus to itself so keyboard/SR users know a decision arrived, but never away from a composer the player is TYPING in:
+  // an Enter pressed a moment later would land on the card (a div) and the typed line would be left in the box, unsent. Empty or unfocused composer: focus moves as before.
+  function _focusCardUnlessTyping(card) {
+    const m = document.getElementById("message");
+    if (m && document.activeElement === m && String(m.value || "").trim()) return;
     card.focus();
   }
   // ORW-281: a decision card that is one step of a staged ceremony reads "... · 2 of 4" like the watch cards do.
@@ -1294,7 +1301,7 @@
     // J3-18: move focus to the card so keyboard/SR users know a binding decision appeared.
     // tabindex=-1 allows programmatic focus without adding the card to the Tab order.
     card.setAttribute("tabindex", "-1");
-    card.focus();
+    _focusCardUnlessTyping(card);
   }
 
   // chat.js dispatches this from advanceGame/submitDecision tool results.
