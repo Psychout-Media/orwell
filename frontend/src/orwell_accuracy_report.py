@@ -128,6 +128,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     # the first-word times over this season's own window (the rows' first to last stamp), when the rows carry stamps
     stamps = [e["ts"] for e in rows if strict_count(e.get("ts")) is not None]
     win = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60) if (ttfw_path and stamps) else {}
+    whole = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60, field="whole_ms") if (ttfw_path and stamps) else {}  # ORW-1276
     counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_COUNTED) + len(REMOVAL_SITES_NOT_COUNTED)
     return {"turns": n, "unreadableRows": unreadable,
             "sentencesCut": cuts, "repliesWithCuts": cut_replies, "cutsByGuard": by_guard,
@@ -145,6 +146,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "readingP95Ms": rms[min(len(rms) - 1, int(len(rms) * 0.95))] if rms else None,
             "ttfwMedianMs": med,
             "ttfwSeasonP50Ms": win.get("p50"), "ttfwSeasonP95Ms": win.get("p95"), "ttfwSeasonN": win.get("n", 0),
+            "wholeReplySeasonP50Ms": whole.get("p50"), "wholeReplySeasonP90Ms": whole.get("p90"), "wholeReplySeasonN": whole.get("n", 0),
             "oneCheckCountedByRule": dict(sorted(counted_by.items())), "oneCheckFoundByRule": dict(sorted(found_by.items())),
             "oneCheckTurnsWithResults": turns_counted, "oneCheckPauseTurns": _sum("one-check-pause"),
             "oneCheckSamples": samples}
@@ -154,8 +156,8 @@ _TAIL_BYTES_PER_LINE = 128
 SAMPLE_MAX = 40  # ORW-1249: at most this many sample row ids in a report
 
 
-def ttfw_percentiles(path: str, since_s: float, until_s: float, max_lines: int = 20000) -> dict:
-    """{"n", "p50", "p95"} of ``ttfw_ms`` over the timing lines stamped inside [since_s, until_s] (epoch seconds). {} when none. Never raises."""
+def ttfw_percentiles(path: str, since_s: float, until_s: float, max_lines: int = 20000, field: str = "ttfw_ms") -> dict:
+    """{"n", "p50", "p90", "p95"} of ``field`` (``ttfw_ms``, or ``whole_ms`` for ORW-1276) over the timing lines stamped inside [since_s, until_s] (epoch seconds). {} when none. Never raises."""
     try:
         vals = []
         for ln in tail_lines(path, max_lines):
@@ -163,13 +165,13 @@ def ttfw_percentiles(path: str, since_s: float, until_s: float, max_lines: int =
                 d = json.loads(ln)
             except Exception:  # failsoft-ok: a torn line is skipped
                 continue
-            v, ts = d.get("ttfw_ms"), d.get("ts")
+            v, ts = d.get(field), d.get("ts")
             if isinstance(v, (int, float)) and not isinstance(v, bool) and isinstance(ts, (int, float)) and since_s <= ts <= until_s:
                 vals.append(int(v))
         if not vals:
             return {}
         vals.sort()
-        return {"n": len(vals), "p50": vals[len(vals) // 2], "p95": vals[min(len(vals) - 1, int(len(vals) * 0.95))]}
+        return {"n": len(vals), "p50": vals[len(vals) // 2], "p90": vals[min(len(vals) - 1, int(len(vals) * 0.90))], "p95": vals[min(len(vals) - 1, int(len(vals) * 0.95))]}
     except Exception:  # failsoft-ok: no timing file yet
         return {}
 
@@ -228,7 +230,7 @@ def _pct(v: Any) -> str:
     return "%d%%" % round(v * 100) if isinstance(v, (int, float)) and not isinstance(v, bool) else "n/a"
 
 
-def format_line(user: str, season: str, r: dict) -> str:
+def _format_base(user: str, season: str, r: dict) -> str:
     med = "%dms" % r["ttfwMedianMs"] if r["ttfwMedianMs"] is not None else "n/a"
     return ("accuracy %s season %s (%d turns): sentences cut %d (in %d replies; %s), out of sync %d, replies written twice %d, plain-line fallbacks %d, "
             "engine events not voiced %d (share voiced: %s, target 95%%%s; %s), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d"
@@ -237,6 +239,13 @@ def format_line(user: str, season: str, r: dict) -> str:
                ", BELOW TARGET" if r.get("voicedUnderGoal") else "", r["voicedNote"], _pct(r.get("exitsVoicedRate")), r.get("midTalkDepartures", 0),
                _pct(r.get("midTalkVoicedRate")), med, r.get("readingCalls", 0), _pct(r.get("readingFallbackRate")),
                ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"]))
+
+
+def format_line(user: str, season: str, r: dict) -> str:
+    """The doctor's one line per season. ORW-1276 (TC-0.17) adds the message-to-whole-reply median and p90 (no threshold yet: it is set from the first measured week)."""
+    whole = ("whole reply p50 %dms p90 %dms (%d turns)" % (r["wholeReplySeasonP50Ms"], r["wholeReplySeasonP90Ms"], r["wholeReplySeasonN"])
+             if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
+    return _format_base(user, season, r) + ", " + whole
 
 
 def rows_since(data: Any, since_ms: int = 0) -> list:
