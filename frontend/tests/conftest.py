@@ -383,17 +383,23 @@ def _isolate_sync_ledger_store(tmp_path, monkeypatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _clear_act_first_stash():
-    """ORW-1503: `src.act_first._STASH` is process-global (owner key, 180 s TTL) and `take_stash` consumes whatever is there, so a test that stashed an act-first
-    outcome and never took it made the NEXT test in the same xdist worker (same owner) run an act-first round it never asked for: the round recorded the scene, the
-    scene belt stood down and the expected extraction call never happened (`test_orw294_merged_extraction`, passing alone, failing in a shard). Empty it around every test."""
-    try:
-        import src.act_first as _af
-    except Exception:
-        yield
-        return
-    _af._STASH.clear()
+    """ORW-1503: the process-global one-shot flags the reading and act-first paths leave per OWNER are consumed by whatever turn runs next for that owner:
+    `src.act_first._STASH` (180 s TTL), `src.reading_dispose._OTHER_RECORDED` and `_PITCH_DISPOSED`. A test that set one and never ran the turn that takes it
+    made the NEXT test in the same xdist worker (same owner) stand its belts down: the scene was "already recorded" and the expected extraction call never
+    happened (`test_orw294_merged_extraction`, passing alone, failing in a shard: first the stash, then `_OTHER_RECORDED`). Empty them around every test."""
+    def _clear():
+        for mod, names in (("src.act_first", ("_STASH", "_COMMIT_MEMO")), ("src.reading_dispose", ("_OTHER_RECORDED", "_PITCH_DISPOSED"))):
+            try:
+                m = __import__(mod, fromlist=["x"])
+            except Exception:
+                continue
+            for n in names:
+                v = getattr(m, n, None)
+                if hasattr(v, "clear"):
+                    v.clear()
+    _clear()
     yield
-    _af._STASH.clear()
+    _clear()
 
 
 @pytest.fixture(autouse=True)
