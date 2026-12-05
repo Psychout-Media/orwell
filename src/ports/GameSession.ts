@@ -2354,7 +2354,7 @@ export interface WalkedInView {
   with: NamedRef[];
   /** The manner to voice only. The raw reaction value is engine-side: its distribution follows the hidden stakes of the talk, so it is never part of this view. */
   /** `left` (ORW-1077): this houseguest walked out of the room as their reaction. */
-  reactions: Array<{ id: EntityId; name: string; line: string; left?: true }>;
+  reactions: Array<{ id: EntityId; name: string; line: string; left?: true; /** Ryne 2026-11-17: this houseguest tried to play it off and gave themselves away. A manner flag only; `slip` says how to voice it. */ slipped?: true; slip?: string }>;
 }
 
 export type PlayerMoveView =

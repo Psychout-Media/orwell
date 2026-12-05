@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { playMixGame } from "../support/houseMixDriver";
-import { walkInLine, WALK_IN_REACTIONS, WALK_IN_MAX_HOURS, isPrivateTalk } from "../../src/engine/walkIn";
+import { walkInLine, WALK_IN_REACTIONS, WALK_IN_MAX_HOURS, WALK_IN_SLIP_NOTE, isPrivateTalk } from "../../src/engine/walkIn";
 
 /**
  * ORW-1321 (TC-6.4; ADR 0023 step 1, the Vault Wall): the player can sense the hidden game through what it leaves behind, as a fixed public cue and never as content. The trace tested here is the talk that stops
@@ -36,7 +36,9 @@ describe("a talk that stops when the player walks in (played, from real hidden t
             const hl = e.houseLife;
             if (!e.hidden || !hl || hl.place === "hoh-room" || hl.at === undefined || !isPrivateTalk(hl.action) || hour - hl.at > WALK_IN_MAX_HOURS || hour < hl.at || s!.walkInDone.includes(e.id)) return false;
             const people = [...new Set(e.witnessSet)].filter((x) => x !== me);
-            return people.length === 2 && people.every((x) => here(x) === hl.place && (!awake || awake.has(x))) && here(me) !== hl.place;
+            // Ryne 2026-11-17 (b): an ordinary talk in the same room is walked in on too, and the latest one is the one met, so the strategic talk is only the one met when no later hidden talk happened in that room in the window
+            const laterHere = events.slice(events.indexOf(e) + 1).some((o) => o.hidden && o.houseLife?.place === hl.place && o.houseLife.at !== undefined && hour - o.houseLife.at <= WALK_IN_MAX_HOURS);
+            return !laterHere && people.length === 2 && people.every((x) => here(x) === hl.place && (!awake || awake.has(x))) && here(me) !== hl.place;
           });
           const rooms = new Map<string, number>();
           for (const [id, r] of s.presence) if (id !== me && (!awake || awake.has(id))) rooms.set(r, (rooms.get(r) ?? 0) + 1);
@@ -49,7 +51,7 @@ describe("a talk that stops when the player walks in (played, from real hidden t
             expect(w!.room).toBe(hl.place);
             expect(w!.with.map((x) => x.id).sort(), "the pair that was talking").toEqual([...new Set(talk.witnessSet)].filter((x) => x !== me).sort());
             for (const r of w!.reactions) expect(LINES, "a fixed manner line").toContain(r.line);
-            const blob = JSON.stringify(w) + JSON.stringify(s.getMomentPrompt({ moment: "social" }));
+            const blob = (JSON.stringify(w) + JSON.stringify(s.getMomentPrompt({ moment: "social" }))).split(WALK_IN_SLIP_NOTE).join(""); // the slip note is the engine's fixed instruction, not the talk
             const words = String(talk.content ?? "").split(/\W+/).filter((x) => x.length >= 5 && !before.includes(x));
             for (const x of words) expect(blob, `the talk's content word "${x}" never reaches the narrator`).not.toContain(x);
             expect(blob).not.toContain(talk.content ?? "\u0000");
