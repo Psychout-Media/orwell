@@ -53,7 +53,7 @@ click==8.5.1
     #   x-wr-timezone
 coverage==7.17.5
     # via pytest-cov
-croniter==6.2.2
+croniter==7.0.0
     # via -r requirements.txt
 cryptography==50.0.2
     # via
