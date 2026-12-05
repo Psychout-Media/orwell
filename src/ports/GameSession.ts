@@ -1451,6 +1451,11 @@ export interface RecordOpenLedgerReq {
    * Absent (or not understood) => the entry is kept exactly as before and no claim is made.
    */
   claim?: { kind: string; subject: string; object?: string; /** 0184 part 2a: a `has-reputation` claim's label */ label?: string };
+  /**
+   * ORW-1316 (TC-5.6): the words were whispered or said aside to the people named (`addressedTo`, `parties`) so the rest of the room could not hear. The engine then records as
+   * hearers only the speaker and those named, never the room. Absent or not `true` => the whole earshot hears, exactly as before.
+   */
+  discreet?: true;
 }
 
 /** ORW-407 slice 2: mark one open entry kept, broken or withdrawn, with a free-text note. */

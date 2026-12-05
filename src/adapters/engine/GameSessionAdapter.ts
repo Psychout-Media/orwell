@@ -25776,7 +25776,7 @@ export class GameSessionAdapter implements GameSession {
     if (!this.house || !this.live || this.live.playedGame !== true) return { accepted: false, reason: "no-game" };
     if (this.openLedgerAsLoaded !== undefined) return { accepted: false, reason: "locked" };
     const known = new Set<string>(this.house.npcs.map((n) => n.id as string));
-    const { claim, ...entry } = (req ?? {}) as RecordOpenLedgerReq; // 0155: the structured claim is the engine's to handle; the ledger entry itself is unchanged
+    const { claim, discreet, ...entry } = (req ?? {}) as RecordOpenLedgerReq; // 0155: the structured claim is the engine's to handle; the ledger entry itself is unchanged. ORW-1316: `discreet` only narrows who heard
     const p = openLedgerProposal(entry, known);
     if (typeof p === "string") return { accepted: false, reason: p };
     // ORW-618 (0189 part 2): the player as a JUROR is out of the house, so the room is the jury house and who is present is the jurors. Every party must be a juror (or the player): the sequester.
@@ -25793,6 +25793,8 @@ export class GameSessionAdapter implements GameSession {
       ? this.deals.forParty(PLAYER).filter((d) => d.status === "open" && d.parties.includes(hg[0] as EntityId)
         && this.beatSeq - (this.dealMadeBeat.get(d.id) ?? -Infinity) <= GameSessionAdapter.DEAL_LINK_BEATS).pop()
       : undefined;
+    // ORW-1316 (TC-5.6): a whispered line is heard by the speaker and the people it was said to, never the room. Everyone else stays out of the hearers (and out of a claim's listeners).
+    const hearers = discreet === true ? this.hearersOf(wa).filter((id) => everyone.includes(id)) : this.hearersOf(wa);
     const day = this.ledgerDay();
     // ORW-456: a spoken deal ("kind: deal") between the player and one houseguest, when that pair's deal already has its engine line (made the same in-game day), is that line, not a second one.
     if (p.kind.toLowerCase() === "deal" && everyone.length === 2 && everyone.includes(OPEN_LEDGER_PLAYER) && hg.length === 1) {
@@ -25800,7 +25802,7 @@ export class GameSessionAdapter implements GameSession {
       if (line) return { accepted: true, duplicate: true, entryId: line.id };
     }
     const out = recordOpenEntry(this.openLedger, p, {
-      turn: this.beatSeq, beatSeq: this.beatSeq, room: wa.room, witnesses: this.hearersOf(wa),
+      turn: this.beatSeq, beatSeq: this.beatSeq, room: wa.room, witnesses: hearers,
       ...(day !== undefined ? { day } : {}), ...(linked ? { dealId: linked.id } : {}),
     });
     if (out.outcome === "duplicate") {
@@ -25811,7 +25813,7 @@ export class GameSessionAdapter implements GameSession {
     this.openLedger = out.ledger;
     // 0155 / ORW-330 slice 6: a claim the narrator wrote on its own becomes an engine claim (a re-statement above never re-tells it).
     if (claim) {
-      const told = this.tellNarratedClaim(claim, p.speaker, p.addressedTo, this.hearersOf(wa), p.speaker === OPEN_LEDGER_PLAYER && p.kind.toLowerCase() === "statement" ? "player" : "narrated");
+      const told = this.tellNarratedClaim(claim, p.speaker, p.addressedTo, hearers, p.speaker === OPEN_LEDGER_PLAYER && p.kind.toLowerCase() === "statement" ? "player" : "narrated");
       if (p.speaker === OPEN_LEDGER_PLAYER && p.kind.toLowerCase() === "statement") this.maybeAskSource(told, p.addressedTo); // ORW-687: the houseguest it was said to may ask where the player got it
     }
     this.backgroundPersist(); // durable, but NOT a board beat: no beatSeq bump
