@@ -17,6 +17,9 @@ updates:
         versions: [">=2.0.0"]
       - dependency-name: "loguru"
         versions: [">=0.8.0"]
+      # recurring-ical-events (via caldav) requires python-dateutil below 3, so 4.0.0 cannot resolve.
+      - dependency-name: "python-dateutil"
+        versions: [">=3.0.0"]
     groups:
       python-minor-patch:
         update-types: ["minor", "patch"]
