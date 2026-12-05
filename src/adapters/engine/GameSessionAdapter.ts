@@ -26510,6 +26510,7 @@ export class GameSessionAdapter implements GameSession {
           ...(p.archetypeDefaulted ? { defaulted: true } : {}),
         },
       },
+      ...(this.live?.finished ? ((own) => own.length > 0 ? { ownCharacters: own } : {})(this.ownCharacterChoices()) : {}), // ORW-751: the choice screen's facts (post-season only)
       // ORW-710 (Vault Wall): while the entrances run, a houseguest the player has not met is not in the roster at all (no name, no card); the view carries only how many are still to come.
       ...(unarrivedHidden && unarrivedHidden.size - (unarrivedHidden.has(this.house.player.id) ? 1 : 0) > 0 ? { unarrivedCount: unarrivedHidden.size - (unarrivedHidden.has(this.house.player.id) ? 1 : 0) } : {}),
       house: this.house.npcs.filter((n) => !unarrivedHidden?.has(n.id)).map((n) => ({

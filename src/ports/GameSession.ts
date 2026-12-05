@@ -497,6 +497,8 @@ export interface GameStateView {
   beatSeq: number;
   /** N-17 vs 0092 - present only after the engine has surfaced something to the player off the tool path (a confidant slip / gossip chain): a counter and the source's PUBLIC id, never content. The FE treats a change as "an engine delivery happened". */
   surfacedToPlayer?: { n: number; sourceId: EntityId };
+  /** ORW-751 (0208 rule 1): once a season the player played has ended, their OWN previous characters, name and season number only (the same list the narrator is handed), oldest first: the facts behind the new-season choice screen. Absent otherwise. Vault-free: the player's own authored characters. */
+  ownCharacters?: ReadonlyArray<{ season: number; name: string }>;
   week: number;
   phase: string;
   /**
