@@ -21,6 +21,11 @@ updates:
       - dependency-name: "python-dateutil"
         versions: [">=3.0.0"]
     groups:
+      # The OpenTelemetry packages pin each other exactly (sdk 1.45.x needs semantic-conventions 0.66bN, the exporters need the same bN), and the 0.xxbN ones
+      # arrive as their own update type, so a single bump of one cannot install (#3952 and #3954 both failed at the lock install). One group, whatever the
+      # update type, listed first so it claims them before python-minor-patch does.
+      opentelemetry:
+        patterns: ["opentelemetry-*"]
       python-minor-patch:
         update-types: ["minor", "patch"]
   - package-ecosystem: "npm"
