@@ -17,10 +17,19 @@ updates:
         versions: [">=2.0.0"]
       - dependency-name: "loguru"
         versions: [">=0.8.0"]
+      # websockets is the game's only live transport and a test pins the exact version in both requirement files; a 17.x move needs a deliberate
+      # two-window live check first, not a bot bump.
+      - dependency-name: "websockets"
+        versions: [">=17.0.0"]
       # recurring-ical-events (via caldav) requires python-dateutil below 3, so 4.0.0 cannot resolve.
       - dependency-name: "python-dateutil"
         versions: [">=3.0.0"]
     groups:
+      # The OpenTelemetry packages pin each other exactly (sdk 1.45.x needs semantic-conventions 0.66bN, the exporters need the same bN), and the 0.xxbN ones
+      # arrive as their own update type, so a single bump of one cannot install (#3952 and #3954 both failed at the lock install). One group, whatever the
+      # update type, listed first so it claims them before python-minor-patch does.
+      opentelemetry:
+        patterns: ["opentelemetry-*"]
       python-minor-patch:
         update-types: ["minor", "patch"]
   - package-ecosystem: "npm"
