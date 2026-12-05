@@ -17896,7 +17896,7 @@ export class GameSessionAdapter implements GameSession {
     const hourKey = `d${s.dayNumber ?? s.week}h${this.inGameHour() ?? 0}${repeat ? `r${repeat}` : ""}`;
     return this.routinePickAt(id, character, s.timeOfDay as LifeTimeOfDay, hourKey, this.gameSeed ?? 0);
   }
-  private noteRoutinesKeptInPlayersRoom(awakeIds: readonly EntityId[], playerRoom: Room | undefined, stretchIndex: number, knowledge: KnowledgeService | undefined): void {
+  private noteRoutinesKeptInPlayersRoom(awakeIds: readonly EntityId[], playerRoom: Room | undefined, stretchIndex: number, knowledge: KnowledgeService | undefined, countHere: boolean): void {
     this.routinePicks = new Map(); // ORW-1251: only this stretch's own picks are ever stated
     const s = this.live, house = this.house;
     if (!s || !house || !this.routinesEnabled || s.playedGame !== true || playerRoom === undefined || playerRoom === "diary-room") return;
@@ -17917,7 +17917,8 @@ export class GameSessionAdapter implements GameSession {
       if (!character) continue;
       const r = this.routinePickAt(id, character, tod, hourKey, seed);
       this.routinePicks.set(id, r);
-      if (r && r.action !== "nap" && r.place === playerRoom) this.countRoutineSighting(id, routineKey(r), playerRoom, r.action, day, knowledge);
+      // ORW-803: a nap counts (the player is in the room). When the stretch plans anything, the sighting is counted at its END from the planner's own step (see houseLifeStretch), not here from a stretch-start recomputation; this count stands only for a quiet stretch (nobody else to plan, so nobody moves).
+      if (countHere && r && r.place === playerRoom) this.countRoutineSighting(id, routineKey(r), playerRoom, r.action, day, knowledge);
     }
   }
   /**
@@ -18269,7 +18270,7 @@ export class GameSessionAdapter implements GameSession {
     const roomIds = this.roomLifeOn() && playerRoom !== undefined && playerRoom !== "diary-room" && (this.awakeNow()?.has(house.player.id) ?? true) // a player who is asleep (a nap) sees nothing: no room steps
       ? awakeIds.filter((id) => id !== house.player.id && presence.get(id) === playerRoom).sort()
       : [];
-    this.noteRoutinesKeptInPlayersRoom(awakeIds, playerRoom, stretchIndex, knowledge); // ORW-799: the houseguests already in the player's room keep their routines in front of them too
+    this.noteRoutinesKeptInPlayersRoom(awakeIds, playerRoom, stretchIndex, knowledge, actors.length === 0 && roomIds.length < 2); // ORW-799: the houseguests already in the player's room keep their routines in front of them too
     if (actors.length === 0 && roomIds.length < 2) return [];
     const where = new Map<EntityId, Room>(actors.map((id) => [id, presence.get(id)!] as const));
     // ORW-340: the player is where the houseguests can see them: in the hour view (so a goal can aim at them) but never an actor and never moved.
@@ -18393,6 +18394,15 @@ export class GameSessionAdapter implements GameSession {
       if (p.routine && playerUp && p.place === playerRoom) this.noteRoutineSighting(p, day, knowledge); // ORW-651: the player is there, awake, and sees them keep it
     }
     this.noteRoutinesSeenByHouse(plans, awakeIds, day, knowledge); // ORW-960: the houseguests there see them keep it too
+    // ORW-803: the houseguests already in the player's room are counted once the stretch has moved everyone: still there, awake, and keeping the step the PLANNER chose for this hour (a nap counts: the player is in the room).
+    if (playerUp && playerRoom !== undefined && playerRoom !== "diary-room" && this.routinesEnabled && s.playedGame === true) {
+      const here = awakeIds.filter((id) => id !== house.player.id && presence.get(id) === playerRoom).sort();
+      for (const id of here) {
+        const roomView: ReadonlyMap<EntityId, Room> = new Map<EntityId, Room>(here.map((x): [EntityId, Room] => [x, playerRoom])); // the room's own view (room mode is a pure read: no goal plan formed, no draw)
+        const step: PlannedAction | undefined = [...roomPlans].find((q) => q.actor === id) ?? planFor(id, roomView, roomView, here.filter((x) => x !== id), true);
+        if (step?.routine && step.place === playerRoom) this.countRoutineSighting(id, step.routine, playerRoom, step.kind, day, knowledge);
+      }
+    }
     // ORW-561 (spec 0176 part 2): after they have walked, each awake houseguest's hour accrues to the hidden tenure map where they ended up (the HOH room too: slice 11 reads that time; the Diary Room is private).
     if (this.territoryOn()) { const t = (s.tenure ??= {}); for (const id of awakeIds) { const r = presence.get(id); if (r && r !== "diary-room") bumpTenure(t, id, r); }
       // ORW-614 (P-11): the player's own hours count toward the crowd they keep, like anyone's (never while napping; the Diary Room is private).
