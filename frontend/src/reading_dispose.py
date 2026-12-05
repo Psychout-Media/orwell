@@ -144,12 +144,18 @@ def other_from(proposals: list, *, roster: dict) -> Optional[dict]:
     t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
     ids = [i for i in (t.get("ids") or []) if isinstance(i, str) and i in roster][:8]
     words = str(p.get("words") or "").strip()[:300]
-    return {"ids": ids, "words": words} if ids and words else None
+    if not (ids and words):
+        return None
+    return {"ids": ids, "words": words, **({"nature": p["nature"]} if isinstance(p.get("nature"), str) and p.get("nature") else {})}
 
 
 async def _record_other(rec: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any, roster: dict) -> bool:
     """Record what the player did, in their own words, with who was there, so it is never dropped. The engine decides the witnesses and keeps no nature fold without a proposed nature (TC-3.7), so the consequence here is the record itself."""
-    r = await engine.record_interaction(rec["words"], with_ids=rec["ids"], initiator="player", user=user)
+    # ORW-1295 (TC-3.7): the reading proposes the nature; the engine sizes the fold (bounded, seeded) and records once. A stable key per message makes a retried turn fold once.
+    kw: dict = {"kind": rec["nature"]} if rec.get("nature") else {}
+    if kw and client_msg_id:
+        kw["idempotency_key"] = f"reading-scene:{client_msg_id}"
+    r = await engine.record_interaction(rec["words"], with_ids=rec["ids"], initiator="player", user=user, **kw)
     if not isinstance(r, dict) or r.get("error"):
         return False
     from src import act_first as af

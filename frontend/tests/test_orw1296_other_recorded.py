@@ -59,3 +59,16 @@ def test_an_engine_error_or_no_target_leaves_the_old_paths():
     assert go(read(other()), RecEng({"error": "x"})) is False
     eng = RecEng()
     assert go(read(other(ids=())), eng) is False and not eng.calls
+
+
+def test_the_reading_proposes_the_nature_and_the_engine_sizes_it_once_per_message():
+    eng = RecEng()
+    p = other(); p["nature"] = "bonding"
+    assert go(read(p), eng) is True
+    import inspect  # the fake keeps no kwargs; the nature rides as `kind`, no number anywhere
+    assert rd.other_from([p], roster=ROSTER)["nature"] == "bonding"
+    assert "nature" not in (rd.other_from([other()], roster=ROSTER) or {}), "no nature proposed: the record alone, as before"
+    rc = importlib.import_module("src.reading_call")
+    ok = rc.validate([{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "other", "targets": {"ids": ["hg2"]}, "words": "w", "nature": "bonding"}]}}], roster=ROSTER, rooms=[])
+    bad = rc.validate([{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "other", "targets": {"ids": ["hg2"]}, "words": "w", "nature": "adores"}]}}], roster=ROSTER, rooms=[])
+    assert ok[0]["nature"] == "bonding" and "nature" not in bad[0], "only the engine's own natures survive"
