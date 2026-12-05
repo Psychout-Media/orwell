@@ -1787,12 +1787,14 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
           onHold: function () { try { if (clearResponseTimeout) clearResponseTimeout(); } catch (_) {} if (_userMsgEl) { try { _setQueuedTag(_userMsgEl, 'held'); } catch (_) {} } },
           onRelease: function () { if (_userMsgEl) { try { _setQueuedTag(_userMsgEl, null); } catch (_) {} } }
         };
+        const _playerRewriteSend = chatState._playerRewrite === true; chatState._playerRewrite = false;   // ORW-1275: read once, so the next ordinary send is never counted as a rewrite
         try {
           // ORW-406: sendTurnWhenLive re-sends (same clientMsgId) only when the frame provably never left the device.
           const _turnAck = await (window.OrwellWs.sendTurnWhenLive || window.OrwellWs.sendTurn)({
             message: _finalMsgWithInject,
             clientMsgId: _clientMsgId,
             mode: isAgentMode ? 'agent' : 'chat',
+            rewrite: _playerRewriteSend,
             expectedBeatSeq: (window.OrwellWs.lastBeatSeq && window.OrwellWs.lastBeatSeq()) || undefined
           }, undefined, _holdOpts);
           // Accepted: the persistent consumer renders the reply frames and runs the
@@ -1823,6 +1825,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                 message: _finalMsgWithInject,
                 clientMsgId: _clientMsgId,
                 mode: isAgentMode ? 'agent' : 'chat',
+                rewrite: _playerRewriteSend,
                 // Don't pass expectedBeatSeq — sendTurn uses lastBeatSeq() as default
               }, undefined, _holdOpts);   // review of #2805: an update hold during the retry shows "one moment…" too
               // Retry ACCEPTED — normal stream flow continues. Keep the pinned round.
