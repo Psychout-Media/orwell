@@ -50,6 +50,7 @@ from src.agent_tools import (
     MAX_AGENT_ROUNDS,
 )
 
+from src.orwell_sync_ledger import counted_steer as _counted_steer  # ORW-1042: the steer / re-ground builders below count what they produce
 logger = logging.getLogger(__name__)
 
 # RC6 S6c: classify a mid-stream narrator provider error truthfully. Only an error carrying an
@@ -3068,6 +3069,7 @@ _EVICTION_STAGE_BEATS = {
 }
 
 
+@_counted_steer
 def _eviction_reveal_steer(beat: str, content: str) -> str:
     """The focused production note that makes the model VOICE an eviction-stage beat the engine just
     returned (LIVE-4 #541). Never authors content — it hands back the engine's own `event.content`
@@ -3101,6 +3103,7 @@ _CEREMONY_NARRATE_BEATS = {
 }
 
 
+@_counted_steer
 def _ceremony_narration_steer(beat: str, content: str) -> str:
     """The focused production note that makes the model VOICE a nomination / veto-ceremony beat the
     engine just resolved (F8 #1015) — the ceremony twin of `_eviction_reveal_steer`. Never authors the
@@ -3126,6 +3129,7 @@ def _ceremony_narration_steer(beat: str, content: str) -> str:
 # dawns"), not a ceremony: without a steer the model consumed it silently and narrated straight on
 # into the next scene as if the night never happened. (The FE-driven pre-resolve path arms its own
 # framing steer in chat_helpers — this covers the advanceGame the MODEL fires itself.)
+@_counted_steer
 def _day_break_tool_steer(content: str) -> str:
     """The focused production note that makes the model VOICE a `day-break` beat advanceGame just
     returned — the night→morning crossing is a real beat, never a silent skip. Never authors the
@@ -3381,6 +3385,7 @@ _CASTING_FIELD_LABELS = {
 }
 
 
+@_counted_steer
 def _casting_incomplete_steer(missing: list, refused_reason: str = "") -> str:
     """#529 production note when a FORCED createCharacter was REFUSED `casting-incomplete`: the engine
     will NOT invent canon about the human player, so a required casting field is genuinely still missing.
@@ -3420,6 +3425,7 @@ def _casting_incomplete_steer(missing: list, refused_reason: str = "") -> str:
             "detail yourself — ask the player, in character, and wait for their answer.")
 
 
+@_counted_steer
 def _creation_no_model_steer(unwired: list, error: str = "") -> str:
     """2026-07-12 (PROD-blocker observability): the production note injected when a FORCED
     createCharacter was REFUSED `no-model-wired` (the strict 0116 enrichment preflight — no
@@ -5883,6 +5889,7 @@ _FAITH_VISIBLE_DIRECTIVE = (
     "from the live board (the engine's result stands).")
 
 
+@_counted_steer
 def _faith_queue_reground(owner, directive) -> bool:
     """Queue a NEXT-TURN re-ground directive (reusing the 0065 ``_DESYNC_REGROUND`` seam) — the ONLY
     thing a closed-set faithfulness correction ever does. It NEVER mutates the board; it steers how

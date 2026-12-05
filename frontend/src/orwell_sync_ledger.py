@@ -806,6 +806,29 @@ def get_steer_counts() -> dict[str, int]:
     with _LOCK:
         return dict(_STEER_COUNTS)
 
+def counted_steer(fn=None, *, always: bool = False):
+    """ORW-1042: every steer / re-ground builder writes ONE INFO line (name only, no content) and ONE counter when it produces something, so a directive that
+    changes the next narration is never invisible. The counter is process-wide (``get_steer_counts``, on the admin health snapshot as ``steerCounts``); a stash
+    that is never drained still shows here, and the drain sites keep their own belt counts. The result is returned unchanged. ``always=True`` is for a STASH
+    function that returns nothing: every call is one stash. Used by ``routes/chat_helpers.py`` and ``src/agent_loop.py``; a test fails when a function named
+    ``*_steer`` or ``*_reground`` is neither wrapped nor listed there as exempt."""
+    import functools
+    if fn is None:
+        return lambda f: counted_steer(f, always=True)
+
+    @functools.wraps(fn)
+    def _w(*a, **k):
+        out = fn(*a, **k)
+        try:
+            if out or always:
+                note_steer(fn.__name__)
+                logger.info("[orwell] steer %s", fn.__name__)
+        except Exception:  # failsoft-ok: telemetry must never hurt the turn
+            pass
+        return out
+    return _w
+
+
 
 # ORW-1061: a bounded audit ring of the editing guards' applied drops (knowledge wall, presence wall, N-17 confession): which guard, why, for whom,
 # how much it removed, and when. Never the sentence text (the narration stays out of the ledger); enough to sample a guard's false positives by
