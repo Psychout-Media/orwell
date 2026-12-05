@@ -67,7 +67,9 @@ CALLER_CORPUS = "\n".join(p.read_text(encoding="utf-8") for p in _CALLER_FILES)
 # ``orwell_engine.record_cast_genesis`` MCP-call wrapper + the ``orwell_cast_genesis`` producer-LLM
 # DRIVER (kicked from ``orwell_prewarm.prewarm_cast`` before identity + authoring) both landed, so
 # ``recordCastGenesis`` is guarded by the real boundary gate below (no longer exempt).
-_FE_EXEMPT: set = set()
+_FE_EXEMPT: set = {
+    "recordTexture",  # ORW-1250 R1: the engine door only, inert until R2 wires the end-of-turn hook and the orwell_engine.py wrapper; remove this line in R2
+}
 
 
 # ── derive the write-back set from registry.ts INFRA_LEVERS ───────────────────

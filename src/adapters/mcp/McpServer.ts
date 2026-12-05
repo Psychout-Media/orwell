@@ -7,7 +7,7 @@ import type { AdminPort } from "../../surfaces/admin/AdminPort";
 import type { SummaryService } from "../../services/SummaryService";
 import type { EngineCommands, RecordInteractionReq, SurfaceReq, DiaryRoomReq, RecordImageBeatReq } from "../../ports/EngineCommands";
 import type { EntityId } from "../../domain/ids";
-import type { GameSession, ConfideResult, DisposePromiseReq, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
+import type { GameSession, RecordTextureReq, ConfideResult, DisposePromiseReq, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
 
 
 /** Tools that are deliberately NOT in the advertised player channel allowlist (out-of-band
@@ -497,6 +497,11 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["style"] !== undefined && typeof args["style"] !== "string") refuse("style", "a string when present");
       if (args["clear"] !== undefined && !Array.isArray(args["clear"])) refuse("clear", "an array when present");
       return;
+    case "recordTexture":
+      // ORW-1250: shape guard only; the engine bounds the items and re-validates each through its own writer.
+      if (!isStr(args["messageId"])) refuse("messageId", "the shown reply's message id (string)");
+      if (!Array.isArray(args["items"])) refuse("items", "an array of {type, entry}");
+      return;
     case "recordOpenLedger":
       // ORW-407: shape guard only; the engine re-validates every field and rejects extra keys.
       if (!isStr(args["text"])) refuse("text", "the narrated words (string)");
@@ -724,6 +729,8 @@ export class McpServer {
       case "recordLookExtras":
         // ORW-369: store the two look fields for one existing houseguest, nothing else. Public fields only.
         return this.deps.session.recordLookExtras(args as unknown as RecordLookExtrasReq);
+      case "recordTexture":
+        return this.deps.session.recordTexture(args as unknown as RecordTextureReq);
       case "recordOpenLedger":
         return this.deps.session.recordOpenLedger(args as unknown as RecordOpenLedgerReq);
       case "resolveOpenLedger":

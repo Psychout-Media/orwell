@@ -96,6 +96,7 @@ export const PLAYER_PROJECTION_REGISTRY: readonly ProjectionEntry[] = [
   { method: "roomCanonOf", coveredBy: "read", note: "ORW-1311: the FE-driven read of a room's established details (ids and text); public canon only" },
   { method: "recordNarrationUse", coveredBy: "write-back", note: "ORW-510 FE write-back; counts and a season line only, never a recorded phrase" },
   { method: "recordOpenLedger", coveredBy: "write-back", note: "FE write-back; bare status result" },
+  { method: "recordTexture", coveredBy: "write-back", note: "ORW-1250 step 5 FE write-back; per-item status and reason codes only, no text" },
   { method: "resolveOpenLedger", coveredBy: "write-back", note: "ORW-407 slice 2 FE write-back; bare status result (accepted + reason code, no text)" },
   { method: "openLedgerHere", coveredBy: "read", note: "ORW-407 slice 2 FE read; player-visible words and public ids only" },
   { method: "recordProducerProfile", coveredBy: "write-back", note: "FE write-back; bare status result" },

@@ -1487,6 +1487,31 @@ export interface RecordNarrationUseResult {
   seasonLine?: string;
 }
 
+/**
+ * ORW-1250 / ORW-1317 (turn contract step 5, slice R1): the ONE door for the open texture of a shown reply. The front end hands each shown reply's
+ * recordable items here once; the engine validates and disposes every one through the same writers the single doors use (`recordOpenLedger`,
+ * `recordRoomCanon`), so the hearers, the Vault sweep, the dedupe and the contradiction refusal are the engine's, never the proposer's.
+ */
+export interface RecordTextureItem {
+  /** `ledger`: a promise, plan, offer, invitation or claim (`entry` is a `RecordOpenLedgerReq`). `roomCanon`: a narrated room detail (`entry` is a `RecordRoomCanonReq`). */
+  type: "ledger" | "roomCanon";
+  entry: Record<string, unknown>;
+}
+export interface RecordTextureReq {
+  /** The shown reply's message id: a second call with the same id records nothing (one recorder run per shown reply). */
+  messageId: string;
+  items: RecordTextureItem[];
+}
+export interface RecordTextureResult {
+  accepted: boolean;
+  /** Present when `accepted` is false and nothing was run: a code, never an echo of the text. */
+  reason?: string;
+  /** True when this message id was already recorded: nothing was written again. */
+  repeated?: true;
+  /** One row per item, in order. */
+  results?: Array<{ type: string; accepted: boolean; reason?: string; duplicate?: boolean }>;
+}
+
 export interface RecordRoomCanonResult {
   accepted: boolean;
   /** Present when `accepted` is false: a code, never an echo of the text. */
@@ -4098,6 +4123,8 @@ export interface GameSession {
   recordNarrationUse(req: RecordNarrationUseReq): RecordNarrationUseResult;
   /** ORW-407: keep a commitment or claim made to or by the player, as free text with provenance. No relationship change. Bounds the ENGINE enforces: per-field length caps, up to OPEN_LEDGER_MAX_ENTRIES (200) entries in total. The per-turn limits (3 entries, 2 resolutions) live only in the front-end extractor; the engine does not count writes per turn. */
   recordOpenLedger(req: RecordOpenLedgerReq): RecordOpenLedgerResult;
+  /** ORW-1250 / ORW-1317 (step 5, R1): record every open-texture item of one shown reply through one door; idempotent per `messageId`; each item is validated by the same writer its own door uses. */
+  recordTexture(req: RecordTextureReq): RecordTextureResult;
   /** ORW-407 slice 2: mark an open entry kept, broken or withdrawn with a note (the turn is stored; no relationship number changes). */
   resolveOpenLedger(req: ResolveOpenLedgerReq): RecordOpenLedgerResolutionResult;
   /** ORW-407 slice 2: the still-open entries that matter to those here now (bounded; player-visible fields only). [] before a played game. */
