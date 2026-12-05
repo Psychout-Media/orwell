@@ -8044,6 +8044,16 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-642 (`ORWELL_SEASON_QUIZ`, default ON; `=0` = no question line, byte-identical): a quiz competition asks from the season's own public record. */
   private seasonQuizEnabled = flagDefaultOn("ORWELL_SEASON_QUIZ");
   setSeasonQuizEnabled(on: boolean): void { this.seasonQuizEnabled = on; }
+  /** ORW-644 (`ORWELL_SPEECH_TILT`, default ON; `=0` = no lean, byte-identical): a nominee's plea leans an undecided voter a little toward keeping them. */
+  private speechTiltEnabled = flagDefaultOn("ORWELL_SPEECH_TILT");
+  setSpeechTiltEnabled(on: boolean): void { this.speechTiltEnabled = on; }
+  /** ORW-644: the lean of `nominee`'s plea on `voter`: <= 0, persuasiveness x the voter's susceptibility x the voter's own trust in the nominee, times `speechBase`. No rng. */
+  private speechTiltOf(nominee: EntityId, voter: EntityId): number {
+    if (nominee === voter) return 0;
+    const trust = Math.max(0, Math.min(1, this.rel.edge(voter, nominee).trust));
+    const trustMult = CAMPAIGN.trustFloor + (1 - CAMPAIGN.trustFloor) * trust;
+    return -(DECISION.vote.speechBase * this.influenceOf(nominee).persuasiveness * this.influenceOf(voter).susceptibility * trustMult);
+  }
   setHouseNormsEnabled(on: boolean): void { this.houseNormsEnabled = on; }
   /**
    * 0180: overnight, each houseguest who KNOWS (holds beliefs) that someone broke their word at least `NORMS.threshold` times - to them or to others - shuns that
@@ -14879,6 +14889,7 @@ export class GameSessionAdapter implements GameSession {
       } : {}),
       // ORW-568 / 0181: the voter's (or HOH's) real feeling for the person keeps them. Played games with the bond record only, so a headless sim carries no hook (+0, byte-identical).
       ...(this.bondFeelingsOn() ? { feelingKeepFor: (n: EntityId, v: EntityId) => this.feelingKeepOf(n, v) } : {}),
+      ...(this.speechTiltEnabled && this.live?.playedGame === true && !this.live.spectator ? { speechTiltFor: (n: EntityId, v: EntityId) => this.speechTiltOf(n, v) } : {}), // ORW-644
       ...(this.houseNormsEnabled && this.live?.playedGame === true && this.npcBeliefsEnabled ? { herdFor: (n: EntityId, v: EntityId, fn: readonly [EntityId, EntityId]) => this.herdFor(n, v, fn) } : {}), // 0180 part 2
       ...(this.showmancesEnabled && this.live?.playedGame === true ? { couplePushFor: (t: EntityId, h: EntityId) => this.couplePushFor(t, h) } : {}),
       ...(this.hohCourtOn() ? { standingPushFor: (t: EntityId, h: EntityId) => (t !== h && this.live?.status?.leader === t ? HOH_COURT.standing.leaderTargetPush : 0) } : {}), // ORW-694 B1-9: the house's informal leader is a bigger target // 0207 A2: a pair the HOH reads as a couple is a target

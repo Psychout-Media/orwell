@@ -1416,6 +1416,11 @@ export interface SeasonCtx {
   feelingKeepFor?: (nominee: EntityId, voter: EntityId) => number;
   /** 0180 part 2: the herd's pull on `voter` toward evicting `nominee` (signed), from who they heard is going after each nominee this week. Absent => 0 => byte-identical. */
   herdFor?: (nominee: EntityId, voter: EntityId, fn: readonly [EntityId, EntityId]) => number;
+  /**
+   * ORW-644: the lean of `nominee`'s plea at the ceremony on `voter` (<= 0: toward keeping them; bounded by `DECISION.vote.speechBase`). Read ONLY when the voter is undecided (the two scores within
+   * `DECISION.vote.speechSwing`), so a speech never moves a made-up mind. Absent => 0 => byte-identical. ENGINE-ONLY.
+   */
+  speechTiltFor?: (nominee: EntityId, voter: EntityId) => number;
   /** B4 slice 4: `voter` actually voted `nominee` out - any open assurance they made to `nominee` is broken (resolved + folded by the adapter). */
   assuranceVotedOut?: (voter: EntityId, nominee: EntityId, sealedAmong?: readonly EntityId[]) => void;
   /** ORW-1079: who leads this voter's eviction vote (a puppet-master, else a mentor) and by how much. Absent provider => no term (byte-identical). */
@@ -2665,11 +2670,18 @@ export function voteChoice(
     ctx.herdFor?.(n, voter, fn) ?? 0,
     // 0193 (ORW-623): at four left or fewer, the voter's own "can I beat you?" read. Absent provider => 0 => byte-identical.
     ctx.endgameFor?.(n, voter) ?? 0,
+    // ORW-644: the nominee's plea, filled in below ONLY for an undecided voter (0 here => byte-identical without the hook).
+    0,
     // ORW-1079: the lean toward the leader's pick (a puppet-master's, else a mentor's). Absent => 0 => byte-identical.
     lead !== undefined && leadPick === n ? lead.lean : 0,
   ];
   const v0 = termVals(fn[0]);
   const v1 = termVals(fn[1]);
+  if (ctx.speechTiltFor && Math.abs(sumVals(v0) - sumVals(v1)) <= V.speechSwing) { // ORW-644: only an undecided voter is moved by a speech
+    const at = VOTE_TERM_NAMES.indexOf("speech");
+    v0[at] = ctx.speechTiltFor(fn[0], voter);
+    v1[at] = ctx.speechTiltFor(fn[1], voter);
+  }
   const s0 = sumVals(v0);
   const s1 = sumVals(v1);
   const pick = s0 >= s1 ? fn[0] : fn[1];
@@ -2684,7 +2696,7 @@ export function voteChoice(
 }
 
 /** ORW-305: the vote score's term names, in the order `voteChoice` adds them. */
-export const VOTE_TERM_NAMES = ["threat", "bloc", "pre-show-tie", "campaign", "memory", "mood", "belief", "assurance", "deal", "jury-management", "bond-keep", "hoh-referendum", "agenda", "feeling", "favor", "herd", "endgame", "steer"] as const;
+export const VOTE_TERM_NAMES = ["threat", "bloc", "pre-show-tie", "campaign", "memory", "mood", "belief", "assurance", "deal", "jury-management", "bond-keep", "hoh-referendum", "agenda", "feeling", "favor", "herd", "endgame", "speech", "steer"] as const;
 
 /** Count the eviction votes (NPCs threat-driven; the player's own vote, if any) WITHOUT breaking a tie. */
 function countEvictionVotes(s: LiveSeasonState, ctx: SeasonCtx, playerVote?: EntityId): {

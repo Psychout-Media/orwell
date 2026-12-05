@@ -200,6 +200,8 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_COMP_EFFORT_SHOWN', key: 'compEffortShown', parser: 'defaultOn' },
   // ORW-642 (Ryne 2026-11-17): a quiz competition asks questions from this season's own public record and gives the true answer on each drop. ON; `=0` = no question line, byte-identical.
   { envKey: 'ORWELL_SEASON_QUIZ', key: 'seasonQuiz', parser: 'defaultOn' },
+  // ORW-644 (Ryne 2026-11-17): a nominee's plea at the eviction ceremony leans an UNDECIDED voter a little toward keeping them (small; a campaign is the main lever). ON; `=0` = no speech lean, byte-identical.
+  { envKey: 'ORWELL_SPEECH_TILT', key: 'speechTilt', parser: 'defaultOn' },
   { envKey: 'ORWELL_HOUSE_NORMS', key: 'houseNorms', parser: 'defaultOn' },
   // ORW-654 / 0206: the SELF-GUIDED TOUR - once the player has walked in they explore the house freely, the houseguests mostly gather in the open common area with a few wandering, and the first entry into each room hands the narrator that room's card (the season's own name and look for it). The champagne circle is called after the tour. A played game only. `=0` restores the held premiere.
   { envKey: 'ORWELL_HOUSE_TOUR', key: 'houseTour', parser: 'defaultOn' },
