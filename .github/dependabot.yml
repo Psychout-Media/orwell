@@ -17,6 +17,10 @@ updates:
         versions: [">=2.0.0"]
       - dependency-name: "loguru"
         versions: [">=0.8.0"]
+      # websockets is the game's only live transport and a test pins the exact version in both requirement files; a 17.x move needs a deliberate
+      # two-window live check first, not a bot bump.
+      - dependency-name: "websockets"
+        versions: [">=17.0.0"]
       # recurring-ical-events (via caldav) requires python-dateutil below 3, so 4.0.0 cannot resolve.
       - dependency-name: "python-dateutil"
         versions: [">=3.0.0"]
