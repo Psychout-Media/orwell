@@ -14,6 +14,7 @@ Roles only — no houseguest/player names.
 """
 
 import os
+import re
 
 import pytest
 
@@ -44,8 +45,11 @@ def test_websockets_is_pinned_in_both_requirement_files():
     # Pin EXACTLY in both files so CI == prod (the lock is what deploy installs) and the
     # intent file can't drift to a different version — a bare/range pin would let the two
     # diverge, the CI-vs-prod hazard the requirements.txt header warns about.
-    assert "\nwebsockets==16.0\n" in req, "websockets not pinned to ==16.0 in requirements.txt"
-    assert "\nwebsockets==16.0\n" in lock, "websockets not pinned to ==16.0 in requirements.lock.txt"
+    pin = re.compile(r"^websockets==(\d+(?:\.\d+)*)$", re.M)
+    in_req, in_lock = pin.search(req), pin.search(lock)
+    assert in_req, "websockets not pinned exactly (==) in requirements.txt"
+    assert in_lock, "websockets not pinned exactly (==) in requirements.lock.txt"
+    assert in_req.group(1) == in_lock.group(1), "websockets pins differ between requirements.txt and requirements.lock.txt"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
