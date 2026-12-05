@@ -1971,12 +1971,20 @@ async def record_look_extras(houseguest_id: str, look: dict, user: str | None = 
     return await _call("recordLookExtras", args, user=user)
 
 
-async def record_room_canon(room_id: str, feature: str, user: str | None = None) -> dict:
+async def room_canon_of(room_id: str, user: str | None = None) -> dict:
+    """ORW-1311 (TC-5.1): the room's established details as ``{entries: [{id, text}]}`` (public canon, the same lines the Show Brief lists), so the extraction can name the one a new feature contradicts."""
+    return await _call("roomCanonOf", {"roomId": room_id}, user=user)
+
+
+async def record_room_canon(room_id: str, feature: str, user: str | None = None, contradicts: str | None = None) -> dict:
     """ORW-223 (Showrunner memory, canon ledger v1): write ONE narrated texture feature of a room BACK to the engine as
     append-only canon (``recordRoomCanon``). Sends exactly ``{roomId, feature}``; the engine re-validates the room, the
     120-char cap and the content fence (no events, outcomes, secrets, places, devices, relationships, numbers) and
     answers ``{accepted, reason?, entryId?}``. Vault-free; played games only."""
-    return await _call("recordRoomCanon", {"roomId": room_id, "feature": feature}, user=user)
+    args: dict = {"roomId": room_id, "feature": feature}
+    if contradicts:
+        args["contradicts"] = contradicts  # ORW-1311: the model's proposal (an established detail's id); the engine verifies it and answers contradicts-canon
+    return await _call("recordRoomCanon", args, user=user)
 
 
 #: ORW-1250 (step 5, R2): the message id the engine heard for each user's latest player message (``noteMessage``), kept so the end-of-turn recorder can name the SHOWN reply it belongs to. Memory only; a missing id means "skip".

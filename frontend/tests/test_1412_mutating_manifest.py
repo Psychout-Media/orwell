@@ -90,6 +90,8 @@ READ_ONLY_TOOLS = frozenset({
     "recordProducerProfile",
     # ORW-223: `recordRoomCanon` is an FE-driven write-back of narrated room texture into the canon ledger; the status HUD never renders it.
     "recordRoomCanon",
+    # ORW-1311: `roomCanonOf` is an FE-driven read of the room's established details for the canon extraction; the status HUD never renders it.
+    "roomCanonOf",
     # ORW-1250: `recordTexture` hands a shown reply's open texture (ledger items + room canon) to the engine in one FE-driven call; the status HUD never renders it.
     "recordTexture",
     # ORW-510: `recordNarrationUse` hands a finished turn back for the rolling narration-use record; the status HUD never renders it.
