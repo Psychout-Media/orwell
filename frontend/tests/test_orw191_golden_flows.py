@@ -45,7 +45,10 @@ def _diag(page):
     """What the page and the stub look like at a stall: the outbox, the stream flag, the last bubbles and the stub's own request tail."""
     try:
         pg = page.evaluate(
-            """() => ({online: navigator.onLine, composer: (document.querySelector('#message')||{}).value, stream: !!(window.chatModule && window.chatModule.hasActiveStream && window.chatModule.hasActiveStream()),
+            """() => ({online: navigator.onLine, composer: (document.querySelector('#message')||{}).value, composerDisabled: !!(document.querySelector('#message')||{}).disabled,
+              cs: (() => { const c = window.__orwellChatState; if (!c) return null; return {isStreaming: c.isStreaming, sendInFlight: c._sendInFlight, outbox: (c._sendOutbox||[]).length, awaiting: (c._outboxAwaitingConfirm||[]).length, failed: (c._outboxFailed||[]).length, flushing: c._flushingOutbox}; })(),
+              gate: (() => { try { return window._orwellChatGate ? window._orwellChatGate.blocked() : 'no-gate'; } catch (e) { return 'gate-threw'; } })(),
+              btnMode: (document.querySelector('.send-btn')||{dataset:{}}).dataset.mode, stream: !!(window.chatModule && window.chatModule.hasActiveStream && window.chatModule.hasActiveStream()),
               outbox: Object.keys(sessionStorage).filter(k => /outbox|queue|pending/i.test(k)).map(k => k + '=' + String(sessionStorage.getItem(k)).slice(0, 160)),
               last: Array.from(document.querySelectorAll('#chat-history .msg')).slice(-3).map(e => e.className.replace(/\\s+/g, '.') + ':' + (e.textContent||'').replace(/\\s+/g, ' ').slice(0, 50))})""")
     except Exception as e:  # noqa: BLE001
