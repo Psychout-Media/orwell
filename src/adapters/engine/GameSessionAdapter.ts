@@ -148,6 +148,7 @@ import { decideDealConsent } from "../../engine/dealConsent";
 import { pairFooting } from "../../engine/pairFooting";
 import { withoutDealConsent } from "../../engine/dealPitch";
 import { sameJson } from "../../engine/jsonEqual";
+import { trackLive, LiveExportMissError, LIVE_EXPORT_CHECK_EVERY } from "../../engine/liveTracker";
 import { allianceOfferLine } from "../../engine/allianceOffer";
 import { offerStandsAfterRefusedCounter } from "../../engine/dealCounterStands";
 import { sumVals, whyOption, type WhySink } from "../../engine/decisionWhy";
@@ -1284,7 +1285,17 @@ export class GameSessionAdapter implements GameSession {
   private readonly foldIdempotency = new Map<string, unknown>();
   private static readonly FOLD_IDEMPOTENCY_MAX = 256;
   // The incremental weekly-loop state (0011); null until a game starts.
-  private live: LiveSeasonState | null = null;
+  private liveRaw: LiveSeasonState | null = null;
+  private liveProxy: LiveSeasonState | null = null;
+  /** ORW-1489: the top-level keys of the live loop that may have changed since the last export (see `liveTracker.ts`). */
+  private readonly liveDirty = new Set<string>();
+  private get live(): LiveSeasonState | null { return this.liveProxy; }
+  private set live(v: LiveSeasonState | null) {
+    this.liveRaw = v;
+    this.liveProxy = v ? trackLive(v, this.liveDirty) : null;
+    this.liveCloneCache.clear(); // a replaced loop shares nothing with the last export
+    this.liveDirty.clear();
+  }
   /** Save-on-mutation hook (0030); the registry wires it to persist the user's snapshot. */
   private onPersist?: () => void;
   /**
@@ -7476,7 +7487,7 @@ export class GameSessionAdapter implements GameSession {
       // (JSON round-trip) but shares the unchanged souls' clones by reference, so the export re-clones
       // only the souls touched this turn — not the whole, ever-growing history. See `soulCloneCache`.
       house: this.house ? this.cloneHouse(this.house) : null,
-      live: this.live ? this.cloneLiveShared(this.live) : null,
+      live: this.liveRaw ? this.cloneLiveShared(this.liveRaw) : null,
       deals: this.deals.serialize(),
       // 0171: the append-only favor ledger (accumulates, never thins). Absent when no favor was ever owed => byte-shaped as a pre-0171 save.
       ...(this.favors.all.length ? { favors: this.favors.serialize() } : {}),
@@ -7746,20 +7757,38 @@ export class GameSessionAdapter implements GameSession {
    * (the same contract the soul clones already rely on), so a shared clone is never written to.
    */
   private liveCloneCache = new Map<string, unknown>();
+  private liveExports = 0;
+  /** ORW-1489: keys the periodic self-check found changed-but-unmarked (healed by re-cloning); empty when every writer is tracked. */
+  readonly liveExportFaults: string[] = [];
   private cloneLiveShared<T extends object>(live: T): T {
     const src = live as Record<string, unknown>;
     const out: Record<string, unknown> = {};
     const cache = this.liveCloneCache;
+    const dirty = this.liveDirty;
+    const strict = process.env.ORWELL_LIVE_EXPORT_CHECK === "1";
+    const check = strict || this.liveExports++ % LIVE_EXPORT_CHECK_EVERY === 0;
+    const missed: string[] = [];
     for (const k of Object.keys(src)) {
       const v = src[k];
       const t = typeof v;
       if (t === "string" || t === "boolean" || (t === "number" && Number.isFinite(v as number))) { out[k] = v; continue; }
       const prev = cache.get(k);
-      if (prev !== undefined && sameJson(v, prev)) { out[k] = prev; continue; }
+      if (prev !== undefined) {
+        if (!dirty.has(k)) {
+          // ORW-1489: no writer touched this key since the last export - hand the previous clone out with no walk (the self-check, when due, proves it).
+          if (!check || sameJson(v, prev)) { out[k] = prev; continue; }
+          missed.push(k);
+        } else if (sameJson(v, prev)) { out[k] = prev; continue; }
+      }
       const c = fastClone(v);
       if (c === undefined) { cache.delete(k); continue; } // JSON: an undefined/function value is dropped
       cache.set(k, c);
       out[k] = c;
+    }
+    dirty.clear();
+    if (missed.length) {
+      this.liveExportFaults.push(...missed);
+      if (strict) throw new LiveExportMissError(missed);
     }
     return out as T;
   }
