@@ -23,13 +23,13 @@ import os.path
 from pathlib import Path
 from datetime import datetime, timedelta
 
-from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import Tool, TextContent
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-server = Server("email")
+from mcp_servers._common import build_server  # ORW-1334: the mcp 2.x construction door
+
 EMAIL_SOCKET_TIMEOUT = float(os.environ.get("EMAIL_SOCKET_TIMEOUT", "20"))
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
@@ -1077,7 +1077,6 @@ def _download_attachment(uid, index, folder="INBOX", account=None):
 # ── MCP Tool Registration ──
 
 
-@server.list_tools()
 async def list_tools() -> list[Tool]:
     # The user may have multiple IMAP accounts configured. Every tool accepts an
     # optional `account` param — match by name (e.g. "work"), email address,
@@ -1333,7 +1332,6 @@ async def list_tools() -> list[Tool]:
     ]
 
 
-@server.call_tool()
 async def call_tool(name: str, arguments: dict) -> list[TextContent]:
     try:
         if name == "list_email_accounts":
@@ -1623,6 +1621,9 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
 
 
 # ── Main ──
+
+server = build_server("email", list_tools, call_tool)
+
 
 async def run():
     async with stdio_server() as (read_stream, write_stream):
