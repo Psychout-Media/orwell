@@ -962,8 +962,9 @@ def test_stop_on_a_streaming_reply_keeps_what_was_shown_and_finishing_frees_the_
             page.wait_for_timeout(3000)
             text = " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"])
             assert "slowrun-02" in text, f"Stop wiped the text already shown: {text[-200:]!r}"
-            # ORW-1427: the game's default is "hold until checked", so this reply reached the page whole and was being revealed word by word when Stop was pressed (the run itself had ended): the
-            # saved reply is the full one, so only "what was shown stays" is asserted, not that the stub's stream was cut short.
+            # ORW-1427: the game's default is "hold until checked", so this reply reached the page whole and was being revealed word by word when Stop was pressed (the run had already ended).
+            # The owner-side ruling: Stop shows the REST AT ONCE, the full saved reply, never a half-revealed bubble that differs from the saved transcript.
+            assert "slowrun-59" in text, f"Stop left a half-revealed bubble instead of the full saved reply: {text[-200:]!r}"
             browser.close()
     finally:
         _set_hold(_stack, True)
