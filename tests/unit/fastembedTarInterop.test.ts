@@ -68,52 +68,26 @@ describe("fastembed ↔ tar interop (secure tar kept, fastembed's default import
     expect(atOrAboveFloor(String(override)), `tar override ${String(override)} is below the ${TAR_FLOOR} security floor`).toBe(true);
   });
 
-  it("carries the patch-package machinery: a fastembed patch file + the postinstall hook + patch-package as a RUNTIME dependency", () => {
-    // The patch is what lets tar@7 (ESM-only, no default export) coexist with fastembed's
-    // default import. Without it, the 7.x override crashes warm-up.
-    const patchesDir = resolve(repoRoot, "patches");
-    expect(existsSync(patchesDir), "patches/ directory must exist").toBe(true);
-    // Read the EXACT versioned patch for the installed fastembed (deterministic — a stale
-    // `fastembed*.patch` for a different version must not satisfy this test): the filename is
-    // `fastembed+<version>.patch` where <version> is the pinned dependency.
-    const pkgForVersion = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
-    const feVersion = pkgForVersion.dependencies?.fastembed;
-    const versionedPatch = `fastembed+${feVersion}.patch`;
-    const patchFiles = readdirSync(patchesDir).filter((f) => f.startsWith("fastembed") && f.endsWith(".patch"));
-    expect(patchFiles, `the versioned patch ${versionedPatch} must exist for the pinned fastembed@${feVersion}`)
-      .toContain(versionedPatch);
-
-    const patch = readFileSync(resolve(patchesDir, versionedPatch), "utf8");
-    // BOTH runtime paths must be patched so neither regresses unnoticed:
-    //  - ESM (`lib/esm/fastembed.js`): the default import → a namespace import.
-    expect(patch, "ESM path: default tar import → namespace import").toMatch(/import \* as tar from "tar"/);
-    //  - CJS (`lib/cjs/fastembed.js`): the `__importDefault(require("tar"))` → `{ default: require("tar") }`
-    //    shim, so tar@7's named exports resolve under the CommonJS build too.
-    expect(patch, "CJS path: require('tar') rebound to tar@7's named exports")
-      .toMatch(/\{ default: require\("tar"\) \}/);
-
+  it("needs no patch: the pinned fastembed's builds import no tar at all, and no fastembed patch is carried (ORW-1464 sibling: fastembed 2.1.1)", () => {
+    // fastembed@2.1.0 did `import tar from "tar"` and a patch (patches/fastembed+2.1.0.patch) rebound it to tar's named exports. 2.1.1 dropped tar from its builds and its dependencies, so a
+    // patch for it would not apply (patch-package fails `npm ci`). If a later fastembed brings the default import back, this test fails and a patch for THAT version is the fix.
+    const feRoot = resolve(repoRoot, "node_modules", "fastembed");
     const pkg = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
-    expect(pkg.scripts?.postinstall, "postinstall must run patch-package").toMatch(/patch-package/);
-    // patch-package MUST be a RUNTIME dependency, not a devDependency (Greptile #1600 P1): the
-    // deploy runs `npm ci` then `npm prune --omit=dev`, and any `--omit=dev` install path still
-    // runs the root `postinstall` — if patch-package were dev-only it would be pruned/absent and
-    // `postinstall: patch-package` would fail, so the fastembed patch would never apply in prod.
-    expect(pkg.dependencies?.["patch-package"], "patch-package must be a runtime dependency").toBeTruthy();
-    expect(pkg.devDependencies?.["patch-package"], "patch-package must NOT be a devDependency").toBeFalsy();
+    expect(pkg.dependencies?.fastembed, "fastembed pinned to the 2.1.x line this test was written for").toMatch(/^2\.1\./);
+    const fe = JSON.parse(readFileSync(resolve(feRoot, "package.json"), "utf8"));
+    expect(Object.keys(fe.dependencies ?? {}), "fastembed declares no tar dependency").not.toContain("tar");
+    for (const f of ["lib/cjs/fastembed.js", "lib/esm/fastembed.js"]) {
+      expect(readFileSync(resolve(feRoot, f), "utf8"), `${f} imports no tar`).not.toMatch(/(?:from|require\()\s*["']tar["']/);
+    }
+    const patchesDir = resolve(repoRoot, "patches");
+    const carried = existsSync(patchesDir) ? readdirSync(patchesDir).filter((f) => f.startsWith("fastembed") && f.endsWith(".patch")) : [];
+    expect(carried, "no stale fastembed patch (one for another version fails patch-package at install)").toEqual([]);
   });
 
-  it("resolves fastembed's tar to a secure build that exposes the extract API fastembed calls", () => {
-    const tarPkg = fastembedResolvedTarPkg();
-    expect(atOrAboveFloor(tarPkg.version), `fastembed resolved tar@${tarPkg.version}, below the ${TAR_FLOOR} security floor`).toBe(true);
-
-    // The named `x`/`extract` API fastembed's patched `import * as tar` binds to must exist.
-    const reqFromRepo = createRequire(resolve(repoRoot, "package.json"));
-    const feMain = reqFromRepo.resolve("fastembed");
-    const marker = `${sep}fastembed${sep}`;
-    const feRoot = feMain.slice(0, feMain.indexOf(marker) + marker.length - 1);
-    const reqFromFastembed = createRequire(resolve(feRoot, "package.json"));
-    const tar = reqFromFastembed("tar") as Record<string, unknown>;
-    expect(typeof tar.x === "function" || typeof tar.extract === "function").toBe(true);
+  it("no tar below the security floor is in the install tree (with fastembed 2.1.1 there may be none at all)", () => {
+    const lock = JSON.parse(readFileSync(resolve(repoRoot, "package-lock.json"), "utf8")) as { packages: Record<string, { version?: string }> };
+    const tars = Object.entries(lock.packages).filter(([k]) => k === "node_modules/tar" || k.endsWith("/node_modules/tar"));
+    for (const [k, v] of tars) expect(atOrAboveFloor(String(v.version)), `${k} is tar@${v.version}, below the ${TAR_FLOOR} security floor`).toBe(true);
   });
 
   it("imports fastembed's ESM entry without the tar 'no default export' error under the pinned tar (the exact prod break)", async () => {
