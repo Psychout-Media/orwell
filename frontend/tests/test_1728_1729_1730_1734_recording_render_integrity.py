@@ -142,7 +142,7 @@ def _drive(monkeypatch, extraction_json, last_user="Let's talk strategy with npc
         return extraction_json
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
         captured["record_called"] = True
         captured["with_ids"] = with_ids
         captured["content"] = content
@@ -572,7 +572,9 @@ def _drive_staged(monkeypatch, extraction_json, owner="owner", session_id="sess-
         return extraction_json
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
+        if kind is None and consequence is None:
+            return {"recorded": True, "beatSeq": 2, "eventId": "evt-display"}  # ORW-1314: the scene event recorded at display carries no fold; only a fold counts as a commit here
         captured["record_called"] = True
         captured["with_ids"] = with_ids
         captured["content"] = content
@@ -662,7 +664,7 @@ def test_settle_reuses_the_stage_time_idempotency_key(monkeypatch):
     _ok2, cap = ok, {}
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
         cap["idempotency_key"] = idempotency_key
         return {"recorded": True, "beatSeq": 3}
 
@@ -729,7 +731,7 @@ def test_settle_failure_then_a_new_turn_stage_settles_both_in_order(monkeypatch)
     applied = []
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
         applied.append((content, idempotency_key))
         return {"recorded": True, "beatSeq": 4 + len(applied)}
 
@@ -863,7 +865,7 @@ def test_truncate_from_the_newest_row_only_leaves_the_older_fold_to_settle(monke
     applied = []
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
         applied.append(content)
         return {"recorded": True, "beatSeq": 9}
 
@@ -1183,7 +1185,7 @@ def test_truncate_negative_keep_count_rejected_before_touching_anything(monkeypa
     applied = []
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
         applied.append(content)
         return {"recorded": True, "beatSeq": 9}
 

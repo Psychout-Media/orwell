@@ -1347,7 +1347,7 @@ def witness_set_for(initiator, with_ids) -> tuple:
     return witness, dropped
 
 
-async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, pact: dict | None = None, user: str | None = None) -> dict:
+async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, pact: dict | None = None, fold_onto: str | None = None, user: str | None = None) -> dict:
     """Record a player-present scene as an engine event (player-witnessed → the player's
     knowledge, never the Vault). An optional `kind` folds the hidden relationship impact (0023);
     an optional Vault-free `consequence` descriptor (ADR 0005) lets the caller PROPOSE which
@@ -1384,6 +1384,8 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
         req["expectedBeatSeq"] = expected_beat_seq
     if idempotency_key is not None:
         req["idempotencyKey"] = idempotency_key
+    if isinstance(fold_onto, str) and fold_onto:  # ORW-1314: the fold lands on the scene event already recorded at display (no second event)
+        req["foldOnto"] = fold_onto
     # Phase 2 (duration-based clock): the LLM's proposal for how long this scene FELT, in in-game minutes.
     # The engine clamps it and advances the day clock by that bounded duration (pacing-only; clock-gated).
     # Guard finite + bounded (mirrors the auto-record belt): a NON-FINITE proposal (`float('inf')`/nan,
