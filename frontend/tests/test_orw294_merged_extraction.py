@@ -226,7 +226,13 @@ def _reset_state(monkeypatch):
             d.clear()
     monkeypatch.delenv("ORWELL_MERGED_EXTRACTION", raising=False)
     monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
+    # ORW-1503: the act-first stash is process-global (keyed by owner, 180s TTL). A sibling test in the same xdist worker that stashed an act-first
+    # outcome for this owner and never took it made THIS turn consume it: the act-first round recorded the scene, the scene belt stood down ("belt-want-record
+    # skip") and the expected scene extraction call never happened. Start (and leave) every test with no stash.
+    _af = importlib.import_module("src.act_first")
+    _af._STASH.clear()
     yield
+    _af._STASH.clear()
 
 
 def _drive(monkeypatch, replies, owner="u"):
