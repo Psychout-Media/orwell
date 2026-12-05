@@ -182,6 +182,10 @@ def get_status(session_id: str) -> Optional[str]:
     return r.status if r else None
 
 
+# ORW-1427: seconds a chained game turn may wait on its predecessor before the QUEUE-WAIT marker is logged.
+QUEUE_WAIT_MARK_SECONDS = 60.0
+
+
 async def _drain(session_id: str, agen: AsyncGenerator[str, None],
                  prev_task: Optional[asyncio.Task] = None, run: Optional["_Run"] = None) -> None:
     """Pull every event from the wrapped generator into the run buffer, fanning
@@ -202,7 +206,13 @@ async def _drain(session_id: str, agen: AsyncGenerator[str, None],
     if prev_task is not None and not prev_task.done():
         _t0 = time.monotonic()
         try:
-            await asyncio.wait({prev_task})
+            # ORW-1427: a game turn chained behind a run that does not end is the one shape that could hold a real player's turn. Wait in two legs so a long wait is NAMED while it is still
+            # happening (one marker line, grep `[agent-run] QUEUE-WAIT`), not only after the fact. The wait itself is unchanged: no deadline is added here.
+            _done, _pending = await asyncio.wait({prev_task}, timeout=QUEUE_WAIT_MARK_SECONDS)
+            if _pending:
+                logger.warning("[agent-run] QUEUE-WAIT run %s on %s has waited more than %.0f s behind the previous turn (still running; no deadline)",
+                               run.run_id, session_id, QUEUE_WAIT_MARK_SECONDS)
+                await asyncio.wait({prev_task})
         except asyncio.CancelledError:
             raise            # our own cancellation — propagate
         except Exception:
