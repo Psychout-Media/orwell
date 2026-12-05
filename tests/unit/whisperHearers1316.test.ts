@@ -26,13 +26,12 @@ function room(): { g: GameSessionAdapter; speaker: EntityId; addressee: EntityId
 const line = (speaker: string, to: string, extra: Record<string, unknown> = {}) => ({ text: "I will keep your name off the block", speaker, addressedTo: [to], kind: "promise", ...extra });
 
 describe("a line said aside is heard only by those it names (TC-5.6)", () => {
-  it("a whisper to one houseguest records the speaker and the addressee, not the bystander or the player", () => {
+  it("a whisper to one houseguest records the speaker and the addressee among the cast, never the bystander (the player stays: the ledger holds only what the player saw)", () => {
     const { g, speaker, addressee, bystander } = room();
     expect(g.recordOpenLedger(line(speaker, addressee, { discreet: true }) as never)).toMatchObject({ accepted: true });
     const w = (g as unknown as Priv).openLedger.entries[0]!.witnesses;
-    expect([...w].sort()).toEqual([speaker, addressee].sort());
+    expect([...w].sort()).toEqual([speaker, addressee, "player"].sort());
     expect(w).not.toContain(bystander);
-    expect(w).not.toContain(PLAYER);
   });
 
   it("a whisper to the player is heard by the speaker and the player only", () => {
