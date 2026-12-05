@@ -362,7 +362,7 @@ uvicorn==0.55.0
     #   mcp
 wassima==2.1.5
     # via niquests
-websockets==16.0
+websockets==17.4
     # via -r requirements.txt
 x-wr-timezone==2.0.1
     # via recurring-ical-events
