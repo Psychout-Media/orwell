@@ -1458,12 +1458,26 @@ def _ensure_signature(prompt: str, card: Optional[dict]) -> str:
     return f"{prompt.rstrip()} {sentence}"
 
 
+def _ensure_on_camera(prompt: str, card: Optional[dict]) -> str:
+    """ORW-1469: the card's `physicalCharacteristics.onCamera` line (how they come across on camera) reaches the writer of a brief, but the floor prompt (no brief) drops it when the person was dealt with a cast plan.
+    When the card has one and the prompt does not already say it, add it once, in the card's own words with the person's name scrubbed, before the light sentence."""
+    phys = (card or {}).get("physicalCharacteristics") if isinstance((card or {}).get("physicalCharacteristics"), dict) else {}
+    line = _scrub(phys.get("onCamera") or "", str((card or {}).get("name") or ""))
+    line = re.sub(r"\s+", " ", line).strip().rstrip(".")[:200]
+    if not line or not isinstance(prompt, str) or line.lower() in prompt.lower():
+        return prompt
+    sentence = f"On camera: {line}."
+    if " Light: " in prompt:
+        return prompt.replace(" Light: ", f" {sentence} Light: ", 1)
+    return f"{prompt.rstrip()} {sentence}"
+
+
 def final_prompt(floor_prompt: str, brief: Optional[dict], anchors: Optional[dict], card: Optional[dict] = None) -> str:
     """The brief when there is one, else the floor with this person's anchored light. Either way the card's presentation is stated outright."""
     if brief:
         out = _insert_body(compose_prompt(floor_prompt, brief, proper_words(card)), body_sentence((anchors or {}).get("body"), card))
     else:
-        out = floor_with_anchors(floor_prompt, anchors, card)
+        out = _ensure_on_camera(floor_with_anchors(floor_prompt, anchors, card), card)
     from src.orwell_prompt_check import guard_text  # ORW-1476: the final photo prompt, checked against itself before it goes to the image model
     return guard_text(_insert_presentation(_ensure_signature(out, card), presentation_sentence(card)), "photo-prompt")
 
