@@ -273,7 +273,7 @@ pyyaml==6.0.4
     #   caldav
     #   chromadb-client
     #   huggingface-hub
-qh3==1.9.2
+qh3==2.1.0
     # via urllib3-future
 qrcode[pil]==8.2
     # via -r requirements.txt
