@@ -50,6 +50,7 @@ def test_websockets_is_pinned_in_both_requirement_files():
     assert in_req, "websockets not pinned exactly (==) in requirements.txt"
     assert in_lock, "websockets not pinned exactly (==) in requirements.lock.txt"
     assert in_req.group(1) == in_lock.group(1), "websockets pins differ between requirements.txt and requirements.lock.txt"
+    assert in_req.group(1).split(".")[0] == "16", f"websockets major version must stay 16 (got {in_req.group(1)}); move it on purpose, with the plumbing checked"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
