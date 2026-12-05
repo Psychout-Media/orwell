@@ -30,9 +30,8 @@ describe("never two approaches in a row without a player message (TC-6.2)", () =
     expect(calls, "every call site of desireApproach").toHaveLength(2);
   });
 
-  it("the picker refuses a second approach on the same player turn, and a real approach marks the turn", () => {
-    const i = SRC.indexOf("private desireApproach(");
-    expect(SRC.slice(i, i + 3000)).toContain("this.approachTurn === this.playerTurnNo) return null");
+  it("a wait does not raise a second approach on a player turn that already had one, and a real approach marks the turn", () => {
+    expect(SRC).toContain("this.approachTurn === this.playerTurnNo) ? this.desireApproach(awakeNpcs())");
     expect(SRC).toContain("this.approachTurn = this.playerTurnNo;");
   });
 
