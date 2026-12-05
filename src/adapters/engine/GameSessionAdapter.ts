@@ -8038,6 +8038,9 @@ export class GameSessionAdapter implements GameSession {
 
   /** 0180 (Theme 3 slice 12, part 1): house norms (`ORWELL_HOUSE_NORMS`, default ON; `=0` = no shunning, byte-identical). Played games with beliefs only. */
   private houseNormsEnabled = flagDefaultOn("ORWELL_HOUSE_NORMS");
+  /** ORW-655 (`ORWELL_COMP_EFFORT_SHOWN`, default ON; `=0` = no effort line, byte-identical): the seen effort is told as behaviour on a competition's drop beats. */
+  private compEffortShown = flagDefaultOn("ORWELL_COMP_EFFORT_SHOWN");
+  setCompEffortShown(on: boolean): void { this.compEffortShown = on; }
   setHouseNormsEnabled(on: boolean): void { this.houseNormsEnabled = on; }
   /**
    * 0180: overnight, each houseguest who KNOWS (holds beliefs) that someone broke their word at least `NORMS.threshold` times - to them or to others - shuns that
@@ -14920,6 +14923,7 @@ export class GameSessionAdapter implements GameSession {
       // 0006b: NPCs carry a derived competition intent — present ONLY when enabled (off in the calibration
       // harness ⇒ absent ⇒ every NPC competes ⇒ byte-identical). Live-only strategic throw/play-safe.
       // ORW-269: visible comp effort - a game a person is playing only (headless ctx has no hook => no tally => byte-identical).
+      ...(this.live?.playedGame === true && this.compEffortShown ? { showCompEffort: true } : {}), // ORW-655
       ...(this.live?.playedGame === true ? { compEffortFor: (id: EntityId, comp: "hoh-competition" | "veto-competition", round: number, approach?: string) => this.compEffortSeen(id, comp, round, approach) } : {}),
       ...(this.compIntentEnabled ? { compIntentOf: (id: EntityId, field: readonly EntityId[]) => this.deriveCompIntent(id, field) } : {}),
       // 0110: fold the eviction jury grudge on the evictee's DEDUCED belief (process of elimination) —
@@ -22578,7 +22582,11 @@ export class GameSessionAdapter implements GameSession {
    * side stream (never the shared rng), where an NPC who swore to throw is likelier to be seen fighting hard the weaker their bond to the promisee. Observability only - the outcome is already fixed.
    */
   private compEffortSeen(id: EntityId, comp: string, round: number, approach?: string): CompEffort {
-    if (id === PLAYER) return approach === "throw" ? "light" : approach === "play-safe" ? "steady" : "all-out";
+    if (id === PLAYER) {
+      // ORW-655: a player who throws shows it unless they can act: a keyed roll under their own persuasiveness hides it as steady (the same acting idea as the HOH room). Only with the effort shown; observability only.
+      if (approach === "throw" && this.compEffortShown && new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:comp-effort-hide:${this.live?.week ?? 0}:${comp}:${round}`)).next() < this.influenceOf(PLAYER).persuasiveness) return "steady";
+      return approach === "throw" ? "light" : approach === "play-safe" ? "steady" : "all-out";
+    }
     const promised = this.deals.open().find((d) => d.kind === "comp-throw" && d.condition.promisors.includes(id));
     const hardChance = promised
       ? COMP_EFFORT.promisorHardFloor + COMP_EFFORT.promisorHardSpan * (1 - Math.min(1, Math.max(0, this.rel.bondStrength(id, promised.condition.protect))))

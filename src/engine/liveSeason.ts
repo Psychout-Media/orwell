@@ -1352,6 +1352,8 @@ export interface SeasonCtx {
    * ORW-269 - how hard `id` is SEEN to fight in `round` of the current staged comp. Supplied only for a game a person is playing; drawn on a dedicated side stream by the adapter. Omitted => no tally kept
    * (headless sims byte-identical). Observability only: the winner and the drop order are already fixed.
    */
+  /** ORW-655: tell the effort a witness SAW in each round as behaviour on the drop beat (words only, never a number). Absent => no line, byte-identical. ENGINE-ONLY switch. */
+  showCompEffort?: boolean;
   compEffortFor?: (id: EntityId, comp: "hoh-competition" | "veto-competition", round: number, playerApproach?: string) => CompEffort;
   /** B29 (ORWELL_TELL_REACTIONS): the holder's small, decaying exploit tilt toward `subject`, whom they saw visibly rattled. Absent => 0, byte-identical. */
   moodTiltFor?: (subject: EntityId, holder: EntityId) => number;
@@ -1881,6 +1883,20 @@ function eliminationContent(dropped: readonly EntityId[], stillInCount: number, 
     : `${dropped.join(", ")} ${verb.many}; ${stillInCount} remain`;
 }
 
+/**
+ * ORW-655 (Ryne 2026-11-18, "4 sounds great"): the effort a witness could SEE this round, as behaviour on the drop beat - who fought it out, who went down without a fight. Words only (no number, no band name);
+ * the effort is the ORW-269 seen-effort draw, so a skilled thrower who hides it simply reads as steady and says nothing. At most two lines, in drop order. Presentation: no rng, no fold; the outcome is already fixed.
+ */
+export function effortLines(dropped: readonly EntityId[], seen: Readonly<Record<EntityId, CompEffort>>): string {
+  const out: string[] = [];
+  for (const id of dropped) {
+    if (out.length >= 2) break;
+    if (seen[id] === "all-out") out.push(`${id} fights it out to the last`);
+    else if (seen[id] === "light") out.push(`${id} goes down without much of a fight, and it looks a little too easy`);
+  }
+  return out.length ? `. ${out.join("; ")}` : "";
+}
+
 function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | null {
   const c = s.competition!;
   // The crowned winner stands alone — crown them.
@@ -1890,13 +1906,16 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
   // (the outcome is already fixed), so we no longer pause to re-ask the player each round (PO review
   // 2026-06-28: the per-round ask was non-binding flavor that only added taps it could never change).
   // The reveals now play out as drama without interrupting the player for a choice that cannot matter.
+  const seenThisRound: Record<EntityId, CompEffort> = {};
   if (ctx.compEffortFor) { // ORW-269: tally what a witness could see this round, for everyone still in (no rng here; the hook owns its side stream)
     if (s.compIntent && !c.playerApproach) c.playerApproach = s.compIntent as "compete" | "throw" | "play-safe";
     const tally = (c.effort ??= {});
     for (const id of c.stillIn) {
       const t = (tally[id] ??= { rounds: 0, hard: 0 });
       t.rounds += 1;
-      if (ctx.compEffortFor(id, c.comp, c.round, c.playerApproach) === "all-out") t.hard += 1;
+      const seen = ctx.compEffortFor(id, c.comp, c.round, c.playerApproach);
+      seenThisRound[id] = seen;
+      if (seen === "all-out") t.hard += 1;
     }
   }
   s.compIntent = undefined; // round 1's committed approach is consumed on the first reveal, then cleared
@@ -1930,6 +1949,7 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
   // clashing with the model's own richer prose for the SAME drop — #1400's precedence rule: authored
   // fiction is never displaced) and the layer is on.
   const wipeout = authored ? undefined : wipeoutContentFor(c, droppedThisRound);
+  const effortSaid = authored || !ctx.showCompEffort ? "" : effortLines(droppedThisRound, seenThisRound); // ORW-655
   // C1 (#1788, P1 fixes — PR #1831 review, both leaks): record the reveal into the season-spanning,
   // monotonic history ONLY when the failure-style text actually RIDES the emitted beat below.
   // INVARIANT: wipeoutHistory ⊆ AIRED reel moments. Two paths previously violated it:
@@ -1954,7 +1974,7 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
     // `comp-elimination` falls through every commit side-effect switch (no fold, no soul inflection, no
     // confessional, no rng) — so a reveal is inert to the game state, keeping the trajectory unchanged.
     beat: "comp-elimination",
-    content: authored ?? (wipeout ? `${template}. ${wipeout}` : template),
+    content: (authored ?? (wipeout ? `${template}. ${wipeout}` : template)) + effortSaid,
     participants: [...droppedThisRound, ...c.stillIn],
   };
   if (!crowning) return dropEvent;
