@@ -683,6 +683,14 @@ def without_felt_minutes_text(text: str) -> str:
     return _FELT_MINUTES_SENTENCE.sub("", _FELT_MINUTES_FIELD.sub("", text))
 
 
+def record_texture_enabled() -> bool:
+    """ORW-1250 (turn-contract step 5, R2): the end-of-turn recorder that hands a shown reply's open texture (ledger items and room canon) to the engine's `recordTexture` door in ONE call. OFF by default, so shipping it changes nothing;
+    ``ORWELL_RECORD_TEXTURE=1|true|yes|on`` turns it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read per call so an operator can flip it without a restart."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_RECORD_TEXTURE", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
 def game_build_enabled() -> bool:
     """The game build is ON by default for this product. ORWELL_GAME_BUILD=0 (or the
     deprecated BBAI_GAME_BUILD fallback) turns it off to expose the full workspace for

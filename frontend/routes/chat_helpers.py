@@ -11137,6 +11137,7 @@ async def note_player_message(client_msg_id, user, session_id=None, tether_ids=N
         import uuid
         from src import orwell_engine
         _mid = client_msg_id or f"srv-{uuid.uuid4().hex}"
+        orwell_engine.stash_noted_message_id(user, _mid)  # ORW-1250 R2: the end-of-turn recorder names the shown reply by this id
         _tether_ids = []
         try:  # ORW-1159: the houseguests of a scene fold still staged from the last reply are in the conversation: tell the engine BEFORE it steps this message's tick
             from src import fold_ledger as _fl_tether

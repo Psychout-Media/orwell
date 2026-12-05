@@ -493,6 +493,7 @@ ENGINE_STASHES = (  # cleared (empty = a fresh process)
     "_PLAYER_LINE",         # ORW-1336: the player line per user (rides getMomentPrompt)
     "_ZONE_AWARE_NEXT",     # ORW-1357: users whose next noteMessage is zone-aware (a set)
     "_ENGINE_FLAGS",        # 0121 R2: the health-probe flag cache (empty = every flag at its default, as before the first probe)
+    "_NOTED_MESSAGE_ID",    # ORW-1250: the message id the engine heard per user (names the shown reply for the texture recorder)
     "_LAST_PENDING",        # the last pending reply per user
 )
 ENGINE_COUNTERS = {  # reset to their start value (clearing would drop the key the code reads)
