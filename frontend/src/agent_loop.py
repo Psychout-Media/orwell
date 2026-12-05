@@ -2571,6 +2571,17 @@ def _note_belt_attempt(belt: str) -> None:
         pass
 
 
+def _note_belt_refused(belt: str) -> None:
+    """ORW-1073: the belt's extraction found something and the ENGINE refused it (a miss the engine caused, apart from "found nothing"). Name only. Never raises."""
+    try:
+        if _BELT_EXTRACT_ONLY.get():
+            return
+        from src import orwell_sync_ledger as _led
+        _led.note_belt_refused(belt)
+    except Exception:  # failsoft-ok: telemetry must never hurt the turn
+        pass
+
+
 def _note_belt(owner, belt: str, n: int = 1) -> None:
     """Gap #3 belt-fire telemetry: count a guardrail-belt firing in the Vault-free sync ledger
     (`orwell_sync_ledger.note_belt` — names + counts only, drained into the next recorded
@@ -6832,6 +6843,8 @@ async def _auto_answer_deal_offer(last_user, narration, owner, endpoint_url, mod
         res = await _backfill_with_cas(owner, _oe.submit_decision, {"kind": "deal-offer", "vote": ans},
                                        user=owner, defer_fold=True)
         if not isinstance(res, dict) or res.get("error") or res.get("refused") is True:
+            if isinstance(res, dict) and (res.get("error") or res.get("refused") is True):
+                _note_belt_refused("auto-answer-deal-offer")  # ORW-1073
             return False
         logger.info(f"[orwell] auto-answered deal offer ({ans}) user={owner}")
         return True
@@ -7448,6 +7461,7 @@ async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, 
             return False
         _exposed = bool(res.get("exposed")) if isinstance(res, dict) else False
         if isinstance(res, dict) and res.get("refused"):
+            _note_belt_refused("auto-expose-secret")  # ORW-1073
             logger.info(f"[orwell] auto-expose {fact_id}: the engine refused ({res.get('refused')}) - nothing recorded user={owner}")
             return False  # success-gated (ORW-835): a typed refusal recorded nothing, so it is never a fired belt
         logger.info(f"[orwell] auto-exposed secret (factId={fact_id}, exposed={_exposed}) user={owner}")
@@ -7558,6 +7572,7 @@ async def _auto_trade_secret(narration, last_user, house, endpoint_url, model, h
             return False
         _accepted = bool(res.get("accepted")) if isinstance(res, dict) else False
         if isinstance(res, dict) and res.get("refused") and res.get("refused") != "declined":
+            _note_belt_refused("auto-trade-secret")  # ORW-1073
             logger.info(f"[orwell] auto-trade {fact_id}: the engine refused ({res.get('refused')}) - nothing recorded user={owner}")
             return False  # success-gated (ORW-835): only a typed refusal that recorded nothing; a recipient who `declined` was adjudicated
         logger.info(f"[orwell] auto-traded secret (factId={fact_id}, to={to_npc_id}, "

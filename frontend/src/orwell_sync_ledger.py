@@ -864,6 +864,8 @@ def note_guard_sample(user: str | None, guard: Any, reason: Any, sentences: Any 
 # names and counts only. A belt counted only as applied (a steer drained, a forced advance) simply has no attempts row.
 _BELT_ATTEMPTS: dict[str, int] = {}
 _BELT_APPLIED: dict[str, int] = {}
+# ORW-1073: of a belt's misses, how many the ENGINE refused (the extraction found something and the engine said no), apart from "the extraction found nothing".
+_BELT_REFUSED: dict[str, int] = {}
 
 
 def note_belt_attempt(name: Any) -> None:
@@ -877,6 +879,17 @@ def note_belt_attempt(name: Any) -> None:
         pass
 
 
+def note_belt_refused(name: Any) -> None:
+    """ORW-1073: count one belt attempt whose extraction found something and the engine refused it. Bounded; never raises."""
+    try:
+        n = str(name).strip()[:_MAX_NAME_LEN]
+        with _LOCK:
+            if n and (n in _BELT_REFUSED or len(_BELT_REFUSED) < _MAX_STEER_NAMES):
+                _BELT_REFUSED[n] = _BELT_REFUSED.get(n, 0) + 1
+    except Exception:  # pragma: no cover
+        pass
+
+
 def get_guard_samples(limit: int = 50) -> list[dict]:
     """ORW-1061: the newest guard drops (at most ``limit``), newest last."""
     with _LOCK:
@@ -884,12 +897,14 @@ def get_guard_samples(limit: int = 50) -> list[dict]:
 
 
 def get_belt_precision() -> dict[str, dict[str, int]]:
-    """ORW-1042: ``{belt: {attempts, applied, missed}}`` for every belt that counts attempts (missed = attempts - applied, never below 0)."""
+    """ORW-1042: ``{belt: {attempts, applied, missed, refused, foundNothing}}`` for every belt that counts attempts (missed = attempts - applied, never below 0)."""
     with _LOCK:
         out = {}
         for n, a in _BELT_ATTEMPTS.items():
             ap = _BELT_APPLIED.get(n, 0)
-            out[n] = {"attempts": a, "applied": ap, "missed": max(0, a - ap)}
+            missed = max(0, a - ap)
+            ref = min(missed, _BELT_REFUSED.get(n, 0))   # ORW-1073: a refusal is a miss the engine caused; the rest found nothing
+            out[n] = {"attempts": a, "applied": ap, "missed": missed, "refused": ref, "foundNothing": missed - ref}
         return out
 
 
