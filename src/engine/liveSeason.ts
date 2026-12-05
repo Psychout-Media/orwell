@@ -1,3 +1,4 @@
+import { seasonQuizFacts, quizFactForRound, quizLine } from "./seasonQuiz";
 import type { Agenda } from "./agenda";
 import { termsFromWhy, reasonGoalOf, softStackSigned, type StatedReasonRecord, type GoalPull, type RealReason, type StatedReason, type DecisionKind } from "./agendaDecisions";
 import type { EntityId } from "../domain/ids";
@@ -1354,6 +1355,8 @@ export interface SeasonCtx {
    */
   /** ORW-655: tell the effort a witness SAW in each round as behaviour on the drop beat (words only, never a number). Absent => no line, byte-identical. ENGINE-ONLY switch. */
   showCompEffort?: boolean;
+  /** ORW-642: a quiz competition's drop beats ask a question from the season's own public record and give its true answer. Absent => no line, byte-identical. ENGINE-ONLY switch. */
+  seasonQuiz?: boolean;
   compEffortFor?: (id: EntityId, comp: "hoh-competition" | "veto-competition", round: number, playerApproach?: string) => CompEffort;
   /** B29 (ORWELL_TELL_REACTIONS): the holder's small, decaying exploit tilt toward `subject`, whom they saw visibly rattled. Absent => 0, byte-identical. */
   moodTiltFor?: (subject: EntityId, holder: EntityId) => number;
@@ -1950,6 +1953,8 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
   // fiction is never displaced) and the layer is on.
   const wipeout = authored ? undefined : wipeoutContentFor(c, droppedThisRound);
   const effortSaid = authored || !ctx.showCompEffort ? "" : effortLines(droppedThisRound, seenThisRound); // ORW-655
+  const quizFact = ctx.seasonQuiz && competitionDefFor(s, c)?.format === "quiz" ? quizFactForRound(seasonQuizFacts(s.weekDigests, s.week), s.week, c.round) : undefined; // ORW-642
+  const quizSaid = quizFact ? quizLine(quizFact) : ""; // also after authored fiction: the question and its true answer are the season record, never invented
   // C1 (#1788, P1 fixes — PR #1831 review, both leaks): record the reveal into the season-spanning,
   // monotonic history ONLY when the failure-style text actually RIDES the emitted beat below.
   // INVARIANT: wipeoutHistory ⊆ AIRED reel moments. Two paths previously violated it:
@@ -1974,7 +1979,7 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
     // `comp-elimination` falls through every commit side-effect switch (no fold, no soul inflection, no
     // confessional, no rng) — so a reveal is inert to the game state, keeping the trajectory unchanged.
     beat: "comp-elimination",
-    content: (authored ?? (wipeout ? `${template}. ${wipeout}` : template)) + effortSaid,
+    content: (authored ?? (wipeout ? `${template}. ${wipeout}` : template)) + effortSaid + quizSaid,
     participants: [...droppedThisRound, ...c.stillIn],
   };
   if (!crowning) return dropEvent;

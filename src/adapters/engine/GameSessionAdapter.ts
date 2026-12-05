@@ -8041,6 +8041,9 @@ export class GameSessionAdapter implements GameSession {
   /** ORW-655 (`ORWELL_COMP_EFFORT_SHOWN`, default ON; `=0` = no effort line, byte-identical): the seen effort is told as behaviour on a competition's drop beats. */
   private compEffortShown = flagDefaultOn("ORWELL_COMP_EFFORT_SHOWN");
   setCompEffortShown(on: boolean): void { this.compEffortShown = on; }
+  /** ORW-642 (`ORWELL_SEASON_QUIZ`, default ON; `=0` = no question line, byte-identical): a quiz competition asks from the season's own public record. */
+  private seasonQuizEnabled = flagDefaultOn("ORWELL_SEASON_QUIZ");
+  setSeasonQuizEnabled(on: boolean): void { this.seasonQuizEnabled = on; }
   setHouseNormsEnabled(on: boolean): void { this.houseNormsEnabled = on; }
   /**
    * 0180: overnight, each houseguest who KNOWS (holds beliefs) that someone broke their word at least `NORMS.threshold` times - to them or to others - shuns that
@@ -14924,6 +14927,7 @@ export class GameSessionAdapter implements GameSession {
       // harness ⇒ absent ⇒ every NPC competes ⇒ byte-identical). Live-only strategic throw/play-safe.
       // ORW-269: visible comp effort - a game a person is playing only (headless ctx has no hook => no tally => byte-identical).
       ...(this.live?.playedGame === true && this.compEffortShown ? { showCompEffort: true } : {}), // ORW-655
+      ...(this.live?.playedGame === true && this.seasonQuizEnabled ? { seasonQuiz: true } : {}), // ORW-642
       ...(this.live?.playedGame === true ? { compEffortFor: (id: EntityId, comp: "hoh-competition" | "veto-competition", round: number, approach?: string) => this.compEffortSeen(id, comp, round, approach) } : {}),
       ...(this.compIntentEnabled ? { compIntentOf: (id: EntityId, field: readonly EntityId[]) => this.deriveCompIntent(id, field) } : {}),
       // 0110: fold the eviction jury grudge on the evictee's DEDUCED belief (process of elimination) —
