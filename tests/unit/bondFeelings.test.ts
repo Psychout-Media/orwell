@@ -90,6 +90,7 @@ type Internals = {
   feelGuilt(b: string, w: string): void;
   feelingKeepOf(o: string, h: string): number;
   setBondFeelingsEnabled(on: boolean): void;
+  setSpeechTiltEnabled(on: boolean): void;
   evolveFromBeat(ev: { beat: string; content: string; participants: string[] }): void;
   snapshot(): unknown; restore(c: unknown): void; npcVoice(id: string): unknown;
   house: { player: { soul: { emotionalState: number } }; npcs: Array<{ id: string; soul: { emotionalState: number; memory: string[] } }> };
@@ -99,6 +100,7 @@ const start = (seed: number, opts: { on?: boolean; played?: boolean } = {}): Int
   const sb = new GameSessionRegistry().sandboxFor(`bf568-${n++}`);
   sb.session.createCharacter({ playerName: "The Player", seed });
   sb.session.setBondFeelingsEnabled(opts.on ?? true);
+  (sb.session as unknown as Internals).setSpeechTiltEnabled(false); // ORW-644: a plea breaks an exact tie by persuasiveness; these tests isolate the feeling term, whose baseline is "the tie goes to the first nominee"
   if (opts.played !== false) sb.session.noteMessage({ messageId: "m1" });
   return sb.session as unknown as Internals;
 };
