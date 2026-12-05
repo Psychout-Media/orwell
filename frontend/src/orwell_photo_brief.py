@@ -1446,6 +1446,18 @@ def _insert_presentation(prompt: str, sentence: str) -> str:
     return prompt
 
 
+def _ensure_signature(prompt: str, card: Optional[dict]) -> str:
+    """ORW-1469: the card says what makes the person memorable (`lookSignature`); the photo must carry it. The engine's floor prompt never does (only a brief prints it), so a person on the floor path, or a brief that lost
+    its signature to a repair, would be shot without it while the card still claims it. When the card has one and the prompt does not already say it, add it once, as the card's own words, before the light sentence."""
+    sig = look_signature(card or {})
+    if not sig or not isinstance(prompt, str) or sig.lower().rstrip(".") in prompt.lower():
+        return prompt
+    sentence = f"Their one memorable detail, exactly as the sheet says and plainly visible: {sig}."
+    if " Light: " in prompt:
+        return prompt.replace(" Light: ", f" {sentence} Light: ", 1)
+    return f"{prompt.rstrip()} {sentence}"
+
+
 def final_prompt(floor_prompt: str, brief: Optional[dict], anchors: Optional[dict], card: Optional[dict] = None) -> str:
     """The brief when there is one, else the floor with this person's anchored light. Either way the card's presentation is stated outright."""
     if brief:
@@ -1453,7 +1465,7 @@ def final_prompt(floor_prompt: str, brief: Optional[dict], anchors: Optional[dic
     else:
         out = floor_with_anchors(floor_prompt, anchors, card)
     from src.orwell_prompt_check import guard_text  # ORW-1476: the final photo prompt, checked against itself before it goes to the image model
-    return guard_text(_insert_presentation(out, presentation_sentence(card)), "photo-prompt")
+    return guard_text(_insert_presentation(_ensure_signature(out, card), presentation_sentence(card)), "photo-prompt")
 
 
 # ---------------------------------------------------------------------------------------------------- the production seam
