@@ -1397,6 +1397,12 @@ export interface RecordRoomCanonReq {
   roomId: string;
   /** One line of narrated texture about the room, at most `ROOM_CANON_FEATURE_MAX` characters. */
   feature: string;
+  /** ORW-1311 (TC-5.1): optional. The id of an established detail in this room (from `roomCanonOf`) that the model judged this feature contradicts; the engine only verifies the id. */
+  contradicts?: string;
+}
+/** ORW-1311: the established details of one room, each with the id the extraction model can name in `contradicts`. Public canon only (the Show Brief already lists it). */
+export interface RoomCanonOfResult {
+  entries: Array<{ id: string; text: string }>;
 }
 
 /** ORW-369: a look-only write-back for ONE existing houseguest: the clothing pieces and the on-camera line, nothing else. */
@@ -4080,6 +4086,8 @@ export interface GameSession {
    * Not a model lever (FE-driven, like `recordWorldSnapshot`).
    */
   recordRoomCanon(req: RecordRoomCanonReq): RecordRoomCanonResult;
+  /** ORW-1311: the active established details of one room (ids and text), for the FE extraction to judge a new feature against. `{ roomId }` only; empty when off, no game, or an unknown room. Read-only, Vault-free. */
+  roomCanonOf(req: { roomId: string }): RoomCanonOfResult;
   /**
    * ORW-510 - the live counterpart of season memory. The FE hands the narration of a finished turn back; the engine reads it
    * (no model call: string work), checks it against a short bounded rolling record of what the narrator already used (sentence
