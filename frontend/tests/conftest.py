@@ -382,6 +382,21 @@ def _isolate_sync_ledger_store(tmp_path, monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _clear_act_first_stash():
+    """ORW-1503: `src.act_first._STASH` is process-global (owner key, 180 s TTL) and `take_stash` consumes whatever is there, so a test that stashed an act-first
+    outcome and never took it made the NEXT test in the same xdist worker (same owner) run an act-first round it never asked for: the round recorded the scene, the
+    scene belt stood down and the expected extraction call never happened (`test_orw294_merged_extraction`, passing alone, failing in a shard). Empty it around every test."""
+    try:
+        import src.act_first as _af
+    except Exception:
+        yield
+        return
+    _af._STASH.clear()
+    yield
+    _af._STASH.clear()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_recent_seasons_store(tmp_path, monkeypatch) -> None:
     """ORW-508: the recent-seasons ledger (`orwell_recent_seasons.LEDGER_PATH`, under the non-overridable `DATA_DIR`) is read on every cast warm and
     written when a season starts, so without a redirect a test that fakes `createCharacter` with a `house` would write the real data dir and feed
