@@ -275,6 +275,19 @@ def _clean_due(raw: object) -> Optional[dict]:
     return out
 
 
+ECHO_MIN_WORDS = 6  # ORW-861: a shorter line ("Deal.", "I'm in.") is as likely to be a houseguest's own answer as an echo
+
+
+def _echoes_player_message(text: str, player_message: str) -> bool:
+    """ORW-861: the entry's whole wording appears, as written, inside the player's own message and is long enough to be a sentence: the houseguest is repeating the
+    player's line, and the extraction credited it to them (the line is then held against the player as the houseguest's own claim). Case, quote marks and spacing aside."""
+    a, b = _plain(text), _plain(player_message)
+    core = a.rstrip(".!?").strip()
+    if not core or not b or len(_GROUND_WORD.findall(core)) < ECHO_MIN_WORDS:
+        return False
+    return re.search(r"(?<![^\W_])" + re.escape(core) + r"(?![^\W_])", b) is not None
+
+
 def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = None, player_message: str = "") -> list[dict]:
     """Entries from an extraction reply, bounded: well-formed, known ids only, text <= 240 chars (longer ones dropped, not
     truncated), one line, no duplicates, at most ``MAX_ENTRIES_PER_TURN``. ``known`` maps every houseguest the player can
@@ -303,6 +316,9 @@ def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = No
             continue
         if speaker not in ok_ids:
             _count("entry-speaker-not-present")
+            continue
+        if speaker != "player" and _echoes_player_message(t, player_message):
+            _count("entry-echo-of-player-message")  # ORW-861: a houseguest repeating the player's own line back is not a claim THEY made: the player's own entry already carries it
             continue
         # ORW-1065: one unknown id (a first name, an elsewhere id) used to drop the whole entry; drop only that id.
         good_to = [a for a in to if isinstance(a, str) and a in ok_ids and a != speaker]
