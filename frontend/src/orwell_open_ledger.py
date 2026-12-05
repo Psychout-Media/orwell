@@ -54,6 +54,7 @@ _SYSTEM = (
     '"resolutions":[{"entryId":"<id from the OPEN list>","status":"kept|broken|withdrawn","note":"<why, one short sentence>"}]} . '
     '"due":{"day":"today or tomorrow","part":"morning, afternoon, evening or night"} marks a PLAN or promise tied to a day: add it when the words '
     "name the day (and the part of it, when named) the thing will happen, and only then. "
+    '"discreet":true marks a line whispered or said aside to the people it names, so the rest of the room could not hear it: add it only when the narration says so (a whisper, a murmur, "quietly", "leaning in", "under his breath"), never for ordinary speech. '
     "parties and about are optional: leave them out when they do not apply. A CLAIM about houseguests may also carry "
     '"claim":{"kind":"<one of: targets-you, voted-to-evict-you, final-two-with, going-after, talking-about, lying-about, voted-against, '
     'voted-to-keep>","subject":"<id>","object":"<id, only when the kind names a second person>"} when it says exactly one of those '
@@ -336,6 +337,8 @@ def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = No
         ab = _norm(about, ABOUT_MAX_CHARS) if isinstance(about, str) else ""
         if ab:
             entry["about"] = ab if ab in (known or {}) else by_name.get(ab.lower(), ab)
+        if it.get("discreet") is True:  # ORW-1316: a whisper is heard only by those it names (the engine narrows the hearers; this only passes the flag)
+            entry["discreet"] = True
         due = _clean_due(it.get("due"))
         if due is None and isinstance(it.get("claim"), dict):
             pass  # a claim about people is not a plan: no day is read off it
