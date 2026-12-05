@@ -17,26 +17,26 @@ function started() {
   const server = new McpServer("player", { player: buildSandbox(1).player, admin: buildSandbox(1).admin, summary: buildSandbox(1).summary, commands: sb.commands, session: sb.session });
   return { sb, npc, server };
 }
-const count = (sb: ReturnType<typeof started>["sb"]) => (sb.session.snapshot() as unknown as { events?: unknown[] }).events?.length ?? -1;
+const num = (id: string) => Number(id.split(":").pop());
+const rec = (e: ReturnType<typeof started>, extra: Record<string, unknown> = {}) => e.server.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, e.npc], content: "a joke that landed", ...extra }) as Promise<{ eventId: string }>;
 
 describe("recordInteraction.foldOnto", () => {
-  it("the fold lands on the display-time event: no second event, and the room is the engine's own", async () => {
+  it("the fold lands on the display-time event: no second event is minted", async () => {
     const e = started();
-    const a = (await e.server.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, e.npc], content: "a joke that landed" })) as { eventId: string };
-    const after = count(e.sb);
-    const b = (await e.server.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, e.npc], content: "a joke that landed", kind: "bonding", foldOnto: a.eventId })) as { eventId: string };
+    const a = await rec(e);
+    const b = await rec(e, { kind: "bonding", foldOnto: a.eventId });
     expect(b.eventId).toBe(a.eventId);
-    expect(count(e.sb), "no second event").toBe(after);
+    const c = await rec(e);
+    expect(num(c.eventId), "the next event follows the first: the fold added none").toBe(num(a.eventId) + 1);
   });
   it("an unknown id records a normal event (never lost)", async () => {
     const e = started();
-    const before = count(e.sb);
-    const r = (await e.server.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, e.npc], content: "x", kind: "bonding", foldOnto: "evt:mcp:99999" })) as { eventId: string };
-    expect(r.eventId).toMatch(/^evt:mcp:/);
-    expect(count(e.sb)).toBe(before + 1);
+    const a = await rec(e);
+    const r = await rec(e, { kind: "bonding", foldOnto: "evt:mcp:99999" });
+    expect(num(r.eventId)).toBe(num(a.eventId) + 1);
   });
   it("a malformed foldOnto is refused with its field name", async () => {
     const e = started();
-    await expect(e.server.callTool("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, e.npc], content: "x", foldOnto: 5 })).rejects.toThrow(/foldOnto/);
+    await expect(rec(e, { foldOnto: 5 })).rejects.toThrow(/foldOnto/);
   });
 });
