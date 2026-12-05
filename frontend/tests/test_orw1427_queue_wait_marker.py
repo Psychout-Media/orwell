@@ -53,3 +53,27 @@ def test_a_short_wait_logs_no_marker(monkeypatch, caplog):
         events, _ = _chain("s-mark-short", 0.05)
     assert not [r for r in caplog.records if "QUEUE-WAIT" in r.getMessage()]
     assert events == ["A", "B"]
+
+
+def test_a_started_run_with_no_event_logs_one_no_event_marker(monkeypatch, caplog):
+    monkeypatch.setattr(agent_runs, "QUEUE_WAIT_MARK_SECONDS", 0.05)
+
+    async def main():
+        a = agent_runs.start("s-noevent", _gen("A", [], 0.3))
+        await asyncio.gather(a.task, return_exceptions=True)
+        return a.run_id
+    with caplog.at_level(logging.WARNING, logger=agent_runs.logger.name):
+        rid = _run(main())
+    marks = [r.getMessage() for r in caplog.records if "NO-EVENT" in r.getMessage()]
+    assert len(marks) == 1 and rid in marks[0]
+
+
+def test_a_run_whose_first_event_is_prompt_logs_no_no_event_marker(monkeypatch, caplog):
+    monkeypatch.setattr(agent_runs, "QUEUE_WAIT_MARK_SECONDS", 5.0)
+
+    async def main():
+        a = agent_runs.start("s-noevent-fast", _gen("A", [], 0.01))
+        await asyncio.gather(a.task, return_exceptions=True)
+    with caplog.at_level(logging.WARNING, logger=agent_runs.logger.name):
+        _run(main())
+    assert not [r for r in caplog.records if "NO-EVENT" in r.getMessage()]

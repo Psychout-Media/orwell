@@ -224,8 +224,24 @@ async def _drain(session_id: str, agen: AsyncGenerator[str, None],
             await agen.aclose()
             return
         run.started = True
-        async for ev in agen:
-            _publish(run, ev)
+        # ORW-1427: the second marker. A run that has begun but has produced no event after QUEUE_WAIT_MARK_SECONDS names itself ONCE (`[agent-run] NO-EVENT`), so "stuck before the
+        # provider call" can be told from "slow reply". Cancelled the moment the first event arrives or the drain ends; it only logs.
+        _first_event = asyncio.Event()
+        async def _no_event_mark() -> None:
+            try:
+                await asyncio.wait_for(_first_event.wait(), timeout=QUEUE_WAIT_MARK_SECONDS)
+            except asyncio.TimeoutError:
+                logger.warning("[agent-run] NO-EVENT run %s on %s started but has produced no event in %.0f s", run.run_id, session_id, QUEUE_WAIT_MARK_SECONDS)
+            except asyncio.CancelledError:
+                pass
+        _mark_task = asyncio.create_task(_no_event_mark())
+        try:
+            async for ev in agen:
+                _first_event.set()
+                _publish(run, ev)
+        finally:
+            _first_event.set()
+            _mark_task.cancel()
         if run.status == "running":
             run.status = "done"
     except asyncio.CancelledError:
