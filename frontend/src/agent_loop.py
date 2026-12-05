@@ -7621,9 +7621,12 @@ _GAME_TOOL_WORDS = (
 # The narrator must NEVER name a real host, network, or real-season continuity.
 # "Big Brother" is ALLOWED — it's the product's own name (~9 refs in momentPrompts.ts).
 # This is a SEPARATE denylist from the machinery scrub: real-show canon vs engine jargon.
+# ORW-1498: the entries are PATTERNS (regex sources), not bare surnames: "Chen" is also a common surname the cast generator deals, so a bare "Chen" dropped every sentence naming a houseguest called Chen. The
+# real host is caught by the full name ("Julie Chen") or by the surname right after a host cue ("the host, Chen"); a surname that is never a common name ("Grodner") still matches bare. Parity-locked with the JS list.
 _REAL_HOST_SURNAMES: tuple[str, ...] = (
-    "Chen", "Grodner",  # Big Brother
-    # Short curated list; extend as needed.
+    r"Julie\s+Chen",  # Big Brother's host, by full name
+    r"host(?:ess)?\b(?:,|\s+is|\s+was)?\s+(?:\w+\s+)?Chen",  # "the host, Chen", "the host Chen": the common surname only after a host cue
+    r"Grodner",  # Big Brother's creator; not a common surname
 )
 _REAL_NETWORKS: tuple[str, ...] = ("CBS", "NBC", "MTV", "Netflix", "Hulu")
 # ORW-1305 (TC-4.6): "Fox", "ABC" and "Bravo" are ordinary words and names ("a fox", "easy as ABC", "Bravo!"); they are the real network only in a network context ("on Fox", "Fox News", "the Bravo channel"), capitalised.
@@ -7915,8 +7918,8 @@ def _scrub_game_leak(text: str, record_owner=_NO_RECORD, game: bool = False) -> 
         # Scrub-AND-continue: drop the sentence but keep the rest of the message.
         # Has the real-host/network check BEFORE the season continuity check
         # because a sentence containing a host surname wins immediately.
-        for host in _REAL_HOST_SURNAMES:
-            if re.search(rf"\b{re.escape(host)}\b", p, re.IGNORECASE):
+        for host in _REAL_HOST_SURNAMES:  # ORW-1498: patterns, not bare surnames
+            if re.search(rf"\b{host}\b", p, re.IGNORECASE):
                 return False
         for net in _REAL_NETWORKS:
             if re.search(rf"\b{re.escape(net)}\b", p, re.IGNORECASE):

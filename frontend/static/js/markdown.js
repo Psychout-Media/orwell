@@ -434,7 +434,9 @@ const _MACHINERY_NOUN_VERBS = 'decided|decides|deciding|says?|said|thinks?|thoug
 // PARITY-LOCKED with the Python _REAL_HOST_SURNAMES / _REAL_NETWORKS / _SEASON_CONTINUITY_RE.
 // The narrator must NEVER name a real host, network, or real-season continuity.
 // "Big Brother" is ALLOWED — it is the product's own name.
-const _REAL_HOST_SURNAMES = ['Chen', 'Grodner'];
+// ORW-1498: PATTERNS (regex sources), not bare surnames: "Chen" is also a common surname the cast generator deals, so a bare "Chen" dropped every sentence naming a houseguest called Chen.
+// The real host is caught by the full name or by the surname right after a host cue; "Grodner" is not a common name and matches bare. PARITY-LOCKED with the Python list.
+const _REAL_HOST_SURNAMES = ['Julie\\s+Chen', 'host(?:ess)?\\b(?:,|\\s+is|\\s+was)?\\s+(?:\\w+\\s+)?Chen', 'Grodner'];
 const _REAL_NETWORKS = ['CBS', 'NBC', 'MTV', 'Netflix', 'Hulu'];
 // ORW-1305 (TC-4.6): "Fox", "ABC" and "Bravo" are ordinary words and names; they are the real network only in a network context, capitalised. PARITY-LOCKED with the Python _REAL_NETWORKS_AMBIGUOUS_RE.
 const _REAL_NETWORK_CONTEXT_RE = new RegExp(
