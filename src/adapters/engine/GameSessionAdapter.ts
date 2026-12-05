@@ -21156,7 +21156,11 @@ export class GameSessionAdapter implements GameSession {
           const what = kind === "overheard-whisper" ? `${a} and ${b} are seen whispering together out of earshot`
             : kind === "argument" ? `${a} and ${b} are seen in a tense exchange`
             : `${a} is seen crossing the house`;
-          this.onPlayerEvent?.(what, [PLAYER, ...uniq], kind === "someone-moved" ? "house-event" : "conversation");
+          // ORW-1451: who saw it is the same rule recordInteraction uses - the people present, awake and in earshot of where it happened - not just the named pair plus the player.
+          const seenRoom = this.presence.get(first)!;
+          const seenZone = this.seatedZone(first, seenRoom);
+          const bystanders = seen.filter((id) => !uniq.includes(id) && this.presence!.get(id) === seenRoom && (!isZonedRoom(seenRoom) || zonesSameEarshot(seenRoom, seenZone, this.seatedZone(id, seenRoom))));
+          this.onPlayerEvent?.(what, [PLAYER, ...uniq, ...bystanders], kind === "someone-moved" ? "house-event" : "conversation");
           return { kind, who: uniq.map((id) => this.nameOf(id)) };
         },
       }, rng, {
