@@ -1973,11 +1973,36 @@ _SEARCH_WENT_RE = re.compile(
 _SEARCH_FIND_RE = re.compile(r"\b(?:(?:look(?:ing|ed)?|search(?:ing|ed)?|hunt(?:ing)?|scout(?:ing)?|go\s+(?:look|find)|check(?:ing)?)\s+for|(?:find|locate|track\s+down)(?!\s+out\b))\s+(?!a\b|an\b|some\b|the\s+(?:exit|door)\b)\w+", re.IGNORECASE)
 
 
-def _is_house_search(msg) -> bool:
-    """ORW-386: is the player asking where someone is, or searching the house? (Pure; a cheap pre-filter for the engine read - a false hit only adds engine facts to the turn.)"""
+_QUOTED_SPEECH_RE = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d')
+
+
+def _without_unnamed_quotes(text: str, game_state) -> str:
+    """ORW-935: words the player SPEAKS in quotes ("Where's yours?") are talk, not a search. Drop each quoted span unless a houseguest of the roster is named inside it (a quoted "where is Kai?" put to a
+    houseguest still gets the engine's told/lead fact). Without a roster every quote is dropped; an unclosed quote is left alone."""
+    names = []
+    if isinstance(game_state, dict):
+        for h in game_state.get("house") or []:
+            if isinstance(h, dict):
+                full = str(h.get("name") or "").strip()
+                if full:
+                    names.append(full)
+                    if len(full.split()[0]) > 2:
+                        names.append(full.split()[0])
+
+    def _keep(m) -> str:
+        span = m.group(0)
+        return span if any(re.search(r"\b" + re.escape(n) + r"\b", span, re.IGNORECASE) for n in names) else " "
+
+    return _QUOTED_SPEECH_RE.sub(_keep, text)
+
+
+def _is_house_search(msg, game_state=None) -> bool:
+    """ORW-386: is the player asking where someone is, or searching the house? (Pure; a cheap pre-filter for the engine read - a false hit only adds engine facts to the turn.)
+    ORW-935: quoted speech that names no houseguest is not read."""
     if not isinstance(msg, str) or not msg.strip():
         return False
     text = re.sub(r"\(\([^)]*\)\)", " ", msg, flags=re.DOTALL)
+    text = _without_unnamed_quotes(text, game_state)
     return bool(_SEARCH_SWEEP_RE.search(text) or _SEARCH_WHERE_RE.search(text) or _SEARCH_WENT_RE.search(text) or _SEARCH_FIND_RE.search(text))
 
 
@@ -11497,7 +11522,7 @@ async def apply_game_framing(
         # ORW-386 - the player asks where someone is / searches the house: hand the narrator the engine's house search (each houseguest's room + whether the player can walk in) so it never invents closed doors.
         try:
             _TOLD_SPEAKERS.pop(_desync_key(user), None)  # ORW-1009: only this turn's house search can hand over a sighting
-            if _is_house_search(player_msg):
+            if _is_house_search(player_msg, game_state):
                 _target = _search_target(player_msg, game_state)
                 _search_kw = {"looking_for": _target} if _target else {}  # ORW-462: the named houseguest is always found
                 _search_wa = await asyncio.wait_for(orwell_engine.whereabouts(user=user, search=True, **_search_kw), orwell_engine._FRAMING_TIMEOUT)
