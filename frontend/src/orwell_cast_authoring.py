@@ -77,7 +77,7 @@ _PHOTO_SHEET_TEMPLATE = (
     "Colour follows the person too, not a default of black, charcoal or navy: no colour family on more than 3 of 15 main pieces, "
     "and about a third of the cast wears a pattern (stripes, plaid, a floral), a plain graphic with no words, or visible wear (faded, worn-in). "
     "When the input carries castingType, the moment, the clothes and the hair styling should make this "
-    "person read as their casting type at a glance, without naming the type."
+    "person read as their casting type at a glance, without naming the type, and only in clothes and hair this person would really wear and buy, so the person's own life wins over the type when they pull apart."
 )
 PHOTO_SHEET_RULES = R.render(_PHOTO_SHEET_TEMPLATE, _RULE_EXAMPLES)
 PHOTO_SHEET_SYSTEM = (
