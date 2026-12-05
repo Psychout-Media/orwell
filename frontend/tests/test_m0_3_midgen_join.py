@@ -350,6 +350,43 @@ def _kick_turn_async(fbase: str, text: str, session: str):
     return t
 
 
+def _canon(stack) -> str:
+    """ORW-1392 root cause: the held-reply tests read the canonical game-session id that the FIRST test's warm turn bound, so any earlier failure, a rerun of one test or a
+    re-ordered shard left them with `None` (or a stale scripted reply) and they failed one after another. Every test now gets the id from here: the bound one when there is one,
+    else it binds it with its own warm turn (a real FE chat row, one scripted reply)."""
+    fbase = stack["fe"]
+
+    def bound() -> str:
+        return json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId") or ""
+    got = bound()
+    if got:
+        return got
+    _set_hold(stack, False)
+    try:
+        sess = _post_form(fbase, "/api/session", {"name": "m03-canon", "model": "stub-narrator", "skip_validation": "true", "endpoint_id": stack["endpoint_id"]}).get("id")
+        assert sess, "could not create the FE chat session that binds the canonical game session"
+        STUB.script.append({"deltas": ["The house settles."], "delay": 0})
+        _kick_turn_async(fbase, "Take stock of the house.", sess).join(timeout=120)
+        deadline = time.time() + 15
+        while time.time() < deadline and not got:
+            got = bound()
+            if not got:
+                time.sleep(0.5)
+    finally:
+        _set_hold(stack, True)
+    assert got, "no canonical game session bound after the warm turn"
+    return got
+
+
+@pytest.fixture(autouse=True)
+def _fresh_stub_script():
+    """ORW-1392 root cause (second half): the scripted-reply queues are module-wide, so an entry a failed or skipped test never consumed (often a gated one) was taken by the next
+    test's turn and never released. Each test starts with empty queues."""
+    for q in (STUB.script, STUB.reading_script, STUB.forced_script):
+        q.clear()
+    yield
+
+
 _SAMPLE_JS = """
 () => {
   const box = document.getElementById('chat-history');
@@ -635,7 +672,6 @@ def _type_send(page, text):
     page.keyboard.press("Enter")
 
 
-@pytest.mark.quarantine(card="ORW-1392", added="2026-12-05")  # ORW-1392: the held-reply socket race is back on the browser shard under CI load (main 14:54Z and 15:02Z, #3975 14:31Z); the same code passed at 14:53Z and 15:34Z
 @pytest.mark.flaky(reruns=0)
 def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
     """ORW-1235 (REVIEW-U): the player sends (one spinner, never two, while the reply is held), reloads during the hold (the window is now an OBSERVER of its
@@ -644,7 +680,7 @@ def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
 
     fbase = _stack["fe"]
     _set_hold(_stack, True)
-    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    canon = _canon(_stack)
     assert canon, "the module stack has a canonical game session (bound by the earlier turns)"
     release = threading.Event()
     try:
@@ -705,7 +741,6 @@ def test_stop_during_a_held_reply_clears_an_observing_window(_stack):
         release.set()
 
 
-@pytest.mark.quarantine(card="ORW-1392", added="2026-12-05")  # ORW-1392: the held-reply socket race is back on the browser shard under CI load (main 14:54Z and 15:02Z, #3975 14:31Z); the same code passed at 14:53Z and 15:34Z
 @pytest.mark.flaky(reruns=0)
 def test_send_stop_send_keeps_the_second_turns_waiting_state(_stack):
     """ORW-1235: the player sends, presses Stop while the reply is held, and sends again at once. The stopped run's end-of-run signal must not settle the NEW
@@ -714,7 +749,7 @@ def test_send_stop_send_keeps_the_second_turns_waiting_state(_stack):
 
     fbase = _stack["fe"]
     _set_hold(_stack, True)
-    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    canon = _canon(_stack)
     first, second = threading.Event(), threading.Event()
     try:
         with sync_playwright() as pw:
@@ -773,7 +808,6 @@ _SLOW_SOCKET = """(() => { const W = window.WebSocket;
   Object.assign(window.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }); window.WebSocket.prototype = W.prototype; })();"""
 
 
-@pytest.mark.quarantine(card="ORW-1392", added="2026-12-05")  # ORW-1392: the held-reply socket race is back on the browser shard under CI load (main 14:54Z and 15:02Z, #3975 14:31Z); the same code passed at 14:53Z and 15:34Z
 @pytest.mark.flaky(reruns=0)
 def test_a_reload_with_a_slow_socket_shows_one_waiting_indicator(_stack):
     """ORW-1388: reload while the reply is held, with the socket answering after the page has already asked the server over HTTP whether a reply is being
@@ -782,7 +816,7 @@ def test_a_reload_with_a_slow_socket_shows_one_waiting_indicator(_stack):
 
     fbase = _stack["fe"]
     _set_hold(_stack, True)
-    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    canon = _canon(_stack)
     assert canon, "the module stack has a canonical game session (bound by the earlier turns)"
     release = threading.Event()
     try:
@@ -840,7 +874,6 @@ def _wait_stub_took(entry):
     assert not any(e is entry for e in STUB.script), "the turn never reached the narrator"
 
 
-@pytest.mark.quarantine(card="ORW-1392", added="2026-12-05")  # ORW-1392: the held-reply socket race is back on the browser shard under CI load (main 14:54Z and 15:02Z, #3975 14:31Z); the same code passed at 14:53Z and 15:34Z
 @pytest.mark.flaky(reruns=0)
 def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
     """ORW-1379: while its reply is held the SENDING window's button stays Stop; a late end-of-run signal of an older run changes nothing; pressing Stop
@@ -849,7 +882,7 @@ def test_the_sending_window_keeps_stop_and_stops_its_own_run(_stack):
 
     fbase = _stack["fe"]
     _set_hold(_stack, True)
-    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    canon = _canon(_stack)
     gate = threading.Event()
     try:
         with sync_playwright() as pw:
@@ -905,7 +938,7 @@ def test_stop_on_a_streaming_reply_keeps_what_was_shown_and_finishing_frees_the_
 
     fbase = _stack["fe"]
     _set_hold(_stack, False)
-    canon = json.loads(urllib.request.urlopen(fbase + "/api/orwell/game-session", timeout=10).read()).get("sessionId")
+    canon = _canon(_stack)
     try:
         with sync_playwright() as pw:
             browser, page = _open_game_page(pw, fbase, canon)
