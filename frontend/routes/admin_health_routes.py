@@ -922,6 +922,14 @@ def _token_ledger_section(user: str | None) -> dict:
     return _token_economy(user)
 
 
+def _open_ledger_counts() -> dict:
+    try:
+        from src import orwell_open_ledger as _ol
+        return _ol.discard_counts()
+    except Exception:  # failsoft-ok: a read-only count for the admin page
+        return {}
+
+
 def _sync_ledger_section(user: str | None) -> dict:
     """0065 Part D — the per-turn sync/divergence ledger + the belt-fire telemetry
     aggregate (`get_belt_totals`)."""
@@ -930,7 +938,8 @@ def _sync_ledger_section(user: str | None) -> dict:
     return {"meta": {"count": len(recent)}, "recent": recent,
             "beltTotals": _sl.get_belt_totals(user),
             "driverTotals": _sl.get_driver_totals(user),
-            "accuracy": _sl.accuracy_report(user)}  # ORW-1252: the turn contract's season accuracy numbers
+            "accuracy": _sl.accuracy_report(user),  # ORW-1252: the turn contract's season accuracy numbers
+            "openLedgerCounts": _open_ledger_counts()}  # ORW-1065: per-reason discard/refusal/grounding counts (counts only, no text)
 
 
 def _enrichment_section(user: str | None) -> dict:

@@ -473,11 +473,20 @@ async def capture_open_ledger(narration: str, present: list[dict], llm: LlmFn, w
         for entry in entries:
             if mode != "off":
                 score = grounding(entry["text"], narration[:NARRATION_MAX_CHARS] + ("\n" + player_text if player_text else ""))  # against exactly what the extractor was shown
+                _count("grounding-checked")
                 if score < GROUNDING_MIN:
                     weak += 1
                     lowest = min(lowest, score)
+                    _count("grounding-weak")
+                    _count("grounding-weak-band-" + ("00-20" if score < 0.2 else "20-40" if score < 0.4 else "40-60"))  # how far under: a paraphrase scores near the bar, an invention near 0
                     if mode == "strict":
+                        _count("grounding-weak-dropped")
                         continue
+                    weak_kept = True
+                else:
+                    weak_kept = False
+            else:
+                weak_kept = False
             try:  # review of #2721: one failing write must not discard the rest or misreport the count
                 res = await write(entry)
             except Exception as e:
@@ -487,6 +496,8 @@ async def capture_open_ledger(narration: str, present: list[dict], llm: LlmFn, w
                 continue
             if isinstance(res, dict) and res.get("accepted") is True:
                 accepted += 1
+                if weak_kept:
+                    _count("grounding-weak-kept")  # ORW-1065: a weakly grounded entry the engine STORED (report mode); the week of data that decides strict vs report
             elif isinstance(res, dict) and res.get("reason") == "full":
                 refused_full = True
                 _count("refused-full")
