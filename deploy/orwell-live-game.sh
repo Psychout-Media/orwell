@@ -499,7 +499,7 @@ _update_defer_abort() {
   trap - INT TERM HUP EXIT
   # ORW-1074: a cancelled deferral (stopped before it started) is a clean end, not a failure: exit 0 so orwell-ops-update.service
   # does not stay "failed" and the status says cancelled. The signal that ended it is named in the log.
-  echo "==> update deferral cancelled (signal exit ${1}) before it started; nothing was changed"
+  echo "==> CANCELLED: update deferral cancelled (signal exit ${1}) before it started; nothing was changed"
   exit 0
 }
 _update_defer_now() { date +%s; }

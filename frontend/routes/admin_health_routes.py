@@ -2808,6 +2808,8 @@ _STATUS_PAGE = """<!doctype html>
   <div id="ops-progress-msg" class="sub" style="margin-top:6px"></div>
 </div>
 <style>@keyframes opsspin { to { transform: rotate(360deg); } }</style>
+<!-- ORW-1048: the last 5 update runs (time, short sha, outcome), read-only, from ops-update.log. -->
+<div id="update-runs" class="sub" style="display:none;margin:0 0 12px"></div>
 <!-- END ops-progress lane -->
 <div id="failwrap"></div>
 <!-- #1599 WI2 — the per-class/-tool rolling failure-rate rollup (LLM call classes + engine tools +
@@ -3540,11 +3542,20 @@ function renderOpsProgress(s) {
     msgEl.textContent = "";
   }
 }
+function renderUpdateRuns(runs) {
+  const el = document.getElementById("update-runs");
+  if (!el) return;
+  if (!Array.isArray(runs) || !runs.length) { el.style.display = "none"; el.textContent = ""; return; }
+  el.style.display = "block";
+  el.innerHTML = "<strong>Recent update runs</strong><br>" + runs.slice(0, 5).map(x =>
+    esc(x.time || "?") + " &middot; " + esc(x.sha || "-") + " &middot; <span class=\\"" + (x.outcome === "ok" ? "ok" : (x.outcome === "failed" ? "bad" : "")) + "\\">" + esc(x.outcome || "?") + "</span>").join("<br>");
+}
 async function pollOpsProgress() {
   try {
     const r = await fetch("/api/admin/ops-status", { credentials: "same-origin", cache: "no-store" });
     if (!r.ok) return;
     const d = await r.json();
+    renderUpdateRuns(d.updateRuns);
     const acts = d.actions || {};
     const inPanel = a => OPS_PANEL_ACTIONS.indexOf(a) !== -1;
     const watching = opsGetWatching();
