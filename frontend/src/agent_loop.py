@@ -13912,6 +13912,15 @@ async def _stream_agent_loop_impl(
                         except Exception as _ol_e:  # failsoft-ok: open-ledger-hook (after_turn records its own failures RED; this guards the import and the call itself)
                             logger.debug(f"[open-ledger] skipped: {_ol_e}")
 
+                    async def _record_texture_after_turn() -> None:
+                        # ORW-1250 (step 5, R2): ONE extraction for the shown reply (ledger items and room canon) handed to the engine's `recordTexture` door with the message id. OFF by default (ORWELL_RECORD_TEXTURE);
+                        # the older belts above and below keep running unchanged. Fail-soft; no id, no record.
+                        try:
+                            from src import orwell_texture as _tx
+                            await _tx.after_turn(_turn_narration_visible, owner, _belt_endpoint, _belt_model, _belt_headers, player_message=_extract_last_user_message(messages) or "")
+                        except Exception as _tx_e:  # failsoft-ok: record-texture-hook (after_turn records its own failures; this guards the import and the call itself)
+                            logger.debug(f"[record-texture] skipped: {_tx_e}")
+
                     async def _group_identity_after_turn() -> None:
                         # ORW-566 part c (spec 0183): when a new alliance or a close pair's habit appeared, the group's words are written in the
                         # background (one cheap utility call per new group). Fire-and-forget, idempotent, fail-soft; the engine floor stands without it.
@@ -14111,12 +14120,14 @@ async def _stream_agent_loop_impl(
                                 _side = [asyncio.ensure_future(_room_canon_after_turn()),
                                          asyncio.ensure_future(_open_ledger_after_turn()),
                                          asyncio.ensure_future(_narration_use_after_turn()),
-                                         asyncio.ensure_future(_group_identity_after_turn())]
+                                         asyncio.ensure_future(_group_identity_after_turn()),
+                                         asyncio.ensure_future(_record_texture_after_turn())]
                             else:
                                 await _room_canon_after_turn()
                                 await _open_ledger_after_turn()
                                 await _narration_use_after_turn()
                                 await _group_identity_after_turn()
+                                await _record_texture_after_turn()
                         try:
                             await _bank_belt_chain()
                         except asyncio.CancelledError:
