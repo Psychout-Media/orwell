@@ -312,7 +312,7 @@ import { producerReadPrompt, type ExchangeAccounting } from "../../engine/produc
 import { buildShowBrief, upcomingLine } from "../../engine/showBrief";
 import { buildWorldBlock, renderWorldBlock } from "../../engine/worldBlock";
 import { doingNowSection, doingNowOf, DOING_NOW_MAX_LINES } from "../../engine/routineNow";
-import { roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
+import { isKnownRoom, roomCanonEntries, roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
 import { brokenPromiseClaimId, isPromiseWhat, judgePromise, ledgerPlanRetroRows, PROMISE_VETO_LEAN, promiseNote, termAssuranceKind, termIdsKnown, termPlanDealKind, termSubject, uncoveredPlayerAssurances,type PromiseBoardFact, type PromiseTerm, type PromiseWhat, type PromiseWindow } from "../../engine/promiseTerms";
 import { OPEN_LEDGER_BRIEF_MAX, OPEN_LEDGER_PLAYER, openLedgerCommitmentKind,emptyOpenLedger, flagOpenEntriesDue, openLedgerDueEntries, openLedgerLinkable, openLedgerProposal, openLedgerRelevant, openLedgerSameDayDealLine, openLedgerSection, partiesOf, closeOpenEntry, recordDealEntry, recordOpenEntry, resolveOpenEntry, restoreOpenLedger, settleOpenEntryDue, syncOpenLedger, type OpenLedger } from "../../engine/openLedger";
@@ -25557,9 +25557,12 @@ export class GameSessionAdapter implements GameSession {
     if (this.canonAsLoaded !== undefined) return { accepted: false, reason: "locked" };
     const p = roomCanonProposal(req);
     if (typeof p === "string") return { accepted: false, reason: p };
+    // ORW-1311: a `contradicts` the model proposed counts only when it names an active detail of THIS room; any other id is dropped and the feature is judged as a plain new detail.
+    const proposal = p.proposal.contradicts !== undefined && !roomCanonEntries(p.room, this.canonLedger.entries).some((e) => e.id === p.proposal.contradicts)
+      ? { ...p.proposal, contradicts: undefined } : p.proposal;
     const out = recordCanon(this.canonLedger, {
       turn: this.beatSeq, beatSeq: this.beatSeq, sceneKey: String(this.beatSeq),
-      idempotencyKey: `room:${p.room}:${canonHash(p.feature)}`, proposals: [p.proposal],
+      idempotencyKey: `room:${p.room}:${canonHash(p.feature)}`, proposals: [proposal],
     }, {
       leaksVault: () => false, // the engine-only adapter tier holds no Vault; the lexicon + class fence below is the guard
       forbiddenTerm: forbiddenCanonTerm,
@@ -25573,6 +25576,14 @@ export class GameSessionAdapter implements GameSession {
       this.backgroundPersist(); // durable, but NOT a board beat: no beatSeq bump
     }
     return { accepted: true, ...(r.entryId ? { entryId: r.entryId } : {}) };
+  }
+
+  /** ORW-1311 - see the port doc: the room's established details (ids and text) for the extraction model; empty on any refusal. */
+  roomCanonOf(req: { roomId: string }): { entries: Array<{ id: string; text: string }> } {
+    if (!this.roomCanonEnabled || !this.house || !this.live || this.live.playedGame !== true) return { entries: [] };
+    const room = req && typeof req === "object" ? (req as { roomId?: unknown }).roomId : undefined;
+    if (typeof room !== "string" || !isKnownRoom(room)) return { entries: [] };
+    return { entries: roomCanonEntries(room, this.canonLedger.entries) };
   }
 
   /**

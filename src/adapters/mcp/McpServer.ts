@@ -525,6 +525,10 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       // the length and every content rule, and rejects extra keys.
       if (!isStr(args["roomId"])) refuse("roomId", "a room id (string)");
       if (!isStr(args["feature"])) refuse("feature", "a one-line feature (string)");
+      if (args["contradicts"] !== undefined && !isStr(args["contradicts"])) refuse("contradicts", "the id of an established detail (string)"); // ORW-1311
+      return;
+    case "roomCanonOf":
+      if (!isStr(args["roomId"])) refuse("roomId", "a room id (string)"); // ORW-1311
       return;
     case "recordDaySummary": {
       if (!Number.isFinite(args["day"] as number) || typeof args["day"] !== "number") refuse("day", "a number");
@@ -732,6 +736,9 @@ export class McpServer {
       case "recordRoomCanon":
         // ORW-223: record a narrated room feature as canon (Vault-free; never an event, outcome or secret).
         return this.deps.session.recordRoomCanon(args as unknown as RecordRoomCanonReq);
+      case "roomCanonOf":
+        // ORW-1311: the room's established details (ids and text) for the extraction to judge a new feature against; Vault-free, read-only.
+        return this.deps.session.roomCanonOf(args as unknown as { roomId: string });
       case "recordNpcTraits":
         // ORW-319: freeze each houseguest's model-read habits + aim hint (validated, write-once, engine-side).
         return this.deps.session.recordNpcTraits(args as unknown as RecordNpcTraitsReq);
