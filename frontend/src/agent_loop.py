@@ -15841,7 +15841,7 @@ async def _stream_agent_loop_impl(
     # If the loop hit the round cap while still working, tell the client so it
     # can show a "Continue" affordance instead of the turn just stopping.
     if _exhausted_rounds:
-        logger.info("[agent] round cap (%d) reached mid-task — emitting rounds_exhausted", max_rounds)
+        logger.warning("[agent] ROUND-CAP-HIT round cap (%d) reached mid-task — emitting rounds_exhausted (the player gets a Continue); the prod maximum before this cap was 6 (ORW-884)", max_rounds)
         yield f'data: {json.dumps({"type": "rounds_exhausted", "rounds": max_rounds})}\n\n'
     # F-S4-D: the FINAL round was cut off by the output token cap (finish_reason "length"), not the
     # round cap — the reply stopped mid-sentence. Surface a Continue affordance so the player can resume

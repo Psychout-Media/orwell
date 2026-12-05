@@ -197,7 +197,7 @@ DEFAULT_SETTINGS = {
     # Tune via Settings or by editing data/settings.json.
     "research_run_timeout_seconds": 1800,
     "agent_max_tool_calls": 0,
-    "agent_max_rounds": 20,  # per-message agent step cap (clamped 1..200)
+    "agent_max_rounds": 12,  # per-message agent step cap (clamped 1..200); ORW-884: twice the observed prod maximum of 6 (was 20)
     "agent_input_token_budget": 6000,
     # Ceiling on the *auto-derived* input budget (#1230). No effect when `agent_input_token_budget` is
     # explicitly changed off its default. 0 (the default) means AUTO: a model whose context window is
