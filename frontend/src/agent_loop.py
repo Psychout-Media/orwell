@@ -13179,6 +13179,7 @@ async def _stream_agent_loop_impl(
         if (_is_live_game or _scrub_active) and not tool_blocks and not _question_cut_retry_used and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN and (_guard_cuts.take_question_cut(owner) or _guard_cuts.heavy_cut(owner, len(_round_emitted_text))):
             _question_cut_retry_used = True
             _guardrail_reprompts += 1
+            _note_counter(owner, "reply-redo:question-cut")  # ORW-1275: a second narrator generation this turn (question-cut), counted with the redo rate
             logger.info(f"[orwell] a guard cut a question to the player - one in-turn correction round {round_num} user={owner}")
             _qc_truth = ""
             try:
@@ -13199,6 +13200,7 @@ async def _stream_agent_loop_impl(
             if _cut_retry and _guardrail_reprompts < _MAX_GUARDRAIL_REPROMPTS_PER_TURN:
                 _scene_cut_retry_used = True
                 _guardrail_reprompts += 1
+                _note_counter(owner, "reply-redo:scene-cut")  # ORW-1275: a second narrator generation this turn (scene-cut), counted with the redo rate
                 logger.info(f"[orwell] scene cut left only the cutaway — one in-turn re-voice from the engine truth round {round_num} user={owner}")
                 messages.append({"role": "system", "content": _cut_retry})
                 if _hold_prose and _round_emitted_text:  # ORW-1352: held: the re-voice replaces this round's draft
@@ -14922,6 +14924,7 @@ async def _stream_agent_loop_impl(
                         and not (tool_policy and tool_policy.blocks("ask_user"))):
                     _turn_narrate_nudges += 1
                     _guardrail_reprompts += 1
+                    _note_counter(owner, "reply-redo:narrate-nudge")  # ORW-1275: a second narrator generation this turn (narrate-nudge), counted with the redo rate
                     _turn_opened = False  # ORW-1360: the re-written reply is a new attempt with its own opening
                     logger.info(f"[orwell] blank-turn guard: re-prompting for narration round {round_num} user={owner}")
                     _rf_fact = ("The previous attempt produced no scene. Continue the scene from the engine facts. "
@@ -15217,6 +15220,7 @@ async def _stream_agent_loop_impl(
                              and len(full_response.strip()) > _visible_chars_at_finalize)):
                 _premiere_opener_refire_used = True
                 _guardrail_reprompts += 1
+                _note_counter(owner, "reply-redo:opener-refire")  # ORW-1275: a second narrator generation this turn (opener-refire), counted with the redo rate
                 _refire_txt = _PREMIERE_OPENER_REFIRE
                 if _emitted_visible:
                     _refire_txt = _CONTINUE_NEVER_REOPEN + "\n\n" + _refire_txt
