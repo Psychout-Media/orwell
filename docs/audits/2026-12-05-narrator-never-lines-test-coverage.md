@@ -2,6 +2,8 @@
 
 Overseer A, 2026-12-05. Measured with zero model calls from `BASE_GAME_MASTER_PROMPT` (`src/engine/momentPrompts.ts`) and the test corpus on main. **Summary:** the standing prompt is 47,493 characters over 505 lines; 132 lines carry a "never" (12,826 characters, 27 percent). A test file contains the same wording (a run of four to six words from the line) for 44 of the 132; the other 88 have no test that names them. The match is by wording, not by behaviour: a hit means a test mentions the rule, not that the test fails when the model breaks it. The table is the starting list for the cut ORW-1244 asks for; no line has been removed, and a removal needs the replay harness (TC-0.18) and a yes on paid model calls.
 
+Caveat: the wording match undercounts behavioural coverage. Several lines it lists as unnamed are enforced and tested at the engine boundary under other words (for example the confide truth marker in `tests/unit/confideBoundary.test.ts`, and the sentence scrub, which about 23 front-end tests exercise). Read the "no test naming them" list as the places to look first, not as proof that nothing guards them.
+
 Method: for each "never" line, every 6-, 5- and 4-word run of at least 22 characters is searched (lowercase) in `tests/**/*.ts`, `frontend/tests/**/*.py`, `features/**/*.ts` and the `.feature` files; the first file that contains one is the match.
 
 ## Lines with no test naming them (88)
