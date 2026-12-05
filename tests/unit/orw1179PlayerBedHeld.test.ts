@@ -87,3 +87,19 @@ describe("ORW-1179: the engine never moves the player without their act", () => 
     expect(beds.owner["player"], "the engine does not undo a trade the player asked for").toBe(theirs);
   });
 });
+
+describe("ORW-1179: an engine restart never changes the owner map", () => {
+  it("save, restart into a fresh session, and the owners and claims are identical; a turn after the restart leaves the player's bed alone", () => {
+    const { s, beds, owner } = seated();
+    s.resolvePlayerMove({ text: `Can I swap beds with ${nameOf(s, owner)}?` }); // a real change first, so the map is not the trivial one
+    const ownersBefore = JSON.parse(JSON.stringify(beds.owner)) as Record<string, string>;
+    const claimsBefore = JSON.parse(JSON.stringify(beds.claims)) as unknown[];
+    const core = JSON.parse(JSON.stringify(s.snapshot()));
+    const b = new GameSessionRegistry().sandboxFor(`orw1179-restart-${Math.random()}`).session as GameSessionAdapter;
+    b.restore(core);
+    expect(liveOf(b).beds!.owner).toEqual(ownersBefore);
+    expect(liveOf(b).beds!.claims).toEqual(claimsBefore);
+    b.resolvePlayerMove({ text: "I look around the room." });
+    expect(liveOf(b).beds!.owner["player"], "the first turn after the restart does not move the player").toBe(ownersBefore["player"]);
+  });
+});
