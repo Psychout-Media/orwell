@@ -99,6 +99,7 @@ def registered_rules() -> "tuple[str, ...]":
         return tuple(_RULES)
 
 
+LOOP_RULES = frozenset({"fact-judge"})  # rules whose coroutine waits on the network
 ONCE_RULES = frozenset({"must-voice"})  # ORW-1285: promoted, these ask for one rewrite and never by themselves become the plain line
 JUDGE_REDUNDANT = frozenset({"role-claim"})  # ORW-1249 C.2: the judge owns role and outcome claims; a name-plus-role pattern cannot read a quoted joke or a true negation
 
@@ -463,7 +464,21 @@ async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckR
         facts = snapshot_facts(snap, ctx)
     except Exception:  # failsoft-ok: no projection means content-free corrections only
         facts = {}
+    import asyncio
     import copy
+
+    def _call(rule):
+        """The rule's own work, run off the event loop (ORW-1493: the pre-display and presence scans of a long reply take hundreds of ms, and count rules run on every turn). An async rule reads only the
+        snapshot, so it runs here too, except a LOOP_RULES one, whose coroutine goes back to be awaited on the loop."""
+        got = rule.fn(text, copy.deepcopy(snap), ctx)
+        if not hasattr(got, "__await__"):
+            return list(got or ())
+        if rule.name in LOOP_RULES:
+            return got
+
+        async def _await():
+            return await got
+        return list(asyncio.run(_await()) or ())
     for r in rules:
         ran.append(r.name)
         mode = rule_mode(r.name)
@@ -471,7 +486,7 @@ async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckR
         if mode == MODE_ONCE:
             mode = MODE_FINDING if int(attempt) == 0 else MODE_COUNT  # ORW-1285: enters the first rewrite only
         try:
-            out = r.fn(text, copy.deepcopy(snap), ctx)
+            out = await asyncio.to_thread(_call, r)
             if hasattr(out, "__await__"):  # S2: a rule may be async (the presence adapter awaits the wall's own predicate)
                 out = await out
             hits = [_validate_hit(h, text) for h in list(out or ())[:MAX_HITS_PER_RULE]]  # ORW-1383: a rule that returns hundreds of hits cannot flood the note

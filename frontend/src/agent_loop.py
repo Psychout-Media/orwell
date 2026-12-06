@@ -8164,8 +8164,8 @@ def _oc_time_in_narration(part: str) -> bool:
 def _oc_owns_predisplay() -> bool:
     """ORW-1249: True only when EVERY pre-display fact class is promoted in the check; until then the streaming withhold, redo and drop act as before."""
     try:
-        from src.one_check_rules.predisplay import KINDS
-        return all(_oc_defers("predisplay-" + k) for k in KINDS)
+        from src.one_check_rules import predisplay as _pd_rules
+        return all(_oc_defers("predisplay-" + k) for k in _pd_rules.KINDS)
     except Exception as _fs_exc:  # failsoft-ok: the streaming screen keeps acting
         _failsoft_note("agent_loop:_oc_owns_predisplay", _fs_exc)
         return False

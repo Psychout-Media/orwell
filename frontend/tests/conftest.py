@@ -768,3 +768,20 @@ def converted_rules_promoted(monkeypatch):
     from src import one_check
     from src.one_check_rules.predisplay import KINDS
     monkeypatch.setattr(one_check, "go_live_rules", lambda: ("presence-wall", "must-voice", *("predisplay-" + k for k in KINDS)))
+
+
+@pytest.fixture
+def readable_board(monkeypatch):
+    """ORW-1249: the one check is ON by default and gives the pause line when it cannot read the game state. A test of another layer, with no engine, hands the check an empty readable board."""
+    from src import one_check
+
+    async def board(owner):
+        return {"phase": "house", "house": [], "ceremony": {}, "beatSeq": 1}
+    monkeypatch.setattr(one_check, "_default_reader", board)
+
+
+@pytest.fixture
+def no_rule_promoted(monkeypatch):
+    """ORW-1249: nothing in the one check acts, so the streaming screens it would replace (the scene breaker among them) do."""
+    from src import one_check
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: ())

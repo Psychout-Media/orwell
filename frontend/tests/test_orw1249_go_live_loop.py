@@ -57,9 +57,10 @@ def test_with_no_utility_model_the_reply_is_shown_as_written(monkeypatch):
 def test_the_presence_wall_still_acts_while_its_rule_only_counts(monkeypatch, caplog):
     import logging
     caplog.set_level(logging.INFO)
-    _judge(monkeypatch)
+    sent = _judge(monkeypatch)
     calls = _rw(monkeypatch, "never used")
     shown, _, _ = _run(monkeypatch, [{"deltas": [CLEAN_A, _PHANTOM, TAIL]}], owner="golive-wall", redo=_REDO)
+    assert sent and not any("never gone" in s or "kettle clicks off" in s for s in sent), "the judge reads the redo, never the discarded draft"
     assert shown.strip() == _REDO and calls == [], "the streaming redo handled it, as before the check went live"
     line = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[one-check] findings")]
     assert len(line) == 1 and "result=pass" in line[0]
