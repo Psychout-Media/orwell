@@ -51,6 +51,9 @@ DEFAULT_SETTINGS = {
     "game_hold_until_checked": True,
     # ORW-1249 (contract step 4): ONE check of the whole held reply before display, with a rewrite and the plain line (module `one_check`). ON (go-live); it means something only for a game turn with `game_hold_until_checked` on (`one_check_active` in agent_loop). False is the rollback.
     "game_one_check": True,
+    # ORW-1249 go-live: every save writes the whole merged dict, so an install that saved anything before go-live holds `false` for the two switches. A file without this mark has those two
+    # `false` values dropped once (`_migrate_one_check_golive`); a `false` saved after go-live carries the mark and stands (the rollback).
+    "game_one_check_golive": True,
     # ORW-1249 C.2: the fact judge, one rule of the one check that asks the utility model which sentences the turn's facts contradict
     # (module `one_check_rules.fact_judge`). ON (go-live); it runs only inside the one check. Its critical-path wait in seconds, and
     # the share of judged turns on which it may ask for a rewrite (past it, its findings are only counted; an open question for Ryne).
@@ -849,6 +852,7 @@ def load_settings() -> dict:
         if not isinstance(saved, dict):
             raise ValueError("settings must be an object")
         saved = _migrate_legacy_hard_max(saved)
+        saved = _migrate_one_check_golive(saved)
         merged = {**DEFAULT_SETTINGS, **saved}
     except (FileNotFoundError, PermissionError, json.JSONDecodeError, ValueError):
         merged = dict(DEFAULT_SETTINGS)
@@ -880,6 +884,23 @@ def _migrate_legacy_hard_max(saved: dict) -> dict:
         atomic_write_json(SETTINGS_FILE, migrated, indent=2)
     except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated
         logger.debug("settings: could not persist hard_max migration: %s", e)
+    return migrated
+
+
+def _migrate_one_check_golive(saved: dict) -> dict:
+    """ORW-1249 one-time migration: drop the pre-go-live saved `false` of the one check and the fact judge (the old defaults, persisted by any save), so the shipped default applies.
+    Applied in memory always, written back once (best effort)."""
+    stale = [k for k in ("game_one_check", "game_one_check_judge") if saved.get(k) is False]
+    if "game_one_check_golive" in saved or not stale:
+        return saved
+    migrated = {k: v for k, v in saved.items() if k not in stale}
+    migrated["game_one_check_golive"] = True
+    try:
+        from core.atomic_io import atomic_write_json
+        atomic_write_json(SETTINGS_FILE, migrated, indent=2)
+        logger.warning("settings: the one check is live; dropped the saved pre-go-live values of %s", ", ".join(stale))
+    except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated
+        logger.debug("settings: could not persist the one-check go-live migration: %s", e)
     return migrated
 
 

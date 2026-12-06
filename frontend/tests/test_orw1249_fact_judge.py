@@ -196,6 +196,22 @@ def test_shipped_defaults_the_check_and_the_judge_are_on_and_only_the_go_live_ru
     assert acting == {"fact-judge", "scene-breaker"}
 
 
+@pytest.mark.parametrize("saved,want", [
+    ({"game_one_check": False, "game_one_check_judge": False, "default_model": "probe"}, True),  # saved before go-live: the old defaults, dropped
+    ({"game_one_check": False, "game_one_check_judge": False, "game_one_check_golive": True}, False),  # saved after: the rollback stands
+])
+def test_an_install_that_saved_the_old_defaults_still_goes_live(tmp_path, monkeypatch, saved, want):
+    from src import settings as st
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(saved))
+    monkeypatch.setattr(st, "SETTINGS_FILE", str(path))
+    monkeypatch.setattr(st, "_settings_cache", None)
+    got = st.load_settings()
+    assert got["game_one_check"] is want and got["game_one_check_judge"] is want
+    assert json.loads(path.read_text()).get("game_one_check_golive") is True
+    monkeypatch.setattr(st, "_settings_cache", None)
+
+
 def test_a_promoted_must_voice_keeps_its_once_mode(monkeypatch):
     monkeypatch.setattr(one_check, "go_live_rules", lambda: ("must-voice",))
     assert one_check.rule_mode("must-voice") == one_check.MODE_ONCE
