@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import os
 import time
 from types import SimpleNamespace
@@ -19,7 +20,37 @@ def _corpus():
     return mod
 
 
-async def run(limit: int = 0, *, call=None) -> dict:
+def paraphrase_rows() -> list:
+    """ORW-1300: ten wordings of each of eight intents (test data), labelled like the corpus plus an `intent`."""
+    with open(os.path.join(_FRONTEND, "tests", "fixtures", "orw1300_paraphrases.json"), encoding="utf-8") as fh:
+        return json.load(fh)["rows"]
+
+
+def _signature(props: list) -> str:
+    """What the first proposal would do, with no message text: kind plus the room, targets and promise/deal sub-kind it names."""
+    if not props:
+        return "none"
+    p = props[0]
+    t = p.get("targets") or {}
+    parts = [str(p.get("kind")), t.get("room") or "", ",".join(sorted(t.get("ids") or [])), (p.get("promise") or {}).get("what") or "", p.get("dealKind") or "", p.get("socialKind") or ""]
+    return "|".join(parts).rstrip("|")
+
+
+def _by_intent(rows: list, results: list, corpus) -> dict:
+    """Per intent: how many matched the label, and how the ten wordings spread over outcomes (the same-outcome answer)."""
+    out: dict = {}
+    for row, (r, _ms) in zip(rows, results):
+        if "intent" not in row:
+            continue
+        e = out.setdefault(row["intent"], {"n": 0, "correct": 0, "outcomes": {}})
+        e["n"] += 1
+        e["correct"] += bool(corpus.first_matches(r["proposals"], row))
+        sig = _signature(r["proposals"])
+        e["outcomes"][sig] = e["outcomes"].get(sig, 0) + 1
+    return out
+
+
+async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
     from core.database import ModelEndpoint, SessionLocal
     from src import reading_call as rc
     from src.agent_loop import _HOUSE_ROOMS
@@ -41,7 +72,7 @@ async def run(limit: int = 0, *, call=None) -> dict:
         return {"error": "no default model and endpoint configured"}
     headers = resolve_session_headers(SimpleNamespace(endpoint_url=url, model=model, headers=None, owner=ep_owner, endpoint_id=ep_id), ep_owner)  # the app's own auth resolution; never inspected here
     roster = {f"npc:{i + 1}": f"Role {g}" for i, g in enumerate(GREEK)}
-    rows = corpus.rows()[: limit or None]
+    rows = (corpus.rows() if rows is None else rows)[: limit or None]
     sem = asyncio.Semaphore(4)
     results: list = [None] * len(rows)
 
@@ -71,21 +102,38 @@ async def run(limit: int = 0, *, call=None) -> dict:
             wrong += bool(props and props[0]["kind"] in corpus.COMMITTING)
     lat = sorted(ms for _, ms in results)
     n = len(rows)
+    by_kind: dict = {}  # per labelled kind [correct, total]: the owner's bar reads the game-changing kinds on their own
+    for row, (r, _ms) in zip(rows, results):
+        k = by_kind.setdefault(row["acts"][0]["kind"], [0, 0])
+        k[0] += bool(corpus.first_matches(r["proposals"], row))
+        k[1] += 1
     p95 = lat[min(n - 1, int(n * 0.95))] if n else 0.0
     rate = correct / n if n else 0.0
     return {"model": model, "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
-            "p95Ms": round(p95), "misses": misses, "gatePass": bool(n and rate >= 0.98 and wrong <= 1 and p95 <= 2000)}
+            "p95Ms": round(p95), "byKind": by_kind, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "gatePass": bool(n and rate >= 0.98 and wrong <= 1 and p95 <= 2000)}
 
 
 REQUEST_FLAG = "reading-corpus-requested"
 RESULT_FILE = "reading-corpus-result.json"
+PARAPHRASE_FLAG = "reading-paraphrase-requested"
+PARAPHRASE_RESULT = "reading-paraphrase-result.json"
 
 
 async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
     """Ops-file trigger (no admin login needed): when `<ops_dir>/reading-corpus-requested` exists, delete it, run the corpus inside this app and write `<ops_dir>/reading-corpus-result.json`
     (counts, outcomes, misses, latencies, verdict; no message text, no key). Returns True when it ran. Never raises."""
-    import json
-    flag = os.path.join(ops_dir, REQUEST_FLAG)
+    return await _serve(ops_dir, REQUEST_FLAG, RESULT_FILE, lambda: run(0, call=call))
+
+
+async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
+    """ORW-1300: one trigger, both answers (280 paid calls): the labelled corpus (the bar) and the 80 paraphrases (does wording matter). Writes `reading-paraphrase-result.json`."""
+    async def both() -> dict:
+        return {"corpus": await run(0, call=call), "paraphrases": await run(0, call=call, rows=paraphrase_rows())}
+    return await _serve(ops_dir, PARAPHRASE_FLAG, PARAPHRASE_RESULT, both)
+
+
+async def _serve(ops_dir: str, flag_name: str, result_name: str, work) -> bool:
+    flag = os.path.join(ops_dir, flag_name)
     if not os.path.exists(flag):
         return False
     try:
@@ -93,15 +141,15 @@ async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
     except OSError:
         return False
     try:
-        ev = await run(0, call=call)
+        ev = await work()
     except Exception as e:  # failsoft-ok: the reason (class only) is the result
         ev = {"error": type(e).__name__}
     ev["finishedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    tmp = os.path.join(ops_dir, RESULT_FILE + ".tmp")
+    tmp = os.path.join(ops_dir, result_name + ".tmp")
     try:
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(ev, fh, indent=1)
-        os.replace(tmp, os.path.join(ops_dir, RESULT_FILE))
+        os.replace(tmp, os.path.join(ops_dir, result_name))
     except OSError:
         return False
     return True
@@ -113,6 +161,7 @@ async def watch_ops_flag(interval_s: float = 5.0) -> None:
     while True:
         try:
             await serve_ops_flag(_ops_dir())
+            await serve_paraphrase_flag(_ops_dir())
         except Exception:  # failsoft-ok: a watcher never dies on one bad pass
             pass
         await asyncio.sleep(interval_s)
