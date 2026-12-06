@@ -30,7 +30,7 @@ const quiet = (s: Stop): boolean => {
  * assertion below is unchanged (every pair must rise).
  */
 const headroom = (s: Stop): boolean => seeking(s).every(({ holder, listener }) => {
-  s.sess.setCopresenceEnabled(false); // read the pulls with the layer off, then back on
+  s.sess.setCopresenceEnabled(false); // not as shipped: read the pulls with the layer off, then back on
   const off = intentOf(s, holder) ?? [];
   s.sess.setCopresenceEnabled(true);
   const mine = w(off, listener);
