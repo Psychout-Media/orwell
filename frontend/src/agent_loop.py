@@ -26,6 +26,7 @@ from src.settings import get_setting, prose_toolless_enabled, world_first_enable
 from src import guard_cuts as _guard_cuts  # ORW-1208: every guard cut is recorded and counted
 from src.failsoft_counter import note as _failsoft_note  # ORW-1026: a swallowed failure is counted, not silent
 from src import agent_gates as _gates  # A60: the nudge gates as pure functions (verbatim extraction)
+from src import shown_promise_gate as _shown_promise_gate  # ORW-1313: a houseguest's draft assurance waits for the one check
 from src import speaker_turns as _speaker_turns  # ORW-1028: the speaker-turn seam (a turn that lost its head goes whole; quote marks stay paired)
 from src.prompt_security import untrusted_context_message
 from src.tool_security import blocked_tools_for_owner, plan_mode_disabled_tools
@@ -14106,7 +14107,7 @@ async def _stream_agent_loop_impl(
                             _applied_promises: list = []
                             if await _auto_promise(_turn_narration_visible, _last_user_for_confide,
                                                    _house, _belt_endpoint, _belt_model, _belt_headers, owner,
-                                                   applied_out=_applied_promises, skip_by=_turn_promise_by):
+                                                   applied_out=_applied_promises, skip_by=_shown_promise_gate.skip_by(owner, _turn_promise_by)):  # ORW-1313
                                 for _ in (_applied_promises or [None]):
                                     _note_belt(owner, "auto-promise")
                         # ORW-860: the model recorded the scene itself but its call carried no promise, and the player's own words commit to one: bank it (success-gated telemetry).
