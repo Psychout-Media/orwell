@@ -238,7 +238,8 @@ describe("review fixes", () => {
       }
       if (MODE) expect(v.deferredApplied).toBeLessThanOrEqual(reported.length); // with the minute map on the minute step's own moves are reported too (they are not waiting moves)
       else expect(v.deferredApplied).toBe(reported.length);
-      expect(sess.deferredRoomMoves).toEqual([]);
+      // ORW-1421 (re-pinned): a settle no longer empties the queue. What is left is a move that lost a rule that can pass again, held and retried (age 1..3), never one that waited past the bound.
+      for (const d of sess.deferredRoomMoves) { expect(d.age).toBeGreaterThanOrEqual(1); expect(d.age).toBeLessThanOrEqual(3); }
       // the snapshot is the board: here plus the sleepers in the player's room equal the awake and asleep members of whereabouts().present
       const w = sess.whereabouts();
       const present = new Set<string>(w.present.map((p: any) => p.id));
