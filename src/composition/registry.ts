@@ -198,7 +198,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
       npcIds,
       cue,
       embed: engine.embed,
-    }).moments,
+    }),
   );
   // Reserve twists (0025/B53): the loaded schedule is SEALED into the Vault — the audit copy no
   // player or admin surface can reach (0001 holds structurally), and 0048's unsealing payoff.

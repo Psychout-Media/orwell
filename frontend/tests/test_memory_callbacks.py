@@ -116,24 +116,33 @@ def test_render_none_when_empty():
     assert chat_helpers._render_memory_callbacks("not a list") is None
 
 
+_NAMES = {"npc:2": "The Ally", "npc:5": "The Rival"}
+
+
 def test_render_block_lists_moments_capped():
     block = chat_helpers._render_memory_callbacks([
         "you swore you'd never write my name", "you gave me your word about the veto", "a third moment",
-    ])
+    ], [["npc:2"], ["npc:2", "npc:5"], ["npc:5"]], _NAMES)
     assert block is not None
     assert block.startswith("MEMORY —")
-    assert "you swore you'd never write my name" in block
-    assert "you gave me your word about the veto" in block
+    assert "(with The Ally) you swore you'd never write my name" in block
+    assert "(with The Ally, The Rival) you gave me your word about the veto" in block
     # Capped at MEMORY_CALLBACK_MAX (2): the third moment is dropped.
     assert "a third moment" not in block
     assert block.count("  • ") == chat_helpers._MEMORY_CALLBACK_MAX
 
 
 def test_render_filters_non_strings():
-    block = chat_helpers._render_memory_callbacks(["a real recalled moment", 42, None, {"x": 1}])
+    block = chat_helpers._render_memory_callbacks(["a real recalled moment", 42, None, {"x": 1}], [["npc:2"]] * 4, _NAMES)
     assert block is not None
     assert "a real recalled moment" in block
     assert block.count("  • ") == 1
+
+
+def test_a_moment_nobody_here_can_be_named_for_is_left_out():
+    # ORW-1522: an unowned "you told me" could be claimed by anyone in the room.
+    assert chat_helpers._render_memory_callbacks(["you told me"], None, _NAMES) is None
+    assert chat_helpers._render_memory_callbacks(["you told me"], [["npc:9"]], _NAMES) is None
 
 
 # ── apply_game_framing: the floor + the enabled behavior ────────────────────────────────────────
@@ -159,7 +168,7 @@ def _framing_fakes(monkeypatch, *, moments, recall_calls=None, recall_boom=False
             recall_calls.append({"with_ids": with_ids, "cue": cue})
         if recall_boom:
             raise RuntimeError("recall blip")
-        return {"moments": moments}
+        return {"moments": moments, "present": [["npc:2"] for _ in (moments or [])]}
 
     monkeypatch.setattr(orwell_engine, "get_game_state", fake_state)
     monkeypatch.setattr(orwell_engine, "get_moment_prompt", fake_moment)

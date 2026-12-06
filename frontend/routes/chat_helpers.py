@@ -9808,21 +9808,28 @@ def _scene_npc_ids(whereabouts) -> list:
     return out
 
 
-def _render_memory_callbacks(moments) -> Optional[str]:
+def _render_memory_callbacks(moments, present=None, names=None) -> Optional[str]:
     """Feature #1394 — render the engine's recalled WITNESSED moments as "facts you MAY reference", or
     None when there are none (recall absence is NOT a failure → no block → byte-identical framing). The
     moments are Vault-free by construction (the engine reads only the player's visible projection)."""
     if not isinstance(moments, list):
         return None
-    clean = [str(m).strip() for m in moments if isinstance(m, str) and str(m).strip()][:_MEMORY_CALLBACK_MAX]
-    if not clean:
+    # ORW-1522: each moment names who of this room was in it; one whose houseguest cannot be named is left out (an unowned "you told me" could be claimed by anyone).
+    present, names = present if isinstance(present, list) else [], names or {}
+    rows = []
+    for i, m in enumerate(moments):
+        who = [names[w] for w in (present[i] if i < len(present) and isinstance(present[i], list) else []) if w in names]
+        if isinstance(m, str) and m.strip() and who:
+            rows.append(f"  • (with {', '.join(who)}) {m.strip()}")
+    rows = rows[:_MEMORY_CALLBACK_MAX]
+    if not rows:
         return None
-    lines = "\n".join(f"  • {m}" for m in clean)
+    lines = "\n".join(rows)
     return (
         "MEMORY — real earlier moments the player SHARED with a houseguest here (recalled from the "
         "record, never invented). A houseguest MAY reference one naturally if it fits the scene — "
         "\"you told me at the veto you'd never write my name\" — grounding the callback in what actually "
-        "happened. Never force it, never contradict it, and never invent a moment that is not listed:\n"
+        "happened. Only a houseguest named beside a moment was in it; nobody else may speak of it as theirs. Never force it, never contradict it, and never invent a moment that is not listed:\n"
         + lines
     )
 
@@ -11675,7 +11682,8 @@ async def apply_game_framing(
                 _scene_ids = _scene_npc_ids(game_state.get("whereabouts"))
                 if _scene_ids and isinstance(player_msg, str) and player_msg.strip():
                     _recall = await orwell_engine.recall_scene_memories(_scene_ids, cue=player_msg, user=user)
-                    _cb = _render_memory_callbacks((_recall or {}).get("moments")) if isinstance(_recall, dict) else None
+                    _names = {str(h.get("id")): str(h.get("name")) for h in ((game_state.get("whereabouts") or {}).get("present") or []) if isinstance(h, dict) and h.get("id") and h.get("name")}
+                    _cb = _render_memory_callbacks(_recall.get("moments"), _recall.get("present"), _names) if isinstance(_recall, dict) else None
                     if _cb:
                         gm_prompt = gm_prompt + "\n\n" + _cb
             except Exception as e:
