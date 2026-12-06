@@ -193,7 +193,8 @@
     chip.style.top = "8px";
     chip.style.right = "10px";
     const narrow = window.matchMedia && window.matchMedia("(max-width: 768px)").matches;
-    if (narrow) {
+    // ORW-1406: on a tablet the same corner holds the House rail's opener
+    if (narrow || document.body.hasAttribute("data-rail-overlay")) {
       // The mobile top bar (hamburger + chat title + export, across ~375px) has no reliable 80px
       // gap — drop the chip just BELOW the bar at the right corner rather than thread/jam it among
       // the controls (where it had grazed the chat title). It rides quietly over the chat scroll.

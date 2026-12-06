@@ -1358,5 +1358,6 @@
  "test_ws_turn_driver.py": 0.07,
  "test_ws_turn_producer.py": 0.05,
  "test_ws_turnon_plumbing.py": 0.36,
- "test_xml_invoke_camelcase_game_tools.py": 0.09
+ "test_xml_invoke_camelcase_game_tools.py": 0.09,
+ "test_orw1406_tablet_layout_browser.py": 54.0
 }
