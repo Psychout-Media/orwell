@@ -61,6 +61,8 @@ def main():
             if r["Romanization"] == "O":
                 n = plain(n)
             n = FIXES.get(n, n)
+            if not n[:1].isupper():  # a fragment of a longer name in the file (thaniel, than): a real given name starts with a capital
+                continue
             if " " in n:  # a two-word given name (María José): the cast reads a name's first word as the given name, so it is left out
                 continue
             if sex in names and n and n not in names[sex]:

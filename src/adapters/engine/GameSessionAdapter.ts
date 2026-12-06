@@ -13433,8 +13433,9 @@ export class GameSessionAdapter implements GameSession {
       const g: "man" | "woman" | "nonbinary" =
         facet === "nonbinary" && readGender !== "unisex" ? readGender
         : facet ?? (readGender === "man" ? "man" : readGender === "woman" ? "woman" : "nonbinary");
+      const birth = drawBirthCountryName(rng, n.character.bornAbroad, facet, used); // taken names (the colliding one too) stay out of the birth-country draw
       used.delete(given); // free the colliding given before picking the replacement
-      const next = pickGivenNameFor(g, rng, used);
+      const next = birth ?? pickGivenNameFor(g, rng, used); // ORW-1437: a teen or adult arrival keeps a birth-country name through the re-pick
       used.add(next);
       this.renameHouseguest(n, parts.length > 1 ? `${next} ${parts.slice(1).join(" ")}` : next);
     }
