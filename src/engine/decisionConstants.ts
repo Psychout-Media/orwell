@@ -54,6 +54,14 @@ export const DECISION = {
      */
     juryManagementWeight: 0.1,
     /**
+     * ORW-644 (Ryne 2026-11-17: speeches matter "a little bit", for the undecided and flip-floppy; "a well-pitched campaign is much more effective than those ceremonies"):
+     * the most a nominee's plea can lean one voter toward keeping them (persuasiveness x the voter's susceptibility x the voter's trust in them). Well under a campaign's own
+     * `CAMPAIGN.base` (0.25) so the campaign stays the main lever.
+     */
+    speechBase: 0.08,
+    /** ORW-644: a voter is undecided when the two nominees' scores (before the speeches) sit within this gap; a voter who has made up their mind is not moved by a speech. */
+    speechSwing: 0.12,
+    /**
      * Keep your own (D4/E33 calibration, 2026-06-11): a voter protects the nominee THEY are bonded
      * to — real-BB voters keep their people and cut the houseguest nobody is attached to. Without
      * this term the threat-primary read systematically spared the UNATTACHED nominee (a passive

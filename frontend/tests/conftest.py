@@ -334,6 +334,17 @@ def non_game_text_routing(monkeypatch) -> None:
     monkeypatch.setattr(_tr, "active", lambda: False)
 
 
+@pytest.fixture
+def engine_contradicts_zero_clock(monkeypatch) -> None:
+    """ORW-1303 (TC-4.3): the zero-clock pattern only nominates a sentence; the engine clock answers. Tests that pin the sentence-CUT mechanics (quote closers, stored-text mirror, the ledger line) opt in
+    to the 'yes, contradiction' answer here; the question itself is pinned in test_orw1303_question_not_cut.py."""
+    from routes import chat_helpers as _ch
+
+    async def _yes(*a, **k):
+        return False
+    monkeypatch.setattr(_ch, "screen_streamed_zero_clock", _yes)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_game_session_store(tmp_path, monkeypatch) -> None:
     """The canonical game-session binding (feature 0064) persists to a JSON file at a MODULE-CONSTANT
@@ -368,6 +379,27 @@ def _isolate_sync_ledger_store(tmp_path, monkeypatch) -> None:
     except Exception:
         return
     monkeypatch.setattr(_led, "LEDGER_PATH", tmp_path / "orwell_sync_ledger.json")
+
+
+@pytest.fixture(autouse=True)
+def _clear_act_first_stash():
+    """ORW-1503: the process-global one-shot flags the reading and act-first paths leave per OWNER are consumed by whatever turn runs next for that owner:
+    `src.act_first._STASH` (180 s TTL), `src.reading_dispose._OTHER_RECORDED` and `_PITCH_DISPOSED`. A test that set one and never ran the turn that takes it
+    made the NEXT test in the same xdist worker (same owner) stand its belts down: the scene was "already recorded" and the expected extraction call never
+    happened (`test_orw294_merged_extraction`, passing alone, failing in a shard: first the stash, then `_OTHER_RECORDED`). Empty them around every test."""
+    def _clear():
+        for mod, names in (("src.act_first", ("_STASH", "_COMMIT_MEMO")), ("src.reading_dispose", ("_OTHER_RECORDED", "_PITCH_DISPOSED"))):
+            try:
+                m = __import__(mod, fromlist=["x"])
+            except Exception:
+                continue
+            for n in names:
+                v = getattr(m, n, None)
+                if hasattr(v, "clear"):
+                    v.clear()
+    _clear()
+    yield
+    _clear()
 
 
 @pytest.fixture(autouse=True)
@@ -482,6 +514,7 @@ ENGINE_STASHES = (  # cleared (empty = a fresh process)
     "_PLAYER_LINE",         # ORW-1336: the player line per user (rides getMomentPrompt)
     "_ZONE_AWARE_NEXT",     # ORW-1357: users whose next noteMessage is zone-aware (a set)
     "_ENGINE_FLAGS",        # 0121 R2: the health-probe flag cache (empty = every flag at its default, as before the first probe)
+    "_NOTED_MESSAGE_ID",    # ORW-1250: the message id the engine heard per user (names the shown reply for the texture recorder)
     "_LAST_PENDING",        # the last pending reply per user
 )
 ENGINE_COUNTERS = {  # reset to their start value (clearing would drop the key the code reads)

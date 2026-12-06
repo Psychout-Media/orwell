@@ -2,8 +2,6 @@ import { describe, it, expect } from "vitest";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 import { endHeldNight } from "../support/heldNight";
-import { agendaRoll } from "../../src/engine/agenda";
-import { isStressed, routineKey, routineNow } from "../../src/engine/routineLife";
 import type { Routine } from "../../src/engine/routines";
 
 /**
@@ -20,6 +18,11 @@ type S = {
   soulObj(id: string): { emotionalState?: number } | undefined;
 };
 
+/**
+ * ORW-803 (the Coordinator's ruling, 2026-12-05): the sighting is counted at the END of the stretch, from the PLANNER's own step for the hour (one source), for a houseguest still in the player's room, and a nap counts.
+ * The old contract (a stretch-start recomputation of the pick, nap excluded, counted even if the houseguest then left) is replaced by SOUNDNESS: every sighting counted in a stretch is of a houseguest awake in the
+ * player's room when the stretch ended, in the room the routine names, and sightings do happen.
+ */
 describe("a routine kept in front of the player is counted (played game)", () => {
   it("every houseguest in the player's room whose routine pulls this hour has a sighting that day", async () => {
     const seed = 3;
@@ -28,25 +31,19 @@ describe("a routine kept in front of the player is counted (played game)", () =>
     await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
     await mcp.callTool("noteMessage", { messageId: "first" });
     const s = reg.sandboxFor("orw799").session as unknown as S;
-    const expected: Array<{ id: string; key: string; day: number }> = [];
+    const counted: Array<{ id: string; place: string; room: string | undefined; day: number; key: string }> = [];
+    const origCount = (s as unknown as { countRoutineSighting(...a: unknown[]): void }).countRoutineSighting.bind(s);
+    (s as unknown as { countRoutineSighting(...a: unknown[]): void }).countRoutineSighting = (...a: unknown[]) => {
+      counted.push({ id: a[0] as string, key: a[1] as string, place: a[2] as string, room: undefined, day: a[4] as number });
+      return origCount(...a);
+    };
     const orig = s.houseLifeStretch.bind(s);
     s.houseLifeStretch = (...a: unknown[]) => {
-      const live = s.live, me = s.house.player.id, room = s.presence.get(me);
-      if (live.playedGame && room && room !== "diary-room" && (s.awakeNow()?.has(me) ?? true)) {
-        const day = live.dayNumber ?? live.week, hour = s.inGameHour() ?? (a[2] as number);
-        const abs = s.inGameAbsHour();
-        const rep = abs !== undefined && live.lifeHour?.at === abs ? live.lifeHour.n + 1 : 0;
-        const hk = `d${day}h${hour}${rep ? `r${rep}` : ""}`;
-        for (const [id, at] of s.presence) {
-          if (id === me || at !== room) continue;
-          if (!(s.awakeNow()?.has(id) ?? true)) continue;
-          const rs = live.routines?.[id];
-          if (!rs) continue;
-          const r = routineNow(rs, (live.timeOfDay ?? "afternoon") as never, isStressed(s.soulObj(id)?.emotionalState ?? 0.5, (live.nominees ?? []).includes(id)), (k) => agendaRoll(seed, id, `hour:${hk}:routine:${k}`));
-          if (r && r.action !== "nap" && r.place === room) expected.push({ id, key: routineKey(r), day });
-        }
-      }
-      return orig(...a);
+      const before = counted.length;
+      const out = orig(...a);
+      const meNow = s.presence.get(s.house.player.id);
+      for (const c of counted.slice(before)) { c.room = meNow; if (c.id !== undefined && s.presence.get(c.id) !== c.place) c.room = "LEFT"; }
+      return out;
     };
     const rooms = ["kitchen", "living room", "backyard"];
     for (let i = 0; i < 400; i++) {
@@ -70,7 +67,10 @@ describe("a routine kept in front of the player is counted (played game)", () =>
         }
       }
     }
-    expect(expected.length).toBeGreaterThan(0);
-    for (const e of expected) expect(s.live.routineSightings?.[e.id]?.[e.key] ?? [], `${e.id} ${e.key}`).toContain(e.day);
+    expect(counted.length).toBeGreaterThan(0);
+    for (const c of counted) {
+      expect(c.room, `${c.id} ${c.key} on day ${c.day} was counted but is not in the player's room at the end of the stretch`).toBe(c.place);
+      expect(s.live.routineSightings?.[c.id]?.[c.key] ?? [], `${c.id} ${c.key}`).toContain(c.day);
+    }
   }, 600_000);
 });

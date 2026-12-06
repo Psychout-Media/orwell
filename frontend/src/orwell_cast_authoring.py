@@ -77,7 +77,7 @@ _PHOTO_SHEET_TEMPLATE = (
     "Colour follows the person too, not a default of black, charcoal or navy: no colour family on more than 3 of 15 main pieces, "
     "and about a third of the cast wears a pattern (stripes, plaid, a floral), a plain graphic with no words, or visible wear (faded, worn-in). "
     "When the input carries castingType, the moment, the clothes and the hair styling should make this "
-    "person read as their casting type at a glance, without naming the type."
+    "person read as their casting type at a glance, without naming the type, and only in clothes and hair this person would really wear and buy, so the person's own life wins over the type when they pull apart."
 )
 PHOTO_SHEET_RULES = R.render(_PHOTO_SHEET_TEMPLATE, _RULE_EXAMPLES)
 PHOTO_SHEET_SYSTEM = (
@@ -1179,7 +1179,9 @@ def photohair_is_messy(text: str) -> bool:
 # plural body part or thing just before it names that thing; "daring them" (a verb) still names people.
 _PLURAL_THING_RE = re.compile(
     r"\b(?:knees|hands|elbows|arms|legs|feet|shoulders|fingers|palms|thighs|hips|wrists|sleeves|pockets|cuffs|glasses|sunglasses|jeans|"
-    r"boots|sneakers|shoes|braids|curls|locs|keys|earrings|headphones|notes|cards|papers|books|tools|gloves)\b[^.;!?]{0,60}$", re.I)
+    r"boots|sneakers|shoes|braids|curls|locs|keys|earrings|headphones|notes|cards|papers|books|tools|gloves|"
+    r"forearms|ankles|calves|knuckles|trousers|pants|shorts|slacks|laces|straps|bracelets|rings|chains|necklaces|bangles|beads|lapels|heels|lenses|"
+    r"cufflinks|earbuds|bangs|waves|twists|coils|dreads)\b[^.;!?]{0,60}$", re.I)
 
 
 _THING_PREP_RE = re.compile(r"\b(?:between|on|over|across|under|around|into|in|behind|beside|against|with|through|atop|onto|of)\s+$", re.I)
@@ -1976,7 +1978,12 @@ def _at_age_is_past_event(part: str, start: int, n: int, age: int) -> bool:
     if n >= age:
         return False
     clause = re.split(r"[.;:!?]", part[:start])[-1]
-    return bool(_PAST_VERB_RE.search(clause)) and not _PRESENT_MARK_RE.search(clause)
+    if _PAST_VERB_RE.search(clause) and not _PRESENT_MARK_RE.search(clause):
+        return True
+    # ORW-1467: the past verb can come AFTER the "at N," phrase ("Fresh out of school at 22, he started over"; "Two years ago, at 22, he quit school"): the same
+    # sentence is told in the past and carries no present mark, so the number dates the event.
+    sentence = clause + part[start:].split(".")[0].split(";")[0]
+    return bool(_PAST_VERB_RE.search(sentence)) and not _PRESENT_MARK_RE.search(sentence)
 
 
 def story_age_conflict(text: str, npc: dict) -> bool:

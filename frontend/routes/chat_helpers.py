@@ -831,26 +831,9 @@ _HANGOUT_NOT_DUE_LINE = "the house is still waiting - production hasn't called t
 
 
 def _counted_steer(fn=None, *, always: bool = False):
-    """ORW-1042: every steer / re-ground builder writes ONE INFO line (name only, no content) and ONE counter when it produces something, so a directive that
-    changes the next narration is never invisible. The counter is process-wide (`orwell_sync_ledger.get_steer_counts`, on the admin health snapshot as
-    `steerCounts`); a stash that is never drained still shows here, and the drain sites keep their own belt counts. The result is returned unchanged."""
-    import functools
-    if fn is None:  # @_counted_steer(always=True): a STASH function that returns nothing - every call is one stash
-        return lambda f: _counted_steer(f, always=True)
-
-    @functools.wraps(fn)
-    def _w(*a, **k):
-        out = fn(*a, **k)
-        try:
-            if out or always:
-                from src import orwell_sync_ledger as _led
-                _led.note_steer(fn.__name__)
-                logger.info("[orwell] steer %s", fn.__name__)
-        except Exception:  # failsoft-ok: telemetry must never hurt the turn
-            pass
-        return out
-    return _w
-
+    """ORW-1042: see ``orwell_sync_ledger.counted_steer`` (the one implementation, shared with agent_loop)."""
+    from src import orwell_sync_ledger as _led
+    return _led.counted_steer(fn, always=always)
 
 
 @_counted_steer
@@ -1990,11 +1973,36 @@ _SEARCH_WENT_RE = re.compile(
 _SEARCH_FIND_RE = re.compile(r"\b(?:(?:look(?:ing|ed)?|search(?:ing|ed)?|hunt(?:ing)?|scout(?:ing)?|go\s+(?:look|find)|check(?:ing)?)\s+for|(?:find|locate|track\s+down)(?!\s+out\b))\s+(?!a\b|an\b|some\b|the\s+(?:exit|door)\b)\w+", re.IGNORECASE)
 
 
-def _is_house_search(msg) -> bool:
-    """ORW-386: is the player asking where someone is, or searching the house? (Pure; a cheap pre-filter for the engine read - a false hit only adds engine facts to the turn.)"""
+_QUOTED_SPEECH_RE = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d')
+
+
+def _without_unnamed_quotes(text: str, game_state) -> str:
+    """ORW-935: words the player SPEAKS in quotes ("Where's yours?") are talk, not a search. Drop each quoted span unless a houseguest of the roster is named inside it (a quoted "where is Kai?" put to a
+    houseguest still gets the engine's told/lead fact). Without a roster every quote is dropped; an unclosed quote is left alone."""
+    names = []
+    if isinstance(game_state, dict):
+        for h in game_state.get("house") or []:
+            if isinstance(h, dict):
+                full = str(h.get("name") or "").strip()
+                if full:
+                    names.append(full)
+                    if len(full.split()[0]) > 2:
+                        names.append(full.split()[0])
+
+    def _keep(m) -> str:
+        span = m.group(0)
+        return span if any(re.search(r"\b" + re.escape(n) + r"\b", span, re.IGNORECASE) for n in names) else " "
+
+    return _QUOTED_SPEECH_RE.sub(_keep, text)
+
+
+def _is_house_search(msg, game_state=None) -> bool:
+    """ORW-386: is the player asking where someone is, or searching the house? (Pure; a cheap pre-filter for the engine read - a false hit only adds engine facts to the turn.)
+    ORW-935: quoted speech that names no houseguest is not read."""
     if not isinstance(msg, str) or not msg.strip():
         return False
     text = re.sub(r"\(\([^)]*\)\)", " ", msg, flags=re.DOTALL)
+    text = _without_unnamed_quotes(text, game_state)
     return bool(_SEARCH_SWEEP_RE.search(text) or _SEARCH_WHERE_RE.search(text) or _SEARCH_WENT_RE.search(text) or _SEARCH_FIND_RE.search(text))
 
 
@@ -2235,6 +2243,15 @@ def reground_dropped_count() -> int:
     return _REGROUND_DROPPED["overflow"]
 
 
+def _reground_withheld_on() -> bool:
+    """ORW-1308 (TC-4.8): true when the next-turn correction notes are logged but not sent (the card's removal gate). Fail-open: any hiccup sends them as before."""
+    try:
+        from src import settings as _st
+        return bool(_st.reground_withheld_enabled())
+    except Exception:  # failsoft-ok: a broken read keeps the notes flowing as they always did
+        return False
+
+
 def _reground_segments(key):
     """The queued correction segments for `key` (FIFO order), or []. Tolerates a legacy single string
     or a list value (defence in depth)."""
@@ -2273,6 +2290,11 @@ def _reground_enqueue(key, directive) -> bool:
             _DESYNC_REGROUND[key] = _REGROUND_SEP.join(segs)  # normalise (legacy value → canonical)
             return True  # already queued — de-duped, but it IS queued
         segs.append(directive)
+        try:  # ORW-1042: one counter per directive newly queued (a de-duplicated repeat above is not one), so a stash that is never drained still shows
+            from src import orwell_sync_ledger as _led
+            _led.note_steer("reground-enqueue")
+        except Exception:  # failsoft-ok: telemetry must never hurt the turn
+            pass
         while len(segs) > _REGROUND_QUEUE_CAP:
             dropped = segs.pop(0)
             _REGROUND_DROPPED["overflow"] += 1
@@ -4840,6 +4862,17 @@ _INANIMATE_OWNED_NOUNS = (
     "legacy", "presence", "empty",
 )
 _INANIMATE_OWNED_ALT = "|".join(_INANIMATE_OWNED_NOUNS)
+# ORW-1512: a PLACE or a piece of furniture that is theirs ("Bo's HOH room stands open", "Bo's chair sits empty", "Bo's door stays shut") is the subject of the verb, never the person: the
+# presence wall read "where Bo Lane's HOH room stands open" as Bo Lane staged in the player's room. Up to two modifiers ("Bo's empty HOH room"). Only the possessive span is masked, so the
+# same name staged elsewhere in the sentence is still caught, and a body part or a contraction ("Bo's head turns", "Bo's leaning") is untouched.
+_PLACE_OWNED_NOUNS = (
+    "room", "rooms", "suite", "bedroom", "bed", "beds", "bunk", "bunks", "chair", "seat", "spot", "corner", "door", "doorway", "side",
+)
+_PLACE_OWNED_ALT = "|".join(_PLACE_OWNED_NOUNS)
+# A modifier between the possessive and the place is an adjective or a noun ("empty", "HOH"): never a preposition, an article, a pronoun or a verb form, so "Bo's at the door" / "Bo's
+# sitting in his chair" (the contraction "Bo is") stay placements.
+_PLACE_MODIFIER = (r"(?!(?:at|by|on|in|near|beside|behind|against|to|into|from|over|under|with|across|the|a|an|his|her|their|its|my|your|our|been|being|just|still|now|back|out|up|down|off)\b)"
+                   r"(?!\w+(?:ing|ed)\b)\w+")
 
 # NARR-4 — copula/existential single-token phantom names ("There's a new houseguest named Zephyr",
 # "Zephyr is a new contestant"). `_sentence_names_invented` below only ever looked for a Capitalized
@@ -4860,6 +4893,11 @@ _COPULA_NAME_RE = re.compile(
 )
 
 
+def _mask_owned_places(text: str, name: str) -> str:
+    """ORW-1512: `text` with each "<name>'s [modifier] <place>" span blanked ("Bo's HOH room", "Bo's empty chair"); a contraction ("Bo's at the door", "Bo's sitting in his chair") is left."""
+    return re.sub(rf"\b{re.escape(name)}(?:['’]s)\s+(?:{_PLACE_MODIFIER}\s+){{0,2}}(?:{_PLACE_OWNED_ALT})\b", " ", text or "", flags=re.IGNORECASE)
+
+
 def _stages_in_scene(narration: str, name: str) -> bool:
     """True if `name` is STAGED as acting in the scene — their name (optionally possessive), then
     within a word or two an in-scene verb, OR their name immediately before a quoted line. A whole-
@@ -4873,6 +4911,7 @@ def _stages_in_scene(narration: str, name: str) -> bool:
     # where it directly precedes an inanimate-object noun).
     inanimate_pat = rf"\b{n}(?:['’]s)\s+(?:\w+\s+)?(?:{_INANIMATE_OWNED_ALT})\b"
     scanned = re.sub(inanimate_pat, " ", narration, flags=re.IGNORECASE)
+    scanned = _mask_owned_places(scanned, name)  # ORW-1512: "<Name>'s HOH room stands open" is the room, not the person
     # "Nia perched", "Kendall pauses", "Ana's leaning", "Connor's been leaning" (≤2 filler words).
     verb_pat = rf"\b{n}(?:['’]s)?\b(?:\s+\w+){{0,2}}\s+(?:{_VERB_ALT})\b"
     if re.search(verb_pat, scanned, re.IGNORECASE):
@@ -4998,12 +5037,41 @@ def _first_name_counts(names) -> dict:
 def _name_staged_unique(sentence: str, full_name: str, first_counts: dict) -> bool:
     """True if `full_name` is STAGED as acting in `sentence` — by their full name, OR by their first
     name alone when that first name is unique across the whole roster (never ambiguous)."""
-    if _stages_in_scene(sentence, full_name) or _placed_in_scene(sentence, full_name):
+    def _staged(name: str) -> bool:
+        return (_stages_in_scene(sentence, name) or _placed_in_scene(sentence, name) or _contraction_placed(sentence, name)
+                or _body_part_on_player(sentence, name))
+    if _staged(full_name):
         return True
     parts = full_name.split()
     if len(parts) > 1 and first_counts.get(parts[0].lower(), 0) == 1:
-        return _stages_in_scene(sentence, parts[0]) or _placed_in_scene(sentence, parts[0])
+        return _staged(parts[0])
     return False
+
+
+# ORW-1514 (1): "Bo's at the door" is "Bo is at the door", a placement as much as "Bo Lane at the door". Only the NEARNESS prepositions count (never "in" or "on": "Bo's in the
+# kitchen" reports where someone is, "Bo's on the block" is game status), and never a room or an area of the house ("Bo's at the pool" puts him elsewhere).
+_CONTRACTION_NEAR_ALT = r"at|by|beside|near|next\s+to|against|behind|in\s+front\s+of|across\s+from"
+_HOUSE_AREA_WORDS = ("room", "rooms", "kitchen", "yard", "backyard", "pool", "gym", "bedroom", "bathroom", "storage", "hall", "hallway", "lounge", "patio",
+                     "garden", "stairs", "upstairs", "downstairs", "house", "suite", "porch", "studio", "office")
+
+
+def _contraction_placed(sentence: str, name: str) -> bool:
+    narr = _narration_only(sentence or "", False)[0]  # quoted speech blanked, including a quote the sentence splitter left open
+    for m in re.finditer(rf"\b{re.escape(name)}['’]s\s+(?:{_CONTRACTION_NEAR_ALT})\s+(?:the|a|an|his|her|their|its|your)\s+(\w+)(?:\s+(\w+))?", narr, re.IGNORECASE):
+        if not ({(m.group(1) or "").lower(), (m.group(2) or "").lower()} & set(_HOUSE_AREA_WORDS)):
+            return True
+    return False
+
+
+# ORW-1514 (2): a possessive body part acting on the player ("Bo Lane's hand rests on your shoulder", "Bo's eyes narrow at you") needs the person in the room. The body part must be
+# followed directly by its verb (so "Bo's hand on your shoulder last week", a memory, and "Bo's eyes in the photo" never match) and the same clause must reach "you"/"your".
+_BODY_PARTS_ALT = r"hand|hands|finger|fingers|palm|palms|arm|arms|elbow|knee|knees|shoulder|eyes|eye|gaze|breath|lips|mouth|face|head"
+_NOT_A_VERB = r"(?:in|on|at|of|from|to|with|by|over|under|across|against|behind|beside|near|and|or|but|that|which|the|a|an)\b"
+
+
+def _body_part_on_player(sentence: str, name: str) -> bool:
+    narr = _narration_only(sentence or "", False)[0]  # quoted speech blanked, including a quote the sentence splitter left open
+    return bool(re.search(rf"\b{re.escape(name)}['’]s\s+(?:{_BODY_PARTS_ALT})\s+(?!{_NOT_A_VERB})[a-z]+(?:\s+[\w'’]+){0,3}?\s+(?:you|your)\b", narr, re.IGNORECASE))  # "you" within four words, never across a comma
 
 
 # ORW-1183: a houseguest PLACED in the scene with no verb ("Jace by the crates", "Valerie, on the bench") is as much a placement as one who acts. The name must be directly followed (optional comma)
@@ -5075,11 +5143,12 @@ def _presence_desync_directive(narration: str, facts: dict) -> Optional[str]:
 #       are mentioned anywhere (not merely unstaged) — a scene that focuses on one of three present
 #       houseguests and leaves the other two silent is normal storytelling, not a population swap.
 
-def _narration_outside_quotes(sentence: str, quote_before=None) -> str:
+def _narration_outside_quotes(sentence: str, quote_before=None, unclosed_is_speech: bool = False) -> str:
     """ORW-1235: `sentence` with each closed quote reduced to an empty quote mark, so only what the NARRATION says is left. `quote_before` is the quote mark already open where the sentence
     starts (the presence wall's carried state): the text up to its closing mark is speech too, and the pairing starts after it (pairing from the sentence start would blank a speaker tag
-    between two halves of a split line). A sentence that starts inside a quote and does not close it is speech throughout (the middle of a longer quotation). A quote OPENED in the
-    sentence with no close is left as written (the old reading)."""
+    between two halves of a split line). A sentence that starts inside a quote and does not close it is speech throughout (the middle of a longer quotation). ORW-1515: a quote OPENED
+    in the sentence with no close is speech to the end too when `unclosed_is_speech` (the staging check's reading: the splitter cuts 'Ana says, "Bo leans at the door, waiting."' before its
+    closing mark), reduced to an empty quote mark so a speaker line ('Bo: "Hey') still reads as staged. Without it the open quote is left as written (the floor carry blanks it itself)."""
     s = sentence or ""
     head = ""
     if quote_before is not None:
@@ -5087,7 +5156,13 @@ def _narration_outside_quotes(sentence: str, quote_before=None) -> str:
         if close is None:
             return '""'
         head, s = '""', s[close:]
-    return head + _QUOTED_SPEECH_RE.sub('""', s)
+    out = _QUOTED_SPEECH_RE.sub('""', s)
+    m = _UNCLOSED_QUOTE_RE.search(out) if unclosed_is_speech else None
+    return head + (out[:m.start()] + '""' if m else out)
+
+
+# ORW-1515: what is left open after every closed quote is paired: a straight mark with no partner after it (outside the "" left by the pairing), or a curly opening mark with no closer.
+_UNCLOSED_QUOTE_RE = re.compile(r'(?<!")"(?!")[^"]*$|\u201c[^\u201d]*$')
 
 
 def _exempt_in(facts: dict, text: str) -> set:
@@ -5108,7 +5183,7 @@ def _sentence_stages_absent_npc(sentence: str, facts: dict, first_counts: dict, 
     _exempt = _exempt_in(facts, sentence)
     # ORW-1235: a houseguest TALKED ABOUT inside a closed quote ("Mara sits upstairs most nights," Ana says) is a mention, not a placement. Judge the NARRATION with each closed quote reduced to an
     # empty quote mark, so a speaker line ("Name: \"...\"", "@[Name] - \"...\"") still reads as staged. An unclosed quote is left as written (the old reading).
-    _narr_only = _narration_outside_quotes(sentence, quote_before)
+    _narr_only = _narration_outside_quotes(sentence, quote_before, unclosed_is_speech=True)  # ORW-1515: words in a quote the splitter left open are speech, never a staging
     # ORW-1139: a line opening with a speaker tag IS that houseguest speaking here, whatever action sits between the tag and the words ("@[Name] — *sits on the dresser* \"Night.\"").
     _tagged = _LINE_TAG_RE.match(_narr_only or "")
     if _tagged:
@@ -8593,6 +8668,43 @@ async def screen_streamed_clock_time(user, sentence: str, status_in: Optional[di
         return True
 
 
+_ZC_AMPM_RE = re.compile(r"(?<![\w:.])(\d{1,2})(?::([0-5]\d))?\s?(a|p)\.?m\.?(?![\w])", re.IGNORECASE)
+
+
+async def screen_streamed_zero_clock(user, sentence: str, status_in: Optional[dict] = None, report: Optional[list] = None) -> bool:
+    """ORW-1303 (TC-4.3): the zero-clock pattern only NOMINATES a sentence; the engine clock answers "does the stated time contradict the engine's time?". Returns False (cut) ONLY for a
+    yes: an am/pm reading the engine clock contradicts beyond the tolerance. A stated time that agrees, that cannot be read as a time, or an engine that cannot be read, changes nothing in
+    the text (True) and instead raises the next-turn re-ground (the remedy): an unanswerable question never becomes a cut."""
+    try:
+        from src import orwell_engine
+        status = status_in if isinstance(status_in, dict) else await orwell_engine.game_status(user=user)
+        lab = status.get("clockLabel") if isinstance(status, dict) else None
+        mm = _CLOCK_LABEL_RE.match(lab.strip()) if isinstance(lab, str) else None
+        if not mm:
+            _hold_or_report(user, report, "RE-GROUND ON THE CLOCK - the narration stated a clock time and the engine clock could not be read to check it. Name no clock time; speak of the part of the day.")
+            return True
+        eng = _clock_minutes(int(mm.group(1)), int(mm.group(2)), mm.group(3))
+        readable = False
+        for cand in _ZC_AMPM_RE.finditer(sentence or ""):
+            readable = True
+            said = _clock_minutes(int(cand.group(1)), int(cand.group(2) or 0), cand.group(3) + "m")
+            diff = abs(said - eng)
+            diff = min(diff, 1440 - diff)
+            if diff > _CLOCK_TOLERANCE_MIN:
+                _hold_or_report(user, report, "RE-GROUND ON THE CLOCK - you stated the time as " + cand.group(0).strip() + ", but the engine clock reads " + _zc_narrator_clock(lab) + ". Name no other hour.")
+                return False
+        if not readable:
+            _hold_or_report(user, report, "RE-GROUND ON THE CLOCK - the narration stated a clock time that could not be checked against the engine clock (" + _zc_narrator_clock(lab) + "). Name no clock time; speak of the part of the day.")
+        return True
+    except Exception as e:  # failsoft-ok: an unanswerable question is not a cut: the sentence stands and the re-ground carries the remedy
+        logger.warning("[orwell] zero-clock question unanswerable for user=%s: %s", user, _exc_detail(e))
+        try:
+            _hold_or_report(user, report, "RE-GROUND ON THE CLOCK - the narration stated a clock time that could not be checked. Name no clock time; speak of the part of the day.")
+        except Exception as _e2:  # failsoft-ok: the remedy is best-effort; the text is untouched either way
+            logger.warning("[orwell] zero-clock re-ground not stashed for user=%s: %s", user, _exc_detail(_e2))
+        return True
+
+
 def _sentence_has_met_everyone_claim(text: str) -> bool:
     """Cheap synchronous pre-filter: does `text` assert the player met the whole house? Keeps the S7
     guard off every sentence that never mentions it (mirrors `_sentence_has_closed_set_claim`)."""
@@ -11038,6 +11150,7 @@ async def note_player_message(client_msg_id, user, session_id=None, tether_ids=N
         import uuid
         from src import orwell_engine
         _mid = client_msg_id or f"srv-{uuid.uuid4().hex}"
+        orwell_engine.stash_noted_message_id(user, _mid)  # ORW-1250 R2: the end-of-turn recorder names the shown reply by this id
         _tether_ids = []
         try:  # ORW-1159: the houseguests of a scene fold still staged from the last reply are in the conversation: tell the engine BEFORE it steps this message's tick
             from src import fold_ledger as _fl_tether
@@ -11409,7 +11522,7 @@ async def apply_game_framing(
         # ORW-386 - the player asks where someone is / searches the house: hand the narrator the engine's house search (each houseguest's room + whether the player can walk in) so it never invents closed doors.
         try:
             _TOLD_SPEAKERS.pop(_desync_key(user), None)  # ORW-1009: only this turn's house search can hand over a sighting
-            if _is_house_search(player_msg):
+            if _is_house_search(player_msg, game_state):
                 _target = _search_target(player_msg, game_state)
                 _search_kw = {"looking_for": _target} if _target else {}  # ORW-462: the named houseguest is always found
                 _search_wa = await asyncio.wait_for(orwell_engine.whereabouts(user=user, search=True, **_search_kw), orwell_engine._FRAMING_TIMEOUT)
@@ -11465,7 +11578,11 @@ async def apply_game_framing(
             # established above (the game-active branch bound it before this checkpoint).
             _dkey = _desync_key(user)
             _reground = _DESYNC_REGROUND.pop(_dkey, None)
-            if _reground:
+            if _reground and _reground_withheld_on():
+                # ORW-1308 (TC-4.8): the notes are logged and counted, never sent (the removal gate's measurement run).
+                logger.info("[orwell] re-ground withheld user=%s: %s", _gkey, _reground.replace("\n", " ")[:600])
+                _note_belt(user, "desync-reground-withheld", _reground.count(_REGROUND_SEP) + 1)
+            elif _reground:
                 gm_prompt = gm_prompt + "\n\n" + _reground
                 # BL-004: the queued correction(s) are now VOICED (drained into the prompt). The
                 # SUCCESS-GATED belt (one per segment) makes voiced-vs-queued measurable.

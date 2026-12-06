@@ -64,6 +64,7 @@ If a test fails on main and the failure has nothing to do with the change that t
 2. Mark the test with the card and today's date (UTC):
    - pytest: `@pytest.mark.quarantine(card="ORW-123", added="2026-11-06")`
    - vitest: `import { quarantine } from "../support/quarantine";` then `quarantine({ card: "ORW-123", added: "2026-11-06" }).it("name", () => { ... })` (or `.describe` for a whole block).
+   - cucumber step file (`features/`, ORW-973): `import { quarantine } from "../support/quarantine";` then `if (!quarantine({ card: "ORW-123", added: "2026-11-06" })) return "skipped";` as the step's first line. The same 7-day guard reads it.
 3. Open the PR with only that change, and link it from the card.
 
 Write the card and the date as plain text, exactly like the examples, because the guard test reads them straight from the file.

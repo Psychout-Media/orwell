@@ -197,7 +197,7 @@ DEFAULT_SETTINGS = {
     # Tune via Settings or by editing data/settings.json.
     "research_run_timeout_seconds": 1800,
     "agent_max_tool_calls": 0,
-    "agent_max_rounds": 20,  # per-message agent step cap (clamped 1..200)
+    "agent_max_rounds": 12,  # per-message agent step cap (clamped 1..200); ORW-884: twice the observed prod maximum of 6 (was 20)
     "agent_input_token_budget": 6000,
     # Ceiling on the *auto-derived* input budget (#1230). No effect when `agent_input_token_budget` is
     # explicitly changed off its default. 0 (the default) means AUTO: a model whose context window is
@@ -643,12 +643,40 @@ def world_first_startup_line() -> str:
     return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
 
 
+def reground_withheld_enabled() -> bool:
+    """ORW-1308 (TC-4.8): the storyteller is never told in the next turn that it got the last one wrong. When on, the queued next-turn correction notes (the RE-GROUND family) are still queued and logged, and drained as always, but
+    NOT added to the prompt: the belt `desync-reground-withheld` counts them instead of `desync-reground-voiced`. Its OWN setting, OFF by default: it is the card's removal gate (one dev season with notes logged but not sent shows no rise in
+    the wrong-fact rate, TC-0.11, against the season before), and the code that queues the notes goes only after that gate passes. ``ORWELL_REGROUND_WITHHELD=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_REGROUND_WITHHELD", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
 def reading_call_enabled() -> bool:
     """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, OFF by default and separate from world first: it goes live only in its own change, after the corpus run on dev
     passes the 98 percent gate. ``ORWELL_READING_CALL=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
     return str(os.getenv("ORWELL_READING_CALL", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def overseer_escalate_alarm_enabled() -> bool:
+    """ORW-1310 (TC-4.10): an overseer ``escalate`` verdict raises a RED health alarm (``overseer-escalate``): the right fix is outside the overseer's levers and a person must look. ON by default (built means on); ``ORWELL_OVERSEER_ESCALATE_ALARM=0|false|no|off`` is the
+    rollback (read per call), and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It changes no overseer behavior: it only reads the OVERSEER ring."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_OVERSEER_ESCALATE_ALARM", "")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def prose_toolless_enabled() -> bool:
+    """ORW-1298 (TC-3.10): the storyteller's prose request carries no state-changing tool, and a state-changing call it returns anyway is ignored and logged. Built means on: ON by default, but it engages only when world first AND the reading call are on, so it follows the reading call's own gate (98 percent, 1 wrong commit in 200). ``ORWELL_PROSE_TOOLLESS=0|false|no|off`` is the rollback (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off.
+    With no reading, nothing else would move the game, so it never stands without it."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    raw = os.getenv("ORWELL_PROSE_TOOLLESS")
+    if raw is not None and raw.strip().lower() in _GAME_BUILD_FALSEY:
+        return False
+    return world_first_enabled() and reading_call_enabled()
 
 
 _FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
@@ -661,6 +689,14 @@ def without_felt_minutes_text(text: str) -> str:
     if not world_first_enabled():
         return text
     return _FELT_MINUTES_SENTENCE.sub("", _FELT_MINUTES_FIELD.sub("", text))
+
+
+def record_texture_enabled() -> bool:
+    """ORW-1250 (turn-contract step 5, R2): the end-of-turn recorder that hands a shown reply's open texture (ledger items and room canon) to the engine's `recordTexture` door in ONE call. OFF by default, so shipping it changes nothing;
+    ``ORWELL_RECORD_TEXTURE=1|true|yes|on`` turns it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read per call so an operator can flip it without a restart."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_RECORD_TEXTURE", "")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def game_build_enabled() -> bool:

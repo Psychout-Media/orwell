@@ -8,8 +8,8 @@ scripts/browser_smoke.py's M1-4 block, which drives the real component):
      this is the one known engine template, never general prose rewriting);
   2. the disabled-Confirm hint carries no negative top margin (the audit's half-clipped
      "Make your selection above to enable Confirm." at the card's bottom edge);
-  3. on small viewports the PROSE region scrolls internally so the option chips + Confirm
-     row never leave the fold (the m-1 audit shot: Confirm off-screen at 390×844).
+  3. Confirm sticks to the bottom of the sheet's one scroller so it never leaves the fold
+     (the m-1 audit shot: Confirm off-screen at 390×844; ORW-1404 removed the nested prose scroll).
 """
 
 import os
@@ -33,14 +33,10 @@ def test_hint_has_no_negative_margin():
     assert "margin-top: 0" in hint_rule
 
 
-def test_small_viewport_prose_scrolls_internally():
-    assert re.search(r"@media \(max-width: 480px\), \(max-height: 720px\)", JS), \
-        "the prose containment tier must exist"
-    tier = JS[JS.index("@media (max-width: 480px), (max-height: 720px)"):]
-    tier = tier[: tier.index("}\n") + 400]
-    assert ".odec-prompt" in tier and ".odec-stillin" in tier
-    assert "overflow-y: auto" in tier and "max-height" in tier, \
-        "prose scrolls internally so Confirm stays reachable"
+def test_confirm_sticks_and_nothing_in_the_card_scrolls_on_its_own():
+    # ORW-1404 replaced the small-viewport prose scroll (a scroll inside the sheet's scroll): Confirm sticks to the bottom of the sheet's one scroller instead.
+    assert re.search(r"\.ow-sheet-anchored \.odec \.odec-confirm \{ position: sticky; bottom: 0", JS), "Confirm stays on screen"
+    assert not re.search(r"\.odec-prompt[^{]*\{[^}]*overflow-y: auto", JS), "no nested scroll in the card"
 
 
 def test_smoke_carries_the_behavioral_gate():

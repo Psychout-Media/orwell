@@ -70,5 +70,5 @@ cd "$ROOT/frontend/web"
 case "$MODE" in
   up)    echo "stack left running (pids: ${PIDS[*]}); stop with: kill ${PIDS[*]}"; exit 0 ;;
   perf)  node scripts/perf-compare.mjs "${PERF_OUT:-$S/perf.json}" ${PERF_ARGS:-} ;;
-  *)     npx playwright test ;;
+  *)     npx playwright test ${PW_ARGS:-} ;;  # ORW-1516: PW_ARGS="--repeat-each=10 -g <title>" repeats one test against the same stack
 esac
