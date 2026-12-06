@@ -289,7 +289,7 @@ describe("the cue comes from slice S3's room event log (review Q)", () => {
     expect(sess.engineMoveNpc(npc, mine, { category: "summoned", source: "approach" })).toBe(false); // deferred: the room is frozen
     await mcp.callTool("noteMessage", { messageId: "mNext", worldFirst: true });
     const v = sess.settleWorld({ messageId: "mNext", worldFirst: true });
-    expect(v.deferredApplied).toBe(1);
+    expect(v.deferredApplied).toBeGreaterThanOrEqual(1); // ORW-1444: the tick's planned walks into or out of the room may be applied by the same settle
     const ev = sess.roomEventLog().filter((e: any) => e.id === npc).pop();
     expect(ev).toBeDefined();
     const p = sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: v.snapshotId });
