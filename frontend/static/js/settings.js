@@ -6077,7 +6077,8 @@ export function open(tab) {
     // #553: the kit modal traps focus + returns it to the opener on close. We just place the
     // initial focus on the active tab (more useful than the kit's first-focusable default).
     const firstStop = modalEl.querySelector('[data-settings-tab].active') || _settingsFocusables()[0];
-    if (firstStop) { try { firstStop.focus(); } catch (_) {} }
+    // ORW-1416: preventScroll — on a phone the sheet is still sliding up from below the screen, and a plain focus() scrolls its body to the end to reach the tab.
+    if (firstStop) { try { firstStop.focus({ preventScroll: true }); } catch (_) {} }
   }
 }
 

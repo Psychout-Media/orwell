@@ -534,7 +534,7 @@
       try { el.scrollIntoView({ block: "nearest" }); } catch (_) {}
       // Focus the sheet so keyboard/SR users land on the new action surface.
       el.setAttribute("tabindex", "-1");
-      try { el.focus(); } catch (_) {}
+      try { el.focus({ preventScroll: true }); } catch (_) {}   // ORW-1416: never scroll a surface that is still animating in
       return this;
     }
 
