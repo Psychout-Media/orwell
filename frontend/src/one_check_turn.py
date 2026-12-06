@@ -81,7 +81,19 @@ def _plain(snap_facts: dict, outcomes=()) -> Optional[str]:
     return one_check.plain_line(facts, "game")
 
 
-async def check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="", player_msg="") -> Verdict:
+async def check_turn(owner: Any, draft: str, **kw) -> Verdict:
+    """`_check_turn`, then ORW-1313: the turn's held draft assurances are settled on the verdict (written on a pass, dropped otherwise; dropped when the check itself fails)."""
+    from src import shown_promise_gate as _spg
+    try:
+        v = await _check_turn(owner, draft, **kw)
+    except BaseException:
+        await _spg.settle(owner, "error")
+        raise
+    await _spg.settle(owner, v.result)
+    return v
+
+
+async def _check_turn(owner: Any, draft: str, *, messages: list, rewrite: "Callable[[list], Awaitable[str]]", tool_events=(), alt_state=None, skip_facts=(), reader=None, commit=None, tail="", player_msg="") -> Verdict:
     """The verdict for the whole held `draft`. `rewrite(messages) -> text` is the caller's model call (no tools, temperature 0, non-streaming; "" when it failed or asked for a tool); it is
     bounded here by REWRITE_TIMEOUT_S. The caller's `rewrite` also runs the text through the still-deleting per-chunk rules. `commit(relevant)` (ORW-1156, decision L2) is awaited BEFORE the
     check when the draft claims a bed or a room: the engine runs the player's own request, and the state is read after it (the claim facts are never findings). A Stop (cancellation) is never swallowed. pause = the game state could not be read (decision O3) or no plain line can be composed: the caller gives the

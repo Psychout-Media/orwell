@@ -17,7 +17,7 @@ import type {
   RecordCastProfileReq, RecordCastProfileResult, FinaleFastForwardView, WeekDigestView, JuryHouseView, JuryHouseJurorView, JurorBearing,
   RecordCastIdentityReq, RecordCastIdentityResult, ProposedCastIdentityFacets,
   RecordCastGenesisReq, RecordCastGenesisResult, GenesisViolationDTO,
-  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordLookExtrasResult,
+  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordHeldAssuranceReq, RecordHeldAssuranceResult, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordLookExtrasResult,
   RecordProducerProfileReq, RecordProducerProfileResult,
   PremiereIntrosView, FirstImpressionView, MarkHouseguestMetOpts,
   StateDeltaView, DeltaEventView, BeatLogView, BeatBumpEntry,
@@ -25990,6 +25990,27 @@ export class GameSessionAdapter implements GameSession {
 
   /** ORW-586: how many assurance rows exist (lets the promise sink know whether its term wrote the matching row). */
   assuranceCount(): number { return this.live?.assurances?.items.length ?? 0; }
+
+  /** ORW-1313 (TC-5.3): the assurance a draft's recordInteraction carried, written once the one check passed the reply that voiced it (the front end held it). Same row as the scene path:
+   *  from the houseguest to the player, the engine's own sincerity; heard by the awake houseguests in earshot (the scene's named ones when given), never the giver. No fold, no beat. */
+  recordHeldAssurance(req: RecordHeldAssuranceReq): RecordHeldAssuranceResult {
+    if (!this.assurancesEnabled) return { accepted: false, reason: "off" };
+    if (!this.house || !this.live || this.live.playedGame !== true) return { accepted: false, reason: "no-game" };
+    const r = (req ?? {}) as { from?: unknown; kind?: unknown; withIds?: unknown };
+    if (typeof r.from !== "string" || (r.kind !== "safe" && r.kind !== "vote" && r.kind !== "loyal")) return { accepted: false, reason: "bad-shape" };
+    if (r.withIds !== undefined && (!Array.isArray(r.withIds) || r.withIds.some((x) => typeof x !== "string"))) return { accepted: false, reason: "bad-shape" };
+    const from = r.from as EntityId;
+    if (from === PLAYER || !this.house.npcs.some((n) => n.id === from)) return { accepted: false, reason: "bad-shape" };
+    const wa = this.whereabouts();
+    if (!wa) return { accepted: false, reason: "no-game" };
+    const hearers = this.hearersOf(wa);
+    if (!hearers.includes(from as string)) return { accepted: false, reason: "not-here" };
+    const named = r.withIds ? new Set(r.withIds as string[]) : undefined;
+    const heardBy = hearers.filter((w) => w !== (PLAYER as string) && w !== (from as string) && (!named || named.has(w))) as EntityId[];
+    this.recordAssurance({ from, to: PLAYER, kind: r.kind, sincerity: 1, source: "npc", ...(heardBy.length ? { heardBy } : {}) });
+    this.backgroundPersist(); // durable, NOT a board beat
+    return { accepted: true };
+  }
 
   /** ORW-586: lapse the open assurance row a termed promise wrote (none, flag off or no ledger => nothing). Never folds. */
   private lapseTermAssurance(term: PromiseTerm): void {
