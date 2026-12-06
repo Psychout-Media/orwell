@@ -116,6 +116,7 @@ import {
 import { _ensureStreamLayout, _toolLabels, _thinkingLabel, _showThinkingSpinner } from './chatStreamLoop.js';
 import { frameBatched, liveAddedElements } from './frameBatch.js';
 // #1414 (R3 PR9, ORW-761 slice 1): the Stop/cancel path's self-contained pieces (the cancelled bubble, the agent-thread/spinner cleanup, the socket-round release). The per-turn locals (currentHolder/currentSpinner/currentAccumulated) are reassigned in handleChatSubmit, so those assignments stay here.
+import { _queueIfStreaming, _joinOutboxFifo, _interceptSetupMode, _enqueueIfOffline } from './chatSubmitGate.js';
 import { _renderCancelledBubble, _cleanStoppedAgentUi, _releaseStoppedRound, _renderStoppedPartial, _wsOnlyTransport, abortCurrentRequest, _detachStream } from './chatStop.js';
 
 // ORW-183: the stream event types that make a run "rich" (tools, sources, research). A mirrored / reattached run that sees one of these is rebuilt from the DB at the end instead of being finalized in place.
@@ -751,16 +752,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // queues; an EMPTY composer (or the explicit Stop button) still falls through to the Stop branch,
     // and a slash command runs through its own dispatcher below (never queued as chat). The compare/
     // group routing above has already returned, so this is the plain-chat send path only.
-    if (chatState.isStreaming && !_headless) {
-      const _qInput = uiModule.el('message');
-      const _qText = _qInput ? (_qInput.value || '') : '';
-      const _qTrim = _qText.trim();
-      if (_qTrim && !isCommand(_qTrim) && slashCommands.getSetupMode && !slashCommands.getSetupMode()) {
-        _enqueueSend(_qText);
-        return;
-      }
-      // empty composer / slash / setup mode → fall through to the existing Stop semantics
-    }
+    if (_queueIfStreaming(_headless)) return;
 
     // If currently streaming, stop it (a headless/programmatic send never toggles Stop — it sends).
     if (chatState.isStreaming && !_headless) {
@@ -835,22 +827,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // then dispatches everything in original send order. Scope mirrors the queue/offline branches:
     // plain composer chat only — headless machinery, slash commands, setup input, and
     // attachment-carrying sends (their upload needs the inline path) keep the direct route.
-    if (!chatState.isStreaming && !_headless) {
-      const _fifoInput = uiModule.el('message');
-      const _fifoText = _fifoInput ? (_fifoInput.value || '') : '';
-      const _fifoTrim = _fifoText.trim();
-      if (_fifoTrim && !isCommand(_fifoTrim) &&
-          slashCommands.getSetupMode && !slashCommands.getSetupMode() &&
-          !fileHandlerModule.getPendingCount() &&
-          !(_pendingRegenAttachments && _pendingRegenAttachments.length) &&
-          _outboxHasBlockingSendFor(sessionModule.getCurrentSessionId())) {
-        _enqueueSend(_fifoText);
-        _armOutboxRetry();
-        // Nudge the drain: the restore's own kick may already have run and parked on backoff.
-        try { setTimeout(() => { try { _flushSendOutbox(); } catch (_) {} }, 0); } catch (_) {}
-        return;
-      }
-    }
+    if (_joinOutboxFifo(_headless, _pendingRegenAttachments)) return;
 
     // --- Send-path entry: block re-clicks between submit and stream start ---
     if (chatState._sendInFlight) return;
@@ -867,28 +844,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     };
 
     // --- Setup mode: intercept next message (but let slash commands through) ---
-    if (!_headless) {
-      const el = uiModule.el;
-      const rawMsg = (el('message').value || '').trim();
-      const currentSetupMode = slashCommands.getSetupMode();
-      if (currentSetupMode && rawMsg && !isCommand(rawMsg)) {
-        const mode = currentSetupMode;
-        slashCommands.clearSetupMode(mode === 'endpoint-provider' || mode === 'endpoint-key-for-provider');
-        el('message').value = '';
-        if (window._syncModelPickerAutohide) window._syncModelPickerAutohide();
-        if (uiModule.autoResize) uiModule.autoResize(el('message'));
-        if (mode === true || mode === 'endpoint') {
-          handleSetupInput(rawMsg);
-        } else {
-          handleSetupWizard(mode, rawMsg);
-        }
-        _releaseSendFlag();
-        return;
-      }
-      if (currentSetupMode && rawMsg && isCommand(rawMsg)) {
-        slashCommands.clearSetupMode();  // Clear setup mode, fall through to slash handler
-      }
-    }
+    if (_interceptSetupMode(_headless, _releaseSendFlag)) return;
 
     const el = uiModule.el;
     const msg = _headless ? overrideMsg : el('message').value;
@@ -917,13 +873,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // handleChatSubmit). Attachment-carrying sends keep the normal path (their upload needs its own
     // network round-trip + error surface), as do headless machinery sends (their text is not the
     // player's words — the auto-continue/recovery family owns those semantics).
-    if (!_headless && !_outboxOnline() && msg.trim() && !isCommand(msg.trim()) &&
-        !fileHandlerModule.getPendingCount() && !(_pendingRegenAttachments && _pendingRegenAttachments.length)) {
-      _enqueueSend(msg);
-      _armOutboxRetry();
-      _releaseSendFlag();
-      return;
-    }
+    if (_enqueueIfOffline(_headless, msg, _pendingRegenAttachments, _releaseSendFlag)) return;
 
     // --- BUG 1 (never eat a message): render the optimistic user bubble SYNCHRONOUSLY here,
     // BEFORE anything that might clear the composer or early-return. The first send of a session
