@@ -50,6 +50,13 @@ def _by_intent(rows: list, results: list, corpus) -> dict:
     return out
 
 
+def gate_pass(changing: list, wrong_commits: int, p95_ms: float) -> bool:
+    """The owner's bar (2026-12-06): at most 1 wrong commit and the game-changing kinds read right (98 percent of the rows labelled with one, taken together). The exact-match rate over every kind is
+    reported but no longer gates; the 2 s p95 latency limit stays."""
+    correct, total = changing
+    return bool(total and correct / total >= 0.98 and wrong_commits <= 1 and p95_ms <= 2000)
+
+
 async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
     from core.database import ModelEndpoint, SessionLocal
     from src import reading_call as rc
@@ -100,17 +107,18 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
         if not ok:
             misses.append({"row": i, "want": row["acts"][0]["kind"], "got": props[0]["kind"] if props else None, "outcome": r["outcome"]})
             wrong += bool(props and props[0]["kind"] in corpus.COMMITTING)
-    lat = sorted(ms for _, ms in results)
-    n = len(rows)
     by_kind: dict = {}  # per labelled kind [correct, total]: the owner's bar reads the game-changing kinds on their own
     for row, (r, _ms) in zip(rows, results):
         k = by_kind.setdefault(row["acts"][0]["kind"], [0, 0])
         k[0] += bool(corpus.first_matches(r["proposals"], row))
         k[1] += 1
+    lat = sorted(ms for _, ms in results)
+    changing = [sum(v[i] for k, v in by_kind.items() if k in corpus.COMMITTING) for i in (0, 1)]  # [correct, total]
+    n = len(rows)
     p95 = lat[min(n - 1, int(n * 0.95))] if n else 0.0
     rate = correct / n if n else 0.0
     return {"model": model, "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
-            "p95Ms": round(p95), "byKind": by_kind, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "gatePass": bool(n and rate >= 0.98 and wrong <= 1 and p95 <= 2000)}
+            "p95Ms": round(p95), "byKind": by_kind, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95)}
 
 
 REQUEST_FLAG = "reading-corpus-requested"
@@ -128,7 +136,8 @@ async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
 async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
     """ORW-1300: one trigger, both answers (280 paid calls): the labelled corpus (the bar) and the 80 paraphrases (does wording matter). Writes `reading-paraphrase-result.json`."""
     async def both() -> dict:
-        return {"corpus": await run(0, call=call), "paraphrases": await run(0, call=call, rows=paraphrase_rows())}
+        corpus_ev = await run(0, call=call)
+        return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows())}  # `pass` is the bar, read from the corpus alone
     return await _serve(ops_dir, PARAPHRASE_FLAG, PARAPHRASE_RESULT, both)
 
 

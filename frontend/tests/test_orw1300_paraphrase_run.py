@@ -28,7 +28,7 @@ def test_one_trigger_gives_both_answers_with_no_message_text(tmp_path, monkeypat
     assert seen == [None, 80]
     assert not (tmp_path / rcr.PARAPHRASE_FLAG).exists()  # one request, one run
     out = json.loads((tmp_path / rcr.PARAPHRASE_RESULT).read_text())
-    assert set(out) >= {"corpus", "paraphrases", "finishedAt"}
+    assert set(out) >= {"pass", "corpus", "paraphrases", "finishedAt"} and out["pass"] is False
 
 
 def test_the_per_intent_view_counts_outcomes_never_text():
@@ -39,3 +39,11 @@ def test_the_per_intent_view_counts_outcomes_never_text():
     assert view["move"]["n"] == 3 and view["move"]["correct"] == 2
     assert view["move"]["outcomes"] == {"move|kitchen": 2, "none": 1}
     assert "secret words" not in json.dumps(view)
+
+
+def test_the_pass_flag_is_the_owners_bar():
+    assert rcr.gate_pass([49, 50], 1, 2000) is True  # a harmless mix-up elsewhere no longer fails it
+    assert rcr.gate_pass([48, 50], 0, 10) is False  # a game-changing kind read wrong
+    assert rcr.gate_pass([50, 50], 2, 10) is False  # a second wrong commit
+    assert rcr.gate_pass([50, 50], 0, 2001) is False
+    assert rcr.gate_pass([0, 0], 0, 10) is False  # nothing measured is not a pass
