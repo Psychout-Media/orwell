@@ -1973,6 +1973,8 @@ body.bg-pattern-perlin-flow {
       pointer-events: none;
     }
     #orwell-notice-zone:empty { display: none; margin: 0; }
+    /* ORW-1404: a live decision sheet sizes itself (detents); the zone must not cap and scroll around it (two nested scrolls, a clipped title). */
+    #orwell-notice-zone:has(> .ow-sheet-anchored) { max-height: none; overflow: visible; }
     .on-card {
       position: relative; pointer-events: auto;
       border-radius: 12px; padding: .7rem .85rem;
@@ -21973,7 +21975,7 @@ body.glass-full .chat-input-bar::before {
 }
 .ow-sheet.ow-sheet-anchored .ow-sheet-grabber { min-height: 18px; padding-top: 6px; cursor: default; }
 .ow-sheet.ow-sheet-anchored .ow-sheet-grabber::after { display: none; }  /* not draggable */
-.ow-sheet.ow-sheet-anchored .ow-sheet-body { max-height: 60vh; }
+.ow-sheet.ow-sheet-anchored .ow-sheet-body { max-height: 60vh; }  /* ORW-1404: the detents and the one scroller are the kit's (orwellSheet.js), which loads after this */
 @keyframes ow-sheet-anchored-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .ow-sheet.ow-sheet-anchored.ow-sheet-anim-in { animation: ow-sheet-anchored-in .22s cubic-bezier(.22, .61, .36, 1) both; }
 
