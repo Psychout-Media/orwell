@@ -116,7 +116,7 @@ import {
 import { _ensureStreamLayout, _toolLabels, _thinkingLabel, _showThinkingSpinner } from './chatStreamLoop.js';
 import { frameBatched, liveAddedElements } from './frameBatch.js';
 // #1414 (R3 PR9, ORW-761 slice 1): the Stop/cancel path's self-contained pieces (the cancelled bubble, the agent-thread/spinner cleanup, the socket-round release). The per-turn locals (currentHolder/currentSpinner/currentAccumulated) are reassigned in handleChatSubmit, so those assignments stay here.
-import { _renderCancelledBubble, _cleanStoppedAgentUi, _releaseStoppedRound, _wsOnlyTransport, abortCurrentRequest, _detachStream } from './chatStop.js';
+import { _renderCancelledBubble, _cleanStoppedAgentUi, _releaseStoppedRound, _renderStoppedPartial, _wsOnlyTransport, abortCurrentRequest, _detachStream } from './chatStop.js';
 
 // ORW-183: the stream event types that make a run "rich" (tools, sources, research). A mirrored / reattached run that sees one of these is rebuilt from the DB at the end instead of being finalized in place.
 // The two background-stream readers each carried their own copy of this list (one as a regex, one as an || chain); this is the single definition both use.
@@ -796,60 +796,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       }
       // Render whatever was accumulated so far
       if (currentHolder && currentAccumulated) {
-        // Store accumulated in a closure variable before it gets cleared
-        const stoppedContent = currentAccumulated;
-
-        // Store raw content in dataset for consistency with other messages. FEDEEP-2: scrub any
-        // reasoning/machinery that bled into plain content before caching the raw copy (same chain
-        // processWithThinking's public-reply branch runs on the rendered body below) — a leak must
-        // not survive into the copy/regen/TTS cache just because the stream was user-stopped.
-        currentHolder.dataset.raw = markdownModule.scrubMachineryForPersistence(stoppedContent);
-        
-        currentHolder.querySelector('.body').innerHTML = markdownModule.processWithThinking(
-          markdownModule.squashOutsideCode(stoppedContent)
-        );
-        
-        // Highlight code blocks
-        if (window.hljs) {
-          currentHolder.querySelectorAll('pre code').forEach((block) => {
-            window.hljs.highlightElement(block);
-          });
-        }
-        
-        // Add the stopped indicator with continue button
-        const stoppedIndicator = document.createElement('div');
-        stoppedIndicator.className = 'stopped-indicator';
-        const stoppedLabel = document.createElement('span');
-        stoppedLabel.textContent = '[Message interrupted]';
-        stoppedIndicator.appendChild(stoppedLabel);
-        const continueBtn = document.createElement('button');
-        continueBtn.className = 'continue-btn';
-        continueBtn.title = 'Continue';
-        continueBtn.textContent = '\u25B8';
-        const _stoppedHolder = currentHolder; // capture before it gets cleared
-        continueBtn.addEventListener('click', () => {
-          stoppedIndicator.remove();
-          chatState._hideUserBubble = true;
-          chatState._pendingContinue = _stoppedHolder;
-          const cutoff = stoppedContent;
-          // Headless send (no composer puppeteering) — the _hideUserBubble/_pendingContinue flags set
-          // above flow through; the continuation merges into the existing bubble.
-          handleChatSubmit(null, 'Your previous response was interrupted. It ended with:\n\n' + cutoff.slice(-500) + '\n\nDo NOT repeat what you already said. Continue exactly from where you were cut off.');
-        });
-        stoppedIndicator.appendChild(continueBtn);
-        currentHolder.querySelector('.body').appendChild(stoppedIndicator);
-
-        // Tell server to mark this message as stopped
-        const _sid = sessionModule.getCurrentSessionId();
-        if (_sid) fetch(`${API_BASE}/api/session/${_sid}/mark-stopped`, { method: 'POST' }).catch(e => console.warn('mark-stopped failed:', e));
-
-        // Add footer with copy/regen if not already present
-        if (!currentHolder.querySelector('.msg-footer')) {
-          currentHolder.dataset.raw = markdownModule.scrubMachineryForPersistence(stoppedContent);
-          currentHolder.appendChild(createMsgFooter(currentHolder));
-        }
-
-        uiModule.scrollHistory();
+        _renderStoppedPartial(currentHolder, currentAccumulated, API_BASE, (text) => handleChatSubmit(null, text));
       }
       
       // Reset button state
