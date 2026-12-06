@@ -72,6 +72,9 @@ describe("a houseguest who goes into a room in view is something that happens, w
     await mcp.callTool("noteMessage", { messageId: "m3", worldFirst: true });
     const v = sess.settleWorld({ messageId: "m3", worldFirst: true });
     const p = sess.getMomentPrompt({ moment: "social", worldFirst: true, snapshotId: v.snapshotId });
-    expect(p.worldBlock ?? "").not.toContain(`just moved: ${sess.nameOf(npc)}`);
+    // ORW-1444: the houseguest may make a NEW move of their own at the next settle (the minute step, after the held planned walks); only the first move must not be stated again
+    const first = sess.roomEventLog().find((e: any) => e.id === npc && e.msg === "m2");
+    expect(first, "the m2 move is in the log").toBeDefined();
+    expect(p.worldBlock ?? "").not.toContain(`just moved: ${sess.nameOf(npc)} ${first.cue}`);
   });
 });

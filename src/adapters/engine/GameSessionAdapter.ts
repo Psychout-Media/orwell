@@ -18412,13 +18412,16 @@ export class GameSessionAdapter implements GameSession {
       if (partnersNow.has(p.actor) && p.place !== presence.get(p.actor)) continue; // S5 (TC-2.6): with the setting on a planned walk never takes the player's conversation partner out of the room; only a routine's hard slot in the minute step (or production) does
       if ((p.goalId || p.nightOwl || p.drawn) && p.with.includes(house.player.id) && !approachAllowed(p)) continue;
       if (this.minuteMapOn() && p.place !== presence.get(p.actor) && this.holdsForRoomRate(p.actor, p.place, { category: classifyPlan(p), source: "plan-walk" })) continue; // S4: a planned walk into or out of the player's room waits when the room has had its two in ten messages
-      if (this.minuteMapOn() && this.frozen !== null && !this.settling) {
-        // S1 + S4: while the player's picture is frozen (the settle's own commit earns this tick, after the snapshot), a planned walk that would change who is in the player's room moves the society's base map only,
-        // the way the tick's `keepSeats` does: the player-facing map is moved by the minute step at a settle, where the move is voiced. Before this the walk landed unvoiced and the board no longer matched the
-        // frozen picture (worldFirstRepair's property, minute map on).
+      if (this.worldFirstTurn !== null && this.frozen !== null && !this.settling) {
+        // S1 + S4 + ORW-1444: while the player's picture is frozen (the settle's own commit earns this tick, after the snapshot), a planned walk that would change who is in the player's room is an ENGINE move like any other:
+        // it goes through `engineMoveNpc`, which writes the society's base map at once (the way the tick's `keepSeats` does) and holds the player-facing move for the next settle, where it is voiced. Nothing here writes the
+        // player-facing map directly while the picture is frozen, with the minute map on or off (before this the walk landed unvoiced and the board no longer matched the frozen picture: worldFirstRepair's property).
         const was = presence.get(p.actor), mine = presence.get(house.player.id);
         const touches = mine !== undefined && was !== p.place && (was === mine || p.place === mine);
-        if (touches && !(mine === this.shownRoom && (p.place === mine) === this.shownHere.has(p.actor))) { this.presenceBase?.set(p.actor, p.place); continue; }
+        if (touches && !(mine === this.shownRoom && (p.place === mine) === this.shownHere.has(p.actor))) {
+          this.engineMoveNpc(p.actor, p.place, { category: classifyPlan(p), source: "plan-walk" }, { base: true });
+          continue;
+        }
       }
       if (this.worldFirstTurn !== null) { // S3: a planned step that walks them somewhere is a recorded move. Public kind: getting up in the morning; a routine the player has seen on enough days; otherwise plain.
         const was = presence.get(p.actor), bed = s.beds ? sleepRoomOf(s.beds, p.actor, s.hoh) : undefined;
