@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { hasBirthCountryName } from "../../src/engine/data/birthCountryNames";
 import { SeededRandom } from "../../src/adapters/random/SeededRandom";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { dealEraGivenNames, birthsInDecade, decadeIndexFor, NAMES_REFERENCE_YEAR } from "../../src/engine/data/worldNames";
@@ -76,13 +77,13 @@ describe("ORW-508 names in a played season", () => {
   it("a season with no explicit seed gets decade-fitting, gender-coherent, unique given names; an explicit seed keeps the floor", () => {
     for (let i = 0; i < 3; i++) {
       const warm = new GameSessionAdapter().preSeedCast({});
-      const cards = warm.house as unknown as Array<{ name: string; age: number; genderPresentation?: string }>;
+      const cards = warm.house as unknown as Array<{ name: string; age: number; genderPresentation?: string; bornAbroad?: { place: string; arrivedAge: number } }>;
       const given = cards.map((c) => c.name.split(" ")[0]!);
       expect(new Set(given).size).toBe(given.length);
       for (const c of cards) {
         const g = c.name.split(" ")[0]!;
         const sex = c.genderPresentation === "woman" ? "F" : c.genderPresentation === "man" ? "M" : undefined;
-        if (sex) expect(birthsInDecade(g, sex, c.age), `${g} (${c.age}, ${sex})`).toBeGreaterThan(0);
+        if (sex && !hasBirthCountryName(g, c.bornAbroad, c.genderPresentation)) expect(birthsInDecade(g, sex, c.age), `${g} (${c.age}, ${sex})`).toBeGreaterThan(0); // ORW-1437: a teen or adult arrival takes a birth-country name instead
       }
     }
     const a = new GameSessionAdapter().preSeedCast({ seed: 777 }).house.map((c) => c.name);
