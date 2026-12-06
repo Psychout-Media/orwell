@@ -2129,6 +2129,33 @@ body.bg-pattern-perlin-flow {
         transform: translateX(-102%); border: none; border-right: 1px solid var(--border); }
       body[data-gadget-side="left"] #gadget-rail.grail-open { transform: translateX(0); }
     }
+    /* ORW-1406: the tablet tier (769px to below 1100px). The rail is the same slide-over as on a phone, so the conversation keeps 560px or more.
+       orwellGadgetRail.js sets body[data-rail-overlay] (1100px is not a breakpoint token). The opener sits on the rail's own edge, so it never
+       lands on the hamburger when the sides are swapped. */
+    body[data-rail-overlay] #gadget-rail { position: fixed; top: var(--on-banner-inset, 0px); right: 0; margin: 0; z-index: 60;
+      height: calc(100% - var(--on-banner-inset, 0px)); height: calc(100dvh - var(--on-banner-inset, 0px));
+      width: min(300px, 86vw); transform: translateX(102%); visibility: hidden;
+      /* opaque under every theme (M1-5): the frosted rail is transparent with !important */
+      background: var(--bg, #15171c) !important; backdrop-filter: none !important; box-shadow: -6px 0 20px rgba(0,0,0,.35) !important;
+      transition: transform .25s cubic-bezier(0.22, 0.61, 0.36, 1), visibility 0s linear .25s; }
+    body[data-rail-overlay] #gadget-rail.grail-open { transform: translateX(0); visibility: visible;
+      transition: transform .25s cubic-bezier(0.22, 0.61, 0.36, 1), visibility 0s; }
+    body[data-rail-overlay][data-gadget-side="left"] #gadget-rail { left: 0; right: auto; transform: translateX(-102%); }
+    body[data-rail-overlay][data-gadget-side="left"] #gadget-rail.grail-open { transform: translateX(0); }
+    body[data-rail-overlay] #gadget-rail :is(.gadget-rail-resize-handle, .gadget-rail-toggle, .gadget-rail-swap, .gadget-rail-strip) { display: none !important; }
+    body[data-rail-overlay] #gadget-rail .gadget-rail-body { display: flex; }
+    body[data-rail-overlay] #gadget-rail .gadget-rail-title { display: block; }
+    body[data-rail-overlay] #gadget-rail .gadget-rail-close { display: inline-flex !important; }
+    body[data-rail-overlay] #gadget-rail .gadget-rail-head { justify-content: flex-start; padding: .55rem .6rem; }
+    body[data-rail-overlay] .grail-scrim { position: fixed; inset: 0; z-index: 59; background: rgba(0,0,0,.42);
+      opacity: 0; pointer-events: none; transition: opacity .25s ease; }
+    body[data-rail-overlay] .grail-scrim.grail-scrim-on { opacity: 1; pointer-events: auto; }
+    body[data-rail-overlay] #gadget-rail-open:not([hidden]) { display: flex; align-items: center; justify-content: center; padding: 0;
+      top: calc(env(safe-area-inset-top, 0px) + 12px + var(--on-banner-inset, 0px)); right: 9px; bottom: auto; z-index: 209;
+      width: var(--tap-min); height: var(--tap-min); border-radius: 8px; border: none; background: none; box-shadow: none;
+      color: var(--hamburger-color, var(--fg)); opacity: .8; }
+    body[data-rail-overlay][data-gadget-side="left"] #gadget-rail-open { left: 9px; right: auto; }
+    @media (prefers-reduced-motion: reduce) { body[data-rail-overlay] #gadget-rail, body[data-rail-overlay] #gadget-rail.grail-open { transition: none; } }
     .chat-meta { font-size:12px; color:color-mix(in srgb, var(--fg) 60%, transparent); margin-bottom:6px; }
     .chat-history {
       flex:1;
