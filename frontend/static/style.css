@@ -19822,6 +19822,14 @@ body:not(.theme-frosted) select.ow-select option {
   color: var(--select-option-fg, var(--fg, #fff));
 }
 body:not(.theme-frosted) select.ow-select:disabled { opacity: 0.5; cursor: not-allowed; }
+/* ORW-891: the endpoint row's Tools picker sits beside compact buttons, so it keeps
+   its small size on a mouse (both tiers) and takes the 44px floor on touch. */
+body select.ow-select.admin-tools-select {
+  min-height: 32px; padding-block: 3px; padding-inline-start: 8px; font-size: 0.8125rem;
+}
+@media (any-pointer: coarse) {
+  body select.ow-select.admin-tools-select { min-height: 44px; }
+}
 
 /* ── CHECKBOX / RADIO: .ow-check / .ow-radio (KIT-N-06) ──────────────────────── */
 body:not(.theme-frosted) .ow-check,

@@ -172,3 +172,33 @@ def test_admin_reskin_is_frosted_scoped():
         if (".admin-" in sel) or ("select.admin" in sel) or (".admin-card" in sel):
             assert "body.theme-frosted" in sel, \
                 f"un-frosted admin-control selector escaped the theme scope: {sel!r}"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. ORW-891 — the remaining visible admin pickers carry the kit class
+# ─────────────────────────────────────────────────────────────────────────────
+# The #765 reskin is frosted-only, so a picker without `.ow-select` kept the old
+# chrome on the Flat tier.
+
+def test_endpoint_tools_picker_uses_ow_select():
+    assert '<select class="ow-select admin-tools-select"' in _read("static/js/admin.js")
+
+
+def test_search_result_count_picker_uses_ow_select():
+    assert 'id="set-searchResultCount" class="ow-select settings-select"' in _read("static/index.html")
+
+
+def test_fallback_chain_pickers_use_ow_select():
+    """Both fallback-chain builders (chat and the other model roles) create an
+    endpoint picker and a model picker; each takes the kit class like the primary
+    pickers above them."""
+    import re
+    js = _read("static/js/settings.js")
+    names = re.findall(r"\b(?:epS|mS)\.className = '([^']*)'", js)
+    assert names == ["ow-select settings-select"] * 4, names
+
+
+def test_tools_picker_stays_compact_with_a_touch_floor():
+    css = _read("static/style.css")
+    assert "body select.ow-select.admin-tools-select {\n  min-height: 32px;" in css
+    assert "body select.ow-select.admin-tools-select { min-height: 44px; }" in css
