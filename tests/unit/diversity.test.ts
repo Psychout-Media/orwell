@@ -455,7 +455,7 @@ describe("0063 — the 0059 showmance eligibility tie (queer showmances are firs
 
   it("across seeds the seeded showmance layer can produce a QUEER (same-gender) showmance, sealed at cast time", () => {
     let queerShowmanceSeeds = 0;
-    for (let seed = 1; seed <= 80; seed++) {
+    for (let seed = 1; seed <= 600 && queerShowmanceSeeds === 0; seed++) { // ORW-1428: a mostly-straight cast makes a same-gender showmance rarer: scan to the first (bounded)
       const { sb } = liveGame(`div-show-${seed}`, seed);
       const rels = sb.session.snapshot().seededRelationships;
       if (!rels?.showmances?.length) continue;
@@ -601,7 +601,7 @@ describe("0063 — RNG isolation: identity never bends a seeded outcome (the #33
 describe("ORW-893 - the seeded orientation fits the gender presentation", () => {
   it("no man is lesbian and no woman is gay across seeds; the queer floor holds", () => {
     let queer = 0, total = 0;
-    for (let seed = 1; seed <= 120; seed++) {
+    for (let seed = 1; seed <= 200; seed++) { // ORW-1428: 200 floor casts
       const npcs = startNewGame({ seed, playerName: "The Player" }).npcs;
       const layer = generateDiversityLayer(seed, npcs);
       let q = 0;
@@ -617,5 +617,8 @@ describe("ORW-893 - the seeded orientation fits the gender presentation", () => 
       expect(q, `seed ${seed} queer floor`).toBeGreaterThanOrEqual(MIN_QUEER);
       queer += q;
     }
+    // ORW-1428: about 80% straight (the MIN_QUEER floor and nonbinary presentation lift the non-straight share a little above the 20% drawn); it was about 5 in 6 non-straight.
+    expect(queer / total, `share of the cast that is not straight: ${(queer / total).toFixed(3)}`).toBeGreaterThan(0.15);
+    expect(queer / total, `share of the cast that is not straight: ${(queer / total).toFixed(3)}`).toBeLessThan(0.3);
   });
 });

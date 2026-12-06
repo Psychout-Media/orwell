@@ -120,7 +120,9 @@ describe("ORW-767: a couple is told, through a played game", () => {
   }, 300_000);
 
   it("flag off: nothing is written and nothing is told (the control)", async () => {
-    const r = await play(2, { flagOn: false, messages: 400, stopOnTold: false });
+    // ORW-1428: seed 2 no longer holds a romance scene in 400 messages, so the first of a few seeds that does is the control
+    let r = await play(2, { flagOn: false, messages: 400, stopOnTold: false });
+    for (const seed of [3, 4, 5, 6, 7]) { if (r.scenes.length > 0) break; r = await play(seed, { flagOn: false, messages: 400, stopOnTold: false }); }
     expect(r.coupleBeliefs).toEqual([]);
     expect(r.told).toEqual([]);
     expect(r.narratorLines).toEqual([]);
