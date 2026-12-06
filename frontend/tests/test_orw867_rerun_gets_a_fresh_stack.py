@@ -15,6 +15,7 @@ def _stack():
     yield s
 
 
+@pytest.mark.expected_rerun  # fails once on purpose: not a flake (ORW-229 report)
 @pytest.mark.flaky(reruns=1)
 def test_a_rerun_boots_a_new_stack_when_the_first_attempt_consumed_the_old_one(_stack):
     if len(BUILDS) == 1:
