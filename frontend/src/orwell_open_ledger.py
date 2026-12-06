@@ -54,6 +54,7 @@ _SYSTEM = (
     '"resolutions":[{"entryId":"<id from the OPEN list>","status":"kept|broken|withdrawn","note":"<why, one short sentence>"}]} . '
     '"due":{"day":"today or tomorrow","part":"morning, afternoon, evening or night"} marks a PLAN or promise tied to a day: add it when the words '
     "name the day (and the part of it, when named) the thing will happen, and only then. "
+    '"discreet":true marks a line whispered or said aside to the people it names, so the rest of the room could not hear it: add it only when the narration says so (a whisper, a murmur, "quietly", "leaning in", "under his breath"), never for ordinary speech. '
     "parties and about are optional: leave them out when they do not apply. A CLAIM about houseguests may also carry "
     '"claim":{"kind":"<one of: targets-you, voted-to-evict-you, final-two-with, going-after, talking-about, lying-about, voted-against, '
     'voted-to-keep>","subject":"<id>","object":"<id, only when the kind names a second person>"} when it says exactly one of those '
@@ -274,6 +275,19 @@ def _clean_due(raw: object) -> Optional[dict]:
     return out
 
 
+ECHO_MIN_WORDS = 6  # ORW-861: a shorter line ("Deal.", "I'm in.") is as likely to be a houseguest's own answer as an echo
+
+
+def _echoes_player_message(text: str, player_message: str) -> bool:
+    """ORW-861: the entry's whole wording appears, as written, inside the player's own message and is long enough to be a sentence: the houseguest is repeating the
+    player's line, and the extraction credited it to them (the line is then held against the player as the houseguest's own claim). Case, quote marks and spacing aside."""
+    a, b = _plain(text), _plain(player_message)
+    core = a.rstrip(".!?").strip()
+    if not core or not b or len(_GROUND_WORD.findall(core)) < ECHO_MIN_WORDS:
+        return False
+    return re.search(r"(?<![^\W_])" + re.escape(core) + r"(?![^\W_])", b) is not None
+
+
 def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = None, player_message: str = "") -> list[dict]:
     """Entries from an extraction reply, bounded: well-formed, known ids only, text <= 240 chars (longer ones dropped, not
     truncated), one line, no duplicates, at most ``MAX_ENTRIES_PER_TURN``. ``known`` maps every houseguest the player can
@@ -302,6 +316,9 @@ def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = No
             continue
         if speaker not in ok_ids:
             _count("entry-speaker-not-present")
+            continue
+        if speaker != "player" and _echoes_player_message(t, player_message):
+            _count("entry-echo-of-player-message")  # ORW-861: a houseguest repeating the player's own line back is not a claim THEY made: the player's own entry already carries it
             continue
         # ORW-1065: one unknown id (a first name, an elsewhere id) used to drop the whole entry; drop only that id.
         good_to = [a for a in to if isinstance(a, str) and a in ok_ids and a != speaker]
@@ -336,6 +353,8 @@ def clean_entries(raw: object, allowed_ids: set[str], known: Optional[dict] = No
         ab = _norm(about, ABOUT_MAX_CHARS) if isinstance(about, str) else ""
         if ab:
             entry["about"] = ab if ab in (known or {}) else by_name.get(ab.lower(), ab)
+        if it.get("discreet") is True:  # ORW-1316: a whisper is heard only by those it names (the engine narrows the hearers; this only passes the flag)
+            entry["discreet"] = True
         due = _clean_due(it.get("due"))
         if due is None and isinstance(it.get("claim"), dict):
             pass  # a claim about people is not a plan: no day is read off it
@@ -473,11 +492,20 @@ async def capture_open_ledger(narration: str, present: list[dict], llm: LlmFn, w
         for entry in entries:
             if mode != "off":
                 score = grounding(entry["text"], narration[:NARRATION_MAX_CHARS] + ("\n" + player_text if player_text else ""))  # against exactly what the extractor was shown
+                _count("grounding-checked")
                 if score < GROUNDING_MIN:
                     weak += 1
                     lowest = min(lowest, score)
+                    _count("grounding-weak")
+                    _count("grounding-weak-band-" + ("00-20" if score < 0.2 else "20-40" if score < 0.4 else "40-60"))  # how far under: a paraphrase scores near the bar, an invention near 0
                     if mode == "strict":
+                        _count("grounding-weak-dropped")
                         continue
+                    weak_kept = True
+                else:
+                    weak_kept = False
+            else:
+                weak_kept = False
             try:  # review of #2721: one failing write must not discard the rest or misreport the count
                 res = await write(entry)
             except Exception as e:
@@ -487,6 +515,8 @@ async def capture_open_ledger(narration: str, present: list[dict], llm: LlmFn, w
                 continue
             if isinstance(res, dict) and res.get("accepted") is True:
                 accepted += 1
+                if weak_kept:
+                    _count("grounding-weak-kept")  # ORW-1065: a weakly grounded entry the engine STORED (report mode); the week of data that decides strict vs report
             elif isinstance(res, dict) and res.get("reason") == "full":
                 refused_full = True
                 _count("refused-full")

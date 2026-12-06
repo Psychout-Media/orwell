@@ -276,7 +276,7 @@ PY
   if (( n > 0 && des * 2 > n )); then warn "$msg"; else info "$msg"; fi
 }
 
-# ORW-1252: the turn contract's accuracy numbers, one line per user and season, numbers only, no thresholds. The numbers come from frontend/src/orwell_accuracy_report.py
+# ORW-1252: the turn contract's accuracy numbers, one line per user and season, numbers, then (ORW-1269) a degraded-verdict reason for each season that misses a contract target. The numbers come from frontend/src/orwell_accuracy_report.py
 # (the same module `accuracy_report` in orwell_sync_ledger.py and the admin health report use): nothing is re-derived here, this only prints what it returns.
 # That module imports nothing from the app, so it is run BY FILE PATH with an isolated interpreter (`-I`: no site, no current directory, no environment): the doctor must
 # never import the app package or open the application database (root-owned database side files can lock the service out of its own database). When run as root the
@@ -301,6 +301,12 @@ accuracy_report_check() {
   esac
   [[ -n "$out" ]] || { info "accuracy: report unavailable (python or ledger unreadable)"; return 0; }
   while IFS= read -r line; do info "$line"; done <<<"$out"
+  # ORW-1269 (TC-0.10): a season that misses a contract target is a degraded verdict (non-zero exit, named below), never a failing check and never a bounce: a restart cannot cure it.
+  local miss rc
+  miss="$(timeout "${ORWELL_ACCURACY_TIMEOUT_S:-20}" ${drop[@]+"${drop[@]}"} "$py" -I "$mod" "$f" "$tf" --misses 2>/dev/null)"; rc=$?
+  if [[ $rc -eq 3 ]]; then
+    while IFS= read -r line; do [[ -n "$line" ]] && { warn "$line"; DEGRADED_REASONS+=("accuracy: ${line#MISS }"); }; done <<<"$miss"
+  fi
 }
 
 # DEPLOY-10: nothing anywhere warned about disk pressure on the (12 GB default) LXC disk — it
@@ -608,6 +614,38 @@ for x in d.get("balances") or []:
   done <<<"$line"
 }
 
+# ORW-1470: a casting step still open. A substitute stands (a seeded brief, an unchecked photo, the engine's name) and the real step is on the persisted retry
+# list (pending: it retries by itself with growing waits, so a warn that keeps the verdict from saying healthy) or the retry cap was reached (gave-up: a FAIL).
+# Read over loopback (GET /api/admin/cast-open-faults, direct loopback only). A restart cannot cure either, so a gave-up item is counted in SEASON_HOLD_FAILS
+# (the counter for failures a restart cannot cure) and --fix does not bounce for it. Each line names the item; kinds, owner and item ids, counts only.
+cast_fault_check() {
+  [[ -n "$FE_BASE" ]] || return 0
+  command -v python3 >/dev/null 2>&1 || { info "casting open faults: python3 not found - skipping"; return 0; }
+  local body line st kind owner item att why
+  body="$(curl -fsS -m 5 "${FE_BASE}/api/admin/cast-open-faults" 2>/dev/null)" || { info "casting open faults: the front-end did not answer /api/admin/cast-open-faults (an older build?) - skipping"; return 0; }
+  line="$(printf '%s' "$body" | python3 -c '
+import json, re, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(3)
+def f(v):
+    return re.sub(r"[^A-Za-z0-9._:-]", "_", str(v if v is not None else "?"))[:48] or "?"
+for x in d.get("faults") or []:
+    print("\t".join([f(x.get("status")), f(x.get("kind")), f(x.get("owner")), f(x.get("item")), f(x.get("attempts")), f(x.get("reason"))]))
+' 2>/dev/null)" || { info "casting open faults: could not read the front-end's answer - skipping"; return 0; }
+  if [[ -z "$line" ]]; then pass "casting open faults: none (no substitute is waiting on a retry)"; return 0; fi
+  while IFS=$'\t' read -r st kind owner item att why; do
+    if [[ "$st" == "gave-up" ]]; then
+      fail "casting step GAVE UP at the retry cap and its substitute stands: ${kind} item=${item} owner=${owner} after ${att} retries (last: ${why}) - see the Casting open row on the status page"
+      SEASON_HOLD_FAILS=$((SEASON_HOLD_FAILS + 1))
+    else
+      warn "casting step open: a substitute stands and ${kind} item=${item} owner=${owner} is retrying by itself (${att} retries so far, last: ${why})"
+      DEGRADED_REASONS+=("casting step open: ${kind} item=${item} is on the retry list behind a substitute")
+    fi
+  done <<<"$line"
+}
+
 diagnose() {
   echo "==> diagnose (engine=${ENGINE_SVC} :${ENGINE_PORT}, frontend=${FRONTEND_SVC}${FE_PORT:+ :${FE_PORT}})"
   if [[ "$UNITS_MISSING" == 1 ]]; then
@@ -658,6 +696,7 @@ diagnose() {
   # ORW-1019: an out-of-credit provider.
   provider_credit_check
   provider_balance_check
+  cast_fault_check
   season_hold_check
   systemd_security_floor
   force_canary_check

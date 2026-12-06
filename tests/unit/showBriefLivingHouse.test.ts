@@ -140,3 +140,13 @@ describe("buildShowBrief handed-over list (ORW-1160 review)", () => {
     expect(second.handedOver).toEqual({ left: ["NPC B"], arrived: ["NPC C"] });
   });
 });
+
+describe("doingNowSection never carries an agenda (TC-6.1 / ORW-1318, acceptance 1 and 2)", () => {
+  it("a 9am living-room routine gives a doing-now line in the 9am living-room block; a goal kind or gist on the same record is never emitted", () => {
+    const r = [{ slot: "morning", place: "living-room", action: "yoga", company: "alone", strength: 0.8, source: "authored", gist: "yoga while plotting the downfall of the HOH", goal: "eliminate-rival", agenda: { kind: "target", target: "npc:9" } }];
+    const t = doingNowSection(() => r[0] as never, [id(0)], "living-room", "morning", nm)!;
+    expect(t).toContain("NPC A: yoga");
+    for (const leak of ["plotting", "downfall", "eliminate", "rival", "target", "agenda", "goal", "npc:9"]) expect(t.toLowerCase()).not.toContain(leak);
+    expect(t.length).toBeLessThan(600);
+  });
+});

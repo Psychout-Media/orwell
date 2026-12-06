@@ -842,16 +842,22 @@ function _initRailIconSource() {
   const sidebar = document.getElementById('sidebar');
   if (!sidebar || typeof MutationObserver === 'undefined') return;
   let queued = false;
+  let obs = null;
   const queue = () => {
     if (queued) return;
     queued = true;
     setTimeout(() => {
       queued = false;
       try { syncRailIcons(); } catch (_) {}
+      // ORW-1494: _rowVisible() lifts and restores the `hidden` class on #sidebar itself (the phone starts hidden), and this observer watches
+      // #sidebar's own class: every pass queued the next one (900 mutations in 3 s, about 60% of the main thread on a phone). Our own
+      // toggles are dropped here, before they are delivered; a real change made by anything else still queues a pass.
+      if (obs) obs.takeRecords();
     }, 50);
   };
-  // The rail lives OUTSIDE #sidebar, so our own writes never re-trigger this.
-  new MutationObserver(queue).observe(sidebar, {
+  // The rail lives OUTSIDE #sidebar, but _rowVisible()'s measurement toggle is on #sidebar (see above).
+  obs = new MutationObserver(queue);
+  obs.observe(sidebar, {
     subtree: true,
     childList: true,
     attributes: true,

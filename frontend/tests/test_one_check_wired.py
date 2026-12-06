@@ -95,7 +95,7 @@ def test_the_rewrite_request_names_the_fact_and_nothing_is_carried_to_the_next_t
     assert ch._reground_segments(ch._desync_key("oc2-carry")) == [], "the wall queued no re-ground, so nothing of the note or the draft reaches the next prompt"
 
 
-def test_the_rewrite_call_is_temperature_zero_non_streaming_without_tools(monkeypatch):
+def test_the_rewrite_call_is_at_narration_temperature_non_streaming_without_tools(monkeypatch):
     import src.llm_core as lc
     from src import agent_loop as al
     seen = {}
@@ -105,7 +105,7 @@ def test_the_rewrite_call_is_temperature_zero_non_streaming_without_tools(monkey
         return "<think>x</think>Ana Reed waits."
     monkeypatch.setattr(lc, "llm_call_async", fake)
     out = asyncio.run(al._one_check_rewrite_text([{"role": "user", "content": "x"}], "u", "m", {}, 4096, "o"))
-    assert out == "Ana Reed waits." and seen["temperature"] == 0.0 and seen["timeout"] == 12 and seen["max_retries"] == 0 and "tools" not in seen
+    assert out == "Ana Reed waits." and seen["temperature"] == 0.7 and seen["timeout"] == 12  # ORW-1327 (TC-7.2): the same temperature as the first draft and seen["max_retries"] == 0 and "tools" not in seen
 
 
 def test_a_clean_draft_is_released_as_is_with_one_journal_line(monkeypatch, caplog):

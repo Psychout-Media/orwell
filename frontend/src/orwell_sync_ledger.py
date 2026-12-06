@@ -169,7 +169,9 @@ BUMPING_WRITES = frozenset({
 #: bump - GameSessionAdapter `backgroundPersist`), the admin / sandbox levers, and the non-PURE_READS read tools. A tool listed here is
 #: classified (a decision was made) and is never counted.
 NON_BUMPING_WRITES = frozenset({
-    "recordRoomCanon", "recordNarrationUse", "recordOpenLedger", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordNpcTraits",
+    # ORW-1294: `disposePromise` writes the player's typed promise into the open ledger (the same writer as recordOpenLedger / recordPromiseTerm); it commits nothing and bumps no beat
+    "disposePromise",
+    "recordRoomCanon", "recordTexture", "recordNarrationUse", "recordOpenLedger", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordNpcTraits",
     "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "recordAllianceName", "recordWorldSnapshot", "recordCastProfile", "recordCastIdentity",
     "recordProducerProfile", "recordCompetitionFiction", "recordOffscreenSceneTexture", "noteReplyDelivered",
     # ORW-1189: FE bookkeeping at the end of a turn; marks the told competition exits on the live competition, no commit and no beatSeq bump
@@ -179,7 +181,7 @@ NON_BUMPING_WRITES = frozenset({
     # admin / sandbox levers and next-season warm-up: not turn-time writes, no beatSeq bump counted
     "configure", "overrideMechanic", "manageSandbox", "setTimeOfDay", "setBehavioralFlags", "preSeedNextSeason",
     # reads that are not in the read cache's PURE_READS
-    "getOffscreenSceneSkeletons", "recordPromiseTerm", "dayLedger", "openLedgerHere", "groupsAwaitingWords", "allianceNameTickets", "recallSceneMemories", "seasonRetrospective", "sealedFromHouse",
+    "getOffscreenSceneSkeletons", "recordPromiseTerm", "dayLedger", "openLedgerHere", "roomCanonOf", "groupsAwaitingWords", "allianceNameTickets", "recallSceneMemories", "seasonRetrospective", "sealedFromHouse",
     "summonHouseguest",  # ORW-1247 S9: queues the arrival (applied and persisted by the settle that follows); the call itself bumps no beat
     "knowledgeScopeManifest", "producerVault", "premiereIntros", "finaleView", "getPortraitPrompt", "sandboxHealth",
     "turnFacts", "inspectNonVaultState", "getBehavioralFlags", "playerTagline", "worldSnapshotView", "endOfSessionSummary", "askProducers",
@@ -804,6 +806,29 @@ def get_steer_counts() -> dict[str, int]:
     with _LOCK:
         return dict(_STEER_COUNTS)
 
+def counted_steer(fn=None, *, always: bool = False):
+    """ORW-1042: every steer / re-ground builder writes ONE INFO line (name only, no content) and ONE counter when it produces something, so a directive that
+    changes the next narration is never invisible. The counter is process-wide (``get_steer_counts``, on the admin health snapshot as ``steerCounts``); a stash
+    that is never drained still shows here, and the drain sites keep their own belt counts. The result is returned unchanged. ``always=True`` is for a STASH
+    function that returns nothing: every call is one stash. Used by ``routes/chat_helpers.py`` and ``src/agent_loop.py``; a test fails when a function named
+    ``*_steer`` or ``*_reground`` is neither wrapped nor listed there as exempt."""
+    import functools
+    if fn is None:
+        return lambda f: counted_steer(f, always=True)
+
+    @functools.wraps(fn)
+    def _w(*a, **k):
+        out = fn(*a, **k)
+        try:
+            if out or always:
+                note_steer(fn.__name__)
+                logger.info("[orwell] steer %s", fn.__name__)
+        except Exception:  # failsoft-ok: telemetry must never hurt the turn
+            pass
+        return out
+    return _w
+
+
 
 # ORW-1061: a bounded audit ring of the editing guards' applied drops (knowledge wall, presence wall, N-17 confession): which guard, why, for whom,
 # how much it removed, and when. Never the sentence text (the narration stays out of the ledger); enough to sample a guard's false positives by
@@ -862,6 +887,8 @@ def note_guard_sample(user: str | None, guard: Any, reason: Any, sentences: Any 
 # names and counts only. A belt counted only as applied (a steer drained, a forced advance) simply has no attempts row.
 _BELT_ATTEMPTS: dict[str, int] = {}
 _BELT_APPLIED: dict[str, int] = {}
+# ORW-1073: of a belt's misses, how many the ENGINE refused (the extraction found something and the engine said no), apart from "the extraction found nothing".
+_BELT_REFUSED: dict[str, int] = {}
 
 
 def note_belt_attempt(name: Any) -> None:
@@ -875,6 +902,17 @@ def note_belt_attempt(name: Any) -> None:
         pass
 
 
+def note_belt_refused(name: Any) -> None:
+    """ORW-1073: count one belt attempt whose extraction found something and the engine refused it. Bounded; never raises."""
+    try:
+        n = str(name).strip()[:_MAX_NAME_LEN]
+        with _LOCK:
+            if n and (n in _BELT_REFUSED or len(_BELT_REFUSED) < _MAX_STEER_NAMES):
+                _BELT_REFUSED[n] = _BELT_REFUSED.get(n, 0) + 1
+    except Exception:  # pragma: no cover
+        pass
+
+
 def get_guard_samples(limit: int = 50) -> list[dict]:
     """ORW-1061: the newest guard drops (at most ``limit``), newest last."""
     with _LOCK:
@@ -882,12 +920,14 @@ def get_guard_samples(limit: int = 50) -> list[dict]:
 
 
 def get_belt_precision() -> dict[str, dict[str, int]]:
-    """ORW-1042: ``{belt: {attempts, applied, missed}}`` for every belt that counts attempts (missed = attempts - applied, never below 0)."""
+    """ORW-1042: ``{belt: {attempts, applied, missed, refused, foundNothing}}`` for every belt that counts attempts (missed = attempts - applied, never below 0)."""
     with _LOCK:
         out = {}
         for n, a in _BELT_ATTEMPTS.items():
             ap = _BELT_APPLIED.get(n, 0)
-            out[n] = {"attempts": a, "applied": ap, "missed": max(0, a - ap)}
+            missed = max(0, a - ap)
+            ref = min(missed, _BELT_REFUSED.get(n, 0))   # ORW-1073: a refusal is a miss the engine caused; the rest found nothing
+            out[n] = {"attempts": a, "applied": ap, "missed": missed, "refused": ref, "foundNothing": missed - ref}
         return out
 
 
@@ -1350,6 +1390,58 @@ def get_recent(user: str | None, limit: int = 50) -> list[dict]:
     if not isinstance(bucket, list):
         return []
     return [e for e in bucket if isinstance(e, dict)][-n:]
+
+
+# ORW-1021: the held-per-turn metric. The share of recent turns in which at least one reply guard held, cut or withheld something.
+# One place for the numbers: the window is the ledger's own retained-turn cap, the alert line is 2 percent, and a sample smaller than the
+# minimum never alarms (1 held turn of 10 is noise, not a rate).
+HELD_PER_TURN_WINDOW = _MAX_PER_USER
+HELD_PER_TURN_ALERT_SHARE = 0.02
+HELD_PER_TURN_MIN_TURNS = 50
+_HELD_IGNORED_RULES = ("round-text-mismatch",)   # a save-time disagreement, not a guard holding text back
+
+
+def _guards_that_held(row: Any) -> set[str]:
+    """The guard ids that held, cut or withheld something in one turn row (ids only, never text)."""
+    out: set[str] = set()
+    if not isinstance(row, dict):
+        return out
+    cbg = row.get("cutsByGuard")
+    if isinstance(cbg, dict):
+        out.update(str(g) for g, n in cbg.items() if _clean_int(n) > 0)
+    cl = row.get("cutLedger")
+    if isinstance(cl, dict):
+        for rule, v in cl.items():
+            if str(rule) not in _HELD_IGNORED_RULES and isinstance(v, dict) and _clean_int(v.get("cuts")) > 0:
+                out.add(str(rule))
+    if not out and _clean_int(row.get("sentencesCut")) > 0:
+        out.add("unattributed")
+    return out
+
+
+def held_per_turn(rows: Any, *, window: int = HELD_PER_TURN_WINDOW, alert_share: float = HELD_PER_TURN_ALERT_SHARE,
+                  min_turns: int = HELD_PER_TURN_MIN_TURNS) -> dict:
+    """Pure over turn rows: ``{share, turns, held, byGuard, alert}`` for the last ``window`` rows. ``byGuard`` is turns held per guard id;
+    ``alert`` is true only when ``turns >= min_turns`` and the share is strictly above ``alert_share``. Counts only."""
+    clean = [r for r in (rows if isinstance(rows, (list, tuple)) else []) if isinstance(r, dict)]
+    sample = clean[-int(window):] if int(window) > 0 else []
+    by_guard: dict[str, int] = {}
+    held = 0
+    for r in sample:
+        gs = _guards_that_held(r)
+        if gs:
+            held += 1
+            for g in gs:
+                by_guard[g] = by_guard.get(g, 0) + 1
+    turns = len(sample)
+    share = (held / turns) if turns else 0.0
+    return {"share": round(share, 4), "turns": turns, "held": held, "byGuard": dict(sorted(by_guard.items())),
+            "alertShare": alert_share, "minTurns": min_turns,
+            "alert": bool(turns >= min_turns and share > alert_share)}
+
+
+def get_held_per_turn(user: str | None) -> dict:
+    return held_per_turn(get_recent(user, limit=HELD_PER_TURN_WINDOW))
 
 
 def clear(user: str | None) -> None:

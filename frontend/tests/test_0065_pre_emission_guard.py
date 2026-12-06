@@ -411,16 +411,14 @@ def test_guard_drops_only_the_phantom_sentence_keeps_neighbours(monkeypatch):
     """SENTENCE granularity: a chunk with a creative lead-in, a PHANTOM eviction, and a creative
     trailer drops ONLY the eviction sentence — the neighbours stream verbatim (delimiters intact).
 
-    T0-3 (issue #1778): an eviction claim is now HARD-DROPPED by `_sentence_has_chyron_covered_claim`
-    BEFORE the board-verify (`screen_streamed_outcome`) ever runs — so no re-ground is stashed here
-    (there is nothing to "reconcile next turn": the drop itself is the whole correction now that the
-    engine's `BeatAnnouncement` chyron, not a next-turn nudge, carries the real fact)."""
+    ORW-1303 (TC-4.3): the hard-drop rail is gone; the eviction claim is a nomination, the board answers
+    (nothing committed = a yes, contradiction), so the sentence is cut AND the re-ground is stashed."""
     chat_helpers._LAST_BEAT_SIG[_USER] = {
         "week": 4, "phase": "eviction", "pending": None, "hoh": "npc:1",
         "noms": ["npc:2", "npc:3"], "vetoHolder": None, "vetoUsed": False,
         "evicted": 2, "finished": False,
     }
-    _board_fakes(monkeypatch, phase="eviction", evicted=2)  # irrelevant now — hard-drop never reads it
+    _board_fakes(monkeypatch, phase="eviction", evicted=2)  # the board did not move: the claim is contradicted
     text = ("The house gathers in the living room, tense and quiet. "
             "After the vote, one houseguest is evicted from the house. "
             "Outside, the wind picks up over the empty backyard.")
@@ -428,31 +426,19 @@ def test_guard_drops_only_the_phantom_sentence_keeps_neighbours(monkeypatch):
     assert "is evicted" not in out                          # the claim sentence is gone
     assert "The house gathers in the living room" in out    # creative lead-in kept
     assert "the wind picks up over the empty backyard" in out  # creative trailer kept
-    assert _USER not in chat_helpers._DESYNC_REGROUND  # hard-drop, not a verify-then-correct hold
+    assert _USER in chat_helpers._DESYNC_REGROUND  # the verify-then-correct hold
 
 
-def test_guard_hard_drops_an_eviction_claim_even_when_the_board_DID_confirm_it(monkeypatch):
-    """T0-3 (issue #1778) — THE hard-drop-rail regression this pins: a chunk whose eviction the board
-    genuinely DID move on (previously the 'real outcome, emit unchanged' case) is now dropped just the
-    same. `_CLAIM_EVICTED_RE` is one of the 8 weekly-loop kinds an engine `BeatAnnouncement` chyron now
-    carries authoritatively (`chat_helpers._sentence_has_chyron_covered_claim`) — correctness no longer
-    matters (ADR 0003's amendment: 'a claim token in model prose is dropped outright, never rendered,
-    regardless of correctness'). The board-verify path (`screen_streamed_outcome`) is never even
-    reached — proven by making the board read raise, which would otherwise fail this test."""
+def test_guard_keeps_an_eviction_claim_the_board_DID_confirm(monkeypatch):
+    """ORW-1303 (TC-4.3): the inverse of the removed hard-drop rail. A chunk whose eviction the board genuinely moved on is emitted unchanged: a pattern hit whose engine answer is 'no contradiction' changes nothing."""
     chat_helpers._LAST_BEAT_SIG[_USER] = {
         "week": 4, "phase": "eviction", "pending": None, "hoh": "npc:1",
         "noms": ["npc:2", "npc:3"], "vetoHolder": None, "vetoUsed": False,
         "evicted": 2, "finished": False,
     }
-
-    async def boom(user=None):
-        raise AssertionError("a chyron-covered claim must hard-drop WITHOUT ever reading the board")
-    monkeypatch.setattr(orwell_engine, "game_status", boom)
-    monkeypatch.setattr(orwell_engine, "get_game_state", boom)
-
+    _board_fakes(monkeypatch, phase="eviction", evicted=3)
     text = "By a vote of the house, one houseguest is evicted and walks out the front door."
-    out = _run(agent_loop._pre_emission_outcome_guard(text, _USER))
-    assert out == ""
+    assert _run(agent_loop._pre_emission_outcome_guard(text, _USER)) == text
     assert _USER not in chat_helpers._DESYNC_REGROUND
 
 
@@ -489,16 +475,13 @@ def test_guard_fails_open_without_owner_and_no_baseline(monkeypatch):
     assert _run(agent_loop._pre_emission_outcome_guard(text, "")) == text
 
 
-def test_guard_hard_drop_fires_even_without_owner_or_baseline(monkeypatch):
-    """T0-3 (issue #1778) — the flip side of the test above: a WEEKLY-LOOP claim kind (chyron-covered)
-    hard-drops UNCONDITIONALLY — it never even checks for an owner or a per-turn baseline, because it
-    never reads the board at all. This is the structural difference from the still-verify-gated kinds
-    (season winner / player expulsion) pinned immediately above."""
+def test_guard_weekly_loop_claim_without_owner_or_baseline_is_not_cut(monkeypatch):
+    """ORW-1303 (TC-4.3): with no owner and no per-turn baseline the engine cannot answer the question, so a weekly-loop claim is NOT cut (it used to be hard-dropped on the pattern alone)."""
     monkeypatch.setattr("src.orwell_game_session.get_game_session", lambda user: None)
     chat_helpers._LAST_BEAT_SIG.pop(None, None)
     text = "After the vote, one houseguest is evicted from the house."
-    assert _run(agent_loop._pre_emission_outcome_guard(text, None)) == ""
-    assert _run(agent_loop._pre_emission_outcome_guard(text, "")) == ""
+    assert _run(agent_loop._pre_emission_outcome_guard(text, None)) == text
+    assert _run(agent_loop._pre_emission_outcome_guard(text, "")) == text
 
 
 # ── source-pins: the wiring stays where the spine expects it ────────────── #

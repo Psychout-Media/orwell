@@ -59,12 +59,15 @@ def test_queue_branch_precedes_stop_branch():
     queues instead of Stopping. An empty composer / slash falls through to Stop (semantics preserved)."""
     js = _read("static/js/chat.js")
     fn = js[js.index("export async function handleChatSubmit"):]
-    queue_at = fn.index("_enqueueSend(_qText)")
+    # ORW-761 slice 4: the branch body moved to chatSubmitGate.js; the call site keeps its place.
+    queue_at = fn.index("_queueIfStreaming(_headless)")
     # the Stop branch is the comment + guard the queue branch sits in front of
     stop_at = fn.index("If currently streaming, stop it")
     assert queue_at < stop_at, "the queue branch must precede the Stop branch"
     # the queue branch only fires for a non-headless, non-command, non-setup, non-empty composer
-    block = fn[fn.index("SEND-WHILE-STREAMING"):stop_at]
+    gate = _read("static/js/chatSubmitGate.js")
+    block = gate[gate.index("export function _queueIfStreaming"):gate.index("export function _joinOutboxFifo")]
+    assert "_enqueueSend(_qText)" in block
     assert "isStreaming && !_headless" in block
     assert "isCommand(_qTrim)" in block, "a slash command must NOT be queued as chat"
     assert "_qTrim" in block, "an empty composer must fall through to Stop"

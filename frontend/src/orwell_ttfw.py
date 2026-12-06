@@ -5,7 +5,7 @@ reaches the consumer. ``ttfw_ms`` goes into a bounded in-memory ring and one JSO
 
 JSONL line (``<DATA_DIR>/ttfw.jsonl``, append-only, ids / ints ONLY - no narration, no names)::
 
-    {"ts": float epoch, "sid": 10-hex sha1 of the session id | null, "ttfw_ms": int}
+    {"ts": float epoch, "sid": 10-hex sha1 of the session id | null, "ttfw_ms": int, "whole_ms": int}  (whole_ms: ORW-1276, message to the whole reply handed to the client)
 
 Nothing here can affect a turn: every failure is swallowed.
 """
@@ -57,6 +57,18 @@ class TurnRecord:
         self.session_id = session_id
         self.t_turn_start: float = clock()
         self.t_first_word: Optional[float] = None
+        self.t_whole: Optional[float] = None  # ORW-1276: the whole reply has left the loop (the stream's end)
+
+    def whole_reply(self) -> None:
+        if self.t_whole is None:
+            self.t_whole = self.clock()
+
+    @property
+    def whole_ms(self) -> Optional[int]:
+        """ORW-1276 (TC-0.17): message to the whole reply handed to the client, in ms; None until the stream ends."""
+        if self.t_whole is None:
+            return None
+        return max(0, int(round((self.t_whole - self.t_turn_start) * 1000)))
 
     def first_word(self) -> None:
         if self.t_first_word is None:
@@ -73,6 +85,7 @@ class TurnRecord:
             "ts": round(time.time(), 3),
             "sid": _hash(self.session_id),
             "ttfw_ms": self.ttfw_ms,
+            "whole_ms": self.whole_ms,
         }
 
 
@@ -140,6 +153,7 @@ def end_turn(rec: Optional[TurnRecord], token: Any = None) -> Optional[dict]:
     line = None
     try:
         if rec is not None and rec.t_first_word is not None:
+            rec.whole_reply()  # ORW-1276: the stream is over; the whole reply is out
             line = rec.line()
             with _LOCK:
                 _RING.append(line)

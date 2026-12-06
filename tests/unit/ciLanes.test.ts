@@ -10,8 +10,10 @@ import { fileURLToPath } from "node:url";
  * cannot be affected, so a shared or unknown path (a root config, a new top-level directory, a workflow, a lockfile) runs EVERY lane.
  */
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
-type Lane = "engine" | "frontend" | "fe_render" | "deploy" | "heavy";
-const ALL: Lane[] = ["engine", "frontend", "fe_render", "deploy", "heavy"];
+type Lane = "engine" | "frontend" | "fe_render" | "deploy" | "heavy" | "web";
+const ALL: Lane[] = ["engine", "frontend", "fe_render", "deploy", "heavy", "web"];
+// ORW-1331: the /play lane (`web`, the fe-web job) runs on EVERY push to main / merge-queue run, so the push expectation always includes it.
+const withWeb = (l: Lane[]): Lane[] => ALL.filter((x) => x === "web" || l.includes(x));
 
 function raw(input: string, event: string) {
   return spawnSync("bash", ["ci/path-lanes.sh"], {
@@ -62,14 +64,21 @@ const TABLE: Array<{ name: string; paths: string[]; pr: Lane[]; push?: Lane[] }>
   { name: ".claude/ is not proven inert", paths: [".claude/agents/x.md"], pr: ALL },
   { name: "one unknown path among docs runs everything", paths: ["docs/audits/x.md", "mystery.bin"], pr: ALL },
   { name: "mixed: docs + frontend = the frontend lanes", paths: ["docs/audits/x.md", "frontend/static/js/chat.js"], pr: ["engine", "frontend", "fe_render", "deploy"] },
-  { name: "mixed: engine + frontend = the union", paths: ["src/domain/competitionOutcome.ts", "frontend/static/js/chat.js"], pr: ALL },
+  { name: "mixed: engine + frontend = the union", paths: ["src/domain/competitionOutcome.ts", "frontend/static/js/chat.js"], pr: ["engine", "frontend", "fe_render", "deploy", "heavy"] },
   { name: "mixed: engine unit test + frontend test", paths: ["tests/unit/visibility.test.ts", "frontend/tests/test_x.py"], pr: ["engine", "frontend"], push: ALL },
+  // ORW-1331: /play has its own lane and never wakes the classic lanes; the server files /play talks to wake both.
+  { name: "/play only (frontend/web): the web lane alone", paths: ["frontend/web/src/App.tsx", "frontend/web/package-lock.json"], pr: ["web"] },
+  { name: "the WebSocket route /play uses: classic lanes and web", paths: ["frontend/routes/ws_routes.py"], pr: ["engine", "frontend", "fe_render", "deploy", "web"] },
+  { name: "the classic markdown module /play imports: classic lanes and web", paths: ["frontend/static/js/markdown.js"], pr: ["engine", "frontend", "fe_render", "deploy", "web"] },
+  { name: "the engine decision kinds /play's card test reads (DECISION_KINDS)", paths: ["frontend/src/orwell_engine.py"], pr: ["engine", "frontend", "fe_render", "deploy", "web"] },
+  { name: "the fake model the /play smoke uses", paths: ["docs/audits/playtest-harness/fake_model_server.mjs"], pr: ["frontend", "fe_render", "web"] },
+  { name: "mixed: /play + docs", paths: ["frontend/web/src/x.ts", "docs/design/fe-api-contract.md"], pr: ["web"] },
 ];
 
 describe("ci/path-lanes.sh: changed paths -> lanes (table)", () => {
   for (const row of TABLE) {
     it(`${row.name} (pull_request)`, () => expect(lanes(row.paths)).toEqual(row.pr));
-    it(`${row.name} (push to main / merge queue: the broad sets)`, () => expect(lanes(row.paths, "push")).toEqual(row.push ?? row.pr));
+    it(`${row.name} (push to main / merge queue: the broad sets)`, () => expect(lanes(row.paths, "push")).toEqual(withWeb(row.push ?? row.pr)));
   }
 
   it("a docs-only change runs no path lane, so ci.yml must run fast-checks (the secrets scan) unconditionally", () => {

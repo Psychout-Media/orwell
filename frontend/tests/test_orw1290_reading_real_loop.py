@@ -1,0 +1,72 @@
+"""ORW-1290 (TC-3.2) criterion 2, the real loop: the reading call reads a move, the engine REFUSES it (the opening champagne toast pins the player with the house), and the narrator is told it was blocked.
+Real engine + the real FE turn route + the scripted stub as the model, with ORWELL_WORLD_FIRST and ORWELL_READING_CALL on. Roles only; no player text of value. Needs the built engine bundle."""
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+
+import pytest
+
+import test_m0_3_midgen_join as m03
+from test_m0_3_midgen_join import STUB
+from test_m0_3_midgen_join import _post_form, _post_json
+from _ws_turn_driver import ws_turn
+
+_REPO = pathlib.Path(__file__).resolve().parents[2]
+_ENGINE_HAS_SETTLE = any('name: "settleWorld"' in p.read_text(errors="replace") for p in [_REPO / "src" / "surfaces" / "tools" / "registry.ts"] if p.exists())
+
+pytestmark = [pytest.mark.browser, pytest.mark.skipif(not _ENGINE_HAS_SETTLE, reason="needs the world-first engine (settleWorld)")]
+
+
+@pytest.fixture(scope="module")
+def stack_rd():
+    prior = {k: os.environ.get(k) for k in ("ORWELL_WORLD_FIRST", "ORWELL_READING_CALL")}
+    os.environ["ORWELL_WORLD_FIRST"] = "1"
+    os.environ["ORWELL_READING_CALL"] = "1"
+    auth_json = pathlib.Path(m03.FRONTEND) / "data" / "auth.json"
+    aside = auth_json.with_name("auth.json.rd-aside")
+    had = auth_json.exists()
+    if had:
+        auth_json.replace(aside)
+    try:
+        yield from m03._boot_stack(auth_user="rd1290")
+    finally:
+        if auth_json.exists():
+            auth_json.unlink()
+        if had:
+            aside.replace(auth_json)
+        for k, v in prior.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def _engine(stack, name, args=None):
+    r = _post_json(stack["engine"], "/player/call", {"name": name, "args": args or {}}, headers={"X-Orwell-User": "rd1290"})
+    assert "result" in r, f"{name} -> {r}"
+    return r["result"]
+
+
+def test_a_refused_move_is_committed_once_refused_by_the_engine_and_told_to_the_narrator(stack_rd):
+    r = _post_json(stack_rd["fe"], "/api/orwell/new-game", {"playerName": "P", "confirm": True, "seed": 1}, timeout=120, headers=stack_rd["auth"])
+    assert r.get("started"), r
+    sid = _post_form(stack_rd["fe"], "/api/session", {"name": "rd1290", "model": "stub-narrator", "skip_validation": "true", "endpoint_id": stack_rd["endpoint_id"]}, headers=stack_rd["auth"]).get("id")
+    assert sid
+    before = _engine(stack_rd, "whereabouts").get("room")
+    STUB.script.clear()
+    STUB.forced_script.clear()
+    STUB.reading_script.clear()
+    STUB.reading_script.append({"proposals": [{"kind": "move", "targets": {"ids": [], "room": "kitchen"}, "words": "go to the kitchen", "pressed": []}]})
+    STUB.script.append({"deltas": ["The house stays together for the toast."], "delay": 0})
+    req_before = len(STUB.requests)
+    res = ws_turn(stack_rd["fe"], sid, "Let's go to the kitchen.", timeout=120, client_msg_id="rd1290-0", headers=stack_rd["auth"])
+    assert res["done"] and res["saved"], res
+    # the engine refused: the player is where they were
+    assert _engine(stack_rd, "whereabouts").get("room") == before
+    # the reading owned the message and the narrator was told the move was blocked, exactly once
+    log = pathlib.Path(stack_rd["fe_log"]).read_text(errors="replace")
+    assert log.count("[reading-dispose] acts=['moveTo']") == 1, "the reading must dispose the move exactly once"
+    narrator = [json.dumps(q) for q in STUB.requests[req_before:] if q.get("stream")]
+    assert narrator and any("BLOCKED by the game" in q for q in narrator), "the narrator was not told the move was refused"

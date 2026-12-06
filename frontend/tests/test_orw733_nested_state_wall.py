@@ -37,6 +37,8 @@ ALLOWED_PATHS = {
     "ceremony.veto.players[].id", "ceremony.veto.players[].name",
     "eviction.stage", "eviction.evictee.id", "eviction.evictee.name", "eviction.nominees[].id", "eviction.nominees[].name",
     "pending.kind",
+    # ORW-751: the player's own earlier characters (a season number and the name they chose), listed at a season's end so they can return as one. Their own public facts; nothing hidden.
+    "ownCharacters[].season", "ownCharacters[].name",
 }
 
 

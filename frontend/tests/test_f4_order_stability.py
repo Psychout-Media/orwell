@@ -160,11 +160,14 @@ def test_client_visible_refusals_release_the_record():
 def test_fresh_send_joins_the_queue_behind_older_unconfirmed_sends():
     js = _read("static/js/chat.js")
     fn = js[js.index("export async function handleChatSubmit"):]
-    gate_at = fn.index("_outboxHasBlockingSendFor(sessionModule.getCurrentSessionId())")
+    # ORW-761 slice 4: the gate body moved to chatSubmitGate.js; the call site keeps its place.
+    gate_at = fn.index("_joinOutboxFifo(_headless, _pendingRegenAttachments)")
     inflight_guard_at = fn.index("if (chatState._sendInFlight) return;")
     assert gate_at < inflight_guard_at, \
         "the FIFO gate must run before the send-in-flight machinery (it queues, it doesn't dispatch)"
-    block = fn[fn.index("per-session FIFO across a reload"):inflight_guard_at]
+    gate = _read("static/js/chatSubmitGate.js")
+    block = gate[gate.index("export function _joinOutboxFifo"):gate.index("export function _interceptSetupMode")]
+    assert "_outboxHasBlockingSendFor(sessionModule.getCurrentSessionId())" in block
     assert "!chatState.isStreaming && !_headless" in block, \
         "scope: an idle plain composer send only (streaming sends already queue; machinery is exempt)"
     assert "_enqueueSend(_fifoText)" in block, "the blocked fresh send must JOIN the one queue"
