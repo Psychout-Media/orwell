@@ -78,6 +78,37 @@ VIEWPORTS = [
 
 FS_FLOOR_PX = 10.5  # the --fs-2xs floor (~11px) with sub-pixel slack
 
+# ORW-1405: the kit's window controls are 12px discs with a 44px invisible hit region (tap-exempt from the box-size
+# floor), so they are checked by REAL hit-testing instead: nine points of the 44x44 box round each control must land
+# on that control or on nothing interactive, and the centre on the control itself. A control wholly covered by
+# another window or a scrim is skipped. Returns one line per fault.
+KIT_CONTROL_HIT_JS = r"""
+(() => {
+  const out = [];
+  const live = 'button, a[href], a[role=button], input, select, textarea, summary, label, [role=button]';
+  for (const e of document.querySelectorAll('.ow-window .ow-controls button:not([disabled])')) {
+    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    if (!r.width || cs.visibility === 'hidden') continue;
+    const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+    const mid = document.elementFromPoint(cx, cy);
+    if (!mid) continue;
+    const win = e.closest('.ow-window'), over = mid.closest('.ow-window, .ow-scrim');
+    if (over && over !== win) continue;
+    const name = (win.id || 'window') + ' ' + (e.getAttribute('aria-label') || e.className);
+    for (const dx of [-21, 0, 21]) for (const dy of [-21, 0, 21]) {
+      const h = document.elementFromPoint(cx + dx, cy + dy);
+      if (h && (h === e || e.contains(h))) continue;
+      const other = h && h.closest(live);
+      if (other || (!dx && !dy)) {
+        const who = other || h;
+        out.push(name + ' at (' + dx + ',' + dy + ') hits ' + (who && (who.getAttribute('aria-label') || who.id || who.className)));
+      }
+    }
+  }
+  return out;
+})()
+"""
+
 # finding-ID → substring the failure line must contain. Remove an entry when its
 # finding lands; the failure then breaks the gate for real.
 XFAIL = {
@@ -641,6 +672,13 @@ def audit_page(page, vp_name, width, height, coarse, with_game):
             report("fail", f"{vp_name} touch: {s['t']!r} {s['w']:.0f}x{s['h']:.0f}")
         if not small:
             report("pass", f"{vp_name} touch floors")
+
+        # ORW-1405: the tap-exempt kit controls the box floor above skips are hit-tested instead.
+        stolen = page.evaluate(KIT_CONTROL_HIT_JS)
+        for s in stolen[:8]:
+            report("fail", f"{vp_name} touch-hit: {s}")
+        if not stolen:
+            report("pass", f"{vp_name} window controls hit-test")
 
         # R-RSP-6 (#1877): flag interactive elements that are opacity:0 but painted
         invisible_tappable = page.evaluate("""
