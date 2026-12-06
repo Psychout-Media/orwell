@@ -76,7 +76,7 @@ VIEWPORTS = [
     ("wide-1440", 1440, 900, False),
 ]
 
-FS_FLOOR_PX = 10.5  # the --fs-2xs floor (~11px) with sub-pixel slack
+FS_FLOOR_PX = 10.95  # ORW-1410: Apple's 11px floor (a hair of sub-pixel slack)
 
 # finding-ID → substring the failure line must contain. Remove an entry when its
 # finding lands; the failure then breaks the gate for real.

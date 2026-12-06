@@ -1542,7 +1542,7 @@
       .ow-chyron .ow-chyron-icon { font-size: 1.1em; line-height: 1; flex: none; }
       .ow-chyron .ow-chyron-text { flex: 1 1 auto; }
       .ow-chyron .ow-chyron-kicker {
-        display: block; font-size: .7rem; letter-spacing: .06em; text-transform: uppercase;
+        display: block; font-size: max(11px, .7rem); letter-spacing: .06em; text-transform: uppercase;
         color: color-mix(in srgb, var(--fg, currentColor) 73%, transparent);
         margin-bottom: .15rem;
       }
