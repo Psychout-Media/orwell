@@ -16909,9 +16909,11 @@ body.theme-frosted .modal {
     width: auto;
     height: auto;
   }
+  /* ORW-1405: !important because orwellCast.js injects its own 30px rule later at the same
+     specificity, so without it the pin measured 32px on a phone. */
   #orwell-cast .oc-pin {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 44px !important;
+    min-height: 44px !important;
   }
 }
 
@@ -20908,6 +20910,14 @@ body.theme-frosted #welcome-screen .welcome-sub .setup-trigger-link {
   font-weight: var(--ow-fw-semibold, 600); font-size: 12px; letter-spacing: -0.01em;
   cursor: pointer; white-space: nowrap;
   transition: background-color .18s ease, color .18s ease, box-shadow .18s ease;
+}
+/* ORW-1405: 44px touch floor for the Theme window's segmented controls and tabs (the segments
+   measured 54x32 and the icon-only tabs 34px wide on a phone). */
+@media (pointer: coarse) {
+  .theme-seg > button,
+  .theme-seg > .seg,
+  .theme-seg > label { min-width: 44px; min-height: 44px; }
+  #theme-tabs > .admin-tab { min-width: 44px; min-height: 44px; }
 }
 .theme-seg > button:hover,
 .theme-seg > .seg:hover {

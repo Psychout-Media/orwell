@@ -327,6 +327,31 @@ function ensureCss() {
          minimize → accidental close). Widen the coarse-pointer gap to >=12px (>= 2*6) so the 44px
          regions abut without intersecting. Visible 32px buttons + the 44px ::after are unchanged. */
       .ow-controls { gap: 12px; }
+      /* ORW-1405: both themes draw the controls as 12px discs, so the hit regions only abut when the
+         discs sit 44 - 12 = 32px apart (at style.css's 8px gap they overlapped by 24px and a tap on
+         Close fired Minimize). The selectors outrank the theme rules (flat's 32px ::after included).
+         The titlebar is 44px tall with a 16px side inset, so no region spills past it into the body
+         or off the window; the frosted title leaves its absolute centring and ellipsizes in the room
+         the cluster leaves. An unavailable light is not shown: it is a dead target on a finger. */
+      html body .ow-window > .ow-titlebar { min-height: 44px; padding: 0 16px; }
+      html body .ow-window > .ow-titlebar > .ow-controls { gap: 32px; }
+      html body .ow-window > .ow-titlebar > .ow-controls > button { flex: 0 0 auto; }
+      html body .ow-window > .ow-titlebar > .ow-controls > button::after { width: 44px; height: 44px; }
+      html body .ow-window > .ow-titlebar > .ow-controls > button[disabled] { display: none; }
+      html body .ow-window > .ow-titlebar > .ow-controls { margin-right: 0; }
+      html body .ow-window > .ow-titlebar > .ow-title {
+        position: static; transform: none; flex: 1 1 0; min-width: 0; max-width: none;
+      }
+    }
+    /* ORW-1405: no hover on a touch screen, so the glyphs are always drawn (dark on the coloured
+       lights of the focused window, the ink colour on the grey ones of an unfocused window). */
+    @media (hover: none), (pointer: coarse) {
+      html body .ow-window.ow-window > .ow-titlebar > .ow-controls > button:not([disabled])::before {
+        color: var(--fg, #fff); font-size: 11px;
+      }
+      html body .ow-window.ow-window.ow-focused > .ow-titlebar > .ow-controls > button:not([disabled])::before {
+        color: rgba(0,0,0,.7);
+      }
     }
     /* R4 (audit resp-F2): dvh tracks the dynamic (keyboard/URL-bar-shrunk) mobile viewport so a
        window's lowest controls don't fall below the fold when the soft keyboard opens; vh first
