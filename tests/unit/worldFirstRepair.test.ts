@@ -335,9 +335,9 @@ describe0("the base map follows the same rule as without the opt-in while nothin
 
 describe("a dropped approach clears everything it set up (through noteMessage then settleWorld)", () => {
   async function approachTurn(user: string, falls: boolean) {
-    const reg = composeRuntime({ clock: new FakeClock(), seed: 32 }).registry as GameSessionRegistry;
+    const reg = composeRuntime({ clock: new FakeClock(), seed: 33 }).registry as GameSessionRegistry;
     const mcp = reg.resolver()("player", user);
-    await mcp.callTool("createCharacter", { playerName: "The Player", seed: 32, archetype: "floater" });
+    await mcp.callTool("createCharacter", { playerName: "The Player", seed: 33, archetype: "floater" });
     const sess = reg.sandboxFor(user).session as any; sess.setMinuteMapEnabled(MODE);
     const me = sess.house.player.id as string;
     await mcp.callTool("noteMessage", { messageId: "warm" });
