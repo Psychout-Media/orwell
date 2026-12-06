@@ -400,17 +400,18 @@ def test_regenerate_supersedes_by_id_leaves_exactly_one_row():
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _read_chat_js():
+    # ORW-761 slice 1: _renderCancelledBubble moved to chatStop.js (a pure move).
     import os
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        "static", "js", "chat.js")
+                        "static", "js", "chatStop.js")
     with open(path, encoding="utf-8") as f:
         return f.read()
 
 
 def test_cancelled_bubble_never_persists_an_empty_row():
     js = _read_chat_js()
-    fn = js[js.index("function _renderCancelledBubble(holder)"):]
-    fn = fn[:fn.index("\n  }\n") + 4]
+    fn = js[js.index("export function _renderCancelledBubble(holder)"):]
+    fn = fn[:fn.index("\n}\n") + 3]
     assert "inject_messages" not in fn, (
         "a cancelled/empty generation must be DISCARDED, never persisted as an empty "
         "stopped+cancelled assistant row (#1728 T2)"
@@ -419,8 +420,8 @@ def test_cancelled_bubble_never_persists_an_empty_row():
 
 def test_cancelled_bubble_still_renders_local_indicator():
     js = _read_chat_js()
-    fn = js[js.index("function _renderCancelledBubble(holder)"):]
-    fn = fn[:fn.index("\n  }\n") + 4]
+    fn = js[js.index("export function _renderCancelledBubble(holder)"):]
+    fn = fn[:fn.index("\n}\n") + 3]
     assert "[Cancelled by user]" in fn, "the local transient UI feedback must remain"
 
 

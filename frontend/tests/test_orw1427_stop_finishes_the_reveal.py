@@ -5,7 +5,7 @@ half-revealed bubble depended on whether the run's end had already been processe
 sender's round BEFORE the round is released. Source-pinned here (the browser walk in test_m0_3_midgen_join.py is the behavioural gate)."""
 from pathlib import Path
 
-SRC = (Path(__file__).resolve().parents[1] / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+SRC = (Path(__file__).resolve().parents[1] / "static" / "js" / "chatStop.js").read_text(encoding="utf-8")
 
 
 def test_stop_skips_the_reveal_before_it_releases_the_round():

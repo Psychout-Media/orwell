@@ -115,6 +115,8 @@ import {
 // re-export. Imported here only, so #1399 single-eval holds.
 import { _ensureStreamLayout, _toolLabels, _thinkingLabel, _showThinkingSpinner } from './chatStreamLoop.js';
 import { frameBatched, liveAddedElements } from './frameBatch.js';
+// #1414 (R3 PR9, ORW-761 slice 1): the Stop/cancel path's self-contained pieces (the cancelled bubble, the agent-thread/spinner cleanup, the socket-round release). The per-turn locals (currentHolder/currentSpinner/currentAccumulated) are reassigned in handleChatSubmit, so those assignments stay here.
+import { _renderCancelledBubble, _cleanStoppedAgentUi, _releaseStoppedRound } from './chatStop.js';
 
 // ORW-183: the stream event types that make a run "rich" (tools, sources, research). A mirrored / reattached run that sees one of these is rebuilt from the DB at the end instead of being finalized in place.
 // The two background-stream readers each carried their own copy of this list (one as a regex, one as an || chain); this is the single definition both use.
@@ -771,41 +773,10 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       }
       abortCurrentRequest(true);  // explicit user Stop → also cancel the detached server run
 
-      // Clean up any running agent thread nodes (stop wave animation, remove "running" state)
-      document.querySelectorAll('.agent-thread-node.running').forEach(node => {
-        if (node._waveInterval) { clearInterval(node._waveInterval); node._waveInterval = null; }
-        if (node._elapsedTicker) { clearInterval(node._elapsedTicker); node._elapsedTicker = null; }
-        node.classList.remove('running');
-        // The timeline dot is the SINGLE state marker (no separate glyph): dropping
-        // `.running` settles it to the solid done fill, and the "stopped" status below
-        // labels the halt.
-        const wave = node.querySelector('.agent-thread-wave');
-        if (wave) wave.textContent = '';
-        const statusEl = node.querySelector('.agent-thread-status');
-        if (!statusEl) {
-          const header = node.querySelector('.agent-thread-header');
-          if (header) {
-            const s = document.createElement('span');
-            s.className = 'agent-thread-status';
-            s.textContent = 'stopped';
-            header.appendChild(s);
-          }
-        }
-      });
-      document.querySelectorAll('.agent-thread.streaming').forEach(t => t.classList.remove('streaming'));
-
-      // Clean up any thinking spinners
-      document.querySelectorAll('.agent-thinking-dots').forEach(el => {
-        if (el._spinner) el._spinner.destroy();
-        el.remove();
-      });
+      _cleanStoppedAgentUi();
       // ORW-1379: a turn on the socket renders in its pinned round. Release it; text already shown stays (the saved partial replaces it at the run's end).
-      const _stopRound = _wsSenderRound();
+      const _stopRound = _releaseStoppedRound();
       if (_stopRound) {
-        if (_stopRound._spinner) { try { _stopRound._spinner.destroy(); } catch (_) {} }
-        if (!_stopRound.reply && !_stopRound.reasoning) { _renderCancelledBubble(_stopRound.holder); _stopRound.holder.classList.remove('streaming'); }
-        try { if (_stopRound._reveal) _stopRound._reveal.skip(); } catch (_) { /* best-effort */ }   // ORW-1427: Stop shows the REST of a held reply at once (the full saved text), never cancels the reveal half done; skip() paints the whole reply before the round is released
-        _wsResetRound();   // releases the hold: the turn's own settle runs (it drains anything queued meanwhile)
         currentHolder = null;
         currentSpinner = null;
       }
@@ -5067,39 +5038,6 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
   // _startStallWatchdog/_stopStallWatchdog. The server-side stall detector +
   // auto-continue loop-breaker supersede the old "still working?" banner; see
   // CLAUDE.md "Front-end client conventions".)
-
-  /** Show a "Cancelled by user" record in `holder` for THIS tab's live view only.
-   *
-   *  #1728 (D1/T2) — cancel = discard: a generation cancelled before any tokens streamed must
-   *  NOT persist a durable assistant row. This used to `inject_messages` an empty
-   *  `{stopped:true, cancelled:true}` placeholder "so the turn survives a refresh" — which is
-   *  exactly the bug (a fresh bundle showed TWO such zero-length rows at one timestamp). There is
-   *  nothing to survive a refresh WITH: the turn produced no content, so discarding it entirely
-   *  (no DB row at all) is the correct "cancel" — not persisting an empty stand-in for it. The
-   *  local indicator below is purely transient UI feedback for the tab that clicked Stop. */
-  function _renderCancelledBubble(holder) {
-    if (!holder) return;
-    // ORW-1427: "cancelled" means NOTHING was shown. A reply that is already on screen (a held reply being revealed word by word, or one the socket round no longer owns) is kept as shown:
-    // Stop must never replace text the player has read with "[Cancelled by user]".
-    const _shown = holder.querySelector('.body');
-    if (_shown && (_shown.textContent || '').trim()) { holder.classList.remove('streaming'); return; }
-    holder.dataset.raw = '';
-    const body = holder.querySelector('.body');
-    if (body) {
-      body.innerHTML = '';
-      const indicator = document.createElement('div');
-      indicator.className = 'stopped-indicator';
-      const label = document.createElement('span');
-      label.style.fontStyle = 'italic';
-      label.style.opacity = '0.7';
-      label.textContent = '[Cancelled by user]';
-      indicator.appendChild(label);
-      body.appendChild(indicator);
-    }
-    if (typeof createMsgFooter === 'function' && !holder.querySelector('.msg-footer')) {
-      holder.appendChild(createMsgFooter(holder));
-    }
-  }
 
   /**
    * Detach current stream to run in background instead of aborting.
