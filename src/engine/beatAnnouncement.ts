@@ -10,15 +10,16 @@ import type { BeatEvent, EvictionProgress, LiveSeasonState } from "./liveSeason"
  *
  * Scope (weekly loop, HOH → eviction — the T0-3 DoD bar): HOH winner, nominations, veto winner,
  * the veto decision, the replacement nominee, the anonymized eviction ballot sequence (E12), and
- * the eviction result (including the Final-3 `final-eviction` variant). Finale/twist/battle-back
- * announcements are an explicit, scoped-out follow-up (see the PR body) — every other beat maps
- * to zero announcements here, which is the correct, inert default (nothing is dropped; it is
- * simply not yet built).
+ * the eviction result (including the Final-3 `final-eviction` variant). ORW-886 adds the finale's two
+ * closed-set facts: each jury vote as it is revealed and the crowned winner (finalist speeches and
+ * jury questions stay the narrator's). Twist/battle-back announcements are an explicit, scoped-out
+ * follow-up — every other beat maps to zero announcements here, which is the correct, inert default.
  *
  * STRUCTURALLY Vault-free: this file reads only `BeatEvent` (already player-witnessed, EVT-1) and
  * the handful of `LiveSeasonState` fields that are ALSO exposed, verbatim, through
  * `PublicGameStatus`/`GameStateView.ceremony`/`EvictionView` (`hoh`, `nominees`, `vetoHolder`,
- * `vetoUsed`, `saved`, `replacement`, `eviction.{nominees,voteOf}`) — never a hidden/Vault field —
+ * `vetoUsed`, `saved`, `replacement`, `eviction.{nominees,voteOf}`, and at the finale result `winner`,
+ * `finale.{finalists,jury,votes}`, every vote already revealed in `FinaleView`) — never a hidden/Vault field —
  * and it imports nothing from `VaultStore`/`VectorIndex`, so the dependency-cruiser Vault-Wall gate
  * covers it for free, same as every other file under `src/engine`.
  */
@@ -33,7 +34,9 @@ export type BeatAnnouncementKind =
   | "eviction-ballot"
   | "eviction-result"
   | "comp-round-result"
-  | "final-hoh-part"; // 0128: Part 1 / Part 2 of the three-part Final HOH (flag-gated)
+  | "final-hoh-part" // 0128: Part 1 / Part 2 of the three-part Final HOH (flag-gated)
+  | "jury-vote" // ORW-886: one revealed jury vote (public: a jury vote is read with the juror's name)
+  | "season-winner"; // ORW-886
 
 /**
  * The engine-internal (id-keyed) shape of one broadcast fact. The adapter resolves `subjects`/
@@ -46,13 +49,13 @@ export interface BeatAnnouncement {
   /** The houseguest(s) this fact is ABOUT, in a kind-specific fixed order (documented per case below). */
   subjects: EntityId[];
   detail?: {
-    /** Who is RESPONSIBLE for this fact (the nominating/replacing HOH); absent when not applicable. */
+    /** Who is RESPONSIBLE for this fact (the nominating/replacing HOH, the voting juror); absent when not applicable. */
     by?: EntityId;
     /** `veto-decision` only: whether the holder played the veto. */
     used?: boolean;
     /** `veto-decision` only, when used: who was saved. */
     saved?: EntityId;
-    /** `eviction-result` only: the HOH broke a tied vote (E12 — never implies an extra "HOH ballot"). */
+    /** `eviction-result`: the HOH broke a tied vote (E12 — never implies an extra "HOH ballot"). `season-winner`: the last juror evicted broke a tied jury. */
     tieBroken?: boolean;
     /** `eviction-result` only (ORW-919): the public count, as the host states it ("By a vote of 9 to 4") - totals only, never a voter (E12). Absent when the ballots do not back the evictee (a twist decided it) or for a Final 3 eviction. */
     votes?: { evict: number; keep: number };
@@ -60,6 +63,8 @@ export interface BeatAnnouncement {
     remaining?: number;
     /** `final-hoh-part` only: which part (1 or 2) the subject just won. */
     part?: number;
+    /** `season-winner` only (ORW-886): the jury's count, every vote of which has been revealed. */
+    juryVotes?: { winner: number; runnerUp: number };
   };
 }
 
@@ -183,11 +188,28 @@ export function buildBeatAnnouncements(ev: BeatEvent, s: LiveSeasonState): BeatA
       if (!hoh || !evictee) return [];
       return [{ kind: "eviction-result", week, subjects: [evictee], detail: { by: hoh } }];
     }
+    case "finale-reveal": {
+      // ORW-886: `participants` = [juror, the finalist voted for]. A jury vote is public by name once read (FinaleView.reveals).
+      const [juror, voted] = ev.participants;
+      return juror && voted ? [{ kind: "jury-vote", week, subjects: [voted], detail: { by: juror } }] : [];
+    }
+    case "finale-result": {
+      const winner = s.winner;
+      if (!winner) return [];
+      const f = s.finale;
+      let count: BeatAnnouncement["detail"];
+      if (f?.votes) {
+        const forWinner = f.jury.filter((j) => f.votes![j] === winner).length;
+        const runnerUp = f.jury.length - forWinner;
+        count = { juryVotes: { winner: forWinner, runnerUp }, ...(forWinner === runnerUp ? { tieBroken: true } : {}) };
+      }
+      return [{ kind: "season-winner", week, subjects: [winner], ...(count ? { detail: count } : {}) }];
+    }
     default:
       // Every other beat (comp-elimination, day-break, veto-draw, battle-back,
-      // eviction-goodbye, exit-interview, finale, self-eviction, complete…) announces nothing here —
+      // eviction-goodbye, exit-interview, finale (statements/questions/the casting), self-eviction, complete…) announces nothing here —
       // either it carries no closed-set ceremony FACT (day-break, veto-draw, goodbyes, exit-interview)
-      // or it is explicitly scoped OUT of this pass (finale/battle-back/double-eviction — a follow-up; a played secret veto is announced, P5d).
+      // or it is explicitly scoped OUT of this pass (battle-back/double-eviction — a follow-up; a played secret veto is announced, P5d).
       return [];
   }
 }
@@ -245,6 +267,14 @@ export function announcementHeadline(a: BeatAnnouncement, nameOf: NameResolver):
       const v = a.detail?.votes;
       const count = v ? `By a vote of ${v.evict} to ${v.keep}, ` : ""; // ORW-919: the host's count (totals only, E12)
       return `${count}${nameOf(a.subjects[0]!)} has been evicted from the house${tie}.`;
+    }
+    case "jury-vote":
+      return `${nameOf(a.detail!.by!)} votes for ${nameOf(a.subjects[0]!)}.`;
+    case "season-winner": {
+      const v = a.detail?.juryVotes;
+      const count = v ? `By a vote of ${v.winner} to ${v.runnerUp}, ` : "";
+      const tie = a.detail?.tieBroken ? " after the last juror evicted broke the tie" : "";
+      return `${count}${nameOf(a.subjects[0]!)} wins the season${tie}.`;
     }
   }
 }
