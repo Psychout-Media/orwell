@@ -28,6 +28,8 @@ attempt count, times and a short machine reason. Never cast text, never a model 
 from __future__ import annotations
 
 import asyncio
+import atexit
+import copy
 import importlib
 import json
 import logging
@@ -72,6 +74,13 @@ RETRY_LIST_PATH = Path(DATA_DIR) / "orwell_retry_list.json"
 # drains an item a previous process left behind.
 HANDLER_MODULES: tuple = (
     "src.orwell_cast_gate",
+    "src.orwell_cast_believability",
+    "src.orwell_prewarm",  # ORW-1486: cast-warm, warm-stage, world-capture, pregame-buffer, next-season-warm, portrait-start
+    "src.orwell_season_checklist",  # ORW-1486: season-step, season-resume
+    "src.orwell_cast_identity",
+    "src.orwell_cast_genesis",
+    "src.orwell_photo_brief",
+    "src.orwell_cast_authoring",  # ORW-1470: the authoring retry-list kinds (look-card, fit-audit)
 )
 
 _LOCK = threading.Lock()
@@ -273,8 +282,87 @@ def _clean_item(raw) -> Optional[dict]:
     }
 
 
+# ORW-1508: the list is written with atomic_write_json (a tmp file, an fsync, a rename). Called from the event loop (defer_now from a cast
+# stage, the worker's own attempts) that fsync held every socket: 4.3 s on a loaded box (test_orw1461: _note_generation_failure ->
+# defer_now -> enqueue -> _save). Every change is still made in memory under _LOCK, in order; a save made ON the loop thread hands a
+# numbered snapshot to one writer thread, which writes only the newest snapshot and never an older one over a newer. Until it lands,
+# _load() reads that snapshot, so a read after a write always sees it. A save made off the loop (a thread, a script, a test) writes
+# at once, as before. Anything still pending at exit is written by the atexit flush.
+# Lock order, everywhere: _LOCK -> _WRITE_LOCK -> _PEND_LOCK (a holder of a later lock never waits for an earlier one).
+_WRITE_LOCK = threading.Lock()   # one file write at a time (the writer thread or an off-loop save)
+_PEND_LOCK = threading.Lock()    # guards _PENDING and _SEQ
+_PENDING: dict = {}               # str(path) -> (seq, snapshot) not yet on disk
+_SEQ = {"next": 0, "written": {}}  # the last seq handed out; str(path) -> the last seq written
+_WRITER = {"thread": None, "wake": threading.Event()}
+
+
+def _on_loop_thread() -> bool:
+    try:
+        asyncio.get_running_loop()
+        return True
+    except RuntimeError:
+        return False
+
+
+def _write(path: str, seq: int, items: dict) -> None:
+    """Write `items` as the list at `path` unless a newer snapshot already landed. Called with _WRITE_LOCK held."""
+    with _PEND_LOCK:
+        if seq <= _SEQ["written"].get(path, -1):
+            return
+    atomic_write_json(path, {"v": 1, "items": items})
+    with _PEND_LOCK:
+        _SEQ["written"][path] = max(seq, _SEQ["written"].get(path, -1))
+
+
+def _writer_loop() -> None:
+    while True:
+        _WRITER["wake"].wait()
+        _WRITER["wake"].clear()
+        _drain_pending()
+
+
+def _drain_pending() -> None:
+    """Write every pending snapshot (the newest per path). A failed write stays pending for the next wake or the exit flush."""
+    with _WRITE_LOCK:
+        with _PEND_LOCK:
+            batch = list(_PENDING.items())
+        for path, (seq, items) in batch:
+            try:
+                _write(path, seq, items)
+            except Exception as e:  # failsoft-ok: the snapshot stays pending; the next save or the exit flush writes it
+                logger.warning("[retry-policy] could not write the retry list: %s", type(e).__name__)
+                continue
+            with _PEND_LOCK:
+                if _PENDING.get(path, (None,))[0] == seq:
+                    _PENDING.pop(path, None)
+
+
+def flush() -> None:
+    """Write any pending snapshot now (exit, tests). Never raises."""
+    try:
+        _drain_pending()
+    except Exception:  # failsoft-ok: bookkeeping
+        pass
+
+
+def _discard_pending() -> None:
+    """Drop every unwritten snapshot and wait out a write in flight (tests reset the list between tests)."""
+    with _WRITE_LOCK:
+        with _PEND_LOCK:
+            for path, (seq, _items) in _PENDING.items():
+                _SEQ["written"][path] = max(seq, _SEQ["written"].get(path, -1))
+            _PENDING.clear()
+
+
+atexit.register(flush)
+
+
 def _load() -> dict:
-    """{key: item}; a missing, corrupt or malformed file reads as empty, a malformed item is dropped."""
+    """{key: item}; a missing, corrupt or malformed file reads as empty, a malformed item is dropped. A snapshot not yet written wins."""
+    with _PEND_LOCK:
+        pending = _PENDING.get(str(RETRY_LIST_PATH))
+    if pending is not None:
+        return copy.deepcopy(pending[1])
     try:
         raw = json.loads(Path(RETRY_LIST_PATH).read_text(encoding="utf-8"))
     except Exception:  # failsoft-ok: a missing or corrupt list must never break a cast; it reads as empty
@@ -291,7 +379,26 @@ def _load() -> dict:
 
 
 def _save(items: dict) -> None:
-    atomic_write_json(str(RETRY_LIST_PATH), {"v": 1, "items": items})
+    """Persist the list. Called with _LOCK held. On the event loop thread: hand the snapshot to the writer (ORW-1508); off it: write now."""
+    path = str(RETRY_LIST_PATH)
+    snap = copy.deepcopy(items)
+    with _PEND_LOCK:
+        _SEQ["next"] += 1
+        seq = _SEQ["next"]
+    if _on_loop_thread():
+        with _PEND_LOCK:
+            _PENDING[path] = (seq, snap)
+        if _WRITER["thread"] is None or not _WRITER["thread"].is_alive():
+            _WRITER["thread"] = threading.Thread(target=_writer_loop, name="retry-list-writer", daemon=True)
+            _WRITER["thread"].start()
+        _WRITER["wake"].set()
+        return
+    # Off the loop: write now, after any write in flight (it is older: its seq is lower, so _write keeps this one on disk).
+    with _WRITE_LOCK:
+        _write(path, seq, snap)
+        with _PEND_LOCK:
+            if _PENDING.get(path, (None,))[0] is not None and _PENDING[path][0] < seq:
+                _PENDING.pop(path, None)
 
 
 def enqueue(kind: str, owner: Optional[str], item: str, *, payload: Optional[dict] = None, reason: Optional[str] = None,

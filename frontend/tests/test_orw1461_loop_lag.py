@@ -115,8 +115,8 @@ def test_the_end_of_cast_authoring_never_holds_the_loop(endpoint, monkeypatch, t
 
     guard = asyncio.new_event_loop().run_until_complete(_run_guarded(burst))
     assert shots, "the burst never reached the image provider (the availability check said no)"
-    assert guard.max_lag_s < GUARD_S, f"the event loop was held {guard.max_lag_s * 1000:.0f} ms: {guard.records}"
-    assert guard.records == []
+    assert G.held_s(guard) < GUARD_S, f"the event loop was held {G.held_s(guard) * 1000:.0f} ms (host delay {guard.max_watch_oversleep_s * 1000:.0f} ms): {guard.records}"
+    assert G.real_stalls(guard, GUARD_S) == [], guard.records
 
 
 def test_the_guard_names_the_code_that_held_the_loop():
@@ -174,3 +174,14 @@ def test_a_slow_engine_call_is_named_with_the_calls_in_flight(monkeypatch, caplo
     slow = [r.getMessage() for r in caplog.records if "[engine] slow call" in r.getMessage()]
     assert len(slow) == 1 and "getState took" in slow[0] and "2 other engine call(s) in flight" in slow[0]
     assert E._ENGINE_INFLIGHT["n"] == 0
+
+
+def test_held_s_and_real_stalls_take_off_the_hosts_own_delay_but_keep_a_real_hold():
+    """ORW-1427 (flake): on a loaded box every thread is delayed, so the tests count only what the app itself held. A hold longer than the host delay still counts."""
+    g = G.LoopLagGuard(threshold_s=0.25)
+    g.max_lag_s, g.max_watch_oversleep_s = 0.40, 0.35          # a starved host: the watcher thread was late by almost as much
+    g.records = [{"blocked_s": 0.40, "host_delay_s": 0.35, "frames": []}]
+    assert G.held_s(g) == pytest.approx(0.05) and G.real_stalls(g, 0.25) == []
+    g.max_lag_s, g.max_watch_oversleep_s = 0.90, 0.02          # a synchronous call held the loop; the watcher was on time
+    g.records = [{"blocked_s": 0.90, "host_delay_s": 0.02, "frames": ["x"]}]
+    assert G.held_s(g) == pytest.approx(0.88) and len(G.real_stalls(g, 0.25)) == 1

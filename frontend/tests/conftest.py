@@ -334,6 +334,17 @@ def non_game_text_routing(monkeypatch) -> None:
     monkeypatch.setattr(_tr, "active", lambda: False)
 
 
+@pytest.fixture
+def engine_contradicts_zero_clock(monkeypatch) -> None:
+    """ORW-1303 (TC-4.3): the zero-clock pattern only nominates a sentence; the engine clock answers. Tests that pin the sentence-CUT mechanics (quote closers, stored-text mirror, the ledger line) opt in
+    to the 'yes, contradiction' answer here; the question itself is pinned in test_orw1303_question_not_cut.py."""
+    from routes import chat_helpers as _ch
+
+    async def _yes(*a, **k):
+        return False
+    monkeypatch.setattr(_ch, "screen_streamed_zero_clock", _yes)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_game_session_store(tmp_path, monkeypatch) -> None:
     """The canonical game-session binding (feature 0064) persists to a JSON file at a MODULE-CONSTANT
@@ -368,6 +379,27 @@ def _isolate_sync_ledger_store(tmp_path, monkeypatch) -> None:
     except Exception:
         return
     monkeypatch.setattr(_led, "LEDGER_PATH", tmp_path / "orwell_sync_ledger.json")
+
+
+@pytest.fixture(autouse=True)
+def _clear_act_first_stash():
+    """ORW-1503: the process-global one-shot flags the reading and act-first paths leave per OWNER are consumed by whatever turn runs next for that owner:
+    `src.act_first._STASH` (180 s TTL), `src.reading_dispose._OTHER_RECORDED` and `_PITCH_DISPOSED`. A test that set one and never ran the turn that takes it
+    made the NEXT test in the same xdist worker (same owner) stand its belts down: the scene was "already recorded" and the expected extraction call never
+    happened (`test_orw294_merged_extraction`, passing alone, failing in a shard: first the stash, then `_OTHER_RECORDED`). Empty them around every test."""
+    def _clear():
+        for mod, names in (("src.act_first", ("_STASH", "_COMMIT_MEMO")), ("src.reading_dispose", ("_OTHER_RECORDED", "_PITCH_DISPOSED"))):
+            try:
+                m = __import__(mod, fromlist=["x"])
+            except Exception:
+                continue
+            for n in names:
+                v = getattr(m, n, None)
+                if hasattr(v, "clear"):
+                    v.clear()
+    _clear()
+    yield
+    _clear()
 
 
 @pytest.fixture(autouse=True)
@@ -447,27 +479,70 @@ def _retry_policy_waits_cost_nothing(request):
 
     async def _instant(_seconds):
         await asyncio.sleep(0)
-    saved = rp._default_sleep
+    saved, saved_path = rp._default_sleep, rp.RETRY_LIST_PATH
     rp._default_sleep = _instant
+    # The list's home is <frontend>/data, which every xdist worker shares: one worker's item showed up in another worker's test (an `authoring-fields` item where an
+    # `unauthored-card` was expected). Each process gets its own file under its own run folder; the per-test unlink below keeps each test's list empty.
+    rp.RETRY_LIST_PATH = type(saved_path)(os.path.join(_RUN_TMP, "orwell_retry_list.json"))
+    # ORW-1508: a save made on the loop is written by a writer thread; drop any snapshot a previous test left unwritten (and wait out a
+    # write in flight) before the list is emptied, so it can never land in this test.
+    with contextlib.suppress(Exception):
+        rp._discard_pending()
     with contextlib.suppress(Exception):
         rp.RETRY_LIST_PATH.unlink()
     try:
         yield
     finally:
-        rp._default_sleep = saved
+        with contextlib.suppress(Exception):
+            rp._discard_pending()
+        rp._default_sleep, rp.RETRY_LIST_PATH = saved, saved_path
+
+
+# ORW-1505: every module-level dict and set in src/orwell_engine.py is process-global state, most of it keyed by user (a turn's player line, a
+# deal-pitch reading, a refused turn, a zone-aware flag...). A test that leaves one behind for its user rides into a later test that reads the same
+# user (ORW-1291's dealPitch=False reached test_world_first_turn_order's exact getMomentPrompt args after a shard reorder, #3857). Every one is
+# registered here and reset around every test; tests/test_orw1505_engine_stash_registry.py fails when a new one appears in the module unregistered.
+ENGINE_STASHES = (  # cleared (empty = a fresh process)
+    "_INTEGRITY_REFUSAL",   # ORW integrity refusal per user
+    "_REFUSED_TURN",        # the refused turn per user
+    "_DISCLOSURE_TURN",     # disclosure turn per user
+    "_TELLS_TURN",          # tells turn per user
+    "_DELIVERY_SEEN",       # delivery seen per user
+    "_MUTATION_COUNT",      # mutation count per user
+    "_ENTRANCE_VOICED",     # ORW-997: entranceVoiced per user (rides getMomentPrompt)
+    "_DEAL_PITCH",          # ORW-1291: dealPitch per user (rides getMomentPrompt)
+    "_PLAYER_LINE",         # ORW-1336: the player line per user (rides getMomentPrompt)
+    "_ZONE_AWARE_NEXT",     # ORW-1357: users whose next noteMessage is zone-aware (a set)
+    "_ENGINE_FLAGS",        # 0121 R2: the health-probe flag cache (empty = every flag at its default, as before the first probe)
+    "_NOTED_MESSAGE_ID",    # ORW-1250: the message id the engine heard per user (names the shown reply for the texture recorder)
+    "_LAST_PENDING",        # the last pending reply per user
+)
+ENGINE_COUNTERS = {  # reset to their start value (clearing would drop the key the code reads)
+    "_ENGINE_INFLIGHT": {"n": 0},  # ORW-1461: engine calls in flight
+}
+
+
+def _reset_engine_stashes() -> None:
+    oe = sys.modules.get("src.orwell_engine")
+    if oe is None:
+        return
+    for name in ENGINE_STASHES:
+        stash = getattr(oe, name, None)
+        if stash is not None:
+            stash.clear()
+    for name, start in ENGINE_COUNTERS.items():
+        counter = getattr(oe, name, None)
+        if counter is not None:
+            counter.clear()
+            counter.update(start)
 
 
 @pytest.fixture(autouse=True)
-def _reset_player_line_stash():
-    """ORW-1336: the player line for getMomentPrompt is process-global state keyed by user. A chat-flow test stashes it for its user, and a later test that pins the
-    exact getMomentPrompt args for the SAME user then sees playerLine/previousReply ride along. Reset it per test."""
-    oe = sys.modules.get("src.orwell_engine")
-    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
-        oe._PLAYER_LINE.clear()
+def _reset_engine_stashes_fixture():
+    """ORW-1505 (was ORW-1336's player-line reset): every registered orwell_engine stash is empty before and after each test."""
+    _reset_engine_stashes()
     yield
-    oe = sys.modules.get("src.orwell_engine")
-    if oe is not None and hasattr(oe, "_PLAYER_LINE"):
-        oe._PLAYER_LINE.clear()
+    _reset_engine_stashes()
 
 
 @pytest.fixture(autouse=True)

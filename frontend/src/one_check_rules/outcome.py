@@ -67,6 +67,11 @@ def nominee_hits(text: str, snap: dict, ctx):
 
 def defers_to_check(rule: str) -> bool:
     """True when the check judges this family instead of the pre-emission guard: the rule is registered and promoted to a finding. Count mode (the default) keeps today's cut."""
+    if rule not in one_check.registered_rules():  # ORW-1249 S10: the first turn after a start streams before check_turn registers the rules; register them so a promoted rule is seen
+        from src.one_check_rules import register_all
+        kept = dict(one_check.RULE_MODES)  # a mode already set stands: registering never demotes a rule
+        register_all()
+        one_check.RULE_MODES.update(kept)
     return rule in one_check.registered_rules() and one_check.rule_mode(rule) == one_check.MODE_FINDING
 
 

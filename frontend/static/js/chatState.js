@@ -36,6 +36,7 @@ function _makeChatState() {
 
     // ── display / continue cues ─────────────────────────────────────────────
     _displayOverride: null,   // override visible user bubble text (hides injected prompts)
+    _playerRewrite: false,    // ORW-1275: the next send is the player's own "Re-narrate" (regenerateFrom); read once by the turn send
     _hideUserBubble: false,   // skip the user bubble entirely (e.g. continue after stop)
     _pendingContinue: null,   // stopped AI element to merge with the next response
 

@@ -497,6 +497,8 @@ export interface GameStateView {
   beatSeq: number;
   /** N-17 vs 0092 - present only after the engine has surfaced something to the player off the tool path (a confidant slip / gossip chain): a counter and the source's PUBLIC id, never content. The FE treats a change as "an engine delivery happened". */
   surfacedToPlayer?: { n: number; sourceId: EntityId };
+  /** ORW-751 (0208 rule 1): once a season the player played has ended, their OWN previous characters, name and season number only (the same list the narrator is handed), oldest first: the facts behind the new-season choice screen. Absent otherwise. Vault-free: the player's own authored characters. */
+  ownCharacters?: ReadonlyArray<{ season: number; name: string }>;
   week: number;
   phase: string;
   /**
@@ -1190,6 +1192,14 @@ export interface AskToTalkAloneReq { npcId: EntityId; room?: string; private?: b
 /** ORW-1064: "ambiguous-room" / "unknown-room": the room the player named is not one room (or none): nothing moved, `candidates` lists the rooms it could mean, and the narrator voices that the player must say which. */
 export interface AskToTalkAloneResult { outcome: "accepted" | "declined" | "occupied" | "gathered" | "ambiguous-room" | "unknown-room"; room?: string; roomName?: string; candidates?: string[]; beatSeq?: number }
 
+/**
+ * ORW-1294 (TC-3.6): the player's PROMISE as the turn reading proposes it. The ENGINE disposes: the witnesses are the earshot at the moment of the call (never named by the caller),
+ * the promise is typed and written to the open ledger at once, and a conditional ("if you win I'd keep you") is refused, never recorded as a promise.
+ */
+export interface DisposePromiseReq { what: string; to: EntityId[]; subject?: EntityId; /** the player's own words, kept as the ledger text */ text?: string; /** true when the player only said what they would do IF something happens */ conditional?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
+/** One person's outcome: `recorded` (a typed ledger entry now exists) or `refused` with the engine's reason. `heardBy` is who was in earshot (names, never a number). */
+export interface DisposePromiseResult { outcome: "recorded" | "refused"; reason?: "conditional" | "no-listener" | "malformed" | "not-in-play" | "duplicate"; what?: string; to: EntityId[]; heardBy: NamedRef[]; beatSeq?: number }
+
 /** 0142: the houseguests who owe the player a favor for a deal they kept (Vault-free; `n` is how many are banked). */
 export interface OwedFavorView { from: NamedRef; n: number }
 
@@ -1389,6 +1399,12 @@ export interface RecordRoomCanonReq {
   roomId: string;
   /** One line of narrated texture about the room, at most `ROOM_CANON_FEATURE_MAX` characters. */
   feature: string;
+  /** ORW-1311 (TC-5.1): optional. The id of an established detail in this room (from `roomCanonOf`) that the model judged this feature contradicts; the engine only verifies the id. */
+  contradicts?: string;
+}
+/** ORW-1311: the established details of one room, each with the id the extraction model can name in `contradicts`. Public canon only (the Show Brief already lists it). */
+export interface RoomCanonOfResult {
+  entries: Array<{ id: string; text: string }>;
 }
 
 /** ORW-369: a look-only write-back for ONE existing houseguest: the clothing pieces and the on-camera line, nothing else. */
@@ -1437,6 +1453,11 @@ export interface RecordOpenLedgerReq {
    * Absent (or not understood) => the entry is kept exactly as before and no claim is made.
    */
   claim?: { kind: string; subject: string; object?: string; /** 0184 part 2a: a `has-reputation` claim's label */ label?: string };
+  /**
+   * ORW-1316 (TC-5.6): the words were whispered or said aside to the people named (`addressedTo`, `parties`) so the rest of the room could not hear. The engine then records as
+   * hearers only the speaker and those named, never the room. Absent or not `true` => the whole earshot hears, exactly as before.
+   */
+  discreet?: true;
 }
 
 /** ORW-407 slice 2: mark one open entry kept, broken or withdrawn, with a free-text note. */
@@ -1471,6 +1492,31 @@ export interface RecordNarrationUseResult {
   repeated?: { opener: number; closer: number; gesture: number; line: number };
   /** The season line, counts only (turns, sentences, repeats per kind, repeats per 1,000 sentences). */
   seasonLine?: string;
+}
+
+/**
+ * ORW-1250 / ORW-1317 (turn contract step 5, slice R1): the ONE door for the open texture of a shown reply. The front end hands each shown reply's
+ * recordable items here once; the engine validates and disposes every one through the same writers the single doors use (`recordOpenLedger`,
+ * `recordRoomCanon`), so the hearers, the Vault sweep, the dedupe and the contradiction refusal are the engine's, never the proposer's.
+ */
+export interface RecordTextureItem {
+  /** `ledger`: a promise, plan, offer, invitation or claim (`entry` is a `RecordOpenLedgerReq`). `roomCanon`: a narrated room detail (`entry` is a `RecordRoomCanonReq`). */
+  type: "ledger" | "roomCanon";
+  entry: Record<string, unknown>;
+}
+export interface RecordTextureReq {
+  /** The shown reply's message id: a second call with the same id records nothing (one recorder run per shown reply). */
+  messageId: string;
+  items: RecordTextureItem[];
+}
+export interface RecordTextureResult {
+  accepted: boolean;
+  /** Present when `accepted` is false and nothing was run: a code, never an echo of the text. */
+  reason?: string;
+  /** True when this message id was already recorded: nothing was written again. */
+  repeated?: true;
+  /** One row per item, in order. */
+  results?: Array<{ type: string; accepted: boolean; reason?: string; duplicate?: boolean }>;
 }
 
 export interface RecordRoomCanonResult {
@@ -1519,7 +1565,7 @@ export interface MomentPromptView {
   /** ORW-1247 (S6): the world block text (one heading, rendered from the frozen snapshot); present only for a world-first request with a known snapshot id. */
   worldBlock?: string;
   /** ORW-1247 (S6): the block's must-voice items and wakes, by name, for the pre-display check (slice S10). Present exactly when `worldBlock` is. */
-  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string; asleep?: true }>; wakes: string[] };
+  worldBlockItems?: { mustVoice: Array<{ name: string; kind: "arrival" | "departure" | "production"; groupId?: string; asleep?: true }>; wakes: string[]; /** ORW-1286 (R2-3): the new HOH's name, whether the room is open to the house now, and which of its lines this turn must voice. */ hohRoom?: { hoh: string; open: boolean; mustVoice: Array<"open" | "letter"> } };
 }
 
 /**
@@ -2315,7 +2361,7 @@ export interface WalkedInView {
   with: NamedRef[];
   /** The manner to voice only. The raw reaction value is engine-side: its distribution follows the hidden stakes of the talk, so it is never part of this view. */
   /** `left` (ORW-1077): this houseguest walked out of the room as their reaction. */
-  reactions: Array<{ id: EntityId; name: string; line: string; left?: true }>;
+  reactions: Array<{ id: EntityId; name: string; line: string; left?: true; /** Ryne 2026-11-17: this houseguest tried to play it off and gave themselves away. A manner flag only; `slip` says how to voice it. */ slipped?: true; slip?: string }>;
 }
 
 export type PlayerMoveView =
@@ -2397,6 +2443,8 @@ export type TurnFactsView = {
    */
   mustVoice: Array<{ id: EntityId; kind: "arrival" | "departure" | "production"; groupId?: string; wasPartner?: true; cue?: string }>;
   preExit?: Array<{ id: EntityId; cue: string }>;
+  /** ORW-1286 (R2-3): the crown's HOH-room lines this settle hands over (the public event texts; `open` and `letter` must be voiced, `detail` is a snub or a slip, optional) and whether the room is open to the house now. */
+  hohRoom?: { hoh: EntityId; lines: Array<{ text: string; tag: "open" | "letter" | "detail" }>; open: boolean };
 };
 
 export interface WhereaboutsView {
@@ -3814,6 +3862,9 @@ export interface GameSession {
    */
   askToTalkAlone(req: AskToTalkAloneReq): AskToTalkAloneResult | null;
 
+  /** ORW-1294 (TC-3.6): record the player's promise at once, with who heard it (see `DisposePromiseReq`). FE-driven from the turn reading, so it is an infra lever, not a model lever. */
+  disposePromise(req: DisposePromiseReq): DisposePromiseResult | null;
+
   /**
    * 0093 — OUT a learned secret to the house. The single engine authority (like `runCompetition` /
    * `confide`): the model previews/voices, the ENGINE validates the player legitimately holds the
@@ -4067,6 +4118,8 @@ export interface GameSession {
    * Not a model lever (FE-driven, like `recordWorldSnapshot`).
    */
   recordRoomCanon(req: RecordRoomCanonReq): RecordRoomCanonResult;
+  /** ORW-1311: the active established details of one room (ids and text), for the FE extraction to judge a new feature against. `{ roomId }` only; empty when off, no game, or an unknown room. Read-only, Vault-free. */
+  roomCanonOf(req: { roomId: string }): RoomCanonOfResult;
   /**
    * ORW-510 - the live counterpart of season memory. The FE hands the narration of a finished turn back; the engine reads it
    * (no model call: string work), checks it against a short bounded rolling record of what the narrator already used (sentence
@@ -4077,6 +4130,8 @@ export interface GameSession {
   recordNarrationUse(req: RecordNarrationUseReq): RecordNarrationUseResult;
   /** ORW-407: keep a commitment or claim made to or by the player, as free text with provenance. No relationship change. Bounds the ENGINE enforces: per-field length caps, up to OPEN_LEDGER_MAX_ENTRIES (200) entries in total. The per-turn limits (3 entries, 2 resolutions) live only in the front-end extractor; the engine does not count writes per turn. */
   recordOpenLedger(req: RecordOpenLedgerReq): RecordOpenLedgerResult;
+  /** ORW-1250 / ORW-1317 (step 5, R1): record every open-texture item of one shown reply through one door; idempotent per `messageId`; each item is validated by the same writer its own door uses. */
+  recordTexture(req: RecordTextureReq): RecordTextureResult;
   /** ORW-407 slice 2: mark an open entry kept, broken or withdrawn with a note (the turn is stored; no relationship number changes). */
   resolveOpenLedger(req: ResolveOpenLedgerReq): RecordOpenLedgerResolutionResult;
   /** ORW-407 slice 2: the still-open entries that matter to those here now (bounded; player-visible fields only). [] before a played game. */

@@ -5,6 +5,7 @@ deterministic check (orwell_cast_realism.believability_look_life) decides instea
 re-picked in one pass (the lowest-fit flags are kept). Public card text only; no Vault field."""
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
 from typing import Optional
@@ -43,7 +44,8 @@ def judge_messages(cards: list, candidates: dict) -> list:
     system = ("You are the casting director of a reality show checking that every person is believable as a whole person. " + JUDGE_RULE
               + ' Reply with STRICT JSON only: {"flagged": [{"id": "...", "reason": "one short line", "pick": "one of that person\'s candidates, or empty"}]}, '
               'or {"flagged": []}.')
-    return [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(people, ensure_ascii=False)}]
+    from src.orwell_prompt_check import guard_messages  # ORW-1476
+    return guard_messages([{"role": "system", "content": system}, {"role": "user", "content": json.dumps(people, ensure_ascii=False)}], "cast-believability")
 
 
 def parse_verdict(text, valid_ids: set, candidates: dict) -> Optional[dict]:
@@ -84,15 +86,30 @@ def cap_flags(flags: dict, cards_by_id: dict, n: int):
     return {h: flags[h] for h in keep}, len(flags) - limit
 
 
-def _soft_failure(kind: str, msg: str, user=None) -> None:
+KIND = "cast-believability"   # ORW-1479: the retry-list kind; ONE item per season ("pass"): the worker redoes the whole believability pass over the live cast
+ITEM = "pass"
+_REDO_FAULTS: contextvars.ContextVar = contextvars.ContextVar("believability_redo_faults", default=None)  # set while the worker redoes the pass: a fault is collected, not re-listed
+
+
+def _soft_failure(kind: str, msg: str, user=None, *, retry: bool = True) -> None:
+    """ORW-1479 (GT8, GT10, GT11, GT12): a believability step that fell back is an OPEN fault, not "auto-corrected": the season's pass goes on the persisted retry list (the substitute
+    stands meanwhile) and the record says substitute-in-place-retry-pending. `retry=False` is for a step no later attempt can change: it is recorded as gave-up, never as corrected."""
+    faults = _REDO_FAULTS.get()
+    if faults is not None:  # the worker owns the list during its redo: it reads the faults back and fails the attempt itself
+        if retry:
+            faults.append(kind)
+        return
     try:
         from src import log_rings
-        log_rings.record_soft_failure(f"cast-believability:{kind}", msg, corrected="deterministic-check", user=user)
-    except Exception:  # failsoft-ok: the health record must never break authoring
-        pass
+        if retry:
+            RP.defer_now(f"cast-believability:{kind}", msg, kind=KIND, owner=user, item=ITEM, payload={}, substitute="deterministic-check")
+        else:
+            log_rings.record_soft_failure(f"cast-believability:{kind}", msg, corrected="deterministic-check", outcome=log_rings.OUTCOME_GAVE_UP, user=user)
+    except Exception as e:  # failsoft-ok: the health record must never break authoring
+        logger.debug(f"[cast-believability] record failed: {e}")
 
 
-async def decide_flags(cards: list, taken: set, llm_fn, user=None, stats: Optional[dict] = None):
+async def decide_flags(cards: list, taken: set, llm_fn, user=None, stats: Optional[dict] = None, *, redo: bool = False):
     """(flags, candidates): flags is {id: {"reason", "pick"}} from ONE model call, else the deterministic check when the call fails or is junk."""
     from src import orwell_cast_realism as R
     cards_by_id = {str(c.get("id")): c for c in cards}
@@ -116,6 +133,8 @@ async def decide_flags(cards: list, taken: set, llm_fn, user=None, stats: Option
             why = "the reply was not the expected JSON" if (out.reason or "").startswith("no-answer") else f"the call failed ({out.reason})"
     except Exception as e:  # failsoft-ok: a failed judge falls back to the deterministic check
         why = f"the call failed ({type(e).__name__})"
+    if flags is None and redo:
+        raise RP.RetryFailure("judge-unavailable")  # the worker's redo: no substitute, the item stays on the list
     if flags is None:
         stats["fallback"] = stats.get("fallback", 0) + 1
         logger.warning(f"[cast-believability] judge unavailable: {why}; using the deterministic check")
@@ -124,7 +143,7 @@ async def decide_flags(cards: list, taken: set, llm_fn, user=None, stats: Option
     return flags, candidates
 
 
-async def believability_pass(cards: list, taken: set, llm_fn, write_fn, look_write_fn, user=None, stats: Optional[dict] = None) -> int:
+async def believability_pass(cards: list, taken: set, llm_fn, write_fn, look_write_fn, user=None, stats: Optional[dict] = None, *, redo: bool = False) -> int:
     """Judge the cast once, re-pick the far outliers (capped), rewrite their clothes from the person, store both. Returns the number re-picked.
     A card whose clothes cannot be rewritten is put back on its dealt family, so the label and the look never disagree."""
     from src import orwell_cast_authoring as A
@@ -133,13 +152,15 @@ async def believability_pass(cards: list, taken: set, llm_fn, write_fn, look_wri
     cards = [c for c in cards if c.get("id")]
     if len(cards) < 2:
         return 0
-    flags, candidates = await decide_flags(cards, taken, llm_fn, user, stats)
+    flags, candidates = await decide_flags(cards, taken, llm_fn, user, stats, redo=redo)
     by_id = {str(c["id"]): c for c in cards}
     flags, dropped = cap_flags(flags, by_id, len(cards))
     stats["flagged"] = stats.get("flagged", 0) + len(flags)
     if dropped:
         stats["capped"] = stats.get("capped", 0) + dropped
         logger.info(f"[cast-believability] {dropped} more flag(s) than a third of the cast: kept the strongest {len(flags)}")
+        if not redo:  # ORW-1479 (GT11): what the cap drops is queued, not forgotten: the worker's next pass sees the cast without the ones just fixed
+            _soft_failure("capped", f"{dropped} flagged card(s) were over the third-of-the-cast cap and were not re-picked; queued for the next pass", user)
     done = 0
     held = set(taken)
     for hid, fl in flags.items():
@@ -148,10 +169,12 @@ async def believability_pass(cards: list, taken: set, llm_fn, write_fn, look_wri
         options = [x for x in R.look_candidates(card, held - {old})]
         new = fl.get("pick") if fl.get("pick") in options else R.repick_look(card, held - {old})
         if not new or new == old:
+            _soft_failure("no-alternative", f"card {hid} was judged an outlier but no other free style family fits it; nothing a later pass can change", user, retry=False)  # ORW-1479 (GT11)
             continue
         try:
             res = await write_fn({"houseguestId": hid, "presentation": new})
             if not (isinstance(res, dict) and res.get("accepted") and "presentation" in (res.get("publicFields") or [])):
+                _soft_failure("write-refused", f"the engine refused the new style family for card {hid}; queued", user)  # ORW-1479 (GT10): a refusal was silent
                 continue
             phys = card.get("physicalCharacteristics") if isinstance(card.get("physicalCharacteristics"), dict) else {}
             fresh = None
@@ -197,21 +220,68 @@ async def believability_pass(cards: list, taken: set, llm_fn, write_fn, look_wri
                 done += 1
                 stats["repicked"] = stats.get("repicked", 0) + 1
             else:
-                await write_fn({"houseguestId": hid, "presentation": old})  # put the dealt family back: the label and the clothes agree
+                await _revert_family(write_fn, hid, old, user)  # put the dealt family back: the label and the clothes agree
                 stats["reverted"] = stats.get("reverted", 0) + 1
                 why = ",".join(refused) or "none"
                 logger.info(f"[cast-believability] clothes rewrite refused for {hid}: {why}")
                 _soft_failure("rewrite", f"card {hid} was judged an outlier but its clothes could not be rewritten ({why}); left as dealt", user)
         except Exception as e:  # failsoft-ok: best-effort-enrichment (the dealt look stands)
             logger.warning(f"[cast-believability] re-pick skipped for {hid}: {type(e).__name__}")
-            try:
-                await write_fn({"houseguestId": hid, "presentation": old})
-            except Exception:  # failsoft-ok: the dealt family is still the stored one when this write also fails
-                pass
+            await _revert_family(write_fn, hid, old, user)
+            _soft_failure("repick-raised", f"re-picking card {hid} raised {type(e).__name__}; queued", user)  # ORW-1479 (GT10): this swallow was silent
     return done
+
+
+async def _revert_family(write_fn, hid: str, old: str, user) -> None:
+    """ORW-1479 (GT10): put the dealt style family back so the label and the clothes agree. The write is retried (it used to be tried once and a failure was swallowed); a revert still failing is
+    recorded as an open fault naming the card: the stored family may disagree with the clothes until the worker's pass fixes it."""
+    async def _put(_note):
+        res = await write_fn({"houseguestId": hid, "presentation": old})
+        return res if not (isinstance(res, dict) and res.get("accepted") is False) else None
+    out = await RP.run_with_retry(_put, step="cast-believability:revert-write", owner=user, item=hid, budget_s=JUDGE_BUDGET_S, backoff_retries=JUDGE_BACKOFF_RETRIES)
+    if not out.ok:
+        _soft_failure("revert-failed", f"could not put card {hid}'s dealt family back; the label and the clothes may disagree", user)
 
 
 def stats_line(stats: dict) -> str:
     return ("[cast-believability] season line: judge-calls={calls} judge-chars-in={chars_in} judge-chars-out={chars_out} fallback={fallback} "
             "flagged={flagged} capped={capped} repicked={repicked} reverted={reverted}").format(**{k: stats.get(k, 0) for k in (
                 "calls", "chars_in", "chars_out", "fallback", "flagged", "capped", "repicked", "reverted")})
+
+
+async def _redo_pass(owner, item, payload) -> None:
+    """ORW-1479: the retry-list handler. The real step is the believability pass over the LIVE cast again (the cards already fixed no longer flag; a pass that cannot get a judge answer raises, so the item stays
+    listed with the reason). Returns when the pass ran through; raises RetryFailure while the judge or a write still fails; Obsolete when no game is running."""
+    from src import orwell_cast_authoring as A, orwell_engine
+    from routes.orwell_routes import roster_cards  # the one roster-card derivation, as the authoring backfill uses it
+    state = await A.full_cast_for(owner)
+    if state is None:
+        state = await orwell_engine.get_game_state(user=owner)
+    if not isinstance(state, dict) or state.get("started") is False:
+        raise RP.Obsolete()
+    cards = [c for c in roster_cards(state, owner) if isinstance(c, dict) and c.get("id")]
+    if len(cards) < 2:
+        raise RP.Obsolete()
+    llm_fn = await A.resolve_authoring_llm_fn(owner)
+    if llm_fn is None:
+        raise RP.RetryFailure("no-model")
+    taken = {str(c.get("presentation") or "") for c in cards} - {""}
+
+    async def _write(profile: dict) -> dict:
+        return await orwell_engine.record_cast_profile(profile, user=owner)
+
+    async def _look(h: str, fields: dict) -> dict:
+        return await orwell_engine.record_look_extras(h, fields, user=owner)
+    # a failing step inside the pass records through _soft_failure (which would re-list the item); the worker owns the list now, so a failure there is read back from the stats
+    stats: dict = {}
+    faults: list = []
+    tok = _REDO_FAULTS.set(faults)
+    try:
+        await believability_pass(cards, taken, llm_fn, _write, _look, user=owner, stats=stats, redo=True)
+    finally:
+        _REDO_FAULTS.reset(tok)
+    if faults:
+        raise RP.RetryFailure("still-failing:" + faults[0])
+
+
+RP.register_handler(KIND, _redo_pass)

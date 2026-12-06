@@ -254,7 +254,7 @@ rulings needed" set). Companion decision notes posted on each GitHub issue; spec
   though structurally Vault-safe; the 0102 daily-recap forward-nod already covers bounded foreshadowing, and
   this layer is the riskier of the two on the anti-spoiler mandate.
 
-- **0102 Day-1 experience (#875; sub #905–#909).** Casting **keeps strategy but at category level only** —
+- **0102 Day-1 experience (#875; sub #905–#909).** *(ORW-1266: the premiere order in this entry is superseded by ADR 0025 where it differs.)* Casting **keeps strategy but at category level only** —
   dispositions ("target the comp threats"), relationship goals ("a showmance"), alliance shapes ("all-women
   alliance"), play-style — **no houseguest-specific kill-list**; player framing + mid-season-re-read fuel,
   never an outcome lever (R1/#905/#909). Premiere = a **structured real-show sequence**: opening **mingle** →

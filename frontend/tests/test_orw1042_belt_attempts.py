@@ -15,6 +15,7 @@ ledger = importlib.import_module("src.orwell_sync_ledger")
 def _reset():
     ledger._BELT_ATTEMPTS.clear()
     ledger._BELT_APPLIED.clear()
+    ledger._BELT_REFUSED.clear()
 
 
 def test_attempts_applied_and_missed_per_belt():
@@ -24,7 +25,7 @@ def test_attempts_applied_and_missed_per_belt():
     ledger.note_belt_fire("p", "auto-confide")
     ledger.note_belt_fire("p", "forced-advance:stall")  # applied only (no attempt counter): not a precision row
     prec = ledger.get_belt_precision()
-    assert prec == {"auto-confide": {"attempts": 3, "applied": 1, "missed": 2}}
+    assert prec == {"auto-confide": {"attempts": 3, "applied": 1, "missed": 2, "refused": 0, "foundNothing": 2}}
     _reset()
 
 

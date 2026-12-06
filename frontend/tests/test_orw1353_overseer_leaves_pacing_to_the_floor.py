@@ -59,3 +59,9 @@ def test_the_l39b_force_fires_with_the_overseer_off_or_active(monkeypatch, tmp_p
 def test_the_inline_overseer_does_not_dispatch_a_pacing_nudge():
     src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "agent_loop.py"), encoding="utf-8").read()
     assert 'if _ov_verdict_a is not None and _ov_verdict_a.lever not in ("hold", "nudge"):' in src
+
+
+@pytest.fixture(autouse=True)
+def _orw1297_world_first_off(monkeypatch):
+    """ORW-1297 slice 2: under world first the schedule moves the weekly beats and these narrator-advance belts stand down (pinned in test_orw1297_s2_belts_stand_down.py). This file pins the belt itself, so it runs with world first off."""
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")

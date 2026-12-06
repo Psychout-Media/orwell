@@ -14,7 +14,7 @@ import json
 import sys
 import os
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # ORW-1511: the normalised frontend dir; "tests/.." would give every src module a __file__ other tests cannot read paths from
 
 import pytest
 

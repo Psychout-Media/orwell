@@ -173,6 +173,7 @@ describe("ORW-452 approachHeld on the hang-out path", () => {
   const stateOf = (s: S) => s.getGameState() as { approachHeld?: boolean; interruption?: unknown; daySchedule?: { due: boolean }; player?: { id: string } };
   /** Arm the cap for whatever the next pick would be (streak at the cap, same desire, "now"), then wait. */
   function armedWait(s: S): { held: boolean; npc?: string } {
+    (s as unknown as { playerTurnNo: number }).playerTurnNo++; // ORW-1319: each wait here is its own player turn (a wait raises at most one approach per player message)
     const p = s as unknown as P; const l = liveRef(s);
     const ids = [...(p.awakeNow() ?? [])].filter((id) => id !== stateOf(s).player?.id);
     l.approachStreak = undefined;

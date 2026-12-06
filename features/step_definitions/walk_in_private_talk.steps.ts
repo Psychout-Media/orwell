@@ -16,7 +16,7 @@ const bags = new WeakMap<object, Bag>();
 let n = 0;
 const bag = (w: object): Bag => bags.get(w)!;
 
-function stageTalk(w: BbWorld, group: number, hiddenContent: string): void {
+function stageTalk(w: BbWorld, group: number, hiddenContent: string, action = "pitch"): void {
   const s = new GameSessionRegistry().sandboxFor(`walkin-bdd-${n++}`).session;
   s.createCharacter({ playerName: "The Player", seed: 5 });
   for (let i = 0; i < 400 && (s.whereabouts()?.houseEvent || s.getGameState().phase === "premiere"); i++) { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); }
@@ -30,7 +30,7 @@ function stageTalk(w: BbWorld, group: number, hiddenContent: string): void {
   h.awakeNow = () => new Set<EntityId>([PLAYER, ...crew]);
   h.live.playedGame = true;
   const orig = (s as unknown as { record: { events: () => Ev[]; hidden: unknown } }).record;
-  const talk: Ev = { id: "offscreen:strategy:bdd", ts: 1, type: "strategy", initiator: A, witnessSet: crew, hidden: true, content: hiddenContent, houseLife: { action: "pitch", place: "kitchen", manner: "low", truthful: true, stretch: 1, at: s.inGameAbsHour() } };
+  const talk: Ev = { id: "offscreen:strategy:bdd", ts: 1, type: "strategy", initiator: A, witnessSet: crew, hidden: true, content: hiddenContent, houseLife: { action, place: "kitchen", manner: "low", truthful: true, stretch: 1, at: s.inGameAbsHour() } };
   s.setRecordProviders({ events: () => [...orig.events(), talk] as never, hidden: orig.hidden as never });
   bags.set(w, { s, A, B, crew });
 }
@@ -81,3 +81,23 @@ Then("both of them remember that the player walked in", function (this: BbWorld)
   const npcs = (b.s as unknown as { house: { npcs: { id: string; soul: { memory: string[] } }[] } }).house.npcs;
   for (const id of [b.A, b.B]) assert.ok(npcs.find((x) => x.id === id)!.soul.memory.some((m) => m.includes("walked in on my private talk")), id);
 });
+
+// ORW-473 (Ryne 2026-11-17, option b): an ordinary talk is walked in on at a seeded rate and an innocent pair has nothing to give away; a strategic pair may slip, from their own sheet.
+Given("a played game where two houseguests are in the kitchen in an ordinary friendly talk and the player is in the backyard", function (this: BbWorld) { stageTalk(this, 2, "secret", "comfort"); });
+When("the player walks into the kitchen on many different days", function (this: BbWorld) {
+  const b = bag(this); const h = b.s as unknown as Hack & { walkIn: unknown; walkInDone: string[] };
+  const seen: Array<{ reactions: Array<{ slipped?: true }> }> = [];
+    const orig = (b.s as unknown as { record: { events: () => Ev[]; hidden: unknown } }).record;
+  for (let k = 0; k < 60; k++) {
+    h.walkIn = null; h.walkInDone = [];
+    const talk: Ev = { id: `offscreen:talk:comfort:${k}`, ts: 1, type: "talk", initiator: b.A, witnessSet: b.crew, hidden: true, content: "secret", houseLife: { action: (b as unknown as { action?: string }).action ?? "comfort", place: "kitchen", manner: "low", truthful: true, stretch: k, at: b.s.inGameAbsHour() } };
+    b.s.setRecordProviders({ events: () => [...orig.events(), talk] as never, hidden: orig.hidden as never });
+    b.s.movePlayer("kitchen");
+    const w = b.s.getGameState().walkedIn as { reactions: Array<{ slipped?: true }> } | undefined;
+    if (w) seen.push(w);
+    b.s.movePlayer("backyard");
+  }
+  (b as unknown as { many: typeof seen }).many = seen;
+});
+Then("they were walked in on some of the time and not every time", function (this: BbWorld) { const m = (bag(this) as unknown as { many: unknown[] }).many; assert.ok(m.length > 5 && m.length < 55, String(m.length)); });
+Then("nobody on it ever gave themselves away", function (this: BbWorld) { for (const w of (bag(this) as unknown as { many: Array<{ reactions: Array<{ slipped?: true }> }> }).many) for (const r of w.reactions) assert.equal(r.slipped, undefined); });

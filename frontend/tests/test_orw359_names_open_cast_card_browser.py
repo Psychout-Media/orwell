@@ -248,7 +248,8 @@ def test_tile_expand_button_opens_only_the_viewer(fe):
             _until(page, "[...document.querySelectorAll('#orwell-cast .oc-portrait img')].every(i => i.complete && i.naturalWidth > 0)", 10000)
             n = page.evaluate("document.querySelectorAll('#orwell-cast .oc-hg .oc-expand:not([hidden])').length")
             assert n == 5, "every tile with a photo, the player's own included"
-            box = page.evaluate("(() => { const r = document.querySelector('#orwell-cast .oc-expand').getBoundingClientRect(); return [r.width, r.height]; })()")
+            # ORW-1427 (flake): LAYOUT size, not getBoundingClientRect. The cast window opens with a scale animation, and a slow runner measured the button mid-animation (39 and 35 px, i.e. 44 x the scale); the tap target the player gets is the settled layout size.
+            box = page.evaluate("(() => { const e = document.querySelector('#orwell-cast .oc-expand'); return [e.offsetWidth, e.offsetHeight]; })()")
             assert box[0] >= 44 and box[1] >= 44, box
             assert page.get_attribute("#orwell-cast .oc-hg >> nth=1 >> .oc-expand", "aria-label") == "View photo of Dana Reyes"
             if SHOTS:
@@ -266,6 +267,23 @@ def test_tile_expand_button_opens_only_the_viewer(fe):
             # player's own tile
             page.click("#orwell-cast .oc-hg >> nth=3 >> .oc-expand")  # ORW-641: the player sits in their A-Z slot like anyone
             _until(page, "document.querySelector('#opv-img') && document.querySelector('#opv-img').alt === 'Pat Quinn'", 5000)
+        finally:
+            browser.close()
+
+
+def test_tile_expand_tap_target_is_measured_in_layout_pixels_not_mid_animation(fe):
+    """ORW-1427 (flake guard): the check reads layout size, so a window caught mid-open-animation (here forced: the cast window scaled to .8) cannot fail it."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = _page(browser, fe, 1440, 900)
+            page.add_style_tag(content="#orwell-cast{transform:scale(.8) !important}")
+            page.evaluate("window._orwellCastEnsure()")
+            page.wait_for_selector("#orwell-cast .oc-hg .oc-expand:visible", timeout=10000)
+            scaled = page.evaluate("document.querySelector('#orwell-cast .oc-expand').getBoundingClientRect().width")
+            laid = page.evaluate("document.querySelector('#orwell-cast .oc-expand').offsetWidth")
+            assert scaled < 44 <= laid, (scaled, laid)
         finally:
             browser.close()
 

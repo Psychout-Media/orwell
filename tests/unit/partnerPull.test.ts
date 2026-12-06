@@ -257,6 +257,7 @@ describe("a partner pull and a reload", () => {
     sess.tetherMark([a, b]); sess.lastStepAbsMinute = 15 * 60 + 50; // this message's step crosses the start of the evening (16:00)
     await mcp.callTool("noteMessage", { messageId: "m2", worldFirst: true });
     sess.playerRoomTouches = []; // the tick this message earned may already have used the room's two in ten; the test is about the pull
+    sess.deferredRoomMoves = sess.deferredRoomMoves.filter((d: any) => d.cause.source !== "plan-walk"); // ORW-1444: its planned walks wait for the settle like any engine move, then would use the room's turns before the pull; this test is about the pull alone
     await mcp.callTool("settleWorld", { messageId: "m2", worldFirst: true }); // the production path: the tool call invalidates and saves
     expect(sess.presence.get(a), "the partner was pulled").toBe(dest);
     const wasLast = sess.lastPartnerPullMinute;

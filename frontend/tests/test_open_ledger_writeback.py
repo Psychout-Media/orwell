@@ -402,3 +402,19 @@ def test_orw1065_due_and_open_items_the_caps_leave_out_are_counted():
     after = ol.discard_counts()
     assert after.get("due-over-cap", 0) - before.get("due-over-cap", 0) == 2
     assert after.get("open-over-cap", 0) - before.get("open-over-cap", 0) == 3
+
+
+def test_orw861_a_houseguest_repeating_the_players_line_is_not_credited_with_it():
+    """ORW-861: the player's own sentence quoted back by a houseguest used to be recorded as the houseguest's own claim and held against the player."""
+    said = "I heard that Dana is coming after you this week."
+    raw = {"entries": [
+        {"text": said, "speaker": "npc:3", "addressedTo": ["player"], "kind": "claim"},                   # the echo: dropped
+        {"text": "I heard that Dana is coming after you this week.", "speaker": "player", "addressedTo": ["npc:3"], "kind": "claim"},  # the player's own: kept
+        {"text": "I never said a word to anyone about it.", "speaker": "npc:3", "addressedTo": ["player"], "kind": "denial"},  # their own words: kept
+        {"text": "Deal.", "speaker": "npc:3", "addressedTo": ["player"], "kind": "deal"},                 # too short to be an echo: kept
+    ]}
+    out = ol.clean_entries(raw, {"npc:3"}, None, said)
+    assert [(e["speaker"], e["text"]) for e in out] == [
+        ("player", said), ("npc:3", "I never said a word to anyone about it."), ("npc:3", "Deal.")]
+    # without the player's message nothing is judged an echo (a turn with no player message sends exactly what it always did)
+    assert [e["speaker"] for e in ol.clean_entries(raw, {"npc:3"}) if e["text"] == said] == ["npc:3", "player"]

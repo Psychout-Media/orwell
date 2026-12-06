@@ -362,3 +362,9 @@ def test_reasoning_default_is_the_safe_false():
     assert agent_loop._reasoning_carries_answer("gpt-4o") is False
     assert agent_loop._reasoning_carries_answer("") is False
     assert agent_loop._reasoning_carries_answer(None) is False
+
+
+@pytest.fixture(autouse=True)
+def _orw1297_world_first_off(monkeypatch):
+    """ORW-1297 slice 2: under world first the schedule moves the weekly beats and these narrator-advance belts stand down (pinned in test_orw1297_s2_belts_stand_down.py). This file pins the belt itself, so it runs with world first off."""
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")

@@ -513,6 +513,6 @@ def test_pre_emission_guard_still_holds_a_phantom_eviction(monkeypatch):
     out = _run(agent_loop._pre_emission_outcome_guard(
         "After a tense vote, one houseguest is evicted from the house.", user))
     assert "is evicted" not in out  # the claim sentence was hard-dropped before emission
-    assert user not in chat_helpers._DESYNC_REGROUND  # T0-3: hard-drop, not a verify-then-correct hold
+    assert user in chat_helpers._DESYNC_REGROUND  # ORW-1303: the board answered 'yes, contradiction': the verify-then-correct hold
     chat_helpers._LAST_BEAT_SIG.pop(user, None)
     chat_helpers._DESYNC_REGROUND.pop(user, None)

@@ -21,7 +21,8 @@ function testFiles(dir: string): string[] {
 }
 
 describe("quarantine guard (the real test tree)", () => {
-  const found = testFiles(join(ROOT, "tests"))
+  // ORW-973: Cucumber step files (features/) park a step with the vitest-free twin, features/support/quarantine.ts; the same rule reads them.
+  const found = [...testFiles(join(ROOT, "tests")), ...testFiles(join(ROOT, "features"))]
     .filter((p) => !p.endsWith("support/quarantine.ts") && !p.endsWith("ciQuarantineGuard.test.ts"))
     .flatMap((p) => {
       const src = readFileSync(p, "utf8");
@@ -31,6 +32,23 @@ describe("quarantine guard (the real test tree)", () => {
   it(`every quarantine names a Plane card and an added-on date, and none is older than ${MAX_QUARANTINE_DAYS} days`, () => {
     const problems = found.flatMap((q) => quarantineProblems(q, new Date()));
     expect(problems, problems.join("\n")).toEqual([]);
+  });
+});
+
+describe("quarantine guard reaches Cucumber step files (ORW-973)", () => {
+  it("the cucumber-safe helper exists, imports no vitest, and the guard scans features/", () => {
+    const helper = readFileSync(join(ROOT, "features/support/quarantine.ts"), "utf8");
+    expect(helper).not.toMatch(/from\s+["']vitest["']/);
+    expect(IMPORTS_HELPER.test(`import { quarantine } from "../support/quarantine";`)).toBe(true);
+  });
+  it("a step-file quarantine is found, and an expired or card-less one fails", () => {
+    const today = new Date("2026-12-05T10:00:00Z");
+    const src = `if (!quarantine({ card: "ORW-9", added: "2026-11-20" })) return "skipped";`;
+    const q = findQuarantines("features/step_definitions/x.steps.ts", src);
+    expect(q).toHaveLength(1);
+    expect(quarantineProblems(q[0]!, today).join()).toMatch(/quarantined 15 days ago/);
+    expect(quarantineProblems(findQuarantines("features/step_definitions/x.steps.ts", `if (!quarantine({ added: "2026-12-05" })) return;`)[0]!, today).join()).toMatch(/write it as quarantine/);
+    expect(quarantineProblems(findQuarantines("f.ts", `if (!quarantine({ card: "ORW-9", added: "2026-12-04" })) return;`)[0]!, today)).toEqual([]);
   });
 });
 

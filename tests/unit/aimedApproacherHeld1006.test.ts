@@ -77,4 +77,18 @@ describe("ORW-1006: a houseguest whose hostile approach surfaced is held in the 
     }
     expect(left).toBeGreaterThan(0);
   });
+
+  it("ORW-1006 acceptance: a kind answer in the same room, inside the window, closes the shown hostile approach as answered, never ignored", () => {
+    for (const seed of SEEDS) {
+      const { sb, s, actor } = setup(seed);
+      const r = stage(s, actor, "shown");
+      // the approacher is still in the player's room (held), so the answer's witness set names someone the engine places there
+      expect(staysThrough(s, actor, 12, seed), `seed ${seed}`).toBe(true);
+      s.presence.set(PLAYER, "living-room"); s.presenceBase?.set(PLAYER, "living-room");
+      sb.session.noteMessage({ messageId: "m2" }); // the answer is a new message: the engine's send-time roster is taken now, with the held approacher in the room
+      const res = sb.commands.recordInteraction({ initiator: PLAYER, witnessSet: [PLAYER, actor], content: "answered the approach kindly", kind: "bonding" });
+      expect(res.eventId, `seed ${seed}: the answer must be recorded, not refused as a phantom witness`).toBeTruthy();
+      expect(r.status, `seed ${seed}`).toBe("answered");
+    }
+  });
 });

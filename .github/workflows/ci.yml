@@ -73,6 +73,7 @@ jobs:
       deploy: ${{ steps.filter.outputs.deploy }}
       heavy: ${{ steps.filter.outputs.heavy }}
       fe_render: ${{ steps.filter.outputs.fe_render }}
+      web: ${{ steps.filter.outputs.web }}
       full: ${{ steps.tier.outputs.full }}
       reuse: ${{ steps.verdict.outputs.reuse }}
       proved_by: ${{ steps.verdict.outputs.proved_by }}
@@ -559,8 +560,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
-    name: fe-unit (${{ matrix.shard }}/2)
+        shard: [1, 2, 3]
+    name: fe-unit (${{ matrix.shard }}/3)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -573,7 +574,7 @@ jobs:
         env:
           ORWELL_SKIP_GUARD: "1"   # A41: fail the lane if the skip count rises above frontend/tests/skip_ceiling.json
           ORWELL_SKIP_LANE: unit
-          ORWELL_CI_SHARD: ${{ matrix.shard }}/2
+          ORWELL_CI_SHARD: ${{ matrix.shard }}/3
           # ORW-218: front-end coverage on every shard (pytest-cov, branch; config in frontend/pyproject.toml [tool.coverage]). One data file per shard,
           # covdata/fe-shard<i>, merged from the xdist workers by pytest-cov; the `fe-coverage` job combines both and enforces frontend/coverage_floor.json.
           COVERAGE_FILE: covdata/fe-shard${{ matrix.shard }}
@@ -591,7 +592,7 @@ jobs:
       # ORW-413: py_compile of the front end and the ES-module syntax check of every static/js file moved to the `fast-checks` job (ci/fast-checks.sh), where they fail in a minute.
 
   # ── Front-end coverage gate (ORW-218) ───────────────────────────────────────────
-  # Mirrors the engine `coverage` job: the two fe-unit shards each upload their coverage data (`fe-coverage-data-<i>`); this job combines them into ONE
+  # Mirrors the engine `coverage` job: the three fe-unit shards each upload their coverage data (`fe-coverage-data-<i>`); this job combines them into ONE
   # measurement and runs ci/check-fe-coverage.py against the per-directory line + branch floors in frontend/coverage_floor.json. It fails below a floor and
   # prints "ratchet up: raise ..." when a directory is 2+ points above its floor (raise the floor in the same PR; floors only go up).
   fe-coverage:
@@ -609,14 +610,14 @@ jobs:
           pattern: fe-coverage-data-*
           path: frontend/covdata
           merge-multiple: true
-      - name: both shards' data must be present
+      - name: all three shards' data must be present
         run: |
           ls frontend/covdata | sed 's/^/  /'
-          for i in 1 2; do ls frontend/covdata/fe-shard$i >/dev/null || { echo "::error::no coverage data from fe-unit shard $i"; exit 1; }; done
+          for i in 1 2 3; do ls frontend/covdata/fe-shard$i >/dev/null || { echo "::error::no coverage data from fe-unit shard $i"; exit 1; }; done
       - name: combine the shards and check the floors
         run: |
           cd frontend
-          python3 -m coverage combine covdata/fe-shard1 covdata/fe-shard2
+          python3 -m coverage combine covdata/fe-shard1 covdata/fe-shard2 covdata/fe-shard3
           python3 -m coverage json -o ../fe-coverage.json
           python3 -m coverage report --skip-covered --format=total
           python3 ../ci/check-fe-coverage.py ../fe-coverage.json coverage_floor.json | tee ../fe-coverage.txt
@@ -970,6 +971,56 @@ jobs:
         if: failure()
         run: cat "$RUNNER_TEMP/orwell-a11y-engine.log" || true
 
+  # ── /play (the new React front end): typecheck, build + size budget, unit, Playwright smoke ──
+  # HEAVY TIER (needs `changes.full`; a draft without `full-ci` skips it) and PATH-GATED (`changes.web`): runs only when frontend/web/**, the /play route, the fake model harness or this file change.
+  # The smoke boots the real engine + front end + the deterministic fake model (no API key) via frontend/web/scripts/run-smoke.sh.
+  fe-web:
+    needs: changes
+    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/web/package-lock.json
+      - uses: ./.github/actions/setup-fe-python  # Python 3.12 + frontend/requirements.lock.txt, cached by lockfile hash (ORW-229 re-shard)
+      - name: web — install, typecheck, build
+        working-directory: frontend/web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: web — size budget (JS <= 200 KB gzip, CSS <= 40 KB gzip)
+        working-directory: frontend/web
+        run: npm run size
+      - name: web — unit tests
+        working-directory: frontend/web
+        run: npm test
+      - name: build the engine (dist/main.js the smoke boots)
+        run: |
+          npm ci
+          npm run build
+      - name: front-end venv (the smoke runs frontend/.venv/bin/python; it sees the cached deps above, so nothing is installed twice) + /play route test
+        run: |
+          python3 -m venv --system-site-packages frontend/.venv
+          cd frontend && .venv/bin/python -m pytest tests/test_play_routes.py -q
+      - name: install Chromium for Playwright (bounded)
+        working-directory: frontend/web
+        run: |
+          for attempt in 1 2; do
+            if timeout 150 npx playwright install --with-deps chromium; then exit 0; fi
+          done
+          npx playwright install chromium
+      - name: web — Playwright smoke (load, history, send, stream, reload, no dupes)
+        run: bash frontend/web/scripts/run-smoke.sh
+
   # ── Keep the backlog whole (ORW-758) ────────────────────────────────────────────────
   # Ryne: "if the backlog has holes, then the code that it's built off of also has holes." Every PR, docs-only included, and never reused (the PR body
   # differs even when the tree does not): a line that says work is left names its ORW card (feature docs and the PR body), a spec-only feature says
@@ -1022,6 +1073,7 @@ jobs:
       - fe-perf-report
       - mirror-parity
       - heavy-sims
+      - fe-web
       - season-mix-shard
       - season-mix
     if: always()
@@ -1046,6 +1098,7 @@ jobs:
             fe-perf-report=${{ needs.fe-perf-report.result }}
             mirror-parity=${{ needs.mirror-parity.result }}
             heavy-sims=${{ needs.heavy-sims.result }}
+            fe-web=${{ needs.fe-web.result }}
             season-mix-shard=${{ needs.season-mix-shard.result }}
             season-mix=${{ needs.season-mix.result }}
           FULL: ${{ needs.changes.outputs.full }}
@@ -1054,12 +1107,13 @@ jobs:
           DEPLOY: ${{ needs.changes.outputs.deploy }}
           FRONTEND: ${{ needs.changes.outputs.frontend }}
           FE_RENDER: ${{ needs.changes.outputs.fe_render }}
+          WEB: ${{ needs.changes.outputs.web }}
           REUSE: ${{ needs.changes.outputs.reuse }}
           PROVED_BY: ${{ needs.changes.outputs.proved_by }}
         run: |
           set -euo pipefail
           echo "Needed job results: $RESULTS"
-          echo "Tier: full=$FULL  filters: engine=$ENGINE heavy=$HEAVY deploy=$DEPLOY frontend=$FRONTEND fe_render=$FE_RENDER"
+          echo "Tier: full=$FULL  filters: engine=$ENGINE heavy=$HEAVY deploy=$DEPLOY frontend=$FRONTEND fe_render=$FE_RENDER web=$WEB"
           # Which path filter makes each job APPLICABLE. A skipped job is only acceptable when its filter is false: GitHub treats a skipped
           # required check as passing, so a job that SHOULD have run but was skipped (e.g. a draft's heavy tier) must fail the gate (ORW-218).
           applicable() {
@@ -1071,6 +1125,7 @@ jobs:
               smoke) echo "$DEPLOY" ;;
               fe-unit|fe-coverage|fe-browser-tests) echo "$FRONTEND" ;;
               fe-browser|fe-responsive|fe-perf-report|mirror-parity) echo "$FE_RENDER" ;;
+              fe-web) echo "$WEB" ;;
               *) echo true ;;
             esac
           }
@@ -1079,7 +1134,7 @@ jobs:
           fail=0
           # The tier and filter outputs decide which skips are acceptable, so each must be exactly `true` or `false` (ORW-218 review). An empty or
           # garbled value (e.g. a broken `changes` job) fails the gate instead of silently accepting every skip.
-          for kv in "reuse=$REUSE" "full=$FULL" "engine=$ENGINE" "heavy=$HEAVY" "deploy=$DEPLOY" "frontend=$FRONTEND" "fe_render=$FE_RENDER"; do
+          for kv in "reuse=$REUSE" "full=$FULL" "engine=$ENGINE" "heavy=$HEAVY" "deploy=$DEPLOY" "frontend=$FRONTEND" "fe_render=$FE_RENDER" "web=$WEB"; do
             case "${kv#*=}" in
               true|false) ;;
               *)

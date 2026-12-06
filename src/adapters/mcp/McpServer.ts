@@ -7,7 +7,7 @@ import type { AdminPort } from "../../surfaces/admin/AdminPort";
 import type { SummaryService } from "../../services/SummaryService";
 import type { EngineCommands, RecordInteractionReq, SurfaceReq, DiaryRoomReq, RecordImageBeatReq } from "../../ports/EngineCommands";
 import type { EntityId } from "../../domain/ids";
-import type { GameSession, ConfideResult, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
+import type { GameSession, RecordTextureReq, ConfideResult, DisposePromiseReq, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
 
 
 /** Tools that are deliberately NOT in the advertised player channel allowlist (out-of-band
@@ -92,6 +92,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (!isEntityIdArray(args["witnessSet"])) refuse("witnessSet", "an array of houseguest ids ('player' or 'npc:<n>')");
       if (!isStr(args["content"])) refuse("content", "a non-empty string");
       if (args["kind"] !== undefined && typeof args["kind"] !== "string") refuse("kind", "a string when present");
+      if (args["foldOnto"] !== undefined && typeof args["foldOnto"] !== "string") refuse("foldOnto", "an event id string when present"); // ORW-1314
       if (args["toward"] !== undefined && !isEntityIdArray(args["toward"])) refuse("toward", "an array of houseguest ids ('player' or 'npc:<n>') when present");
       // Phase 2 — the LLM's per-scene felt duration in minutes; the engine clamps it.
       if (args["feltMinutes"] !== undefined && typeof args["feltMinutes"] !== "number") refuse("feltMinutes", "a number of minutes when present");
@@ -350,6 +351,14 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (!isStr(args["npcId"])) refuse("npcId", "a houseguest id (string)");
       if (!isStr(args["factId"])) refuse("factId", "a learned fact id (string)");
       return;
+    case "disposePromise": // ORW-1294
+      guardSyncFields(true); // CAS + at-most-once: a re-driven promise must not be written twice
+      if (!isStr(args["what"])) refuse("what", "a promise kind (string)");
+      if (!Array.isArray(args["to"]) || args["to"].length === 0 || !(args["to"] as unknown[]).every(isStr)) refuse("to", "a non-empty list of houseguest ids");
+      if (args["subject"] !== undefined && !isStr(args["subject"])) refuse("subject", "a houseguest id (string) when present");
+      if (args["text"] !== undefined && typeof args["text"] !== "string") refuse("text", "a string when present");
+      if (args["conditional"] !== undefined && typeof args["conditional"] !== "boolean") refuse("conditional", "a boolean when present");
+      return;
     case "askToTalkAlone": // ORW-727b
       guardSyncFields(true); // CAS + at-most-once: it moves two people, so a re-drive of the same ask must not move them twice
       if (args["alone"] !== undefined && args["alone"] !== true) refuse("alone", "true when present"); // ORW-1167: the player on their own (no npcId)
@@ -488,6 +497,11 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["style"] !== undefined && typeof args["style"] !== "string") refuse("style", "a string when present");
       if (args["clear"] !== undefined && !Array.isArray(args["clear"])) refuse("clear", "an array when present");
       return;
+    case "recordTexture":
+      // ORW-1250: shape guard only; the engine bounds the items and re-validates each through its own writer.
+      if (!isStr(args["messageId"])) refuse("messageId", "the shown reply's message id (string)");
+      if (!Array.isArray(args["items"])) refuse("items", "an array of {type, entry}");
+      return;
     case "recordOpenLedger":
       // ORW-407: shape guard only; the engine re-validates every field and rejects extra keys.
       if (!isStr(args["text"])) refuse("text", "the narrated words (string)");
@@ -496,6 +510,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (typeof args["kind"] !== "string") refuse("kind", "a free-text kind (string; empty falls back to \"claim\")");
       if (args["parties"] !== undefined && !Array.isArray(args["parties"])) refuse("parties", "an array of ids when present");
       if (args["about"] !== undefined && !isStr(args["about"])) refuse("about", "free text when present");
+      if (args["discreet"] !== undefined && args["discreet"] !== true) refuse("discreet", "true when present (ORW-1316: said aside, heard only by those named)");
       if (args["claim"] !== undefined) { // 0155: the structured claim, when the entry is one (the engine re-validates it)
         const c = args["claim"] as Record<string, unknown> | null;
         if (!c || typeof c !== "object" || Array.isArray(c) || !isStr(c["kind"]) || !isStr(c["subject"]) || (c["object"] !== undefined && !isStr(c["object"]))) refuse("claim", "{kind, subject, object?} strings when present");
@@ -516,6 +531,10 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       // the length and every content rule, and rejects extra keys.
       if (!isStr(args["roomId"])) refuse("roomId", "a room id (string)");
       if (!isStr(args["feature"])) refuse("feature", "a one-line feature (string)");
+      if (args["contradicts"] !== undefined && !isStr(args["contradicts"])) refuse("contradicts", "the id of an established detail (string)"); // ORW-1311
+      return;
+    case "roomCanonOf":
+      if (!isStr(args["roomId"])) refuse("roomId", "a room id (string)"); // ORW-1311
       return;
     case "recordDaySummary": {
       if (!Number.isFinite(args["day"] as number) || typeof args["day"] !== "number") refuse("day", "a number");
@@ -711,6 +730,8 @@ export class McpServer {
       case "recordLookExtras":
         // ORW-369: store the two look fields for one existing houseguest, nothing else. Public fields only.
         return this.deps.session.recordLookExtras(args as unknown as RecordLookExtrasReq);
+      case "recordTexture":
+        return this.deps.session.recordTexture(args as unknown as RecordTextureReq);
       case "recordOpenLedger":
         return this.deps.session.recordOpenLedger(args as unknown as RecordOpenLedgerReq);
       case "resolveOpenLedger":
@@ -723,6 +744,9 @@ export class McpServer {
       case "recordRoomCanon":
         // ORW-223: record a narrated room feature as canon (Vault-free; never an event, outcome or secret).
         return this.deps.session.recordRoomCanon(args as unknown as RecordRoomCanonReq);
+      case "roomCanonOf":
+        // ORW-1311: the room's established details (ids and text) for the extraction to judge a new feature against; Vault-free, read-only.
+        return this.deps.session.roomCanonOf(args as unknown as { roomId: string });
       case "recordNpcTraits":
         // ORW-319: freeze each houseguest's model-read habits + aim hint (validated, write-once, engine-side).
         return this.deps.session.recordNpcTraits(args as unknown as RecordNpcTraitsReq);
@@ -877,6 +901,9 @@ export class McpServer {
         return this.deps.session.confront(
           args["npcId"] as EntityId, args["factId"] as string, args["expectedBeatSeq"] as number | undefined,
         );
+      case "disposePromise":
+        // ORW-1294 - the player's promise, disposed by the engine at once (witnesses from the earshot read there; a conditional is refused).
+        return this.deps.session.disposePromise(args as unknown as DisposePromiseReq);
       case "askToTalkAlone":
         // ORW-727b - the closed-set private word: the engine picks the room, asks the houseguest's own consent and places both; the model only voices the typed result.
         return this.deps.session.askToTalkAlone(args as unknown as AskToTalkAloneReq);
