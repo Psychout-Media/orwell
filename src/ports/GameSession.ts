@@ -1586,6 +1586,8 @@ export interface RecallSceneMemoriesView {
   /** 0–2 Vault-free witnessed moments to hand the narrator as "facts you may reference." Empty when
    *  there is no relevant history (the enrichment policy: recall absence is NOT a failure). */
   moments: string[];
+  /** ORW-1522: per moment, the scene houseguests who were in it. */
+  present?: EntityId[][];
 }
 
 export interface RunCompetitionReq {

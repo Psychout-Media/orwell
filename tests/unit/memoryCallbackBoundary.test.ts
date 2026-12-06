@@ -31,7 +31,7 @@ function playerServer() {
     recallWitnessedMoments({
       events: visible.getVisibleStateFor(PLAYER).visibleEvents.map(asCandidate),
       npcIds, cue, embed,
-    }).moments,
+    }),
   );
   const commands = new EngineCommandsAdapter(sb.engine.events, sb.engine.knowledge);
   const server = new McpServer("player", { player: sb.player, admin: sb.admin, summary: sb.summary, commands, session });

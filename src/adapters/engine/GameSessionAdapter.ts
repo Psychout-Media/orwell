@@ -4584,9 +4584,9 @@ export class GameSessionAdapter implements GameSession {
    * raw event store for recall — it delegates to a closure that reads only the player projection.
    * Unwired ⇒ recall returns `[]` (a standalone adapter / test with no live projection).
    */
-  private sceneRecall?: (npcIds: readonly EntityId[], cue: string) => string[];
+  private sceneRecall?: (npcIds: readonly EntityId[], cue: string) => RecallSceneMemoriesView;
 
-  setSceneRecall(fn: (npcIds: readonly EntityId[], cue: string) => string[]): void {
+  setSceneRecall(fn: (npcIds: readonly EntityId[], cue: string) => RecallSceneMemoriesView): void {
     this.sceneRecall = fn;
   }
 
@@ -25370,7 +25370,7 @@ export class GameSessionAdapter implements GameSession {
     const npcIds = (req.withIds ?? []).filter((id) => typeof id === "string" && id.length > 0);
     const cue = typeof req.cue === "string" ? req.cue : "";
     if (npcIds.length === 0 || cue.trim().length === 0 || !this.sceneRecall) return { moments: [] };
-    return { moments: this.sceneRecall(npcIds, cue) };
+    return this.sceneRecall(npcIds, cue);
   }
 
   /**
