@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { renderInventory, undeclaredReads, declaredNames, envNamesReadInSrc, stripComments } from "../support/flagInventory";
+import { renderInventory, undeclaredReads, declaredNames, envNamesReadInSrc, stripComments, unmarkedOffFlags, undeclaredOptInReads, deployOffValues } from "../support/flagInventory";
 import { FEATURE_FLAGS } from "../../src/featureFlags";
 
 /**
@@ -37,5 +37,14 @@ describe("ORWELL_* flag inventory", () => {
       if (f.parser === "defaultOn" && !code.includes(`flagDefaultOn("${f.envKey}")`) && !code.includes(`flagDefaultOn('${f.envKey}')`)) disagree.push(`${f.envKey}: registry says defaultOn but no flagDefaultOn read`);
     }
     expect(disagree, "the registry and the adapter must declare the same default").toEqual([]);
+  });
+  it("ORW-1522: a flag that is off when unset names the card it waits on (`ships-off: ORW-<card>` above its registry entry)", () => {
+    expect(unmarkedOffFlags(), "turn it on (parser 'defaultOn'), or write `// ships-off: ORW-<card> <what it waits on>` directly above the entry").toEqual([]);
+    const dark = "  // ORW-1: a feature.\n  { envKey: 'ORWELL_ACCUSE_COST', key: 'x', parser: 'strict' },";
+    expect(unmarkedOffFlags(dark, [{ envKey: "ORWELL_ACCUSE_COST", key: "x", parser: "strict" }])).toEqual(["ORWELL_ACCUSE_COST"]);
+  });
+  it("ORW-1522: no opt-in read hides outside the registry, and the deploy writes no switch off", () => {
+    expect(undeclaredOptInReads(), "register an opt-in switch in featureFlags.ts, where its card is checked").toEqual([]);
+    expect(deployOffValues()).toEqual([]);
   });
 });

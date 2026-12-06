@@ -5,8 +5,8 @@ Two surfaces:
     `recallSceneMemories` tool call and returns the engine's result verbatim;
   • the ADDITIVE framing — `apply_game_framing` appends a "MEMORY — real earlier moments…" block
     ALONGSIDE the full GAME CONTEXT, but ONLY when ORWELL_MEMORY_CALLBACKS is on AND there is a
-    present houseguest + a player message + relevant history. The whole feature is default OFF: with
-    the flag unset the recall is NEVER fetched and the framing is byte-identical (the floor contract).
+    present houseguest + a player message + relevant history. The feature is default ON (ORW-1522): with
+    the flag set to 0 the recall is NEVER fetched and the framing is byte-identical (the floor contract).
 
 Roles only — throwaway ids/labels carry no test intent. httpx is faked so the client's outgoing JSON
 body is captured exactly.
@@ -73,17 +73,20 @@ def test_recall_client_omits_empty_args(_patch_client):
     assert _patch_client.last_json == {"name": "recallSceneMemories", "args": {}}
 
 
-# ── the flag (default OFF) ──────────────────────────────────────────────────────────────────────
+# ── the flag (default ON) ────────────────────────────────────────────────────────────────────────
 
 
-def test_flag_default_off(monkeypatch):
+def test_flag_default_on(monkeypatch):
     monkeypatch.delenv("ORWELL_MEMORY_CALLBACKS", raising=False)
+    monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
+    assert chat_helpers._memory_callbacks_enabled() is True
+    monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
     assert chat_helpers._memory_callbacks_enabled() is False
 
 
 @pytest.mark.parametrize("val,expected", [
     ("1", True), ("true", True), ("on", True), ("YES", True),
-    ("0", False), ("", False), ("off", False), ("nope", False),
+    ("0", False), ("false", False), ("off", False), ("no", False), ("", True),
 ])
 def test_flag_reads_env(monkeypatch, val, expected):
     monkeypatch.setenv("ORWELL_MEMORY_CALLBACKS", val)
@@ -190,8 +193,8 @@ def _frame(monkeypatch, **kw):
 
 
 def test_floor_flag_off_never_calls_recall_and_no_block(monkeypatch):
-    # THE FLOOR: flag unset ⇒ recall is never fetched and no MEMORY block is added (byte-identical).
-    monkeypatch.delenv("ORWELL_MEMORY_CALLBACKS", raising=False)
+    # THE FLOOR: flag off ⇒ recall is never fetched and no MEMORY block is added (byte-identical).
+    monkeypatch.setenv("ORWELL_MEMORY_CALLBACKS", "0")
     calls = []
     gm = _frame(monkeypatch, moments=["you told me you'd never write my name"], recall_calls=calls)
     assert "GAME CONTEXT" in gm       # the full framing still builds
@@ -200,7 +203,7 @@ def test_floor_flag_off_never_calls_recall_and_no_block(monkeypatch):
 
 
 def test_enabled_appends_block_when_relevant_history(monkeypatch):
-    monkeypatch.setenv("ORWELL_MEMORY_CALLBACKS", "1")
+    monkeypatch.delenv("ORWELL_MEMORY_CALLBACKS", raising=False)  # the shipped default
     calls = []
     gm = _frame(monkeypatch, moments=["you swore you'd never write my name"], recall_calls=calls)
     assert "GAME CONTEXT" in gm                                   # additive, never replaces

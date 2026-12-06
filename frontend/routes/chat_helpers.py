@@ -9779,17 +9779,18 @@ def _render_presence_movement(prev: Optional[dict], cur: Optional[dict], briefin
     )
 
 
-# ── Feature #1394 — narrator memory callbacks (default OFF) ──────────────────────────────────── #
+# ── Feature #1394 — narrator memory callbacks (default ON) ────────────────────────────────────── #
 
 # How many recalled moments ride the framing at most (mirrors the engine's MEMORY_CALLBACK.k).
 _MEMORY_CALLBACK_MAX = 2
 
 
 def _memory_callbacks_enabled() -> bool:
-    """Feature #1394 — default OFF. Absent flag ⇒ the recall is NEVER fetched and the framing is
-    byte-identical (the floor contract). Read at call time (no restart), like the other runtime dials."""
-    raw = (os.getenv("ORWELL_MEMORY_CALLBACKS") or "").strip().lower()
-    return raw in ("1", "true", "yes", "on")
+    """Feature #1394 — ON by default (ORW-1522, built means on). ``ORWELL_MEMORY_CALLBACKS=0|false|no|off`` or the diagnostic ``ORWELL_FLAGS_OFF=1`` turns it off: then the recall
+    is NEVER fetched and the framing is byte-identical (the floor contract). Read at call time (no restart), like the other runtime dials."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_MEMORY_CALLBACKS", "")).strip().lower() not in ("0", "false", "no", "off")
 
 
 def _scene_npc_ids(whereabouts) -> list:
@@ -11662,14 +11663,13 @@ async def apply_game_framing(
                 gm_prompt = gm_prompt + "\n\n" + _aired
         except Exception as e:
             logger.warning("[orwell] aired-fact steer framing skipped for user=%s: %s", _gkey, e)
-        # Feature #1394 — narrator memory callbacks (default OFF via ORWELL_MEMORY_CALLBACKS). When ON,
+        # Feature #1394 — narrator memory callbacks (default ON; ORWELL_MEMORY_CALLBACKS=0 turns it off). When on,
         # recall 1–2 WITNESSED past moments involving the houseguest(s) the player is in a scene with
         # (the presence seam), ranked against the player's message, and hand them to the narrator as
         # "facts you MAY reference" ("you told me on day 3 you'd never write my name down"). The engine
         # reads ONLY the player's Vault-free visible projection — never the Vault. Additive + fail-open;
-        # absent flag / no present NPC / no player message / no relevant history ⇒ NO block, so the
-        # framing is byte-identical to today (the floor contract). NOTE: enabling the flag adds this
-        # block to the moment-framing request digest ⇒ the golden fixture must be re-recorded (#1394).
+        # switched off / no present NPC / no player message / no relevant history ⇒ NO block (the floor
+        # contract).
         if _memory_callbacks_enabled():
             try:
                 _scene_ids = _scene_npc_ids(game_state.get("whereabouts"))
