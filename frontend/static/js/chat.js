@@ -116,7 +116,7 @@ import {
 import { _ensureStreamLayout, _toolLabels, _thinkingLabel, _showThinkingSpinner } from './chatStreamLoop.js';
 import { frameBatched, liveAddedElements } from './frameBatch.js';
 // #1414 (R3 PR9, ORW-761 slice 1): the Stop/cancel path's self-contained pieces (the cancelled bubble, the agent-thread/spinner cleanup, the socket-round release). The per-turn locals (currentHolder/currentSpinner/currentAccumulated) are reassigned in handleChatSubmit, so those assignments stay here.
-import { _renderCancelledBubble, _cleanStoppedAgentUi, _releaseStoppedRound } from './chatStop.js';
+import { _renderCancelledBubble, _cleanStoppedAgentUi, _releaseStoppedRound, _wsOnlyTransport, abortCurrentRequest, _detachStream } from './chatStop.js';
 
 // ORW-183: the stream event types that make a run "rich" (tools, sources, research). A mirrored / reattached run that sees one of these is rebuilt from the DB at the end instead of being finalized in place.
 // The two background-stream readers each carried their own copy of this list (one as a regex, one as an || chain); this is the single definition both use.
@@ -4771,38 +4771,6 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
   // (_outboxConfirmDelivery) via the imports above — the dispatch stays the SOLE handleChatSubmit.
 
   /**
-   * Abort current chat request
-   */
-  // stopServer=true ONLY for an explicit user Stop. The run is now DETACHED
-  // (survives tab close / navigation), so the generic abort used by cleanup
-  // paths (session switch, delete, reader teardown on tab close) must NOT stop
-  // the server run — otherwise closing the tab would kill the background task,
-  // defeating the whole point. Only the Stop button cancels the server run.
-  export function abortCurrentRequest(stopServer = false) {
-    if (stopServer && chatState.currentAbort) chatState.currentAbort._userStopped = true;
-    if (chatState.currentAbort) {
-      chatState.currentAbort.abort();
-      // Don't set to null here - let catch block handle it
-    }
-    if (stopServer && _wsSenderRound()) { _wsStopRound(_wsSenderRound()); return; }   // ORW-1379: stop this turn's own run
-    if (stopServer && _wsOnlyTransport()) return;   // ORW-1379: nothing of ours has gone up yet: never stop another turn's run
-    if (stopServer) {
-      try {
-        const _sid = chatState._streamSessionId
-          || (window.sessionModule && window.sessionModule.getCurrentSessionId && window.sessionModule.getCurrentSessionId());
-        if (_sid) {
-          fetch(`/api/chat/stop/${encodeURIComponent(_sid)}`, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
-        }
-      } catch (_) {}
-    }
-  }
-
-  // ORW-44: the game build with the WebSocket transport on is WebSocket-ONLY; the operator's ORWELL_WS_TRANSPORT=0 rollback keeps the old SSE paths.
-  function _wsOnlyTransport() {
-    return isGameBuild() && !!(window.OrwellWs && window.OrwellWs.flagOn && window.OrwellWs.flagOn());
-  }
-
-  /**
    * D2 — self-resume: reattach to the SAME server-buffered run after a mid-stream SSE drop,
    * painting continued tokens into the EXISTING holder (from_seq = _sseEventCount) so
    * no tokens are duplicated and no new user turn is submitted. Returns true if
@@ -5044,35 +5012,11 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
    * Called when user switches sessions mid-stream.
    */
   export function detachCurrentStream(sessionId) {
-    const _sent = _wsSenderRound();
-    if (_sent) { _sent.onRelease = null; updateSubmitButton('idle', document.querySelector('.send-btn')); }   // ORW-1379: a socket turn is not backgrounded
-    if (_sent || !chatState.isStreaming || !chatState.currentAbort) {
-      // Not streaming — fall through to abort
-      abortCurrentRequest();
-      return;
+    // ORW-761 slice 2: the bookkeeping lives in chatStop.js; the per-turn locals (reassigned here) stay here.
+    if (_detachStream(sessionId, currentAccumulated, currentHolder ? (currentHolder._researchQuery || '') : '')) {
+      currentHolder = null;
+      currentAccumulated = '';
     }
-    // Store background stream state
-    chatState._backgroundStreams.set(sessionId, {
-      status: 'running',
-      accumulated: currentAccumulated,
-      sourcesHtml: '',
-      findingsData: null,
-      abortCtrl: chatState.currentAbort,
-      query: currentHolder ? (currentHolder._researchQuery || '') : '',
-      metrics: null,
-    });
-    // Mark session with pulsing dot in sidebar
-    if (sessionModule && sessionModule.markStreaming) {
-      sessionModule.markStreaming(sessionId);
-    }
-    // Clear local state WITHOUT aborting the fetch
-    chatState.currentAbort = null;
-    chatState.isStreaming = false;
-    currentHolder = null;
-    currentAccumulated = '';
-    // Reset submit button so the new chat is ready to send
-    const submitBtn = document.querySelector('.send-btn');
-    if (submitBtn) updateSubmitButton('idle', submitBtn);
   }
 
   // _notifyStreamComplete and _insertStreamDoneToast now in chatStream.js
