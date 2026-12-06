@@ -491,6 +491,10 @@ function ensureCss() {
       height: calc(100vh - 16px);
       height: calc(100dvh - max(env(safe-area-inset-top, 0px), 16px));
     }
+    /* ORW-1411: with the keyboard up, a sheet rides on top of it and never grows past the room left; the composer's column ends above it. */
+    :root[data-ow-keyboard] .ow-window.ow-sheet-mode { bottom: var(--ow-kb-inset); max-height: calc(100dvh - var(--ow-kb-inset) - 16px); padding-bottom: 0; }
+    :root[data-ow-keyboard] .ow-sheet:not(.ow-sheet-anchored) { bottom: var(--ow-kb-inset); max-height: calc(100dvh - var(--ow-kb-inset) - 16px); }
+    :root[data-ow-keyboard] .chat-container { padding-bottom: var(--ow-kb-inset) !important; box-sizing: border-box; }
     /* Scroll containment: the body scrolls INSIDE the sheet; overscroll never
        chains into (or rubber-bands) the page behind it. */
     .ow-window.ow-sheet-mode > .ow-body {
@@ -599,13 +603,26 @@ function bannerInset() {
 // ORW-993: a custom property, never inline max-height (the `[style*="height"]` rule would match it).
 function capH(el, px) { const st = el.style; if (st.setProperty) st.setProperty('--ow-cap-h', px + 'px'); }
 
+// ORW-1411: on iOS the on-screen keyboard shrinks only the VISUAL viewport (innerHeight, dvh and window `resize` do not move). One shared measure of what the keyboard covers, published as
+// --ow-kb-inset for the sheets and the composer. Zero unless a text field is focused and the gap is keyboard-sized, so a pinch zoom or a collapsing URL bar moves nothing.
+function keyboardInset() {
+  try {
+    const vv = window.visualViewport;
+    if (!vv || vv.scale > 1.01) return 0;
+    const a = document.activeElement;
+    if (!a || !(a.isContentEditable || a.matches('textarea, input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=range]):not([type=color]):not([type=file])'))) return 0;
+    const gap = Math.round(window.innerHeight - vv.height - vv.offsetTop);
+    return gap > 100 ? gap : 0;
+  } catch (_) { return 0; }
+}
+
 // Explicit viewport clamp (audit note on norm c: never rely on cursor physics).
 function clampPos(left, top, w, h) {
   const margin = 4;
   const topFloor = margin + bannerInset();  // #758: never clamp a window UP under a top banner
   return {
     left: Math.max(margin, Math.min(window.innerWidth - Math.max(w, 60) - margin, left)),
-    top: Math.max(topFloor, Math.min(window.innerHeight - Math.min(h, 200) - margin, top)),
+    top: Math.max(topFloor, Math.min(window.innerHeight - keyboardInset() - Math.min(h, 200) - margin, top)),
   };
 }
 
@@ -1909,6 +1926,23 @@ function onViewportResize() {
   _reclampRaf = (window.requestAnimationFrame || ((fn) => setTimeout(fn, 120)))(reclampOpenWindows);
 }
 window.addEventListener('resize', onViewportResize);
+// ORW-1411: the visual viewport has its own events (the keyboard fires only these on iOS); focus changes move the inset too.
+function onKeyboard() {
+  const px = keyboardInset();
+  const root = document.documentElement;
+  const was = root.style.getPropertyValue('--ow-kb-inset');
+  const now = px ? px + 'px' : '';
+  if (was === now) return;
+  if (now) root.style.setProperty('--ow-kb-inset', now); else root.style.removeProperty('--ow-kb-inset');
+  root.toggleAttribute('data-ow-keyboard', !!px);
+  onViewportResize();
+}
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', onKeyboard);
+  window.visualViewport.addEventListener('scroll', onKeyboard);
+}
+document.addEventListener('focusin', onKeyboard);
+document.addEventListener('focusout', () => setTimeout(onKeyboard, 0));
 // #893: crossing the narrow breakpoint re-homes every open kit window into the
 // presentation the new tier resolves (floating ↔ bottom sheet) — a teardown +
 // rebuild through the same _rehoming hinge the dock toggle uses, so there is
