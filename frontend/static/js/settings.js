@@ -596,7 +596,7 @@ function _bindFallbackWidget(opts) {
       num.textContent = (idx + 1) + '.';
 
       var epS = document.createElement('select');
-      epS.className = 'settings-select';
+      epS.className = 'ow-select settings-select';
       enabledEps().forEach(function(ep) {
         var o = document.createElement('option');
         o.value = ep.id;
@@ -607,7 +607,7 @@ function _bindFallbackWidget(opts) {
       epS.value = fb.endpoint_id || (first ? first.id : '');
 
       var mS = document.createElement('select');
-      mS.className = 'settings-select';
+      mS.className = 'ow-select settings-select';
       fillModels(mS, epS.value, fb.model);
 
       fb.endpoint_id = epS.value;
@@ -699,7 +699,7 @@ async function initDefaultChat() {
       num.textContent = (idx + 1) + '.';
 
       var epS = document.createElement('select');
-      epS.className = 'settings-select';
+      epS.className = 'ow-select settings-select';
       enabledEndpoints().forEach(function(ep) {
         var o = document.createElement('option');
         o.value = ep.id;
@@ -710,7 +710,7 @@ async function initDefaultChat() {
       epS.value = fb.endpoint_id || (first ? first.id : '');
 
       var mS = document.createElement('select');
-      mS.className = 'settings-select';
+      mS.className = 'ow-select settings-select';
       fillModels(mS, epS.value, fb.model);
 
       // Keep the model in sync with the values actually shown.
