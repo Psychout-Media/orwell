@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 # Constants (re-exported for backward compatibility — single source of truth
 # is src.constants; always prefer importing from there for new code)
 # ---------------------------------------------------------------------------
-MAX_AGENT_ROUNDS = 50
+# ORW-884: 12 rounds per turn. Prod, last 14 days, 341 turns: 52 reached round 2, 10 round 3, 3 round 4, 3 round 5, 1 round 6, none past 6 (about 85% end in one round, p99 4 to 5). 12 is twice the observed maximum.
+MAX_AGENT_ROUNDS = 12
 SHELL_TIMEOUT = 60
 PYTHON_TIMEOUT = 30
 
