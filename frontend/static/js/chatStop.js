@@ -6,6 +6,8 @@
  */
 import chatRenderer from './chatRenderer.js';
 import { chatState } from './chatState.js';
+import markdownModule from './markdown.js';
+import uiModule from './ui.js';
 import sessionModule from './sessions.js';
 import { isGameBuild } from './orwellToolBeats.js';
 import { updateSubmitButton } from './chatSubmitButton.js';
@@ -153,4 +155,61 @@ export function _detachStream(sessionId, accumulated, query) {
   const submitBtn = document.querySelector('.send-btn');
   if (submitBtn) updateSubmitButton('idle', submitBtn);
   return true;
+}
+
+/** Stop with text on screen and no socket round: render what was accumulated so far, add the "[Message interrupted]" indicator with its Continue button, tell the server the message was stopped, and give the bubble its footer.
+ *  `currentHolder` is the stopped bubble, `stoppedContent` the text accumulated so far, `apiBase` the live API base, and `resend(text)` the headless send the Continue button uses (chat.js's handleChatSubmit; passed in so this module never imports the turn orchestrator). */
+export function _renderStoppedPartial(currentHolder, stoppedContent, apiBase, resend) {
+
+  // Store raw content in dataset for consistency with other messages. FEDEEP-2: scrub any
+  // reasoning/machinery that bled into plain content before caching the raw copy (same chain
+  // processWithThinking's public-reply branch runs on the rendered body below) — a leak must
+  // not survive into the copy/regen/TTS cache just because the stream was user-stopped.
+  currentHolder.dataset.raw = markdownModule.scrubMachineryForPersistence(stoppedContent);
+  
+  currentHolder.querySelector('.body').innerHTML = markdownModule.processWithThinking(
+    markdownModule.squashOutsideCode(stoppedContent)
+  );
+  
+  // Highlight code blocks
+  if (window.hljs) {
+    currentHolder.querySelectorAll('pre code').forEach((block) => {
+      window.hljs.highlightElement(block);
+    });
+  }
+  
+  // Add the stopped indicator with continue button
+  const stoppedIndicator = document.createElement('div');
+  stoppedIndicator.className = 'stopped-indicator';
+  const stoppedLabel = document.createElement('span');
+  stoppedLabel.textContent = '[Message interrupted]';
+  stoppedIndicator.appendChild(stoppedLabel);
+  const continueBtn = document.createElement('button');
+  continueBtn.className = 'continue-btn';
+  continueBtn.title = 'Continue';
+  continueBtn.textContent = '\u25B8';
+  const _stoppedHolder = currentHolder; // capture before it gets cleared
+  continueBtn.addEventListener('click', () => {
+    stoppedIndicator.remove();
+    chatState._hideUserBubble = true;
+    chatState._pendingContinue = _stoppedHolder;
+    const cutoff = stoppedContent;
+    // Headless send (no composer puppeteering) — the _hideUserBubble/_pendingContinue flags set
+    // above flow through; the continuation merges into the existing bubble.
+    resend('Your previous response was interrupted. It ended with:\n\n' + cutoff.slice(-500) + '\n\nDo NOT repeat what you already said. Continue exactly from where you were cut off.');
+  });
+  stoppedIndicator.appendChild(continueBtn);
+  currentHolder.querySelector('.body').appendChild(stoppedIndicator);
+
+  // Tell server to mark this message as stopped
+  const _sid = sessionModule.getCurrentSessionId();
+  if (_sid) fetch(`${apiBase}/api/session/${_sid}/mark-stopped`, { method: 'POST' }).catch(e => console.warn('mark-stopped failed:', e));
+
+  // Add footer with copy/regen if not already present
+  if (!currentHolder.querySelector('.msg-footer')) {
+    currentHolder.dataset.raw = markdownModule.scrubMachineryForPersistence(stoppedContent);
+    currentHolder.appendChild(createMsgFooter(currentHolder));
+  }
+
+  uiModule.scrollHistory();
 }
