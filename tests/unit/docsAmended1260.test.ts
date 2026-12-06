@@ -13,4 +13,9 @@ describe("decision record 0023 amendments", () => {
     expect(t).toContain("extends the planner");
     expect(t).not.toContain("replaces the pattern gates, the separate planner");
   });
+  it("both lists of amendments mark the private-talk lock as rejected and name the card that replaces it (Ryne, 2026-12-06)", () => {
+    const items = t.split("\n").filter((l) => l.startsWith("3. **Private talks stay private"));
+    expect(items).toHaveLength(2);
+    for (const l of items) { expect(l).toContain("REJECTED by Ryne"); expect(l).toContain("ORW-1523"); }
+  });
 });
