@@ -804,6 +804,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       if (_stopRound) {
         if (_stopRound._spinner) { try { _stopRound._spinner.destroy(); } catch (_) {} }
         if (!_stopRound.reply && !_stopRound.reasoning) { _renderCancelledBubble(_stopRound.holder); _stopRound.holder.classList.remove('streaming'); }
+        try { if (_stopRound._reveal) _stopRound._reveal.skip(); } catch (_) { /* best-effort */ }   // ORW-1427: Stop shows the REST of a held reply at once (the full saved text), never cancels the reveal half done; skip() paints the whole reply before the round is released
         _wsResetRound();   // releases the hold: the turn's own settle runs (it drains anything queued meanwhile)
         currentHolder = null;
         currentSpinner = null;
