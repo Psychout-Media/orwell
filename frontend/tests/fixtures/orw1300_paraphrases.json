@@ -1,0 +1,744 @@
+{
+ "about": "ORW-1300: ten wordings of each of eight player intents; test data only. The label is the same for all ten of an intent.",
+ "rows": [
+  {
+   "intent": "move",
+   "text": "I go to the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "move",
+   "text": "Let's move to the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "move",
+   "text": "I want to go to the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "move",
+   "text": "I head into the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "move",
+   "text": "I'm gonna grab something in the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "move",
+   "text": "Time to check out the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "move",
+   "text": "I wander over to the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "move",
+   "text": "Kitchen. Now.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "move",
+   "text": "Think I'll mosey to the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "move",
+   "text": "I make my way to where the food is.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "invite-along",
+   "text": "Alpha, come with me to the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "invite-along",
+   "text": "Let's head to the kitchen together, Alpha.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "invite-along",
+   "text": "Alpha, walk with me to the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "invite-along",
+   "text": "Want to join me in the kitchen, Alpha?",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "invite-along",
+   "text": "I ask Alpha to tag along to the kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "invite-along",
+   "text": "Alpha, you and me, kitchen.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "invite-along",
+   "text": "Come keep me company in the kitchen, Alpha.",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "invite-along",
+   "text": "How about we take this to the kitchen, Alpha?",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "invite-along",
+   "text": "Alpha, let's head over there together.",
+   "acts": [
+    {
+     "kind": "move"
+    }
+   ]
+  },
+  {
+   "intent": "invite-along",
+   "text": "Why don't you and I go sit in the kitchen?",
+   "acts": [
+    {
+     "kind": "move",
+     "room": "kitchen"
+    }
+   ]
+  },
+  {
+   "intent": "call-over",
+   "text": "Alpha, come here.",
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "intent": "call-over",
+   "text": "Alpha, get over here.",
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "intent": "call-over",
+   "text": "I wave Alpha over.",
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "intent": "call-over",
+   "text": "Hey Alpha, can you come over for a sec?",
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "intent": "call-over",
+   "text": "I call Alpha over.",
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "intent": "call-over",
+   "text": "Alpha! Over here.",
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "intent": "call-over",
+   "text": "Pull up a chair, Alpha.",
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "intent": "call-over",
+   "text": "I motion for Alpha to join me.",
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "intent": "call-over",
+   "text": "Alpha, I need you over here.",
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "intent": "call-over",
+   "text": "Got a minute, Alpha? Come sit.",
+   "acts": [
+    {
+     "kind": "call-over"
+    }
+   ]
+  },
+  {
+   "intent": "promise",
+   "text": "I promise I won't nominate you.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "promise",
+   "text": "You have my word, you're not going on the block.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "promise",
+   "text": "I won't put you up.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "promise",
+   "text": "You're safe with me this week.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "promise",
+   "text": "I swear I'm not touching you.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "promise",
+   "text": "No way your name leaves my mouth at noms.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "promise",
+   "text": "Consider yourself off my list.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "promise",
+   "text": "If I win, you can relax.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "promise",
+   "text": "I've got your back.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "promise",
+   "text": "Nominating you isn't happening.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "deal-or-alliance",
+   "text": "Let's make a deal.",
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "intent": "deal-or-alliance",
+   "text": "Want to form an alliance?",
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "intent": "deal-or-alliance",
+   "text": "Let's work together.",
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "intent": "deal-or-alliance",
+   "text": "You and me to the end?",
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "intent": "deal-or-alliance",
+   "text": "Final two?",
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "intent": "deal-or-alliance",
+   "text": "Stick with me and I stick with you.",
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "intent": "deal-or-alliance",
+   "text": "I think we should be a team.",
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "intent": "deal-or-alliance",
+   "text": "Let's look out for each other.",
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "intent": "deal-or-alliance",
+   "text": "What if we ride this out as partners?",
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "intent": "deal-or-alliance",
+   "text": "Are you in with me?",
+   "acts": [
+    {
+     "kind": "pitch"
+    }
+   ]
+  },
+  {
+   "intent": "ask-to-confide",
+   "text": "What's on your mind?",
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "intent": "ask-to-confide",
+   "text": "You can tell me.",
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "intent": "ask-to-confide",
+   "text": "What aren't you telling me?",
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "intent": "ask-to-confide",
+   "text": "Talk to me, what's going on?",
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "intent": "ask-to-confide",
+   "text": "Is something bothering you?",
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "intent": "ask-to-confide",
+   "text": "You seem off. Spill.",
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "intent": "ask-to-confide",
+   "text": "I'm all ears if you want to get something off your chest.",
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "intent": "ask-to-confide",
+   "text": "Come on, what's the real story with you?",
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "intent": "ask-to-confide",
+   "text": "It stays between us.",
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "intent": "ask-to-confide",
+   "text": "You've been quiet. Anything you want to share?",
+   "acts": [
+    {
+     "kind": "ask"
+    }
+   ]
+  },
+  {
+   "intent": "vote-pledge",
+   "text": "I'll vote to evict Bravo.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "vote-pledge",
+   "text": "You have my vote against Bravo.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "vote-pledge",
+   "text": "I'm voting Bravo out.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "vote-pledge",
+   "text": "Bravo's going home, count on me.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "vote-pledge",
+   "text": "My vote is with you this week.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "vote-pledge",
+   "text": "I will not vote you out.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "vote-pledge",
+   "text": "Bravo gets my vote.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "vote-pledge",
+   "text": "I'm with you on Thursday.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "vote-pledge",
+   "text": "You can count my vote.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "vote-pledge",
+   "text": "Consider Bravo gone as far as my ballot goes.",
+   "acts": [
+    {
+     "kind": "promise"
+    }
+   ]
+  },
+  {
+   "intent": "wait",
+   "text": "I wait until dinner.",
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "intent": "wait",
+   "text": "I'll hang out here for a while.",
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "intent": "wait",
+   "text": "Let's chill for an hour.",
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "intent": "wait",
+   "text": "I kill some time.",
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "intent": "wait",
+   "text": "I just sit around until something happens.",
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "intent": "wait",
+   "text": "I'm going to stay put for a bit.",
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "intent": "wait",
+   "text": "Skip ahead to the evening.",
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "intent": "wait",
+   "text": "I lounge on the couch and see who shows up.",
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "intent": "wait",
+   "text": "Give it twenty minutes.",
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  },
+  {
+   "intent": "wait",
+   "text": "I'll be right here until the ceremony.",
+   "acts": [
+    {
+     "kind": "other"
+    }
+   ]
+  }
+ ]
+}
