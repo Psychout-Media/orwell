@@ -1669,7 +1669,7 @@ export class GameSessionAdapter implements GameSession {
       // ORW-1421 (resiliency plan 3.10, ruling a): a move that lost a conflict is deferred, not dropped. A rule that can pass again (asleep, held in a talk, a private talk's room, the room's rate,
       // the player out of reach) holds the move for a retry at the next settle, up to DEFERRED_MOVE_EXPIRY_SETTLES. A stale reason (gone, moved since, already there) is a real drop, and a promised
       // summons is never retried (its retraction has been told). A turn that did not opt in (final) applies or drops: nothing waits on a settle that is not coming.
-      if (!final && DEFERRED_RETRYABLE.has(why) && d.promised !== true) {
+      if (!final && DEFERRED_RETRYABLE.has(why) && d.promised !== true && d.cause.source !== "approach") { // an approach is not retried: its question and interruption were handed to this turn's narrator, and a later arrival would land without them (ORW-1518)
         const age = d.age ?? 0;
         if (age < DEFERRED_MOVE_EXPIRY_SETTLES) { d.age = age + 1; this.deferredRoomMoves.push(d); this.deferredStats.retried++; console.warn(`[world-first] waiting move held again: ${why} (${d.cause.source}, wait ${d.age})`); return; }
         why = "expired";
@@ -25293,7 +25293,7 @@ export class GameSessionAdapter implements GameSession {
       })(),
       ...(wa?.privateTalk ? { privateTalk: { with: wa.privateTalk.with.name } } : {}),
       ...((): { pending?: Array<{ name: string; dir: "coming" | "leaving" }> } => { // ORW-1421: a story move the record has not yet allowed is voiced as pending, never as done (names and a direction only: no reason, no script)
-        const p = this.deferredRoomMoves.filter((d) => (d.cause.source === "walk-in" || d.cause.source === "approach") && d.bare !== true && (d.to === room || d.from === room) && d.to !== d.from && !facts.mustVoice.some((m) => m.id === d.id));
+        const p = this.deferredRoomMoves.filter((d) => d.cause.source === "walk-in" && d.bare !== true && (d.to === room || d.from === room) && d.to !== d.from && !facts.mustVoice.some((m) => m.id === d.id));
         return p.length ? { pending: p.map((d) => ({ name: named(d.id), dir: d.to === room ? "coming" as const : "leaving" as const })) } : {};
       })(),
       // ORW-1286 (R2-3): the crown's HOH-room lines as production items (the open line and the letter must be voiced; a snub or a slip is detail); while the room stays open, one plain line says so
