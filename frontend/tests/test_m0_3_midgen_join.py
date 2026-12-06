@@ -962,7 +962,39 @@ def test_stop_on_a_streaming_reply_keeps_what_was_shown_and_finishing_frees_the_
             page.wait_for_timeout(3000)
             text = " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"])
             assert "slowrun-02" in text, f"Stop wiped the text already shown: {text[-200:]!r}"
-            # ORW-1427: the game's default is "hold until checked", so this reply reached the page whole and was being revealed word by word when Stop was pressed (the run had already ended).
+            # ORW-1427: no assertion on the END of the reply here. The stub does not honour a cancel, so after Stop the saved row can be the whole reply or the part shown, and which one the page holds after 3 s depends on when the reconcile lands (this was the intermittent 4/10 red). A real model's run stops at Stop. What is deterministic and kept: the text already shown stays, and the button is freed. The whole-reply ruling is pinned by the held-reply test below.
+            browser.close()
+    finally:
+        _set_hold(_stack, True)
+
+
+@pytest.mark.flaky(reruns=0)
+def test_stop_during_a_held_replys_reveal_shows_the_full_saved_reply(_stack):
+    """ORW-1427: a HELD reply (the game default) reaches the page whole and is revealed word by word; Stop shows the REST at once, the full saved reply, never a half-revealed bubble. Either Stop lands mid-reveal (skip paints the rest) or after it (already whole): the end state is the same, so this cannot be racy."""
+    from playwright.sync_api import sync_playwright
+
+    fbase = _stack["fe"]
+    _set_hold(_stack, True)
+    canon = _canon(_stack)
+    try:
+        with sync_playwright() as pw:
+            browser, page = _open_game_page(pw, fbase, canon)
+            STUB.script.append({"deltas": ["plainrun-done."], "delay": 0})
+            _type_send(page, "Fold the blanket.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('plainrun-done'))",
+                                   timeout=60000)
+            page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=30000)
+
+            STUB.script.append({"deltas": [f"slowrun-{i:02d}. " for i in range(60)], "delay": 0})
+            _type_send(page, "Describe the whole kitchen.")
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('slowrun-02'))",
+                                   timeout=60000)
+            assert page.evaluate(_BUTTON_JS), "no Stop button while the reply streams"
+            page.click(".send-btn")
+            page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=20000)
+            page.wait_for_timeout(3000)
+            text = " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"])
+            # the full saved reply (see the docstring)
             # The owner-side ruling: Stop shows the REST AT ONCE, the full saved reply, never a half-revealed bubble that differs from the saved transcript.
             assert "slowrun-59" in text, f"Stop left a half-revealed bubble instead of the full saved reply: {text[-200:]!r}"
             browser.close()
