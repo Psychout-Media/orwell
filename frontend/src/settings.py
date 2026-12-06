@@ -79,7 +79,7 @@ DEFAULT_SETTINGS = {
     # without a redeploy. OFF ⇒ the veto-ceremony handler runs exactly as today (no
     # DECIDE micro-call dispatched), falling through to the existing NPC-veto-resolve
     # or player-pending path, with zero behavior change.
-    # ships-off: ORW-1522 not built (#1782 placeholder: nothing reads this key); delete it or build the pipeline.
+    # ships-off: ORW-1527 not built (#1782 placeholder: nothing reads this key); delete it or build the pipeline.
     "act_commit_voice_veto_ceremony": False,
     # #764 - the animated background SOURCE behind the (pre-auth) login glass panel.
     # Cosmetic-only enum; the login page reads it via the PUBLIC GET
@@ -104,7 +104,7 @@ DEFAULT_SETTINGS = {
     # overhear/gossip pathways carry the engine's deterministic templates). OFF until the prose is routed
     # into a player-visible surface (audit 2026-10-25 Tier 1 #10, option (b)). Presentation-only: no balance
     # or game-state effect either way.
-    # ships-off: ORW-1522 the voiced prose reaching a player-visible surface (own card to be filed).
+    # ships-off: ORW-1526 the voiced prose reaching a player-visible surface.
     "offscreen_texture_enrichment": False,
     # OOB default image model (ORW-362, Kevin 2026-11-14): OpenAI GPT Image 2.6 Sunburst via OpenRouter's
     # Image API (POST /api/v1/images; see orwell_portraits._generate_via_openrouter_images). If that call
@@ -146,7 +146,7 @@ DEFAULT_SETTINGS = {
     "tts_model": "tts-1",
     "tts_voice": "alloy",
     "tts_speed": "1",
-    # ships-off: ORW-1522 voice is opt-in (0032 4.5) and needs a speech provider chosen.
+    # ships-off: ORW-1528 voice is opt-in (0032 4.5) and needs a speech provider chosen.
     "stt_enabled": False,
     "stt_provider": "disabled",
     "stt_model": "base",
@@ -489,7 +489,7 @@ DEFAULT_SETTINGS = {
     # when explicitly saved (is_setting_overridden), else falls to the env / resolver active default.
     "faithfulness_mode": "active",
     "teacher_model": "",
-    # ships-off: ORW-1522 inherited workspace feature, not part of the game; needs a teacher model.
+    # ships-off: ORW-1529 inherited workspace feature, not part of the game; needs a teacher model.
     "teacher_enabled": False,
     # Skills: minimum self-reported confidence for an auto-written (LLM-authored)
     # DRAFT skill to be injected into the agent prompt. Published skills always
@@ -501,7 +501,7 @@ DEFAULT_SETTINGS = {
     "skill_max_injected": 3,
     # Reminders
     "reminder_channel": "browser",   # "browser" | "email" | "ntfy" | "webhook"
-    # ships-off: ORW-1522 inherited workspace reminders, not part of the game build.
+    # ships-off: ORW-1529 inherited workspace reminders, not part of the game build.
     "reminder_llm_synthesis": False,
     "reminder_ntfy_topic": "Reminders",
     "reminder_email_to": "",
