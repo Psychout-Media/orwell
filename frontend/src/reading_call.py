@@ -25,6 +25,8 @@ KINDS = ("move", "talk", "pitch", "promise", "ask", "search", "call-over", "list
 PROMISE_WHATS = ("no-nominate", "no-evict-vote", "use-veto-on", "not-use-veto-on", "final-two", "share-info")
 #: ORW-1300: the scheduled events a wait may name (the engine's schedule decides when each one is).
 WAIT_EVENTS = ("hoh-competition", "nominations", "veto-draw", "veto-competition", "veto-ceremony", "eviction")
+#: kinds the engine acts on: an unsure one is read as talk instead (abstain rather than act on a guess)
+GAME_CHANGING = frozenset({"move", "search", "call-over", "bed", "advance", "pitch", "promise"})
 TOOL_NAME = "readPlayerMessage"
 #: What the call is forced to: the one tool, by name (never "required" - that would let the model pick another tool).
 TOOL_CHOICE = {"type": "function", "function": {"name": TOOL_NAME}}
@@ -68,6 +70,7 @@ def tool_schema() -> dict:
             "kind": {"type": "string", "enum": list(KINDS), "description": "move: the player goes to a listed room or to / after a named houseguest. talk: they speak to someone or the room. pitch: they propose a deal, alliance or plan. "
                      "promise: they commit to something. ask: they put a question to someone. search: they look for someone. call-over: they call someone to them. listen-in: they listen in on others. "
                      "interrupt: they cut into others' talk. bed: they go to sleep or turn in. advance: they bare-ask the story to go on. other: none of these (waiting until something, trying hard in a competition, a going-along with no listed room)."},
+            "sure": {"type": "boolean", "description": "false when you could reasonably read this act another way, or are guessing what the player wants to happen. An unsure act is treated as plain talk, which is the safe outcome."},
             "targets": {"type": "object", "properties": {
                 "ids": {"type": "array", "maxItems": 8, "items": {"type": "string"}, "description": "Houseguest ids from the roster the act is directed at; never invent one."},
                 "room": {"type": "string", "description": "A room id from the room list the act is about, when it names one."}}},
@@ -90,7 +93,7 @@ def tool_schema() -> dict:
             "pressed": {"type": "array", "maxItems": MAX_PRESSED, "items": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "The addressed houseguest's id."},
                 "question": {"type": "string", "description": "The question they are naturally pressed to answer, in a few words, as the houseguest would hear it."}}, "required": ["id", "question"]}}},
-            "required": ["kind", "words"]}}}, "required": ["proposals"]}}}
+            "required": ["kind", "words", "sure"]}}}, "required": ["proposals"]}}}
 
 
 _SYSTEM = (
@@ -98,13 +101,13 @@ _SYSTEM = (
     "Report one proposal per act, in the order the player does them. When the message opens with speech that says something (a vote, a promise, a plan, an opinion, a wish, a question), that speech is the first act (talk, ask, pitch or promise) and what the player then does comes after it, quoted or not. A bare acknowledgement or greeting before the real request is only a lead-in, so the act comes first. Decide each act by these rules. "
     "move: the player goes to a room named in the Rooms list below, or goes to or follows a named houseguest. A statement of where the player already is, and walking up to someone only to speak to them, are not moves. Going somewhere that is not in the list (a group, a general area, a place production decides) is NOT a move: it is other. "
     "search: the player looks for a named houseguest. call-over: the player calls a named houseguest to come to them or to come along with them; give a room only when they are asked to some OTHER room. Merely naming or talking about someone calls nobody. bed: the player goes to bed, sleeps or turns in, including waiting in bed until morning or waiting until a time and then going to bed. "
-    "advance: ONLY a bare request that the story carry on, with nothing to wait for or do. "
+    "advance: the player only wants what is happening to carry on to the next thing: a bare request that the story go on, or quietly going along with a round in front of everyone until the next person has their turn. Nothing else to wait for or do. "
     "For a promise, also fill the promise object: what is promised, and conditional true when it is only what the player would do IF something happens. "
-    "talk: the player says something to a houseguest or the room that is not a question, a deal or a promise. ask: the player puts a question to someone, or asks for a word with them. pitch: the player proposes a deal, an alliance or a plan to someone. promise: the player commits to doing or not doing something. "
-    "listen-in: only secretly listening in on others' private talk. interrupt: cutting into others' talk. "
+    "talk: the player says something to a houseguest or the room that is not a question, a deal or a promise. ask: the player puts a question to someone, or asks for a word with them. pitch: the player puts a proposal to someone that is still waiting for their yes: a deal, an alliance or a plan, or renewing one. Accepting or thanking for something already offered, saying how they see things going, or restating where they stand is talk; asking whether something still holds is ask. promise: the player gives their own word about what they will or will not do, including pledging or restating their vote. An opinion, a general standard, or a wish is not a promise. "
+    "listen-in: only secretly listening in on others' private talk (hearing someone's turn in front of everyone is advance, not listen-in). interrupt: cutting into others' talk. "
     "A wait after speech, or staying where they are, is not an act that changes the game: the speech kind stands, and the wait goes in the wait field of that proposal, never in a proposal of its own after speech. "
     "other: anything else, including a remark about the game starting, waiting or hanging out until a time or an event, trying hard in a competition, saying they are ready, or greeting someone who arrives. "
-    "A plain statement of what the player does is an act, whatever speech surrounds it. Only when it is genuinely unclear whether the player does a game-changing act (move, search, call-over, bed, advance) choose the quieter kind: talk if the player speaks, otherwise other. "
+    "A plain statement of what the player does is an act, whatever speech surrounds it. Only when it is genuinely unclear whether the player does a game-changing act (move, search, call-over, bed, advance, pitch, promise) choose the quieter kind: talk if the player speaks, otherwise other. Set sure to false whenever you had to guess. "
     "Use only the houseguest ids and room ids listed below. Never ask a question and never write the story."
 )
 
@@ -159,6 +162,8 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
             wait = _wait_of(p.get("wait"))
             if wait is not None:
                 item["wait"] = wait  # ORW-1300
+            if p.get("sure") is False and (item["kind"] in GAME_CHANGING or "wait" in item):  # abstain: nothing the engine would act on survives a guess
+                item = {"kind": "talk", "targets": item["targets"], "words": item["words"], "pressed": item["pressed"], "unsure": item["kind"]}
             out.append(item)
             if len(out) >= MAX_PROPOSALS:
                 return out

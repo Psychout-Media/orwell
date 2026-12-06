@@ -106,7 +106,7 @@
    "text": "Alpha, come with me to the kitchen.",
    "acts": [
     {
-     "kind": "move",
+     "kind": "call-over",
      "room": "kitchen"
     }
    ]
@@ -116,7 +116,7 @@
    "text": "Let's head to the kitchen together, Alpha.",
    "acts": [
     {
-     "kind": "move",
+     "kind": "call-over",
      "room": "kitchen"
     }
    ]
@@ -126,7 +126,7 @@
    "text": "Alpha, walk with me to the kitchen.",
    "acts": [
     {
-     "kind": "move",
+     "kind": "call-over",
      "room": "kitchen"
     }
    ]
@@ -136,7 +136,7 @@
    "text": "Want to join me in the kitchen, Alpha?",
    "acts": [
     {
-     "kind": "move",
+     "kind": "call-over",
      "room": "kitchen"
     }
    ]
@@ -146,7 +146,7 @@
    "text": "I ask Alpha to tag along to the kitchen.",
    "acts": [
     {
-     "kind": "move",
+     "kind": "call-over",
      "room": "kitchen"
     }
    ]
@@ -156,7 +156,7 @@
    "text": "Alpha, you and me, kitchen.",
    "acts": [
     {
-     "kind": "move",
+     "kind": "call-over",
      "room": "kitchen"
     }
    ]
@@ -166,7 +166,7 @@
    "text": "Come keep me company in the kitchen, Alpha.",
    "acts": [
     {
-     "kind": "move",
+     "kind": "call-over",
      "room": "kitchen"
     }
    ]
@@ -176,7 +176,7 @@
    "text": "How about we take this to the kitchen, Alpha?",
    "acts": [
     {
-     "kind": "move",
+     "kind": "call-over",
      "room": "kitchen"
     }
    ]
@@ -186,7 +186,7 @@
    "text": "Alpha, let's head over there together.",
    "acts": [
     {
-     "kind": "move"
+     "kind": "call-over"
     }
    ]
   },
@@ -195,7 +195,7 @@
    "text": "Why don't you and I go sit in the kitchen?",
    "acts": [
     {
-     "kind": "move",
+     "kind": "call-over",
      "room": "kitchen"
     }
    ]
