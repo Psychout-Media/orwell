@@ -359,14 +359,16 @@
         .odec .odec-note { flex: none; order: -1; }
         .odec .odec-confirm { width: 100%; padding: .6rem .95rem; }
       }
-      /* M1-4 (audit A4): on a small viewport the PROSE scrolls internally so the option chips +
-         the Confirm row always stay reachable — a long ceremony prompt must never push the
-         binding control below the fold (the m-1 audit shot: Confirm off-screen on 390×844). */
-      @media (max-width: 480px), (max-height: 720px) {
-        .odec .odec-prompt, .odec .odec-stillin {
-          max-height: 20vh; max-height: 20dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
-        }
-      }
+      /* M1-4 (audit A4) / ORW-1404: only CONFIRM sticks to the bottom of the sheet's one scroller, so a long ceremony prompt never pushes the binding control below the fold and the
+         note and choices keep the room; nothing inside the card scrolls on its own. Disabled is drawn solid (not see-through), since the card scrolls behind it. */
+      .ow-sheet.ow-sheet-anchored .odec .odec-row { display: contents; }
+      .ow-sheet.ow-sheet-anchored .odec .odec-note { display: block; margin-top: .75rem; }
+      .ow-sheet.ow-sheet-anchored .odec .odec-confirm { position: sticky; bottom: 0; z-index: 2; display: block; width: 100%; margin-top: .6rem; box-shadow: 0 -2px 10px rgba(0, 0, 0, .18); }
+      .ow-sheet.ow-sheet-anchored .odec .odec-confirm:disabled { opacity: 1; background: #b9bcc6 !important; color: #3a3d46 !important; }
+      .ow-sheet.ow-sheet-anchored .odec .odec-head { flex-wrap: wrap; }
+      .ow-sheet.ow-sheet-anchored .odec { overflow-wrap: anywhere; }
+      .ow-sheet.ow-sheet-anchored .odec .odec-opt { max-width: 100%; }
+      .ow-sheet.ow-sheet-anchored .odec .odec-risk-badge { white-space: normal; max-width: 100%; }
       /* ── LIQUID GLASS (body.theme-frosted) ──────────────────────────────────────
          The decision card surface must read as the SAME ONE LIGHT GLASS as the rest of the
          family. The common path hosts .odec INSIDE the OrwellNotice kit card
