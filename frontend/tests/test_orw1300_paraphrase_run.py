@@ -47,3 +47,7 @@ def test_the_pass_flag_is_the_owners_bar():
     assert rcr.gate_pass([50, 50], 2, 10) is False  # a second wrong commit
     assert rcr.gate_pass([50, 50], 0, 2001) is False
     assert rcr.gate_pass([0, 0], 0, 10) is False  # nothing measured is not a pass
+
+
+def test_promises_and_pitches_are_gated_as_game_changing():
+    assert {"promise", "pitch"} <= rcr.DISPOSED_SOCIAL | rcr._corpus().COMMITTING

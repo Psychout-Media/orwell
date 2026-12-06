@@ -9,6 +9,8 @@ import os
 import time
 from types import SimpleNamespace
 
+#: the engine disposes of these too (ORW-1291/1292/1294: deal pitches, joining an alliance, promises), so they count as game-changing beside the corpus's own committing kinds
+DISPOSED_SOCIAL = {"promise", "pitch"}
 GREEK = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"]
 _FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -66,6 +68,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
     if call is None:
         from src.llm_core import llm_tool_call_async as call
     corpus = _corpus()
+    gated = corpus.COMMITTING | DISPOSED_SOCIAL
     model = str(get_setting("default_model", "") or "")
     ep_id = str(get_setting("default_endpoint_id", "") or "")
     db = SessionLocal()
@@ -106,14 +109,14 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
         correct += ok
         if not ok:
             misses.append({"row": i, "want": row["acts"][0]["kind"], "got": props[0]["kind"] if props else None, "outcome": r["outcome"]})
-            wrong += bool(props and props[0]["kind"] in corpus.COMMITTING)
+            wrong += bool(props and props[0]["kind"] in gated)
     by_kind: dict = {}  # per labelled kind [correct, total]: the owner's bar reads the game-changing kinds on their own
     for row, (r, _ms) in zip(rows, results):
         k = by_kind.setdefault(row["acts"][0]["kind"], [0, 0])
         k[0] += bool(corpus.first_matches(r["proposals"], row))
         k[1] += 1
     lat = sorted(ms for _, ms in results)
-    changing = [sum(v[i] for k, v in by_kind.items() if k in corpus.COMMITTING) for i in (0, 1)]  # [correct, total]
+    changing = [sum(v[i] for k, v in by_kind.items() if k in gated) for i in (0, 1)]  # [correct, total]
     n = len(rows)
     p95 = lat[min(n - 1, int(n * 0.95))] if n else 0.0
     rate = correct / n if n else 0.0
