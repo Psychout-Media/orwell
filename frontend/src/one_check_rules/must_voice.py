@@ -143,4 +143,4 @@ def must_voice_hits(text: str, snap: dict, ctx):
 
 
 def register() -> None:
-    one_check.register_rule(RULE, "must-voice", must_voice_hits, mode=one_check.MODE_ONCE)
+    one_check.register_rule(RULE, "must-voice", must_voice_hits, mode=one_check.MODE_COUNT)  # count until measured; its promoted mode is `once`

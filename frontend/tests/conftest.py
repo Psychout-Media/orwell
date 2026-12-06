@@ -753,3 +753,18 @@ def _season_boundary_marker_never_leaks_between_tests():
     except Exception:
         pass
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_live_fact_judge(monkeypatch):
+    """ORW-1249: the fact judge is ON by default; a test never reaches a model with it. Without the measurement override there is no utility endpoint (the judge fails open)."""
+    from src.one_check_rules import fact_judge as fj
+    monkeypatch.setattr(fj, "_endpoint", lambda owner: fj.OVERRIDE.get()[0] if fj.OVERRIDE.get() else None)
+
+
+@pytest.fixture
+def converted_rules_promoted(monkeypatch):
+    """ORW-1249: the rules that ship count-only (presence wall, pre-display facts, must-voice) promoted, in place of the shipped go-live set: the check's own handling of them."""
+    from src import one_check
+    from src.one_check_rules.predisplay import KINDS
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: ("presence-wall", "must-voice", *("predisplay-" + k for k in KINDS)))

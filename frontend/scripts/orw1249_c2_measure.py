@@ -3,8 +3,8 @@
 
 Each set is {boards, sentences}. A board is a plain record of the game's state (phase, hoh, nominees, veto_holder, veto_used,
 evicted, houseguests, ...); a sentence has id, board, text and label ("must_catch" or "keep"). For every sentence the harness
-builds the check's one snapshot from its board, sets the turn's starting board to the same board (nothing moved this turn, so a
-claim of a move is a claim the engine does not back), runs every registered rule through `one_check.run_check`, and counts the
+builds the check's one snapshot from its board, sets the turn's starting board to the same board (a quiet turn; since ORW-1525 the
+go-live rules judge it exactly as with no starting board), runs every registered rule through `one_check.run_check`, and counts the
 sentence as flagged when any rule reports it, in count or finding mode.
 
 It reports, per set and overall: recall (must_catch rows flagged / must_catch rows), false positives (keep rows flagged / keep
@@ -131,7 +131,7 @@ def main(argv=None) -> int:
     ap.add_argument("sets", nargs="*", type=Path)
     ap.add_argument("--json", action="store_true", help="print one JSON document")
     ap.add_argument("--baseline", choices=("same", "none"), default="same",
-                    help="the turn's starting board: the row's own board (default: nothing moved this turn) or unknown")
+                    help="the turn's starting board: the row's own board (default: a quiet turn) or unknown")
     ap.add_argument("--ids", action="store_true", help="also list missed / falsely flagged row ids (never text)")
     a = ap.parse_args(argv)
     global BASELINE
