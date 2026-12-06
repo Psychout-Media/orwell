@@ -156,10 +156,16 @@ async def settle_for_turn(user: Any, session_id: Any, message_id: Any) -> Option
     t0 = time.monotonic()
     try:
         res = await orwell_engine.settle_world(str(message_id), user=user)
-    except Exception as e:  # failsoft-ok: a failed settle must never stop the turn; the board is read live as without the setting
-        SETTLE_STATS["failed"] += 1
-        logger.warning("[world-first] settleWorld failed (turn carries on without a snapshot): %s", type(e).__name__)
-        return None
+    except Exception as e1:  # failsoft-ok: see below
+        # ORW-1443 (S2): a timeout does not mean the engine did not settle: it may have frozen the picture and answered too late, and would then stay frozen with this turn running on no id. settleWorld is idempotent per
+        # message id (a repeat returns the stored view), so ask once more: the same id comes back when the first call landed, and the world settles now when it did not.
+        logger.warning("[world-first] settleWorld failed once (%s); asking again for the same message", type(e1).__name__)
+        try:
+            res = await orwell_engine.settle_world(str(message_id), user=user)
+        except Exception as e:  # failsoft-ok: a failed settle must never stop the turn; the board is read live as without the setting
+            SETTLE_STATS["failed"] += 1
+            logger.warning("[world-first] settleWorld failed (turn carries on without a snapshot): %s", type(e).__name__)
+            return None
     ms = (time.monotonic() - t0) * 1000.0
     sid = res.get("snapshotId") if isinstance(res, dict) else None
     SETTLE_STATS["ms"] = (SETTLE_STATS["ms"] + [ms])[-200:]
