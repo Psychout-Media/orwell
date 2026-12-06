@@ -5,7 +5,11 @@
  * Imported only from chat.js (never app.js / an html shell), so #1399 single-eval holds.
  */
 import chatRenderer from './chatRenderer.js';
-import { _wsSenderRound, _wsResetRound } from './chatWsSplice.js';
+import { chatState } from './chatState.js';
+import sessionModule from './sessions.js';
+import { isGameBuild } from './orwellToolBeats.js';
+import { updateSubmitButton } from './chatSubmitButton.js';
+import { _wsSenderRound, _wsResetRound, _wsStopRound } from './chatWsSplice.js';
 
 const createMsgFooter = (...a) => chatRenderer.createMsgFooter(...a);
 
@@ -85,4 +89,68 @@ export function _releaseStoppedRound() {
     _wsResetRound();   // releases the hold: the turn's own settle runs (it drains anything queued meanwhile)
   }
   return _stopRound;
+}
+
+/**
+ * Abort current chat request
+ */
+// stopServer=true ONLY for an explicit user Stop. The run is now DETACHED
+// (survives tab close / navigation), so the generic abort used by cleanup
+// paths (session switch, delete, reader teardown on tab close) must NOT stop
+// the server run — otherwise closing the tab would kill the background task,
+// defeating the whole point. Only the Stop button cancels the server run.
+export function abortCurrentRequest(stopServer = false) {
+  if (stopServer && chatState.currentAbort) chatState.currentAbort._userStopped = true;
+  if (chatState.currentAbort) {
+    chatState.currentAbort.abort();
+    // Don't set to null here - let catch block handle it
+  }
+  if (stopServer && _wsSenderRound()) { _wsStopRound(_wsSenderRound()); return; }   // ORW-1379: stop this turn's own run
+  if (stopServer && _wsOnlyTransport()) return;   // ORW-1379: nothing of ours has gone up yet: never stop another turn's run
+  if (stopServer) {
+    try {
+      const _sid = chatState._streamSessionId
+        || (window.sessionModule && window.sessionModule.getCurrentSessionId && window.sessionModule.getCurrentSessionId());
+      if (_sid) {
+        fetch(`/api/chat/stop/${encodeURIComponent(_sid)}`, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+      }
+    } catch (_) {}
+  }
+}
+
+// ORW-44: the game build with the WebSocket transport on is WebSocket-ONLY; the operator's ORWELL_WS_TRANSPORT=0 rollback keeps the old SSE paths.
+export function _wsOnlyTransport() {
+  return isGameBuild() && !!(window.OrwellWs && window.OrwellWs.flagOn && window.OrwellWs.flagOn());
+}
+
+/** Detach the current stream to run in the background (a session switch mid-stream). Returns true when it was detached (the caller then clears its own per-turn locals), false when there was nothing to detach and it fell through to a plain abort. */
+export function _detachStream(sessionId, accumulated, query) {
+  const _sent = _wsSenderRound();
+  if (_sent) { _sent.onRelease = null; updateSubmitButton('idle', document.querySelector('.send-btn')); }   // ORW-1379: a socket turn is not backgrounded
+  if (_sent || !chatState.isStreaming || !chatState.currentAbort) {
+    // Not streaming — fall through to abort
+    abortCurrentRequest();
+    return false;
+  }
+  // Store background stream state
+  chatState._backgroundStreams.set(sessionId, {
+    status: 'running',
+    accumulated,
+    sourcesHtml: '',
+    findingsData: null,
+    abortCtrl: chatState.currentAbort,
+    query,
+    metrics: null,
+  });
+  // Mark session with pulsing dot in sidebar
+  if (sessionModule && sessionModule.markStreaming) {
+    sessionModule.markStreaming(sessionId);
+  }
+  // Clear local state WITHOUT aborting the fetch
+  chatState.currentAbort = null;
+  chatState.isStreaming = false;
+  // Reset submit button so the new chat is ready to send
+  const submitBtn = document.querySelector('.send-btn');
+  if (submitBtn) updateSubmitButton('idle', submitBtn);
+  return true;
 }
