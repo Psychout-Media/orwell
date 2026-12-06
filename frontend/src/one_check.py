@@ -77,7 +77,7 @@ class Rule(NamedTuple):
 
 _lock = threading.Lock()
 _RULES: "dict[str, Rule]" = {}
-RULE_MODES: "dict[str, str]" = {}  # the ONE mode table; a rule not listed runs in `count` mode; promotion is a one-line change here
+RULE_MODES: "dict[str, str]" = {}  # the registration table; a rule not listed runs in `count` mode. Promotion for players is the setting `game_one_check_go_live_rules` (see `rule_mode`)
 _COUNTS: "dict[str, int]" = {}
 _ERRORS: "dict[str, int]" = {}
 
@@ -99,13 +99,16 @@ def registered_rules() -> "tuple[str, ...]":
         return tuple(_RULES)
 
 
+ONCE_RULES = frozenset({"must-voice"})  # ORW-1285: promoted, these ask for one rewrite and never by themselves become the plain line
 JUDGE_REDUNDANT = frozenset({"role-claim"})  # ORW-1249 C.2: the judge owns role and outcome claims; a name-plus-role pattern cannot read a quoted joke or a true negation
 
 
 def rule_mode(name: str) -> str:
-    """The rule's mode. With the fact judge on, a rule the judge makes redundant (`role-claim`) is count-only whatever the table says."""
+    """The rule's mode. A go-live rule (setting `game_one_check_go_live_rules`) is a finding; otherwise the table decides. With the fact judge on, a rule the judge makes redundant (`role-claim`) is count-only whatever either says."""
     if name in JUDGE_REDUNDANT and _judge_on():
         return MODE_COUNT
+    if name in go_live_rules():
+        return MODE_ONCE if name in ONCE_RULES else MODE_FINDING
     return RULE_MODES.get(name, MODE_COUNT)
 
 
@@ -118,7 +121,7 @@ def _judge_on() -> bool:
 
 
 def go_live_rules() -> "tuple[str, ...]":
-    """ORW-1249 C.2: the rules the verdict scores with the judge on (setting `game_one_check_go_live_rules`)."""
+    """ORW-1249: the rules that act (and the ones the C.2 verdict scores), from the setting `game_one_check_go_live_rules`."""
     try:
         from src.settings import get_setting
         v = get_setting("game_one_check_go_live_rules", ["fact-judge", "scene-breaker"])
@@ -167,7 +170,7 @@ def fail_closed_error(res: "CheckResult") -> bool:
 READ_TIMEOUT_S = 1.0  # one bounded read, and the one retry of up to as long again (decision O3)
 # Every top-level state field the two converted predicates read: the pre-display facts (`conflict_details` and what it calls, claim_commit) read the _STATE_FIELDS; the presence wall's
 # `_presence_facts` also reads `walkedIn` (the walk-out exemption, ORW-1077); claim_commit reads `playerBed`. `beatSeq` is for the source line. A test derives this list from the predicates' source.
-_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed", "phase", "finished", "player", "clockLabel", "earlyMorning", "premiere")  # S6: the time rules read the clock label
+_SNAPSHOT_FIELDS = ("asleep", "daySchedule", "ceremony", "eviction", "whereabouts", "timeOfDay", "beatSeq", "walkedIn", "playerBed", "phase", "finished", "player", "clockLabel", "earlyMorning", "premiere", "week")  # S6: the time rules read the clock label; ORW-1249: the fact sheet states the week, as the measured boards did
 
 
 async def _default_reader(owner: Any):
@@ -464,6 +467,7 @@ async def run_check(ctx: CheckContext, text: str, *, attempt: int = 0) -> CheckR
     for r in rules:
         ran.append(r.name)
         mode = rule_mode(r.name)
+        ctx.attempt = int(attempt)  # ORW-1249: the fact judge's rewrite-rate limit counts turns, so it reads only the first check
         if mode == MODE_ONCE:
             mode = MODE_FINDING if int(attempt) == 0 else MODE_COUNT  # ORW-1285: enters the first rewrite only
         try:

@@ -45,7 +45,10 @@ def test_role_claim_is_count_only_while_the_judge_is_on_whatever_the_table_says(
     one_check.RULE_MODES["role-claim"] = one_check.MODE_FINDING
     _settings(monkeypatch, game_one_check_judge=True)
     assert one_check.rule_mode("role-claim") == one_check.MODE_COUNT
-    assert one_check.rule_mode("scene-breaker") == one_check.RULE_MODES.get("scene-breaker", one_check.MODE_COUNT)
+    assert one_check.rule_mode("scene-breaker") == one_check.MODE_FINDING  # a go-live rule acts
+    _settings(monkeypatch, game_one_check_judge=True, game_one_check_go_live_rules=["role-claim"])
+    assert one_check.rule_mode("role-claim") == one_check.MODE_COUNT  # never promoted while the judge is on
+    assert one_check.rule_mode("scene-breaker") == one_check.MODE_COUNT
     _settings(monkeypatch, game_one_check_judge=False)
     assert one_check.rule_mode("role-claim") == one_check.MODE_FINDING
 

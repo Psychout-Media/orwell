@@ -9,6 +9,8 @@ from test_a2_presence_wall import _house, _state
 from src import one_check, one_check_turn as oct, world_first_turn as wft
 from src.one_check_rules import must_voice as mv
 
+pytestmark = pytest.mark.usefixtures("converted_rules_promoted")
+
 A, B, C, D = "Alpha Ash", "Bravo Birch", "Charlie Cove", "Delta Dune"  # distinct surnames: a shared one would name every one of them
 BOARD = dict(_state("living-room", present=[A, B], house=_house(active=[A, B, C, D])), beatSeq=4)
 MSGS = [{"role": "user", "content": "hi"}]
