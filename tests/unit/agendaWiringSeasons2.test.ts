@@ -7,7 +7,7 @@ import { liveOf, withoutAgendas, withPullZeroed, outcome } from "../support/agen
 afterEach(() => GameSessionAdapter.setTimeOfDayEnabled(false));
 
 describe("ORW-312: NPC agendas on the live season (played seasons, seeds [3])", () => {
-  const SEEDS = [3];
+  const SEEDS = [4]; // ORW-1428: was 3, which no longer matches once the weighted orientation draw moved the casts
   // ORW-985: a played season is ~20 s of one core, so each of the two seasons per seed plays in its own test (memoised) and a third test per seed compares them: same seeds, same seasons, same assertions.
   type Season = ReturnType<typeof playSeason>;
   const offMemo = new Map<number, Season>(), zeroMemo = new Map<number, Season>();

@@ -98,6 +98,8 @@ export interface HealthRecord {
   circuitOpen: boolean;
   /** ORW-277: present only after the Show Brief failed to build in a played game; codes and a count, never content. */
   briefAlarm?: { failures: number; first: "threw" | "empty" };
+  /** ORW-1421: the deferred-move ledger (moves that lost a conflict and were held and retried): counts, minutes waited and fixed reason codes only. Present once any move has been deferred. */
+  deferredMoves?: { queued: number; fired: number; retried: number; expired: number; dropped: number; droppedByReason: Record<string, number>; pending: number; waitMinutesTotal: number; waitMinutesMax: number; presenceMismatches: number };
 }
 
 export interface AdvanceResult {
@@ -837,8 +839,11 @@ export class Orchestrator {
 
   /** ORW-277: overlay the session's Show Brief alarm at read time (absent until a failure, so the record is otherwise unchanged). */
   private withBriefAlarm(user: string, rec: HealthRecord): HealthRecord {
-    const a = this.registry.sandboxFor(user).session.briefAlarmStatus();
-    return a ? { ...rec, briefAlarm: a } : rec;
+    const session = this.registry.sandboxFor(user).session;
+    const a = session.briefAlarmStatus();
+    const dm = session.deferredMoveStats();
+    const out: HealthRecord = a ? { ...rec, briefAlarm: a } : rec;
+    return dm.queued > 0 || dm.presenceMismatches > 0 ? { ...out, deferredMoves: dm } : out;
   }
 
   private freshHealth(user: string): HealthRecord {

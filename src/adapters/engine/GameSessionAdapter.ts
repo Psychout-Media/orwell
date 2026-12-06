@@ -56,6 +56,11 @@ import { nextMilestone, milestoneDue as milestoneDueOf, minutesUntilDue, hoursUn
 const EVENT_SPREAD_STEPS = 5;
 /** S9: a summons that was never settled holds the houseguest's idle moves for at most this many player messages. */
 const SUMMON_HOLD_TURNS = 2;
+/** ORW-1421: how many later settles a deferred move is retried before it expires (a few messages: about one scene; past that its reason has gone stale). */
+const DEFERRED_MOVE_EXPIRY_SETTLES = 3;
+/** ORW-1421: the drop reasons that can pass again, so the move is held and retried instead of dropped. */
+const DEFERRED_RETRYABLE: ReadonlySet<string> = new Set(["asleep", "held-in-talk", "private-talk-room", "room-rate", "player-not-reachable"]);
+export interface DeferredMoveLedger { queued: number; fired: number; retried: number; expired: number; dropped: number; droppedByReason: Record<string, number>; waitMinutesTotal: number; waitMinutesMax: number; presenceMismatches: number }
 import { driveSuspicion } from "../../engine/suspicion";
 import {
   formCampaigns, formGoalCampaigns, advanceCampaign, replan, campaignTilt, campaignPushFor, CAMPAIGN_PUSH_INCLUDES_PLAYER_OWNED, CAMPAIGN, PLAN_FOR, advancePlayerCampaign,
@@ -1547,7 +1552,17 @@ export class GameSessionAdapter implements GameSession {
   /** The last two snapshots (`turnFacts` reads them). */
   private facts: TurnFactsView[] = [];
   /** Engine moves into or out of the player's room that came due after the freeze; the next `settleWorld` applies them first. At most one per houseguest (a later move supersedes, logged). */
-  private deferredRoomMoves: Array<{ id: EntityId; to: Room; cause: MoveCause; queuedAt: string; from: Room | undefined; bare?: boolean; promised?: true }> = [];
+  private deferredRoomMoves: Array<{ id: EntityId; to: Room; cause: MoveCause; queuedAt: string; from: Room | undefined; bare?: boolean; promised?: true; age?: number; queuedMin?: number }> = [];
+  /** ORW-1421: the deferred-move ledger (memory-only, Vault-free: counts, minutes and fixed reason codes). */
+  private deferredStats: DeferredMoveLedger = { queued: 0, fired: 0, retried: 0, expired: 0, dropped: 0, droppedByReason: {}, waitMinutesTotal: 0, waitMinutesMax: 0, presenceMismatches: 0 };
+  /** ORW-1421: the counts and waits of moves that lost a conflict (a moves-held-and-retried ledger for the health view). Never a name, a room or a reason beyond the fixed codes. */
+  deferredMoveStats(): DeferredMoveLedger & { pending: number } { return { ...this.deferredStats, droppedByReason: { ...this.deferredStats.droppedByReason }, pending: this.deferredRoomMoves.length }; }
+  private pushDeferred(d: GameSessionAdapter["deferredRoomMoves"][number]): void {
+    const at = this.inGameAbsHour();
+    if (d.queuedMin === undefined && at !== undefined) d.queuedMin = Math.round(at * 60);
+    this.deferredStats.queued++;
+    this.deferredRoomMoves.push(d);
+  }
   /** Houseguests a whole-house event that also seated the player moved at once; the next `settleWorld` hands them over as production items. */
   private pendingProduction: Array<{ id: EntityId; groupId: string }> = [];
   /** ORW-1286 (R2-3): the last crown's HOH-room lines waiting for the next opted-in settle, and the game hour the room stops being open to the house (saved with the world-first memory). */
@@ -1608,7 +1623,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.worldFirstTurn !== null && cause.category !== "show-pacing") { const locked = this.privateTalkRoom(); if (locked !== undefined && to === locked && presence.get(id) !== locked && id !== this.talkHoldNow()?.npc) return false; } // S5 (TC-2.7): nobody else is placed in a private talk's room by the engine; only production (a gather, which ends the talk) is let in
     const wf = this.worldFirstTurn !== null && (this.frozen !== null || this.settling);
     if (this.minuteMapOn() && !opts.atOnce && this.holdsForRoomRate(id, to, cause)) { // S4 (the owners' bound): an optional entrance or exit of the player's room waits when the room has had its two in ten messages
-      if (!this.settling) { this.supersedeQueued(id, cause.source); this.deferredRoomMoves.push({ id, to, cause, queuedAt: this.frozen?.snapshotId ?? "unfrozen", from: presence.get(id) as Room | undefined, ...(opts.bare ? { bare: true } : {}) }); if (opts.base) this.presenceBase?.set(id, to); }
+      if (!this.settling) { this.supersedeQueued(id, cause.source); this.pushDeferred({ id, to, cause, queuedAt: this.frozen?.snapshotId ?? "unfrozen", from: presence.get(id) as Room | undefined, ...(opts.bare ? { bare: true } : {}) }); if (opts.base) this.presenceBase?.set(id, to); }
       return false;
     }
     if (wf) {
@@ -1622,7 +1637,7 @@ export class GameSessionAdapter implements GameSession {
       const frozen = this.frozen;
       const matchesPicture = frozen !== null && mine === this.shownRoom && (to === mine) === this.shownHere.has(id);
       if (!opts.atOnce && touches && !matchesPicture && !this.settling && frozen !== null) {
-        this.deferredRoomMoves.push({ id, to, cause, queuedAt: frozen.snapshotId, from: from as Room | undefined, ...(opts.bare ? { bare: true } : {}) });
+        this.pushDeferred({ id, to, cause, queuedAt: frozen.snapshotId, from: from as Room | undefined, ...(opts.bare ? { bare: true } : {}) });
         if (opts.base) this.presenceBase?.set(id, to); // the off-screen society reads the base map: it sees the move when it always did; only the player-facing map waits
         return false;
       }
@@ -1641,7 +1656,7 @@ export class GameSessionAdapter implements GameSession {
     this.presenceZone?.delete(id);
   }
   /** A waiting move is dropped (logged with a reason code, never reported) when its houseguest is gone, asleep, in a talk the engine holds, already there, or was moved by someone else since it was queued. */
-  private flushDeferredRoomMoves(): EntityId[] {
+  private flushDeferredRoomMoves(final = false): EntityId[] {
     const moved: EntityId[] = [];
     const queue = this.deferredRoomMoves;
     this.deferredRoomMoves = [];
@@ -1651,7 +1666,16 @@ export class GameSessionAdapter implements GameSession {
     const awake = this.awakeNow();
     const tethered = this.tetheredIds();
     const hold = this.talkHoldNow();
-    const drop = (d: { id: EntityId; cause: MoveCause; promised?: true }, why: string): void => {
+    const drop = (d: GameSessionAdapter["deferredRoomMoves"][number], why: string): void => {
+      // ORW-1421 (resiliency plan 3.10, ruling a): a move that lost a conflict is deferred, not dropped. A rule that can pass again (asleep, held in a talk, a private talk's room, the room's rate,
+      // the player out of reach) holds the move for a retry at the next settle, up to DEFERRED_MOVE_EXPIRY_SETTLES. A stale reason (gone, moved since, already there) is a real drop, and a promised
+      // summons is never retried (its retraction has been told). A turn that did not opt in (final) applies or drops: nothing waits on a settle that is not coming.
+      if (!final && DEFERRED_RETRYABLE.has(why) && d.promised !== true && d.cause.source !== "approach") { // an approach is not retried: its question and interruption were handed to this turn's narrator, and a later arrival would land without them (ORW-1518)
+        const age = d.age ?? 0;
+        if (age < DEFERRED_MOVE_EXPIRY_SETTLES) { d.age = age + 1; this.deferredRoomMoves.push(d); this.deferredStats.retried++; console.warn(`[world-first] waiting move held again: ${why} (${d.cause.source}, wait ${d.age})`); return; }
+        why = "expired";
+      }
+      if (why === "expired") this.deferredStats.expired++; else { this.deferredStats.dropped++; this.deferredStats.droppedByReason[why] = (this.deferredStats.droppedByReason[why] ?? 0) + 1; }
       console.warn(`[world-first] waiting move dropped: ${why} (${d.cause.source})`);
       if (d.promised && why !== "already-there") this.retractSummons(d.id); // S9: the player was told they were coming
       if (d.cause.source === "approach" && this.live) { // the asker never came: nothing the approach set up for the narrator or the player is left standing without them
@@ -1670,11 +1694,14 @@ export class GameSessionAdapter implements GameSession {
       if (d.cause.source !== "summon" && this.presence.get(d.id) !== d.from) { drop(d, "moved-since"); continue; } // S9: a summons goes from wherever they are now
       if (this.presence.get(d.id) === to) { drop(d, "already-there"); continue; }
       if (this.minuteMapOn() && this.holdsForRoomRate(d.id, to, d.cause)) { // S4: the room has had its two in ten messages; an approach is let go the way a dropped one is (its question and interruption cleared), any other waiting move stays held for the next settle
-        if (d.cause.source === "approach") drop(d, "room-rate"); else this.deferredRoomMoves.push(d);
+        drop(d, "room-rate");
         continue;
       }
       this.recordRoomMove(d.id, this.presence.get(d.id), to, d.cause.category, kindForSource(d.cause.source));
       this.applyNpcMove(d.id, to, false, d.bare === true);
+      this.deferredStats.fired++;
+      const nowH = this.inGameAbsHour();
+      if (d.queuedMin !== undefined && nowH !== undefined) { const w = Math.max(0, Math.round(nowH * 60) - d.queuedMin); this.deferredStats.waitMinutesTotal += w; this.deferredStats.waitMinutesMax = Math.max(this.deferredStats.waitMinutesMax, w); }
       moved.push(d.id);
     }
     return moved;
@@ -1700,7 +1727,7 @@ export class GameSessionAdapter implements GameSession {
   private releaseWorldFirst(): void {
     if (this.frozen === null && this.deferredRoomMoves.length === 0 && this.pendingProduction.length === 0 && this.summonPending.length === 0) return;
     this.promoteSummons(null); // S9: a houseguest called and on the way arrives now, never dropped
-    this.flushDeferredRoomMoves();
+    this.flushDeferredRoomMoves(true);
     this.frozen = null;
     this.foldHeldNightConflicts(); // ORW-1426: nothing is frozen any more
     this.shownHere = new Set();
@@ -1932,6 +1959,7 @@ export class GameSessionAdapter implements GameSession {
     }
     for (const p of this.pendingProduction) { const ev = partnersBefore.has(p.id) ? [...this.roomEvents].reverse().find((e) => e.id === p.id) : undefined; mustVoice.push({ id: p.id, kind: "production", ...(this.pendingProduction.length >= 3 ? { groupId: p.groupId } : {}), ...(partnersBefore.has(p.id) ? { wasPartner: true as const } : {}), ...(ev ? { cue: ev.cue } : {}) }); } // S5 (review M2): a partner taken by a ceremony or house gather says so and carries its public cue like every other partner exit
     this.pendingProduction = [];
+    for (const m of mustVoice) { if (m.kind === "production") continue; const here = this.presence.get(m.id) === room; if ((m.kind === "arrival") !== here) { this.deferredStats.presenceMismatches++; console.warn("[world-first] presence mismatch: a must-voice item disagrees with the record"); } } // ORW-1421 (4): what the player is told must match the one occupancy record
     const snap = this.buildSnapshot(id, mustVoice);
     const hr = this.hohRoomShow;
     if (hr) { // ORW-1286 (R2-3): the crown's lines go to this settle once; the open window stays until its hour passes
@@ -1974,7 +2002,7 @@ export class GameSessionAdapter implements GameSession {
     if (!this.presence || mine === undefined) { if (due.length > 0) console.warn(`[world-first] summons dropped: the player is not placed (${due.length})`); return; }
     for (const p of due) {
       this.deferredRoomMoves = this.deferredRoomMoves.filter((d) => d.id !== p.id);
-      this.deferredRoomMoves.push({ id: p.id, to: mine as Room, cause: { category: "summoned", source: "summon" }, queuedAt: p.messageId, from: this.presence.get(p.id) as Room | undefined, promised: true });
+      this.pushDeferred({ id: p.id, to: mine as Room, cause: { category: "summoned", source: "summon" }, queuedAt: p.messageId, from: this.presence.get(p.id) as Room | undefined, promised: true });
     }
   }
   /**
@@ -7741,7 +7769,7 @@ export class GameSessionAdapter implements GameSession {
     // had; rebuild the hold from that so a resumed tick keeps the base exactly as uninterrupted play would.
     this.ceremonyHeld = null; this.ceremonyBasePlayerRoom = null;
     this.ceremonyBeat = null; // memory-only: a restore into a live adapter must not read the previous game's scene
-    this.worldFirstTurn = null; this.frozen = null; this.shownHere = new Set(); this.shownRoom = undefined; this.facts = []; this.deferredRoomMoves = []; this.pendingProduction = []; this.hohRoomShow = null; this.settledViews = []; this.summonPending = []; this.summonAnswers = []; this.watchedLeaves = new Map(); this.worldFirstMinutes = 0; // ORW-1247 S1: the world-first memory belongs to the game that was running
+    this.worldFirstTurn = null; this.frozen = null; this.shownHere = new Set(); this.shownRoom = undefined; this.facts = []; this.deferredRoomMoves = []; this.deferredStats = { queued: 0, fired: 0, retried: 0, expired: 0, dropped: 0, droppedByReason: {}, waitMinutesTotal: 0, waitMinutesMax: 0, presenceMismatches: 0 }; this.pendingProduction = []; this.hohRoomShow = null; this.settledViews = []; this.summonPending = []; this.summonAnswers = []; this.watchedLeaves = new Map(); this.worldFirstMinutes = 0; // ORW-1247 S1: the world-first memory belongs to the game that was running
     { // S4: the step's counters and, for an opted-in turn in progress, the per-turn memory come back from the save. Tolerant: every field defaults, a key without a turn marker means no opted-in turn in progress, unknown fields are ignored.
       const wf = core.worldFirst;
       const usedWorldFirst = this.worldFirstMsgNo > 0 || this.lastPartnerPullMinute !== null || this.diaryAwayPartners.size > 0; // read before the counters below are replaced
@@ -25276,6 +25304,10 @@ export class GameSessionAdapter implements GameSession {
         return ps.length ? { pairs: ps.map((p) => ({ a: named(p.a), b: named(p.b), word: p.word })) } : {};
       })(),
       ...(wa?.privateTalk ? { privateTalk: { with: wa.privateTalk.with.name } } : {}),
+      ...((): { pending?: Array<{ name: string; dir: "coming" | "leaving" }> } => { // ORW-1421: a story move the record has not yet allowed is voiced as pending, never as done (names and a direction only: no reason, no script)
+        const p = this.deferredRoomMoves.filter((d) => d.cause.source === "walk-in" && d.bare !== true && (d.to === room || d.from === room) && d.to !== d.from && !facts.mustVoice.some((m) => m.id === d.id));
+        return p.length ? { pending: p.map((d) => ({ name: named(d.id), dir: d.to === room ? "coming" as const : "leaving" as const })) } : {};
+      })(),
       // ORW-1286 (R2-3): the crown's HOH-room lines as production items (the open line and the letter must be voiced; a snub or a slip is detail); while the room stays open, one plain line says so
       ...((): { production?: Array<{ kind: "hoh-room"; text: string; mustVoice: boolean }> } => {
         const hr = facts.hohRoom;
