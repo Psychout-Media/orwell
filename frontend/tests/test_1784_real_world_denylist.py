@@ -159,13 +159,17 @@ def _run_js_scrub(cases):
     const rI = src.indexOf("const _REAL_WORLD_DENY_RE = new RegExp(");
     const rJ = src.indexOf(");", rI) + 1;
     const reDecl = src.slice(rI, rJ);
+    // ORW-1305: the network-context rule for the ambiguous names (Fox, ABC, Bravo)
+    const cI = src.indexOf("const _REAL_NETWORK_CONTEXT_RE = new RegExp(");
+    const cJ = src.indexOf(");", cI) + 1;
+    const ctxDecl = src.slice(cI, cJ);
     // Extract scrubRealWorldDeny function (stop before next export function)
     const fnI = src.indexOf("export function scrubRealWorldDeny(");
     const nxtExport = src.indexOf("export function", fnI + 1);
     const fnJ = nxtExport >= 0 ? nxtExport : fnI + 1000;
     const fnBody = src.slice(fnI, fnJ).replace("export function ", "function ");
     // Combine and run
-    const script = hostDecl + "\n" + netDecl + "\n" + reDecl + "\n" + fnBody;
+    const script = hostDecl + "\n" + netDecl + "\n" + ctxDecl + "\n" + reDecl + "\n" + fnBody;
     const casesArr = JSON.parse(process.argv[2]);
     const run = new Function("cases", script + "\n" +
       "let ok = true;" +
