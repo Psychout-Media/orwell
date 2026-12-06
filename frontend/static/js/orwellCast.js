@@ -253,7 +253,7 @@
         @media (prefers-reduced-motion: reduce) { #orwell-cast .oc-portrait.oc-developing .oc-monogram { animation: none; } }
         #orwell-cast .oc-developing-tag {
           position: absolute; left: 50%; bottom: .35rem; transform: translateX(-50%);
-          padding: .05rem .4rem; border-radius: 999px; font-size: .62rem; letter-spacing: .04em;
+          padding: .05rem .4rem; border-radius: 999px; font-size: max(11px, .62rem); letter-spacing: .04em;
           background: rgba(0, 0, 0, .55); color: #fff; white-space: nowrap; pointer-events: none;
         }
         #orwell-cast .oc-name { margin-top: .35rem; font-size: .78rem; line-height: 1.25; word-break: break-word; }
@@ -329,7 +329,7 @@
         #orwell-cast .oc-pin .oc-pin-ic { flex-shrink: 0; opacity: .8; }
         #orwell-cast .oc-pin:hover .oc-pin-ic { opacity: 1; }
         #orwell-cast .oc-actions { margin-top: .8rem; display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
-        #orwell-cast .oc-backfill-note { font-size: .72rem; opacity: .65; line-height: 1.4; }
+        #orwell-cast .oc-backfill-note { font-size: max(11px, .72rem); opacity: .65; line-height: 1.4; }
         /* Narrow: the slot engine's sheet host owns the position; just fit. */
         @media (max-width: 768px) {
           #orwell-cast { width: auto !important; max-width: none !important; }
