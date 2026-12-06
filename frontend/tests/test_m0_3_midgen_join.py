@@ -970,7 +970,7 @@ def test_stop_on_a_streaming_reply_keeps_what_was_shown_and_finishing_frees_the_
 
 @pytest.mark.flaky(reruns=0)
 def test_stop_during_a_held_replys_reveal_shows_the_full_saved_reply(_stack):
-    """ORW-1427: a HELD reply (the game default) reaches the page whole and is revealed word by word; Stop shows the REST at once, the full saved reply, never a half-revealed bubble. Either Stop lands mid-reveal (skip paints the rest) or after it (already whole): the end state is the same, so this cannot be racy."""
+    """ORW-1427: (its own word prefix: the streamed test before it leaves "slowrun-" text in the same game session, which let this test see its OWN reply as already shown and press Stop before the reply arrived) a HELD reply (the game default) reaches the page whole and is revealed word by word; Stop shows the REST at once, the full saved reply, never a half-revealed bubble. Either Stop lands mid-reveal (skip paints the rest) or after it (already whole): the end state is the same, so this cannot be racy."""
     from playwright.sync_api import sync_playwright
 
     fbase = _stack["fe"]
@@ -985,9 +985,9 @@ def test_stop_during_a_held_replys_reveal_shows_the_full_saved_reply(_stack):
                                    timeout=60000)
             page.wait_for_function("() => document.querySelector('.send-btn').dataset.mode !== 'streaming'", timeout=30000)
 
-            STUB.script.append({"deltas": [f"slowrun-{i:02d}. " for i in range(60)], "delay": 0})
+            STUB.script.append({"deltas": [f"fullrun-{i:02d}. " for i in range(60)], "delay": 0})
             _type_send(page, "Describe the whole kitchen.")
-            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('slowrun-02'))",
+            page.wait_for_function("() => Array.from(document.querySelectorAll('#chat-history .msg.msg-ai')).some(e => (e.textContent || '').includes('fullrun-02'))",
                                    timeout=60000)
             assert page.evaluate(_BUTTON_JS), "no Stop button while the reply streams"
             page.click(".send-btn")
@@ -996,7 +996,7 @@ def test_stop_during_a_held_replys_reveal_shows_the_full_saved_reply(_stack):
             text = " ".join(page.evaluate(_HELD_SAMPLE_JS)["bodies"])
             # the full saved reply (see the docstring)
             # The owner-side ruling: Stop shows the REST AT ONCE, the full saved reply, never a half-revealed bubble that differs from the saved transcript.
-            assert "slowrun-59" in text, f"Stop left a half-revealed bubble instead of the full saved reply: {text[-200:]!r}"
+            assert "fullrun-59" in text, f"Stop left a half-revealed bubble instead of the full saved reply: {text[-200:]!r}"
             browser.close()
     finally:
         _set_hold(_stack, True)
