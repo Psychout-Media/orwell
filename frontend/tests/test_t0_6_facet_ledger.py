@@ -263,9 +263,13 @@ def test_transactional_adopt_or_regenerate_never_grafts_a_closed_facet_conflict(
 
     written = _run(A.author_cast([npc], llm_fn, write_fn, concurrency=1))
     assert written == 1
-    assert calls["n"] == 2, "expected exactly one regenerate attempt on top of the first call"
+    # ORW-1481: the regenerate, then the biography is re-asked through the retry policy (the call, one at once, one after a wait);
+    # still conflicting, the card is written without it and listed for the retry list.
+    from src import orwell_retry_policy as RP
+    assert calls["n"] == 2 + 1 + RP.IMMEDIATE_RETRIES + A.FIELD_REASK_BACKOFF_RETRIES
     assert "biography" not in written_profiles[0], (
         "a biography that still conflicts after the regenerate must be DROPPED, never committed")
+    assert [(f["kind"], f["item"]) for f in RP.open_faults() if f["reason"] != "look-missing"] == [(A.AUTHORING_FIELDS_KIND, "npc:1")]  # (ORW-1483: a look-missing item is its own, tested there)
     # physicalCharacteristics still committed — the engine's per-field guard is the backstop for it.
     assert "physicalCharacteristics" in written_profiles[0]
 

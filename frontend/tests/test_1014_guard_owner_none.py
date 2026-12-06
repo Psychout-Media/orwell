@@ -130,8 +130,8 @@ def test_pre_emission_guard_holds_premature_tally_with_owner_none(monkeypatch):
     # …while the surrounding creative prose still streams (sentence granularity, delimiters intact).
     assert "The living room is dead silent." in out
     assert "the cameras keep rolling" in out
-    # T0-3: hard-drop, not a verify-then-correct hold — no re-ground stash under any key.
-    assert _KEY not in chat_helpers._DESYNC_REGROUND
+    # ORW-1303: the board answered (nothing committed): the verify-then-correct hold stashes its re-ground.
+    assert _KEY in chat_helpers._DESYNC_REGROUND
 
 
 def test_pre_emission_guard_holds_committed_count_with_owner_none(monkeypatch):
@@ -144,7 +144,7 @@ def test_pre_emission_guard_holds_committed_count_with_owner_none(monkeypatch):
     out = _run(agent_loop._pre_emission_outcome_guard(
         "By a vote of ten to one, you have been evicted from the Big Brother house.", None))
     assert out.strip() == "", "the premature committed-eviction sentence must be held"
-    assert _KEY not in chat_helpers._DESYNC_REGROUND
+    assert _KEY in chat_helpers._DESYNC_REGROUND
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -229,7 +229,7 @@ def test_pre_emission_guard_fail_open_when_no_session_binding(monkeypatch):
     assert out == text  # fail-open: no baseline → emit, no crash
 
 
-def test_pre_emission_guard_hard_drops_a_weekly_loop_claim_even_when_unbound(monkeypatch):
+def test_pre_emission_guard_does_not_cut_a_weekly_loop_claim_when_unbound(monkeypatch):
     """T0-3 (issue #1778) — the flip side: a weekly-loop claim kind hard-drops even on the hardest
     fail-open path above (no owner, no session binding, no baseline) — it never reads the board at
     all, so there is nothing for the missing baseline to make uncertain."""
@@ -239,7 +239,7 @@ def test_pre_emission_guard_hard_drops_a_weekly_loop_claim_even_when_unbound(mon
 
     text = "After the vote, one houseguest is evicted from the house."
     out = _run(agent_loop._pre_emission_outcome_guard(text, None))
-    assert out == ""
+    assert out == text  # ORW-1303: no baseline, so the engine cannot answer; an unanswerable question is not a cut
 
 
 # ════════════════════════════════════════════════════════════════════════════

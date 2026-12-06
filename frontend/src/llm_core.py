@@ -1785,7 +1785,7 @@ async def llm_call_async(
 
 async def llm_tool_call_async(url: str, model: str, messages: List[Dict], tools: List[Dict], tool_choice: object = "required",
                               temperature: float = 0.0, max_tokens: int = 300, headers: Optional[Dict] = None,
-                              timeout: float = 15.0) -> List[Dict]:
+                              timeout: float = 15.0, usage_out: Optional[Dict] = None) -> List[Dict]:
     """ORW-1014 - ONE non-streaming OpenAI-style call that returns the model's tool calls as ``[{"name", "arguments": dict}]`` (empty when it
     made none). For the act-first round: a small closed toolset with a forced ``tool_choice``. No retries (the caller fails soft), thinking is
     disabled on deepseek.com exactly as on every other call. Raises on a transport error, an HTTP error or an unsupported provider."""
@@ -1808,7 +1808,10 @@ async def llm_tool_call_async(url: str, model: str, messages: List[Dict], tools:
                                       timeout=httpx.Timeout(connect=3.0, read=float(timeout), write=10.0, pool=5.0))
     if not r.is_success:
         raise HTTPException(r.status_code, _format_upstream_error(r.status_code, r.text, target_url))
-    msg = ((r.json().get("choices") or [{}])[0] or {}).get("message") or {}
+    body = r.json()
+    if usage_out is not None and isinstance(body.get("usage"), dict):  # ORW-1249 C.2: the caller's token and cost count (absent => untouched)
+        usage_out.update(body["usage"])
+    msg = ((body.get("choices") or [{}])[0] or {}).get("message") or {}
     out: List[Dict] = []
     for c in (msg.get("tool_calls") or []):
         fn = (c or {}).get("function") or {}

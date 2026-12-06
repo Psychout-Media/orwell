@@ -2,35 +2,12 @@ import { describe, it, expect, afterEach } from "vitest";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { sessionCoreSupersetViolation } from "../../src/engine/sessionSnapshot";
-import type { Agenda } from "../../src/engine/agenda";
 import { playSeason } from "../support/agendaSeasonDriver";
+import { liveOf, type Live } from "../support/agendaWiringHelpers";
 import { PLAYER } from "../../src/domain/ids";
 
 /** ORW-312 (ORW-253 slice 1, spec 0145): the agenda is carried on the live season, re-checked on real events, mulled at night, and saved with nothing lost. Roles only. */
 afterEach(() => GameSessionAdapter.setTimeOfDayEnabled(false));
-
-type Live = { agendas?: Record<string, Agenda>; winner?: string; evictionOrder: string[]; voteRecord?: unknown; jury?: string[]; finalTwo?: string[]; [k: string]: unknown };
-const liveOf = (s: GameSessionAdapter): Live => s.snapshot().live as unknown as Live;
-const proto = GameSessionAdapter.prototype as unknown as Record<string, unknown>;
-/** The season as it was before this change: the three agenda entry points do nothing. */
-function withoutAgendas<T>(fn: () => T): T {
-  const keep = { seed: proto.seedAgendas, re: proto.agendaRecheck, mull: proto.mullAgendasOvernight };
-  proto.seedAgendas = () => {}; proto.agendaRecheck = () => {}; proto.mullAgendasOvernight = () => {};
-  try { return fn(); } finally { proto.seedAgendas = keep.seed; proto.agendaRecheck = keep.re; proto.mullAgendasOvernight = keep.mull; }
-}
-/** ORW-314: agendas present but their pull on decisions zeroed (the season as it was before decisions read goals). */
-function withPullZeroed<T>(fn: () => T): T {
-  // ORW-317: a settled goal also moves mood now (goal mood), so "agendas present but with no effect" zeroes that too.
-  const keep = { pull: proto.agendaPullOf, mood: proto.appraiseSettled, hohRead: proto.hohTargetReadOf, evidence: proto.weighEvidenceOvernight };
-  proto.agendaPullOf = () => ({ value: 0 }); proto.appraiseSettled = () => {};
-  // ORW-1106: an active find-out goal moves its holder's beliefs overnight (0160), and beliefs feed votes (the belief term): an agenda path to a decision, zeroed too.
-  proto.weighEvidenceOvernight = () => {};
-  // ORW-573 (ORW-633): the voter's knowledge-based read of the HOH's target is part of "decisions read what the houseguest knows", not of the pre-wiring season: pin it to the hidden threat read (same seam as stagedEvictionBallots).
-  proto.hohTargetReadOf = function (this: { rel: { edge(a: string, b: string): { threat: number } } }, _v: string, h: string, fn: readonly [string, string]) { return this.rel.edge(h, fn[0]).threat >= this.rel.edge(h, fn[1]).threat ? fn[0] : fn[1]; };
-  try { return fn(); } finally { proto.agendaPullOf = keep.pull; proto.appraiseSettled = keep.mood; proto.hohTargetReadOf = keep.hohRead; proto.weighEvidenceOvernight = keep.evidence; }
-}
-const outcome = (l: Live) => JSON.stringify({ winner: l.winner, evictionOrder: l.evictionOrder, jury: l.jury, finalTwo: l.finalTwo, voteRecord: l.voteRecord });
-const strip = (l: Live): string => JSON.stringify({ ...l, agendas: undefined });
 
 describe("ORW-312: NPC agendas on the live season", () => {
   it("a played game seeds every NPC (and never the player); an unplayed game has none", () => {
@@ -44,28 +21,6 @@ describe("ORW-312: NPC agendas on the live season", () => {
     expect(ag[PLAYER]).toBeUndefined();
     for (const a of Object.values(ag)) expect(a.goals.some((g) => g.horizon === "season")).toBe(true);
   });
-
-  it("(a) ORW-314 / ORW-1106: with every agenda path to a decision zeroed a played season decides exactly as the pre-wiring one", () => {
-    // ORW-1394 (test speed): the third, agendas-ON season of each seed is gone. It was a printed report (balance is a report, never gated); its 15 agendas are pinned by the seeding test above, and a
-    // full default season finishing is pinned by the other played-season tests. 4 seasons fewer, about a third of this test's time.
-    for (const seed of [1, 2, 4, 5]) { // ORW-1428: seed 3 (and 12) no longer match once the weighted orientation draw moved the casts; 1, 2, 4..11 do
-      // ORW-574: the own view (ORWELL_OWN_VIEW) makes decisions read the decider's beliefs, and an agenda's find-out goals move beliefs overnight, so with it on
-      // "no pull" is no longer "no effect". This test isolates the agenda's PULL, so both seasons play without the own view.
-      // ORW-1106: a stated reason exists only where the decider has an agenda (ORW-314), and the said-aloud memory (ORW-578 b) records it as a witnessed event, which moves every later
-      // event id and so the whole season. That is an agenda effect by design, not a leak (agendas have no off switch: "off" here is the test's stub), so "no effect" zeroes it too.
-      const off = withoutAgendas(() => playSeason(seed, { ownViewOff: true }));
-      const zero = withPullZeroed(() => playSeason(seed, { ownViewOff: true, configure: (x) => x.setSaidAloudMemoryEnabled(false) }));
-      expect(off.finished, `seed ${seed}: the season with no agendas finished`).toBe(true);
-      expect(zero.finished, `seed ${seed}: the season with the pull zeroed finished`).toBe(true);
-      // the mutation: agendas present, but pulling nothing, is the season as it was before the decisions read goals (and the hidden reason record is the only difference)
-      expect(outcome(liveOf(zero.s))).toBe(outcome(liveOf(off.s)));
-      // ORW-1106: the WHOLE live state is not compared any more. Agendas also feed records and narration by design: a stated reason (only a decider with an agenda has
-      // one) reaches the crowd an evictee walks out to (0200), the exit interview's stance, the daily recap and the day ledger, and the decision log carries the agenda
-      // terms. Those differ between the two seasons without changing a single decision; the outcome above is the claim.
-      expect(liveOf(off.s).agendas).toBeUndefined();
-      expect(Object.keys(liveOf(zero.s).agendas ?? {}), `seed ${seed}: the zeroed season really holds agendas (the comparison is not vacuous)`).toHaveLength(15);
-    }
-  }, 900_000);
 
   it("(b) save then restore mid-season gives an identical agenda for every NPC", () => {
     const a = playSeason(7, { stopAtWeek: 3 });

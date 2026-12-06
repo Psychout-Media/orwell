@@ -24,7 +24,7 @@ Three generations of ruling gave three orders:
   and opens the bedrooms, no bed before that; ORW-1140 arrivals are each voiced on stage before the
   circle. **2026-12-01 (Ryne, ORW-1221):** the house stays gathered until the last arrival.
 
-## Decision: the order
+## Premiere order
 
 Newest ruling wins on each beat. The sequence, who releases it, who voices it:
 

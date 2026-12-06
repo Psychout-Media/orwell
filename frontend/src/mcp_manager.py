@@ -11,6 +11,30 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+# ORW-1493: importing the MCP client package the first time costs 300-400 ms of synchronous module loading. It ran on the event loop
+# when the start-up tool connections began, right after a new build started taking traffic (prod 12-04: the loop-lag guard caught 297 ms
+# held at `from mcp import ...`). The modules are now loaded in a worker thread before the first connection; later imports are free.
+_MCP_MODULES = {"stdio": ("mcp", "mcp.client.stdio"), "sse": ("mcp", "mcp.client.sse"), "http": ("mcp", "mcp.client.streamable_http")}
+_MCP_LOADED: Set[str] = set()
+
+
+async def ensure_mcp_client_imported(transport: str) -> None:
+    """Load the MCP client modules a transport needs off the event loop (once per transport). An import error surfaces at the connection's own import, as before."""
+    mods = _MCP_MODULES.get(transport)
+    if not mods or transport in _MCP_LOADED:
+        return
+    import asyncio
+    import importlib
+
+    def _load() -> None:
+        for m in mods:
+            importlib.import_module(m)
+    try:
+        await asyncio.to_thread(_load)
+        _MCP_LOADED.add(transport)
+    except Exception as e:  # failsoft-ok: handled-by-terminal (the connection's own import raises the same error and is recorded there)
+        logger.info("MCP client modules not preloaded for %s: %s", transport, type(e).__name__)
+
 logger = logging.getLogger(__name__)
 
 def _format_mcp_connection_error(name: str, command: str = "", args: Optional[List[str]] = None, error: Exception = None) -> str:
@@ -128,6 +152,57 @@ def mcp_tool_is_readonly(tool: Dict) -> bool:
     return name.startswith(_MCP_READONLY_VERBS)
 
 
+
+class _OwnedStack:
+    """ORW-1334: an MCP client's contexts entered AND exited by ONE task. `open(enter)` runs `enter(stack)` in a dedicated task and returns `(its result, self)`;
+    `aclose()` tells that task to unwind the stack (its own exit, in its own task) and waits a bounded time. A failed `enter` unwinds in the same task and re-raises here."""
+
+    def __init__(self):
+        self._stop = None
+        self._task = None
+
+    @classmethod
+    async def open(cls, enter):
+        import asyncio
+        from contextlib import AsyncExitStack
+        owner = cls()
+        owner._stop = asyncio.Event()
+        ready = asyncio.get_running_loop().create_future()
+
+        async def _hold_open():
+            try:
+                async with AsyncExitStack() as stack:
+                    try:
+                        result = await enter(stack)
+                    except BaseException as exc:  # failsoft-ok: handed to the caller through `ready`, then the stack unwinds here
+                        if not ready.done():
+                            ready.set_exception(exc)
+                        return
+                    if not ready.done():
+                        ready.set_result(result)
+                    await owner._stop.wait()
+            except BaseException as exc:  # failsoft-ok: a close fault in the owner task is logged, never raised into the shutdown path
+                logger.debug(f"MCP owner task closed with {type(exc).__name__}: {exc}")
+                if not ready.done():
+                    ready.set_exception(exc)
+
+        owner._task = asyncio.ensure_future(_hold_open())
+        result = await ready
+        return result, owner
+
+    async def aclose(self, timeout: float = 10.0) -> None:
+        import asyncio
+        if self._stop is not None:
+            self._stop.set()
+        task = self._task
+        if task is None or task.done():
+            return
+        try:
+            await asyncio.wait_for(asyncio.shield(task), timeout)
+        except asyncio.TimeoutError:
+            task.cancel()
+            logger.warning("MCP server did not close in %ss; its owner task was cancelled", timeout)
+
 class McpManager:
     """Manages MCP server connections and tool routing."""
 
@@ -157,6 +232,7 @@ class McpManager:
     ) -> bool:
         """Connect to an MCP server via stdio, SSE, or Streamable HTTP transport."""
         try:
+            await ensure_mcp_client_imported(transport)
             if transport == "stdio":
                 res = await self._connect_stdio(server_id, name, command, args or [], env or {})
             elif transport == "sse":
@@ -189,19 +265,16 @@ class McpManager:
                 env={**os.environ, **env} if env else None,
             )
 
-            stack = AsyncExitStack()
-            try:
+            async def _enter(stack):
                 transport = await stack.enter_async_context(stdio_client(server_params))
                 read_stream, write_stream = transport
                 session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
-
                 await session.initialize()
+                return session, await session.list_tools()  # discover the tools
 
-                # Discover tools
-                tools_result = await session.list_tools()
-            except Exception:
-                await stack.aclose()
-                raise
+            # ORW-1334: mcp 2's stdio client keeps task groups inside the contexts entered here, and they must be exited by the task that entered them; the old
+            # enter-here / close-from-the-shutdown-task shape hung the loop at close (every TestClient lifespan teardown). One owner task enters and exits them.
+            (session, tools_result), stack = await _OwnedStack.open(_enter)
             tools = []
             for tool in tools_result.tools:
                 tools.append({
@@ -324,7 +397,8 @@ class McpManager:
         """Connect to a Streamable HTTP MCP server (with automatic OAuth)."""
         try:
             from mcp import ClientSession
-            from mcp.client.streamable_http import streamablehttp_client
+            from mcp.client.streamable_http import streamable_http_client
+            import httpx2
             from contextlib import AsyncExitStack
             from src.mcp_oauth import build_provider, clear_auth_url
 
@@ -338,8 +412,9 @@ class McpManager:
 
             provider = build_provider(server_id, url, on_redirect=_on_redirect)
             stack = AsyncExitStack()
-            transport = await stack.enter_async_context(streamablehttp_client(url, auth=provider))
-            read_stream, write_stream, _get_session_id = transport
+            # mcp 2.x (ORW-1334): the transport takes a configured httpx2 client (the OAuth provider rides on it) and yields (read, write).
+            transport = await stack.enter_async_context(streamable_http_client(url, http_client=httpx2.AsyncClient(auth=provider)))
+            read_stream, write_stream = transport[0], transport[1]
             session = await stack.enter_async_context(ClientSession(read_stream, write_stream))
             await session.initialize()
 

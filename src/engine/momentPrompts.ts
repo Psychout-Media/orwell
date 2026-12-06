@@ -1,3 +1,4 @@
+import { bornAbroadLine } from "./bornAbroad";
 import type { GameStateView } from "../ports/GameSession";
 import { WALKABLE_ROOMS, roomDisplayName } from "../domain/house";
 import { ARCHETYPES, ALL_STRATEGY_STYLES } from "./characterFactory";
@@ -1372,7 +1373,7 @@ export function renderGameContext(view: GameStateView): string {
       h.voice,
       // L28: the STORED concrete backstory facets — voice THESE (a real, diverse cast), never invent
       // or mirror the player's job/hometown. Origin colors who they ARE; the game still happens in LA.
-      [h.vocation, h.hometown && `from ${h.hometown}`].filter(Boolean).join(", "),
+      [h.vocation, h.hometown && `from ${h.hometown}`, h.bornAbroad && bornAbroadLine(h.bornAbroad)].filter(Boolean).join(", "), // ORW-1423: where they were born
       h.background,
       // 0058: the STORED public biography — voice THIS established backstory, never invent (and drift)
       // one. It is the presentable §3 backstory; the hidden secrets/goals never appear here (the wall).
@@ -1434,6 +1435,8 @@ export function renderGameContext(view: GameStateView): string {
     // ORW-1357: ONE snapshot of who hears the player. "With you" is only those in the player's own zone (everyone, in a room without zones); the far end is listed once, below, with each person's zone. No name is in both.
     // Version 2 (rule H): all of this applies only when the live web tier opted the message in (`wa.zoneAware`); otherwise the text is exactly what it was.
     const aware = wa.zoneAware === true;
+    // ORW-1285 (world first S7, TC-2.8): with this turn's world block going to the narrator, the block is the ONE list of who is here, arriving, leaving and in view; these lines point at it instead of repeating it.
+    const wbOn = view.worldBlockOn === true;
     const nearPresent = aware ? wa.present.filter((p) => !p.outOfEarshot) : wa.present;
     const farPresent = wa.present.filter((p) => p.outOfEarshot);
     const zoneWord = (z: string): string => `the ${z} end`;
@@ -1471,7 +1474,9 @@ export function renderGameContext(view: GameStateView): string {
       ...(wa.houseEvent?.room && wa.houseEvent.kind in MILESTONE_LABEL
         ? [`    THE ${milestoneLabel(wa.houseEvent.kind as keyof typeof MILESTONE_LABEL).toUpperCase()} IS IN SESSION (engine truth): the whole house is gathered in ${roomRefHere(wa.houseEvent.room)}, and that is where it happens.`]
         : []),
-      outsideNow ? `    Already inside the house (they have not seen you yet): ${here}.` : `    With you: ${here}.`,
+      wbOn
+        ? "    WHO IS HERE, WHO ARRIVES OR LEAVES, WHO IS ASLEEP AND WHO IS IN VIEW: the THIS TURN block at the end of the prompt (engine, from this turn's snapshot) is the one list. Voice it exactly; nothing here repeats it."
+        : outsideNow ? `    Already inside the house (they have not seen you yet): ${here}.` : `    With you: ${here}.`,
       // ORW-1167: earshot is the engine's, and it is told plainly. Only a zoned room (the yard) has a far end; elsewhere everyone present hears. A shared room is never private: only askToTalkAlone makes a private room.
       ...(wa.present.length && !outsideNow
         ? (() => {
@@ -1487,7 +1492,7 @@ export function renderGameContext(view: GameStateView): string {
               : `The player walks over to the group at the ${j.zone} end.`}`];
             return [
               ...joinItem,
-              ...(far.length ? [aware
+              ...(far.length && !wbOn ? [aware
                 ? `    OUT OF EARSHOT (engine truth, across this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: only those listed With you hear and answer; these do not join, answer or react to what is said at the player's end. The player can walk over to them.`
                 : `    OUT OF EARSHOT (engine truth, the far end of this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: they do not join, answer or react to what is said at the player's end.`] : []),
               // ORW-1169: a recorded one-to-one scene is a real private talk (the engine lock below); the plain-room line would contradict it.
@@ -1507,12 +1512,12 @@ export function renderGameContext(view: GameStateView): string {
       ...(wa.privateTalk || view.openTalkAsk ? [] : ["    INVITATIONS (engine rule): a houseguest can invite the player to go somewhere, or ask for a word, only while they are in the room with the player now (the With-you list). A houseguest who is not here sends none: do not write an invitation from them, and do not write that anyone requests the player's presence. An invitation from a houseguest who is here goes to the player once; if the player accepts, the engine walks them together."]), // ORW-1197: applies in the premiere too (bedroom night, houseguests apart)
       // ORW-249: the engine re-seated the house after the player's message - voice who walked in / out as ONE short beat so the story and the widget change together.
       // ORW-1244: the turn the player walks in there is no earlier reply to catch up on; the beat would be stale and "never skip it" would demand it.
-      ...(wa.sinceSend && (wa.sinceSend.arrived.length || wa.sinceSend.departed.length) && !(premiereEntranceOf(view.premiere) as { playerJustEntered?: boolean } | null)?.playerJustEntered
+      ...(!wbOn && wa.sinceSend && (wa.sinceSend.arrived.length || wa.sinceSend.departed.length) && !(premiereEntranceOf(view.premiere) as { playerJustEntered?: boolean } | null)?.playerJustEntered
         ? [`    SINCE YOU SPOKE (engine truth - weave in as ONE short beat, never skip it): ${[wa.sinceSend.arrived.length ? `${wa.sinceSend.arrived.join(", ")} just walked in` : "", wa.sinceSend.departed.length ? `${wa.sinceSend.departed.join(", ")} left the room` : ""].filter(Boolean).join("; ")}.`]
         : []),
       // ORW-1160: each departure with where they went and the engine's reason, handed over like an arrival: the reply voices it in a line or two, and never keeps them in the scene.
-      ...((wa.sinceSend?.left ?? []).map((l) => `    JUST LEFT: ${l.name}${l.toName ? `, to ${l.toName}` : ""}${l.why ? ` (${l.why})` : ""}. Show them going in a line or two before anything else; they are no longer in this room, so no one speaks to them, hears them or looks at them as if they were still here.`)),
-      ...(nearby.length
+      ...((wbOn ? [] : wa.sinceSend?.left ?? []).map((l) => `    JUST LEFT: ${l.name}${l.toName ? `, to ${l.toName}` : ""}${l.why ? ` (${l.why})` : ""}. Show them going in a line or two before anything else; they are no longer in this room, so no one speaks to them, hears them or looks at them as if they were still here.`)),
+      ...(wbOn ? [] : nearby.length
         ? ["    In view (each room you can SEE INTO and EXACTLY who is in it — voice this occupancy, never invent it; closed rooms are opaque and not listed):", ...nearby]
         : ["    No other rooms are in view (you can see into none from here)."]),
       // The model used to GUESS a room id for moveTo ("bedroom"?) and loop through "isn't mapping"
@@ -1521,10 +1526,17 @@ export function renderGameContext(view: GameStateView): string {
       // the adjacent rooms above are VISIBLE; the others exist and can be walked to, just not seen yet.
       `    ROOMS YOU CAN WALK THE PLAYER TO (the whole house; pass any of these to moveTo): ${wa.roomNames ? WALKABLE_ROOMS.map((r) => wa.roomNames![r] ?? roomDisplayName(r)).join(", ") : WALKABLE_ROOM_NAMES}.`,
       ...(wa.roomNames ? ["    The rooms have THEMED names this season: always call a room by its name above, never by a letter or a number."] : []),
+      ...(wbOn ? [
+      "    THIS IS THE WHOLE OF WHAT THE PLAYER CAN SEE OR HEAR: your room and the rooms next to it, as the THIS TURN",
+      "    block lists them. Whether a room is full or empty is the GAME's to say, never yours — voice EXACTLY the",
+      "    people that block lists; a room next to yours that it does not list has nobody the player can see. If the",
+      "    player checks, glances into, or asks about an adjacent room, report what the block says — do",
+      ] : [
       "    THIS IS THE WHOLE OF WHAT THE PLAYER CAN SEE OR HEAR: your room and the rooms next to it. Whether",
       "    a room is full or empty is the GAME's to say, never yours — voice EXACTLY the people listed for a",
       "    room, and call a room empty ONLY when it is listed empty above. If the player checks, glances into,",
       "    or asks about an adjacent room, report the people the engine lists there (or its emptiness) — do",
+      ]),
       "    NOT improvise its contents, and NEVER bend a room to be empty or occupied to fit what the player",
       "    wants (e.g. a room to themselves). Do not place anyone in a room the engine did not put them in,",
       "    and do not put anyone elsewhere in the house in the scene at all.",
@@ -2043,6 +2055,8 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
   lines.push(
     playerOutsideNow(view)
       ? "- The player is OUTSIDE the front door and has not walked in. Seat the player in no room and give them no one to talk to until the game stages their own entrance."
+      : view.worldBlockOn === true // ORW-1285 (S7, TC-2.8): the THIS TURN block is the one list of who is with the player; this line points at it
+      ? "- The ONLY people with the player right now are the ones the THIS TURN block (the last message) lists with the player, plus anyone it lists as arriving. Do NOT place, voice, or bring in any other houseguest this scene — everyone else is elsewhere in the house and cannot appear."
       : wa.present.length
       ? (() => {
           const aware = wa.zoneAware === true;
@@ -2240,7 +2254,7 @@ export function renderBoardRecap(view: GameStateView): string[] | undefined {
       // review of ORW-358: a staged reveal hands over a PARTIAL set of ballots, so a count is only a fact once the result is committed.
       if (ev?.evictee) lines.push(`    TALLY (engine-counted from the ballots above - state THIS count if you state one, never your own arithmetic): ${tally.map((t) => `${t.n} to evict ${t.name}`).join(", ")}.`);
       lines.push(ev?.evictee
-        ? `    RESULT (engine-committed): ${ev.evictee.name} is evicted. Read every ballot above in order, building the suspense, then the result — add no ballot, no voter and no different evictee.`
+        ? `    RESULT (engine-committed): ${ev.evictee.name} is evicted. Read every ballot above in order, building the suspense, then the result — add no ballot, no voter and no different evictee. Announce the result in this same reply, by name and in plain words ("${ev.evictee.name} has been evicted"): a vote count alone, or the name only in someone's dialogue, is not the announcement.`
         : "    The result has not been committed yet: read the ballots above in order, but announce no evictee and state no count or tally (the engine hands you none until the result is committed).");
     }
     if (ev?.host) lines.push(...renderHostBlock(view));
@@ -2344,6 +2358,12 @@ export interface GatedLeverFlags {
 }
 
 /** ORW-1247 (world first, S2): drop the sentence that invites `feltMinutes` from the recordInteraction bullet (the clock moves by the engine's own steps; the schemas under the setting no longer ask for it either). */
+/** ORW-1297 slice 3: under world first the narrator is not given advanceGame; the game moves each beat on its schedule and the player's cards. Appended last so it overrides every earlier "call advanceGame". */
+function withoutAdvanceLever(base: string): string {
+  return base + "\n\nTHE GAME MOVES THE BEATS (this game): you are NOT given advanceGame and never try to call it. The game starts each competition, nomination, veto and eviction on its own schedule and on the player's own cards; "
+    + "when it hands you a result or an event, voice exactly that, in the fiction, and nothing past it. Any earlier line telling you to advanceGame does not apply to you.";
+}
+
 function withoutFeltMinutes(base: string): string {
   const a = "You may\n    include `feltMinutes`";
   const b = "never by what you propose. Use\n";
@@ -2741,7 +2761,7 @@ export function buildSystemPrompt(
   if (levers?.dodging === true) base = withDodgingInstruction(base);
   if (levers?.askSource === true) base = withAskSourceInstruction(base);
   if (levers?.confrontMisfire === false) base = withoutConfrontMisfire(base);
-  if (levers?.worldFirst === true) base = withoutFeltMinutes(base);
+  if (levers?.worldFirst === true) base = withoutAdvanceLever(withoutFeltMinutes(base));
   const gate = uncommittedCeremonyGate(moment, view);
   return [
     base,

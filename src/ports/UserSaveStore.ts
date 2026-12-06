@@ -46,6 +46,8 @@ export interface UserSaveStore {
    * downgrade. Best-effort; a no-op when no save exists. Optional.
    */
   quarantineIncompatible?(user: string): void;
+  /** ORW-1475: the newest save version on disk for this user (0 = none). Optional: a standby engine uses it to see that the owner has saved since it loaded. */
+  latestVersionOf?(user: string): number;
   /** ORW-404: the fsync backlog (stores that fsync in the background). Optional. */
   durability?(): SaveDurability;
   /** ORW-404: non-blocking shutdown flush (async fsync, resolves by `timeoutMs` even if a sync never settles). Optional. */

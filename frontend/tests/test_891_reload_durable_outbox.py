@@ -185,15 +185,18 @@ def test_offline_send_goes_straight_to_outbox():
     / session materialization (so no session machinery runs for a dead link)."""
     js = _read("static/js/chat.js")
     fn = js[js.index("export async function handleChatSubmit"):]
-    preflight_at = fn.index("an OFFLINE send goes STRAIGHT to the durable outbox")
+    # ORW-761 slice 4: the branch body moved to chatSubmitGate.js; the call site keeps its place.
+    preflight_at = fn.index("_enqueueIfOffline(_headless, msg")
     bug1_at = fn.index("BUG 1 (never eat a message)")
     materialize_at = fn.index("Materialize pending session")
     assert preflight_at < bug1_at < materialize_at
-    block = fn[preflight_at:bug1_at]
+    gate = _read("static/js/chatSubmitGate.js")
+    block = gate[gate.index("export function _enqueueIfOffline"):]
     assert "!_headless && !_outboxOnline()" in block
     assert "_enqueueSend(msg);" in block
     assert "_armOutboxRetry();" in block
     assert "_releaseSendFlag();" in block, "the send flag must release or the next send wedges"
+    assert "_releaseSendFlag" in fn[preflight_at:bug1_at], "the call hands the release closure to the gate"
 
 
 def test_network_failure_classification_and_requeue():

@@ -1,4 +1,4 @@
-"""World first, slice S0 (ORW-1247 / TC-2.2): the setting ORWELL_WORLD_FIRST (off by default), the per-turn opt-in carried to the engine, and no felt minutes under the setting.
+"""World first, slice S0 (ORW-1247 / TC-2.2): the setting ORWELL_WORLD_FIRST (on by default since the turn contract was accepted), the per-turn opt-in carried to the engine, and no felt minutes under the setting.
 Invented names only; no model is called."""
 import asyncio
 import importlib
@@ -42,16 +42,18 @@ def _walk(x):
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: unset is ON now; these cases test the setting off
     monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
 
 
-def test_default_off_and_on_values(monkeypatch):
-    assert settings.world_first_enabled() is False
+def test_default_on_and_off_values(monkeypatch):
+    # ORW-1247: ON for the shipped game when unset (Ryne, 2026-12-03: built means on); only a false value turns it off.
+    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    assert settings.world_first_enabled() is True
     for v in ("1", "true", "yes", "on", "ON"):
         monkeypatch.setenv("ORWELL_WORLD_FIRST", v)
         assert settings.world_first_enabled() is True
-    for v in ("0", "false", "no", "off", "", "banana"):
+    for v in ("0", "false", "no", "off", "OFF", ""):
         monkeypatch.setenv("ORWELL_WORLD_FIRST", v)
         assert settings.world_first_enabled() is False
 
@@ -96,14 +98,18 @@ def test_chat_helper_passes_the_setting(monkeypatch):
 
 # ---- TC-2.2 crit 1 and 2: no felt minutes under the setting -------------------------------------------------------------------------------------------------------
 
-def test_setting_off_prompts_and_schemas_are_unchanged():
+def test_setting_off_prompts_and_schemas_are_unchanged(monkeypatch):
     msgs = pc.build_messages("I ask Wren how she is", _view())
     assert "feltMinutes" in msgs[0]["content"]  # main's text, unchanged
     assert pc.SYSTEM in msgs[0]["content"]
     assert msgs[0]["content"] == pc.SYSTEM
-    assert al._scene_extract_instructions() is al._SCENE_EXTRACT_INSTRUCTIONS or al._scene_extract_instructions() == al._SCENE_EXTRACT_INSTRUCTIONS
+    # ORW-1443 (S0c): compare against literal facts, not the code against itself. Off: the extraction text is the base text and names feltMinutes; the schemas still carry the field.
+    assert al._scene_extract_instructions() == al._SCENE_EXTRACT_INSTRUCTIONS and "feltMinutes" in al._SCENE_EXTRACT_INSTRUCTIONS
     assert "feltMinutes" in al._merged_extract_instructions()
-    assert ts.without_felt_minutes(ts.FUNCTION_TOOL_SCHEMAS) is ts.FUNCTION_TOOL_SCHEMAS  # the same list object: off is byte-identical
+    assert "feltMinutes" in json.dumps(ts.FUNCTION_TOOL_SCHEMAS) and '"feltMinutes"' in json.dumps(ts.without_felt_minutes(ts.FUNCTION_TOOL_SCHEMAS))
+    # and the setting does change them: the same call under the setting on loses the field (so the off assertions above can fail)
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    assert "feltMinutes" not in al._scene_extract_instructions() and "feltMinutes" not in json.dumps(ts.without_felt_minutes(ts.FUNCTION_TOOL_SCHEMAS))
 
 
 def test_setting_on_no_schema_sent_to_a_model_names_felt_minutes(monkeypatch):
@@ -138,3 +144,23 @@ def test_every_extraction_call_site_goes_through_the_setting_aware_text():
     assert len(uses) <= 2, uses
     assert "_SCENE_EXTRACT_INSTRUCTIONS" not in inspect.getsource(al._merged_extract_instructions)
     assert "_SCENE_EXTRACT_INSTRUCTIONS" not in inspect.getsource(al._auto_record_scene)
+
+
+def test_startup_line_says_state_and_source_only(monkeypatch):
+    # ORW-1247: read from the journal on dev and prod; a boolean and a source word, never an environment value.
+    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
+    assert settings.world_first_startup_line() == "world_first=on (source: default)"
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")
+    assert settings.world_first_startup_line() == "world_first=off (source: env)"
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "yes")
+    assert settings.world_first_startup_line() == "world_first=on (source: env)"
+    monkeypatch.delenv("ORWELL_WORLD_FIRST")
+    monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
+    assert settings.world_first_startup_line() == "world_first=off (source: env)"
+
+
+def test_startup_logs_the_line():
+    import pathlib
+    src = (pathlib.Path(__file__).resolve().parents[1] / "app.py").read_text()
+    assert "world_first_startup_line" in src.split("async def _startup_event", 1)[1].split("async def ", 1)[0]

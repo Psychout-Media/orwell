@@ -142,7 +142,7 @@ def test_the_report_says_how_many_removal_sites_are_counted():
     r = ledger.accuracy_report("nobody")
     assert r["removalSitesCounted"] == len(ledger.REMOVAL_SITES_COUNTED)
     assert r["removalSitesKnown"] == len(ledger.REMOVAL_SITES_COUNTED) + len(ledger.REMOVAL_SITES_NOT_COUNTED)
-    assert r["removalSitesKnown"] > r["removalSitesCounted"]
+    assert r["removalSitesKnown"] >= r["removalSitesCounted"]  # ORW-1271: every site is counted now, so the two are equal
     assert r["sentencesCutNote"] == "counted at %d of %d known removal sites" % (r["removalSitesCounted"], r["removalSitesKnown"])
     assert not set(ledger.REMOVAL_SITES_COUNTED) & set(ledger.REMOVAL_SITES_NOT_COUNTED)
 
@@ -299,3 +299,77 @@ def test_counters_are_a_separate_field_and_never_enter_the_belts():
     assert ledger.get_belt_totals("p") == {}
     r = ledger.accuracy_report("p")
     assert r["redoTurns"] == 1 and r["fallbackLineTurns"] == 1
+
+
+def test_mid_talk_departures_are_counted_and_the_voiced_share_is_reported():
+    """Ryne 12-03: the season report counts mid-talk departures (a houseguest in an active talk with the player leaves), target 100% voiced."""
+    _turn(counters={"exits-handed": 3, "exits-unvoiced": 1, "exits-midtalk": 2, "exits-midtalk-unvoiced": 1})
+    _turn(counters={"exits-handed": 1, "exits-midtalk": 1})
+    _turn()
+    r = ledger.accuracy_report("p")
+    assert r["exitsHanded"] == 4 and r["exitsUnvoiced"] == 1 and r["exitsVoicedRate"] == 0.75
+    assert r["midTalkDepartures"] == 3 and r["midTalkUnvoiced"] == 1 and r["midTalkVoicedRate"] == 0.667
+
+
+def test_no_exits_means_no_rate_not_a_perfect_one():
+    _turn()
+    r = ledger.accuracy_report("p")
+    assert r["midTalkDepartures"] == 0 and r["midTalkVoicedRate"] is None and r["exitsVoicedRate"] is None
+    line = importlib.import_module("src.orwell_accuracy_report").format_line("p", "s1", r)
+    assert "mid-talk departures 0 (voiced n/a, target 100%)" in line
+
+
+def test_check_exits_voiced_counts_what_it_was_handed_and_what_the_reply_missed():
+    ch = importlib.import_module("routes.chat_helpers")
+    ch.note_exits_for_voicing("p", {"sinceSend": {"left": [
+        {"id": "a", "name": "Alpha Seat", "toName": "the kitchen", "midTalk": True},
+        {"id": "b", "name": "Bravo Desk", "toName": "the garden"}]}})
+    ch.check_exits_voiced("p", "Alpha Seat mutters something and walks out to the kitchen.")  # Alpha voiced, Bravo not
+    _turn()
+    r = ledger.accuracy_report("p")
+    assert (r["exitsHanded"], r["exitsUnvoiced"]) == (2, 1)
+    assert (r["midTalkDepartures"], r["midTalkUnvoiced"]) == (1, 0) and r["midTalkVoicedRate"] == 1.0
+
+
+def test_every_guard_that_records_a_cut_feeds_the_sentence_count_once():
+    """ORW-1271 (TC-0.12): a guard cut recorded through `guard_cuts.record_cut` adds its sentences to the turn row's `sentencesCut` (one count, never two), a rewrite and a whole-draft line add none, and the
+    guards that count at their own site are not counted a second time."""
+    from src import guard_cuts
+    guard_cuts.record_cut("refusal", "I cannot do that. Sorry about it.", "p")                        # two sentences
+    guard_cuts.record_cut("fourth-wall", "Cut.", "p")                                                # one
+    guard_cuts.record_cut("outcome-guard", "A draft that was replaced.", "p", rewrite=True)          # a rewrite: not a removal from a shown reply
+    guard_cuts.record_cut("one-check", "Whole draft swapped.", "p", turn=False)                      # the check's whole-draft line: not counted
+    guard_cuts.record_cut("player-voice", "Counted at its own site. Not here.", "p")                 # counts itself with note_guard_sample, so not again here
+    _turn()
+    row = ledger.get_recent("p")[0]
+    assert row["sentencesCut"] == 3 and row["cutsByGuard"] == {"refusal": 2, "fourth-wall": 1}, row
+
+
+def test_a_stub_turn_with_two_arrivals_one_voiced_gives_fifty_percent():
+    """ORW-1273 (TC-0.14 criterion 2): the engine hands two arrivals, the reply voices one: the report's voiced share is 50% and it is flagged below the 95% target."""
+    ch = importlib.import_module("routes.chat_helpers")
+    ch.note_exits_for_voicing("p", {"sinceSend": {"arrived": ["Alpha Seat", "Bravo Desk"]}})
+    ch.check_exits_voiced("p", "Alpha Seat walks in from the garden and drops onto the couch. Nobody else says a word.")
+    _turn()
+    r = ledger.accuracy_report("p")
+    assert (r["arrivalsHanded"], r["arrivalsUnvoiced"]) == (2, 1)
+    assert r["voicedRate"] == 0.5 and r["voicedUnderGoal"] is True and r["voicedEventsHanded"] == 2
+    line = importlib.import_module("src.orwell_accuracy_report").format_line("p", "s1", r)
+    assert "share voiced: 50%, target 95%, BELOW TARGET" in line
+
+
+def test_exits_and_arrivals_count_together_and_a_voiced_group_meets_the_target():
+    ch = importlib.import_module("routes.chat_helpers")
+    ch.note_exits_for_voicing("p", {"sinceSend": {"arrived": ["Alpha Seat"], "left": [{"id": "b", "name": "Bravo Desk", "toName": "the kitchen"}]}})
+    ch.check_exits_voiced("p", "Bravo Desk heads off to the kitchen. A moment later Alpha Seat comes in through the door.")
+    _turn()
+    r = ledger.accuracy_report("p")
+    assert r["voicedEventsHanded"] == 2 and r["voicedRate"] == 1.0 and r["voicedUnderGoal"] is False
+    assert "share voiced: 100%, target 95%;" in importlib.import_module("src.orwell_accuracy_report").format_line("p", "s1", r)
+
+
+def test_an_arrival_named_in_one_sentence_and_walking_in_the_next_counts_as_voiced_and_a_name_alone_does_not():
+    ch = importlib.import_module("routes.chat_helpers")
+    assert ch._arrival_unvoiced("Alpha Seat laughs at something. She steps into the room.", "Alpha Seat") is False
+    assert ch._arrival_unvoiced("Alpha Seat laughs at something across the room.", "Alpha Seat") is True
+    assert ch._arrival_unvoiced("Someone walks in.", "Alpha Seat") is True

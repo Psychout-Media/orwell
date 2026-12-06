@@ -51,6 +51,21 @@ DEFAULT_SETTINGS = {
     "game_hold_until_checked": True,
     # ORW-1249 (contract step 4): ONE check of the whole held reply before display, with a rewrite and the plain line (module `one_check`). OFF by default; it means something only for a game turn with `game_hold_until_checked` on (`one_check_active` in agent_loop).
     "game_one_check": False,
+    # ORW-1249 C.2: the fact judge, one rule of the one check that asks the utility model which sentences the turn's facts contradict
+    # (module `one_check_rules.fact_judge`). OFF by default; it runs only inside the one check. Its critical-path wait in seconds, and
+    # the share of judged turns on which it may ask for a rewrite (past it, its findings are only counted; an open question for Ryne).
+    "game_one_check_judge": False,
+    "game_one_check_judge_timeout_s": 2.0,
+    "game_one_check_judge_max_rewrite_rate": 0.05,
+    # ORW-1249 C.2 (the Coordinator 2026-12-04): with the judge on, the rules that would ACT at go-live, and the only rules the C.2 verdict scores
+    # (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule stays count-only and is reported beside the score. This names the
+    # set; it promotes nothing by itself (promotion follows the verdict, in its own change). `role-claim` is never promoted while the judge is on.
+    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker"],
+
+    # ORW-1306 (TC-4.7, one check S13, DARK): with the one check active, switch OFF the stitching and continuation machinery (orphan-continuation cut, replay guard, announcement tail, the
+    # scene-cut re-voice, the quiet notools continuation) so the check's rewrite and plain line are the only remedy. OFF by default; meaningful only when
+    # `one_check_active` is true. The removal gate: one dev season with it on shows no stitched reply (TC-0.12 = 0) and rewrites under 5% (TC-0.16), then the paths are deleted.
+    "game_one_check_no_stitch": False,
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
     # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
     "act_first_enabled": True,
@@ -182,7 +197,7 @@ DEFAULT_SETTINGS = {
     # Tune via Settings or by editing data/settings.json.
     "research_run_timeout_seconds": 1800,
     "agent_max_tool_calls": 0,
-    "agent_max_rounds": 20,  # per-message agent step cap (clamped 1..200)
+    "agent_max_rounds": 12,  # per-message agent step cap (clamped 1..200); ORW-884: twice the observed prod maximum of 6 (was 20)
     "agent_input_token_budget": 6000,
     # Ceiling on the *auto-derived* input budget (#1230). No effect when `agent_input_token_budget` is
     # explicitly changed off its default. 0 (the default) means AUTO: a model whose context window is
@@ -611,12 +626,57 @@ _GAME_BUILD_FALSEY = {"0", "false", "no", "off", ""}
 
 
 def world_first_enabled() -> bool:
-    """World first (ORW-1247, turn-contract step 2): the turn order where the world settles before the narrator's prompt is built. OFF by default; ``ORWELL_WORLD_FIRST=1|true|yes|on`` turns
-    it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read ONLY here: the engine reads no environment for it, the front end passes the per-turn opt-in (`worldFirst`) on the calls that
+    """World first (ORW-1247, turn-contract step 2): the turn order where the world settles before the narrator's prompt is built. ON by default for the shipped game (Ryne accepted the
+    turn contract and lifted the feature freeze, 2026-12-03: built means on); ``ORWELL_WORLD_FIRST=0|false|no|off`` turns it off, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read ONLY here: the engine reads no environment for it, the front end passes the per-turn opt-in (`worldFirst`) on the calls that
     open a turn, so a headless, calibration or seeded driver (which never passes it) takes exactly the paths it always did. Read per call so an operator can flip it without a restart."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
-    return str(os.getenv("ORWELL_WORLD_FIRST", "")).strip().lower() in ("1", "true", "yes", "on")
+    raw = os.getenv("ORWELL_WORLD_FIRST")
+    return raw is None or raw.strip().lower() not in _GAME_BUILD_FALSEY
+
+
+def world_first_startup_line() -> str:
+    """ORW-1247: the one startup log line that says whether world first is on and where that came from, so the deployed state can be read from the journal without
+    reading a box's .env. Booleans and a source word only, never a value: ``world_first=on|off (source: default|env)``. ``env`` means ORWELL_WORLD_FIRST or
+    ORWELL_FLAGS_OFF is set in the environment (either can decide it); ``default`` means neither is, so the shipped default (on) stands."""
+    from_env = os.getenv("ORWELL_WORLD_FIRST") is not None or str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on")
+    return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
+
+
+def reground_withheld_enabled() -> bool:
+    """ORW-1308 (TC-4.8): the storyteller is never told in the next turn that it got the last one wrong. When on, the queued next-turn correction notes (the RE-GROUND family) are still queued and logged, and drained as always, but
+    NOT added to the prompt: the belt `desync-reground-withheld` counts them instead of `desync-reground-voiced`. Its OWN setting, OFF by default: it is the card's removal gate (one dev season with notes logged but not sent shows no rise in
+    the wrong-fact rate, TC-0.11, against the season before), and the code that queues the notes goes only after that gate passes. ``ORWELL_REGROUND_WITHHELD=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_REGROUND_WITHHELD", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def reading_call_enabled() -> bool:
+    """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, OFF by default and separate from world first: it goes live only in its own change, after the corpus run on dev
+    passes the 98 percent gate. ``ORWELL_READING_CALL=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_READING_CALL", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def overseer_escalate_alarm_enabled() -> bool:
+    """ORW-1310 (TC-4.10): an overseer ``escalate`` verdict raises a RED health alarm (``overseer-escalate``): the right fix is outside the overseer's levers and a person must look. ON by default (built means on); ``ORWELL_OVERSEER_ESCALATE_ALARM=0|false|no|off`` is the
+    rollback (read per call), and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It changes no overseer behavior: it only reads the OVERSEER ring."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_OVERSEER_ESCALATE_ALARM", "")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def prose_toolless_enabled() -> bool:
+    """ORW-1298 (TC-3.10): the storyteller's prose request carries no state-changing tool, and a state-changing call it returns anyway is ignored and logged. Built means on: ON by default, but it engages only when world first AND the reading call are on, so it follows the reading call's own gate (98 percent, 1 wrong commit in 200). ``ORWELL_PROSE_TOOLLESS=0|false|no|off`` is the rollback (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off.
+    With no reading, nothing else would move the game, so it never stands without it."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    raw = os.getenv("ORWELL_PROSE_TOOLLESS")
+    if raw is not None and raw.strip().lower() in _GAME_BUILD_FALSEY:
+        return False
+    return world_first_enabled() and reading_call_enabled()
 
 
 _FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
@@ -629,6 +689,14 @@ def without_felt_minutes_text(text: str) -> str:
     if not world_first_enabled():
         return text
     return _FELT_MINUTES_SENTENCE.sub("", _FELT_MINUTES_FIELD.sub("", text))
+
+
+def record_texture_enabled() -> bool:
+    """ORW-1250 (turn-contract step 5, R2): the end-of-turn recorder that hands a shown reply's open texture (ledger items and room canon) to the engine's `recordTexture` door in ONE call. OFF by default, so shipping it changes nothing;
+    ``ORWELL_RECORD_TEXTURE=1|true|yes|on`` turns it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read per call so an operator can flip it without a restart."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_RECORD_TEXTURE", "")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def game_build_enabled() -> bool:

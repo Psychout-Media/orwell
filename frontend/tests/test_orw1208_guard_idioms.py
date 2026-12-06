@@ -57,6 +57,7 @@ def test_casting_interview_keeps_a_clock_reading_and_its_closing_question(monkey
         al._TURN_IS_CASTING.reset(tok)
 
 
+@pytest.mark.usefixtures("engine_contradicts_zero_clock")
 def test_live_game_still_drops_a_clock_reading_and_records_the_cut():
     from src import guard_cuts
     out = _guard("The kettle clicks off. It's two in the morning. She stays on the couch.")

@@ -121,6 +121,8 @@
 #   ORWELL_PREMIERE_ONE_STEP    ORW-705 (PT-10): in a played game a premiere entrance or toast release costs the player's one message-step, not that plus a 9-minute premiere step (14 min a message). ON.
 #   ORWELL_COMING_CLEAN         Coming clean, nuanced (0203) — confess a lie before it is caught, loop an ally in.
 #   ORWELL_COMP_INTENT          NPC competition intent (0006b) — derived compete/throw/play-safe.
+#   ORWELL_GEN_COMPETITIONS     Generative competitions (#1400, ORW-748) — the model dresses each week's competition in theme + premise + per-round fiction OVER the engine's fixed roll;
+#       outcome-neutral (stagedTrajectoryNeutral), one utility call per competition. Engine default ON too; `=0` turns it off.
 #   ORWELL_MYTH_MAKING          NPC myth-making (0101) — a rare notable player act becomes house folklore
 #       and diffuses NPC-to-NPC (owner ruling 2026-07-17: on). Hidden-knowledge layer only; own isolated
 #       rng, folds NO relationship edge — the seeded comp/vote spine is byte-identical even while ON.
@@ -224,6 +226,10 @@ ORWELL_EVICTED_TAKE=1
 ORWELL_FAVORS=1
 ORWELL_FINAL_HOH_THREE_PART=1
 ORWELL_FORGIVENESS=1
+ORWELL_GEN_COMPETITIONS=1
+ORWELL_COMP_EFFORT_SHOWN=1
+ORWELL_SEASON_QUIZ=1
+ORWELL_SPEECH_TILT=1
 ORWELL_GOAL_MOOD=1
 ORWELL_GOAL_PLANS=1
 ORWELL_GOSSIP_BELIEFS=1

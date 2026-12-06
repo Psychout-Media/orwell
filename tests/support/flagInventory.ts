@@ -28,6 +28,9 @@ export const OPERATIONAL_ENV: Readonly<Record<string, string>> = {
   ORWELL_ENGINE_TIMEOUT: "engine call timeout",
   ORWELL_ENGINE_RESPONSE_BUDGET_MS: "engine response budget",
   ORWELL_ENGINE_MULTIUSER: "reject a missing x-orwell-user",
+  ORWELL_ENGINE_SLOT: "ORW-1475 names this engine's release slot (blue/green); set, it shares the data dir with the live engine and starts as a read-only standby; unset = the plain single engine",
+  ORWELL_ENGINE_STANDBY: "ORW-1475 with a slot: 1 starts the engine as a standby that follows the owner's saves and writes nothing; unset or 0 = it claims the data dir at boot only if no engine owns it yet",
+  ORWELL_ENGINE_OWNER_FILE: "ORW-1475 path of the engine-owner record (default <data dir>/.engine-owner.json): the one engine that may write a game",
   ORWELL_PORT: "legacy port fallback",
   ORWELL_EMBEDDINGS: "embedding provider selector",
   ORWELL_EMBED_CACHE: "embedding model cache dir",
@@ -40,7 +43,6 @@ export const OPERATIONAL_ENV: Readonly<Record<string, string>> = {
 /** Raw `process.env` BEHAVIOUR reads that are not on /health (found by the gate): the doc lists them under their own heading, with kind, default and reason - they are NOT operational config. */
 export const RAW_BEHAVIOUR: Readonly<Record<string, { kind: "toggle" | "seam" | "knob"; default: string; reason: string }>> = {
   ORWELL_COMP_THEMES: { kind: "toggle", default: "ON", reason: "themed competition variety; =0 turns it off" },
-  ORWELL_GEN_COMPETITIONS: { kind: "toggle", default: "off", reason: "generative competitions (#1400); the God-Mode dial also sets it per sandbox" },
   ORWELL_MEMORY_CALLBACKS: { kind: "toggle", default: "see memoryCallbackConstants", reason: "memory callbacks (narrator lines), read through MEMORY_CALLBACKS_ENV" },
   ORWELL_DISABLE_DIVERSITY: { kind: "seam", default: "off", reason: "TEST SEAM (#338 RNG-isolation golden test): =1 skips the diversity pass" },
   ORWELL_HANGOUT_P_SCALE: { kind: "knob", default: "1", reason: "live-verification knob (A15): scales the hang-out stop chances; the deploy never sets it" },

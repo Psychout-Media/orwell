@@ -34,6 +34,8 @@ export const HOH_ROOM = {
   slipByHoh: { affinity: -0.04, trust: -0.03 },
   /** A biography sentence shorter than this is not a fact worth a letter. */
   minSentence: 14,
+  /** ORW-1286 (R2-3): game hours the room stays open to the house after the crown; while it stands, a reply may not call it shut, locked or empty. */
+  openHours: 3,
 } as const;
 
 

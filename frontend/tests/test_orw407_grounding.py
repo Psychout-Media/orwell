@@ -109,3 +109,28 @@ def test_a_failing_recorder_never_breaks_the_capture(monkeypatch):
         return {"accepted": True}
 
     assert run(ol.capture_open_ledger(NARR, PRESENT, llm, write)) == 1 and len(sent) == 1
+
+
+def test_orw1065_the_counts_say_how_many_were_checked_weak_and_kept_weak(monkeypatch):
+    before = ol.discard_counts()
+    n, sent, _seen = _capture(monkeypatch, [VERBATIM, INVENTED])
+    after = ol.discard_counts()
+    d = lambda k: after.get(k, 0) - before.get(k, 0)
+    assert n == 2
+    assert d("grounding-checked") == 2 and d("grounding-weak") == 1 and d("grounding-weak-kept") == 1
+    assert d("grounding-weak-dropped") == 0
+    assert sum(d(k) for k in ("grounding-weak-band-00-20", "grounding-weak-band-20-40", "grounding-weak-band-40-60")) == 1
+
+
+def test_orw1065_strict_counts_the_drop_and_keeps_nothing(monkeypatch):
+    before = ol.discard_counts()
+    _capture(monkeypatch, [VERBATIM, INVENTED], mode="strict")
+    after = ol.discard_counts()
+    d = lambda k: after.get(k, 0) - before.get(k, 0)
+    assert d("grounding-weak-dropped") == 1 and d("grounding-weak-kept") == 0
+
+
+def test_orw1065_the_admin_sync_section_carries_the_counts_without_text():
+    from routes import admin_health_routes as r
+    out = r._open_ledger_counts()
+    assert isinstance(out, dict) and all(isinstance(v, int) for v in out.values())

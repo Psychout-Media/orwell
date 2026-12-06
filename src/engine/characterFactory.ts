@@ -116,6 +116,16 @@ export interface HiddenElement {
   lastFiredWeek?: number;
 }
 
+/** ORW-1423: where a houseguest born outside the 50 states and DC was born, and the age they came (dealt in bornAbroad.ts). */
+export interface BornAbroad {
+  /** The birth place as the survey names it ("Mexico", "Philippines", "Puerto Rico"). */
+  place: string;
+  /** The age they came to the 50 states (always below their current age). */
+  arrivedAge: number;
+  /** Puerto Rico: born on the island, a US citizen by birth, not an immigrant. */
+  island?: true;
+}
+
 export interface Character {
   archetype: Archetype;
   strategyStyle: StrategyStyle;
@@ -228,6 +238,12 @@ export interface Character {
   ethnicity?: string;
   genderPresentation?: "man" | "woman" | "nonbinary";
   outOrientation?: string;
+  /**
+   * ORW-1423: where the houseguest was born when it was outside the 50 states and DC, and the age they came. Dealt from
+   * the FINAL heritage and age on its own side stream (src/engine/bornAbroad.ts), so the place agrees with the heritage.
+   * Absent for someone born in the 50 states. Public, Vault-free, descriptive only. Optional: older saves load without it.
+   */
+  bornAbroad?: BornAbroad;
   /**
    * Seeded, typed HIDDEN elements (B50) — engine-side secrets the public persona may match or wildly
    * diverge from. NEVER projected to the player (the NPC card carries name + status only); they surface

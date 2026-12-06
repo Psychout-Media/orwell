@@ -10,16 +10,15 @@ import sys
 import uuid
 from pathlib import Path
 
-from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import Tool, TextContent
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-server = Server("image_gen")
+from mcp_servers._common import build_server  # ORW-1334: the mcp 2.x construction door
 
 
-@server.list_tools()
+
 async def list_tools() -> list[Tool]:
     return [
         Tool(
@@ -39,7 +38,6 @@ async def list_tools() -> list[Tool]:
     ]
 
 
-@server.call_tool()
 async def call_tool(name: str, arguments: dict) -> list[TextContent]:
     if name != "generate_image":
         return [TextContent(type="text", text=f"Unknown tool: {name}")]
@@ -201,6 +199,9 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
         return [TextContent(type="text", text=f"Error: {e}")]
     except Exception as e:
         return [TextContent(type="text", text=f"Error: {e}")]
+
+
+server = build_server("image_gen", list_tools, call_tool)
 
 
 async def run():

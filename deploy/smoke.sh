@@ -364,6 +364,12 @@ else
   skip_stage "front-end deps (uvicorn/httpx/fastapi) not importable — the end-to-end turn stage did not run"
 fi
 
+# ORW-406: a release landing BETWEEN two turns. A throwaway engine on its own port plays a turn, restarts the way an update does, and proves the board did not move, the same message id is not
+# applied twice, and the next turn answers fast (the persisted at-most-once memory, ORW-399, is what makes the middle two true). No model, no spend.
+rig="$(python3 deploy/rig_release_between_turns.py --max-gap 30 --max-first-turn 10 2>&1)"
+echo "$rig" | sed 's/^/    /'
+have "$rig" "RIG OK" && pass "a release between two turns loses and doubles nothing" || fail "the release-between-turns rig failed"
+
 echo
 if [ "$fails" -eq 0 ]; then
   if [ "$skips" -gt 0 ]; then echo "SMOKE PASSED (with ${skips} stage(s) SKIPPED — see WARN lines above)"; else echo "SMOKE PASSED"; fi

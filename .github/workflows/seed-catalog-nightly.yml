@@ -75,6 +75,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v4   # the merge script lives in ci/ (ORW-1445); a sparse checkout of that one folder is enough
+        with:
+          sparse-checkout: ci
       - uses: actions/download-artifact@v4
         with:
           pattern: catalog-lines-*
@@ -84,18 +87,7 @@ jobs:
         env:
           COMMIT: ${{ github.sha }}
         run: |
-          mkdir -p out
-          node -e '
-            const fs = require("fs"), path = require("path"), dir = "catalog-lines", scans = {};
-            for (const f of (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter((n) => n.endsWith(".jsonl"))) {
-              for (const line of fs.readFileSync(path.join(dir, f), "utf8").split("\n").filter(Boolean)) {
-                const { key, seeds } = JSON.parse(line);
-                const have = (scans[key] ??= []);
-                for (const s of seeds) if (!have.includes(s)) have.push(s);
-              }
-            }
-            fs.writeFileSync("out/seed-catalog.json", JSON.stringify({ generatedAt: new Date().toISOString(), commit: process.env.COMMIT, scans }, null, 1));
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Seed catalog\n\n${Object.keys(scans).length} scans recorded at ${process.env.COMMIT.slice(0, 9)}.\n`);'
+          node ci/seed-catalog-merge.mjs catalog-lines out/seed-catalog.json   # ORW-1445: a torn line is skipped and counted, never fatal
       - uses: actions/upload-artifact@v4
         with:
           name: seed-catalog

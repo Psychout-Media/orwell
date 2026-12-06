@@ -74,13 +74,14 @@ def test_scrub_chain_runs_reasoning_then_ids_then_asides():
     "currentHolder.dataset.raw = markdownModule.scrubMachineryForPersistence(stoppedContent);",
 ])
 def test_chat_js_routes_every_persistence_tts_site_through_the_scrub(site):
-    chat = _read("static", "js", "chat.js")
+    # ORW-761 slice 3: the stopped-partial render moved to chatStop.js.
+    chat = _read("static", "js", "chat.js") + _read("static", "js", "chatStop.js")
     assert site in chat, site
 
 
 def test_chat_js_no_longer_caches_the_unscrubbed_buffer_directly():
     """The exact FEDEEP-2 lines cited by the audit must no longer assign the RAW merged buffer."""
-    chat = _read("static", "js", "chat.js")
+    chat = _read("static", "js", "chat.js") + _read("static", "js", "chatStop.js")
     assert "holder.dataset.raw = accumulated;" not in chat
     assert "currentHolder.dataset.raw = stoppedContent;" not in chat
     assert "addAITTSButton(footerTarget, accumulated);" not in chat

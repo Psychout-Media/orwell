@@ -106,7 +106,7 @@ The **deeper** items it surfaced are tracked here so they land **with** the slic
 4. **Truncation-affordance parity in chat mode.** The #481 `truncated` → `Continue ▸` affordance is
    **agent-mode only** (`agent_loop`); the non-agent chat path (`chat_routes`) receives the `finish` event
    but never converts it. Extend the same affordance to chat mode, or record the deliberate agent-only
-   scope. *(Small FE follow-on; the game runs in agent mode, so non-blocking.)*
+   scope. *(Small FE follow-on; the game runs in agent mode, so non-blocking.)* ✅ **DONE** (#1505): chat mode emits `truncated` and `chat.js` shows `Continue ▸`; gate `frontend/tests/test_1420_4_continue_chat.py`.
 
 
 

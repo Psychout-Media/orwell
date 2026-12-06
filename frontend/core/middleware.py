@@ -455,3 +455,75 @@ def tls_mode_from_env(env=None) -> str:
     env = os.environ if env is None else env
     mode = (env.get("ORWELL_TLS_MODE") or "off").strip().lower()
     return mode if mode in ("off", "local") else "off"
+
+
+# ORW-1050: per-request timing + unhandled-500 traceback.
+# uvicorn's access line carries no duration and a route that raised left no cause in the
+# journal. Pure ASGI (not BaseHTTPMiddleware) so streaming responses are not buffered.
+# Logs ONLY method, path (no query string), status and elapsed ms: no bodies, headers,
+# tokens or user identifiers.
+import logging as _logging
+import time as _time
+
+_access_log = _logging.getLogger("orwell.access")
+SLOW_REQUEST_SECONDS = 2.0
+
+# ORW-1438: a request id on every access line (and on the response as `x-request-id`), so a slow or failed request can be matched across log lines. A caller's own `x-request-id` is kept when it is a
+# short plain token (a proxy's id then runs through); anything else is replaced by a fresh random one. The id names a request, never a person: it carries no user, token or content.
+import contextvars as _contextvars
+import re as _re
+import uuid as _uuid
+
+_request_id_var = _contextvars.ContextVar("orwell_request_id", default="")
+_REQUEST_ID_OK = _re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def current_request_id() -> str:
+    """The id of the request being served in this task (empty outside a request): other log lines may add it."""
+    return _request_id_var.get()
+
+
+def _request_id_from(scope) -> str:
+    for k, v in scope.get("headers") or []:
+        if k == b"x-request-id":
+            cand = v.decode("latin-1", "replace")
+            if _REQUEST_ID_OK.match(cand):
+                return cand
+            break
+    return _uuid.uuid4().hex[:16]
+
+
+class AccessTimingMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        start = _time.perf_counter()
+        status = {"code": 0}
+        rid = _request_id_from(scope)
+        token = _request_id_var.set(rid)
+
+        async def _send(message):
+            if message.get("type") == "http.response.start":
+                status["code"] = message.get("status", 0)
+                message = {**message, "headers": [*(message.get("headers") or []), (b"x-request-id", rid.encode("latin-1"))]}
+            await send(message)
+
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+        try:
+            await self.app(scope, receive, _send)
+        except Exception:
+            ms = (_time.perf_counter() - start) * 1000.0
+            _access_log.error(
+                "%s %s -> 500 unhandled exception in %.0f ms rid=%s", method, path, ms, rid, exc_info=True
+            )
+            raise
+        finally:
+            _request_id_var.reset(token)
+        ms = (_time.perf_counter() - start) * 1000.0
+        level = _logging.WARNING if ms >= SLOW_REQUEST_SECONDS * 1000 else _logging.INFO
+        _access_log.log(level, "%s %s -> %s in %.0f ms rid=%s", method, path, status["code"], ms, rid)

@@ -1,5 +1,5 @@
 {
- "_about": "ORW-508 ratchet. Over 200 seeded casts (seeds 1000 + 7919 i) of 15: the measured value is today's; a field that gets worse than its ceiling fails. A fix lowers the ceiling in the same PR. distinguishingMark counts named marks only (none notable is the plain majority by design). Shot cards and portrait prompts: PR 2821. ORW-995: hometown and hometown.state were re-pinned on purpose to the census frequency (a fifth of all residents live in the 37 biggest cities and 15.7% in California, so those repeat more than the old flattened draw: hometown top share 2.1% to 3.1%, top state 11.0% to 15.4%); phys.style moved by 2 distinct and 0.1 shared-consecutive because the style deal reads the hometown. ORW-480 re-pinned four ceilings on purpose: the job deal now caps the casting-director sector and job head noun per cast, so the most common job (cashier, the most common US job) is in 22.5% of casts (vocation castPresenceMax 0.195 to 0.23, inside its 25% target) and phys.style lost 2 distinct (the style deal reads the job); voice energy and humor are now spread inside a cast (at most 4 of 15 on one value, where warm energy reached 10 of 15), so with only five values nearly every cast holds all five and consecutive casts share more (energy 3.98 to 4.75, humor 4.67 to 4.85).",
+ "_about": "ORW-508 ratchet. Over 200 seeded casts (seeds 1000 + 7919 i) of 15: the measured value is today's; a field that gets worse than its ceiling fails. A fix lowers the ceiling in the same PR. distinguishingMark counts named marks only (none notable is the plain majority by design). Shot cards and portrait prompts: PR 2821. ORW-995: hometown and hometown.state were re-pinned on purpose to the census frequency (a fifth of all residents live in the 37 biggest cities and 15.7% in California, so those repeat more than the old flattened draw: hometown top share 2.1% to 3.1%, top state 11.0% to 15.4%); phys.style moved by 2 distinct and 0.1 shared-consecutive because the style deal reads the hometown. ORW-480 re-pinned four ceilings on purpose: the job deal now caps the casting-director sector and job head noun per cast, so the most common job (cashier, the most common US job) is in 22.5% of casts (vocation castPresenceMax 0.195 to 0.23, inside its 25% target) and phys.style lost 2 distinct (the style deal reads the job); voice energy and humor are now spread inside a cast (at most 4 of 15 on one value, where warm energy reached 10 of 15), so with only five values nearly every cast holds all five and consecutive casts share more (energy 3.98 to 4.75, humor 4.67 to 4.85). ORW-533 re-pinned three ceilings on purpose: jobs are dealt at the labour market's own frequency (JOB_FLATTEN 0.4 to 1; rare jobs under 50,000 workers fall from 18.4% to 3.2% of draws, the real share is 3.0%), and the recent-seasons memory, not a flattened weight, keeps a job from coming back (tests/unit/jobRealism533.test.ts holds seasons played in a row to no shared job between consecutive casts and the top job in at most 16% of casts). These seeded casts have no memory, like a first season, so the common jobs repeat as they do in life: vocation 418 to 316 distinct, top job in 61.5% of casts (fast-food cook and retail salesperson are about 4% of draws each). hometown.state moved by 0.24 points of top share because the hometown acceptance reads the job. ORW-563: phys.style castPresenceMax 0.105 to 0.12 (ceiling 0.11 to 0.125, inside its 0.25 target) on purpose: a family tied to one world (healthcare off-shift) is now dealt rarely outside it, so the look deal moved and the most common style text is in 24 of 200 casts instead of 21. ORW-1423: bornAbroad.place is new (its before is its first measurement); like vocation, its target is its ceiling, because the mix follows the sourced ACS birth places (Mexico leads, as it does among US immigrants).",
  "casts": 200,
  "fields": {
   "name.given": {
@@ -54,11 +54,11 @@
   },
   "vocation": {
    "measured": {
-    "distinct": 418,
-    "topShare": 0.014,
-    "castPresenceMax": 0.19,
+    "distinct": 316,
+    "topShare": 0.041,
+    "castPresenceMax": 0.615,
     "castPresenceMean": 0.035,
-    "sharedConsecutive": 0.86
+    "sharedConsecutive": 2.83
    },
    "before": {
     "distinct": 124,
@@ -66,15 +66,15 @@
     "castPresenceMax": 0.175,
     "sharedConsecutive": 1.54
    },
-   "floorDistinct": 418,
-   "maxTopShare": 0.015,
-   "maxCastPresence": 0.23,
-   "maxSharedConsecutive": 0.91,
+   "floorDistinct": 316,
+   "maxTopShare": 0.042,
+   "maxCastPresence": 0.62,
+   "maxSharedConsecutive": 2.87,
    "target": {
-    "distinct": 430,
-    "topShare": 0.02,
-    "castPresenceMax": 0.25,
-    "sharedConsecutive": 1.0
+    "distinct": 316,
+    "topShare": 0.042,
+    "castPresenceMax": 0.62,
+    "sharedConsecutive": 2.87
    }
   },
   "hometown": {
@@ -105,7 +105,7 @@
   "hometown.state": {
    "measured": {
     "distinct": 51,
-    "topShare": 0.1543,
+    "topShare": 0.1567,
     "castPresenceMax": 0.955,
     "castPresenceMean": 0.24,
     "sharedConsecutive": 4.7
@@ -117,7 +117,7 @@
     "sharedConsecutive": 3.94
    },
    "floorDistinct": 51,
-   "maxTopShare": 0.1553,
+   "maxTopShare": 0.158,
    "maxCastPresence": 0.96,
    "maxSharedConsecutive": 4.75,
    "target": {
@@ -674,7 +674,7 @@
    "measured": {
     "distinct": 358,
     "topShare": 0.007,
-    "castPresenceMax": 0.105,
+    "castPresenceMax": 0.12,
     "sharedConsecutive": 0.69
    },
    "before": {
@@ -685,7 +685,7 @@
    },
    "floorDistinct": 356,
    "maxTopShare": 0.008,
-   "maxCastPresence": 0.11,
+   "maxCastPresence": 0.125,
    "maxSharedConsecutive": 0.695,
    "target": {
     "distinct": 360,
@@ -789,10 +789,34 @@
     "castPresenceMax": 0.25,
     "sharedConsecutive": 1.0
    }
+  },
+  "bornAbroad.place": {
+   "measured": {
+    "distinct": 34,
+    "topShare": 0.1863,
+    "castPresenceMax": 0.39,
+    "sharedConsecutive": 0.4
+   },
+   "before": {
+    "distinct": 34,
+    "topShare": 0.1863,
+    "castPresenceMax": 0.39,
+    "sharedConsecutive": 0.4
+   },
+   "floorDistinct": 34,
+   "maxTopShare": 0.1873,
+   "maxCastPresence": 0.395,
+   "maxSharedConsecutive": 0.45,
+   "target": {
+    "distinct": 34,
+    "topShare": 0.1873,
+    "castPresenceMax": 0.395,
+    "sharedConsecutive": 0.45
+   }
   }
  },
  "played": {
-  "_about": "The same measures on UNSEEDED played-season casts (the adapter's preSeedCast with no seed), where the real tables deal names, towns and jobs. The draw is random, so the ceilings carry a wide margin over three 300-cast runs; the seeded rows above keep the floor lists and cannot see these tables.",
+  "_about": "The same measures on UNSEEDED played-season casts (the adapter's preSeedCast with no seed), where the real tables deal names, towns and jobs. The draw is random, so the ceilings carry a wide margin over three 300-cast runs; the seeded rows above keep the floor lists and cannot see these tables. name.given maxCastPresence 0.11 -> 0.13 (ORW-533): 50 runs of 300 unseeded casts, 25 on main and 25 with the jobs change, gave the same spread (mean 0.075 vs 0.077, sd 0.010, max 0.100 vs 0.113); 0.11 sat inside that spread and failed CI at 0.1133. The given name is dealt from birth decade and gender on its own stream, which the job table does not reach. 0.13 is about five sd over the pooled mean.",
   "casts": 300,
   "fields": {
    "name.given": {
@@ -810,7 +834,7 @@
     },
     "floorDistinct": 1500,
     "maxTopShare": 0.008,
-    "maxCastPresence": 0.11,
+    "maxCastPresence": 0.13,
     "maxSharedConsecutive": 0.3
    },
    "name.surname": {
@@ -851,10 +875,10 @@
    },
    "vocation": {
     "measured": {
-     "distinct": 434,
-     "topShare": 0.0171,
-     "castPresenceMax": 0.24,
-     "sharedConsecutive": 0.9
+     "distinct": 350,
+     "topShare": 0.0378,
+     "castPresenceMax": 0.567,
+     "sharedConsecutive": 2.78
     },
     "before": {
      "distinct": 124,
@@ -862,10 +886,10 @@
      "castPresenceMax": 0.175,
      "sharedConsecutive": 1.54
     },
-    "floorDistinct": 380,
-    "maxTopShare": 0.022,
-    "maxCastPresence": 0.3,
-    "maxSharedConsecutive": 1.3
+    "floorDistinct": 310,
+    "maxTopShare": 0.05,
+    "maxCastPresence": 0.68,
+    "maxSharedConsecutive": 3.2
    }
   }
  }

@@ -33,6 +33,24 @@ export function isPrivateTalk(action: string): boolean {
   return spec !== undefined && spec.speech && spec.partners.min >= 1 && (PRIVATE_FAMILIES.has(spec.family) || action === "gossip");
 }
 
+/** Ryne 2026-11-17 (b): how the narrator is told to voice a slip: a manner only, from the scene facts, never what the talk was about. A fixed engine instruction, not talk content. */
+export const WALK_IN_SLIP_NOTE = "tried to play it off and gave themselves away: voice how, in their own manner and from what the scene shows; never say what the talk was about";
+/** Ryne 2026-11-17 (option b): an ordinary spoken talk between two people (a comfort, a debrief, a flirt, a story) is walked in on too, at this seeded rate, so a walk-in alone never proves a strategic talk. */
+export const WALK_IN_ORDINARY_RATE = 0.5;
+/** Is this house-life action an ORDINARY private talk: spoken, with a partner, and not a strategic one? */
+export function isOrdinaryTalk(action: string): boolean {
+  const spec = (HOUSE_LIFE_ACTIONS as Record<string, { speech: boolean; partners: { min: number } } | undefined>)[action as ActionKind];
+  return spec !== undefined && spec.speech && spec.partners.min >= 1 && !isPrivateTalk(action);
+}
+/**
+ * Ryne 2026-11-17 (option b): "people can try to play it off but they also might give themselves away". When the talk WAS strategic, a houseguest who tries to play it off (anyone but the one who pulls the player in) may slip. The chance follows the
+ * PERSON, never the kind of talk or a fixed tell: candor (a person who is open by nature is a poor liar: their archetype and style) and how tied up they are with the other (closeness), on a small floor. An innocent pair has nothing to hide, so it never slips.
+ */
+export function walkInSlipChance(s: WalkInSheet, reaction: WalkInReaction): number {
+  if (reaction === "pulls-the-player-in") return 0;
+  return Math.min(0.8, 0.05 + 0.45 * clamp01(s.candor) + 0.25 * clamp01(s.affinityToOther));
+}
+
 /**
  * The reaction with the highest score for THIS sheet. It depends only on the PEOPLE: the houseguest's candor, how they feel about the player and about the one they are talking to. It deliberately does NOT depend on
  * the kind of talk (an attack, an alliance check-in, gossip): the reaction reaches the player as a manner line, so a kind-dependent reaction would leak the hidden stakes statistically. The weights are plain and named so a

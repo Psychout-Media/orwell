@@ -117,7 +117,7 @@ export const JURY_GRUDGE = { scale: 0.7, max: 0.7 } as const;
  * ORW-943 (Ryne 2026-11-26: "2% of bitter jurors seems honestly kind of low ... it would really depend on the personality of the person"): how much a juror's grudge weighs depends on who the juror is. The multiplier
  * scales the grudge's signed lean (before it is netted against the manner and memory terms) by the juror's voting style, which already comes from their character (`juryMinds.jurorArchetypeFor`): a grudge-holder
  * takes a wrong far harder, a loyalist takes a betrayal personally, a forgiver lets most of it go. ORW-957: the product is NO LONGER held under the manner term (0.48): `ceiling` is only a sanity bound (1.0, a
- * full lean swing) so a deep grudge can out-vote how a juror was treated on the way out. Same rule for every finalist, the player included (parity); the juror is the only input. ASSUMED sizing, pending Ryne: the measured before/after is in the PR.
+ * full lean swing) so a deep grudge can out-vote how a juror was treated on the way out. Same rule for every finalist, the player included (parity); the juror is the only input. Ryne ruled the direction (2026-11-26: a deep grudge may out-vote a kind exit); the sizing is the measured one in #3450 (grudge-changed votes 5.0% to 9.0% over 12 played seasons).
  */
 export const JURY_GRUDGE_PERSONALITY = {
   byArchetype: { "grudge-holder": 3.0, loyalist: 1.8, competitor: 1.0, pragmatist: 0.7, forgiver: 0.3 },

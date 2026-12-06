@@ -334,13 +334,11 @@ def _app():
         proc.kill()
 
 
-@pytest.mark.parametrize("scenario", list(_SCENARIOS.keys()))
-def test_no_duplicate_received_after_reconcile(_app, scenario):
+@pytest.fixture(scope="module")
+def _page(_app):
+    """ORW-1503 (test speed): one Chromium and one loaded page for the module's seven scenarios (each used to boot its own, ~10 s apiece). Every scenario still plants its own
+    DOM (`_plant_dom` empties #chat-history first) and sets its own server log, so none reads another's leftovers."""
     from playwright.sync_api import sync_playwright
-
-    builder, expected_assistant = _SCENARIOS[scenario]
-    hist, plant = builder()
-
     with sync_playwright() as pw:
         try:
             browser = pw.chromium.launch()
@@ -349,10 +347,19 @@ def test_no_duplicate_received_after_reconcile(_app, scenario):
         page = browser.new_page()
         page.goto(_app + "/", wait_until="load", timeout=30000)
         app_ready(page, names=("chatModule", "sessionModule"))
-        page.evaluate("(h) => { window.__serverHistory = h; }", hist)
-        _plant_dom(page, plant)
-        result = page.evaluate(_HARNESS)
+        yield page
         browser.close()
+
+
+@pytest.mark.parametrize("scenario", list(_SCENARIOS.keys()))
+def test_no_duplicate_received_after_reconcile(_page, scenario):
+    builder, expected_assistant = _SCENARIOS[scenario]
+    hist, plant = builder()
+
+    page = _page
+    page.evaluate("(h) => { window.__serverHistory = h; }", hist)
+    _plant_dom(page, plant)
+    result = page.evaluate(_HARNESS)
 
     assert "error" not in result, result.get("error")
 
@@ -378,26 +385,16 @@ def test_no_duplicate_received_after_reconcile(_app, scenario):
     )
 
 
-def test_happy_path_is_zero_churn(_app):
+def test_happy_path_is_zero_churn(_page):
     """The already-converged case must NOT rebuild — proven by a sentinel attribute on the assistant
     bubble that the seq-ordered rebuild (addMessage) would drop. Its survival proves the early-return."""
-    from playwright.sync_api import sync_playwright
-
     builder, _ = _SCENARIOS["happy_zero_churn"]
     hist, plant = builder()
-    with sync_playwright() as pw:
-        try:
-            browser = pw.chromium.launch()
-        except Exception as e:
-            pytest.skip(f"chromium unavailable: {e}")
-        page = browser.new_page()
-        page.goto(_app + "/", wait_until="load", timeout=30000)
-        app_ready(page, names=("chatModule", "sessionModule"))
-        page.evaluate("(h) => { window.__serverHistory = h; }", hist)
-        _plant_dom(page, plant)
-        page.evaluate(_HARNESS)
-        sentinel = page.evaluate(
-            "() => !!document.querySelector('#chat-history .msg-ai[data-churn-sentinel=\"kept\"]')"
-        )
-        browser.close()
+    page = _page
+    page.evaluate("(h) => { window.__serverHistory = h; }", hist)
+    _plant_dom(page, plant)
+    page.evaluate(_HARNESS)
+    sentinel = page.evaluate(
+        "() => !!document.querySelector('#chat-history .msg-ai[data-churn-sentinel=\"kept\"]')"
+    )
     assert sentinel, "the converged happy path rebuilt the DOM (lost the sentinel) — NOT zero-churn"

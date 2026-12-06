@@ -142,7 +142,33 @@ export function counts(state: GameState): DetailCounts {
   };
 }
 
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/**
+ * ORW-1464: a structural walk with an early exit. It answers TRUE only for two plain-JSON trees that are the same in shape, key order and every leaf (a Date, a Map, a NaN or any other value it
+ * cannot prove equal is "not proven"), and the caller then falls back to the original `JSON.stringify` compare, so the pair can never disagree with the original check. What it saves is the two
+ * whole-value strings per call when the values ARE equal (the common case at every commit).
+ */
+export function provenEqual(x: unknown, y: unknown): boolean {
+  if (x === y) return true;
+  if (typeof x !== "object" || typeof y !== "object" || x === null || y === null) return false;
+  if (Array.isArray(x) !== Array.isArray(y)) return false;
+  if (Array.isArray(x)) {
+    const ya = y as unknown[];
+    if (x.length !== ya.length) return false;
+    for (let i = 0; i < x.length; i++) if (!provenEqual(x[i], ya[i])) return false;
+    return true;
+  }
+  const px = Object.getPrototypeOf(x), py = Object.getPrototypeOf(y);
+  if ((px !== Object.prototype && px !== null) || (py !== Object.prototype && py !== null)) return false; // a Date, Map, class instance: leave it to the string compare
+  const xk = Object.keys(x), yk = Object.keys(y);
+  if (xk.length !== yk.length) return false;
+  const xo = x as Record<string, unknown>, yo = y as Record<string, unknown>;
+  for (let i = 0; i < xk.length; i++) {
+    const k = xk[i]!;
+    if (k !== yk[i] || !provenEqual(xo[k], yo[k])) return false;
+  }
+  return true;
+}
+const sameJson = (a: unknown, b: unknown): boolean => provenEqual(a, b) || JSON.stringify(a) === JSON.stringify(b);
 
 /** The PUBLIC deep-profile facets the season-start authoring write-back (#1067) may upgrade off the
  *  seeded floor. Everything else on the static Character stays byte-stable on EVERY path. */

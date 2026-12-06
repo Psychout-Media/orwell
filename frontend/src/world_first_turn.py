@@ -29,9 +29,72 @@ def _bounded(d: dict) -> None:
 
 
 def clear(session_id: Any, owner: Any) -> None:
-    """Forget this owner's snapshot facts and drift marks (called at the start of EVERY turn, so a turn that does not settle never reads the previous turn's). `session_id` is unused, kept for callers."""
+    """Forget this owner's snapshot facts, drift marks and world-block items (called at the start of EVERY turn, so a turn that does not settle never reads the previous turn's)."""
     _FACTS.pop(_okey(owner), None)
     _DRIFT_SEEN.pop(_okey(owner), None)
+    _ITEMS.pop(_okey(owner), None)
+    _BLOCK.pop(_okey(session_id), None)
+
+
+# ---- slice S7 (ORW-1285 / TC-2.8): the world block goes to the narrator as the LAST message -------------------------------------------------------------------------------
+_BLOCK: "dict[str, str]" = {}  # session key -> this turn's world block text (the engine's `worldBlock`), consumed once by the context builder
+_ITEMS: "dict[str, dict]" = {}  # owner key -> this turn's must-voice items (`worldBlockItems`), for the presence check's excused names
+
+
+def stash_block(session_id: Any, owner: Any, mp: Any) -> bool:
+    """Keep this turn's world block from the moment-prompt answer. True when there is one (the turn then frames who is where from the block alone). A missing or blank block CLEARS any earlier one
+    for this session and owner, so a stale block never rides onto a turn whose own prompt had none."""
+    text = mp.get("worldBlock") if isinstance(mp, dict) else None
+    items = mp.get("worldBlockItems") if isinstance(mp, dict) else None
+    if isinstance(text, str) and text.strip():
+        _bounded(_BLOCK)
+        _BLOCK[_okey(session_id)] = text
+        if isinstance(items, dict):
+            _bounded(_ITEMS)
+            _ITEMS[_okey(owner)] = items
+        else:
+            _ITEMS.pop(_okey(owner), None)
+        return True
+    _BLOCK.pop(_okey(session_id), None)
+    _ITEMS.pop(_okey(owner), None)
+    return False
+
+
+def has_block(session_id: Any) -> bool:
+    """Is a world block waiting for this session's context (stashed this turn, not yet consumed)?"""
+    return _okey(session_id) in _BLOCK
+
+
+def pop_block(session_id: Any) -> Optional[str]:
+    """Consume this session's world block (one-shot, like the hard constraints), or None."""
+    return _BLOCK.pop(_okey(session_id), None)
+
+
+def must_voice_items(owner: Any) -> "list[dict]":
+    """This turn's must-voice arrivals and departures as the block listed them: [{name, kind, groupId?, asleep?}] (production items have no name and are left out)."""
+    items = _ITEMS.get(_okey(owner)) or {}
+    return [dict(it) for it in ((items.get("mustVoice") or []) if isinstance(items, dict) else [])
+            if isinstance(it, dict) and it.get("kind") in ("arrival", "departure") and isinstance(it.get("name"), str) and it["name"].strip()]
+
+
+def hoh_room_items(owner: Any) -> "Optional[dict]":
+    """ORW-1286 (R2-3): this turn's HOH-room item from the block, or None: {hoh: the new HOH's name, open: the room is open to the house now, mustVoice: the lines to voice ("open", "letter")}."""
+    items = _ITEMS.get(_okey(owner)) or {}
+    hr = items.get("hohRoom") if isinstance(items, dict) else None
+    if not isinstance(hr, dict) or not isinstance(hr.get("hoh"), str) or not hr["hoh"].strip():
+        return None
+    mv = [t for t in (hr.get("mustVoice") or []) if t in ("open", "letter")] if isinstance(hr.get("mustVoice"), list) else []
+    return {"hoh": hr["hoh"].strip(), "open": hr.get("open") is True, "mustVoice": mv}
+
+
+def must_voice_names(owner: Any) -> "tuple[set, set]":
+    """(arriving, leaving): the names the block told the narrator to voice this turn. An arrival may be written present; a departure is excused only in a sentence that shows the exit."""
+    items = _ITEMS.get(_okey(owner)) or {}
+    arrived, left = set(), set()
+    for it in (items.get("mustVoice") or []) if isinstance(items, dict) else []:
+        if isinstance(it, dict) and isinstance(it.get("name"), str) and it["name"].strip():
+            (arrived if it.get("kind") == "arrival" else left if it.get("kind") == "departure" else set()).add(it["name"].strip())
+    return arrived, left
 
 
 def present_from_facts(present: Any, asleep_ids: Any, facts: Any) -> Any:
@@ -93,10 +156,16 @@ async def settle_for_turn(user: Any, session_id: Any, message_id: Any) -> Option
     t0 = time.monotonic()
     try:
         res = await orwell_engine.settle_world(str(message_id), user=user)
-    except Exception as e:  # failsoft-ok: a failed settle must never stop the turn; the board is read live as without the setting
-        SETTLE_STATS["failed"] += 1
-        logger.warning("[world-first] settleWorld failed (turn carries on without a snapshot): %s", type(e).__name__)
-        return None
+    except Exception as e1:  # failsoft-ok: see below
+        # ORW-1443 (S2): a timeout does not mean the engine did not settle: it may have frozen the picture and answered too late, and would then stay frozen with this turn running on no id. settleWorld is idempotent per
+        # message id (a repeat returns the stored view), so ask once more: the same id comes back when the first call landed, and the world settles now when it did not.
+        logger.warning("[world-first] settleWorld failed once (%s); asking again for the same message", type(e1).__name__)
+        try:
+            res = await orwell_engine.settle_world(str(message_id), user=user)
+        except Exception as e:  # failsoft-ok: a failed settle must never stop the turn; the board is read live as without the setting
+            SETTLE_STATS["failed"] += 1
+            logger.warning("[world-first] settleWorld failed (turn carries on without a snapshot): %s", type(e).__name__)
+            return None
     ms = (time.monotonic() - t0) * 1000.0
     sid = res.get("snapshotId") if isinstance(res, dict) else None
     SETTLE_STATS["ms"] = (SETTLE_STATS["ms"] + [ms])[-200:]

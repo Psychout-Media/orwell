@@ -307,14 +307,20 @@ def _captured_schema_names(monkeypatch, *, enabled: list) -> set:
 def test_game_turn_schema_array_contains_the_enabled_session_optional(monkeypatch):
     names = _captured_schema_names(monkeypatch, enabled=["chat_with_model"])
     assert "chat_with_model" in names
-    # and the pinned game tools still ride along
-    assert "advanceGame" in names and "recordInteraction" in names
+    # and the pinned game tools still ride along (ORW-1297 slice 3: except advanceGame, which world first, on by default, takes from the narrator)
+    assert "advanceGame" not in names and "recordInteraction" in names
 
 
 def test_game_turn_schema_array_omits_the_unopted_optional(monkeypatch):
     names = _captured_schema_names(monkeypatch, enabled=[])
     assert "chat_with_model" not in names
-    assert "advanceGame" in names  # the pinned game surface is unaffected
+    assert "advanceGame" not in names and "recordInteraction" in names  # the pinned game surface is unaffected (ORW-1297 slice 3: advanceGame is the schedule's under world first)
+
+
+def test_game_turn_schema_keeps_advancegame_with_world_first_off(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")
+    names = _captured_schema_names(monkeypatch, enabled=[])
+    assert "advanceGame" in names and "recordInteraction" in names
 
 
 # ── A2 (gate 4): the admin UI says who the opt-ins apply to ───────────────────

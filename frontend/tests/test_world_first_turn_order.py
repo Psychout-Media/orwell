@@ -26,14 +26,16 @@ def _run(coro):
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # ORW-1247: unset is ON now; these cases test the setting off
     monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
     ch._GAME_WAS_ACTIVE.clear()
     ch._SESSION_GAME_FRAMED.clear()
     monkeypatch.setattr(importlib.import_module("src.zero_clocks"), "zero_clocks_on", lambda: False)  # the fixture must not depend on the machine's own setting
+    oe._DEAL_PITCH.clear()  # ORW-1291: another file's reading turn for the same user must not leave `dealPitch` on the fixed request fixture
     wft.clear(SID, OWNER)
     yield
     wft.clear(SID, OWNER)
+    oe._DEAL_PITCH.clear()
 
 
 class Engine:
@@ -396,3 +398,35 @@ def test_every_turn_of_the_owner_clears_the_facts_and_the_cap_evicts_the_oldest(
     d = {str(i): i for i in range(wft._MAX + 1)}
     wft._bounded(d)
     assert len(d) == wft._MAX and "0" not in d and str(wft._MAX) in d
+
+
+# ORW-1443 (S2): a settle that fails once is asked again for the same message; a landed-but-late first call returns the same id.
+def test_on_a_settle_that_fails_once_is_asked_again_and_the_turn_gets_the_id(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    eng = Engine(monkeypatch)
+    real = oe.settle_world
+    calls = []
+
+    async def flaky(message_id, user=None, world_first=True, timeout=None):
+        calls.append(message_id)
+        if len(calls) == 1:
+            await real(message_id, user=user)  # the engine DID settle, the answer was lost (a timeout)
+            raise asyncio.TimeoutError()
+        return await real(message_id, user=user)
+
+    monkeypatch.setattr(oe, "settle_world", flaky, raising=False)
+    before = dict(wft.SETTLE_STATS)
+    _frame(player_msg="hi", world_first_message_id="m7")
+    assert calls == ["m7", "m7"], "one retry, same message id"
+    assert eng.prompt_kwargs[0]["snapshot_id"] == "6:m7" and _sid() == "6:m7"
+    assert wft.SETTLE_STATS["failed"] == before["failed"], "a recovered settle is not a failure"
+
+
+def test_on_a_settle_that_fails_twice_gives_up_after_one_retry(monkeypatch):
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
+    eng = Engine(monkeypatch, settle=False)
+    before = wft.SETTLE_STATS["failed"]
+    _frame(player_msg="hi", world_first_message_id="m8")
+    assert [d for c, d in eng.log if c == "settle_world"] == ["m8", "m8"]
+    assert _sid() is None and eng.prompt_kwargs == [{"world_first": True}]
+    assert wft.SETTLE_STATS["failed"] == before + 1

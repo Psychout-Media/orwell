@@ -2,6 +2,7 @@
 watermark); every portrait records which provider and route made it, in the manifest and the attempt log. Providers are stubbed: no network, no spend."""
 import asyncio
 import importlib
+import pathlib
 import json
 
 import pytest
@@ -169,7 +170,7 @@ def test_a_framed_photo_is_reshot_once_with_the_reason(env, monkeypatch):
 
 def test_the_prompt_closers_forbid_frames_and_borders(tmp_path):
     import re
-    src = open(importlib.import_module("src.orwell_photo_brief").__file__.replace("frontend/src/orwell_photo_brief.py", "src/engine/portraitPrompts.ts")).read()
+    src = (pathlib.Path(__file__).resolve().parents[2] / "src" / "engine" / "portraitPrompts.ts").read_text()  # ORW-1511: from this file's own place, not from a module's __file__
     assert src.count("The picture runs to all four edges") == 3          # press, documentary, minimal
     assert src.count("Clothes are worn the way this person would on an ordinary day") == 3
 

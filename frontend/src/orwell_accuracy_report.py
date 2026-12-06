@@ -7,6 +7,7 @@ service, and leave nothing behind. The app's ``orwell_sync_ledger.accuracy_repor
 from __future__ import annotations
 
 import json
+import re
 import os
 import sys
 from typing import Any, Optional
@@ -23,13 +24,17 @@ UNVOICED_BELT_MARKER = "unvoiced"
 REMOVAL_SITES_COUNTED = (
     "screen_presence_wall", "_confession_guard", "_knowledge_wall_guard",
     "_player_voice_guard", "_screen_role_claims_core", "_emit_guarded_scene (comp-repeat)",
+    "every other guard that calls guard_cuts.record_cut (refusal, fourth-wall, recital, leak-scrub, inline-planning, orphan-continuation, replay-round, replay-prefix, predisplay-withhold, "
+    "predisplay-drop, speaker-turn-seam, aside-screen, headcount-wall, engine-count-wall, wrong-tally-sentence, early-claim-sentence, scene-breaker and the outcome guards)",
 )
-REMOVAL_SITES_NOT_COUNTED = (
-    "_scrub_game_leak", "_scrub_inline_planning_leak", "_orphan_continuation_split", "_replays_shown (replay guard)",
-    "_withhold_leading_refusal", "_strip_fourth_wall", "_strip_leading_recital", "screen_streamed_scene_break",
-    "drop_early_claim_sentences", "screen_headcount_wall", "_pre_emission_outcome_guard", "_turn_seam_apply",
-    "split_at_first_conflict (pre-display withhold)", "_aside_matches (aside screen)",
-)
+REMOVAL_SITES_NOT_COUNTED: tuple = ()  # ORW-1271: every removal site now feeds `sentencesCut` (the six above at their own site, the rest through `guard_cuts.record_cut`)
+
+
+#: ORW-1273 (TC-0.14): the share of engine events in the player's room that must be voiced the same turn; below it the report line says so.
+VOICED_TARGET = 0.95
+#: ORW-1269 (TC-0.10): the contract's targets for the measures that have a number today (decision record 0023, "How we will know it is accurate").
+REDO_MAX_RATE = 0.05          # replies written twice: under 5% of turns
+MIDTALK_TARGET = 1.0          # mid-talk departures voiced with a visible exit and a reason: 100%
 
 
 def strict_count(v: Any) -> int | None:
@@ -89,9 +94,46 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     mismatches = ledger.get("round-text-mismatch", {}).get("cuts", 0)
     ledger_cuts = {r: v for r, v in sorted(ledger.items()) if r != "round-text-mismatch"}
     redo = sum(1 for e in rows if any(b.startswith(REDO_BELTS) for b in _counters(e)))
+    asked = sum(1 for e in rows if "player-rewrite" in _counters(e))   # ORW-1275: the player asked for the reply again; reported, no target, never in the redo rate
     fb = sum(1 for e in rows if any(b.startswith(FALLBACK_LINE_BELT_PREFIXES) for b in _counters(e) + _belts(e)))
     unv = sum(1 for e in rows if any(UNVOICED_BELT_MARKER in b for b in _belts(e)))
+    def _sum(name: str) -> int:
+        return sum(strict_count((e.get("counters") or {}).get(name)) or 0 for e in rows if isinstance(e.get("counters"), dict))
+
+    # ORW-1252 (Ryne 12-03): exits from the player's room the engine handed the narrator, and how many the reply voiced; mid-talk ones (the houseguest was in an active talk) separately, target 100%
+    ex, exu, mt, mtu = _sum("exits-handed"), _sum("exits-unvoiced"), _sum("exits-midtalk"), _sum("exits-midtalk-unvoiced")
+    # ORW-1273 (TC-0.14): arrivals into the player's room the engine handed over and the reply did not voice. With the exits this is the share of engine events in the room voiced the same turn (target 95%).
+    arr, aru = _sum("arrivals-handed"), _sum("arrivals-unvoiced")
+    evh, evu = ex + arr, exu + aru
+    # ORW-1289 (TC-3.1 criterion 4): the reading call's turns, its fallbacks, and the p95 of its latency over the turns that made one (`reading-ms` is that turn's call time)
+    rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
+    rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
     med = median_ttfw_ms(ttfw_path) if ttfw_path else None
+    # ORW-1249 dev season: the one check's results by rule (from the turn rows' counters), the turns that had any, and samples by row id (the row's ts, never text)
+    counted_by: dict[str, int] = {}
+    found_by: dict[str, int] = {}
+    samples: list = []
+    turns_counted = 0
+    for e in rows:
+        cs = e.get("counters") if isinstance(e.get("counters"), dict) else {}
+        hit = []
+        for k, v in cs.items():
+            c = strict_count(v)
+            if not c:
+                continue
+            for prefix, into in (("one-check-counted:", counted_by), ("one-check-found:", found_by)):
+                if str(k).startswith(prefix):
+                    rule = str(k)[len(prefix):]
+                    into[rule] = into.get(rule, 0) + c
+                    hit.append(rule)
+        if hit:
+            turns_counted += 1
+            if len(samples) < SAMPLE_MAX:
+                samples.append({"turnId": e.get("turnId"), "ts": e.get("ts"), "rules": sorted(set(hit))})
+    # the first-word times over this season's own window (the rows' first to last stamp), when the rows carry stamps
+    stamps = [e["ts"] for e in rows if strict_count(e.get("ts")) is not None]
+    win = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60) if (ttfw_path and stamps) else {}
+    whole = ttfw_percentiles(ttfw_path, min(stamps) / 1000.0 - 60, max(stamps) / 1000.0 + 60, field="whole_ms") if (ttfw_path and stamps) else {}  # ORW-1276
     counted, known = len(REMOVAL_SITES_COUNTED), len(REMOVAL_SITES_COUNTED) + len(REMOVAL_SITES_NOT_COUNTED)
     return {"turns": n, "unreadableRows": unreadable,
             "sentencesCut": cuts, "repliesWithCuts": cut_replies, "cutsByGuard": by_guard,
@@ -99,12 +141,44 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "removalSitesCounted": counted, "removalSitesKnown": known,
             "sentencesCutNote": f"counted at {counted} of {known} known removal sites",
             "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),
-            "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None,
-            "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": "not measured",
-            "ttfwMedianMs": med}
+            "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None, "playerRewriteTurns": asked,
+            "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": round((evh - evu) / evh, 3) if evh else "not measured", "voicedGoal": VOICED_TARGET, "voicedUnderGoal": bool(evh and (evh - evu) / evh < VOICED_TARGET),
+            "voicedEventsHanded": evh, "voicedNote": "arrivals and exits only; falling asleep, waking and production releases are not yet counted",
+            "arrivalsHanded": arr, "arrivalsUnvoiced": aru,
+            "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
+            "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,
+            "readingCalls": rcalls, "readingFallbacks": rfb, "readingFallbackRate": round(rfb / rcalls, 3) if rcalls else None,
+            "readingP95Ms": rms[min(len(rms) - 1, int(len(rms) * 0.95))] if rms else None,
+            "ttfwMedianMs": med,
+            "ttfwSeasonP50Ms": win.get("p50"), "ttfwSeasonP95Ms": win.get("p95"), "ttfwSeasonN": win.get("n", 0),
+            "wholeReplySeasonP50Ms": whole.get("p50"), "wholeReplySeasonP90Ms": whole.get("p90"), "wholeReplySeasonN": whole.get("n", 0),
+            "oneCheckCountedByRule": dict(sorted(counted_by.items())), "oneCheckFoundByRule": dict(sorted(found_by.items())),
+            "oneCheckTurnsWithResults": turns_counted, "oneCheckPauseTurns": _sum("one-check-pause"),
+            "oneCheckSamples": samples}
 
 
 _TAIL_BYTES_PER_LINE = 128
+SAMPLE_MAX = 40  # ORW-1249: at most this many sample row ids in a report
+
+
+def ttfw_percentiles(path: str, since_s: float, until_s: float, max_lines: int = 20000, field: str = "ttfw_ms") -> dict:
+    """{"n", "p50", "p90", "p95"} of ``field`` (``ttfw_ms``, or ``whole_ms`` for ORW-1276) over the timing lines stamped inside [since_s, until_s] (epoch seconds). {} when none. Never raises."""
+    try:
+        vals = []
+        for ln in tail_lines(path, max_lines):
+            try:
+                d = json.loads(ln)
+            except Exception:  # failsoft-ok: a torn line is skipped
+                continue
+            v, ts = d.get(field), d.get("ts")
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and isinstance(ts, (int, float)) and since_s <= ts <= until_s:
+                vals.append(int(v))
+        if not vals:
+            return {}
+        vals.sort()
+        return {"n": len(vals), "p50": vals[len(vals) // 2], "p90": vals[min(len(vals) - 1, int(len(vals) * 0.90))], "p95": vals[min(len(vals) - 1, int(len(vals) * 0.95))]}
+    except Exception:  # failsoft-ok: no timing file yet
+        return {}
 
 
 def tail_lines(path: str, max_lines: int) -> "list[bytes]":
@@ -157,26 +231,131 @@ def reports_all(data: Any, ttfw_path: str | None = None) -> list[tuple[str, str,
     return out
 
 
-def format_line(user: str, season: str, r: dict) -> str:
+def missed_targets(r: dict) -> list[str]:
+    """ORW-1269 (TC-0.10): the names of the contract measures this report misses, one short phrase each; empty when every measured one is met. A measure with nothing to measure yet
+    (no events handed, no departures, no turns) is not a miss. Closed-fact contradictions shown and new facts recorded are not here: nothing counts them yet (TC-0.11, TC-0.15)."""
+    out: list[str] = []
+    if r.get("sentencesCut", 0) > 0:
+        out.append("sentences deleted from a shown reply: %d (target 0)" % r["sentencesCut"])
+    if r.get("desyncTurns", 0) > 0:
+        out.append("turns flagged out of sync: %d (target 0)" % r["desyncTurns"])
+    if r.get("voicedUnderGoal"):
+        out.append("engine events voiced the same turn: %s (target %d%%)" % (_pct(r.get("voicedRate")), round(VOICED_TARGET * 100)))
+    mt = r.get("midTalkVoicedRate")
+    if isinstance(mt, (int, float)) and not isinstance(mt, bool) and mt < MIDTALK_TARGET:
+        out.append("mid-talk departures voiced: %s (target 100%%)" % _pct(mt))
+    rr = r.get("redoRate")
+    if isinstance(rr, (int, float)) and not isinstance(rr, bool) and rr >= REDO_MAX_RATE:
+        out.append("replies written twice: %s of turns (target under %d%%)" % (_pct(rr), round(REDO_MAX_RATE * 100)))
+    return out
+
+
+def save_season_files(rows: list, directory: str) -> int:
+    """ORW-1269 (TC-0.10): write each season's report as `<directory>/<user>-<season>.json` (names reduced to letters, digits, dash and underscore); returns how many files were written."""
+    os.makedirs(directory, exist_ok=True)
+    n = 0
+    for user, season, r in rows:
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", "%s-%s" % (user, season or "none"))[:120]
+        tmp = os.path.join(directory, "." + name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"user": user, "season": season, "report": r, "misses": missed_targets(r)}, fh, indent=1)
+        os.replace(tmp, os.path.join(directory, name + ".json"))
+        n += 1
+    return n
+
+
+def _pct(v: Any) -> str:
+    return "%d%%" % round(v * 100) if isinstance(v, (int, float)) and not isinstance(v, bool) else "n/a"
+
+
+def _format_base(user: str, season: str, r: dict) -> str:
     med = "%dms" % r["ttfwMedianMs"] if r["ttfwMedianMs"] is not None else "n/a"
     return ("accuracy %s season %s (%d turns): sentences cut %d (in %d replies; %s), out of sync %d, replies written twice %d, plain-line fallbacks %d, "
-            "engine events not voiced %d (share voiced: not measured), median time to first word %s (all users), unreadable rows %d"
+            "engine events not voiced %d (share voiced: %s, target 95%%%s; %s), exits voiced %s, mid-talk departures %d (voiced %s, target 100%%), median time to first word %s (all users), reading calls %d (fallbacks %s, p95 %s), unreadable rows %d, player-asked rewrites %d (no target)"
             % (user, season or "-", r["turns"], r["sentencesCut"], r["repliesWithCuts"], r["sentencesCutNote"], r["desyncTurns"], r["redoTurns"],
-               r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], med, r["unreadableRows"]))
+               r["fallbackLineTurns"], r["unvoicedEngineEventTurns"], _pct(r["voicedRate"]) if r["voicedRate"] != "not measured" else "not measured",
+               ", BELOW TARGET" if r.get("voicedUnderGoal") else "", r["voicedNote"], _pct(r.get("exitsVoicedRate")), r.get("midTalkDepartures", 0),
+               _pct(r.get("midTalkVoicedRate")), med, r.get("readingCalls", 0), _pct(r.get("readingFallbackRate")),
+               ("%dms" % r["readingP95Ms"]) if r.get("readingP95Ms") is not None else "n/a", r["unreadableRows"], r.get("playerRewriteTurns", 0)))
+
+
+def format_line(user: str, season: str, r: dict) -> str:
+    """The doctor's one line per season. ORW-1276 (TC-0.17) adds the message-to-whole-reply median and p90 (no threshold yet: it is set from the first measured week)."""
+    whole = ("whole reply p50 %dms p90 %dms (%d turns)" % (r["wholeReplySeasonP50Ms"], r["wholeReplySeasonP90Ms"], r["wholeReplySeasonN"])
+             if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
+    return _format_base(user, season, r) + ", " + whole
+
+
+def rows_since(data: Any, since_ms: int = 0) -> list:
+    """ORW-1249 dev season: the ledger keeps the last 200 rows per user, so a long season is read in blocks. Every row stamped after ``since_ms``, each tagged with its user
+    key. The rows are the ledger's own bounded, Vault-free shape (numbers, ids and rule names; no text)."""
+    out = []
+    for user, bucket in (data.items() if isinstance(data, dict) else ()):
+        for e in bucket if isinstance(bucket, list) else ():
+            if isinstance(e, dict) and (strict_count(e.get("ts")) or 0) > since_ms:
+                out.append(dict(e, _user=str(user)))
+    return out
+
+
+def merge_blocks(blocks: list, ttfw_path: str | None = None) -> list[tuple[str, str, dict]]:
+    """The season reports over several ``rows_since`` blocks: rows de-duplicated by (user, ts, turnId), then the ONE report per user and season."""
+    seen, by_user = set(), {}
+    for b in blocks:
+        for e in b if isinstance(b, list) else ():
+            if not isinstance(e, dict):
+                continue
+            k = (e.get("_user"), e.get("ts"), e.get("turnId"))
+            if k in seen:
+                continue
+            seen.add(k)
+            by_user.setdefault(str(e.get("_user")), []).append({x: y for x, y in e.items() if x != "_user"})
+    for rows in by_user.values():
+        rows.sort(key=lambda e: strict_count(e.get("ts")) or 0)
+    return reports_all(by_user, ttfw_path)
 
 
 def main(argv: list[str]) -> int:
     """``<ledger.json> [<ttfw.jsonl>]``: print one line per user and season. Reads only. Exit 1 when the ledger cannot be read as a map or is empty."""
     if len(argv) < 2:
         return 2
+    if len(argv) > 2 and argv[1] == "--merge":  # ORW-1249: --merge <block.json>... [--ttfw <ttfw.jsonl>]: the season report over saved blocks
+        files = [a for a in argv[2:] if not a.startswith("--")]
+        tt = argv[argv.index("--ttfw") + 1] if "--ttfw" in argv and len(argv) > argv.index("--ttfw") + 1 else None
+        files = [f for f in files if f != tt]
+        blocks = []
+        for f in files:
+            with open(f, "r", encoding="utf-8") as fh:
+                blocks.append(json.load(fh))
+        print(json.dumps([{"user": u, "season": s, "report": r} for u, s, r in merge_blocks(blocks, tt)], indent=1))
+        return 0
     ledger = argv[1]
-    ttfw = argv[2] if len(argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(ledger)), "ttfw.jsonl")
+    ttfw = argv[2] if len(argv) > 2 and not argv[2].startswith("--") else os.path.join(os.path.dirname(os.path.abspath(ledger)), "ttfw.jsonl")
     try:
         with open(ledger, "r", encoding="utf-8") as f:
             data = json.load(f)
     except Exception:  # failsoft-ok: the caller prints "unavailable"
         return 1
+    if "--rows-since" in argv:  # ORW-1249: one block of rows (numbers, ids, rule names) for merge_blocks
+        i = argv.index("--rows-since")
+        print(json.dumps(rows_since(data, int(argv[i + 1]) if len(argv) > i + 1 else 0)))
+        return 0
     rows = reports_all(data, ttfw)
+    if "--save" in argv:  # ORW-1269: --save <dir>: one file per user and season, `<dir>/<user>-<season>.json`, numbers and row ids only; written whole by rename, so a reader never sees half a file
+        i = argv.index("--save")
+        if len(argv) <= i + 1:
+            return 2
+        return 0 if save_season_files(rows, argv[i + 1]) or not rows else 1
+    if "--misses" in argv:  # ORW-1269: one line per season that misses a target, `MISS <user> season <s>: <a>; <b>`; exit 3 when any, 0 when none, 1 when there is nothing to read
+        missed = False
+        for user, season, r in rows:
+            m = missed_targets(r)
+            if m:
+                missed = True
+                print("MISS %s season %s: %s" % (user, season or "-", "; ".join(m)))
+        return 3 if missed else (0 if rows else 1)
+    if "--json" in argv:  # ORW-1249: the whole report per user and season, numbers and row ids only
+        print(json.dumps([{"user": u, "season": s, "report": r} for u, s, r in rows], indent=1))
+        return 0 if rows else 1
     for user, season, r in rows:
         print(format_line(user, season, r))
     return 0 if rows else 1

@@ -12,7 +12,9 @@ from collections import Counter
 
 def flakes(stats: dict) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
     """(flaky, still_red) from a terminal reporter's stats: [(nodeid, reruns)]. Flaky = rerun at least once, then passed; still red = rerun, then failed."""
-    reruns = Counter(r.nodeid for r in stats.get("rerun", []))
+    # A test marked `expected_rerun` fails its first attempt ON PURPOSE to prove the rerun machinery (test_orw867_rerun_gets_a_fresh_stack); it is not a flake.
+    expected = {r.nodeid for key in ("rerun", "passed", "failed", "error") for r in stats.get(key, []) if "expected_rerun" in (getattr(r, "keywords", None) or {})}
+    reruns = Counter(r.nodeid for r in stats.get("rerun", []) if r.nodeid not in expected)
     passed = {r.nodeid for r in stats.get("passed", []) if getattr(r, "when", "call") == "call"}
     failed = {r.nodeid for key in ("failed", "error") for r in stats.get(key, [])}
     flaky = sorted((n, c) for n, c in reruns.items() if n in passed and n not in failed)

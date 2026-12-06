@@ -104,4 +104,19 @@ describe("the Vault Wall (hidden-state sentinels)", () => {
     expect(b1.text).not.toContain("a rumor that reached you"); // the Diary Room is not a pathway
     for (const x of [EV, EL, CF, DR]) expect(JSON.stringify(b1)).not.toContain(x);
   });
+
+  // ORW-1330 (TC-7.6) acceptance 2: OPEN THREADS never carries the generic rumor line, even when something reached the player through a real pathway since the last day close.
+  it("never carries the generic rumor line, even when a fact reached the player by an in-game pathway", () => {
+    const sb = buildSandbox(42);
+    const g = new GameSessionAdapter();
+    g.setPlayerKnowledgeReader(() => [{ id: "k1", content: "something someone told the player", subject: "x", factId: "f1", pathway: "told" as never }]);
+    g.createCharacter({ playerName: "The Player", seed: 42 });
+    g.noteMessage({ messageId: "m-42-1" });
+    const a = (g as unknown as Priv).livingIds().find((id) => id !== PLAYER_ID)!;
+    (g as unknown as Priv).deals.make([PLAYER_ID, a], "safety", "terms", undefined, 1);
+    const b = g.getMomentPrompt({ brief: {} }).showBrief!;
+    expect(b.text).toContain("5. OPEN THREADS");
+    expect(b.text).not.toContain("a rumor that reached you");
+    void sb;
+  });
 });

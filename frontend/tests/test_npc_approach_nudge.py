@@ -50,7 +50,7 @@ def test_approach_nudge_is_wired_into_the_lingering_window():
     # staged finale (#670 added "finale" to _ADVANCE_PHASES for the backstop only; the finale is a
     # one-beat-per-turn reveal, not a lingering window, so an approach there is excluded).
     assert "or _want_approach or _want_reapproach:" in js
-    assert "if _want_approach and _phase in _ADVANCE_PHASES and _phase != \"finale\":" in js
+    assert "if _want_approach and _phase in _ADVANCE_PHASES and _phase != \"finale\"" in js  # ORW-1433: the line also carries the per-turn guardrail cap now; the gate itself is unchanged
     # Reads the GM-only socialInitiatives lever (the same intent the panel used to leak to the player).
     assert "_oe2.social_initiatives(owner)" in js
     assert "await _approach_nudge" not in js  # it is a plain string builder, not a coroutine

@@ -55,12 +55,19 @@ async function play(seed: number, o: { flagOn: boolean; messages: number; stopOn
   return run;
 }
 
+// ORW-985: each seed's played game is its own test over a memo (a seed is a long game; searching several in one test was ~120 s). The aggregate test walks the same seeds in the same order and takes the first
+// that tells the player, exactly as before; seeds past the first hit are never played.
+const SEEDS = [2, 3, 4, 5, 6, 7];
+const memo = new Map<number, Promise<Run>>();
+const seedRun = (seed: number): Promise<Run> => { let p = memo.get(seed); if (!p) { p = play(seed, { flagOn: true, messages: 900, stopOnTold: true }); memo.set(seed, p); } return p; };
+
 describe("ORW-767: a couple is told, through a played game", () => {
+  for (const seed of SEEDS.slice(0, 2)) it(`seed ${seed} plays (stopping at the first couple told to the player)`, async () => { const r = await seedRun(seed); expect(r.seed).toBe(seed); }, 300_000);
   it("houseguests who saw a romance scene hold the pair, and a pair is told to the player as a belief with a source", async () => {
     let found: Run | undefined;
     const tried: string[] = [];
-    for (const seed of [2, 3, 4, 5, 6, 7]) {
-      const r = await play(seed, { flagOn: true, messages: 900, stopOnTold: true });
+    for (const seed of SEEDS) {
+      const r = await seedRun(seed);
       tried.push(`${seed}:${r.coupleBeliefs.length}c/${r.told.length}t`);
       console.log("ORW767 seed", seed, r.coupleBeliefs.length, "couple beliefs;", r.told.length, "told to the player;", r.narratorLines.length, "narrator lines");
       if (r.told.length > 0) { found = r; break; }
@@ -110,7 +117,7 @@ describe("ORW-767: a couple is told, through a played game", () => {
     expect(kept).toBe(r.coupleBeliefs.length);
     expect(sessionCoreSupersetViolation(snap as never, snap as never)).toBeNull();
     expect(coupleFactId(a, b)).toBe(`couple:${t.pair}`);
-  }, 1_800_000);
+  }, 300_000);
 
   it("flag off: nothing is written and nothing is told (the control)", async () => {
     // ORW-1428: seed 2 no longer holds a romance scene in 400 messages, so the first of a few seeds that does is the control
@@ -120,5 +127,5 @@ describe("ORW-767: a couple is told, through a played game", () => {
     expect(r.told).toEqual([]);
     expect(r.narratorLines).toEqual([]);
     expect(r.scenes.length).toBeGreaterThan(0); // positive control: the same played game does hold romance scenes
-  }, 900_000);
+  }, 300_000);
 });

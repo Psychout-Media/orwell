@@ -12,29 +12,25 @@ const ENV_KEY = "ORWELL_GEN_COMPETITIONS";
 describe("G13 — genCompetitionConstants: env-default + sanitization bounds", () => {
   describe("genCompetitionsEnvDefault", () => {
     it.each([
-      // falsy: unset, empty, whitespace
-      [{}, false],
-      [{ [ENV_KEY]: "" }, false],
-      [{ [ENV_KEY]: "   " }, false],
-      // truthy: standard truthy values
+      // ON by default (ORW-748, "if it's built, turn it on"): unset, empty and unknown values leave it on
+      [{}, true],
+      [{ [ENV_KEY]: "" }, true],
+      [{ [ENV_KEY]: "   " }, true],
       [{ [ENV_KEY]: "1" }, true],
       [{ [ENV_KEY]: "true" }, true],
       [{ [ENV_KEY]: "on" }, true],
       [{ [ENV_KEY]: "yes" }, true],
-      // case / whitespace tolerance (trim + lowercase)
-      [{ [ENV_KEY]: " TRUE " }, true],
-      [{ [ENV_KEY]: "On" }, true],
-      [{ [ENV_KEY]: "YES" }, true],
-      [{ [ENV_KEY]: " 1 " }, true],
-      // falsy: explicit off / false / unknown
+      [{ [ENV_KEY]: "garbage" }, true],
+      // off: 0 / false / off, any case, trimmed
       [{ [ENV_KEY]: "0" }, false],
+      [{ [ENV_KEY]: " 0 " }, false],
       [{ [ENV_KEY]: "false" }, false],
+      [{ [ENV_KEY]: "FALSE" }, false],
       [{ [ENV_KEY]: "off" }, false],
-      [{ [ENV_KEY]: "no" }, false],
-      [{ [ENV_KEY]: "2" }, false],
-      [{ [ENV_KEY]: "enabled" }, false],
-      [{ [ENV_KEY]: "y" }, false],
-      [{ [ENV_KEY]: "garbage" }, false],
+      [{ [ENV_KEY]: "OFF" }, false],
+      // the diagnostic all-flags-off profile wins
+      [{ ORWELL_FLAGS_OFF: "1" }, false],
+      [{ ORWELL_FLAGS_OFF: "1", [ENV_KEY]: "1" }, false],
     ])("env=%o => %s", (env, expected) => {
       expect(genCompetitionsEnvDefault(env)).toBe(expected);
     });

@@ -64,14 +64,14 @@ describe("ORW-1159: the conversation tether", () => {
       expect(staysThrough(s, a, 40, seed), `seed ${seed}`).toBe(true);
     }
   });
-  it("the tether expires by itself: after the talk lulls (past the last two replies) the houseguest is free to go", () => {
+  it("the tether expires by itself: after the talk lulls (past the last three replies) the houseguest is free to go", () => {
     let leftSomewhere = 0;
     for (const seed of SEEDS) {
       const { sb, s, npcs } = setup(seed);
       const a = npcs[0]!;
       s.presence.set(a, "kitchen"); s.presenceBase?.set(a, "kitchen");
       sb.session.recordHouseguestMove(a, "living-room");
-      for (const id of ["m2", "m3", "m4"]) sb.session.noteMessage({ messageId: id }); // three more replies with no talk to them
+      for (const id of ["m2", "m3", "m4", "m5"]) sb.session.noteMessage({ messageId: id }); // four more replies with no talk to them
       if (!staysThrough(s, a, 60, seed)) leftSomewhere++;
     }
     expect(leftSomewhere).toBeGreaterThan(0);
@@ -128,5 +128,20 @@ describe("ORW-1160: exits are handed to the narrator", () => {
     sb.session.noteMessage({ messageId: "m2" });
     expect((sb.session.whereabouts()?.sinceSend as { left?: unknown[] } | undefined)?.left).toBeUndefined();
     expect(renderGameContext(sb.session.getGameState())).not.toContain("JUST LEFT");
+  });
+});
+
+describe("ORW-1252: a departure of someone who was in the talk is marked mid-talk (the season report counts these)", () => {
+  type Left = Array<{ id: string; midTalk?: true }>;
+  it("a houseguest tethered at the send is marked midTalk when they leave; one who was not in the talk is not", () => {
+    const { sb, s, npcs } = setup();
+    const [talking, bystander] = [npcs[0]!, npcs[1]!];
+    for (const id of [talking, bystander]) { s.presence.set(id, "living-room"); s.presenceBase?.set(id, "living-room"); }
+    sb.session.noteMessage({ messageId: "m2", withIds: [talking] } as { messageId: string }); // a scene with them: the tether holds them
+    sb.session.noteMessage({ messageId: "m3" }); // the next send: the roster is frozen with the talk held
+    s.presence.set(talking, "kitchen"); s.presence.set(bystander, "kitchen"); // both walk out (as a strong reason would take them)
+    const left = (sb.session.whereabouts()!.sinceSend as { left?: Left }).left!;
+    expect(left.find((l) => l.id === talking)?.midTalk).toBe(true);
+    expect(left.find((l) => l.id === bystander)?.midTalk).toBeUndefined();
   });
 });

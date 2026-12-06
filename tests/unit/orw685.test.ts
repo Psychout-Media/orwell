@@ -67,7 +67,10 @@ describe("through the session: a planted lie, asked about", () => {
       s.resolvePlayerMove({ text: "Who told you that?" });
       const note = p.claimSourceNote!;
       expect(note).toBeTruthy();
-      expect(note).not.toMatch(/isTrue|mislead|intent|claim:|false|lie|mistak|wrong/i);
+      // The note carries the speaker's NAME, and a real given name can hold a leak word ("Julie" holds "lie"): ORW-1471 moved
+      // which names a seed draws, and seed 1..40 then met one. Scan everything in the note except that name, with the same words.
+      const speaker = s.getGameState().house.find((h) => h.id === a)?.name ?? "";
+      expect(speaker ? note.split(speaker).join("") : note).not.toMatch(/isTrue|mislead|intent|claim:|false|lie|mistak|wrong/i);
       if (/does not hold together/.test(note)) {
         slips++;
         expect(p.live.coverSlips).toHaveLength(1);
@@ -124,8 +127,10 @@ describe("the disclosure spin through the session (played game)", () => {
     return { session, npc: npc.id, confided };
   }
   it("a slanted truthful confidence is taken at the spun confidence, the narrator is handed `slants`, and only with the flag on", () => {
-    let slanted = 0;
-    for (let seed = 1; seed <= 40; seed++) {
+    // ORW-1445: the claims are per-seed facts, so the loop stops once BOTH branches have been seen (two slanted seeds, one plain one: seeds 1, 2 and 7 today, about 0.1 s each). It ran all 40 seeds, which took over the 30 s limit
+    // when the full gate loaded the runner. Neither branch is assumed: if either is never reached in 40 seeds the controls below fail.
+    let slanted = 0, plain = 0;
+    for (let seed = 1; seed <= 40 && (slanted < 2 || plain < 1); seed++) {
       const on = started(seed, true);
       const r = on.session.confide(on.npc)!;
       const ev = on.session.disclosureThisBeat(on.npc);
@@ -141,8 +146,9 @@ describe("the disclosure spin through the session (played game)", () => {
         expect(off.session.disclosureThisBeat(off.npc)?.slant).toBeUndefined();
         expect(off.confided[0]?.confidence).toBeCloseTo(0.85, 6);
         expect(JSON.parse(JSON.stringify(off.session.npcVoice(off.npc) ?? {})).slants).toBeUndefined();
-      } else expect(voice).not.toContain("slants");
+      } else { plain++; expect(voice).not.toContain("slants"); }
     }
     expect(slanted).toBeGreaterThan(0); // positive control: the path is reachable
+    expect(plain, "control: a seed that does not slant was also checked").toBeGreaterThan(0);
   });
 });

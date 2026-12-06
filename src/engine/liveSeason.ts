@@ -1,3 +1,4 @@
+import { seasonQuizFacts, quizFactForRound, quizLine } from "./seasonQuiz";
 import type { Agenda } from "./agenda";
 import { termsFromWhy, reasonGoalOf, softStackSigned, type StatedReasonRecord, type GoalPull, type RealReason, type StatedReason, type DecisionKind } from "./agendaDecisions";
 import type { EntityId } from "../domain/ids";
@@ -1071,6 +1072,8 @@ export interface LiveSeasonState {
   desireApproachedAt?: Record<string, number>;
   /** ORW-423 (played games only): the running run of same-purpose approaches to the player (desire, count, last in-game hour); caps lobbying pile-ups. Absent in headless sims => byte-identical. */
   approachStreak?: { desire: string; count: number; lastHour: number };
+  /** ORW-1319 (played games only): how many approaches have reached the player on this game day (the per-day reserve reads it). */
+  approachDay?: { day: number; n: number };
   /** ORW-341 (Vault-class, engine-only): `holder>target` -> the week the holder last PITCHED that target in house life for a pull-them-in goal. The alliance tick counts a target pitched this week a little warmer. */
   pitched?: Record<string, number>;
   /** ORW-1080: houseguest -> their first impression of the player, recorded once when a person starts playing (what they took the player for, and their read then). Engine-only (Vault class); played games. */
@@ -1086,7 +1089,7 @@ export interface LiveSeasonState {
   /** ORW-611 (0172 / 0173; ORWELL_PLAYER_AIMED): the record of a houseguest's goal step AIMED AT the player, so it is felt and answerable like one aimed at an NPC. Append-only (an outcome closes a record, never removes it); ENGINE-ONLY (names the goal kind, never a number or a secret); persisted. `shown` = it surfaced as the approach the player sees; `answered` = the player talked to them or struck a deal after; `ignored` = a hostile one nobody answered (it cost the houseguest's read of the player); `lapsed` = a non-hostile one that faded. */
   aimedAtPlayer?: Array<{ id: string; actor: string; goalId: string; goalKind?: string; step: string; hostile: boolean; day: number; hour: number; status: "open" | "shown" | "answered" | "ignored" | "lapsed"; eventId?: string }>;
   /** ORW-709 (engine-only, persisted, played games only): each houseguest's last approach to the player: the QUESTION it carried (purpose + beat or goal), the week, how many times they have pressed this week (their wish to press rises slowly with it), when it surfaced, and whether the player answered. An asked question is never asked again by the same houseguest (answered or awaiting). Append-only per houseguest: an entry is replaced by a later question, never removed, and `answered` never reverts for the same question. */
-  approachAsked?: Record<string, { q: string; week: number; n: number; shownAt: number; answered?: true }>;
+  approachAsked?: Record<string, { q: string; week: number; n: number; shownAt: number; answered?: true; withdrawn?: true }>; // withdrawn: a world-first waiting approach move was dropped (the asker never came): the question was never put
   /** ORW-1171 (engine-only, persisted, played games only): each time a houseguest let a private alliance or deal slip in front of people not in on it (the engine's discretion call): the tie, who slipped, who learned it, the in-game day and the beat. Append-only. */
   discretionSlips?: Array<{ tie: string; by: string; learnedBy: string[]; day: number; beat: number }>;
   /** ORW-727b (engine-only, persisted, played games only): the houseguest who agreed to a private word or to come over: the room they wait in and the in-game hour the hold lapses. One at a time (a newer ask replaces it). `private` = the room is closed to everyone else while it holds. */
@@ -1350,6 +1353,10 @@ export interface SeasonCtx {
    * ORW-269 - how hard `id` is SEEN to fight in `round` of the current staged comp. Supplied only for a game a person is playing; drawn on a dedicated side stream by the adapter. Omitted => no tally kept
    * (headless sims byte-identical). Observability only: the winner and the drop order are already fixed.
    */
+  /** ORW-655: tell the effort a witness SAW in each round as behaviour on the drop beat (words only, never a number). Absent => no line, byte-identical. ENGINE-ONLY switch. */
+  showCompEffort?: boolean;
+  /** ORW-642: a quiz competition's drop beats ask a question from the season's own public record and give its true answer. Absent => no line, byte-identical. ENGINE-ONLY switch. */
+  seasonQuiz?: boolean;
   compEffortFor?: (id: EntityId, comp: "hoh-competition" | "veto-competition", round: number, playerApproach?: string) => CompEffort;
   /** B29 (ORWELL_TELL_REACTIONS): the holder's small, decaying exploit tilt toward `subject`, whom they saw visibly rattled. Absent => 0, byte-identical. */
   moodTiltFor?: (subject: EntityId, holder: EntityId) => number;
@@ -1409,6 +1416,11 @@ export interface SeasonCtx {
   feelingKeepFor?: (nominee: EntityId, voter: EntityId) => number;
   /** 0180 part 2: the herd's pull on `voter` toward evicting `nominee` (signed), from who they heard is going after each nominee this week. Absent => 0 => byte-identical. */
   herdFor?: (nominee: EntityId, voter: EntityId, fn: readonly [EntityId, EntityId]) => number;
+  /**
+   * ORW-644: the lean of `nominee`'s plea at the ceremony on `voter` (<= 0: toward keeping them; bounded by `DECISION.vote.speechBase`). Read ONLY when the voter is undecided (the two scores within
+   * `DECISION.vote.speechSwing`), so a speech never moves a made-up mind. Absent => 0 => byte-identical. ENGINE-ONLY.
+   */
+  speechTiltFor?: (nominee: EntityId, voter: EntityId) => number;
   /** B4 slice 4: `voter` actually voted `nominee` out - any open assurance they made to `nominee` is broken (resolved + folded by the adapter). */
   assuranceVotedOut?: (voter: EntityId, nominee: EntityId, sealedAmong?: readonly EntityId[]) => void;
   /** ORW-1079: who leads this voter's eviction vote (a puppet-master, else a mentor) and by how much. Absent provider => no term (byte-identical). */
@@ -1879,6 +1891,20 @@ function eliminationContent(dropped: readonly EntityId[], stillInCount: number, 
     : `${dropped.join(", ")} ${verb.many}; ${stillInCount} remain`;
 }
 
+/**
+ * ORW-655 (Ryne 2026-11-18, "4 sounds great"): the effort a witness could SEE this round, as behaviour on the drop beat - who fought it out, who went down without a fight. Words only (no number, no band name);
+ * the effort is the ORW-269 seen-effort draw, so a skilled thrower who hides it simply reads as steady and says nothing. At most two lines, in drop order. Presentation: no rng, no fold; the outcome is already fixed.
+ */
+export function effortLines(dropped: readonly EntityId[], seen: Readonly<Record<EntityId, CompEffort>>): string {
+  const out: string[] = [];
+  for (const id of dropped) {
+    if (out.length >= 2) break;
+    if (seen[id] === "all-out") out.push(`${id} fights it out to the last`);
+    else if (seen[id] === "light") out.push(`${id} goes down without much of a fight, and it looks a little too easy`);
+  }
+  return out.length ? `. ${out.join("; ")}` : "";
+}
+
 function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | null {
   const c = s.competition!;
   // The crowned winner stands alone — crown them.
@@ -1888,13 +1914,16 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
   // (the outcome is already fixed), so we no longer pause to re-ask the player each round (PO review
   // 2026-06-28: the per-round ask was non-binding flavor that only added taps it could never change).
   // The reveals now play out as drama without interrupting the player for a choice that cannot matter.
+  const seenThisRound: Record<EntityId, CompEffort> = {};
   if (ctx.compEffortFor) { // ORW-269: tally what a witness could see this round, for everyone still in (no rng here; the hook owns its side stream)
     if (s.compIntent && !c.playerApproach) c.playerApproach = s.compIntent as "compete" | "throw" | "play-safe";
     const tally = (c.effort ??= {});
     for (const id of c.stillIn) {
       const t = (tally[id] ??= { rounds: 0, hard: 0 });
       t.rounds += 1;
-      if (ctx.compEffortFor(id, c.comp, c.round, c.playerApproach) === "all-out") t.hard += 1;
+      const seen = ctx.compEffortFor(id, c.comp, c.round, c.playerApproach);
+      seenThisRound[id] = seen;
+      if (seen === "all-out") t.hard += 1;
     }
   }
   s.compIntent = undefined; // round 1's committed approach is consumed on the first reveal, then cleared
@@ -1928,6 +1957,9 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
   // clashing with the model's own richer prose for the SAME drop — #1400's precedence rule: authored
   // fiction is never displaced) and the layer is on.
   const wipeout = authored ? undefined : wipeoutContentFor(c, droppedThisRound);
+  const effortSaid = authored || !ctx.showCompEffort ? "" : effortLines(droppedThisRound, seenThisRound); // ORW-655
+  const quizFact = ctx.seasonQuiz && competitionDefFor(s, c)?.format === "quiz" ? quizFactForRound(seasonQuizFacts(s.weekDigests, s.week), s.week, c.round) : undefined; // ORW-642
+  const quizSaid = quizFact ? quizLine(quizFact) : ""; // also after authored fiction: the question and its true answer are the season record, never invented
   // C1 (#1788, P1 fixes — PR #1831 review, both leaks): record the reveal into the season-spanning,
   // monotonic history ONLY when the failure-style text actually RIDES the emitted beat below.
   // INVARIANT: wipeoutHistory ⊆ AIRED reel moments. Two paths previously violated it:
@@ -1952,7 +1984,7 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
     // `comp-elimination` falls through every commit side-effect switch (no fold, no soul inflection, no
     // confessional, no rng) — so a reveal is inert to the game state, keeping the trajectory unchanged.
     beat: "comp-elimination",
-    content: authored ?? (wipeout ? `${template}. ${wipeout}` : template),
+    content: (authored ?? (wipeout ? `${template}. ${wipeout}` : template)) + effortSaid + quizSaid,
     participants: [...droppedThisRound, ...c.stillIn],
   };
   if (!crowning) return dropEvent;
@@ -2638,11 +2670,18 @@ export function voteChoice(
     ctx.herdFor?.(n, voter, fn) ?? 0,
     // 0193 (ORW-623): at four left or fewer, the voter's own "can I beat you?" read. Absent provider => 0 => byte-identical.
     ctx.endgameFor?.(n, voter) ?? 0,
+    // ORW-644: the nominee's plea, filled in below ONLY for an undecided voter (0 here => byte-identical without the hook).
+    0,
     // ORW-1079: the lean toward the leader's pick (a puppet-master's, else a mentor's). Absent => 0 => byte-identical.
     lead !== undefined && leadPick === n ? lead.lean : 0,
   ];
   const v0 = termVals(fn[0]);
   const v1 = termVals(fn[1]);
+  if (ctx.speechTiltFor && Math.abs(sumVals(v0) - sumVals(v1)) <= V.speechSwing) { // ORW-644: only an undecided voter is moved by a speech
+    const at = VOTE_TERM_NAMES.indexOf("speech");
+    v0[at] = ctx.speechTiltFor(fn[0], voter);
+    v1[at] = ctx.speechTiltFor(fn[1], voter);
+  }
   const s0 = sumVals(v0);
   const s1 = sumVals(v1);
   const pick = s0 >= s1 ? fn[0] : fn[1];
@@ -2657,7 +2696,7 @@ export function voteChoice(
 }
 
 /** ORW-305: the vote score's term names, in the order `voteChoice` adds them. */
-export const VOTE_TERM_NAMES = ["threat", "bloc", "pre-show-tie", "campaign", "memory", "mood", "belief", "assurance", "deal", "jury-management", "bond-keep", "hoh-referendum", "agenda", "feeling", "favor", "herd", "endgame", "steer"] as const;
+export const VOTE_TERM_NAMES = ["threat", "bloc", "pre-show-tie", "campaign", "memory", "mood", "belief", "assurance", "deal", "jury-management", "bond-keep", "hoh-referendum", "agenda", "feeling", "favor", "herd", "endgame", "speech", "steer"] as const;
 
 /** Count the eviction votes (NPCs threat-driven; the player's own vote, if any) WITHOUT breaking a tie. */
 function countEvictionVotes(s: LiveSeasonState, ctx: SeasonCtx, playerVote?: EntityId): {

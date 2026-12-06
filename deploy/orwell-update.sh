@@ -44,7 +44,17 @@ BRANCH="${BRANCH:-main}"
 #                                 by the composed Update + Reset tier (orwell-update-reset.sh) so the
 #                                 OOBE reset that follows owns the single final restart.
 REF="${REF:-}"
+# ORW-1459 — CI gate: the default (no REF) update deploys the newest commit on BRANCH whose `ci-gate` check is GREEN, never the bare
+# branch tip. A tip that is running, failed, cancelled or whose state cannot be read is not deployed; the script says which commit and
+# which state, and falls back to the newest green commit among the last ORWELL_CI_GATE_DEPTH (default 15). An unknown state is never
+# green. A deliberate override: `--skip-ci-gate` or ORWELL_UPDATE_SKIP_CI_GATE=1 (operator at the box; logged). REF=<sha|tag> pins as before.
+SKIP_CI_GATE=0; [[ "${ORWELL_UPDATE_SKIP_CI_GATE:-}" == "1" ]] && SKIP_CI_GATE=1
+CI_GATE_PICKED=""; UPDATE_REFUSED=""
 ROLLBACK=0; SET_TOKEN=0; NO_RESTART=0
+# ORW-1475 (Kevin 12-04: "once the game has begun there is plenty of down time ... to do the update quickly"): --gap (or ORWELL_UPDATE_GAP=1) is the GAP update. No "quiet for N minutes"
+# wait. In a running game the swap goes between turns at once (hold new turns, wait for the one in flight, restart, warm, release). A cast being written right now is the one thing
+# that defers it, and it is never cut or restarted: the update waits for the cast to finish. Unlike --force it is honored from an automated caller (it never cuts a turn or a cast).
+GAP=0; [[ "${ORWELL_UPDATE_GAP:-}" == "1" ]] && GAP=1
 # ORW-206 — live-game guard: before the build/restart the updater DEFERS while a player has chatted in the
 # last ORWELL_UPDATE_IDLE_MINUTES (default 30), polling until idle, then runs by itself. ORW-1074: it NEVER gives up and
 # restarts a live game; after ORWELL_UPDATE_MAX_DEFER_MINUTES (default 240) it only ALERTS and keeps waiting. `--force` (or
@@ -66,9 +76,11 @@ for __a in "$@"; do
     --rollback)   ROLLBACK=1 ;;
     --set-token)  SET_TOKEN=1 ;;
     --no-restart) NO_RESTART=1 ;;
+    --gap)        GAP=1 ;;
     --force)      FORCE=1 ;;
     --ignore-hold) export ORWELL_UPDATE_IGNORE_HOLD=1 ;;
     --force-now)  FORCE=1; FORCE_NOW=1 ;;
+    --skip-ci-gate) SKIP_CI_GATE=1 ;;
   esac
 done
 CT_HOSTNAME_SET="${CT_HOSTNAME:+1}"   # explicit override disables the legacy-name fallback
@@ -204,10 +216,11 @@ if command -v pct >/dev/null 2>&1 && ! find_app >/dev/null 2>&1; then
   [[ $NO_RESTART -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--no-restart"
   [[ $FORCE -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--force"
   [[ $FORCE_NOW -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--force-now"
+  [[ ${GAP:-0} -eq 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--gap"
   [[ "${ORWELL_UPDATE_IGNORE_HOLD:-0}" == 1 ]] && FWD_FLAG="${FWD_FLAG:+$FWD_FLAG }--ignore-hold"
   # Live-game guard tunables ride along (digits only, so nothing can inject into the quoted string).
   FWD_LG=""
-  for __k in ORWELL_UPDATE_IDLE_MINUTES ORWELL_UPDATE_MAX_DEFER_MINUTES ORWELL_UPDATE_DEFER_POLL_SECONDS ORWELL_UPDATE_TURN_WAIT_SECONDS ORWELL_UPDATE_WARM_WAIT_SECONDS ORWELL_UPDATE_LOCK_WAIT; do
+  for __k in ORWELL_UPDATE_CAST_ACTIVE_SECONDS ORWELL_UPDATE_IDLE_MINUTES ORWELL_UPDATE_MAX_DEFER_MINUTES ORWELL_UPDATE_DEFER_POLL_SECONDS ORWELL_UPDATE_TURN_WAIT_SECONDS ORWELL_UPDATE_WARM_WAIT_SECONDS ORWELL_UPDATE_LOCK_WAIT; do
     [[ "${!__k:-}" =~ ^[0-9]+$ ]] || continue
     # The wait bounds are capped (24 h): a huge value would make flock fail and be reported as "another update is running".
     case "$__k" in ORWELL_UPDATE_TURN_WAIT_SECONDS|ORWELL_UPDATE_WARM_WAIT_SECONDS|ORWELL_UPDATE_LOCK_WAIT)
@@ -216,7 +229,7 @@ if command -v pct >/dev/null 2>&1 && ! find_app >/dev/null 2>&1; then
     esac
     case "$__k" in ORWELL_UPDATE_TURN_WAIT_SECONDS|ORWELL_UPDATE_WARM_WAIT_SECONDS|ORWELL_UPDATE_LOCK_WAIT) FWD_LG="${FWD_LG} ${__k}='${__v}'" ;; *) FWD_LG="${FWD_LG} ${__k}='${!__k}'" ;; esac
   done
-  FWD_ENV="export ${APP_DIR_EXPLICIT:+APP_DIR='${APP_DIR_EXPLICIT}' }BRANCH='${BRANCH}' REF='${REF}'${FWD_LG}$([[ $FORCE -eq 1 ]] && echo " ORWELL_UPDATE_FORCE_FROM_TTY='1'");"
+  FWD_ENV="export ${APP_DIR_EXPLICIT:+APP_DIR='${APP_DIR_EXPLICIT}' }BRANCH='${BRANCH}' REF='${REF}'$([[ $SKIP_CI_GATE -eq 1 ]] && echo " ORWELL_UPDATE_SKIP_CI_GATE='1'")${FWD_LG}$([[ $FORCE -eq 1 ]] && echo " ORWELL_UPDATE_FORCE_FROM_TTY='1'");"
   if [[ -n "${BASH_SOURCE[0]:-}" && -r "${BASH_SOURCE[0]:-}" ]]; then
     TMP_UPDATE="$(mktemp /tmp/orwell-update-XXXXXX.sh)"
     cp "${BASH_SOURCE[0]}" "$TMP_UPDATE"
@@ -495,6 +508,94 @@ install_frontend_deps() {   # cwd = frontend/
   fi
 }
 
+# ORW-1459 — the CI gate. ci_gate_state <sha> prints green | running | failed:<conclusion> | none | unknown:<why>. Only `green` (the newest
+# `ci-gate` check run on that commit completed with conclusion success) lets a commit deploy; every other word, including an API error or
+# a token that may not read checks (HTTP 403/404), means NOT green. The token goes to curl on stdin (never argv, never printed).
+ci_gate_api() {   # <path> -> the body on stdout; on any HTTP/network failure returns 1 and prints "ERR <what>" instead
+  local tok="${GIT_TOKEN:-}" out rc code body anon=0
+  [[ -n "$tok" ]] || tok="$(sed -n 's/^GIT_TOKEN=//p' "${APP_DIR}/data/.env" 2>/dev/null | tail -1)"
+  [[ -n "$tok" ]] || anon=1          # no token: go anonymous at once (the repo is public)
+  while :; do
+    if [[ $anon -eq 1 ]]; then tok=""; fi
+    out="$( { [[ -z "$tok" ]] || printf 'header = "Authorization: Bearer %s"\n' "$tok"; } | curl -sS -K - --max-time 20 \
+        -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' -w '\n%{http_code}' \
+        "${ORWELL_CI_API:-https://api.github.com}$1" 2>/dev/null)"; rc=$?
+    code="${out##*$'\n'}"; body="${out%$'\n'*}"
+    # A rejected token (401 Bad credentials, or 403) says nothing about the commit: ask again with no token; the public repo answers.
+    if [[ $anon -eq 0 && ( "$code" == "401" || "$code" == "403" ) ]]; then anon=1; continue; fi
+    break
+  done
+  if [[ $rc -eq 0 && "$code" == "200" ]]; then printf '%s' "$body"; return 0; fi
+  if [[ "$code" == "429" || ( "$code" == "403" && "$body" == *[Rr]ate\ limit* ) ]]; then
+    printf 'ERR HTTP %s: the GitHub API rate limit is exhausted (anonymous calls are limited to 60 an hour per address); retry later' "$code"
+  else
+    printf 'ERR HTTP %s (curl rc %s)' "${code:-none}" "$rc"
+  fi
+  return 1
+}
+ci_gate_repo() { printf '%s' "${ORWELL_CI_REPO:-$(git -C "$APP_DIR" remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##')}"; }
+ci_gate_state() {
+  local repo body; repo="$(ci_gate_repo)"
+  [[ -n "$repo" ]] || { echo "unknown:no repository"; return 0; }
+  body="$(ci_gate_api "/repos/${repo}/commits/$1/check-runs?check_name=ci-gate&filter=latest&per_page=10")" \
+    || { echo "unknown:${body#ERR } reading the ci-gate check"; return 0; }
+  printf '%s' "$body" | python3 -c '
+import json, sys
+try:
+    runs = json.load(sys.stdin).get("check_runs") or []
+except Exception:
+    print("unknown:unreadable reply"); sys.exit(0)
+runs = [r for r in runs if r.get("name") == "ci-gate"]
+if not runs:
+    print("none"); sys.exit(0)
+r = max(runs, key=lambda x: (x.get("started_at") or "", x.get("id") or 0))
+if r.get("status") != "completed":
+    print("running")
+elif r.get("conclusion") == "success":
+    print("green")
+else:
+    print("failed:%s" % (r.get("conclusion") or "unknown"))
+' 2>/dev/null || echo "unknown:parser failed"
+}
+# Sets TARGET to the newest green commit on BRANCH, or returns 1 with a plain message naming the tip and its CI state.
+ci_gate_refuse() { UPDATE_REFUSED="refusing to update: $1"; echo "ERROR: ${UPDATE_REFUSED}" >&2; }
+ci_gate_pick() {
+  local repo list sha st tip="" tip_st="" depth="${ORWELL_CI_GATE_DEPTH:-15}" seen=0
+  if [[ -n "${CI_GATE_PICKED:-}" ]]; then   # the early already-live check picked it; do not spend more API calls
+    git -C "$APP_DIR" fetch --depth 1 origin "$CI_GATE_PICKED" || { echo "ERROR: cannot fetch the green commit ${CI_GATE_PICKED}" >&2; return 1; }
+    TARGET="$(git -C "$APP_DIR" rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)"; [[ -n "$TARGET" ]]; return
+  fi
+  repo="$(ci_gate_repo)"
+  if list="$(ci_gate_api "/repos/${repo}/commits?sha=${BRANCH}&per_page=${depth}")"; then
+    list="$(printf '%s' "$list" | python3 -c 'import json,sys
+for c in json.load(sys.stdin): print(c["sha"])' 2>/dev/null)" || list="ERR unreadable reply"
+  fi
+  if [[ -z "$list" || "$list" == ERR* ]]; then
+    ci_gate_refuse "cannot list the recent ${BRANCH} commits to check their CI (${list#ERR }). An unknown CI state is never treated as green. Run with --skip-ci-gate (or ORWELL_UPDATE_SKIP_CI_GATE=1) to override on purpose, or REF=<sha> to pin."
+    return 1
+  fi
+  for sha in $list; do
+    st="$(ci_gate_state "$sha")"
+    if [[ $seen -eq 0 ]]; then tip="$sha"; tip_st="$st"; seen=1; fi
+    echo "==> ci-gate ${sha:0:12}: ${st}"
+    case "$st" in
+      green)
+        if [[ "$sha" != "$tip" ]]; then
+          echo "==> the ${BRANCH} tip ${tip:0:12} is not green (ci-gate: ${tip_st}); deploying the newest green commit ${sha:0:12} instead"
+        fi
+        git -C "$APP_DIR" fetch --depth 1 origin "$sha" || { echo "ERROR: cannot fetch the green commit ${sha}" >&2; return 1; }
+        TARGET="$(git -C "$APP_DIR" rev-parse --verify --quiet 'FETCH_HEAD^{commit}' || true)"
+        [[ -n "$TARGET" ]] || return 1
+        CI_GATE_PICKED="$TARGET"
+        return 0 ;;
+      unknown:*) ci_gate_refuse "cannot verify the CI state of ${sha:0:12} (${st#unknown:}). An unknown CI state is never treated as green. Override on purpose with --skip-ci-gate or ORWELL_UPDATE_SKIP_CI_GATE=1, or pin REF=<sha>."
+                 return 1 ;;
+    esac
+  done
+  ci_gate_refuse "no green ci-gate among the last ${depth} ${BRANCH} commits. The tip ${tip:0:12} has ci-gate state: ${tip_st}. Wait for CI, or override on purpose with --skip-ci-gate / ORWELL_UPDATE_SKIP_CI_GATE=1, or pin REF=<sha>."
+  return 1
+}
+
 # Sets TARGET to what to reset to. `git fetch origin <tag>` lands the ref in FETCH_HEAD ONLY (no local
 # tag is created), so the old `git reset --hard <tag>` exited 128 — resolve what was fetched to a commit
 # SHA and reset to that. Annotated tags peel to their commit; a full SHA is fetched directly. An
@@ -524,8 +625,37 @@ fetch_target() {
     echo "==> REF ${REF} -> ${TARGET}"
   else
     git -C "$APP_DIR" fetch --depth 1 origin "$BRANCH"
-    TARGET="origin/${BRANCH}"
+    if [[ $SKIP_CI_GATE -eq 1 ]]; then
+      echo "WARNING: CI GATE OVERRIDDEN (--skip-ci-gate / ORWELL_UPDATE_SKIP_CI_GATE=1): deploying origin/${BRANCH} ($(git -C "$APP_DIR" rev-parse --short=12 "origin/${BRANCH}" 2>/dev/null || echo '?')) without checking its ci-gate." >&2
+      TARGET="origin/${BRANCH}"
+    else
+      ci_gate_pick || return 1
+    fi
   fi
+}
+
+# ORW-1473: how the target commit relates to what is deployed (the checkout HEAD). Prints one word:
+#   same     the target IS the deployed commit
+#   behind   the target is an ANCESTOR of the deployed commit (the deployed one contains it: an update to it would move prod back)
+#   ahead    the deployed commit is an ancestor of the target (a normal forward update)
+#   unknown  neither (diverged), or the history needed to tell is not in the checkout. Never treated as "behind".
+# The checkout is shallow, so an ancestry question needs both histories deepened first (bounded: ORWELL_UPDATE_ANCESTRY_DEPTH, default 300).
+update_target_relation() {   # $1 = the full target sha
+  local t="$1" h d
+  h="$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" || { echo unknown; return 0; }
+  [[ -n "$t" ]] || { echo unknown; return 0; }
+  [[ "$t" == "$h" ]] && { echo same; return 0; }
+  d="${ORWELL_UPDATE_ANCESTRY_DEPTH:-300}"; [[ "$d" =~ ^[0-9]{1,5}$ ]] || d=300
+  if [[ "$(git -C "$APP_DIR" rev-parse --is-shallow-repository 2>/dev/null)" == "true" ]]; then
+    git -C "$APP_DIR" fetch -q --depth="$d" origin "$h" >/dev/null 2>&1 || true
+    git -C "$APP_DIR" fetch -q --depth="$d" origin "$t" >/dev/null 2>&1 || true
+  elif ! git -C "$APP_DIR" cat-file -e "${t}^{commit}" 2>/dev/null; then
+    git -C "$APP_DIR" fetch -q origin "$t" >/dev/null 2>&1 || true   # a full clone that does not hold the target yet
+  fi
+  if git -C "$APP_DIR" merge-base --is-ancestor "$t" "$h" 2>/dev/null; then echo behind
+  elif git -C "$APP_DIR" merge-base --is-ancestor "$h" "$t" 2>/dev/null; then echo ahead
+  else echo unknown; fi
+  return 0
 }
 
 # ── Release version (decision record 0026): day-numbered version MAJOR.DAY.N, computed HERE from enough real
@@ -1072,7 +1202,7 @@ on_update_exit() {
     ops_run_record "$rrc"   # ORW-1048: written after the revert, so from/to/revert tell what really happened
     exit "$rrc"
   fi
-  ops_progress_fail "update exited with code $rc — see ops-update.log"
+  ops_progress_fail "${UPDATE_REFUSED:-update exited with code $rc — see ops-update.log}"
   ops_run_record "$rc"
 }
 
@@ -1138,11 +1268,42 @@ trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP   # route signals
 # build and nothing to restart: exit 0 before anything is touched. ORW-406: "already at the ref" also needs the
 # restart marker to equal HEAD (the services run it); otherwise carry on, and the restart scope falls back to both.
 if [[ "${__UD_WAITED:-0}" == 1 && $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && $NO_RESTART -eq 0 ]]; then
-  if fetch_target >/dev/null 2>&1 \
-     && [[ "$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" == "$(git -C "$APP_DIR" rev-parse --verify --quiet "${TARGET}^{commit}" 2>/dev/null)" ]] \
-     && [[ "$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" == "$(type update_restarted_sha_read >/dev/null 2>&1 && update_restarted_sha_read)" ]]; then
-    echo "==> the code is already at the requested ref ($(git -C "$APP_DIR" rev-parse --short HEAD)) — a deferred run has nothing to do; not restarting"
-    [[ -z "${__UD_PROGRESS:-}" ]] || ops_progress_done "already up to date"
+  if fetch_target >/dev/null 2>&1; then
+    __ud_head="$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null || true)"
+    __ud_tgt="$(git -C "$APP_DIR" rev-parse --verify --quiet "${TARGET}^{commit}" 2>/dev/null || true)"
+    __ud_ran="$(type update_restarted_sha_read >/dev/null 2>&1 && update_restarted_sha_read || true)"
+    __ud_rel="$(update_target_relation "$__ud_tgt")"
+    # ORW-1473: "a later run did this update" means the deployed commit IS the requested one or CONTAINS it (a newer commit), and the services run it.
+    # Any other deployed commit used to count as "not finished", and the deferred run then moved prod BACK to its own older pin (12-04: dda2215d1 over a54b4385d, a second restart 17 s later).
+    case "$__ud_rel" in
+      same|behind)
+        if [[ -n "$__ud_head" && "$__ud_head" == "$__ud_ran" ]]; then
+          if [[ "$__ud_rel" == same ]]; then
+            echo "==> the code is already at the requested ref (${__ud_head:0:12}) — a deferred run has nothing to do; not restarting"
+          else
+            echo "==> this deferred run asked for ${__ud_tgt:0:12}; a later update already deployed ${__ud_head:0:12}, which contains it (superseded by ${__ud_head:0:12}); nothing was changed and nothing was restarted"
+          fi
+          [[ -z "${__UD_PROGRESS:-}" ]] || ops_progress_done "already up to date"
+          exit 0
+        fi
+        if [[ "$__ud_rel" == behind ]]; then
+          # The newer run checked its code out but the services are not on it yet: finish THAT, never go back to this run's older pin.
+          echo "==> the checkout is at ${__ud_head:0:12}, newer than this run's ${__ud_tgt:0:12}; finishing the update on ${__ud_head:0:12} (never moving back)"
+          REF="$__ud_head"
+        fi ;;
+    esac
+  fi
+fi
+
+# ORW-1459: the CI gate runs BEFORE anything is touched. If the newest green commit is the one already running (and the services run it), there is
+# nothing to deploy and nothing to restart (a restart would cut a live game): exit 0. A refusal is recorded plainly in the status file.
+if [[ $ROLLBACK -eq 0 && $SET_TOKEN -eq 0 && -z "${REF:-}" && $SKIP_CI_GATE -eq 0 ]]; then
+  PHASE="checking the CI state of ${BRANCH}"
+  ci_gate_pick || exit 1
+  if [[ "$CI_GATE_PICKED" == "$(git -C "$APP_DIR" rev-parse HEAD 2>/dev/null)" ]] \
+     && { ! type update_restarted_sha_read >/dev/null 2>&1 || [[ "$CI_GATE_PICKED" == "$(update_restarted_sha_read)" ]]; }; then
+    echo "==> already on the newest green commit (${CI_GATE_PICKED:0:12}); nothing to deploy, not restarting"
+    [[ -z "${__UD_PROGRESS:-}" ]] || ops_progress_done "already on the newest green commit"
     exit 0
   fi
 fi
@@ -1163,6 +1324,20 @@ UPDATE_ARMED=1
 PHASE="fetching the target"
 ops_progress_step 1 "fetching latest code"
 fetch_target
+# ORW-1473: an update never moves prod to an ANCESTOR of what is deployed on its own: going back is --rollback. Two kinds of run may still do it, because a person asked for exactly that
+# commit just now: a pin (REF=<sha>) run at once, and ORWELL_UPDATE_ALLOW_OLDER=1. A run that is not such a request is refused: the follow-main run (it picks the newest GREEN commit, which can be an
+# ancestor), and a pinned run that DEFERRED and woke later (the 12-04 incident; the under-lock check above normally exits it first).
+if [[ $ROLLBACK -eq 0 ]]; then
+  __rel_tgt="$(git -C "$APP_DIR" rev-parse --verify --quiet "${TARGET}^{commit}" 2>/dev/null || true)"
+  if [[ "$(update_target_relation "$__rel_tgt")" == behind ]]; then
+    if [[ "${ORWELL_UPDATE_ALLOW_OLDER:-0}" == 1 || ( -n "$REF" && "${__UD_WAITED:-0}" != 1 ) ]]; then
+      echo "WARNING: moving this install BACK: ${__rel_tgt:0:12} is an ancestor of the deployed $(git -C "$APP_DIR" rev-parse --short=12 HEAD) (an explicit pin or ORWELL_UPDATE_ALLOW_OLDER=1). --rollback is the usual way back." >&2
+    else
+      echo "ERROR: refusing to move this install back: ${__rel_tgt:0:12} is an ancestor of the deployed $(git -C "$APP_DIR" rev-parse --short=12 HEAD). Nothing was changed. To return to the previous build use: orwell-update.sh --rollback; to deploy an older commit on purpose pin it (REF=<sha>) at a terminal, or set ORWELL_UPDATE_ALLOW_OLDER=1." >&2
+      UPDATE_ARMED=0; exit 1   # only the fetch has run
+    fi
+  fi
+fi
 PHASE="planning the release version"
 release_plan "$TARGET" || { UPDATE_ARMED=0; release_cleanup; exit 1; }   # nothing but the fetch has changed yet
 git -C "$APP_DIR" reset --hard "$TARGET"
@@ -1889,11 +2064,28 @@ else
       # The hold is lifted after the restart and warm-up (or by the exit trap on any failure) and expires by itself if this script is killed. The helper may be the older installed
       # copy (a host-pushed first update), which has no hold: then the update runs as before.
       __HOLD_ON=0
+      __cast_db="${UPDATE_LIVE_DB:-${ORWELL_FE_DATA_DIR:-${APP_DIR}/frontend/data}/app.db}"   # the cast marker sits beside the front end's database (cast-activity)
+      # ORW-1475: the build above took minutes; a cast may have started meanwhile. A gap update never swaps under a cast: wait it out BEFORE holding turns (the player is not held while it waits).
+      if [[ ${GAP:-0} -eq 1 ]] && type update_cast_in_progress >/dev/null 2>&1; then
+        while update_cast_in_progress "$__cast_db"; do
+          echo "==> a cast started while this update was built: waiting for it to finish (a cast is never cut by an update)"
+          _update_defer_sleep "$(update_bound "${ORWELL_UPDATE_DEFER_POLL_SECONDS:-15}" 15 300)"
+        done
+      fi
       if [[ $FORCE_NOW -ne 1 ]] && declare -F update_turn_hold_begin >/dev/null; then
         # ORW-490: turn wait + warm-up wait + restart allowance, from the same shared clamp the waits use (the page's HOLD_MAX_WAIT_MS must stay at or above the maximum, 750 s)
         __hold="$(update_hold_seconds 2>/dev/null || echo 450)"
         __HOLD_ON=1
         update_turn_hold_begin "$__hold" || true
+        # A cast that started in the instant before the hold (its marker is touched as the work begins): let the turns through and wait for it, then hold again.
+        if [[ ${GAP:-0} -eq 1 ]] && type update_cast_in_progress >/dev/null 2>&1; then
+          while update_cast_in_progress "$__cast_db"; do
+            echo "==> a cast started as the swap began: releasing the hold and waiting for it to finish"
+            update_turn_hold_end
+            _update_defer_sleep "$(update_bound "${ORWELL_UPDATE_DEFER_POLL_SECONDS:-15}" 15 300)"
+            update_turn_hold_begin "$__hold" || true
+          done
+        fi
       fi
       if [[ $FORCE_NOW -eq 1 ]]; then
         echo "==> --force-now: not waiting for an in-flight turn (a turn may be cut)."

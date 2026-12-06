@@ -84,6 +84,11 @@ def _alert(host: str, kind: str) -> None:
             corrected="credit-breaker")
     except Exception:  # pragma: no cover - failsoft-ok: recorder-self
         pass
+    try:
+        from src import orwell_alert_push
+        orwell_alert_push.alert(host, "credit-exhausted", f"{kind} provider {host} is out of credit (HTTP 402). Calls to it are paused; top up the account.")
+    except Exception:  # pragma: no cover - failsoft-ok: the push is best effort
+        pass
 
 
 def blocked(url_or_host: Any, now: Optional[float] = None) -> bool:

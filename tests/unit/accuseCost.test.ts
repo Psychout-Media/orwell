@@ -61,27 +61,33 @@ describe("a MISS dings the accuser (flag on); a free miss stays free (flag off)"
 });
 
 describe("an honest HIT sometimes sours and sometimes earns respect", () => {
-  it("over many seeds both reactions occur; each is bounded; the same seed gives the same reaction; flag off folds neither", { timeout: 120_000 }, () => { // ORW-985: 120 castings plus a second one per accusable tie: an explicit budget, not the 30 s default
-    let sour = 0, respect = 0, seen = 0;
-    for (let seed = 1; seed <= 120; seed++) { // ORW-132 made pre-show ties rare, so more seeds are needed to see enough accusable ties
-      const g = game(seed); const tie = g.ties[0]; if (!tie) continue;
-      const unaccused = g.save();
-      g.g.setAccuseCostEnabled(true);
-      const before = g.rel.edge(tie.a, PLAYER).trust;
-      expect(g.g.accuseTie(tie.a, tie.b)).toEqual({ landed: true });
-      const after = g.rel.edge(tie.a, PLAYER).trust;
-      expect(Math.abs(after - before)).toBeLessThan(0.6); // bounded
-      const kinds = (g.ledger()[tie.a]?.[PLAYER] ?? []).map((e) => e.kind);
-      if (kinds.includes("scene-conflict")) sour++; else if (kinds.includes("scene-kindness")) respect++;
-      seen++;
-      // same seed => same reaction (a second, independent cast under another sandbox name)
-      const again = game(seed, `accuse-${seed}-again`); again.g.setAccuseCostEnabled(true); again.g.accuseTie(tie.a, tie.b);
-      expect((again.ledger()[tie.a]?.[PLAYER] ?? []).map((e) => e.kind)).toEqual(kinds);
-      // flag off: a hit folds neither reaction
-      const off = game(seed, `accuse-${seed}`, unaccused); off.g.setAccuseCostEnabled(false);
-      expect(off.g.accuseTie(tie.a, tie.b)).toEqual({ landed: true });
-      expect(off.ledger()[tie.a]?.[PLAYER]).toBeUndefined();
-    }
+  // ORW-985: the 120-seed sweep runs in chunks of 20 seeds, one test each (same seeds, same order, same per-seed checks), so no single test carries 240 castings; the tallies are shared and the bounds asserted once after the last chunk.
+  let sour = 0, respect = 0, seen = 0;
+  const CHUNK = 20;
+  for (let lo = 1; lo <= 120; lo += CHUNK) {
+    it(`seeds ${lo}-${lo + CHUNK - 1}: each reaction is bounded; the same seed gives the same reaction; flag off folds neither`, { timeout: 60_000 }, () => {
+      for (let seed = lo; seed < lo + CHUNK; seed++) { // ORW-132 made pre-show ties rare, so more seeds are needed to see enough accusable ties
+        const g = game(seed); const tie = g.ties[0]; if (!tie) continue;
+        const unaccused = g.save();
+        g.g.setAccuseCostEnabled(true);
+        const before = g.rel.edge(tie.a, PLAYER).trust;
+        expect(g.g.accuseTie(tie.a, tie.b)).toEqual({ landed: true });
+        const after = g.rel.edge(tie.a, PLAYER).trust;
+        expect(Math.abs(after - before)).toBeLessThan(0.6); // bounded
+        const kinds = (g.ledger()[tie.a]?.[PLAYER] ?? []).map((e) => e.kind);
+        if (kinds.includes("scene-conflict")) sour++; else if (kinds.includes("scene-kindness")) respect++;
+        seen++;
+        // same seed => same reaction (a second, independent cast under another sandbox name)
+        const again = game(seed, `accuse-${seed}-again`); again.g.setAccuseCostEnabled(true); again.g.accuseTie(tie.a, tie.b);
+        expect((again.ledger()[tie.a]?.[PLAYER] ?? []).map((e) => e.kind)).toEqual(kinds);
+        // flag off: a hit folds neither reaction
+        const off = game(seed, `accuse-${seed}`, unaccused); off.g.setAccuseCostEnabled(false);
+        expect(off.g.accuseTie(tie.a, tie.b)).toEqual({ landed: true });
+        expect(off.ledger()[tie.a]?.[PLAYER]).toBeUndefined();
+      }
+    });
+  }
+  it("over the whole sweep both reactions occur", () => {
     expect(seen).toBeGreaterThan(20);
     expect(sour, "some hits sour").toBeGreaterThan(0);
     expect(respect, "some hits earn respect").toBeGreaterThan(0);

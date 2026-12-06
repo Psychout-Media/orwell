@@ -24,6 +24,8 @@ Dev auto-deploys main, so a new `origin/main` sha is a dev update. `RIG_SLOT=2 s
 report on the board and cards every FAIL the same day. `--once` does a single poll (for a cron line). Each run is capped (`RIG_SPEND_CAP`, default $0.50,
 estimated high from the model-call archive by `spend_guard.py`); a capped run prints `LIVE-SHORT CAPPED` (exit 4).
 
+**Load guard (ORW-879).** A poll is deferred while the 1-minute load average is over the core count (`LOAD_CAP` overrides the cap): `run_short.sh` is not called, so the sha is not marked done and the next poll tries it again. Each deferral is printed and appended to `watch-deferred<suffix>.log`, never to the verdict log. Test: `scripts/live-run/test_dev_watch_load.py`.
+
 The report opens with the header the vault note "Live Run Pass Bar" asks for: build sha and the engine's `/health` flags, the time in UTC and Arizona, the
 model, the spend against the cap, the check table mapped to the bar's T-numbers, and what the short tier does not cover. An older build is run with a ref
 like `main~55` (`run_short.sh main~55`), which is how the known-bad proof below was made.

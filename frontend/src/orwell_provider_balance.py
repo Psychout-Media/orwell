@@ -103,6 +103,11 @@ def _alert(provider: str, balance: float, limit: float) -> None:
             corrected="balance-check")
     except Exception:  # pragma: no cover - failsoft-ok: recorder-self
         pass
+    try:
+        from src import orwell_alert_push
+        orwell_alert_push.alert(provider, "balance-low", f"{provider} balance is ${balance:.2f}, under the ${limit:.2f} warning line. Top up the account.")
+    except Exception:  # pragma: no cover - failsoft-ok: the push is best effort
+        pass
 
 
 async def check_once(now: Optional[float] = None, *, get=None, keys: Optional[dict] = None) -> None:
