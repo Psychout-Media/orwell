@@ -384,7 +384,7 @@ import { floaterRead, type Stats } from "../../engine/season";
 import { ROLES, EVERYONE, roleEvidence, roleRead, isRoleLabel, type RoleLabel, type RoleScene } from "../../engine/socialRoles";
 import {
   newLiveSeason, advance as advanceBeat, applyDecision, autoDecision, recordDealBetrayal, peekCompetition, COMP_INTENTS, deriveNpcCompIntent, GOODBYE_TONES, EXIT_STANCES, SPECTATOR_MODES,
-  firstCeremonyBeatResolved, competitionDefFor,
+  firstCeremonyBeatResolved, competitionDefFor, finaleRevealOrder,
   raiseSpectatorChoice as raiseSpectatorChoiceState, requestSelfEviction as requestSelfEvict, cancelSelfEviction as cancelSelfEvict, applySelfEviction, playerHasLeft,
   advanceClock, longNightRunning, competitionRoundHours, competitionCrownHours, advanceClockPerConversation, advanceClockPerMessage, playerTurnIn, playerRestDeficit, playerNightDeficit, napFactor, npcRestDeficit, isInertBeat, eventBeatHours, spreadClockHours, ceremonyRef, CEREMONY_STEP_TEXT,
   honorWeight, recordWhy, voteChoice, preJuryEvictionCount, jurorsOf, nightBreakPending, markNightGateCrossed, vetoDrawStage, nightHeld, tickPremiereClock, PREMIERE_ENTRY_HOUR, PREMIERE_STEP_HOURS, competitionStagingData, validateCompetitionFiction, competitionPresentation,
@@ -22968,6 +22968,7 @@ export class GameSessionAdapter implements GameSession {
         ...(d.votes !== undefined ? { votes: { ...d.votes } } : {}), // ORW-919: the public count (totals only)
         ...(d.remaining !== undefined ? { remaining: d.remaining } : {}),
         ...(d.part !== undefined ? { part: d.part } : {}),
+        ...(d.juryVotes !== undefined ? { juryVotes: { ...d.juryVotes } } : {}),
       };
     };
     const view: BeatAnnouncementView = {
@@ -24882,7 +24883,7 @@ export class GameSessionAdapter implements GameSession {
       stage: f.stage,
       finalists: f.finalists.map(ref),
       asking,
-      reveals: f.script.revealOrder.slice(0, f.revealIx).map((juror) => ({
+      reveals: finaleRevealOrder(f, this.traitorsFuryEnabled).slice(0, f.revealIx).map((juror) => ({
         juror: ref(juror), votedFor: ref(f.votes![juror]!),
       })),
       // The crowned winner is a PUBLIC fact only once the season is over — null while staging so the

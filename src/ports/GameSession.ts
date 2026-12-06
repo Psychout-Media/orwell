@@ -1790,8 +1790,8 @@ export interface NamedRef {
 /**
  * T0-3 (issue #1778, D1 2026-07-21 owner ruling — the scoped ADR 0003 amendment): the kinds of
  * committed CLOSED-SET ceremony fact the engine broadcasts as a `BeatAnnouncementView` instead of
- * leaving the narration model to report it. Weekly-loop scope (HOH → eviction); finale/twist/
- * battle-back kinds are a follow-up (see `src/engine/beatAnnouncement.ts`'s doc comment).
+ * leaving the narration model to report it. The weekly loop (HOH → eviction) plus the finale's jury
+ * votes and crowned winner (ORW-886); twist/battle-back kinds are a follow-up (see `src/engine/beatAnnouncement.ts`'s doc comment).
  */
 export type BeatAnnouncementKind =
   | "hoh-winner"
@@ -1804,7 +1804,9 @@ export type BeatAnnouncementKind =
   | "eviction-ballot"
   | "eviction-result"
   | "comp-round-result"
-  | "final-hoh-part";
+  | "final-hoh-part"
+  | "jury-vote"
+  | "season-winner";
 
 /**
  * T0-3 — a single Vault-free, engine-authored broadcast fact for a JUST-COMMITTED ceremony beat.
@@ -1837,7 +1839,7 @@ export interface BeatAnnouncementView {
     used?: boolean;
     /** `veto-decision` only, when used: who was saved. */
     saved?: NamedRef;
-    /** `eviction-result` only: the HOH broke a tied vote (never implies an extra "HOH ballot", E12). */
+    /** `eviction-result`: the HOH broke a tied vote (never implies an extra "HOH ballot", E12). `season-winner`: the last juror evicted broke a tied jury. */
     tieBroken?: boolean;
     /** `eviction-result` only (ORW-919): the public count as the host states it - totals only, never a voter (E12). */
     votes?: { evict: number; keep: number };
@@ -1845,6 +1847,8 @@ export interface BeatAnnouncementView {
     remaining?: number;
     /** `final-hoh-part` only (0128): which part of the three-part Final HOH the subject just won (1 or 2). */
     part?: number;
+    /** `season-winner` only (ORW-886): the jury's count, every vote of which has been revealed. */
+    juryVotes?: { winner: number; runnerUp: number };
   };
 }
 

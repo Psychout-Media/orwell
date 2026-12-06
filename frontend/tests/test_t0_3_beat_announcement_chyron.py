@@ -400,3 +400,13 @@ def test_veto_use_speculative_regex_source_pin():
     assert "_VETO_USE_SPECULATIVE_RE" in src
     # Both consumers call the exclusion function (not just define it).
     assert src.count("_veto_use_claim_is_speculative(text)") >= 2
+
+
+# ── ORW-886: the finale's two kinds have their own icon and kicker (not the generic fallback) ── #
+
+def test_orw886_finale_kinds_have_a_chyron_icon_and_kicker():
+    card = _read("static", "js", "orwellDecision.js")
+    icons = card[card.index("const _CHYRON_ICON"):card.index("const _CHYRON_KICKER")]
+    kickers = card[card.index("const _CHYRON_KICKER"):card.index("const _chyronSeen")]
+    for kind in ('"jury-vote"', '"season-winner"'):
+        assert kind in icons and kind in kickers

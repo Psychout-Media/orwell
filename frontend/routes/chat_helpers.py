@@ -7253,8 +7253,8 @@ def _sentence_has_closed_set_claim(text: str) -> bool:
 # re-narration), so these 9 of the 11 `_CLAIM_*_RE` patterns flip from a VERIFY-then-correct detector
 # to a BLUNT hard-drop rail (see `_pre_emission_outcome_guard`'s caller in `src/agent_loop.py`): a
 # match here is dropped UNCONDITIONALLY, never board-verified, regardless of whether the claim would
-# have been correct. `_CLAIM_WINNER_RE` (the finale — an explicit T0-3 follow-up, not yet chyron-
-# covered) and `_CLAIM_PLAYER_EXPULSION_RE` (no ceremony-fact analogue — a player-status guard, not a
+# have been correct. `_CLAIM_WINNER_RE` (the finale winner has its own chyron since ORW-886, but stays
+# checked against the board, ADR 0023) and `_CLAIM_PLAYER_EXPULSION_RE` (no ceremony-fact analogue — a player-status guard, not a
 # ceremony outcome) are DELIBERATELY excluded here; they keep the existing verify-then-correct
 # behavior via `screen_streamed_outcome`/`_narration_claims_outcome` unchanged.
 def _sentence_has_chyron_covered_claim(text: str) -> bool:
