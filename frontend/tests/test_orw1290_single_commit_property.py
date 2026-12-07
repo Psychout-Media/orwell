@@ -14,7 +14,7 @@ ti = importlib.import_module("src.tool_implementations")
 
 ROSTER = {"hg1": "Alpha Stone", "hg2": "Bravo Reed", "hg3": "Charlie Vale"}
 ROOMS = ["kitchen", "living-room", "bedroom-a", "backyard", "hoh-room"]
-KINDS = ["move", "talk", "ask", "pitch", "promise", "listen-in", "interrupt", "advance", "other", "search", "bed", "call-over", "bogus"]
+KINDS = ["move", "talk", "ask", "pitch", "promise", "listen-in", "interrupt", "advance", "other", "search", "bed", "call-over", "confront", "accuse-tie", "bogus"]
 
 
 def _prop(rng):

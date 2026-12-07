@@ -6504,6 +6504,10 @@ async def do_confront(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": "npcId (the confronted houseguest) is required", "exit_code": 1}
     if not fact_id:
         return {"error": "factId (a fact the player has actually learned) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "confront", [npc_id])  # ORW-1541: this message's confrontation is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.confront(npc_id, fact_id, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
@@ -6594,6 +6598,10 @@ async def do_accuse_tie(content: str, owner: Optional[str] = None) -> Dict:
     b_id = (args.get("bId") or args.get("b_id") or "").strip()
     if not a_id or not b_id:
         return {"error": "aId and bId (the two accused houseguests) are both required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "accuseTie", [a_id, b_id])  # ORW-1541: this message's accusation is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.accuse_tie(a_id, b_id, user=owner)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}

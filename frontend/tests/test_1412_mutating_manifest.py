@@ -106,6 +106,8 @@ READ_ONLY_TOOLS = frozenset({
     "resolveOpenLedger", "openLedgerHere",
     # ORW-369: the look-only write-back (wardrobe + onCamera of one houseguest); the status HUD never renders it.
     "recordLookExtras",
+    # ORW-1490: the repair of a dealt season's public card text; the status HUD never renders it.
+    "recordCardRepair",
 })
 
 # `manageSandbox` is the ONE admin tool in the manifest (a sandbox reset / load moves the

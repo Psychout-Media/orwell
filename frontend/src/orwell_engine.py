@@ -1977,6 +1977,11 @@ async def knowledge_scope_manifest(user: str | None = None):
     return await _call("knowledgeScopeManifest", {}, user=user)
 
 
+async def record_card_repair(houseguest_id: str, repairs: list, user: str | None = None) -> dict:
+    """ORW-1490: mend one houseguest's public card text in a dealt season (an empty list asks only for the trait codes)."""
+    return await _call("recordCardRepair", {"houseguestId": houseguest_id, "repairs": repairs}, user=user)
+
+
 async def record_look_extras(houseguest_id: str, look: dict, user: str | None = None) -> dict:
     """ORW-369 (the running-season portrait upgrade): store ONE existing houseguest's ``wardrobe`` (2-3 short
     pieces) and ``onCamera`` line and ``photoHair`` through the look-only engine tool. Merges only those three cleaned fields into the

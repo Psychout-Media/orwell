@@ -2283,6 +2283,12 @@ def _player_means_bed_now(text, user=None) -> bool:
     return bool(_BED_FOLLOWUP_RE.search(re.sub(r"\(\([^)]*\)\)", " ", text, flags=re.DOTALL)))
 
 
+def _woke_before_the_house(status) -> bool:
+    """ORW-1546 - up before the house's wake-up call: the clock's band reads morning, but going back to bed is open (the engine takes `turnIn` there and sleeps to the call)."""
+    return (isinstance(status, dict) and status.get("earlyMorning") is True
+            and str(status.get("timeOfDay") or "").strip().lower() == "morning")
+
+
 def _bedtime_board_allows(status) -> bool:
     """ORW-310 — the board lets the player turn in: a started game, the clock running and in a deep-night
     band, and NO open player pending. (After a turnIn the clock reads morning, so 'already asleep' is the
@@ -2290,7 +2296,7 @@ def _bedtime_board_allows(status) -> bool:
     if not isinstance(status, dict):
         return False
     tod = str(status.get("timeOfDay") or "").strip().lower()
-    if tod not in _BEDTIME_FORCE_TIMES:
+    if tod not in _BEDTIME_FORCE_TIMES and not _woke_before_the_house(status):
         return False
     if status.get("started") is False or status.get("finished") or status.get("seasonOver"):
         return False
@@ -2335,7 +2341,7 @@ def _bedtime_held_note(turn_tool_names, *, player_text, status, user=None):
     if not isinstance(status, dict):
         return None
     tod = str(status.get("timeOfDay") or "").strip().lower()
-    if tod not in _BEDTIME_HELD_TIMES:
+    if tod not in _BEDTIME_HELD_TIMES or _woke_before_the_house(status):
         return None
     if status.get("started") is False or status.get("finished") or status.get("seasonOver"):
         return None
@@ -2353,7 +2359,7 @@ def _bedtime_blocked_note(status) -> Optional[str]:
     if not isinstance(status, dict) or status.get("started") is False:
         return None
     tod = str(status.get("timeOfDay") or "").strip().lower()
-    if tod not in _BEDTIME_FORCE_TIMES or _bedtime_board_allows(status):
+    if (tod not in _BEDTIME_FORCE_TIMES and not _woke_before_the_house(status)) or _bedtime_board_allows(status):
         return None
     pend = status.get("pending")
     kind = (pend.get("kind") or "").strip() if isinstance(pend, dict) else ""
@@ -8174,6 +8180,18 @@ def _oc_time_in_narration(part: str) -> bool:
         return False
 
 
+def _oc_speech_owns(part: str, states) -> bool:
+    """ORW-1530: the sentence's clock talk is inside quoted speech only, and the live `speech-clock` rule judges speech. False on any error: today's screen stands."""
+    try:
+        from src.one_check_rules.speech_clock import owns_speech
+        from src.predisplay_check import _outside_quotes
+        narration = _outside_quotes(part, False)
+        return narration != part and not states(narration) and owns_speech()
+    except Exception as _fs_exc:  # failsoft-ok: unsure means the cut stands
+        _failsoft_note("agent_loop:_oc_speech_owns", _fs_exc)
+        return False
+
+
 def _oc_owns_predisplay() -> bool:
     """ORW-1249: True only when EVERY pre-display fact class is promoted in the check; until then the streaming withhold, redo and drop act as before."""
     try:
@@ -8315,7 +8333,7 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
             _ANN_HELD.pop(owner, None)
         try:
             # ORW-377 (zero clocks in the house): a stated clock time ("6:15", "3am", "quarter past eight") is dropped as a SENTENCE - never the scene. Closed-set only; fail-open.
-            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner) and not (oc_defer and _oc_defers("zero-clock") and _oc_time_in_narration(part)):  # ORW-1208: the casting interview has no house clock to protect; ORW-1249 S6: a promoted rule judges the narrator's own stated time
+            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner) and not (oc_defer and _oc_defers("zero-clock") and _oc_time_in_narration(part)) and not (oc_defer and _oc_speech_owns(part, chat_helpers.sentence_states_zero_clock_time)):  # ORW-1208: the casting interview has no house clock to protect; ORW-1249 S6: a promoted rule judges the narrator's own stated time
                 # ORW-1303 (TC-4.3): the pattern only NOMINATES the sentence; the engine clock answers "does the stated time contradict it?" and only a yes cuts the whole SENTENCE
                 if not await chat_helpers.screen_streamed_zero_clock(owner, part):
                     _guard_cuts.record_cut("zero-clock", part, owner)  # ORW-1208: recorded and counted, never silent
@@ -8362,7 +8380,7 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
                     _guard_cuts.record_cut("house-awake", part, owner)  # ORW-1259
                     continue
             # ORW-355: "It's 8:15 in the morning" while the engine clock reads 4:15am - DROP the false clock before emission.
-            if chat_helpers._sentence_has_in_the_clock_claim(part) and not (oc_defer and _oc_defers("clock-time")):  # ORW-1249 S6
+            if chat_helpers._sentence_has_in_the_clock_claim(part) and not (oc_defer and (_oc_defers("clock-time") or _oc_speech_owns(part, chat_helpers._sentence_has_in_the_clock_claim))):  # ORW-1249 S6, ORW-1530
                 if not await chat_helpers.screen_streamed_clock_time(owner, part):
                     _guard_cuts.record_cut("clock-claim", part, owner)  # ORW-1259
                     continue
