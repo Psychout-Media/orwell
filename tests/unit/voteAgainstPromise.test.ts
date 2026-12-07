@@ -93,10 +93,48 @@ describe("disposePromise: a pledge to vote a houseguest out", () => {
     expect(pledge(session, [ally], target, "other words")).toMatchObject({ outcome: "refused", reason: "duplicate" });
     expect(entries(g)).toHaveLength(1);
   });
-  it("only the player's pledge has this kind: no houseguest rule acts on it", () => {
-    const { g, ally, target } = started();
-    expect(g.recordPromiseTerm({ by: ally, to: PLAYER, what: "evict-vote", subject: target })).toMatchObject({ accepted: false });
+  it("a vow always names who is to go, never the speaker", () => {
+    const { g, ally } = started();
+    expect(g.recordPromiseTerm({ by: ally, to: PLAYER, what: "evict-vote" })).toMatchObject({ accepted: false });
+    expect(g.recordPromiseTerm({ by: ally, to: PLAYER, what: "evict-vote", subject: ally })).toMatchObject({ accepted: false });
     expect(entries(g)).toHaveLength(0);
+  });
+});
+
+describe("ORW-1534: a houseguest's own vow to vote someone out", () => {
+  type B = G & { assuranceBindFor(v: string, fn: [string, string]): string | undefined; gameSeed: number };
+  const vowed = (seed: number) => {
+    const x = started();
+    const g = x.g as unknown as B;
+    g.gameSeed = seed;
+    expect(g.recordPromiseTerm({ by: x.ally, to: PLAYER, what: "evict-vote", subject: x.target })).toMatchObject({ accepted: true });
+    return { ...x, g };
+  };
+  it("is on the record, and across many games their ballot sometimes honours it and sometimes breaks it", () => {
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 60 && seen.size < 2; seed++) {
+      const x = vowed(seed);
+      const first = x.g.assuranceBindFor(x.ally, [x.target, x.other]);
+      expect(x.g.assuranceBindFor(x.ally, [x.target, x.other])).toBe(first); // one verdict, however often it is read
+      expect([x.other, undefined]).toContain(first); // kept spares the other nominee; broken binds nothing
+      seen.add(first === undefined ? "broken" : "kept");
+    }
+    expect([...seen].sort()).toEqual(["broken", "kept"]);
+  });
+  it("binds nothing when the one vowed against is not on the ballot, nor on anyone else's ballot", () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const x = vowed(seed);
+      expect(x.g.assuranceBindFor(x.ally, [x.other, x.away])).toBeUndefined();
+      expect(x.g.assuranceBindFor(x.away, [x.target, x.other])).toBeUndefined();
+    }
+  });
+  it("is folded at the sealed ballot with every voter's share, naming nobody", () => {
+    const x = vowed(7);
+    const voters = [x.ally, x.away];
+    x.g.assuranceVotedOut(x.ally, x.other, voters);
+    x.g.assuranceKeptAtVote(x.ally, x.target, voters);
+    expect(entries(x.g)[0]!.status).toBe("open");
+    expect(lied(x.g, PLAYER)).toEqual([]);
   });
 });
 
