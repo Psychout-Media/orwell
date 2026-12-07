@@ -2428,7 +2428,9 @@ export interface JoinAnswer { moved: "player" | "houseguest" | "none"; zone: str
  */
 export type MoveCause = { category: "routine-personality" | "scheme" | "scarcity" | "show-pacing" | "summoned" | "narrator"; source: string };
 /** What `settleWorld` returns: the id of the frozen snapshot, the game minutes this message cost, and how many deferred room moves it applied first. `reason` only when nothing was frozen (no game, or the message did not opt in). */
-export type SettleWorldView = { snapshotId: string; minutes: number; deferredApplied: number; reason?: "no-game" | "not-opted-in" };
+export type SettleWorldView = { snapshotId: string; minutes: number; deferredApplied: number; reason?: "no-game" | "not-opted-in";
+  /** ORW-1282 (TC-2.5): the last FINISHED game day's engine moves by reason category, for the accuracy report only (counts: no ids, rooms or times; the narrator is never given it). */
+  moveDay?: { day: number; byCategory: Partial<Record<MoveCause["category"], number>>; held: number } };
 /**
  * World first (ORW-1247, slice S9 / TC-2.10): the engine's answer to the player calling a houseguest who is in another room. `cue` is a fixed public phrase (what the player could see or hear); `lead` is present only
  * when the player watched the houseguest head somewhere this turn or last and the call was declined. The same room is the zones rule's, not this one: the method returns null there.
