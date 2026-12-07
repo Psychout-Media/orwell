@@ -88,6 +88,7 @@ import { askRoll } from "../../engine/askAround";
 import { whereaboutsAnswer } from "../../engine/askAnswer";
 import { noteToldLead, resolveToldLeads, recentWrongLeads } from "../../engine/toldLeads";
 import { heldApproachReaction, heldSheetOf } from "../../engine/heldApproach";
+import { allowedHeldVoicing, chooseHeldVoicing, heldUrgency, heldVoicingSheet, type HeldVoicing } from "../../engine/heldVoicing";
 import { isPrivateTalk, isOrdinaryTalk, walkInReaction, walkInSlipChance, walkInLine, WALK_IN_MAX_HOURS, WALK_IN_DONE_CAP, WALK_IN_ORDINARY_RATE, WALK_IN_SLIP_NOTE, type WalkInReaction } from "../../engine/walkIn";
 import type { OffscreenScene } from "../../engine/offscreen";
 import type { TimeOfDay as LifeTimeOfDay } from "../../engine/timeOfDay";
@@ -1566,7 +1567,7 @@ export class GameSessionAdapter implements GameSession {
   /** The last two snapshots (`turnFacts` reads them). */
   private facts: TurnFactsView[] = [];
   /** Engine moves into or out of the player's room that came due after the freeze; the next `settleWorld` applies them first. At most one per houseguest (a later move supersedes, logged). */
-  private deferredRoomMoves: Array<{ id: EntityId; to: Room; cause: MoveCause; queuedAt: string; from: Room | undefined; bare?: boolean; promised?: true; age?: number; queuedMin?: number; late?: true }> = [];
+  private deferredRoomMoves: Array<{ id: EntityId; to: Room; cause: MoveCause; queuedAt: string; from: Room | undefined; bare?: boolean; promised?: true; age?: number; queuedMin?: number; late?: true; voice?: HeldVoicing; told?: { msg: string; how: HeldVoicing } }> = [];
   /** ORW-1421: the deferred-move ledger (memory-only, Vault-free: counts, minutes and fixed reason codes). */
   private deferredStats: DeferredMoveLedger = { queued: 0, fired: 0, retried: 0, expired: 0, dropped: 0, droppedByReason: {}, waitMinutesTotal: 0, waitMinutesMax: 0, presenceMismatches: 0 };
   /** ORW-1421: the counts and waits of moves that lost a conflict (a moves-held-and-retried ledger for the health view). Never a name, a room or a reason beyond the fixed codes. */
@@ -1699,6 +1700,35 @@ export class GameSessionAdapter implements GameSession {
     if (this.live.interruption?.npc === id) delete this.live.interruption;
     if (this.live.talkAsk?.npc === id) delete this.live.talkAsk;
   }
+  /**
+   * ORW-1519: how a held approach, or a held answer to the player's call, will show: chosen once, at the first hold, from the houseguest's own sheet, how close they are to the player and how urgent it is (read before an
+   * approach's question is withdrawn). A keyed side stream: no shared draw. Hidden: only the manner ever reaches the narrator.
+   */
+  private heldVoicingFor(d: GameSessionAdapter["deferredRoomMoves"][number]): HeldVoicing {
+    const live = this.live!;
+    const character = this.agendaCharacterOf(d.id);
+    const edge = this.rel.edge(d.id, PLAYER);
+    const ask = live.approachAsked?.[d.id];
+    const urgency = heldUrgency({ called: d.promised === true, asked: d.cause.source === "approach" && ask !== undefined && ask.answered !== true && ask.withdrawn !== true, privateWord: live.talkAsk?.npc === d.id, onTheBlock: ((live.nominees ?? []) as readonly string[]).includes(d.id) });
+    const roll = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:held-voicing:${d.id}:${live.week}:${d.queuedMin ?? ""}:${d.cause.source}`)).next();
+    return chooseHeldVoicing(heldVoicingSheet({ archetype: character?.archetype, strategyStyle: character?.strategyStyle, closeness: (edge.trust + edge.affinity) / 2, urgency }), roll);
+  }
+  /** ORW-1519: after the settle's picture is taken, mark (once per hold) the held houseguests whose manner shows in this message. A called one is listed even in silence, so the narrator neither brings them in nor says they refused. */
+  private tellHeld(messageId: string): void {
+    const mine = this.house ? (this.presence?.get(this.house.player.id) as Room | undefined) : undefined;
+    if (mine === undefined) return;
+    const away = this.notInHouseNow();
+    const awake = this.awakeNow();
+    const hold = this.talkHoldNow();
+    for (const d of this.deferredRoomMoves) {
+      if (d.voice === undefined || d.told !== undefined) continue;
+      const theirs = this.presence!.get(d.id) as Room | undefined;
+      if (theirs === undefined || theirs === mine) continue;
+      const how = allowedHeldVoicing(d.voice, { awake: !awake || awake.has(d.id), here: !away?.has(d.id), playerReachable: mine !== "diary-room", visible: areVisible(mine, theirs), adjacent: areAdjacent(mine, theirs), privateTalk: hold?.private === true && hold.npc !== d.id });
+      if (how === "silent" && d.promised !== true) continue; // an unasked approach that cannot show waits for a message where it can
+      d.told = { msg: messageId, how };
+    }
+  }
   /** A waiting move is dropped (logged with a reason code, never reported) when its houseguest is gone, asleep, in a talk the engine holds, already there, or was moved by someone else since it was queued. */
   private flushDeferredRoomMoves(final = false): EntityId[] {
     const moved: EntityId[] = [];
@@ -1712,14 +1742,16 @@ export class GameSessionAdapter implements GameSession {
     const hold = this.talkHoldNow();
     const drop = (d: GameSessionAdapter["deferredRoomMoves"][number], why: string): void => {
       // ORW-1421 (resiliency plan 3.10, ruling a): a move that lost a conflict is deferred, not dropped. A rule that can pass again (asleep, held in a talk, a private talk's room, the room's rate,
-      // the player out of reach) holds the move for a retry at the next settle, up to DEFERRED_MOVE_EXPIRY_SETTLES. A stale reason (gone, moved since, already there) is a real drop, and a promised
-      // summons is never retried (its retraction has been told). A turn that did not opt in (final) applies or drops: nothing waits on a settle that is not coming.
+      // the player out of reach) holds the move for a retry at the next settle, up to DEFERRED_MOVE_EXPIRY_SETTLES. A stale reason (gone, moved since, already there) is a real drop. A turn that did not opt in (final) applies or drops: nothing waits on a settle that is not coming.
+      // ORW-1519: a held approach or promised summons shows in the houseguest's own manner (silence, a hint, telling the player), so a summons held up by a talk or by the player being out of reach is retried too
+      // and arrives late; it is retracted only when it can no longer happen (they turned in or left, or the bound is reached).
       // ORW-1518: an approach IS retried now, but only as a plain arrival: its question, interruption and private-word request were handed to the turn it was raised in, so they are withdrawn the moment the move is
-      // first held (never left standing for a late arrival to land with), and the move keeps `late`. A promised summons is still NEVER retried: the player was told "they are coming", the world block of this settle
-      // tells them "not after all" (the retraction), and a later arrival would contradict that told line; the player can call again. Both ends are pinned by tests/unit/deferredLedger1518.test.ts.
-      if (!final && DEFERRED_RETRYABLE.has(why) && d.promised !== true) {
+      // first held (never left standing for a late arrival to land with), and the move keeps `late`.
+      // A retracted summons is never retried. Pinned by tests/unit/deferredLedger1518.test.ts and heldVoicing1519.test.ts.
+      if (!final && DEFERRED_RETRYABLE.has(why) && !(d.promised === true && why === "asleep")) {
         const age = d.age ?? 0;
         if (age < DEFERRED_MOVE_EXPIRY_SETTLES) {
+          if (d.voice === undefined && (d.cause.source === "approach" || d.promised === true)) d.voice = this.heldVoicingFor(d);
           d.age = age + 1; if (d.cause.source === "approach") { this.withdrawApproach(d.id); d.late = true; }
           this.deferredRoomMoves.push(d); this.deferredStats.retried++; console.warn(`[world-first] waiting move held again: ${why} (${d.cause.source}, wait ${d.age})`); return;
         }
@@ -2002,6 +2034,7 @@ export class GameSessionAdapter implements GameSession {
     this.pendingProduction = [];
     for (const m of mustVoice) { if (m.kind === "production") continue; const here = this.presence.get(m.id) === room; if ((m.kind === "arrival") !== here) { this.deferredStats.presenceMismatches++; console.warn("[world-first] presence mismatch: a must-voice item disagrees with the record"); } } // ORW-1421 (4): what the player is told must match the one occupancy record
     const snap = this.buildSnapshot(id, mustVoice);
+    this.tellHeld(id);
     const hr = this.hohRoomShow;
     if (hr) { // ORW-1286 (R2-3): the crown's lines go to this settle once; the open window stays until its hour passes
       const open = hr.until > this.absHour();
@@ -2032,7 +2065,7 @@ export class GameSessionAdapter implements GameSession {
     console.warn("[world-first] summon retracted: the promised arrival failed");
   }
   /** S9: a houseguest with a summons that has not been applied: an idle engine move of theirs waits. */
-  private summonHeld(id: EntityId): boolean { return this.summonPending.some((p) => p.id === id && this.playerTurnNo - p.turn <= SUMMON_HOLD_TURNS); }
+  private summonHeld(id: EntityId): boolean { return this.summonPending.some((p) => p.id === id && this.playerTurnNo - p.turn <= SUMMON_HOLD_TURNS) || this.deferredRoomMoves.some((d) => d.id === id && d.promised === true && d.age !== undefined); }
   /** S9: move the summons due now into the waiting moves (`messageId` null: all of them, a turn that did not opt in). A summons replaces any idle waiting move of the houseguest; it goes to where the player is at the flush. */
   private promoteSummons(messageId: string | null): void {
     if (this.summonPending.length === 0) return;
@@ -2080,6 +2113,7 @@ export class GameSessionAdapter implements GameSession {
       const room = this.leadRoomFor(id, mine);
       if (room !== undefined) out.lead = { roomName: this.roomRefOf(room) };
     }
+    if (verdict.outcome === "not-coming") this.deferredRoomMoves = this.deferredRoomMoves.filter((d) => !(d.id === id && d.promised === true)); // ORW-1519: a held earlier call must not arrive after this answer
     const calledAt = this.inGameAbsHour();
     if (verdict.outcome !== "not-coming") { this.summonPending.push({ id, messageId: msg, due: verdict.outcome === "comes" ? "this" : "next", turn: this.playerTurnNo, ...(calledAt !== undefined ? { readyAtMinute: Math.round(calledAt * 60) + walkMinutes(theirs, mine) } : {}) }); delete this.live.talkHold?.joined?.[id]; } // ORW-1523: called by the player, they are no longer giving the talk room
     this.summonAnswers = [...this.summonAnswers, { messageId: msg, id, outcome: out }].slice(-2);
@@ -11820,7 +11854,7 @@ export class GameSessionAdapter implements GameSession {
       ...((): { alone?: true } => { const h = this.live?.playedGame === true ? this.talkHoldNow() : null; return h && h.private && h.npc === PLAYER && h.room === room ? { alone: true } : {}; })(), // ORW-1167
       ...this.themedRoomsView(room),
       ...this.bedLayoutView(room),
-      ...(this.live?.beds?.owner[PLAYER] !== undefined ? { playerBed: true } : {}), // ORW-1190: the player holds a bed, so a reference to it is backed
+      ...(this.live?.beds?.owner[PLAYER] !== undefined ? { playerBed: true, playerBedRoom: roomOfBed(this.live.beds.owner[PLAYER]!) } : {}), // ORW-1190: the player holds a bed, so a reference to it is backed (ORW-1347: and its room)
       ...this.roomCardView(room, presentPlain.map((p) => ({ id: p.id, name: p.name }))),
     };
   }
@@ -25728,6 +25762,11 @@ export class GameSessionAdapter implements GameSession {
         const p = this.deferredRoomMoves.filter((d) => d.cause.source === "walk-in" && d.bare !== true && (d.to === room || d.from === room) && d.to !== d.from && !facts.mustVoice.some((m) => m.id === d.id));
         return p.length ? { pending: p.map((d) => ({ name: named(d.id), dir: d.to === room ? "coming" as const : "leaving" as const })) } : {};
       })(),
+      ...((): { held?: Array<{ name: string; voicing: HeldVoicing; called?: boolean }> } => { // ORW-1519: the held approach or call, in the houseguest's own manner
+        const msg = snapshotId.slice(snapshotId.indexOf(":") + 1);
+        const h = this.deferredRoomMoves.filter((d) => d.told?.msg === msg);
+        return h.length ? { held: h.map((d) => ({ name: named(d.id), voicing: d.told!.how, ...(d.promised ? { called: true } : {}) })) } : {};
+      })(),
       // ORW-1286 (R2-3): the crown's HOH-room lines as production items (the open line and the letter must be voiced; a snub or a slip is detail); while the room stays open, one plain line says so
       ...((): { production?: Array<{ kind: "hoh-room"; text: string; mustVoice: boolean }> } => {
         const hr = facts.hohRoom;
@@ -25737,7 +25776,7 @@ export class GameSessionAdapter implements GameSession {
         return lines.length > 0 ? { production: lines } : {};
       })(),
       // S7 (ORW-1285): the engine's answer to the player's call for a houseguest in this message (slice S9), in the block's own shape
-      ...((): { summon?: NonNullable<ReturnType<GameSessionAdapter["summonAnswerFor"]>> } => { const s = this.summonAnswerFor(snapshotId.slice(snapshotId.indexOf(":") + 1)); return s ? { summon: s } : {}; })(),
+      ...((): { summon?: NonNullable<ReturnType<GameSessionAdapter["summonAnswerFor"]>> } => { const msg = snapshotId.slice(snapshotId.indexOf(":") + 1); const s = this.summonAnswerFor(msg); return s && !this.deferredRoomMoves.some((d) => d.promised === true && d.told?.msg === msg && named(d.id) === s.name) ? { summon: s } : {}; })(), // ORW-1519: a call answered "comes" and held at the same settle is told by its held line only
     });
     return {
       worldBlock: renderWorldBlock(block),

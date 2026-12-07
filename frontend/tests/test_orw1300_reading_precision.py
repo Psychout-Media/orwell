@@ -104,3 +104,14 @@ def test_a_walk_into_the_room_the_player_is_in_may_be_skipped():
     assert first_matches([{"kind": "ask"}], row) and first_matches([{"kind": "move", "targets": {"room": "living-room"}}], row)
     assert not first_matches([{"kind": "talk"}], row)
     assert not first_matches([{"kind": "ask"}], {"acts": [{"kind": "move", "room": "kitchen"}, {"kind": "ask"}]})
+
+
+def test_every_wrong_commit_is_listed_with_why():
+    import _reading_corpus as corpus
+    from src import reading_corpus_run as run_mod
+
+    rows = [{"acts": [{"kind": "talk"}]}, {"acts": [{"kind": "other"}], "wait": {"minutes": 60}}, {"acts": [{"kind": "talk"}]}]
+    read = [[{"kind": "advance", "targets": {}}], [{"kind": "other", "targets": {}, "wait": {"minutes": 5}}], [{"kind": "talk", "targets": {}}]]
+    got = run_mod._wrong_commits(rows, read, corpus.field_scores(rows, read), corpus, corpus.COMMITTING)
+    assert [(x["row"], x["why"]) for x in got] == [(0, ["kind"]), (1, ["wait-wrong"])]
+    assert got[1]["gotWait"] == {"minutes": 5} and got[0]["read"] == ["advance"]

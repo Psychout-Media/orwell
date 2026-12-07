@@ -132,13 +132,53 @@ def test_a_declined_invitation_is_a_note_and_the_story_may_not_walk_them_in(monk
     assert ri.asked("u", text) == set()
 
 
+def test_several_invitees_are_each_asked_and_the_player_walks_once(monkeypatch):
+    """ORW-1520."""
+    moved = _moves(monkeypatch)
+    for props in ([P("call-over", ids=["hg1", "hg2"], room="kitchen")], [P("move", ids=["hg1", "hg2"], room="kitchen")]):
+        eng = Eng()
+        del moved[:]
+        assert dispose("t", read(*props), eng) is True
+        assert eng.asked == [("hg1", "kitchen", False), ("hg2", "kitchen", False)] and moved == ["kitchen"]
+        assert ri.verdict("u", "t")["invite_left"] is False
+        af.take_stash("u")
+
+
+def test_several_who_all_decline_may_not_be_walked_in(monkeypatch):
+    _moves(monkeypatch)
+    assert dispose("t", read(P("call-over", ids=["hg1", "hg2"], room="kitchen")), Eng(talk="declined")) is True
+    assert pm.escort_declined_ids("u") == {"hg1", "hg2"} and ri.asked("u", "t") == set()
+
+
+def test_a_private_invitation_to_a_named_room_is_a_walk_together(monkeypatch):
+    moved = _moves(monkeypatch)
+    for props in ([P("call-over", ids=["hg1"], room="kitchen", private=True)], [P("move", ids=["hg1"], room="kitchen", private=True)]):
+        eng = Eng()
+        del moved[:]
+        assert dispose("t", read(*props), eng) is True
+        assert eng.asked == [("hg1", "kitchen", False)] and moved == ["kitchen"]
+        af.take_stash("u")
+
+
+@pytest.mark.parametrize("kind", ["call-over", "move"])
+@pytest.mark.parametrize("talk", ["accepted", "declined"])
+def test_a_private_invitation_with_no_place_is_the_engines_private_ask(monkeypatch, kind, talk):
+    moved = _moves(monkeypatch)
+    eng = Eng(talk=talk)
+    text = "somewhere it is only us, if you will"  # no form the word readers know
+    assert dispose(text, read(P("talk"), P(kind, ids=["hg1"], private=True)), eng) is True
+    assert eng.asked == [("hg1", None, True)] and moved == [] and pm.engine_decided_this_message("u")
+    assert pm.escort_declined_ids("u") == (set() if talk == "accepted" else {"hg1"})
+    assert any(("AGREED" if talk == "accepted" else "said NO") in n for n in af.take_stash("u")["notes"])
+
+
 def test_an_invitation_the_slice_cannot_dispose_stays_with_the_old_paths(monkeypatch):
     moved = _moves(monkeypatch)
-    for props in ([P("call-over", ids=["hg1", "hg2"], room="kitchen")],
-                  [P("call-over", ids=["hg1"], room="kitchen", private=True)],
-                  [P("move", ids=["hg1"], room="kitchen", private=True)]):
-        assert dispose("t", read(*props), Eng()) is False
-        assert ri.verdict("u", "t")["invite_left"] is True
+    for props in ([P("call-over", ids=["hg1"], room="kitchen"), P("call-over", ids=["hg2"], room="backyard")],
+                  [P("call-over", ids=["hg1", "hg2"], private=True), P("bed")]):
+        eng = Eng()
+        dispose("t", read(*props), eng)
+        assert eng.asked == []
     assert moved == []
 
 
