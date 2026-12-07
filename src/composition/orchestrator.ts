@@ -664,6 +664,7 @@ export class Orchestrator {
     const plan = elapsedWorldPlan(session.perConversationClockLive() && session.messageModeNow(), slept,
       absNow !== undefined && lastAbs !== undefined ? absNow - lastAbs : 0);
     this.noteTickAbs(user, session);
+    const hungHours = session.consumeHangOutHours(); // taken BEFORE the ticks below save, so the save never carries hours already spent (ORW-1524)
     if (plan.settleSteps > 0) session.settleOvernight(plan.settleSteps); // inner processing while the house sleeps: deterministic, draws no rng
     // ORW-529: at Final 2 (fewer than two living NPCs) the tick below is a no-op that never saves, so the settled moods would be lost on a reload. Persist them through the same checkpointed advance (no tick, no rng, no beatSeq change).
     if (plan.settleSteps > 0 && this.offscreenPoolSize(user) < 2) this.advance(user, "offscreen-tick", { baseline: candidate, supplementary: true, settleOnly: true });
@@ -676,7 +677,6 @@ export class Orchestrator {
       this.advance(user, "offscreen-tick", { supplementary: true, rng: new SeededRandom(hashSeed(`${this.seed}:${user}:elapsed-tick:${absNow ?? 0}:${i}`)) });
     }
     // "Hang out until X": the house lived through those hours too - one extra society tick per SOCIETY_TICK_HOURS spent (cap 3), consumed once.
-    const hungHours = session.consumeHangOutHours();
     for (let i = 0, n = Math.min(3, Math.floor(hungHours / SOCIETY_TICK_HOURS)); i < n; i++) {
       this.advance(user, "offscreen-tick", { supplementary: true });
     }

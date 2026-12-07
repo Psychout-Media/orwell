@@ -108,7 +108,8 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
         ok = corpus.first_matches(props, row)
         correct += ok
         if not ok:
-            misses.append({"row": i, "want": row["acts"][0]["kind"], "got": props[0]["kind"] if props else None, "outcome": r["outcome"]})
+            misses.append({"row": i, "want": row["acts"][0]["kind"], "got": props[0]["kind"] if props else None, "outcome": r["outcome"],
+                           **({"unsure": props[0]["unsure"]} if props and props[0].get("unsure") else {})})  # what the model meant but would not vouch for
             wrong += bool(props and props[0]["kind"] in gated)
     by_kind: dict = {}  # per labelled kind [correct, total]: the owner's bar reads the game-changing kinds on their own
     for row, (r, _ms) in zip(rows, results):

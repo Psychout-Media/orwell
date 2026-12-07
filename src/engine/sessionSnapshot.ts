@@ -28,6 +28,7 @@ import type { PersistedCanon } from "../domain/canon";
 import { canonSupersetProblems, restoreCanon } from "./canonLedger";
 import type { NarrationUse } from "./narrationUsage";
 import { openLedgerSuperset, restoreOpenLedger, type OpenLedger } from "./openLedger";
+import type { MoveDayTally } from "./roomEvents";
 
 /**
  * The current durable-snapshot schema version (B40/audit C4). Bump when the shape changes; a save
@@ -570,6 +571,8 @@ export interface SessionCore {
    * once is still empty).
    */
   approachStretchKey?: string;
+  /** ORW-1524: hours a "hang out" has spent that the house has not yet lived through (the next beat commit ticks them). Absent when none, so a reload in between keeps them. */
+  hangOutPendingHours?: number;
   /**
    * Issue #1322 P1 follow-up (Greptile, PR #1335): the top-3 initiators the CURRENT stretch has
    * actually SHOWN the player (`socialInitiatives()`'s own record), plus the stretch key they were
@@ -600,6 +603,8 @@ export interface SessionCore {
     lastStepAbsMinute?: number | null;
     msgNo?: number;
     touches?: number[];
+    moveDay?: MoveDayTally; // ORW-1282
+    closedMoveDay?: MoveDayTally;
     deferredRoomMoves?: Array<{ id: EntityId; to: string; cause: { category: string; source: string; [k: string]: unknown }; queuedAt: string; from?: string; bare?: boolean }>;
     pendingProduction?: Array<{ id: EntityId; groupId: string }>;
     /** ORW-1518: the deferred-move health ledger (counts, minutes, fixed reason codes; never a name or room). Written once a move was ever held; absent otherwise and on older saves (zero ledger). */

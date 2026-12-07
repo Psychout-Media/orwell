@@ -170,6 +170,8 @@ def test_cast_card_fits_beside_a_docked_cast_panel(fe, vw, vh, dsf):
             page.wait_for_selector("#orwell-dossier #od-name:visible", timeout=10000)
             _until(page, "((document.querySelector('#orwell-dossier #od-name')||{}).textContent||'').length > 0", 10000)
             _until(page, "(() => { const i = document.querySelector('#orwell-dossier img.od-photo-img'); return !!(i && i.complete && i.naturalWidth > 0); })()", 15000)
+            # ORW-1407: on a phone the card slides up as a sheet; measure only after the slide has ended.
+            _until(page, "(() => { const e = document.getElementById('orwell-dossier'); return !e.classList.contains('ow-anim-sheet-in') && e.getAnimations().length === 0; })()", 8000)
             # settle: the window box stops moving
             prev = None
             for _ in range(40):
