@@ -1,5 +1,5 @@
 # Feature 0206 - the self-guided tour (ORW-654). Design note: 0206-the-self-guided-tour.md.
-# After walking in, the player explores the house freely; the houseguests mostly gather in the common area with a few wandering; the first entry into each room is a one-time card; then production calls the circle. Roles only.
+# After walking in, the player explores the house freely; the houseguests mostly gather in the common area with a few wandering; the first entry into each room is a one-time card; then production calls the circle on its own timing. Roles only.
 
 Feature: The self-guided tour at move-in
 
@@ -9,7 +9,7 @@ Feature: The self-guided tour at move-in
 
   Scenario: The circle is called after the tour
     Given tour: a played premiere with everyone inside
-    Then tour: the next advance calls the circle and the player is in the living room
+    Then tour: production's minute calls the circle and the player is in the living room
 
   Scenario: The houseguests gather in the common area with a few wandering
     Given tour: several played premieres with everyone inside

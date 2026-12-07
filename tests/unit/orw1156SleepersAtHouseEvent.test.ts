@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect, afterEach } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -24,7 +25,7 @@ function atTheCircle(seed: number): GameSessionAdapter {
   s.createCharacter({ playerName: "P", seed });
   s.noteMessage({ messageId: "m1" });
   for (let i = 0; i < 80 && s.whereabouts()?.houseEvent?.kind !== "champagne-circle"; i++) {
-    const v = s.advanceGame();
+    const v = advancePremiere(s);
     if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req));
   }
   expect(s.whereabouts()?.houseEvent?.kind, "the house is gathered for the toast").toBe("champagne-circle");

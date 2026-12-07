@@ -571,6 +571,8 @@ export interface SessionCore {
    * once is still empty).
    */
   approachStretchKey?: string;
+  /** ORW-1524: hours a "hang out" has spent that the house has not yet lived through (the next beat commit ticks them). Absent when none, so a reload in between keeps them. */
+  hangOutPendingHours?: number;
   /**
    * Issue #1322 P1 follow-up (Greptile, PR #1335): the top-3 initiators the CURRENT stretch has
    * actually SHOWN the player (`socialInitiatives()`'s own record), plus the stretch key they were
