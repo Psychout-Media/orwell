@@ -751,6 +751,186 @@
      "kind": "other"
     }
    ]
+  },
+  {
+   "intent": "confront",
+   "text": "Role Alpha, I know you've been telling people to put me up. Why?",
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "intent": "confront",
+   "text": "So you voted against me. Don't bother denying it, Role Alpha.",
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "intent": "confront",
+   "text": "I look Role Alpha dead in the eye. \"Word is you made a final two behind my back.\"",
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "intent": "confront",
+   "text": "Role Alpha. The thing you said about me in the bedroom? It got back to me.",
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "intent": "confront",
+   "text": "You and I need to talk about you shopping my name around, Role Alpha.",
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "intent": "confront",
+   "text": "Funny, Role Alpha, you told me I was safe, and now I hear you're counting votes against me.",
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "intent": "confront",
+   "text": "I corner Role Alpha. \"Explain to me why you're plotting to get rid of my closest ally.\"",
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "intent": "confront",
+   "text": "Role Alpha, care to tell me about your little side deal? Because I already know.",
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "intent": "confront",
+   "text": "I'm not going to pretend I didn't find out what you're planning, Role Alpha.",
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "intent": "confront",
+   "text": "Did you really think it wouldn't reach me that you called me a liar, Role Alpha?",
+   "acts": [
+    {
+     "kind": "confront"
+    }
+   ]
+  },
+  {
+   "intent": "accuse-tie",
+   "text": "Role Alpha, Role Bravo, you two knew each other before this, didn't you?",
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "intent": "accuse-tie",
+   "text": "I stand up. \"Everybody, Role Alpha and Role Bravo did not meet in this house.\"",
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "intent": "accuse-tie",
+   "text": "Role Alpha, be honest: you and Role Bravo go way back from outside.",
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "intent": "accuse-tie",
+   "text": "I don't buy that you just met. Role Alpha, Role Bravo, where do you know each other from?",
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "intent": "accuse-tie",
+   "text": "You two are old friends from home, Role Alpha and Role Bravo. Admit it.",
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "intent": "accuse-tie",
+   "text": "I point at Role Alpha and Role Bravo. \"Those two walked in here already knowing one another.\"",
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "intent": "accuse-tie",
+   "text": "So how long have you and Role Bravo actually known each other, Role Alpha? Longer than this summer, I'd bet.",
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "intent": "accuse-tie",
+   "text": "Role Alpha, Role Bravo, drop the strangers act. You had history before the cameras.",
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "intent": "accuse-tie",
+   "text": "I'm calling it now: Role Alpha and Role Bravo were acquainted before day one.",
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
+  },
+  {
+   "intent": "accuse-tie",
+   "text": "You've met before, you two. Role Alpha, Role Bravo, that handshake on the first night was fake.",
+   "acts": [
+    {
+     "kind": "accuse-tie"
+    }
+   ]
   }
  ]
 }
