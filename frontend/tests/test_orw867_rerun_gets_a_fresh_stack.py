@@ -53,11 +53,11 @@ def test_every_module_fixture_that_boots_a_real_stack_is_rebuilt_for_a_rerun():
 
 def test_a_stack_with_its_own_data_dir_keeps_its_own_account_file(tmp_path):
     """ORW-414: two stacks on two workers shared <checkout>/frontend/data/auth.json and set up admins over each other."""
-    env = dict(os.environ, ORWELL_DATA_DIR_FE=str(tmp_path))
+    env = dict(os.environ, ORWELL_DATA_DIR_FE=str(tmp_path), ORWELL_TEST_AUTH_IN_DATA_DIR="1")
     out = subprocess.run([sys.executable, "-c", "from core.auth import DEFAULT_AUTH_PATH; print(DEFAULT_AUTH_PATH)"],
                          cwd=conftest_dir.parent, env=env, capture_output=True, text=True, timeout=60, check=True).stdout.strip().splitlines()[-1]
     assert out == str(tmp_path / "auth.json")
-    env.pop("ORWELL_DATA_DIR_FE")
+    env.pop("ORWELL_TEST_AUTH_IN_DATA_DIR")  # an install with a moved data folder: the account file stays put
     out = subprocess.run([sys.executable, "-c", "from core.auth import DEFAULT_AUTH_PATH; print(DEFAULT_AUTH_PATH)"],
                          cwd=conftest_dir.parent, env=env, capture_output=True, text=True, timeout=60, check=True).stdout.strip().splitlines()[-1]
     assert out == str(conftest_dir.parent / "data" / "auth.json")

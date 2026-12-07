@@ -9,6 +9,7 @@ import secrets
 import threading
 import time
 import logging
+from pathlib import Path
 from typing import Optional, Dict, Any, List
 
 import bcrypt
@@ -44,8 +45,12 @@ ADMIN_PRIVILEGES["allowed_models_restricted"] = False
 # these two; a regular user holds none.
 ADMIN_ENTITLEMENTS = frozenset({"manage_llm_settings", "manage_users"})
 
-# ORW-414: DATA_DIR is <frontend>/data in every deployment; a browser test stack points it at its own folder, so two stacks never share one account file.
-DEFAULT_AUTH_PATH = os.path.join(DATA_DIR, "auth.json")
+# ORW-414: a browser test stack keeps its accounts in its own data folder, so two stacks never share one file. Test-only switch: an install that
+# moved its data folder keeps reading the account file where it always was (moving it would re-open first-run setup).
+DEFAULT_AUTH_PATH = os.path.join(
+    DATA_DIR if os.environ.get("ORWELL_TEST_AUTH_IN_DATA_DIR") == "1" else os.path.join(Path(__file__).parent.parent, "data"),
+    "auth.json",
+)
 def _token_ttl_seconds() -> int:
     """Session token lifetime in seconds.
 

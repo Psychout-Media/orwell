@@ -206,8 +206,10 @@ def _fe_data_dir_for(path: str) -> str:
 def pytest_runtest_setup(item):
     if item.get_closest_marker("browser") is not None:
         os.environ["ORWELL_DATA_DIR_FE"] = _fe_data_dir_for(str(item.fspath))
+        os.environ["ORWELL_TEST_AUTH_IN_DATA_DIR"] = "1"
     else:
         os.environ.pop("ORWELL_DATA_DIR_FE", None)
+        os.environ.pop("ORWELL_TEST_AUTH_IN_DATA_DIR", None)
 
 
 # ── cross-file isolation: the M1-10 cast-authoring ledger is process-global ──────────
