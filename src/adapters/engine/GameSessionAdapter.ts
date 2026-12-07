@@ -1486,13 +1486,17 @@ export class GameSessionAdapter implements GameSession {
     this.advanceClockPerConversation();
     if (req.worldFirst === true) { const h1 = this.inGameAbsHour(); this.worldFirstMinutes = worldFirstHour0 !== undefined && h1 !== undefined ? Math.max(0, Math.round((h1 - worldFirstHour0) * 60)) : 0; } // S1: what this message cost, for `settleWorld`
     // ORW-1524: production releases whatever this message's game minutes made due (an arrival, the call to the circle). The player sees it in this turn's reply, so the send-time roster is read again.
-    if (this.releaseProductionDue().length > 0) {
-      const after = this.witnessOccupancy();
-      this.sendOccupancy = after ? new Map(after) as Occupancy : null;
-      this.sendAwake = this.awakeNow() ? new Set(this.awakeNow()!) : null;
-    }
-    this.heatBedRushOnMessage(); // ORW-999: a player message during the premiere's bed rush is one heat of it (the rush no longer waits on the narrator calling advanceGame)
-    this.persist(); // the clock moved: one persisted commit (integrity checkpoint + beatSeq), survives a reload
+    // The release and the message's own step are ONE commit: one message moves the board by one beat (the release rig holds that).
+    this.inOneCommit(() => {
+      if (this.releaseProductionDue().length > 0) {
+        const after = this.witnessOccupancy();
+        this.sendOccupancy = after ? new Map(after) as Occupancy : null;
+        this.sendAwake = this.awakeNow() ? new Set(this.awakeNow()!) : null;
+      }
+      this.heatBedRushOnMessage(); // ORW-999: a player message during the premiere's bed rush is one heat of it (the rush no longer waits on the narrator calling advanceGame)
+      this.persist(); // the clock moved: one persisted commit (integrity checkpoint + beatSeq), survives a reload
+      return { beatSeq: this.beatSeq };
+    });
     return { accepted: true, beatSeq: this.beatSeq }; // post-commit token: the FE refreshes its last-seen beatSeq from it (no self-inflicted stale-beat 409)
   }
   /** ORW-1357: message ids already joined, with the answer given (memory-only, bounded; a repeat answers the same and moves nothing). */
