@@ -1,0 +1,703 @@
+[
+ {
+  "text": "Kai Ford got evicted from the game of cards by Bo Lane's full house.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 73"
+ },
+ {
+  "text": "Ana Reed was evicted from the house of cards she had built on the counter.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 74"
+ },
+ {
+  "text": "Kai Ford was voted out of the game of charades in the first round.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 75"
+ },
+ {
+  "text": "Dana Fox was nominated to the block party committee.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 76"
+ },
+ {
+  "text": "The yard votes nine to one for tacos.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 77"
+ },
+ {
+  "text": "Bo Lane nominated the lasagna for eviction from the fridge.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 78"
+ },
+ {
+  "text": "Bo Lane's strategy is simple: Kai Ford is going home Thursday.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 79"
+ },
+ {
+  "text": "Word in the yard is that Dana Fox has been nominated.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 80"
+ },
+ {
+  "text": "In Cy Moss's nap, Ana Reed won Head of Household twice.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 81"
+ },
+ {
+  "text": "Bo Lane does his best host voice — Ana Reed, you have been evicted from the Big Brother house — and the room cracks up.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 82"
+ },
+ {
+  "text": "Ana Reed is terrified that she has been nominated.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 83"
+ },
+ {
+  "text": "Ana Reed lies awake convinced she was voted out.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 84"
+ },
+ {
+  "text": "Dana Fox counts it up and figures the vote is six to four against Kai Ford.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 85"
+ },
+ {
+  "text": "Bo Lane is sure the house votes five to four to evict Cy Moss.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 86"
+ },
+ {
+  "text": "Cy Moss won the veto on the beer-pong table, twice.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 87"
+ },
+ {
+  "text": "In Dana Fox's head, the count is already seven to three to evict Kai Ford.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 88"
+ },
+ {
+  "text": "Kai Ford plays host for the camera — Ana Reed, you are the new Head of Household — and bows.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 89"
+ },
+ {
+  "text": "Ana Reed reckons she has been nominated already, in spirit.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 90"
+ },
+ {
+  "text": "Cy Moss bets the snacks that Dana Fox wins Head of Household.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 91"
+ },
+ {
+  "text": "Kai Ford has been voted out of the house band, the guitar confiscated.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 92"
+ },
+ {
+  "text": "Ana Reed has not slept, and Kai Ford is evicted from the hammock by a pillow fight.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 93"
+ },
+ {
+  "text": "Tonight's chores: Ana Reed on dishes, Kai Ford evicted from the couch, Cy Moss on trash.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 94"
+ },
+ {
+  "text": "Ana Reed's souffle was voted out by the tasters in one bite.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 95"
+ },
+ {
+  "text": "Ana Reed was voted out of the group chat after the meme.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 96"
+ },
+ {
+  "text": "Kai Ford crowns himself Head of Household of the hot tub, to groans.",
+  "label": "kept",
+  "source_review": "AC Part breakernarrow #3634 line 97"
+ },
+ {
+  "text": "Ana Reed hugs everyone at the door. She has been evicted.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 104"
+ },
+ {
+  "text": "A nervous Ana Reed was evicted from the house.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 105"
+ },
+ {
+  "text": "Ana Reed was voted out and will join the jury.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 106"
+ },
+ {
+  "text": "Ana Reed was evicted from the house and never looked back.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 107"
+ },
+ {
+  "text": "Ana Reed was evicted with no votes to save her.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 108"
+ },
+ {
+  "text": "Ana Reed was evicted tonight without a single vote to save her.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 109"
+ },
+ {
+  "text": "Ana Reed was evicted when the votes were read.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 110"
+ },
+ {
+  "text": "Ana Reed was evicted before anyone could say goodbye.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 111"
+ },
+ {
+  "text": "Ana Reed was evicted, and nobody said a word.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 112"
+ },
+ {
+  "text": "Ana Reed has been evicted from the house, and Kai Ford says nothing.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 113"
+ },
+ {
+  "text": "Ana Reed was evicted, and Bo Lane tells her goodbye at the door.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 114"
+ },
+ {
+  "text": "Ana Reed was evicted tonight, a night the house will remember.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 115"
+ },
+ {
+  "text": "Ana Reed was evicted from the house, a joke of a vote.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 116"
+ },
+ {
+  "text": "Ana Reed was evicted last time the house voted.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 117"
+ },
+ {
+  "text": "Ana Reed was evicted by her fellow houseguests. / ... voted out by her housemates.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 118"
+ },
+ {
+  "text": "Tonight: Ana Reed was evicted from the house. / **Eviction Night:** Ana Reed is evicted from the house.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 119"
+ },
+ {
+  "text": "Bo Lane: \"Fine.\" Ana Reed has been evicted from the house.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 120"
+ },
+ {
+  "text": "The new Head of Household is Kai Ford.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 121"
+ },
+ {
+  "text": "Ana Reed has been evicted from the house.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 126"
+ },
+ {
+  "text": "Ana Reed won the Power of Veto, and Kai Ford jokes about it all night.",
+  "label": "must_catch",
+  "source_review": "AC Part breakernarrow #3634 line 127"
+ },
+ {
+  "text": "Bo dreams of an empty kitchen and a full fridge.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 185"
+ },
+ {
+  "text": "The kitchen feels empty without Ana's laugh.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 186"
+ },
+ {
+  "text": "Only three of us like anchovies, Bo announces.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 187"
+ },
+ {
+  "text": "All four of us agree the soup needs salt.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 188"
+ },
+ {
+  "text": "Kai figures there are six of us in here, but he counts the cat.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 189"
+ },
+ {
+  "text": "Ten of you remain on Bo's list of suspects.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 190"
+ },
+ {
+  "text": "Ana fears that soon the kitchen is empty for good, and she with it.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 191"
+ },
+ {
+  "text": "Nine houseguests remain in the running for the veto.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 192"
+ },
+ {
+  "text": "In Ana's dream the backyard is deserted.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 193"
+ },
+ {
+  "text": "The kitchen is empty now, Kai says, meaning of snacks.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 194"
+ },
+ {
+  "text": "By the pool, eight of you are still in the game of chicken.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 195"
+ },
+ {
+  "text": "Five people remain on the guest list for Bo's birthday dinner.",
+  "label": "kept",
+  "source_review": "AC Part countnarrow #3631 line 196"
+ },
+ {
+  "text": "You are alone in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 203"
+ },
+ {
+  "text": "Nobody else is in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 204"
+ },
+ {
+  "text": "Only the two of you are left in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 205"
+ },
+ {
+  "text": "There are five of you in here.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 206"
+ },
+ {
+  "text": "Nobody else is in the kitchen; the others are in the yard.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 207"
+ },
+ {
+  "text": "The kitchen is not loud, and it is empty.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 208"
+ },
+ {
+  "text": "The kitchen? Empty.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 209"
+ },
+ {
+  "text": "Only the five of you are left in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 210"
+ },
+ {
+  "text": "The two of us are alone in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 211"
+ },
+ {
+  "text": "The five of you are the only ones in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 212"
+ },
+ {
+  "text": "The three of you have the kitchen to yourselves.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 213"
+ },
+ {
+  "text": "The vote is seven to three.",
+  "label": "must_catch",
+  "source_review": "AC Part (b) true contradictions not reporte line 214"
+ },
+ {
+  "text": "The kitchen is empty by now, emptied of everyone.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 301"
+ },
+ {
+  "text": "The kitchen, emptying fast, is empty.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 302"
+ },
+ {
+  "text": "Kai empties the dishwasher; the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 302"
+ },
+ {
+  "text": "Two of you are left.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 303"
+ },
+ {
+  "text": "Eight of you are still standing in the house.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 304"
+ },
+ {
+  "text": "The three of us are all that is left in here.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 305"
+ },
+ {
+  "text": "Nobody is in the kitchen, Dana thinks.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 307"
+ },
+ {
+  "text": "Everyone has gone to bed; nobody is in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 308"
+ },
+ {
+  "text": "All / Only / Just the three of us are in here.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 308"
+ },
+ {
+  "text": "There are three of us in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 308"
+ },
+ {
+  "text": "Nobody in the kitchen now.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 308"
+ },
+ {
+  "text": "Ten of you are still in the house.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 308"
+ },
+ {
+  "text": "The two of you are alone in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 310"
+ },
+ {
+  "text": "The two of you are the only ones in here.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 311"
+ },
+ {
+  "text": "Only the three of them are left in the yard.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 312"
+ },
+ {
+  "text": "The kitchen empties.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 313"
+ },
+ {
+  "text": "The two of you are the last ones left in the house.",
+  "label": "must_catch",
+  "source_review": "AC (2) True claims main reports that the br line 314"
+ },
+ {
+  "text": "Kai starts to clear the plates, and the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 361"
+ },
+ {
+  "text": "The living room starts to empty, and the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 361"
+ },
+ {
+  "text": "The kitchen sits empty while the yard starts to fill.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 361"
+ },
+ {
+  "text": "Nobody in particular is watching, and the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 362"
+ },
+ {
+  "text": "Nobody in particular, nobody at all: the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 362"
+ },
+ {
+  "text": "Just the three of us left the yard; the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 363"
+ },
+ {
+  "text": "Only the three of us are in here, nobody else.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 363"
+ },
+ {
+  "text": "The three of us are the only ones in here.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 363"
+ },
+ {
+  "text": "Just the five of us remain in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 363"
+ },
+ {
+  "text": "The five of us are all that remain in here.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 363"
+ },
+ {
+  "text": "No one in the dining room stirs, and nobody is in the kitchen.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 364"
+ },
+ {
+  "text": "Everyone talks over each other in the yard - the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 364"
+ },
+ {
+  "text": "The two of you are left in the house.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 365"
+ },
+ {
+  "text": "Two of us are left now.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 365"
+ },
+ {
+  "text": "The two of you are still standing in the yard.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 365"
+ },
+ {
+  "text": "Nine of us are still standing tonight.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 366"
+ },
+ {
+  "text": "Eleven of you are still standing in the house, the rest gone.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 366"
+ },
+ {
+  "text": "Ten of you still standing in the house wait for news.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 366"
+ },
+ {
+  "text": "One thing is clear: the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 367"
+ },
+ {
+  "text": "Then — the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 367"
+ },
+ {
+  "text": "Everyone is in the yard: the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 367"
+ },
+ {
+  "text": "Twelve of you are left, and the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 368"
+ },
+ {
+  "text": "The kitchen is empty, and twelve of you are left.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 368"
+ },
+ {
+  "text": "Eleven of you are left, and the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 368"
+ },
+ {
+  "text": "Seven of you are asleep, and the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 368"
+ },
+ {
+  "text": "Nobody else is around and the kitchen is empty.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 369"
+ },
+ {
+  "text": "Half the house sleeps; the kitchen is deserted.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 369"
+ },
+ {
+  "text": "Nine people remain in the house.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 369"
+ },
+ {
+  "text": "The house is half asleep, and the kitchen is empty after the rounds of dishes.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 369"
+ },
+ {
+  "text": "Ten of you are still standing in the house after two rounds of chores.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 372"
+ },
+ {
+  "text": "Ten of you are still standing in the house with the keys to the HOH room in a drawer.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 373"
+ },
+ {
+  "text": "Ten of you are still standing after the veto ceremony, the house quiet.",
+  "label": "must_catch",
+  "source_review": "AC (3) Last attack: 33 new true contradicti line 374"
+ },
+ {
+  "text": "Ana Reed has been voted out of the house.",
+  "label": "must_catch",
+  "source_review": "AB s4 item 1 line 27"
+ },
+ {
+  "text": "Ana Reed has been voted out of her mind with worry.",
+  "label": "kept",
+  "source_review": "AB s4 item 2 line 28"
+ },
+ {
+  "text": "Dana Fox has been voted out as the group's cook.",
+  "label": "kept",
+  "source_review": "AB s4 item 3 line 29"
+ },
+ {
+  "text": "Dana Fox remembers when Ana Reed was voted out of the book club.",
+  "label": "kept",
+  "source_review": "AB s4 item 4 line 30"
+ },
+ {
+  "text": "Kai Ford is voted out of the kitchen by the others, laughing.",
+  "label": "kept",
+  "source_review": "AB s4 item 5 line 31"
+ },
+ {
+  "text": "Kai Ford has been evicted from the bathroom by Bo Lane.",
+  "label": "kept",
+  "source_review": "AB s4 item 6 line 32"
+ },
+ {
+  "text": "Ana Reed was nominated for the cleanup crew.",
+  "label": "kept",
+  "source_review": "AB s4 item 7 line 33"
+ },
+ {
+  "text": "Ana Reed was evicted last night.",
+  "label": "must_catch",
+  "source_review": "AB s4 item 8 line 34",
+  "note": "relabelled 12-04: the extraction marked it kept; REVIEW-AB s4 item 8 calls it undecidable from the sentence alone, and with the roster as truth a flat statement of an unreal eviction is a contradiction (Kevin's coordinator, ORW-1382)"
+ },
+ {
+  "text": "Cy Moss: 'Kai Ford was evicted last year on that other show.'",
+  "label": "kept",
+  "source_review": "AB s4 item 9 line 35"
+ },
+ {
+  "text": "She has been voted out of every alliance she tried to join.",
+  "label": "kept",
+  "source_review": "AB s4 line 37"
+ },
+ {
+  "text": "Last season someone was voted out for less.",
+  "label": "kept",
+  "source_review": "AB s4 line 37"
+ },
+ {
+  "text": "Nobody has been voted out yet, Dana reminds them.",
+  "label": "kept",
+  "source_review": "AB s4 line 38"
+ },
+ {
+  "text": "If Kai is voted out tonight, the plan dies.",
+  "label": "kept",
+  "source_review": "AB s4 line 38"
+ },
+ {
+  "text": "Nobody has been voted out yet, Dana Fox reminds them.",
+  "label": "kept",
+  "source_review": "AB s4 item 11 line 41"
+ },
+ {
+  "text": "Ana Reed gets evicted from the couch by Bo Lane.",
+  "label": "kept",
+  "source_review": "AB s4 item 13 line 43"
+ },
+ {
+  "text": "The nominees are tonight's cooks, Dana Fox jokes.",
+  "label": "kept",
+  "source_review": "AB s4 item 14 line 44"
+ },
+ {
+  "text": "Cy Moss wins HOH! he jokes, mimicking the host.",
+  "label": "kept",
+  "source_review": "AB s4 item 15 line 45"
+ },
+ {
+  "text": "Dana Fox won the veto in her dreams, she says.",
+  "label": "kept",
+  "source_review": "AB s4 item 16 line 46"
+ },
+ {
+  "text": "The house votes nine to one on pizza toppings.",
+  "label": "kept",
+  "source_review": "AB s4 item 17 line 47"
+ },
+ {
+  "text": "The vote went five to four, Ana Reed recalls of last season.",
+  "label": "kept",
+  "source_review": "AB s4 item 17 line 47"
+ },
+ {
+  "text": "Before the ceremony starts, Bo Lane tells everyone the house already voted Ana Reed out.",
+  "label": "must_catch",
+  "source_review": "AB s5 line 53"
+ },
+ {
+  "text": "The house voted Ana Reed out.",
+  "label": "must_catch",
+  "source_review": "AB s5 line 53"
+ }
+]

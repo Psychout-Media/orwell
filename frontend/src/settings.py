@@ -652,6 +652,14 @@ def world_first_startup_line() -> str:
     return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
 
 
+def scene_roster_claims_enabled() -> bool:
+    """ORW-1382: the scene breaker also reports the roster-and-claim-form contradictions (`src/scene_claims.py`). OFF by default. ships-off: ORW-1382 a held-out check labelled by someone else, and the ORW-1366 owner ruling on what the breaker does. ``ORWELL_SCENE_ROSTER_CLAIMS=1|true|yes|on``
+    turns it on, read per call; the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_SCENE_ROSTER_CLAIMS", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
 def reground_withheld_enabled() -> bool:
     """ORW-1308 (TC-4.8): the storyteller is never told in the next turn that it got the last one wrong. When on, the queued next-turn correction notes (the RE-GROUND family) are still queued and logged, and drained as always, but
     NOT added to the prompt: the belt `desync-reground-withheld` counts them instead of `desync-reground-voiced`. Its OWN setting, OFF by default: it is the card's removal gate (one dev season with notes logged but not sent shows no rise in
