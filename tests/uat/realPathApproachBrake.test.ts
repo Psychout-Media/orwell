@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { PLAYER } from "../../src/domain/ids";
 import { nextMilestone } from "../../src/engine/daySchedule";
 import { playMixGame } from "../support/houseMixDriver";
+import { DESIRE } from "../../src/engine/desireClock";
 import { firstStop, wfScan, type Stop } from "../realpath/playedSeason";
 import { firstSeedWhere } from "../support/firstSeedWhere";
 
@@ -15,7 +16,7 @@ const HOSTILE_HINT = 3;
  * `real-path` leg): over a minute of play on the runner. Roles only.
  */
 type Rec = { id: string; actor: string; hostile: boolean; status: string; eventId?: string; goalId: string; hour: number };
-type Sess = { live: { aimedAtPlayer?: Rec[]; interruption?: { npc: string; desire: string; atHour: number }; approachAsked?: Record<string, { q: string; answered?: true }>; dayNumber?: number; week: number; goalApproaches?: Record<string, unknown> }; presence: Map<string, string>; record?: { events(): Array<{ id: string; type: string; hidden: boolean; initiator: string; witnessSet: string[]; content: string; houseLife?: { about?: string; at?: number } }> }; livingIds(): string[]; desireApproach(ids: string[]): { npc: string } | null };
+type Sess = { live: { aimedAtPlayer?: Rec[]; interruption?: { npc: string; desire: string; atHour: number }; approachAsked?: Record<string, { q: string; n: number; shownAt: number; answered?: true }>; nightDepth?: number; dayNumber?: number; week: number; goalApproaches?: Record<string, unknown> }; presence: Map<string, string>; record?: { events(): Array<{ id: string; type: string; hidden: boolean; initiator: string; witnessSet: string[]; content: string; houseLife?: { about?: string; at?: number } }> }; livingIds(): string[]; desireApproach(ids: string[]): { npc: string } | null };
 const events = (s: Sess) => s.record?.events() ?? [];
 
 describe("B3-3: a houseguest scheming about the player to a third party stays hidden, in played games", () => {
@@ -143,6 +144,9 @@ describe("B3-5 / the approach treadmill, over a played game", () => {
           const s = sess as Sess; sess0 = s;
           const it = s.live.interruption; const ask = it ? s.live.approachAsked?.[it.npc] : undefined;
           if (waiting && s.live.approachAsked?.[waiting.npc]?.answered === true) waiting = undefined;
+          // ORW-1319: they wait for the engine's own window (3 h, longer each time they have pressed), not for ever: past it they go to bed like anyone. (Before the day's most, a newer approach always came first.)
+          const held = waiting ? s.live.approachAsked?.[waiting.npc] : undefined;
+          if (held && (((s.live.dayNumber ?? 1) - 1) * 24 + (s.live.nightDepth ?? 0)) - held.shownAt >= DESIRE.cooldownHours * (1 + held.n)) waiting = undefined;
           if (waiting && s.live.approachAsked?.[waiting.npc]?.answered !== true && s.presence.get(waiting.npc) !== s.presence.get(PLAYER) && s.presence.get(PLAYER) === waiting.room) waitedAndLeft++;
           const at = it ? `${s.live.dayNumber}:${it.atHour}` : "";
           if (it && (!last || last.npc !== it.npc || last.at !== at)) {

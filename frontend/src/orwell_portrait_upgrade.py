@@ -254,6 +254,9 @@ async def upgrade_tick(user, *, now: Optional[float] = None) -> str:
     safe = P._safe_user(user)
     if safe in _BUSY:
         return "busy"
+    # ORW-1490: the card-text checks of a dealt season ride this loop (no model, no image: they run with images off too)
+    from src import orwell_card_repair
+    await orwell_card_repair.repair_tick(user)
     if P.image_gen_disabled():
         return "idle"
     # ORW-1456: a photo whose check gave no verdict is looked at again once no cast generation runs (one per tick, growing wait)

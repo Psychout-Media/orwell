@@ -17,7 +17,7 @@ import type {
   RecordCastProfileReq, RecordCastProfileResult, FinaleFastForwardView, WeekDigestView, JuryHouseView, JuryHouseJurorView, JurorBearing,
   RecordCastIdentityReq, RecordCastIdentityResult, ProposedCastIdentityFacets,
   RecordCastGenesisReq, RecordCastGenesisResult, GenesisViolationDTO,
-  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RoomCanonOfResult, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordLookExtrasResult,
+  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RoomCanonOfResult, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordCardRepairReq, RecordCardRepairResult, RecordLookExtrasResult,
   RecordProducerProfileReq, RecordProducerProfileResult,
   PremiereIntrosView, FirstImpressionView, MarkHouseguestMetOpts,
   StateDeltaView, DeltaEventView, BeatLogView, BeatBumpEntry,
@@ -454,7 +454,7 @@ import { parsePlayerMeetingCall } from "../../engine/meetingCall";
 import { buildRumorMill } from "../../engine/rumorMill";
 import { drawHouseLeans, describeHouseLeans, dialMult, type DialId } from "../../engine/houseLeans";
 import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal } from "../../engine/houseMeeting";
-import { decideTellToPlayer, presentedBand, tellChance, toPlayerKey, type SayableBelief } from "../../engine/claimsToPlayer";
+import { decideTellToPlayer, newsWorthBringing, presentedBand, sayable, tellChance, toPlayerKey, type SayableBelief } from "../../engine/claimsToPlayer";
 import { COUPLE_TOLD, coupleContent, coupleFactId, couplePair, passableCouples, retold, writeCouple } from "../../engine/coupleTold"; // ORW-767
 import { HIDE, HIDDEN_TYPES, hideChance } from "../../engine/fakedDistance";
 import { TRAP, OVERHEAR_PLANT, canaryReturned, canarySubject, claimWords, doubtsDiscretionOf, overhearers, type Trap } from "../../engine/trap";
@@ -3528,6 +3528,8 @@ export class GameSessionAdapter implements GameSession {
     if (canary) { this.claimsToPlayerDecided.set(id, { epoch: this.disclosureEpoch, tells: canary }); return canary; }
     const aimed = !jury ? this.tellAimedSpeech(id) : undefined;
     if (aimed) { this.claimsToPlayerDecided.set(id, { epoch: this.disclosureEpoch, tells: aimed }); return aimed; }
+    const brought = !jury ? this.tellBroughtNews(id) : undefined;
+    if (brought) { this.claimsToPlayerDecided.set(id, { epoch: this.disclosureEpoch, tells: brought }); return brought; }
     const day = live.dayNumber ?? 0;
     const log = live.claims?.items ?? [];
     const told = log.filter((c) => c.speaker === id && c.listener === PLAYER);
@@ -4339,6 +4341,8 @@ export class GameSessionAdapter implements GameSession {
   private introducedNames: Set<EntityId> = new Set();
   /** ORW-463 (memory only, never saved): the full names a houseguest carried BEFORE a rename, kept until the writer's first biography lands, so a profile written around an old given name that arrives in a LATER call still follows the rename. */
   private priorNames: Map<EntityId, string[]> = new Map();
+  /** ORW-1490: the values `recordCardRepair` replaced this season (saved; never trimmed). */
+  private cardRepairs: NonNullable<SessionCore["cardRepairs"]> = [];
   /**
    * #1318 — the PLAYER-FORMED HOT-READ set: the subset of `premiereMet` reached through GENUINE
    * engagement (a model-driven `markHouseguestMet` the player was part of, or a recorded player↔NPC
@@ -7411,6 +7415,7 @@ export class GameSessionAdapter implements GameSession {
       // A1: the DURABLE name-lock companion to `premiereIntros` above — never cleared once the premiere
       // ends, so `recordCastProfile`'s name-race guard survives a restart. Public ids only.
       ...(this.introducedNames.size > 0 ? { introducedNames: [...this.introducedNames] } : {}),
+      ...(this.cardRepairs.length > 0 ? { cardRepairs: fastClone(this.cardRepairs) } : {}), // ORW-1490
       // 0062 — the FROZEN move-in zeitgeist snapshot persists so it is RECALLED (never re-searched) all
       // season and survives a restart byte-identical (§3/§9). Outward-safe public flavor (§6).
       ...(this.worldSnapshot ? { worldSnapshot: fastClone(this.worldSnapshot) } : {}),
@@ -7812,6 +7817,7 @@ export class GameSessionAdapter implements GameSession {
     // before this fix simply has no locked names yet; any houseguest introduced from here on locks
     // going forward exactly as a fresh season does — no regression, no false lock on old saves).
     this.introducedNames = new Set(core.introducedNames ?? []);
+    this.cardRepairs = cloneSession(core.cardRepairs ?? []); // ORW-1490
     this.priorNames = new Map(); // ORW-463: memory only, never restored
     // 0062 — restore the FROZEN move-in zeitgeist snapshot (recalled, never re-searched, §9). Persisted on
     // 0062+ saves; on a pre-0062 save WITH a seed, re-derive the deterministic `model-framed` snapshot off
@@ -13170,6 +13176,7 @@ export class GameSessionAdapter implements GameSession {
     // A1: reset the durable name-lock — the champagne circle re-locks each houseguest's name as it introduces them.
     this.introducedNames = new Set();
     this.priorNames = new Map(); // ORW-463: the rename memory belongs to ONE season; a new one starts with none
+    this.cardRepairs = []; // ORW-1490: the replaced values belong to the season that dealt them
     // #1322: a fresh season starts with no approach-rotation cooldown either — a reused adapter
     // instance (the one sanctioned restart door) must not carry a prior season's rotation forward.
     this.approachCooldown = new Map();
@@ -15613,8 +15620,9 @@ export class GameSessionAdapter implements GameSession {
     }
     const until = m ? Math.max(0, m.targetHour - (live.nightDepth ?? WAKE_HOUR)) : null;
     let best = mostUrgent(cands, until);
-    // ORW-1319: the per-day reserve. When damping by this week's earlier presses leaves nobody over the threshold on a day that has had fewer than `dayReserve` approaches, the best candidate is judged without that damping (every other guard stands: the 3-hour rest, the once-a-week question, the streak cap, the room rate).
-    if (!best && played && cands.some((c) => (c.presses ?? 0) > 0) && (live.approachDay?.day === (live.dayNumber ?? 1) ? live.approachDay.n : 0) < DESIRE.dayReserve) {
+    // ORW-1319: the day's floor. When damping by this week's earlier presses leaves nobody over the threshold on a day that has had fewer than `perDay.min` approaches, the best candidate is judged without that damping (every other guard stands: the 3-hour rest, the once-a-week question, the streak cap, the room rate).
+    const today = live.approachDay?.day === (live.dayNumber ?? 1) ? live.approachDay.n : 0;
+    if (!best && played && cands.some((c) => (c.presses ?? 0) > 0) && today < DESIRE.perDay.min) {
       best = mostUrgent(cands.map((c) => ({ ...c, presses: 0 })), until);
     }
     // ORW-340: an NPC whose own goal brought them to the player (an hourly plan that named them, still fresh) approaches too, through this same path and its cooldown.
@@ -15625,14 +15633,57 @@ export class GameSessionAdapter implements GameSession {
       return [{ npc: id, desire: g.desire as Desire, drive: drive.get(id) ?? 0, hoursSinceApproach: since[id] === undefined ? undefined : this.absHour() - since[id]! , presses: pressesOf(id) }];
     });
     const byGoal = goalDriven(goalCands);
-    const pick = byGoal && (!best || DESIRE.goalUrgency > best.urgency) ? byGoal : best ? { npc: best.npc, desire: best.desire } : null;
+    const asking = byGoal && (!best || DESIRE.goalUrgency > best.urgency) ? byGoal : best ? { npc: best.npc, desire: best.desire } : null;
+    // ORW-1319: a houseguest with news worth bringing comes for that, unless somebody's own goal or a nearer event pulls harder. Rested like a goal-driven one; the question is that one piece of news, once a day.
+    const news = new Map<EntityId, string>();
+    for (const id of ids) {
+      const b = this.newsFor(id);
+      const q = b ? `news|${b.kind}|${b.subject}|${b.object ?? ""}|${live.dayNumber ?? 1}` : undefined;
+      if (q !== undefined && asked?.[id]?.q !== q) news.set(id, q);
+    }
+    const byNews = goalDriven([...news.keys()].map((id) => ({ npc: id, desire: "gossip" as Desire, drive: drive.get(id) ?? 0, hoursSinceApproach: since[id] === undefined ? undefined : this.absHour() - since[id]!, presses: pressesOf(id) })));
+    const brings = byNews !== null && !(byGoal && asking === byGoal) && (!best || DESIRE.newsUrgency > best.urgency);
+    const pick = brings ? byNews : asking;
     // ORW-709: the pick carries the question it asks (played games), so the caller can record it as asked.
-    const picked = pick && played ? (() => { const g = live.goalApproaches?.[pick.npc]; const viaGoal = !!byGoal && pick.npc === byGoal.npc && !!g; return { ...pick, q: viaGoal ? qOf(pick.npc, pick.desire, g!.goalId) : qOf(pick.npc, pick.desire) }; })() : pick;
+    const picked = pick && played ? (() => { if (brings) return { ...pick, q: news.get(pick.npc)! }; const g = live.goalApproaches?.[pick.npc]; const viaGoal = !!byGoal && pick.npc === byGoal.npc && !!g; return { ...pick, q: viaGoal ? qOf(pick.npc, pick.desire, g!.goalId) : qOf(pick.npc, pick.desire) }; })() : pick;
+    // ORW-1319: the day's most. Held like a same-purpose streak: the want is spent, the player is not interrupted.
+    if (picked && played && today >= DESIRE.perDay.max) return { ...picked, capped: true };
     // ORW-423: in a PLAYED game, after `streakCap` same-purpose approaches in one stretch the next one is marked `capped`: the caller spends the want exactly as before (cooldown, movement, orientation untouched, so the house-life mix is unchanged) but the player is not interrupted.
     if (picked && live.playedGame === true && streakHolds(live.approachStreak, picked.desire, this.absHour())) return { ...picked, capped: true };
     // S4 (world first, the owners' bound): when the player's room has already had its two entrances or exits of the last ten messages, a houseguest's approach is held back the way a same-purpose streak is (they decide from their own sheet whether to come straight back, wait or give up).
     if (picked && this.minuteMapOn() && live.playedGame === true && !this.playerRoomHasRoom()) return { ...picked, capped: true };
     return picked;
+  }
+
+  /** ORW-1319: the one thing `id` would come to the player with today (their OWN held beliefs only), or undefined. Their sheet, trust and stake decide; one draw per houseguest per day on its own side stream. */
+  private newsFor(id: EntityId): SayableBelief | undefined {
+    const live = this.live;
+    if (!live || !this.claimsToPlayerOn() || this.ceremonyBeat || id === PLAYER) return undefined;
+    const held = live.beliefs?.[id];
+    if (!held?.length) return undefined;
+    const log = (live.claims?.items ?? []).filter((c) => c.listener === PLAYER);
+    const day = live.dayNumber ?? 0;
+    if (toldTodayBy(log.filter((c) => c.speaker === id), live.week, day)) return undefined;
+    return newsWorthBringing(held, {
+      holder: id, player: PLAYER, trustInPlayer: this.rel.edge(id, PLAYER).trust, candor: this.candorOf(id),
+      allied: this.alliances.shared(id, PLAYER).length > 0 || this.deals.open().some((d) => d.parties.includes(id) && d.parties.includes(PLAYER)),
+      owes: this.favorsOn() && this.favors.openHeldBy(PLAYER).some((f) => f.owedBy === id),
+      against: new Set((live.agendas?.[id]?.goals ?? []).filter((g) => g.status === "active" && (g.kind === "get-them-out" || g.kind === "revenge" || g.kind === "long-con") && g.target !== undefined).map((g) => g.target as EntityId)),
+      known: new Set(log.map((c) => toPlayerKey(c.kind, c.subject, c.object))),
+      roll: new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:bring-news:${id}:${live.week}:${day}`)).next(),
+    });
+  }
+
+  /** ORW-1319: they came over with news; now that they are with the player it is told through the ordinary claim door (held until voiced, logged with them as its source). */
+  private tellBroughtNews(id: EntityId): NonNullable<import("../../ports/GameSession").PresentKnowledgeView["tellsYou"]> | undefined {
+    const live = this.live;
+    const ask = live?.approachAsked?.[id];
+    if (!live || !ask || ask.withdrawn === true || !ask.q.startsWith("news|") || this.absHour() - ask.shownAt > DESIRE.newsFreshHours) return undefined;
+    const [, kind, subject, object] = ask.q.split("|");
+    const b = (live.beliefs?.[id] ?? []).map((x) => sayable(x, id, PLAYER)).find((x) => x !== undefined && x.kind === kind && x.subject === subject && (x.object ?? "") === object);
+    if (!b) return undefined;
+    const told = this.tellToPlayer({ speaker: id, listener: PLAYER, kind: b.kind, subject: b.subject, ...(b.object !== undefined ? { object: b.object } : {}), ...(b.label !== undefined ? { label: b.label } : {}), isTrue: this.believedThingIsTrue(b), intent: "inform" });
+    return told ? { ...told.mark, kind: b.kind, subject: b.subject === PLAYER ? "the player" : this.nameOf(b.subject), ...(b.object !== undefined ? { object: this.nameOf(b.object) } : {}), ...(b.label !== undefined ? { label: b.label } : {}), certainty: presentedBand(b.confidence, 0) } : undefined;
   }
 
   /**
@@ -26320,6 +26371,62 @@ export class GameSessionAdapter implements GameSession {
     if (ctx.prewarm) this.persist();
     else this.backgroundPersist();
     return { accepted: true, fields, ...(cleared.length > 0 ? { cleared } : {}) };
+  }
+
+  /** ORW-1490: mend a dealt season's public card text; see the port. */
+  recordCardRepair(req: RecordCardRepairReq): RecordCardRepairResult {
+    const none = (reason: "no-game" | "unknown-houseguest" | "returner"): RecordCardRepairResult => ({ accepted: false, fields: [], refused: [], traitCodes: [], reason });
+    if (!this.house) return none("no-game");
+    const target = this.house.npcs.find((n) => n.id === req.houseguestId);
+    if (!target) return none("unknown-houseguest");
+    if (this.live?.returners?.[target.id] !== undefined) return none("returner"); // spec 0208: a returner's persona is never re-authored
+    const c = target.character;
+    const playerName = (this.house.player.name ?? "").trim().toLowerCase();
+    const line = (v: unknown, max: number): string | undefined => {
+      if (typeof v !== "string") return undefined;
+      return clipCodePoints(v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim(), max) || undefined;
+    };
+    const LOOK = { heightBuild: (v: unknown) => line(v, 200), hair: (v: unknown) => line(v, 200), style: cleanStyleLine, wardrobe: cleanWardrobe, onCamera: cleanOnCamera, photoHair: cleanPhotoHair, lookSignature: cleanLookSignature };
+    const fields: string[] = [];
+    const refused: string[] = [];
+    let look = false;
+    for (const r of req.repairs) {
+      const field = r.field;
+      const story = field === "biography" || field === "identityConcept";
+      const facet = c.physicalCharacteristics as Record<string, string | string[] | undefined> | undefined;
+      if (!story && !(Object.hasOwn(LOOK, field) && facet)) { refused.push(field); continue; }
+      const before = story ? c[field] : facet![field];
+      const clear = r.clear === true && field === "lookSignature"; // the one line a card can do without
+      const next = clear ? undefined : story ? line(r.value, field === "biography" ? 4000 : 300) : LOOK[field as keyof typeof LOOK](r.value as never);
+      if (!clear && next === undefined) { refused.push(field); continue; }
+      if (JSON.stringify(next) === JSON.stringify(before)) continue;
+      // a repair mends a text the card already holds: it never creates one, and never cuts a biography to less than half
+      if (before === undefined || (field === "biography" && (next as string).length * 2 < (before as string).length)) { refused.push(field); continue; }
+      if (next !== undefined) {
+        const text = Array.isArray(next) ? next.join(" ") : next;
+        if (playerName.length >= 3 && text.toLowerCase().includes(playerName)) { refused.push(field); continue; }
+        const guard = applyClosedFacetGuard(c.physicalCharacteristics,
+          story ? undefined : { ...c.physicalCharacteristics!, [field]: next }, story ? text : undefined);
+        if (story ? guard.dropBiography : JSON.stringify((guard.physicalCharacteristics as unknown as Record<string, unknown>)[field]) !== JSON.stringify(next)) { refused.push(field); continue; }
+      }
+      this.cardRepairs.push({ houseguestId: target.id, field, rule: r.rule.slice(0, 60), before: Array.isArray(before) ? [...before] : before });
+      if (story) c[field] = next as string;
+      else {
+        const physical = { ...facet };
+        if (next === undefined) delete physical[field]; else physical[field] = next;
+        c.physicalCharacteristics = physical as unknown as NonNullable<typeof c.physicalCharacteristics>;
+        look = true;
+      }
+      fields.push(field);
+    }
+    if (look) this.reconcileAppearance(c);
+    if (fields.length > 0) this.backgroundPersist(); // durable, no beat (as recordLookExtras)
+    const traitCodes = traitContradictions({
+      archetype: c.archetype, strategyStyle: c.strategyStyle, demeanor: c.demeanor, castingType: c.castingType,
+      physicalCharacteristics: c.physicalCharacteristics ? { heightBuild: c.physicalCharacteristics.heightBuild } : undefined,
+      ...(c.voice ? { voice: voiceFingerprint(c.voice) } : {}),
+    });
+    return { accepted: true, fields, refused, traitCodes };
   }
 
   /**
