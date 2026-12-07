@@ -1080,6 +1080,10 @@ export interface LiveSeasonState {
   firstImpressions?: Record<string, { took: "warm" | "cool" | "threat" | "overlooked"; warmth: number; threat: number }>;
   /** ORW-1080: houseguest -> the morning their first impression came back to them, and how. Once each; engine-only; played games. */
   firstReturns?: Record<string, { day: number; took: "warm" | "cool" | "threat" | "overlooked"; held: boolean }>;
+  /** ORW-1367: houseguest -> (other houseguest -> their first impression of them), recorded once when a person starts playing. Engine-only (Vault class); played games. */
+  peerImpressions?: Record<string, Record<string, { took: "warm" | "cool" | "threat" | "overlooked"; warmth: number; threat: number }>>;
+  /** ORW-1367: `holder>target` -> the day that first impression came back to the holder, and how. Once each; engine-only; played games. */
+  peerReturns?: Record<string, { day: number; took: "warm" | "cool" | "threat" | "overlooked"; held: boolean }>;
   /** ORW-963: `holder>target` -> the in-game day of that houseguest pitch, while it is still open (how long depends on the pitcher). Engine-only; played games. */
   pitchedDay?: Record<string, number>;
   /** ORW-963: alliance id -> the in-game day an unanswered pitch to the PLAYER was first seen open. Engine-only; played games. */
