@@ -4256,6 +4256,7 @@ async def _settle_pending_fold(owner, session_id) -> bool:
                 **({"initiator": entry["actor"]} if entry.get("actor") else {}),
                 **({"promise": entry["promise"]} if entry.get("promise") else {}),
                 **({"statement": entry["statement"]} if entry.get("statement") else {}),
+                **({"own_secret": True} if entry.get("own_secret") else {}),
                 **({"fold_onto": entry["fold_onto"]} if entry.get("fold_onto") else {}))
         except Exception as _e:
             from src.orwell_roster_guard import UnknownHouseguestError
@@ -5281,6 +5282,7 @@ _SCENE_EXTRACT_INSTRUCTIONS = (
     '"promise":{"what":"<the promise kind>","subject":"<houseguest id it concerns>","by":"<player, or the houseguest id who made it>"},'
     '"statement":{"to":"<the houseguest id the player said it to>","about":"<the houseguest id it is about>","kind":"<the claim kind>","object":"<a second houseguest id, when the kind has one>","label":"<the role word, only for has-reputation>","retracts":true,"tellsAbout":"<a houseguest id>"},'
     '"heardAboutMe":{"nature":"<targeting|betrayal>","by":"<the houseguest id who told the others>"},'
+    '"ownSecret":true,'
     '"actor":"<the id of the houseguest who did the act to the player>",'
     '"consequence":{"edges":[{"toward":"<houseguest id>",'
     '"direction":"<one of: warmer, cooler, more-trust, less-trust, more-threatened, '
@@ -5289,7 +5291,7 @@ _SCENE_EXTRACT_INSTRUCTIONS = (
     '"about":"<a DIFFERENT third houseguest, never the player>",'
     '"direction":"<same 8 options as above>","emphasis":"<slight|notable|strong>"}],'
     '"rationale":"<why, grounded in the scene>"}}\n'
-    "Add `assurance` ONLY when someone made a cheap, explicit promise in the scene — 'you're safe with me' (safe), 'you have my vote' (vote), 'I'm with you' (loyal); `by` is 'player' when the player promised, else the id of the houseguest who promised the player. Never for hints, hopes or mere friendliness; otherwise omit it. Add `promise` ONLY when someone made an explicit promise about what they will or will not do on the board, in their own words in the scene. `what` names the promise kind and must be exactly a kind the engine judges: no-nominate (will not nominate them), no-evict-vote (will not vote them out), use-veto-on (will use the veto on them), not-use-veto-on (will not use the veto on them), final-two (will take them to the final two). `by` is 'player' when the player promised, else the id of the houseguest who promised the player; `subject` is the id of the houseguest it concerns, and is left out when it concerns the one spoken to. Never for hints, hopes, a threat or a mere wish, and never a promise about anything the board cannot test; otherwise omit it. no-evict-vote is ONLY a promise NOT to vote them out: 'I am voting X out' is the opposite, so it is NOT a promise to keep X and is left out; a promise with 'if', 'unless', 'maybe', 'probably', 'try' or 'hope' is conditional or hedged and is left out. Add `statement` ONLY when the PLAYER, in their own words in the scene, told a houseguest something about a third houseguest that is a checkable claim about the house. `kind` must be exactly one of these claim kinds: targets-you (the subject is targeting the one spoken to), voted-to-evict-you (the subject voted to evict the one spoken to), final-two-with (the subject has a final two with `object`), going-after (the subject is going after `object`), talking-about (the subject has been talking about `object` behind their back), lying-about (the subject is lying to `object`), voted-against (the subject voted to evict `object`), voted-to-keep (the subject voted to keep `object`), has-reputation (the player says the subject is known around the house as a type of player; then `label` is the engine's role word the player's words mean: snake, floater, villain, peacemaker, jokester, therapist or outcast, and the statement is left out when none fits). `to` is the houseguest the player said it to, `about` is the subject, and `object` is left out when the kind does not name a second houseguest. Never for the player's own opinions, guesses or jokes, and never when the kind does not fit; otherwise omit it. Within `statement`, add `retracts` (true, and leave out `kind`) ONLY when the PLAYER, in their own words in the scene, told the houseguest they spoke to that something the player told that same houseguest earlier was false; `to` is that houseguest and `about` the houseguest it concerned, left out when unclear. Add `tellsAbout` (a houseguest id, and leave out `kind`) ONLY when the PLAYER, in their own words in the scene, told the houseguest they spoke to (`to`, an ally) the truth about something false they told that other houseguest; never both. Never for the player's doubts, jokes or a change of mind; otherwise omit them. Add `heardAboutMe` ONLY when, in the scene, a houseguest TOLD the other houseguests present something about the player — that the player is gunning for them (targeting) or has betrayed someone (betrayal); `by` is the id of the houseguest who said it (never the player); otherwise omit it. Add `actor` ONLY when a houseguest, not the player, did the act that `kind` names to the player; its value is that houseguest's roster id and it must also be in `withIds`; when the player did it, or no one clearly did, omit it. Always set `feltMinutes` to how long the exchange plausibly took in the house — it is a note "
+    "Add `assurance` ONLY when someone made a cheap, explicit promise in the scene — 'you're safe with me' (safe), 'you have my vote' (vote), 'I'm with you' (loyal); `by` is 'player' when the player promised, else the id of the houseguest who promised the player. Never for hints, hopes or mere friendliness; otherwise omit it. Add `promise` ONLY when someone made an explicit promise about what they will or will not do on the board, in their own words in the scene. `what` names the promise kind and must be exactly a kind the engine judges: no-nominate (will not nominate them), no-evict-vote (will not vote them out), use-veto-on (will use the veto on them), not-use-veto-on (will not use the veto on them), final-two (will take them to the final two). `by` is 'player' when the player promised, else the id of the houseguest who promised the player; `subject` is the id of the houseguest it concerns, and is left out when it concerns the one spoken to. Never for hints, hopes, a threat or a mere wish, and never a promise about anything the board cannot test; otherwise omit it. no-evict-vote is ONLY a promise NOT to vote them out: 'I am voting X out' is the opposite, so it is NOT a promise to keep X and is left out; a promise with 'if', 'unless', 'maybe', 'probably', 'try' or 'hope' is conditional or hedged and is left out. Add `statement` ONLY when the PLAYER, in their own words in the scene, told a houseguest something about a third houseguest that is a checkable claim about the house. `kind` must be exactly one of these claim kinds: targets-you (the subject is targeting the one spoken to), voted-to-evict-you (the subject voted to evict the one spoken to), final-two-with (the subject has a final two with `object`), going-after (the subject is going after `object`), talking-about (the subject has been talking about `object` behind their back), lying-about (the subject is lying to `object`), voted-against (the subject voted to evict `object`), voted-to-keep (the subject voted to keep `object`), has-reputation (the player says the subject is known around the house as a type of player; then `label` is the engine's role word the player's words mean: snake, floater, villain, peacemaker, jokester, therapist or outcast, and the statement is left out when none fits). `to` is the houseguest the player said it to, `about` is the subject, and `object` is left out when the kind does not name a second houseguest. Never for the player's own opinions, guesses or jokes, and never when the kind does not fit; otherwise omit it. Within `statement`, add `retracts` (true, and leave out `kind`) ONLY when the PLAYER, in their own words in the scene, told the houseguest they spoke to that something the player told that same houseguest earlier was false; `to` is that houseguest and `about` the houseguest it concerned, left out when unclear. Add `tellsAbout` (a houseguest id, and leave out `kind`) ONLY when the PLAYER, in their own words in the scene, told the houseguest they spoke to (`to`, an ally) the truth about something false they told that other houseguest; never both. Never for the player's doubts, jokes or a change of mind; otherwise omit them. Add `heardAboutMe` ONLY when, in the scene, a houseguest TOLD the other houseguests present something about the player — that the player is gunning for them (targeting) or has betrayed someone (betrayal); `by` is the id of the houseguest who said it (never the player); otherwise omit it. Add `ownSecret` (true) ONLY when the PLAYER, in their own words in the scene, confided to the houseguests present something private about the player's OWN self or past that they had been keeping to themself; never for strategy, opinions, what they say about someone else, small talk or a joke; otherwise omit it. Add `actor` ONLY when a houseguest, not the player, did the act that `kind` names to the player; its value is that houseguest's roster id and it must also be in `withIds`; when the player did it, or no one clearly did, omit it. Always set `feltMinutes` to how long the exchange plausibly took in the house — it is a note "
     "recorded with the scene (the in-game clock itself runs by message count), so a brief hallway word is ~15-30 "
     "and a long backyard strategy session is a couple of hours. Pick the kind matching the "
     "emotional/strategic direction; ORW-863: a flirt or a romantic or physical-affection gesture (a touch, a kiss, a cuddle, a held hand) the player makes toward a houseguest as more than a friend is showmance, not bonding; "
@@ -5593,6 +5595,8 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
         assurance = _validate_assurance(obj.get("assurance"), ids)
         heard_about_me = _validate_heard_about_me(obj.get("heardAboutMe"), ids)
         actor = _validate_actor(obj.get("actor"), ids)  # ORW-609: who acted (a houseguest in the scene), else the player
+        # ORW-988: the player confided something about themself. Only the closed `true` crosses, and never from a turn where a houseguest acted or the player only asked questions.
+        own_secret = obj.get("ownSecret") is True and not actor and not _player_move_is_only_questions(last_user)
         promise = _validate_promise(obj.get("promise"), ids, valid)
         if _reading_promised(owner, last_user):  # ORW-1294: the engine already disposed the player's own promise from the reading: this scene record never writes a second one (a houseguest's own promise is untouched)
             if assurance and "from" not in assurance:
@@ -5637,7 +5641,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
             _fl.stage_pending_fold(owner, session_id, content=content[:400], with_ids=ids,
                                    kind=kind, consequence=consequence, felt_minutes=felt_minutes,
                                    fold_onto=_display_event,
-                                   idempotency_key=_scene_idem_key, actor=actor, assurance=assurance, heard_about_me=heard_about_me, promise=promise, statement=statement)
+                                   idempotency_key=_scene_idem_key, actor=actor, own_secret=own_secret, assurance=assurance, heard_about_me=heard_about_me, promise=promise, statement=statement)
             logger.info(f"[orwell] staged scene fold for deferred settle (kind={kind}, with={ids}, "
                         f"edges={n_edges}, aboutEdges={n_about}, feltMinutes={felt_minutes}) user={owner}")
         else:
@@ -5652,7 +5656,8 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
                                         **({"heard_about_me": heard_about_me} if heard_about_me else {}),
                                         **({"initiator": actor} if actor else {}),
                                         **({"promise": promise} if promise else {}),
-                                        **({"statement": statement} if statement else {})) is None:
+                                        **({"statement": statement} if statement else {}),
+                                        **({"own_secret": True} if own_secret else {})) is None:
                 return False
             logger.info(f"[orwell] auto-recorded scene (kind={kind}, with={ids}, "
                         f"edges={n_edges}, aboutEdges={n_about}, feltMinutes={felt_minutes}) user={owner}")
@@ -8161,6 +8166,16 @@ def _oc_time_in_narration(part: str) -> bool:
         return False
 
 
+def _oc_owns_predisplay() -> bool:
+    """ORW-1249: True only when EVERY pre-display fact class is promoted in the check; until then the streaming withhold, redo and drop act as before."""
+    try:
+        from src.one_check_rules import predisplay as _pd_rules
+        return all(_oc_defers("predisplay-" + k) for k in _pd_rules.KINDS)
+    except Exception as _fs_exc:  # failsoft-ok: the streaming screen keeps acting
+        _failsoft_note("agent_loop:_oc_owns_predisplay", _fs_exc)
+        return False
+
+
 class _OcBeltDeferred(Exception):
     """ORW-1249 S9: the round-end overclaim belt stands down because the one check judges every family it covers (the belt's own fail-open `except` takes it)."""
 
@@ -8966,7 +8981,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     except Exception:
         chat_helpers = None
     _rewrite = None
-    if not scene_broken and chat_helpers is not None and not oc_report:  # ORW-1249 S4: before the one check has run the breaker only REPORTS (the check judges the whole reply): it neither cuts the rest of the round nor emits its cutaway line
+    if not scene_broken and chat_helpers is not None and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("scene-breaker")):  # ORW-1249 S4: with the rule promoted, the check judges the whole reply: no cut of the rest of the round and no cutaway line here
         try:
             if await chat_helpers.screen_streamed_scene_break(owner, clean):
                 scene_broken = True
@@ -10154,7 +10169,7 @@ async def _one_check_rewrite_text(msgs, endpoint_url, model, headers, max_tokens
     Returns the reply text, "" when it is empty."""
     from src.llm_core import llm_call_async
     from src.settings import narration_temperature
-    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=0, user=_meter_user(owner))
+    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=1, user=_meter_user(owner))
     return _MOVE_THINK_RE.sub("", raw or "").strip()
 
 
@@ -11370,7 +11385,9 @@ async def _stream_agent_loop_impl(
     # keyed by game) sets message forcefulness and carries across turns, so repeated stalls
     # stay maximally forceful instead of resetting to gentle each turn.
     _is_live_game = game_mode in (True, "game")
-    _oc_on = bool(_hold_prose) and one_check_active(game_mode)  # ORW-1249: the one check owns the pre-display hard facts and the presence wall; off => every path below is unchanged
+    _oc_on = bool(_hold_prose) and one_check_active(game_mode)  # ORW-1249: the one check judges the held reply; off => every path below is unchanged
+    _oc_owns_pw = _oc_on and _oc_defers("presence-wall")  # a streaming screen stands down only when its rule in the check is promoted
+    _oc_owns_pd = _oc_on and _oc_owns_predisplay()
     _oc_done = False
     _OC_JUDGES_NOTES.set(bool(_oc_on and _oc_defers("planning-note")))  # ORW-1305: until the check runs, notes stay in the held reply for it (edge: stripped; in prose: rewritten)
     _oc_no_stitch = _oc_on and _no_stitch_setting()  # ORW-1306 S13 (dark): the check's rewrite is the only remedy; the stitch and continuation paths stand down for the whole turn
@@ -11385,7 +11402,7 @@ async def _stream_agent_loop_impl(
 
     async def _oc_pipeline(text):
         """ORW-1249: the rewrite arrives whole; it goes through the SAME per-chunk helpers the draft went through, in the loop's order, as one delta plus the stream end, so every rule that still deletes acts on it as it does on a draft.
-        The two converted families (presence wall, pre-display facts) are not run here: the check judges them next. Returns the text the loop would have shown ("" when the rules removed all of it)."""
+        The presence wall and the pre-display facts are skipped only when their rules are promoted (the check judges them next). Returns the text the loop would have shown ("" when the rules removed all of it)."""
         rr = text
         clean = _scrub_inline_planning_leak(_scrub_game_leak(text, record_owner=owner, game=True), reasoning_empty=True, at_bubble_start=True, record_owner=owner)
         rr, clean, _rf, _to = _screen_reply_chunk(owner, round_num, rr, clean, "", text, False)
@@ -11400,6 +11417,16 @@ async def _stream_agent_loop_impl(
         from src.player_voice_guard import PlayerVoiceState as _PVS2
         pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, (_PVS2() if _pv_state is not None else None), False)  # a FRESH carry: the draft's open quote and recent words are not the rewrite's
         shown = await _knowledge_wall_guard(pv_text, owner, oc_defer=True)  # the rewrite is re-checked
+        if not _oc_owns_pw:
+            shown = await _presence_wall_guard(shown, owner, alt_state=_pre_bed_state)
+        if not _oc_owns_pd and shown:
+            try:
+                from src.predisplay_check import drop_conflicting_sentences_async as _oc_pd_drop
+                shown, _oc_pd_gone = await _oc_pd_drop(shown, owner, skip=_pd_bed_skip(_pre_bed_state))
+                if _oc_pd_gone:
+                    _guard_cuts.record_cut("predisplay-drop", "".join(_oc_pd_gone), owner)
+            except Exception as _fs_exc:  # failsoft-ok: the rewrite stands as it is
+                _failsoft_note("agent_loop:one-check-rewrite-predisplay", _fs_exc)
         seam = _speaker_turns.TurnSeam()
         shown, rr = _turn_seam_apply(seam, clean, shown or "", rr, owner)
         held, rr = _turn_seam_release(seam, rr, owner)
@@ -11483,7 +11510,7 @@ async def _stream_agent_loop_impl(
                 _failsoft_note("agent_loop:ooc-edge-strip", _fs_exc)
         evts: list = []
         task = asyncio.ensure_future(_oct.check_turn(owner, draft, messages=messages, rewrite=_oc_rewrite, tool_events=tool_events, alt_state=_pre_bed_state,
-                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts), tail=_oc_tail, player_msg=_pv_msg))
+                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts) if _oc_owns_pd else None, tail=_oc_tail, player_msg=_pv_msg))
         try:
             while not (await asyncio.wait({task}, timeout=_PD_BEAT_S))[0]:
                 yield _PD_KEEPALIVE
@@ -12655,7 +12682,7 @@ async def _stream_agent_loop_impl(
                                     _guarded = _guarded._replace(text=_pv_text)
                                     _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
                                     _pw_in = _guarded_text
-                                    if not (_oc_on and not _oc_done):  # ORW-1249: before the check the wall only REPORTS (the check runs it over the whole reply); after it, prose of the same turn is cut as today
+                                    if not (_oc_owns_pw and not _oc_done):  # ORW-1249: with the wall promoted, it only REPORTS before the check (the check runs it over the whole reply); otherwise it cuts here
                                         _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
                                     try:  # ORW-408: count (never alter) narration that contradicts an engine hard fact; the rewrite needs a held-back reply (see src/predisplay_check.py)
                                         from src.predisplay_check import check_and_count as _pd_check
@@ -12664,7 +12691,7 @@ async def _stream_agent_loop_impl(
                                         await _pd_check(_guarded_text or "", owner, in_quote=_pd_inq)  # review of #2682: count what the player is shown (post-wall), not the pre-wall text
                                     except Exception:  # failsoft-ok: counter only
                                         pass
-                                    if (not (_oc_on and not _oc_done) and not _oc_no_stitch and not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
+                                    if (not (_oc_owns_pd and not _oc_done) and not _oc_no_stitch and not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
                                             _pd_wall_case = False
@@ -13008,7 +13035,7 @@ async def _stream_agent_loop_impl(
                 _guarded = _guarded._replace(text=_pv_text)
                 _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
                 _pw_in_f = _guarded_text
-                if not (_oc_on and not _oc_done):  # ORW-1249
+                if not (_oc_owns_pw and not _oc_done):  # ORW-1249
                     _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
                 # Greptile P1 (#1746): mirror any DROP back into the raw round buffer (see
                 # `_mirror_wall_drop`'s docstring) so a phantom sentence never survives into the
@@ -13025,7 +13052,7 @@ async def _stream_agent_loop_impl(
                     await _pd_check_f(_guarded_text or "", owner, in_quote=_pd_qopen_f(_round_emitted_text))
                 except Exception:  # failsoft-ok: counter only
                     pass
-                if not (_oc_on and not _oc_done) and (_pd_rw_cont or (not _pd_rw_round and not _visible_halted)):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
+                if not (_oc_owns_pd and not _oc_done) and (_pd_rw_cont or (not _pd_rw_round and not _visible_halted)):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
                     try:  # ORW-408: the redo (or the trailing unterminated sentence) still states a hard-fact conflict -> drop that WHOLE sentence (never part of one), from the stream AND the stored text
                         from src.predisplay_check import drop_conflicting_sentences_async as _pd_drop_fn
                         from src.predisplay_check import quote_open_after as _pd_qopen2
@@ -13438,6 +13465,8 @@ async def _stream_agent_loop_impl(
                                 _is_lull, _stale = False, False
                             else:
                                 _TOAST_VOICE_HOLDS.pop(_bk, None)
+                    if _ch.premiere_production_paced(owner):  # ORW-1524: production owns the arrivals and the call to the circle; no lull, cue or staleness advances them
+                        _is_lull, _stale = False, False
                     # ORW-704: the arrivals twin of the toast hold: do not release the NEXT arrival until the narrator has named the one the game just showed (bounded: the hold runs out after two turns).
                     if _ch.premiere_entrance_active(owner) and (_is_lull or _stale) and _ch._PREMIERE_ENTRANCE_STAGE.get(_ch._runway_key(owner)) == "entrances" and _ch.arrival_voice_hold(owner, full_response):
                         _is_lull, _stale = False, False

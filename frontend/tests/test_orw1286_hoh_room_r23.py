@@ -7,7 +7,7 @@ from test_a2_presence_wall import _house, _state
 from test_one_check_wired import _clean, _on, _run, _rw  # noqa: F401  (the registry reset fixture rides along)
 from src.one_check_rules import must_voice as mv
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off"), pytest.mark.usefixtures("converted_rules_promoted")]
 
 ANA, BO = "Ana Reed", "Bo Lane"
 BOARD = dict(_state("living-room", present=[ANA], house=_house(active=[ANA, BO])), beatSeq=3)

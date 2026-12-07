@@ -695,10 +695,12 @@ def record_unledgered_turn(user: str | None, *, session: Any = None, reason: str
         _drain_pending_fe_writes(k)
         with _LOCK:
             _WINDOW_DISPATCHED.pop(k, None)
+            counters = _PENDING_COUNTERS.pop(k, None) or {}  # ORW-1249: a pause line on a turn that never reached record_turn is still counted, on this row
         tools = [n[len(_ACT_FIRST_PREFIX):] for n in belts if str(n).startswith(_ACT_FIRST_PREFIX)]
         entry = _entry(session=session, turn_id=session, beat_seq_before=0, beat_seq_after=0, tools_called=tools, nudges_fired=0, auto_backfills=0,
                        desync_detected=False, stale_rejections=0, idempotency_hits=0, belts_fired=belts, forced_choice=forced)
         entry["unledgered"] = _clean_id(reason) or "no-record"
+        entry["counters"] = dict(counters)
         if entry["unledgered"] == "failed":
             entry["drivenBy"] = "error"  # ORW-1143: a turn that died is its own driver, never read as narrator / belt / none
         with _LOCK:
@@ -1442,6 +1444,27 @@ def held_per_turn(rows: Any, *, window: int = HELD_PER_TURN_WINDOW, alert_share:
 
 def get_held_per_turn(user: str | None) -> dict:
     return held_per_turn(get_recent(user, limit=HELD_PER_TURN_WINDOW))
+
+
+# ORW-1249: the one check's pause line (the game state was unreadable, the check raised, or no plain line could be built: the player got no reply). The agent loop counts it on the turn's
+# row (`counters`); the share over the same window as held-per-turn, with the same minimum sample, alarms strictly above 2 percent.
+PAUSE_LINE_COUNTER = "one-check-pause"
+PAUSE_LINE_ALERT_SHARE = 0.02
+
+
+def pause_lines(rows: Any, *, window: int = HELD_PER_TURN_WINDOW, alert_share: float = PAUSE_LINE_ALERT_SHARE, min_turns: int = HELD_PER_TURN_MIN_TURNS) -> dict:
+    """Pure over turn rows: ``{share, turns, paused, alert}`` for the last ``window`` rows. Counts only."""
+    clean = [r for r in (rows if isinstance(rows, (list, tuple)) else []) if isinstance(r, dict)]
+    sample = clean[-int(window):] if int(window) > 0 else []
+    paused = sum(1 for r in sample if isinstance(r.get("counters"), dict) and _clean_int(r["counters"].get(PAUSE_LINE_COUNTER)) > 0)
+    turns = len(sample)
+    share = (paused / turns) if turns else 0.0
+    return {"share": round(share, 4), "turns": turns, "paused": paused, "alertShare": alert_share, "minTurns": min_turns,
+            "alert": bool(turns >= min_turns and share > alert_share)}
+
+
+def get_pause_lines(user: str | None) -> dict:
+    return pause_lines(get_recent(user, limit=HELD_PER_TURN_WINDOW))
 
 
 def clear(user: str | None) -> None:

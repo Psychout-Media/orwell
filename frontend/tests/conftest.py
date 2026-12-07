@@ -753,3 +753,35 @@ def _season_boundary_marker_never_leaks_between_tests():
     except Exception:
         pass
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_live_fact_judge(monkeypatch):
+    """ORW-1249: the fact judge is ON by default; a test never reaches a model with it. Without the measurement override there is no utility endpoint (the judge fails open)."""
+    from src.one_check_rules import fact_judge as fj
+    monkeypatch.setattr(fj, "_endpoint", lambda owner: fj.OVERRIDE.get()[0] if fj.OVERRIDE.get() else None)
+
+
+@pytest.fixture
+def converted_rules_promoted(monkeypatch):
+    """ORW-1249: the rules that ship count-only (presence wall, pre-display facts, must-voice) promoted, in place of the shipped go-live set: the check's own handling of them."""
+    from src import one_check
+    from src.one_check_rules.predisplay import KINDS
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: ("presence-wall", "must-voice", *("predisplay-" + k for k in KINDS)))
+
+
+@pytest.fixture
+def readable_board(monkeypatch):
+    """ORW-1249: the one check is ON by default and gives the pause line when it cannot read the game state. A test of another layer, with no engine, hands the check an empty readable board."""
+    from src import one_check
+
+    async def board(owner):
+        return {"phase": "house", "house": [], "ceremony": {}, "beatSeq": 1}
+    monkeypatch.setattr(one_check, "_default_reader", board)
+
+
+@pytest.fixture
+def no_rule_promoted(monkeypatch):
+    """ORW-1249: nothing in the one check acts, so the streaming screens it would replace (the scene breaker among them) do."""
+    from src import one_check
+    monkeypatch.setattr(one_check, "go_live_rules", lambda: ())

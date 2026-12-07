@@ -921,6 +921,8 @@
  "test_orw1404_decision_card_fits.py": 45.0,
  "test_orw1410_type_floor.py": 15.0,
  "test_orw1411_keyboard.py": 25.0,
+ "test_orw1407_phone_sheets.py": 30.0,
+ "test_orw1408_stacking.py": 25.0,
  "test_orw1409_focus_and_dialogs.py": 45.0,
  "test_orw281_ceremony_step_card_browser.py": 40.73,
  "test_orw281_ceremony_step_fe.py": 0.3,

@@ -1347,7 +1347,7 @@ def witness_set_for(initiator, with_ids) -> tuple:
     return witness, dropped
 
 
-async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, pact: dict | None = None, fold_onto: str | None = None, user: str | None = None) -> dict:
+async def record_interaction(content: str, with_ids: list | None = None, initiator: str = "player", kind: str | None = None, consequence: dict | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, felt_minutes: int | None = None, assurance: dict | None = None, heard_about_me: dict | None = None, promise: dict | None = None, statement: dict | None = None, pact: dict | None = None, fold_onto: str | None = None, own_secret: bool = False, user: str | None = None) -> dict:
     """Record a player-present scene as an engine event (player-witnessed → the player's
     knowledge, never the Vault). An optional `kind` folds the hidden relationship impact (0023);
     an optional Vault-free `consequence` descriptor (ADR 0005) lets the caller PROPOSE which
@@ -1399,6 +1399,8 @@ async def record_interaction(content: str, with_ids: list | None = None, initiat
         req["assurance"] = {k: v for k, v in assurance.items() if k in ("kind", "from")}
     # B24 (ORWELL_HEARD_ABOUT_ME): an NPC in the scene TOLD the others something about the player ({nature: targeting|betrayal, from: the teller npc id}). Closed nature only, forwarded ONLY when
     # well-formed; the engine owns how far each listener believes it and ignores it unless the flag is on (absent / flag off => byte-identical). Never free text, never a number.
+    if own_secret is True:  # ORW-988: the player confided something about themself (only `true` crosses)
+        req["ownSecret"] = True
     if isinstance(heard_about_me, dict) and heard_about_me.get("nature") in ("targeting", "betrayal"):
         req["heardAboutMe"] = {k: v for k, v in heard_about_me.items() if k in ("nature", "from")}
     # 0212 / ORW-1340: a vote pact put to the room ({target: a houseguest id, from?: the proposer's id}). Forwarded ONLY when well-formed; the engine checks the vote is live and the target is a nominee, decides who

@@ -28,6 +28,13 @@ export interface PremiereEntranceState {
  */
 export const TOAST_BATCH = 1;
 
+/**
+ * ORW-1524 (Ryne 2026-12-06): entrances and the circle run on PRODUCTION TIMING, in game minutes, never on message counts, a lull or "next": one houseguest about every ten game minutes
+ * ("that's like a production timing thing"), and the host calls the champagne circle this long after the last arrival without waiting for the player.
+ */
+export const PREMIERE_ARRIVAL_EVERY_MINUTES = 10;
+export const PREMIERE_CIRCLE_AFTER_LAST_MINUTES = 30;
+
 /** A small bounded FIRST READ (witness -> arriver), public-facets-only, seeded side stream. */
 export const PREMIERE_FIRST_READ: { affinity: number; trust: number } = { affinity: 0.02, trust: 0.01 };
 

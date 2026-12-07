@@ -408,7 +408,7 @@ export async function playSeason(opts: PlayOpts): Promise<SeasonRecord> {
     if (msg % advEvery === advEvery - 1) {
       const r = await must("advanceGame", {}, msg); rec.advances++;
       advanceOutcome = r === null ? "refused" : "ok";
-      if (r?.held) await pass(`h${msg}`); else await answer(r);
+      if (r?.held) { if (r.held.next !== "premiere-arrival" && r.held.next !== "champagne-circle") await pass(`h${msg}`); } else await answer(r); // ORW-1524: production owns the premiere's timing; the player just keeps talking
       if (r?.finished) finished = true;
       await faultsNow();
     }

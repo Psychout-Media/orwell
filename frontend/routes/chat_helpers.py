@@ -1123,12 +1123,26 @@ def defer_postreply_arrival_commit(user) -> bool:
         return True
     except Exception:
         return False
+_PREMIERE_PRODUCTION: set = set()  # runway keys whose entrances and circle the engine releases on its own game clock (ORW-1524)
+
+
+def premiere_production_paced(user) -> bool:
+    """ORW-1524: True while production (the engine's game clock) brings the arrivals in and calls the circle. The web tier then never advances, nudges or forces for them, whatever the player says."""
+    try:
+        key = _runway_key(user)
+        return key in _PREMIERE_PRODUCTION and _PREMIERE_ENTRANCE_STAGE.get(key) in ("entrances", "tour")
+    except Exception:
+        return False
+
+
 def premiere_arrival_held_by_schedule(user) -> bool:
     """ORW-1281 (TC-2.4): True while the staged premiere's release is HELD by its own rule this turn (the last arrival is not yet voiced, so `maybe_release_premiere_arrival` held the next one), or its end-of-turn commit was
     DEFERRED to the next turn's pre-reply release. Nothing is stalled then: the schedule owns the pace, so no stall nudge counts and the S1b escalation neither arms nor forces (the prod 03:33 / 04:17 forced advances were
     exactly a held arrival counted as an unconverted nudge). Never raises."""
     try:
         key = _runway_key(user)
+        if premiere_production_paced(user):
+            return True
         if not premiere_entrance_active(user) or _PREMIERE_ENTRANCE_STAGE.get(key) not in ("entrances", "toast"):
             return False
         return bool(_ARRIVAL_VOICE_HOLDS.get(key, 0) > 0 or _ARRIVAL_POSTREPLY_DEFERS.get(key, 0) >= 1)
@@ -1267,6 +1281,11 @@ def note_premiere_turn(user, game_state) -> None:
         _PREMIERE_RELEASED_THIS_TURN.discard(key)  # ORW-148 B: a new framed turn resets the one-release-per-turn allowance
         phase = str((game_state or {}).get("phase") or "").lower() if isinstance(game_state, dict) else ""
         stage = _entrance_stage_of(game_state) if phase == "premiere" else None
+        _ent_view = (((game_state or {}).get("premiere") or {}).get("entrance")) if stage else None
+        if isinstance(_ent_view, dict) and _ent_view.get("productionPaced"):
+            _PREMIERE_PRODUCTION.add(key)
+        else:
+            _PREMIERE_PRODUCTION.discard(key)
         if stage in ("entrances", "toast", "tour"):
             _PREMIERE_ENTRANCE_STAGE[key] = stage
             _PREMIERE_CIRCLE_CLOSED.discard(key)  # ORW-1133: a circle in progress is not closed
@@ -1399,6 +1418,9 @@ def engine_held_is_schedule(res) -> bool:
 def engine_held_note(held) -> str:
     """A Vault-free in-fiction sentence from the held payload (next event + minutesUntil) for the narrator."""
     h = held if isinstance(held, dict) else {}
+    if h.get("next") in ("premiere-arrival", "champagne-circle"):  # ORW-1524
+        return ("Nothing advanced: production brings the houseguests in and calls the champagne circle on its own timing, whatever anyone asks. Stay in the scene with those already inside; "
+                "do NOT bring anyone in or call the circle yourself, and do not call advanceGame for it.")
     nxt = str(h.get("next") or "next scheduled event").replace("-", " ")
     try:
         mins = int(h.get("minutesUntil"))
@@ -10559,6 +10581,8 @@ def _premiere_arrival_due(user, game_state, player_msg) -> bool:
         if _al._is_production_cue(player_msg or ""):
             return False
         ent = ((game_state.get("premiere") or {}).get("entrance")) or {}
+        if stage == "entrances" and ent.get("productionPaced"):
+            return False  # ORW-1524: production releases arrivals on game minutes (inside noteMessage), never on a lull or "next"
         if stage == "toast":
             # ORW-997: the toast batch is committed BEFORE the reply too, once the batch on the board has been voiced (or none is out yet) and the player asked for the next one.
             if not _entrance_release_resolved(user, game_state):

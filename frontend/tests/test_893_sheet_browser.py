@@ -181,7 +181,7 @@ def test_modal_window_stays_floating_on_desktop(_static_server):
     assert box["detent"] is None
 
 
-def test_non_modal_defaults_to_slot_host_and_opts_in_with_sheet_true(_static_server):
+def test_non_modal_windows_are_sheets_on_a_phone_without_taking_modality(_static_server):
     _require_browser()
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
@@ -194,11 +194,9 @@ def test_non_modal_defaults_to_slot_host_and_opts_in_with_sheet_true(_static_ser
                                             "modal": False, "sheet": True, "closable": True})
         finally:
             browser.close()
-    # the disciplined default: a non-modal HUD panel stays on the slot engine's
-    # existing narrow sheet host (top-stacked) — no silent blast radius.
-    assert "ow-sheet-mode" not in hud["classes"]
-    # the Cast recipe: sheet:true presents a non-modal window as a bottom sheet
-    # (no scrim, no aria-modal — the window's semantics are preserved).
+    # ORW-1407: on a phone every window is a sheet, a plain non-modal one too
+    # (no scrim, no aria-modal: the window's semantics are preserved).
+    assert "ow-sheet-mode" in hud["classes"]
     assert "ow-sheet-mode" in cast["classes"]
     assert abs(cast["bottom"] - cast["vh"]) <= 2
     assert cast["ariaModal"] is None

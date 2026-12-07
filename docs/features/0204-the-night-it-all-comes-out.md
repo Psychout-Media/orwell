@@ -36,3 +36,13 @@ Every consumer here keys on a held fact's `subject` (who it is about), but the r
 - An old save is backfilled on load from the record's own fields (a scene rumor's lineage id names its origin and its undrifted text names the pair), append-only, no rng.
 - Flag `ORWELL_RUMOR_SUBJECTS` (default ON, `=0` = subject-less, byte-identical). Played games only. The subject is engine-only (Vault class): only a fact the player was told reaches them, with its source. Test `tests/unit/rumorSubjects.test.ts`; report `tests/calibration/secretSubjectReport.test.ts` (`ORWELL_SECRET_SUBJECT_REPORT=1`).
 - Not done: an overheard fragment (presence) is still subject-less. (ORW-825)
+
+## Amendment 2026-12-07 (ORW-988): the house comes to hold things about the player
+
+Ryne 2026-12-06: "Houseguests can come to hold a hidden fact about the player through all natural channels ... How much each houseguest picks up and spreads depends on who they are. Built means on." Before this, no played season gave anyone a first fact about the player, so the player-as-subject paths above never fired. `src/engine/playerFacts.ts` (pure); flag `ORWELL_PLAYER_FACTS` (default ON; `=0` = none); played games only; every roll is keyed on its own side stream.
+- **The player's talk** (a recorded scene the player acted in, of a kind worth keeping quiet): whoever took part, saw it or caught the overheard fragment may hold a vague gloss of it (never the words). One lineage per kind and company. Attentive houseguests pick up more; a crowd dilutes it.
+- **The player confides** (`recordInteraction { ownSecret: true }`, proposed by the narrator or the scene belt by meaning): those told hold the scene's own words, with the player as source.
+- **The casting interview's private answer** plants one vague rumour after the premiere with one houseguest. It says there is a plan, never a word of it (the ADR 0019 seal on the text stands).
+- **Spread** is by the holder's style, candor and how they like the player; it rides the existing trading and co-presence paths, and the casting rumour also travels one telling per holder per day.
+- The Diary Room is no channel. The player is never told who holds what.
+- Not yet: ORW-1523 (houseguests walking into the player's private talk, and the privacy request) is not on main; a walk-in who arrives today counts as a witness of later talk only.
