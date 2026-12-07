@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 PROMOTE_POLL_S = 0.1
 
 
+# ships-off: ORW-1475 Kevin's go-ahead on the release layout; only the updater's switch will set it.
 def standby_enabled(env: Optional[Dict[str, str]] = None) -> bool:
     e = os.environ if env is None else env
     return str(e.get("ORWELL_FE_STANDBY", "")).strip().lower() in ("1", "true", "yes", "on")

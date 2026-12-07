@@ -1,6 +1,8 @@
 """ORW-1475: a standby front end takes the public port from the live one with no refused connection.
 Two REAL front ends (orwell_serve.py): A is live on the public port, B waits in standby on a private port. A client opens a NEW connection every few milliseconds the whole time.
 B is promoted. Asserts: zero failed requests, B answers afterwards, A has exited, and prints the longest wait any request saw."""
+import tempfile
+from pathlib import Path
 import inspect
 import json
 import os
@@ -69,9 +71,10 @@ def _wait_state(port, pred, secs, procs=()):
 
 
 def test_a_promoted_standby_takes_the_public_port_with_no_failed_request(tmp_path):
-    for d in ("data", "run", "infl", "h"):
+    for d in ("data", "run", "infl"):
         (tmp_path / d).mkdir()
-    data, run, infl, hdir = (tmp_path / d for d in ("data", "run", "infl", "h"))
+    data, run, infl = (tmp_path / d for d in ("data", "run", "infl"))
+    hdir = Path(tempfile.mkdtemp(prefix="h-"))  # a unix socket path has a short system limit, and pytest's own folder can be past it
     pub, priv = _free_port(), _free_port()
     a, alog = _boot(tmp_path, "blue", pub, False, hdir, data, run, infl)
     b = None

@@ -155,6 +155,7 @@ async def _standby_takeover(server, live_file: str, hdir: str):
     return sock
 
 
+# ships-off: ORW-1475 Kevin's go-ahead on the release layout; only the updater's switch will set it.
 def main(argv: Optional[List[str]] = None) -> int:
     import uvicorn
     ap = argparse.ArgumentParser()
