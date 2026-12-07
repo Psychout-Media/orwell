@@ -1,11 +1,11 @@
 """ORW-1317 (TC-5.8) - ONE recorder model call per shown reply writes the open texture.
 
-After a reply has been SHOWN, the room-canon capture, the open-ledger capture, the houseguests' own habits (this module) and the scene record each still build their OWN request and apply
+After a reply has been SHOWN, the room-canon capture, the open-ledger capture, what houseguests showed or told about their own lives (this module) and the scene record each still build their OWN request and apply
 their OWN fences, validators and engine writes. ``OneCall`` only joins those requests into one model call at temperature 0 with one JSON object, a key per section; each caller parses its
 section out of the whole reply with the parser it already had. A section the model leaves out records nothing, except the scene, whose belt then asks on its own (the 0055 consequence
 guarantee). Switch: ``settings.record_texture_enabled`` (ON by default).
 
-The habits section goes to the engine's ``recordTexture`` door (``{messageId, items}``, once per message id), which decides who was there to hear it. Best-effort and fail-soft; it invents
+The own-life section (habits, and ORW-1312 life statements the engine checks against the public card) goes to the engine's ``recordTexture`` door (``{messageId, items}``, once per message id), which decides who was there to hear it. Best-effort and fail-soft; it invents
 nothing; the belt is counted (``record-texture``) only when the engine ACCEPTED at least one item.
 """
 from __future__ import annotations
@@ -23,15 +23,18 @@ WriteFn = Callable[[str, list], Awaitable[dict]]
 
 SECTIONS = ("ledger", "room", "ownLife", "scene")
 RECORDER_MAX_TOKENS = 3200  # the four sections' own caps, added up (700 + 600 + 400 + 1500)
-OWN_LIFE_CATEGORIES = ("habit", "catchphrase", "nickname", "running-joke", "wardrobe-style", "food-preference")
+OWN_LIFE_CATEGORIES = ("habit", "catchphrase", "nickname", "running-joke", "wardrobe-style", "food-preference", "biography")
 OWN_LIFE_MAX_PER_TURN = 2
+BIOGRAPHY_MAX_PER_TURN = 3  # ORW-1312: life statements are counted on their own
 OWN_LIFE_MAX_CHARS = 120
 
 _OWN_LIFE_SYSTEM = (
-    "You record the lasting little things a Big Brother houseguest showed about THEMSELVES in this narration, so a later scene stays consistent. "
+    "You record what a Big Brother houseguest showed or told about THEMSELVES in this narration, so a later scene stays consistent. "
     "Reply IMMEDIATELY with ONLY a JSON object, no prose, no code fence: "
-    '{"ownLife":[{"npcId":"<an id from PRESENT>","category":"habit|catchphrase|nickname|running-joke|wardrobe-style|food-preference","text":"<at most 15 words, in the narration\'s own words>"}]} . '
-    "ONLY something plainly lasting about that one houseguest. NEVER a feeling about anyone, a relationship, a plan, a vote, a deal, a secret, a number, or their job, age or hometown. "
+    '{"ownLife":[{"npcId":"<an id from PRESENT>","category":"biography|habit|catchphrase|nickname|running-joke|wardrobe-style|food-preference","text":"<at most 20 words, in the narration\'s own words>"}]} . '
+    "biography: EVERY statement a houseguest made aloud about their own life (where they grew up, work, home, family, something that happened to them), keeping their first-person words. "
+    "The others: only something plainly lasting about that one houseguest. NEVER a feeling about anyone, a relationship in the house, a plan, a vote, a deal, a secret or a game number. "
+    "If a biography line contradicts one under ALREADY SAID for the same houseguest, add \"contradicts\":\"<its id>\" to it. "
     "Most turns have none: reply {\"ownLife\":[]} when unsure."
 )
 
@@ -113,7 +116,7 @@ class OneCall:
             self._future.set_result(out or "")
 
 
-def clean_own_life(reply: str, present_ids: set, narration: str) -> list:
+def clean_own_life(reply: str, present_ids: set, narration: str, said_ids: frozenset = frozenset()) -> list:
     """The ``ownLife`` entries of a reply: a houseguest who is present, a known category, one short line whose words are the narration's own."""
     from src import orwell_open_ledger as _ol
     raw: object = None
@@ -124,6 +127,7 @@ def clean_own_life(reply: str, present_ids: set, narration: str) -> list:
         except ValueError:
             continue  # failsoft-ok: tolerant parse of model output; the next candidate is tried
     out: list = []
+    habits = lives = 0
     for e in raw if isinstance(raw, list) else []:
         if not isinstance(e, dict):
             continue
@@ -133,13 +137,23 @@ def clean_own_life(reply: str, present_ids: set, narration: str) -> list:
         text = " ".join(text.split())
         if not text or len(text) > OWN_LIFE_MAX_CHARS or _ol.grounding(text, narration) < _ol.GROUNDING_MIN:
             continue
-        out.append({"npcId": npc, "category": cat, "text": text})
-        if len(out) >= OWN_LIFE_MAX_PER_TURN:
-            break
+        if cat == "biography":
+            if lives >= BIOGRAPHY_MAX_PER_TURN:
+                continue
+            lives += 1
+        elif habits >= OWN_LIFE_MAX_PER_TURN:
+            continue
+        else:
+            habits += 1
+        item = {"npcId": npc, "category": cat, "text": text}
+        clash = e.get("contradicts")
+        if cat == "biography" and isinstance(clash, str) and clash in said_ids:
+            item["contradicts"] = clash
+        out.append(item)
     return out
 
 
-async def capture_own_life(narration: str, message_id: str, present: list, llm: LlmFn, write: WriteFn) -> int:
+async def capture_own_life(narration: str, message_id: str, present: list, llm: LlmFn, write: WriteFn, said: Optional[list] = None) -> int:
     """Ask, clean and hand over one shown reply's houseguest habits. Returns how many items the engine ACCEPTED. Never raises."""
     try:
         from src import orwell_open_ledger as _ol
@@ -148,15 +162,20 @@ async def capture_own_life(narration: str, message_id: str, present: list, llm: 
             return 0
         body = narration[:_ol.NARRATION_MAX_CHARS]
         roster = "\n".join(f"- {p['id']}: {str(p.get('name') or 'someone')[:60]}" for p in people)
+        lines = [s for s in (said or []) if isinstance(s, dict) and all(isinstance(s.get(k), str) for k in ("id", "npcId", "text"))]
+        earlier = "".join(f"\n- {s['id']} ({s['npcId']}): {s['text']}" for s in lines)
         reply = await llm([
             {"role": "system", "content": _OWN_LIFE_SYSTEM},
-            {"role": "user", "content": f"PRESENT:\n{roster}\n\nTHE NARRATION:\n{body}\n\nJSON:"},
+            {"role": "user", "content": f"PRESENT:\n{roster}\n\n" + (f"ALREADY SAID:{earlier}\n\n" if earlier else "") + f"THE NARRATION:\n{body}\n\nJSON:"},
         ])
-        items = [{"type": "ownLife", "entry": e} for e in clean_own_life(reply or "", {p["id"] for p in people}, body)]
+        items = [{"type": "ownLife", "entry": e} for e in clean_own_life(reply or "", {p["id"] for p in people}, body, frozenset(s["id"] for s in lines))]
         if not items:
             return 0
         res = await write(message_id, items)
         rows = res.get("results") if isinstance(res, dict) else None
+        for r in rows if isinstance(rows, list) else []:  # ORW-1312: a statement against the card or their own story (codes only, never the words)
+            if isinstance(r, dict) and str(r.get("reason") or "").startswith("contradicts-"):
+                logger.info(f"[record-texture] own-life statement refused: {r['reason']}")
         return sum(1 for r in rows if isinstance(r, dict) and r.get("accepted") is True) if isinstance(rows, list) else 0
     except Exception as e:  # failsoft-ok: texture-capture (fail-soft: texture is enrichment, never the turn; the failure is recorded)
         logger.debug(f"[record-texture] skipped: {e}")
@@ -181,7 +200,16 @@ async def after_turn(narration: str, owner, llm: LlmFn) -> int:
         async def _write(mid: str, items: list) -> dict:
             return await _oe.record_texture(mid, items, user=owner)
 
-        n = await capture_own_life(narration, message_id, present, llm, _write)
+        said: list = []
+        room = wa.get("room") if isinstance(wa, dict) else None
+        if present and isinstance(room, str) and room:
+            try:
+                view = await _oe.room_canon_of(room, user=owner)
+                said = (view.get("said") if isinstance(view, dict) else None) or []
+            except Exception as e:  # failsoft-ok: texture-capture (without the earlier lines the engine's card check still applies)
+                logger.debug(f"[record-texture] earlier statements unread: {e}")
+
+        n = await capture_own_life(narration, message_id, present, llm, _write, said)
         if n:  # success-gated: a belt fire is an APPLIED record (the engine accepted at least one item), never an attempt
             from src import orwell_sync_ledger as _sl
             _sl.note_belt(owner, "record-texture")

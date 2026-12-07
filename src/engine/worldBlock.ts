@@ -1,13 +1,15 @@
 /**
  * World first, slice S6 (ORW-1247, TC-2.8): the WORLD BLOCK. One pure, read-only text block the front end appends where the Show Brief goes, built ONLY from the frozen turn snapshot (slice S1's `TurnFactsView`)
  * and from public, player-visible facts the caller passes in. Nothing hidden can be expressed in it: every input field is a name, a room, a closed word or a short public phrase; there is no field that could carry
- * an agenda, a secret, a deal, an edge or score number or a private reason, and the cue for each move comes from the fixed table in `worldBlockCues.ts`.
+ * an agenda, a secret, a deal, an edge or score number or a private reason, and the cue for each move comes from the fixed table in `worldBlockCues.ts`. The one exception is `answers[].content` (ORW-1293): a fact the
+ * engine has just decided a houseguest TELLS the player, already recorded as the player's own knowledge before the block is built.
  *
  * In a room with zones (the backyard) `here` is two lists, `withYou` (the player's own zone: they hear and answer) and `acrossRoom` (zone by zone: seen, not heard), with one fixed sentence saying so. In a room
  * without zones `here` is the one list. The wording of that sentence is the same as the narrator prompt's OUT OF EARSHOT line (audit/zones), so the two agree when both are on main.
  */
 import { neutralizeForPrompt } from "./castingIntake";
 import type { HeldVoicing } from "./heldVoicing";
+import type { DodgeApproach } from "./dodging";
 import { worldBlockCue, pluralCue, type WorldBlockCueCause, type WorldBlockCueFn } from "./worldBlockCues";
 
 /** The block never renders more than this many characters (a 15-person room). */
@@ -27,6 +29,17 @@ export interface WorldBlockZoneGroup { zone: string; people: WorldBlockPerson[] 
 export type WorldBlockHere = WorldBlockPerson[] | { withYou: WorldBlockPerson[]; acrossRoom: WorldBlockZoneGroup[] };
 /** ORW-1519: `called` = the player called them. A silent entry is only ever a called one (an unasked approach that stays silent is simply not listed). */
 export interface WorldBlockHeld { name: string; voicing: HeldVoicing; called?: boolean }
+/**
+ * ORW-1293 (TC-3.5): the engine's answer to a question the player put to a houseguest this message. Only what is SAID: a lie reads exactly like the honest answer it imitates (no mode field exists here, so the
+ * narrator cannot give it away).
+ */
+export type WorldBlockAnswer = { name: string; about: string; topic: "whereabouts" | "secret" } & (
+  | { says: "no-idea" }
+  | { says: "nothing-new" }
+  | { says: "dodge"; approach?: DodgeApproach }
+  | { says: "room"; room: string; heading: boolean; when: string }
+  | { says: "tells"; content: string; manner: "plain" | "hedged" | "slip" }
+);
 export type WorldBlockArrivalCause = "routine" | "production" | "summoned" | "approach" | "deferred";
 
 export interface WorldBlockArrival { name: string; cue: string; cueMany: string; from?: string; groupId?: string; mustVoice: true; cause: WorldBlockArrivalCause }
@@ -59,6 +72,8 @@ export interface WorldBlock {
   pending?: Array<{ name: string; dir: "coming" | "leaving" }>;
   /** ORW-1519: houseguests held up this turn, with the manner (their own) in which it shows. */
   held?: WorldBlockHeld[];
+  /** ORW-1293: the engine's answers to the player's questions in this message (never dropped). */
+  answers?: WorldBlockAnswer[];
   upcoming?: string;
   /** ORW-1492: how pairs here get on, from public records only (closed words, names). */
   pairs?: Array<{ a: string; b: string; word: string }>;
@@ -90,6 +105,7 @@ export interface WorldBlockInput {
   privateTalk?: { with: string; others?: string[]; asked?: Array<{ name: string; left: boolean }> };
   pending?: Array<{ name: string; dir: "coming" | "leaving" }>;
   held?: WorldBlockHeld[];
+  answers?: WorldBlockAnswer[];
   upcoming?: string;
   /** ORW-1492: pairs among `here` with a public-record footing word (see pairFooting.ts), named. */
   pairs?: Array<{ a: string; b: string; word: string }>;
@@ -154,6 +170,7 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
     ...(input.summon ? { summon: [input.summon].flat().map((s) => ({ name: clean(s.name, 60), outcome: s.outcome, cue: clean(s.cue, 80), ...(s.lead ? { lead: clean(s.lead, 80) } : {}) })) } : {}),
     ...(input.pending?.length ? { pending: input.pending.map((x) => ({ name: clean(x.name, 60), dir: x.dir })) } : {}),
     ...(input.held?.length ? { held: input.held.map((h) => ({ name: clean(h.name, 60), voicing: h.voicing, ...(h.called ? { called: true } : {}) })) } : {}),
+    ...(input.answers?.length ? { answers: input.answers.map((a) => ({ ...a, name: clean(a.name, 60), about: clean(a.about, 60), ...(a.says === "room" ? { room: clean(a.room, 60), when: clean(a.when, 40) } : {}), ...(a.says === "tells" ? { content: clean(a.content, 300) } : {}) })) } : {}),
     ...(input.privateTalk ? { privateTalk: { with: clean(input.privateTalk.with, 60), ...(input.privateTalk.others?.length ? { others: input.privateTalk.others.map((n) => clean(n, 60)) } : {}), ...(input.privateTalk.asked?.length ? { asked: input.privateTalk.asked.map((a) => ({ name: clean(a.name, 60), left: a.left })) } : {}) } } : {}),
     ...(input.upcoming ? { upcoming: clean(input.upcoming, 200) } : {}),
     ...(input.pairs?.length ? { pairs: input.pairs.map((p) => ({ a: clean(p.a, 60), b: clean(p.b, 60), word: clean(p.word, 20) })) } : {}),
@@ -170,6 +187,19 @@ function heldLine(h: WorldBlockHeld): string {
       ? "wants the player and cannot come yet: show it only as something the player can notice from here, in this person's own manner; they say nothing to the player"
       : "cannot come yet and lets the player know it will have to be later: from where they are, in this person's own words";
   return `Held up (not here; do not bring them in): ${who} ${manner}.`;
+}
+
+const DODGE_WORDS: Record<DodgeApproach, string> = { "change-subject": "changes the subject", "ask-back": "asks something back", "laugh-off": "laughs it off", "go-quiet": "goes quiet", "narrow-answer": "answers something narrower", stall: "stalls" };
+
+/** ORW-1293: the fact to voice, in the houseguest's own words; never why, and never whether it is true. */
+function answerLine(a: WorldBlockAnswer): string {
+  const asked = `${a.name}, asked ${a.topic === "whereabouts" ? `where ${a.about} is` : `what they know about ${a.about}`},`;
+  const only = a.topic === "whereabouts" ? "Name no other room and no destination." : `Add nothing else about ${a.about}: no secret, no rumour.`;
+  if (a.says === "room") return `Answer (must voice): ${asked} says ${a.about} ${a.heading ? "was heading into" : "was in"} ${a.room} ${a.when}, as something that may be out of date. ${only}`;
+  if (a.says === "tells") return `Answer (must voice): ${asked} ${a.manner === "slip" ? "lets slip" : a.manner === "hedged" ? "hedges and tells it their own way" : "tells the player"}: "${a.content}" ${only}`;
+  if (a.says === "dodge") return `Answer (must voice): ${asked} gives no straight answer${a.approach ? ` (${DODGE_WORDS[a.approach]})` : ""}: nothing is given away. ${only}`;
+  if (a.says === "nothing-new") return `Answer (must voice): ${asked} has nothing beyond what the player has already heard. ${only}`;
+  return `Answer (must voice): ${asked} says they ${a.topic === "whereabouts" ? "have no idea" : "do not know of anything"}. ${only}`;
 }
 
 /** "A, B and C", at most `max` names, then "and N more". */
@@ -242,6 +272,7 @@ export function renderWorldBlock(b: WorldBlock): string {
     for (const s of [b.summon ?? []].flat()) L.push(`Your call: ${s.name} ${s.outcome === "comes" ? "comes" : s.outcome === "on-the-way" ? "is on the way" : "is not coming"}${s.cue ? `, ${s.cue}` : ""}${s.lead ? ` (${s.lead})` : ""}.`);
     if (b.pending?.length) L.push(`Not yet happened (pending; do NOT narrate as done, they may still arrive or be held up): ${b.pending.map((x) => `${x.name} ${x.dir === "coming" ? "on the way in" : "about to step out"}`).join("; ")}.`);
     for (const h of b.held ?? []) L.push(heldLine(h));
+    for (const a of b.answers ?? []) L.push(answerLine(a));
     if (b.privateTalk) {
       const t = b.privateTalk;
       L.push(`Private talk with ${t.with}: ${t.others?.length ? `${t.others.join(", ")} walked in and can hear` : "nobody else is in earshot right now; anyone may walk in"}.`);

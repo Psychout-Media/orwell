@@ -7,7 +7,7 @@ import type { AdminPort } from "../../surfaces/admin/AdminPort";
 import type { SummaryService } from "../../services/SummaryService";
 import type { EngineCommands, RecordInteractionReq, SurfaceReq, DiaryRoomReq, RecordImageBeatReq } from "../../ports/EngineCommands";
 import type { EntityId } from "../../domain/ids";
-import type { GameSession, RecordTextureReq, ConfideResult, DisposePromiseReq, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, AskForPrivacyReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
+import type { GameSession, RecordTextureReq, ConfideResult, DisposeAskReq, DisposePromiseReq, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, AskForPrivacyReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
 
 
 /** Tools that are deliberately NOT in the advertised player channel allowlist (out-of-band
@@ -20,7 +20,7 @@ import type { GameSession, RecordTextureReq, ConfideResult, DisposePromiseReq, C
  */
 /** ORW-1086: the player levers that act in the house (a scene, a deal, an alliance, a secret, a move, the diary room). Refused with a reason once the player is evicted or the season is over. `askJuror` (the jury house) is not one. */
 export const HOUSE_SOCIAL_LEVERS: ReadonlySet<string> = new Set([
-  "recordInteraction", "makeDeal", "formAlliance", "joinAlliance", "confide", "confront", "accuseTie", "exposeSecret", "tradeSecret", "callInFavor", "askToTalkAlone", "askForPrivacy",
+  "recordInteraction", "makeDeal", "formAlliance", "joinAlliance", "confide", "confront", "accuseTie", "exposeSecret", "tradeSecret", "callInFavor", "askToTalkAlone", "askForPrivacy", "disposeAsk",
   "surfaceInformationTo", "diaryRoom", "moveTo", "resolvePlayerMove", "searchForHouseguest",
 ]);
 export const INFRA_TOOL_NAMES: ReadonlySet<string> = new Set(["sealedFromHouse", "knowledgeScopeManifest", "beatLog", "pipelineCast"]);
@@ -361,6 +361,12 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["subject"] !== undefined && !isStr(args["subject"])) refuse("subject", "a houseguest id (string) when present");
       if (args["text"] !== undefined && typeof args["text"] !== "string") refuse("text", "a string when present");
       if (args["conditional"] !== undefined && typeof args["conditional"] !== "boolean") refuse("conditional", "a boolean when present");
+      return;
+    case "disposeAsk": // ORW-1293
+      guardSyncFields(true); // CAS + at-most-once: it can record a telling
+      if (!isStr(args["npcId"])) refuse("npcId", "a houseguest id (string)");
+      if (!isStr(args["subject"])) refuse("subject", "a houseguest id (string)");
+      if (args["topic"] !== "whereabouts" && args["topic"] !== "secret") refuse("topic", "whereabouts or secret");
       return;
     case "askToTalkAlone": // ORW-727b
       guardSyncFields(true); // CAS + at-most-once: it moves two people, so a re-drive of the same ask must not move them twice
@@ -905,6 +911,9 @@ export class McpServer {
       case "disposePromise":
         // ORW-1294 - the player's promise, disposed by the engine at once (witnesses from the earshot read there; a conditional is refused).
         return this.deps.session.disposePromise(args as unknown as DisposePromiseReq);
+      case "disposeAsk":
+        // ORW-1293 - the engine decides what the houseguest asked says; the answer reaches the narrator through the world block.
+        return this.deps.session.disposeAsk(args as unknown as DisposeAskReq);
       case "askToTalkAlone":
         // ORW-727b - the closed-set private word: the engine picks the room, asks the houseguest's own consent and places both; the model only voices the typed result.
         return this.deps.session.askToTalkAlone(args as unknown as AskToTalkAloneReq);
