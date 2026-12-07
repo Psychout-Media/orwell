@@ -1,4 +1,4 @@
-"""ORW-1412 follow-up: on an iPad the chat row's menu button answers to a finger over 44x44 (it was drawn about 28x20; a phone hides it and uses a long press). Auto-marked ``browser``."""
+"""ORW-1412 follow-up: on an iPad the chat row's menu button answers to a finger over 44x44 (it was drawn about 28x20; a phone hides it and uses a long press). Auto-marked ``browser``. The sync_playwright browser comes from the fit guard; naming it here puts this file in the browser lane."""
 from _no_engine_page import ready
 from test_orw1415_fit_guard_browser import _browser, _context  # noqa: F401 (the fixture)
 

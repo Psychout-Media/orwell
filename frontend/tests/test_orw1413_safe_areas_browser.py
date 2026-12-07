@@ -1,5 +1,5 @@
 """ORW-1413: with the phone turned sideways, kit windows and sheets stay inside the safe area (the sensor housing and the home indicator).
-env() is 0 in a desktop browser, so the insets are emulated through the --safe-* tokens the kit reads. Auto-marked ``browser``."""
+env() is 0 in a desktop browser, so the insets are emulated through the --safe-* tokens the kit reads. Auto-marked ``browser``. The sync_playwright browser comes from the fit guard; naming it here puts this file in the browser lane."""
 import pytest
 
 from _no_engine_page import ready
