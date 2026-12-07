@@ -259,6 +259,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "searchForHouseguest": // ORW-934
       if (!isStr(args["name"])) refuse("name", "the houseguest's name (string)");
       if (args["maxLegs"] !== undefined && (typeof args["maxLegs"] !== "number" || !Number.isInteger(args["maxLegs"]) || args["maxLegs"] < 1)) refuse("maxLegs", "a whole number of legs, at least 1, when present");
+      if (args["follow"] !== undefined && typeof args["follow"] !== "boolean") refuse("follow", "a boolean when present (the player goes after them)");
       guardSyncFields(true); // CAS + at-most-once: the walk bills the clock and moves the player, so a re-drive of the same search must not walk twice
       return;
     case "resolvePlayerMove":
@@ -278,6 +279,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       if (args["text"] !== undefined && typeof args["text"] !== "string") refuse("text", "the player's own message (string) when present");
       if (args["callOver"] !== undefined && (!Array.isArray(args["callOver"]) || !(args["callOver"] as unknown[]).every((x) => typeof x === "string"))) refuse("callOver", "an array of houseguest ids when present (those the player calls over)");
       if (args["addressed"] !== undefined && typeof args["addressed"] !== "string") refuse("addressed", "a houseguest id when present (the one the message is addressed to)");
+      if (args["approach"] !== undefined && typeof args["approach"] !== "string") refuse("approach", "a houseguest id when present (the one the player walks over to)");
       return;
     case "settleWorld":
       if (!isStr(args["messageId"])) refuse("messageId", "a non-empty string (the player message's stable id)");
@@ -852,7 +854,7 @@ export class McpServer {
         // Clock-per-message (Coordinator 2026-11-05): the FE announces each PLAYER MESSAGE once (idempotent per messageId); the announcement steps the in-game clock one message-step.
         return this.deps.session.noteMessage({ messageId: String(args["messageId"]), ...(Array.isArray(args["withIds"]) ? { withIds: (args["withIds"] as unknown[]).map(String) } : {}), ...(args["bedTrades"] === true ? { bedTrades: true } : {}), ...(args["worldFirst"] === true ? { worldFirst: true } : {}), ...(args["zoneAware"] === true ? { zoneAware: true } : {}) });
       case "joinConversation":
-        return this.deps.session.joinConversation({ messageId: String(args["messageId"]), ...(typeof args["text"] === "string" ? { text: args["text"] } : {}), ...(Array.isArray(args["callOver"]) ? { callOver: (args["callOver"] as unknown[]).map(String) } : {}), ...(typeof args["addressed"] === "string" ? { addressed: args["addressed"] } : {}) });
+        return this.deps.session.joinConversation({ messageId: String(args["messageId"]), ...(typeof args["text"] === "string" ? { text: args["text"] } : {}), ...(Array.isArray(args["callOver"]) ? { callOver: (args["callOver"] as unknown[]).map(String) } : {}), ...(typeof args["addressed"] === "string" ? { addressed: args["addressed"] } : {}), ...(typeof args["approach"] === "string" ? { approach: args["approach"] } : {}) });
 
       case "settleWorld": // World first (ORW-1247, S1)
         return this.deps.session.settleWorld({ messageId: String(args["messageId"]), ...(args["worldFirst"] === true ? { worldFirst: true } : {}) });
@@ -939,6 +941,7 @@ export class McpServer {
         return this.deps.session.searchForHouseguest({
           name: String(args["name"]),
           ...(typeof args["maxLegs"] === "number" ? { maxLegs: args["maxLegs"] } : {}),
+          ...(args["follow"] === true ? { follow: true } : {}),
           ...(typeof args["expectedBeatSeq"] === "number" ? { expectedBeatSeq: args["expectedBeatSeq"] } : {}),
           ...(typeof args["idempotencyKey"] === "string" && args["idempotencyKey"] !== "" ? { idempotencyKey: args["idempotencyKey"] } : {}),
         });

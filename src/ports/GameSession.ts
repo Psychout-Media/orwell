@@ -2411,7 +2411,7 @@ export interface HouseSearchWalk {
   msg?: string;
 }
 /** ORW-934 - `searchForHouseguest` request: the houseguest's name as the player said it; `maxLegs` lets the player stop early or redirect (the walk ends `stopped`). */
-export interface SearchForHouseguestReq { name: string; maxLegs?: number; expectedBeatSeq?: number; idempotencyKey?: string }
+export interface SearchForHouseguestReq { name: string; maxLegs?: number; /** ORW-1520: the player goes AFTER them: to where the engine has them heading (a step out the player was told is coming, or one they watched), else to where they are. */ follow?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
 export interface SearchForHouseguestResult { search: HouseSearchWalk; whereabouts: WhereaboutsView | null; beatSeq?: number }
 
 /**
@@ -3731,7 +3731,7 @@ export interface GameSession {
    * `callOver` the houseguests the player calls over (rule B), `addressed` the one the message is addressed to at its very start (rule B); a plain mention sets none. Refused (`refused`) when the target is asleep or in a
    * locked private talk; `who` is who the move or refusal is about. Zone only: never a room, no game time, no random draw; idempotent per `messageId`. FE infra, not a model lever.
    */
-  joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string }): JoinAnswer;
+  joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string; /** ORW-1520: who the reading call says the player walks over to; with it no text is needed. */ approach?: string }): JoinAnswer;
   /**
    * World first (ORW-1247, S1): settle the world for the message `noteMessage` opened with `worldFirst: true`. Applies last turn's deferred room moves, then freezes the snapshot (`turnFacts`); from here until the next
    * settle any ENGINE-initiated move into or out of the player's room is deferred. Idempotent per messageId (a retry returns the stored view). A message that did not opt in freezes nothing (`snapshotId: ""`, `reason`).
@@ -3742,7 +3742,7 @@ export interface GameSession {
   /**
    * World first (ORW-1247, S9 / TC-2.10): the player called houseguest `id` (who is in ANOTHER room) in the message `messageId` that opened with `worldFirst: true`. The engine decides: free and awake and not in a locked private
    * talk and not held by a ceremony and not refusing: "comes" (next door or in view: an arrival at this turn's `settleWorld`, cue "comes over when you call"; call it BEFORE `settleWorld`) or "on-the-way" (across the house: the
-   * arrival at the first later settle by which the walk, 2 game minutes per room, is done); otherwise "not-coming" with only what the player could perceive. A summons outranks the houseguest's idle move. One answer per message (a retry returns it; a second houseguest in the same message,
+   * arrival at the first later settle by which the walk, 2 game minutes per room, is done); otherwise "not-coming" with only what the player could perceive. A summons outranks the houseguest's idle move. One answer per houseguest per message (ORW-1520: several called at once each get their own; a retry returns the same one;
    * the same room, an unknown id, a message that did not opt in: null). The answer reaches the narrator through the world block's `summon` field.
    */
   summonHouseguest(req: { id: EntityId; messageId: string }): SummonOutcome | null;

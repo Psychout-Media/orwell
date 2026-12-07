@@ -203,15 +203,15 @@ describe("TC-2.10 acceptance, engine", () => {
     expect(sess.summonHouseguest({ id: idle, messageId: "plain" })).toBeNull();
   });
 
-  it("a retry of the same message returns the same answer and queues nothing twice; a second houseguest in one message is not summoned", async () => {
+  it("a retry of the same message returns the same answer and queues nothing twice; a second houseguest in one message gets their own answer (ORW-1520)", async () => {
     const { sess, near, far, me } = await turn(60, "s9-j");
     const a = sess.summonHouseguest({ id: near, messageId: "m1" });
     const before = JSON.stringify(sess.summonPending);
     expect(sess.summonHouseguest({ id: near, messageId: "m1" })).toEqual(a);
     expect(JSON.stringify(sess.summonPending)).toBe(before);
-    expect(sess.summonHouseguest({ id: far, messageId: "m1" })).toBeNull();
+    expect(sess.summonHouseguest({ id: far, messageId: "m1" }).outcome).toBe("on-the-way");
     settle(sess, "m1");
-    expect(room(sess, far)).not.toBe(room(sess, me)); // the second call changed nothing for them
+    expect(room(sess, far)).not.toBe(room(sess, me)); // across the house: still walking
     expect(room(sess, near)).toBe(room(sess, me));
   });
 

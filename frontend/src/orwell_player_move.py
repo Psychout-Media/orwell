@@ -342,15 +342,21 @@ async def join_conversation_before_narrator(text: Any, user: Optional[str], clie
         people = [{"id": str(p.get("id")), "name": str(p.get("name"))} for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("id") and p.get("name")]
         from src import reading_intents as ri
         seen = ri.verdict(user, text)
-        if seen is not None:  # ORW-1300: the reading's own call-over, never the words
+        extra: dict = {}
+        if seen is not None:  # ORW-1300 / ORW-1520: the reading's own call-over, address and approach, never the words
+            in_room = {p["id"] for p in people}
             call_over = [p["id"] for p in people if p["id"] in seen["called"]]
+            addressed = seen["addressed"] if seen["addressed"] in in_room else None
+            act_text = ""
+            if seen["approach"] in in_room:
+                extra["approach"] = seen["approach"]
         else:
             call_over = call_over_ids(text, people) if people else []
-        addressed = addressed_id(text, people) if people else None
+            addressed = addressed_id(text, people) if people else None
+            act_text = " ".join(act_clauses(text))  # the engine reads "go over to X" only from clauses that state the act plainly
         import uuid
         mid = client_msg_id or f"srv-{uuid.uuid4().hex}"
-        act_text = " ".join(act_clauses(text))  # the engine reads "go over to X" only from clauses that state the act plainly
-        res = await engine.join_conversation(str(mid), user=user, text=act_text or None, call_over=call_over, addressed=addressed)
+        res = await engine.join_conversation(str(mid), user=user, text=act_text or None, call_over=call_over, addressed=addressed, **extra)
         if not isinstance(res, dict):
             return None
         logger.info("[orwell] zone join user=%s moved=%s refused=%s call_over=%d addressed=%s", user, res.get("moved"), res.get("refused"), len(call_over), bool(addressed))  # ids and counts only, no content
@@ -717,7 +723,7 @@ _AF_ROOMS_ID = None
 
 async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_id: Optional[str], engine: Any, here: Optional[str], names: Any, ctx: dict,
                       previous_reply: Optional[str], outcome: str) -> None:
-    """ORW-1290 (TC-3.2): commit a list of the player's acts - (tool, args) pairs, tool in moveTo | claimBed | search | followInvite | turnIn | advance | submitDecision - through the engine's doors, once, before the narrator:
+    """ORW-1290 (TC-3.2): commit a list of the player's acts - (tool, args) pairs, tool in moveTo | claimBed | search | follow | followInvite | turnIn | advance | submitDecision - through the engine's doors, once, before the narrator:
     the move / bed / search commit here, the loop tools ride the stash to the agent loop, the blocked ones become notes the narrator voices. The ONE commit routine: act-first (its own forced round) and the reading call
     (`reading_dispose`) both end here, so a move can only be committed one way. Moved out of `act_first_before_narrator` unchanged."""
     key = user or "default"
@@ -766,6 +772,25 @@ async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_
             kind_word = {"single": "single ", "double": "double "}.get(args.get("kind"), "")
             r = await engine.resolve_player_move(f"I take a {kind_word}bed in {room_word}.", f"actfirst-bed:{msgid}:{len(done)}", user=user)
             ok = isinstance(r, dict)
+        elif tool == "follow":  # ORW-1520: the engine walks the player after them (where they are heading, else where they are)
+            r = await engine.search_for_houseguest(args["id"], af.SEARCH_MAX_LEGS, idempotency_key=f"reading-follow:{client_msg_id}" if client_msg_id else None, user=user, follow=True)
+            sr = r.get("search") if isinstance(r, dict) and isinstance(r.get("search"), dict) else None
+            if sr is not None:
+                try:
+                    from routes import chat_helpers as _chf
+                    _chf._refresh_beat_seq(user, r)
+                except Exception:  # failsoft-ok: the next engine call reconciles a stale token
+                    pass
+                who = args["name"]
+                if sr.get("outcome") == "found" and not sr.get("legs"):
+                    notes.append(f"{who} is right here with the player: there was nowhere to follow them to. Voice the player going over to them; nobody leaves the room.")
+                else:
+                    notes.append(f"The player went after {who}: {sr.get('reason') or sr.get('outcome')}. Voice only the rooms the game walked and where the player now stands.")
+                if sr.get("to") and sr.get("to") != sr.get("from"):
+                    done.append(("moveTo", {"room": sr["to"]}, True))
+                    af.note_commit("moveTo", True)
+                af.note_commit("follow", True)
+                continue
         elif tool == "search":
             r = await engine.resolve_player_move(f"I look for {args['who']}.", f"actfirst-search:{msgid}", user=user, max_legs=af.SEARCH_MAX_LEGS)  # ORW-1135: capped legs
             sr = r.get("search") if isinstance(r, dict) and isinstance(r.get("search"), dict) else None
