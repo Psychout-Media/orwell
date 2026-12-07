@@ -25,7 +25,7 @@ def _reply(*, scene=True):
     return json.dumps(obj)
 
 
-def _drive(monkeypatch, *, model=None, env=None):
+def _drive(monkeypatch, *, model=None, env=None, narration=SCENE, said=None):
     from src import agent_loop as al
     import src.orwell_engine as oe
     import src.tool_index as ti
@@ -40,7 +40,7 @@ def _drive(monkeypatch, *, model=None, env=None):
     monkeypatch.setattr(al, "_loop_break_streak_update", lambda *a, **k: False)
     monkeypatch.setattr("src.orwell_show_brief.show_brief_enabled", lambda: True)
 
-    seen = {"calls": [], "ledger": [], "canon": [], "scene": []}
+    seen = {"calls": [], "ledger": [], "canon": [], "scene": [], "texture": []}
 
     async def state(owner=None, **_k):
         return {"phase": "premiere", "moment": "premiere", "week": 1, "beatSeq": 1, "pending": None, "house": ROSTER, "started": True}
@@ -67,10 +67,14 @@ def _drive(monkeypatch, *, model=None, env=None):
         return {"accepted": True}
 
     async def canon_of(room, user=None, **k):
-        return {"entries": []}
+        return {"entries": [], **({"said": said} if said else {})}
+
+    async def texture(mid, items, user=None, **k):
+        seen["texture"].append((mid, items))
+        return {"accepted": True, "results": [{"type": "ownLife", "accepted": True}]}
 
     for n, f in (("get_game_state", state), ("advance_game", advance), ("record_interaction", record), ("whereabouts", wa), ("open_ledger_here", here),
-                 ("record_open_ledger", ledger), ("record_room_canon", canon), ("room_canon_of", canon_of)):
+                 ("record_open_ledger", ledger), ("record_room_canon", canon), ("room_canon_of", canon_of), ("record_texture", texture)):
         monkeypatch.setattr(oe, n, f)
 
     async def llm(**kw):
@@ -100,7 +104,7 @@ def _drive(monkeypatch, *, model=None, env=None):
     monkeypatch.setattr(al, "_note_belt", lambda *a, **k: None)
 
     async def stream(candidates, messages, **kwargs):
-        yield 'data: ' + json.dumps({"delta": SCENE}) + '\n\n'
+        yield 'data: ' + json.dumps({"delta": narration}) + '\n\n'
         yield 'data: ' + json.dumps({"type": "finish", "reason": "stop"}) + '\n\n'
         yield "data: [DONE]\n\n"
 
@@ -153,3 +157,19 @@ def test_a_failed_recorder_call_still_leaves_the_scene_its_own_call(monkeypatch)
 def test_the_off_switch_restores_the_three_separate_calls(monkeypatch):
     seen = _drive(monkeypatch, env={"ORWELL_RECORD_TEXTURE": "0"})
     assert len(seen["calls"]) == 3
+
+
+def test_what_a_houseguest_says_about_their_life_reaches_the_engine(monkeypatch):
+    """ORW-1312 (TC-5.2), criterion 1 through the real loop with a stub narrator: the statement is handed over as biography, and the recorder was shown what they already said."""
+    line = "I grew up over a bakery in Duluth"
+    narration = f'{SCENE} "{line}," {ROSTER[0]["name"]} says, leaning on the counter.'
+
+    async def model(kw):
+        obj = json.loads(_reply())
+        obj["ownLife"] = {"ownLife": [{"npcId": WHO, "category": "biography", "text": line, "contradicts": "canon:3"}]}
+        return json.dumps(obj)
+
+    seen = _drive(monkeypatch, model=model, narration=narration, said=[{"id": "canon:3", "npcId": WHO, "text": "I never left the coast"}])
+    assert len(seen["calls"]) == 1
+    assert "canon:3" in seen["calls"][0]["messages"][-1]["content"]
+    assert seen["texture"] == [("m1", [{"type": "ownLife", "entry": {"npcId": WHO, "category": "biography", "text": line, "contradicts": "canon:3"}}])]

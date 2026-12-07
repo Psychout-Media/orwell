@@ -91,3 +91,34 @@ export function roomCanonSection(room: Room, entries: readonly CanonEntry[]): st
     ...mine.map((e) => `- ${e.text}`),
   ].join("\n");
 }
+
+/** ORW-1312: the most recorded life statements the brief (and the recorder) carries for those who are here, and per houseguest. */
+export const BIOGRAPHY_BRIEF_MAX = 8;
+export const BIOGRAPHY_BRIEF_PER_PERSON = 3;
+
+/** ORW-1312: what these houseguests have said about their own lives, newest first per person, oldest first on the page (ids and the aired words only). */
+export function saidByThose(hereIds: readonly string[], entries: readonly CanonEntry[]): Array<{ id: string; npcId: string; text: string }> {
+  const mine = hereIds.map((who) => entries
+    .filter((e) => e.status === "active" && e.category === "biography" && e.scope.kind === "houseguest" && e.scope.id === who)
+    .slice(-BIOGRAPHY_BRIEF_PER_PERSON)
+    .map((e) => ({ id: e.id as string, npcId: who, text: e.text })));
+  // one line each in turn, so a talkative houseguest never crowds out the others
+  const out: Array<{ id: string; npcId: string; text: string }> = [];
+  for (let i = BIOGRAPHY_BRIEF_PER_PERSON - 1; i >= 0; i--) for (const lines of mine) {
+    const line = lines[lines.length - BIOGRAPHY_BRIEF_PER_PERSON + i];
+    if (line && out.length < BIOGRAPHY_BRIEF_MAX) out.push(line);
+  }
+  return out.sort((a, b) => Number(a.id.slice(6)) - Number(b.id.slice(6)));
+}
+
+/** The Canon section with what those here said about their own lives added under the room's details; undefined when there is neither. */
+export function canonBriefSection(room: Room, hereIds: readonly string[], entries: readonly CanonEntry[], nameOf: (id: string) => string): string | undefined {
+  const rooms = roomCanonSection(room, entries);
+  const said = saidByThose(hereIds, entries);
+  if (!said.length) return rooms;
+  return [
+    rooms ?? "4. CANON",
+    "What those here have said about their own life (it is true of them; do not contradict it):",
+    ...said.map((s) => `- ${nameOf(s.npcId)}: ${s.text}`),
+  ].join("\n");
+}
