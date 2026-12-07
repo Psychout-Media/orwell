@@ -153,3 +153,10 @@ html {
 @media (prefers-reduced-motion: reduce) {
   .orwell-anim-in { animation: none; }
 }
+
+/* ORW-1412 follow-up: on touch the chat row's menu button answers over 44x44. The row is 44px tall so two rows' buttons never overlap;
+   the negative margins let the button use the row's own padding. */
+@media (pointer: coarse) {
+  .list-item:has(> .session-menu-btn) { min-height: 44px; }
+  .list-item.list-item .session-menu-btn.session-menu-btn { width: 44px; min-width: 44px; height: 44px; margin-block: -12px; flex-shrink: 0; opacity: .5; }
+}

@@ -99,7 +99,7 @@
       // cross-faded in via --ow-sheet-prog (0 at medium → 1 at large). Rounded TOP corners only.
       ".ow-sheet {" +
       "  position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);" +
-      "  z-index: 1201; width: 100%; max-width: 720px;" +
+      "  z-index: 1201; width: 100%; max-width: min(720px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px)));" +
       "  display: flex; flex-direction: column;" +
       "  border-top-left-radius: var(--ow-glass-radius, 20px);" +
       "  border-top-right-radius: var(--ow-glass-radius, 20px);" +
@@ -195,7 +195,7 @@
       // grabber/head/body chrome + the glass fill, but NOT the fixed-bottom/detent geometry.
       ".ow-sheet.ow-sheet-anchored {" +
       "  position: relative; left: auto; bottom: auto; transform: none;" +
-      "  width: 100%; max-width: 760px; margin: 0 auto var(--space-2, .45rem);" +
+      "  width: 100%; max-width: min(760px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px))); margin: 0 auto var(--space-2, .45rem);" +
       "  height: auto !important; z-index: auto; pointer-events: auto;" +
       // #1245 (VIS-1): this sheet mounts as a flex ITEM of #on-notice-zone (a max-height-capped
       // flex column with its own overflow-y:auto). Because the sheet itself sets overflow:hidden,
