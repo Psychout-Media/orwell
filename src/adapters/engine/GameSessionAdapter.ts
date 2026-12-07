@@ -7209,6 +7209,7 @@ export class GameSessionAdapter implements GameSession {
        ...(this.lastApproachStretch !== undefined
          ? { approachShown: { key: this.lastApproachStretch.key, initiators: [...this.lastApproachStretch.initiators] } }
          : {}),
+       ...(this.hangOutPendingHours > 0 ? { hangOutPendingHours: this.hangOutPendingHours } : {}), // ORW-1524: a wait not yet lived through by the house survives a restart
        // P0g: the noteMessage dedupe ring survives a restart (a retry then bills nothing). Absent until the first announcement ⇒ old saves round-trip byte-identical.
        ...(this.seenMessageIds.length > 0 ? { seenMessageIds: [...this.seenMessageIds] } : {}),
       // ORW-1247 S4: the world-first memory (minute step, rate bound, waiting moves, move log), written only once a message has opted in, so a setting-off save is byte-identical to main.
@@ -7607,6 +7608,7 @@ export class GameSessionAdapter implements GameSession {
       ? new Map(Object.entries(core.approachCooldown) as [EntityId, number][])
       : new Map();
     this.approachStretchKey = core.approachStretchKey;
+    this.hangOutPendingHours = typeof core.hangOutPendingHours === "number" && core.hangOutPendingHours > 0 ? core.hangOutPendingHours : 0;
     this.lastApproachStretch = core.approachShown
       ? { key: core.approachShown.key, initiators: [...core.approachShown.initiators] }
       : undefined;
