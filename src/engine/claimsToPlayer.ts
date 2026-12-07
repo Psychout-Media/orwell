@@ -119,3 +119,52 @@ export function decideTellToPlayer(beliefs: readonly BeliefClaim[], s: ToPlayerS
   const belief = pool[0]!;
   return { belief, band: presentedBand(belief.confidence, 0) };
 }
+
+/**
+ * ORW-1319 (TC-6.2) - NEWS WORTH BRINGING. One of a houseguest's own reasons to come to the player: something they HOLD (the same sayable beliefs as above, mistakes included) when trust or a stake makes passing it on
+ * worth it. The stake is an ally (an alliance or an open deal with the player), a debt (they owe the player) or a target (the news is about someone they are working against). Pure; the caller supplies the draw.
+ */
+export const BRING = {
+  /** Below this trust they avoid the player: no stake brings them over. */
+  avoidBelow: 0.25,
+  /** With no stake, only this much trust in the player brings them over. */
+  trustBar: 0.65,
+  /** The chance the day they have a reason, before candor; each stake adds `perStake`. */
+  base: 0.45,
+  perStake: 0.15,
+  /** Candor (0..1) scales the chance by 1 +- this. */
+  candorSwing: 0.4,
+} as const;
+
+export interface NewsScene {
+  holder: EntityId;
+  player: EntityId;
+  trustInPlayer: number;
+  candor: number;
+  /** In an alliance or an open deal with the player. */
+  allied: boolean;
+  /** Owes the player a favor. */
+  owes: boolean;
+  /** Who this houseguest is working against. */
+  against: ReadonlySet<EntityId>;
+  /** Keys (`toPlayerKey`) of what the player has already been told, by anyone. */
+  known: ReadonlySet<string>;
+  /** One uniform draw in [0,1) from the caller's side stream (one per houseguest per day). */
+  roll: number;
+}
+
+/** The one thing worth bringing today, or nothing. News about a target first, then the surest, the freshest, the lower id. */
+export function newsWorthBringing(beliefs: readonly BeliefClaim[], s: NewsScene): SayableBelief | undefined {
+  const trust = clamp01(s.trustInPlayer);
+  if (trust < BRING.avoidBelow) return undefined;
+  const standing = (s.allied ? 1 : 0) + (s.owes ? 1 : 0);
+  const aimed = (b: SayableBelief): number => (s.against.has(b.subject) ? 1 : 0);
+  const pool = beliefs
+    .map((b) => sayable(b, s.holder, s.player))
+    .filter((b): b is SayableBelief => b !== undefined && !s.known.has(toPlayerKey(b.kind, b.subject, b.object)) && (trust >= BRING.trustBar || standing + aimed(b) > 0));
+  pool.sort((a, b) => aimed(b) - aimed(a) || b.confidence - a.confidence || b.week - a.week || (a.beliefId < b.beliefId ? -1 : a.beliefId > b.beliefId ? 1 : 0));
+  const best = pool[0];
+  if (!best) return undefined;
+  const chance = (BRING.base + BRING.perStake * (standing + aimed(best))) * (1 + BRING.candorSwing * (2 * clamp01(s.candor) - 1));
+  return clamp01(s.roll) < chance ? best : undefined;
+}
