@@ -1,4 +1,4 @@
-"""ORW-1300: one ops trigger runs the labelled corpus and the 80 paraphrases inside the app (stubbed model here; no real calls)."""
+"""ORW-1300: one ops trigger runs the labelled corpus and the 90 paraphrases inside the app (stubbed model here; no real calls)."""
 import asyncio
 import collections
 import json
@@ -6,10 +6,10 @@ import json
 from src import reading_corpus_run as rcr
 
 
-def test_the_paraphrase_set_is_ten_wordings_of_eight_intents():
+def test_the_paraphrase_set_is_ten_wordings_of_nine_intents():
     rows = rcr.paraphrase_rows()
-    assert sorted(collections.Counter(r["intent"] for r in rows).values()) == [10] * 8
-    assert len({r["text"] for r in rows}) == 80
+    assert sorted(collections.Counter(r["intent"] for r in rows).values()) == [10] * 9
+    assert len({r["text"] for r in rows}) == 90
     assert all(r["acts"][0]["kind"] for r in rows)
 
 
@@ -26,7 +26,7 @@ def test_one_trigger_gives_both_answers_with_no_message_text(tmp_path, monkeypat
     assert seen == []
     (tmp_path / rcr.PARAPHRASE_FLAG).write_text("")
     assert asyncio.run(rcr.serve_paraphrase_flag(str(tmp_path))) is True
-    assert seen == [None, 80]
+    assert seen == [None, 90]
     assert not (tmp_path / rcr.PARAPHRASE_FLAG).exists()  # one request, one run
     out = json.loads((tmp_path / rcr.PARAPHRASE_RESULT).read_text())
     assert set(out) >= {"pass", "corpus", "paraphrases", "finishedAt"} and out["pass"] is False

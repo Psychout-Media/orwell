@@ -1,5 +1,5 @@
 {
- "about": "ORW-1300: ten wordings of each of eight player intents; test data only. The label is the same for all ten of an intent.",
+ "about": "ORW-1300: ten wordings of each of nine player intents; test data only. The label is the same for all ten of an intent.",
  "rows": [
   {
    "intent": "move",
@@ -749,6 +749,96 @@
    "acts": [
     {
      "kind": "other"
+    }
+   ]
+  },
+  {
+   "intent": "ask-privacy",
+   "text": "Alpha, can you give us a few minutes?",
+   "acts": [
+    {
+     "kind": "ask-privacy"
+    }
+   ]
+  },
+  {
+   "intent": "ask-privacy",
+   "text": "Hey Alpha, we're in the middle of something. Mind coming back in a bit?",
+   "acts": [
+    {
+     "kind": "ask-privacy"
+    }
+   ]
+  },
+  {
+   "intent": "ask-privacy",
+   "text": "Not now, Alpha. I'll come find you later.",
+   "acts": [
+    {
+     "kind": "ask-privacy"
+    }
+   ]
+  },
+  {
+   "intent": "ask-privacy",
+   "text": "Could we have the room, Alpha?",
+   "acts": [
+    {
+     "kind": "ask-privacy"
+    }
+   ]
+  },
+  {
+   "intent": "ask-privacy",
+   "text": "Alpha, no offence, but this one's just between us.",
+   "acts": [
+    {
+     "kind": "ask-privacy"
+    }
+   ]
+  },
+  {
+   "intent": "ask-privacy",
+   "text": "I ask Alpha to leave us to it.",
+   "acts": [
+    {
+     "kind": "ask-privacy"
+    }
+   ]
+  },
+  {
+   "intent": "ask-privacy",
+   "text": "Alpha, would you mind? We're having a private chat here.",
+   "acts": [
+    {
+     "kind": "ask-privacy"
+    }
+   ]
+  },
+  {
+   "intent": "ask-privacy",
+   "text": "Give us ten, yeah, Alpha?",
+   "acts": [
+    {
+     "kind": "ask-privacy"
+    }
+   ]
+  },
+  {
+   "intent": "ask-privacy",
+   "text": "I give Alpha a look. Little privacy?",
+   "acts": [
+    {
+     "kind": "ask-privacy"
+    }
+   ]
+  },
+  {
+   "intent": "ask-privacy",
+   "text": "Alpha, love you, but scoot. Catch you after.",
+   "acts": [
+    {
+     "kind": "ask-privacy"
     }
    ]
   }
