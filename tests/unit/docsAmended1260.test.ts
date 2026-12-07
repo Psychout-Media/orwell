@@ -18,4 +18,9 @@ describe("decision record 0023 amendments", () => {
     expect(items).toHaveLength(2);
     for (const l of items) { expect(l).toContain("REJECTED by Ryne"); expect(l).toContain("ORW-1523"); }
   });
+  it("records the rulings made after acceptance, each with its card (Ryne, 2026-12-06)", () => {
+    const section = t.slice(t.indexOf("## Rulings since acceptance")).split("\n## ")[0]!;
+    for (const card of ["ORW-1523", "ORW-1524", "ORW-1249", "ORW-1300", "ORW-1280"]) expect(section).toContain(card);
+    expect(section).toContain("waits for a further owner sign-off");
+  });
 });

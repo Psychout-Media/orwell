@@ -867,20 +867,22 @@ def _event_kind(text) -> Optional[str]:
     return None
 
 
-def _wait_stopped_short_line(player_msg, ds) -> str:
+def _wait_stopped_short_line(player_msg, ds, named_event: Optional[str] = None) -> str:
     """ORW-1450: when a "wait until <event>" ends at the NEXT scheduled event and that is not the event the player named ("wait until the veto ceremony" while the veto competition comes
     first), one engine-fact sentence saying so, so the reply never lets the player think the named event fired or was skipped. Public board fields only (`daySchedule.next`). Empty
     when no event is named, the names match, or the board does not say."""
     if not isinstance(ds, dict):
         return ""
-    text = str(player_msg or "")
-    m = _wait_intent_match(text)
-    if not m:
-        return ""
-    tail = text[m.start():]
-    end = re.search(r"[.?!\n]", tail)
-    tail = tail[:end.start()] if end else tail
-    named = _event_kind(tail)
+    if named_event is not None:  # ORW-1300: the reading call named it ("" = it named none); the words are not read
+        named = named_event or None
+    else:
+        text = str(player_msg or "")
+        m = _wait_intent_match(text)
+        if not m:
+            return ""
+        tail = text[m.start():]
+        end = re.search(r"[.?!\n]", tail)
+        named = _event_kind(tail[:end.start()] if end else tail)
     nxt_label = str(ds.get("next") or "").strip()
     stopped = _event_kind(nxt_label)
     if not named or not stopped or named == stopped:
@@ -945,34 +947,69 @@ def bare_next_while_nothing_due(game_state: dict, player_msg) -> bool:
     return bool(_BARE_NEXT_RE.match(str(player_msg or ""))) and isinstance(sched, dict) and sched.get("due") is False
 
 
+def _reading_wait_args(wait: dict) -> dict:
+    """ORW-1300: the engine's hang-out arguments from the reading call's typed wait. The engine still decides the span and the stop; a stated length is capped as before."""
+    kw: dict = {}
+    if wait.get("restOfPartOfDay"):
+        kw["until_band_end"] = True
+    elif wait.get("minutes"):
+        kw["max_minutes"] = min(wait["minutes"], HANGOUT_STATED_CAP_MINUTES)
+    if wait.get("clock") is not None:
+        kw["until_clock"] = wait["clock"]
+    if not kw and (wait.get("untilEvent") or wait.get("event")):
+        kw["until_event"] = True
+    return kw
+
+
+@_counted_steer
+def _wait_refused_steer(reason) -> str:
+    """ORW-1300: the engine did not pass the time the player meant to pass: the narrator is told, so no hours are narrated that never happened."""
+    why = {"pending-decision": "a decision is waiting on the player"}.get(str(reason or ""), "the game's clock does not run ahead right now")
+    return "WAIT NOT TAKEN (engine-decided): the player meant to pass time, but no time passed (%s). Do not narrate hours going by or a later part of the day." % why
+
+
 async def maybe_hang_out(user, game_state: dict, player_msg) -> bool:
     """Recognise a hang-out-until-X intent and, when the engine's lever is live, run it and arm the narrator steer. Returns True when the clock moved (the caller refreshes the
     board). Fail-open: flag off / clock off / a pending decision / any hiccup => the turn proceeds exactly as before (the engine refuses with `ok:false`, no state change)."""
     from src import orwell_engine
     try:
-        bare = bare_next_while_nothing_due(game_state, player_msg)
-        if not (bare or hang_out_intent(player_msg)) or not game_state.get("started") or game_state.get("pending"):
-            return False
-        _mins, _band = parse_stated_wait(player_msg)  # ORW-445: the player's own stated wait length (None => unchanged)
-        _kw = {}
-        if _mins is not None:
-            _kw["max_minutes"] = _mins
-        if _band:
-            _kw["until_band_end"] = True
-        _clock = parse_wait_until_clock(player_msg)  # ORW-734a: "until 10pm" - the engine resolves it on its own clock (the next such time, never a day later)
-        if _clock is not None:
-            _kw["until_clock"] = _clock
-        if bare:
-            _kw = {"bare_next": True}
-        if not _kw and _waits_for_event(player_msg):
-            _kw["until_event"] = True  # ORW-1054: "hang out until production calls" runs to the event in one call, not a run of chance-stopped calls
+        from src import reading_intents
+        seen = reading_intents.verdict(user)  # ORW-1300: the reading call read this message: its typed wait is the only wait, and no word gate below runs
+        if seen is not None:
+            wait = seen["wait"]
+            sched = (game_state or {}).get("daySchedule")
+            bare = wait is None and seen["advance"] and isinstance(sched, dict) and sched.get("due") is False
+            if not (bare or wait is not None) or not game_state.get("started") or game_state.get("pending"):
+                return False
+            _kw = {"bare_next": True} if bare else _reading_wait_args(wait)
+            _mins = _kw.get("max_minutes")
+        else:
+            bare = bare_next_while_nothing_due(game_state, player_msg)
+            if not (bare or hang_out_intent(player_msg)) or not game_state.get("started") or game_state.get("pending"):
+                return False
+            _mins, _band = parse_stated_wait(player_msg)  # ORW-445: the player's own stated wait length (None => unchanged)
+            _kw = {}
+            if _mins is not None:
+                _kw["max_minutes"] = _mins
+            if _band:
+                _kw["until_band_end"] = True
+            _clock = parse_wait_until_clock(player_msg)  # ORW-734a: "until 10pm" - the engine resolves it on its own clock (the next such time, never a day later)
+            if _clock is not None:
+                _kw["until_clock"] = _clock
+            if bare:
+                _kw = {"bare_next": True}
+            if not _kw and _waits_for_event(player_msg):
+                _kw["until_event"] = True  # ORW-1054: "hang out until production calls" runs to the event in one call, not a run of chance-stopped calls
         res = await orwell_engine.hang_out(expected_beat_seq=last_beat_seq(user), user=user, **_kw)
         _refresh_beat_seq(user, res)
         if not isinstance(res, dict) or not res.get("ok"):
+            if seen is not None and not bare and isinstance(res, dict):
+                _HANGOUT_STEER[_runway_key(user)] = _wait_refused_steer(res.get("reason"))
             return False
         _steer = _hang_out_steer(res, _mins)
         if res.get("stopReason") == "event-due":  # ORW-1450: the named event is not the one the schedule stopped at (the board read BEFORE the wait names the stopping event)
-            _steer += _wait_stopped_short_line(player_msg, (game_state or {}).get("daySchedule"))
+            _steer += _wait_stopped_short_line(player_msg, (game_state or {}).get("daySchedule"),
+                                               None if seen is None else ((seen["wait"] or {}).get("event") or ""))
         _HANGOUT_STEER[_runway_key(user)] = _steer
         return True
     except Exception as e:  # never blocks a turn
@@ -12898,6 +12935,8 @@ async def build_chat_context(
     # call, keyed by the send's clientMsgId (retry / two-window re-drive is idempotent). Fail-soft.
     _vote_beat_turn = (not incognito) and (consume_vote_beat_cue(message, user) or consume_draw_beat_cue(message, user)
                                            or consume_ceremony_result_beat_cue(message, user) or consume_decision_beat_cue(message, user))  # ORW-919: + veto ceremony, decision  # ORW-771: a vote-beat turn is not a player message
+    from src import reading_intents as _ri_turn
+    _ri_turn.clear(user)  # ORW-1300: a new turn (a vote-beat or incognito one too) never inherits the last message's reading verdict
     _wf_mid = None  # ORW-1247 (world first): the message id this turn announced, handed to the framing so the world settles for THAT message
     try:  # ORW-1336 / ORW-1335: the player's own line rides the moment-prompt request (who it is aimed at, who it asks about); a vote-beat or incognito turn carries none
         from src import orwell_engine as _oe_pl

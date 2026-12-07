@@ -4996,17 +4996,26 @@ async def _auto_move_npc(narration, last_user, house, endpoint_url, model, heade
                 return 0
             if _proom:
                 _kept = []
-                _unnamed_invite = _player_invited_unnamed(last_user, _roster_names)  # ORW-1168: "invite her outside" names nobody, yet it is a request
+                try:  # ORW-1300: when the reading call read this message, who was asked to come is its answer and no word gate runs
+                    from src import reading_intents as _ri
+                    _seen = _ri.verdict(owner)  # this turn's (cleared at the start of every turn; the loop's own nudges may sit after the player's words)
+                except Exception:  # failsoft-ok: the word gates run as before
+                    _seen = None
+                _asked = None if _seen is None else _seen["asked"] - _seen["refused"]
+                _unnamed_invite = False if _seen is not None else _player_invited_unnamed(last_user, _roster_names)  # ORW-1168: "invite her outside" names nobody, yet it is a request
                 try:
                     from src.orwell_player_move import escort_declined_ids as _esc_no
                     _declined = _esc_no(owner)
                 except Exception:  # failsoft-ok: no refusal list means today's rules
                     _declined = set()
+                if _seen is not None:
+                    _declined = set(_declined) | _seen["refused"]
                 for hid, room in picks:
                     if room == _proom and hid in _declined:
                         logger.info(f"[orwell] auto-move-npc: dropped the arrival of {hid}, whom the engine declined to bring along")
                         continue
-                    if room == _proom and not _player_summoned(last_user, _roster_names.get(hid)) and not _unnamed_invite and hid not in _companion_ids(owner) and not _narration_voices(narration, _roster_names.get(hid)):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
+                    _summons = hid in _asked if _asked is not None else _player_summoned(last_user, _roster_names.get(hid))
+                    if room == _proom and not _summons and not _unnamed_invite and hid not in _companion_ids(owner) and not _narration_voices(narration, _roster_names.get(hid)):  # ORW-1030: an agreed companion walking with the player is no unrequested arrival
                         logger.info(f"[orwell] auto-move-npc: dropped unrequested arrival of {hid} into the player's room")
                         # ORW-1168: the prose already showed them arriving; the engine did not move them. Correct the narration next turn, never leave it silently contradicted.
                         try:
