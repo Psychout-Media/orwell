@@ -2283,6 +2283,12 @@ def _player_means_bed_now(text, user=None) -> bool:
     return bool(_BED_FOLLOWUP_RE.search(re.sub(r"\(\([^)]*\)\)", " ", text, flags=re.DOTALL)))
 
 
+def _woke_before_the_house(status) -> bool:
+    """ORW-1546 - up before the house's wake-up call: the clock's band reads morning, but going back to bed is open (the engine takes `turnIn` there and sleeps to the call)."""
+    return (isinstance(status, dict) and status.get("earlyMorning") is True
+            and str(status.get("timeOfDay") or "").strip().lower() == "morning")
+
+
 def _bedtime_board_allows(status) -> bool:
     """ORW-310 — the board lets the player turn in: a started game, the clock running and in a deep-night
     band, and NO open player pending. (After a turnIn the clock reads morning, so 'already asleep' is the
@@ -2290,7 +2296,7 @@ def _bedtime_board_allows(status) -> bool:
     if not isinstance(status, dict):
         return False
     tod = str(status.get("timeOfDay") or "").strip().lower()
-    if tod not in _BEDTIME_FORCE_TIMES:
+    if tod not in _BEDTIME_FORCE_TIMES and not _woke_before_the_house(status):
         return False
     if status.get("started") is False or status.get("finished") or status.get("seasonOver"):
         return False
@@ -2335,7 +2341,7 @@ def _bedtime_held_note(turn_tool_names, *, player_text, status, user=None):
     if not isinstance(status, dict):
         return None
     tod = str(status.get("timeOfDay") or "").strip().lower()
-    if tod not in _BEDTIME_HELD_TIMES:
+    if tod not in _BEDTIME_HELD_TIMES or _woke_before_the_house(status):
         return None
     if status.get("started") is False or status.get("finished") or status.get("seasonOver"):
         return None
@@ -2353,7 +2359,7 @@ def _bedtime_blocked_note(status) -> Optional[str]:
     if not isinstance(status, dict) or status.get("started") is False:
         return None
     tod = str(status.get("timeOfDay") or "").strip().lower()
-    if tod not in _BEDTIME_FORCE_TIMES or _bedtime_board_allows(status):
+    if (tod not in _BEDTIME_FORCE_TIMES and not _woke_before_the_house(status)) or _bedtime_board_allows(status):
         return None
     pend = status.get("pending")
     kind = (pend.get("kind") or "").strip() if isinstance(pend, dict) else ""
