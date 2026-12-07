@@ -7223,6 +7223,7 @@ export class GameSessionAdapter implements GameSession {
       // 0099 (hidden half) — the DEDICATED secret-barter rng tick counter + the monotonic count of secrets
       // spent into the hidden economy, persisted so the isolated barter stream + the non-degradation count
       // survive a restart (0007/0030). Absent ⇒ 0 on restore (byte-shaped as a pre-0099-barter save / off).
+      ...(this.houseGraphCache ? { houseGraph: this.houseGraphCache } : {}), // ORW-889: ENGINE-ONLY
       ...(this.secretBarterTickCount > 0 ? { secretBarterTickCount: this.secretBarterTickCount } : {}),
       ...(this.secretBarterCount > 0 ? { secretBarterCount: this.secretBarterCount } : {}),
       ...(this.secretBarterRecent.size ? { secretBarterRecent: Object.fromEntries([...this.secretBarterRecent].map(([k, v]) => [k, { n: v.n, t: v.t }])) } : {}), // ORW-688
@@ -7516,7 +7517,8 @@ export class GameSessionAdapter implements GameSession {
     // on the OLD array references) must be dropped; a stale clone could otherwise be reused for a new
     // soul that happens to match a length, persisting the wrong history.
     this.soulCloneCache.clear();
-    this.houseGraphCache = undefined; // derived state: recomputed from the restored bonds
+    // ORW-889: the day's house graph is derived once and kept, so it is saved: re-deriving it from later bonds after a mid-day restart decided the rest of that day differently. Absent (an older save) => derived on the next read.
+    this.houseGraphCache = core.houseGraph;
     // 0065 Part A — resume the beat counter at the saved value (restart-safe CAS). Absent on a pre-0065
     // save ⇒ 0 (the next commit bumps it).
     this.beatSeq = core.beatSeq ?? 0;

@@ -102,8 +102,8 @@ describe("ORW-889: how long an open hang-out runs", () => {
   it("company that lingers stretches the beats and company that does not cuts them; a stated wait keeps its own length", () => {
     const flat = beats();
     expect(beats(1)).toEqual(flat);
-    beats(1.3).forEach((m, i) => expect(m).toBe(Math.round(flat[i]! * 1.3)));
-    beats(0.9).forEach((m, i) => expect(m).toBe(Math.round(flat[i]! * 0.9)));
+    beats(1.2).forEach((m, i) => expect(m).toBe(Math.round(flat[i]! * 1.2)));
+    beats(0.8).forEach((m, i) => expect(m).toBe(Math.round(flat[i]! * 0.8)));
     expect(beats(0.9, { maxMinutes: 180 }).reduce((a, b) => a + b, 0), "a stated 3 h is still 3 h").toBe(180);
     expect(HANGOUT.beatMinutesBase).toBe(15);
   });
@@ -113,8 +113,8 @@ describe("ORW-889: how long an open hang-out runs", () => {
     expect(one("bond")).toBeGreaterThan(one("neutral"));
     expect(one("neutral")).toBeGreaterThan(one("clash"));
     expect(one("neutral", 1.2)).toBeGreaterThan(one("neutral", 0.85));
-    expect(hangOutPace([]), "alone: the middle pace").toBe(one("neutral"));
-    for (const p of [one("bond", 9), one("clash", 0.01)]) { expect(p).toBeGreaterThanOrEqual(0.75); expect(p).toBeLessThanOrEqual(1.5); }
+    expect(hangOutPace([]), "alone: the plain beat, so a season spends what it did per message").toBe(1);
+    for (const p of [one("bond", 9), one("clash", 0.01)]) { expect(p).toBeGreaterThanOrEqual(0.75); expect(p).toBeLessThanOrEqual(1.35); }
   });
 
   it("averages about 30 game minutes across seeded games with every layer on, and varies", () => {
@@ -131,8 +131,8 @@ describe("ORW-889: how long an open hang-out runs", () => {
     const avg = mins.reduce((a, b) => a + b, 0) / mins.length;
     console.info(`ORW-889: ${mins.length} hang-outs, ${avg.toFixed(1)} min on average, ${new Set(mins).size} different lengths`);
     expect(mins.length).toBeGreaterThan(100);
-    expect(avg).toBeGreaterThanOrEqual(28);
-    expect(avg).toBeLessThanOrEqual(33);
+    expect(avg).toBeGreaterThanOrEqual(26);
+    expect(avg).toBeLessThanOrEqual(32);
     expect(new Set(mins).size).toBeGreaterThan(8);
   }, 600_000);
 });

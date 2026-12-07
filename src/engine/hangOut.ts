@@ -22,10 +22,10 @@ export const HANGOUT = {
   maxStatedMinutes: 180,
   /** ORW-1054: hard cap on a wait for the NEXT SCHEDULED EVENT ("hang out until production calls"), minutes: most of a waking day (10 h); bedtime still stops it sooner. */
   maxUntilEventMinutes: 600,
-  /** ORW-889: how long the company lets an open hang-out's beat run, by temperament (a social loyalist lingers, a paranoid or a villain cuts it short); the middle value keeps the average near 30 game minutes. */
-  pace: { bond: 1.3, neutral: 1.1, clash: 0.9 },
+  /** ORW-889: how long the company lets an open hang-out's beat run, by temperament (a social loyalist lingers, a paranoid or a villain cuts it short). The middle is exactly the plain beat (and so is being alone), so seasons keep their pace per message. */
+  pace: { bond: 1.2, neutral: 1, clash: 0.8 },
   paceMin: 0.75,
-  paceMax: 1.5,
+  paceMax: 1.35,
 } as const;
 
 /**
