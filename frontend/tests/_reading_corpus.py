@@ -23,7 +23,7 @@ def first_matches(proposals: list, row: dict) -> bool:
                 return True
         return False
     got = proposals[0] if proposals else {"kind": "talk", "targets": {}}
-    if want["kind"] == "move" and want.get("room") == HERE and got.get("kind") != "move":  # a walk into the room the player is already in changes nothing: the next act may lead
+    if want["kind"] == "move" and want.get("room") == (row.get("here") or HERE) and got.get("kind") != "move":  # a walk into the room the player is already in changes nothing: the next act may lead
         return got.get("kind") == (row["acts"][1]["kind"] if len(row["acts"]) > 1 else "talk")
     if got.get("kind") != want["kind"]:
         return False
@@ -79,6 +79,6 @@ def field_scores(rows: list, proposals: list, *, here: str = "living-room") -> d
         elif asked is None and said:
             private["invented"].append(i)
         first = row["acts"][0]
-        if first["kind"] == "call-over" and not first.get("room") and any(p.get("kind") == "call-over" and (p.get("targets") or {}).get("room") not in (None, here) for p in props):
+        if first["kind"] == "call-over" and not first.get("room") and any(p.get("kind") == "call-over" and (p.get("targets") or {}).get("room") not in (None, row.get("here") or here) for p in props):
             rooms.append(i)
     return {"wait": wait, "private": private, "callRoomInvented": rooms, "commits": sorted({*wait["invented"], *wait["wrong"], *rooms})}
