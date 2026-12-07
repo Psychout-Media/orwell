@@ -14,4 +14,4 @@ PO ask (Ryne, 2026-11-04): the player can tell the narrator "hang out here and s
 
 **Pace (ORW-889):** no fixed length, about 30 game minutes on average. In an open hang-out the awake company's temperament and likeness to the player stretch or cut each beat (`hangOutPace`, no rng draw); a stated wait keeps its own length. The `HANGOUT_*_P` chances were left alone: they end about 5% of calls.
 
-**Known gaps (follow-ups):** NPC "interruption mid-conversation" (B's clock work) is a separate seam.
+**Known gaps (follow-ups):** NPC "interruption mid-conversation" (B's clock work) is a separate seam (ORW-1535).
