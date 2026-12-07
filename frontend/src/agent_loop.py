@@ -10169,7 +10169,7 @@ async def _one_check_rewrite_text(msgs, endpoint_url, model, headers, max_tokens
     Returns the reply text, "" when it is empty."""
     from src.llm_core import llm_call_async
     from src.settings import narration_temperature
-    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=0, user=_meter_user(owner))
+    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=1, user=_meter_user(owner))
     return _MOVE_THINK_RE.sub("", raw or "").strip()
 
 
