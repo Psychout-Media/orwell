@@ -2972,8 +2972,8 @@
    "kind": "list",
    "name": "PLAYER_LINES",
    "max": 1,
-   "owner": "ORW-1531",
-   "reason": "fixed inputs of an ops-triggered measurement probe on a placeholder board; never shown to a player and never dealt in a game",
+   "owner": "ORW-511",
+   "reason": "ORW-1531: fixed inputs of an ops-triggered measurement probe on a placeholder board; never shown to a player and never dealt in a game",
    "decision": "kept as a fixed list on purpose: a measurement needs the same inputs every run, and no writer should author them"
   },
   {
@@ -2981,8 +2981,8 @@
    "kind": "list",
    "name": "WRONG_SENTENCES",
    "max": 1,
-   "owner": "ORW-1531",
-   "reason": "fixed inputs of an ops-triggered measurement probe on a placeholder board; never shown to a player and never dealt in a game",
+   "owner": "ORW-511",
+   "reason": "ORW-1531: fixed inputs of an ops-triggered measurement probe on a placeholder board; never shown to a player and never dealt in a game",
    "decision": "kept as a fixed list on purpose: a measurement needs the same inputs every run, and no writer should author them"
   }
  ]
