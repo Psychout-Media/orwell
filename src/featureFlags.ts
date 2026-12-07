@@ -286,6 +286,7 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   { envKey: 'ORWELL_PLAYER_AIMED', key: 'playerAimed', parser: 'defaultOn' },
   { envKey: 'ORWELL_PLAYER_DOSSIER', key: 'playerDossier', parser: 'defaultOn' },
   // ORW-614 (P-11): flirt, strategy and gossip scenes move a houseguest's mood and memory like the four scene kinds that already did (the player's scenes and those between houseguests read one table). Played games only. `=0` = those kinds move nothing.
+  { envKey: 'ORWELL_PLAYER_FACTS', key: 'playerFacts', parser: 'defaultOn' },
   { envKey: 'ORWELL_PLAYER_SCENE_MOVES', key: 'playerSceneMoves', parser: 'defaultOn' },
   { envKey: 'ORWELL_PREMIERE_ENTRANCES',   key: 'premiereEntrances',      parser: 'defaultOn' },
   // ORW-705 / PT-10: in a played game an entrance or toast release is billed by the player's message alone (one message-step), not that step plus a 9-minute premiere step on top (14 minutes a message). `=0` = the old double bill.

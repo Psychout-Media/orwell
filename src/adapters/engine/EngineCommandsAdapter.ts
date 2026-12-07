@@ -74,6 +74,7 @@ export class EngineCommandsAdapter implements EngineCommands {
   private pactSink?: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown;
   private promiseSink?: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean };
   private statementSink?: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean };
+  private playerSceneSink?: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }) => void;
   private heardAboutMeSink?: (h: { teller: EntityId; listeners: EntityId[]; nature: "targeting" | "betrayal" }) => void;
   private assuranceSink?: (a: { from: EntityId; to: EntityId; kind: "safe" | "vote" | "loyal"; sincerity: number; source: "player" | "npc"; heardBy?: EntityId[] }) => void;
   /**
@@ -227,6 +228,11 @@ export class EngineCommandsAdapter implements EngineCommands {
   /** ORW-612 part C - wire the player-statement writer so a recorded scene's `statement` becomes a claim the listener holds as a belief. Unwired => inert. */
   setStatementSink(fn: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean }): void {
     this.statementSink = fn;
+  }
+
+  /** ORW-988 - wire what the house takes in of a scene the player acted in. Unwired => inert. */
+  setPlayerSceneSink(fn: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }) => void): void {
+    this.playerSceneSink = fn;
   }
 
   /** B24 - wire the heard-about-me writer so a recorded tell about the player becomes a belief claim for each named listener. Unwired => inert. */
@@ -583,6 +589,10 @@ export class EngineCommandsAdapter implements EngineCommands {
           if (e.direction === "more-threatened" && moved.has(e.holder)) this.playerCampaignFold(e.about, e.holder);
         }
       }
+    }
+    // ORW-988: after the overhears above, so a houseguest who caught a fragment is counted as one. A staged fold (`foldOnto`) reads the recorded scene's own parties. Player acts only; the Diary Room never comes here.
+    if (this.playerSceneSink && req.initiator === PLAYER) {
+      this.playerSceneSink({ eventId, ...(req.kind ? { kind: req.kind } : {}), content: foldedOnto?.content ?? req.content, parties: foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties, witnesses: witnessSet, ...(req.ownSecret === true ? { confided: true } : {}) });
     }
     if (this.playerTalkNote && req.initiator === PLAYER) this.playerTalkNote(witnessSet.filter((w) => w !== PLAYER), req.kind, req.consequence?.aboutEdges?.find((e) => e.direction === "more-threatened" && isLiving(e.about))?.about);
     // L27: index the scene's SUMMARY into each houseguest's semantic recall memory (0024) — every

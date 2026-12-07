@@ -255,7 +255,8 @@ def _valid_fold_entry(e) -> bool:
             and (e["consequence"] is None or isinstance(e["consequence"], dict))
             and (e["felt_minutes"] is None or _is_int(e["felt_minutes"]))
             and all(e.get(k) is None or isinstance(e.get(k), dict) for k in ("assurance", "heard_about_me", "promise", "statement"))
-            and (e.get("actor") is None or isinstance(e.get("actor"), str)))
+            and (e.get("actor") is None or isinstance(e.get("actor"), str))
+            and (e.get("own_secret") is None or e.get("own_secret") is True))
 
 
 def _restore_folds(saved) -> int:

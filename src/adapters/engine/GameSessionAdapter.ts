@@ -42,6 +42,7 @@ import { MOOD_CAUSES, causeLine, isBadNight, isCloseFriend, carryFactor, mayShar
 import { adjustedKeep, BOND_JEALOUSY, jealousy, jealousyKey, jealousyMoodKey, loyaltySplitOver, nextJealousy, sceneSeenBy, sharedScenes, type SeenScene } from "../../engine/bondJealousy";
 import { polarityAt } from "../../engine/dealTermPolarity";
 import { SECRET_BREAK, breakDecision, breakLine, keptOutGrudge, pickSpoken, standingMove } from "../../engine/secretBreak";
+import { CASTING_RUMOR_ID, PLAYER_FACT, PLAYER_FACT_PREFIX, castingRumor, pickConfidant, pickRumorHolder, pickupChance, sceneFact, spreadChance, type PlayerFactChannel, type PlayerFactSheet } from "../../engine/playerFacts";
 import { HOH_ROOM, decideVisit, backstoryFacets, pickBackstoryFact } from "../../engine/hohRoom";
 import { GRUDGES, REPAIR, combineSalience, easeGrudge, easedShareOf, freshness as grudgeFreshness, grudgeKey, halfLifeFor as grudgeHalfLife, noteGrudge, repairAmount, wrongWeight, type GrudgeKind } from "../../engine/grudges";
 import { breakDivisor, feelingKeep, feelsGuilt, guiltKey, guiltScale, markFeeling } from "../../engine/bondFeelings";
@@ -2312,6 +2313,65 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     if (show.pending.length > 0) this.hohRoomShow = show; // the latest crown replaces any earlier one
+  }
+  /** ORW-988 (`ORWELL_PLAYER_FACTS`, default ON; `=0` = none): the house comes to hold things about the player (`playerFacts.ts`). Played games only; every draw is keyed on its own side stream (no shared rng). */
+  private playerFactsEnabled = flagDefaultOn("ORWELL_PLAYER_FACTS");
+  setPlayerFactsEnabled(on: boolean): void { this.playerFactsEnabled = on; }
+  private playerFactsOn(): boolean { return this.playerFactsEnabled && this.live?.playedGame === true && !!this.house && this.livingIds().includes(PLAYER); }
+  private playerFactRoll(key: string): number { return (hashSeed(`${this.gameSeed ?? 0}:player-fact:${key}`) % 10000) / 10000; }
+  private playerFactSheet(id: EntityId): PlayerFactSheet {
+    const c = this.agendaCharacterOf(id);
+    return { ...(c?.archetype ? { archetype: c.archetype } : {}), ...(c?.strategyStyle ? { strategyStyle: c.strategyStyle } : {}), affinity: this.rel.edge(id, PLAYER).affinity };
+  }
+  /**
+   * ORW-988 - a recorded scene in which the PLAYER acted. Each houseguest who took part, saw it, overheard it (the `overheard:<event>` fragment already in their knowledge) or was confided in may come to
+   * hold one thing about the player, by their own sheet. A confidence is the player's own words, held by those told; anything else is a vague gloss, never the scene's words. Engine-only: nothing is returned.
+   */
+  notePlayerScene(knowledge: KnowledgeService, scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }): void {
+    if (!this.playerFactsOn()) return;
+    const living = new Set(this.livingIds());
+    const here = (ids: readonly EntityId[]): EntityId[] => ids.filter((id) => id !== PLAYER && living.has(id));
+    const parties = here(scene.parties);
+    const confidence = scene.confided === true && parties.length > 0 ? { factId: `${PLAYER_FACT_PREFIX}confided:${scene.eventId}`, content: this.humanize(scene.content).trim().slice(0, PLAYER_FACT.maxContent) } : undefined;
+    const fact = confidence ?? (scene.kind ? sceneFact(scene.kind, this.nameOf(PLAYER), parties.map((id) => ({ id, name: this.nameOf(id) }))) : undefined);
+    if (!fact || !fact.content) return;
+    const witnesses = new Set(here(scene.witnesses));
+    const onlookers = [...witnesses].filter((id) => !parties.includes(id)).length;
+    for (const holder of [...living].filter((id) => id !== PLAYER).sort()) {
+      const channel: PlayerFactChannel | undefined = parties.includes(holder) ? (confidence ? "told" : "took-part")
+        : witnesses.has(holder) ? "saw"
+        : knowledge.knownTo(holder).some((k) => k.pathway === `overheard:${scene.eventId}`) ? "overheard" : undefined;
+      if (!channel || knowledge.knownTo(holder).some((k) => k.factId === fact.factId)) continue;
+      if (this.playerFactRoll(`pickup:${scene.eventId}:${holder}`) >= pickupChance(channel, this.playerFactSheet(holder), onlookers)) continue;
+      const pathway = channel === "told" ? `told-by:${PLAYER}` : channel === "overheard" ? `overheard:${scene.eventId}` : `witnessed:${scene.eventId}`;
+      knowledge.seedBelief(holder, { content: fact.content, originalContent: fact.content, factId: fact.factId, subject: PLAYER, confidence: PLAYER_FACT.confidence[channel], hops: 0, distortion: 0, ...(channel === "told" ? { source: PLAYER } : {}) }, pathway);
+    }
+  }
+  /**
+   * ORW-988 - the casting interview's private answer plants ONE vague rumour with one houseguest after the premiere: that there is a plan, never a word of it (the sealed text stays sealed). It then travels by
+   * its holders' own nature: once a day each may tell one other (the same keyed pair all day, so repeated ticks add nothing). The trading and co-presence paths carry it too.
+   */
+  playerRumorTick(knowledge: KnowledgeService): void {
+    if (!this.playerFactsOn() || this.inPremiere() || !(this.house!.player.privateStrategy ?? "").trim()) return;
+    const holds = (id: EntityId) => knowledge.knownTo(id).find((k) => k.factId === CASTING_RUMOR_ID);
+    const living = new Set(this.livingIds());
+    const npcs = this.house!.npcs.map((n) => n.id).filter((id) => living.has(id));
+    if (!this.house!.npcs.some((n) => holds(n.id))) {
+      const holder = pickRumorHolder(npcs.map((id) => ({ id, ...this.playerFactSheet(id) })), this.playerFactRoll("casting-holder"));
+      if (!holder) return;
+      const content = castingRumor(this.nameOf(PLAYER));
+      knowledge.seedBelief(holder.id, { content, originalContent: content, factId: CASTING_RUMOR_ID, subject: PLAYER, confidence: PLAYER_FACT.confidence.casting, hops: 1, distortion: 0 }, "origin");
+      return;
+    }
+    const day = this.live!.dayNumber ?? this.live!.week;
+    const awake = this.awakeAmong(npcs);
+    for (const holder of [...awake].sort()) {
+      const k = holds(holder);
+      if (!k || this.playerFactRoll(`rumor-tell:${holder}:${day}`) >= spreadChance(this.playerFactSheet(holder))) continue;
+      const to = pickConfidant(npcs.filter((id) => id !== holder).map((id) => ({ id, closeness: this.rel.edge(holder, id).affinity })), this.playerFactRoll(`rumor-to:${holder}:${day}`));
+      if (!to || !awake.includes(to.id) || holds(to.id)) continue;
+      knowledge.transmitGossip(holder, to.id, { content: k.content, originalContent: k.originalContent ?? k.content, factId: CASTING_RUMOR_ID, subject: PLAYER, confidence: (k.confidence ?? PLAYER_FACT.confidence.casting) * GOSSIP.decay, source: holder, hops: (k.hops ?? 0) + 1 }, `told-by:${holder}`);
+    }
   }
   /** 0204 / ORW-647: THE NIGHT IT ALL COMES OUT (`ORWELL_SECRET_BREAKS`, default ON; `=0` = none). Played games with the belief layer only. */
   private secretBreaksEnabled = flagDefaultOn("ORWELL_SECRET_BREAKS");
@@ -17725,6 +17785,8 @@ export class GameSessionAdapter implements GameSession {
         }
       }
       if (!fires || bestSecret === undefined || bestRecipient === undefined) continue;
+      // ORW-988: whether THIS holder passes on a thing about the player is theirs (their sheet), on a keyed roll: the barter stream's own draws are untouched.
+      if (this.playerFactsEnabled && bestSecret.factId?.startsWith(PLAYER_FACT_PREFIX) === true && this.playerFactRoll(`spread:${holder}:${bestSecret.factId}:${this.secretBarterTickCount}`) >= spreadChance(this.playerFactSheet(holder))) continue;
       // Transfer the chosen secret NPC→NPC through the EXISTING diffusion pathway (0002/0094): a recorded
       // `told-by:` gossip event witnessed by {giver, recipient} — hidden (the player is not a witness),
       // reaching the player only if a later pathway terminates at them. The belief keeps its lineage
