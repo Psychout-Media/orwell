@@ -25,18 +25,9 @@ def stack_rd():
     prior = {k: os.environ.get(k) for k in ("ORWELL_WORLD_FIRST", "ORWELL_READING_CALL")}
     os.environ["ORWELL_WORLD_FIRST"] = "1"
     os.environ["ORWELL_READING_CALL"] = "1"
-    auth_json = pathlib.Path(m03.FRONTEND) / "data" / "auth.json"
-    aside = auth_json.with_name("auth.json.rd-aside")
-    had = auth_json.exists()
-    if had:
-        auth_json.replace(aside)
     try:
         yield from m03._boot_stack(auth_user="rd1290")
     finally:
-        if auth_json.exists():
-            auth_json.unlink()
-        if had:
-            aside.replace(auth_json)
         for k, v in prior.items():
             if v is None:
                 os.environ.pop(k, None)
