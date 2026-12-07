@@ -21,9 +21,9 @@ def live_signature(snap):
 
 
 def _claims(text, snap, ctx):
+    """No turn-start board (ORW-1525): that is the configuration the passing C.2 run measured. With one, "it did not move this turn" flags true standing facts and questions; a claimed move is the fact judge's."""
     from routes import chat_helpers as ch
-    before = ch._LAST_BEAT_SIG.get(ch._desync_key(ctx.owner))  # the turn's baseline, already in memory
-    return ch.scene_break_verdict(text, before, live_signature(snap))
+    return ch.scene_break_verdict(text, None, live_signature(snap))
 
 
 def _hits(claims):
@@ -49,5 +49,5 @@ def unanswered_hits(text, snap, ctx):
 
 
 def register() -> None:
-    one_check.register_rule(RULE, "outcome", scene_hits, mode=one_check.MODE_COUNT)  # count mode until the five stored cases are hand-labelled (promotion: one line)
+    one_check.register_rule(RULE, "outcome", scene_hits, mode=one_check.MODE_COUNT)  # acts when named in `game_one_check_go_live_rules` (the default)
     one_check.register_rule(RULE_UNANSWERED, "outcome", unanswered_hits, mode=one_check.MODE_COUNT)

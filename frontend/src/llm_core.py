@@ -2072,6 +2072,7 @@ async def _llm_call_async_impl(
 
     call_timeout = httpx.Timeout(connect=3.0, read=float(timeout), write=10.0, pool=5.0)
     attempt = 0
+    max_retries = max(1, int(max_retries or 0))  # ORW-1531: it counts ATTEMPTS; 0 ("no retry") used to make no call at all and return None
     while attempt < max_retries:
         attempt += 1
         start = time.time()

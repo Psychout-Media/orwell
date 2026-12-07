@@ -12,7 +12,7 @@ from test_one_check_wired import BOARD, CALLS, PLAIN, _delta_frames, _metrics, _
 from test_orw408_sentence_rewrite import CLEAN_A, TAIL, OR_URL
 from test_orw1235_whole_reply import _PHANTOM, _REDO, _frames, _route_text
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off"), pytest.mark.usefixtures("converted_rules_promoted")]
 TWO = CALLS + CALLS
 
 

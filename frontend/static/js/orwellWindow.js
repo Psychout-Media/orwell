@@ -498,7 +498,7 @@ function ensureCss() {
     /* Scroll containment: the body scrolls INSIDE the sheet; overscroll never
        chains into (or rubber-bands) the page behind it. */
     .ow-window.ow-sheet-mode > .ow-body {
-      flex: 1 1 auto; max-height: none; overflow: auto;
+      flex: 1 1 auto; max-height: none; overflow-x: hidden; overflow-y: auto;
       overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
     }
     /* The grabber — the iOS pill. A small visible pill inside a 44px invisible
@@ -748,6 +748,18 @@ function saveDocked(id, on) {
 // (in the sync module) and by the `_applyingRemote` guard here (so applying a
 // remote change never re-emits it). Fail-open everywhere: with the sync module
 // absent, the kit behaves exactly as before (localStorage-only).
+function _closePhoneDrawer() {
+  const bar = document.getElementById('sidebar');
+  if (!bar || bar.classList.contains('hidden')) return;
+  bar.classList.add('hidden');
+  const back = document.getElementById('sidebar-backdrop');
+  if (back) back.classList.remove('visible');
+  try { if (window.syncRailSide) window.syncRailSide(); } catch (_) {}
+}
+
+let _lastClick = null;
+if (typeof document !== 'undefined') document.addEventListener('click', (e) => { _lastClick = { el: e.target, at: Date.now() }; }, true);
+const _justClicked = (opener) => !!(opener && opener !== document.body && _lastClick && Date.now() - _lastClick.at < 1500 && opener.contains && opener.contains(_lastClick.el));
 const _byId = new Map();
 
 function emitWindowLayout(id, state) {
@@ -816,9 +828,8 @@ export class OrwellWindow {
    * windows only), safe-area insets, slide-up/-down motion, and scroll
    * containment on the body — while the window SEMANTICS are unchanged (the
    * same modal scrim/stack/focus-trap/aria-modal, Escape via the ui.js arbiter,
-   * focus-return, minimize-to-dock, onClose). 'auto' sheets exactly the
-   * modal:true dialogs; `sheet:true` opts a non-modal window in (the Cast
-   * roster); `sheet:false` forbids it. Sheet mode opts OUT of slot/drag/resize
+   * focus-return, minimize-to-dock, onClose). 'auto' and `sheet:true` sheet every
+   * window, modal or not (ORW-1407); `sheet:false` forbids it. Sheet mode opts OUT of slot/drag/resize
    * geometry entirely (F5: the detent classes own the height — no geometry key
    * is ever minted), and crossing the breakpoint re-homes the window through
    * the same teardown+rebuild hinge the dock toggle uses.
@@ -879,9 +890,8 @@ export class OrwellWindow {
   _resolveSheet() {
     if (this._docked) return false;
     if (!isNarrow()) return false;
-    if (this.o.sheet === true) return true;
-    if (this.o.sheet === false) return false;
-    return !!this.o.modal;
+    // ORW-1407 (Coordinator default): on a phone every window is a sheet. `sheet: false` names the exceptions (a text prompt, the photo viewer).
+    return this.o.sheet !== false;
   }
 
   _build() {
@@ -1473,6 +1483,8 @@ export class OrwellWindow {
     // #893: sheet-vs-floating is a per-OPEN resolution (like docked) — the viewport
     // tier may have changed since construction / the last open.
     this._sheet = this._resolveSheet();
+    // ORW-1407: a window opened from the phone's sidebar drawer closes the drawer, which otherwise shows through underneath.
+    if (!this._docked && isNarrow()) _closePhoneDrawer();
     const el = this._build();
     _byId.set(this.o.id, this);                                            // 0064: live registry for remote apply
     this._emit({ open: true }); // 0064/D1: capture open state (gated)
@@ -1558,7 +1570,8 @@ export class OrwellWindow {
     if (this.o.modal || (this._sheet && this.o.scrim)) this._mountModalChrome();
     this.raise();
     if (this.o.modal) this._focusIntoModal();
-    else if (this.o.focus) this.el.focus({ preventScroll: true }); // #837: ring-free root, not the titlebar
+    // ORW-1409: a window the player just opened takes focus too (else a keyboard user tabs the whole page to reach it); one that opens by itself does not.
+    else if (this.o.focus || _justClicked(this.opener)) this.el.focus({ preventScroll: true }); // #837: ring-free root, not the titlebar
     // 0064 Part F: apply a synced layout seed from another device once layout settles. min/dock/size
     // also restore via localStorage (the kit's existing load); this additionally covers POSITION and
     // keeps a just-opened window consistent with a change made elsewhere while it was closed.
@@ -1625,6 +1638,8 @@ export class OrwellWindow {
     // (dismissTop) and a remote-layout minimize both funnel here too, so a dockable window tucks
     // into the rail consistently however it was triggered; restore is the dock's own undock (⇱)
     // toggle — one gesture back out, the same single destination.
+    // ORW-1409: a window put away with the focus inside it hands the focus back to what opened it, as closing does.
+    if (this.el.contains(document.activeElement) && window._owReturnFocus) window._owReturnFocus(this.opener, this.el);
     if (this.o.dockable) { this.toggleDock(); return; }
     saveParked(this.o.id, true); // F2 (G16): parked means parked — survive a refresh (non-dockable)
     this._emit({ minimized: true });  // 0064/D1

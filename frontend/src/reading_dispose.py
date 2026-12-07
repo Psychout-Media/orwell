@@ -42,14 +42,19 @@ async def dispose_promises(proposals: Any, *, user: Optional[str], text: str, ro
     try:
         if engine is None:
             from src import orwell_engine as engine  # type: ignore[no-redef]
+        from src.ooc_aside import is_aside_only
+        if is_aside_only(text):  # ORW-1532: an out-of-character aside was said to nobody in the house
+            return 0
         key = user or "default"
         for i, p in enumerate(proposals if isinstance(proposals, list) else []):
             if not isinstance(p, dict) or p.get("kind") != "promise" or not isinstance(p.get("promise"), dict):
                 continue
             ids = [x for x in ((p.get("targets") or {}).get("ids") or []) if x in roster]
+            pr = p["promise"]
+            if not ids and pr["what"] == "evict-vote" and pr.get("subject") in roster:
+                ids = [pr["subject"]]  # ORW-1532: said to nobody by name: the engine takes who heard it
             if not ids:
                 continue
-            pr = p["promise"]
             res = await engine.dispose_promise(pr["what"], ids, subject=pr.get("subject"), text=str(p.get("words") or text)[:400], conditional=bool(pr.get("conditional")), user=user,
                                                idempotency_key=(f"promise:{client_msg_id}:{i}" if client_msg_id else None))
             if not isinstance(res, dict):
