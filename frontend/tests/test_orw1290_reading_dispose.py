@@ -134,7 +134,7 @@ def test_a_bed_the_board_does_not_allow_is_not_committed_and_one_that_does_rides
 
 def test_off_means_off(monkeypatch):
     moved = _moves(monkeypatch)
-    monkeypatch.delenv("ORWELL_READING_CALL")
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
     assert run("go to the kitchen", read(P("move", room="kitchen")))[0] is False and moved == []
     monkeypatch.setenv("ORWELL_READING_CALL", "1")
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")  # world first is on by default now: off means set off
