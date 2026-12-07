@@ -74,6 +74,7 @@ export class EngineCommandsAdapter implements EngineCommands {
   private pactSink?: (p: { proposer: EntityId; present: readonly EntityId[]; target: EntityId }) => unknown;
   private promiseSink?: (p: { by: EntityId; to: EntityId; what: string; subject?: EntityId }) => { accepted: boolean; assuranceWritten: boolean };
   private statementSink?: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean };
+  private playerSceneSink?: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }) => void;
   private heardAboutMeSink?: (h: { teller: EntityId; listeners: EntityId[]; nature: "targeting" | "betrayal" }) => void;
   private assuranceSink?: (a: { from: EntityId; to: EntityId; kind: "safe" | "vote" | "loyal"; sincerity: number; source: "player" | "npc"; heardBy?: EntityId[] }) => void;
   /**
@@ -227,6 +228,11 @@ export class EngineCommandsAdapter implements EngineCommands {
   /** ORW-612 part C - wire the player-statement writer so a recorded scene's `statement` becomes a claim the listener holds as a belief. Unwired => inert. */
   setStatementSink(fn: (s: { to: EntityId; about?: EntityId; kind?: string; object?: EntityId; label?: string; retracts?: true; tellsAbout?: EntityId }) => { accepted: boolean }): void {
     this.statementSink = fn;
+  }
+
+  /** ORW-988 - wire what the house takes in of a scene the player acted in. Unwired => inert. */
+  setPlayerSceneSink(fn: (scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }) => void): void {
+    this.playerSceneSink = fn;
   }
 
   /** B24 - wire the heard-about-me writer so a recorded tell about the player becomes a belief claim for each named listener. Unwired => inert. */
@@ -403,6 +409,9 @@ export class EngineCommandsAdapter implements EngineCommands {
       : req.witnessSet;
     const awakeNamed = awake ? namedWitnesses.filter(isUp) : namedWitnesses; // a named sleeper is a phantom witness too
     const witnessSet = [...awakeNamed];
+    // ORW-1314: `foldOnto` names a scene event this caller already recorded (at display, with no fold): the staged fold lands ON it, with that event's own witnesses, and records no second event, no second co-presence pass and no second overhear roll. An unknown id falls back to a normal record.
+    const foldedOnto = req.foldOnto !== undefined ? this.events.queryAll().find((e) => e.id === req.foldOnto && e.type === "conversation" && e.initiator === req.initiator && e.witnessSet.includes(PLAYER)) : undefined;
+    if (foldedOnto) witnessSet.splice(0, witnessSet.length, ...foldedOnto.witnessSet);
     if (req.initiator === PLAYER && !witnessSet.includes(PLAYER)) witnessSet.push(PLAYER);
     if (req.initiator !== PLAYER && !witnessSet.includes(req.initiator)) witnessSet.push(req.initiator); // ORW-609: a houseguest who acted in the scene was in it (the actor is validated living above)
     if (!witnessSet.includes(PLAYER)) {
@@ -414,7 +423,7 @@ export class EngineCommandsAdapter implements EngineCommands {
     // poolside) hears nothing. With no zone provider wired, both zones read `undefined`,
     // `zonesSameEarshot` is always true, and every same-room occupant witnesses, byte-identical to pre-0077.
     const sceneZone = occupancy && room ? this.zoneProvider?.(req.initiator) : undefined;
-    if (upOccupancy && room) {
+    if (upOccupancy && room && !foldedOnto) {
       for (const [id, where] of upOccupancy) {
         if (where !== room || witnessSet.includes(id)) continue;
         if (!zonesSameEarshot(room, sceneZone, this.zoneProvider?.(id))) continue; // only same-zone co-presence witnesses in full
@@ -425,9 +434,9 @@ export class EngineCommandsAdapter implements EngineCommands {
     // after a restore the count resumes high, so a post-restart interaction never collides with a
     // pre-restart one (the old `++this.seq` restarted at 0, minting duplicate ids).
     const n = this.events.count();
-    const eventId = `evt:mcp:${n}`;
+    const eventId = foldedOnto ? foldedOnto.id : `evt:mcp:${n}`;
     const parties = [...new Set<EntityId>([PLAYER, req.initiator, ...awakeNamed])].filter((id) => witnessSet.includes(id)); // ORW-833
-    this.events.record({
+    if (!foldedOnto) this.events.record({
       id: eventId, ts: n, type: "conversation",
       initiator: req.initiator, witnessSet,
       hidden: !witnessSet.includes(PLAYER), content: req.content,
@@ -441,12 +450,12 @@ export class EngineCommandsAdapter implements EngineCommands {
     // any phantom (different-room) witness, so a hot read can never form off a name the engine's own
     // occupancy places elsewhere. The session no-ops this outside the premiere, so it is free every other
     // turn. This is the reliable engagement signal that lets first power become reachable.
-    if (this.sceneSink) {
+    if (this.sceneSink && !foldedOnto) {
       const talking = new Set<EntityId>(namedWitnesses); talking.add(req.initiator); talking.delete(PLAYER);
       const ids = [...talking].filter(isLiving);
       if (ids.length) this.sceneSink(ids);
     }
-    if (this.playerReadSink) {
+    if (this.playerReadSink && !foldedOnto) {
       const partners = new Set<EntityId>(namedWitnesses);
       partners.add(req.initiator);
       partners.delete(PLAYER);
@@ -456,7 +465,7 @@ export class EngineCommandsAdapter implements EngineCommands {
     // Adjacency overhears (0049): occupants of the rooms NEXT DOOR may catch a piece of the scene —
     // an NPC overhearing the player's conversation, exactly as the player overhears NPCs. Gated,
     // recorded, traceable (`overheard:<eventId>`), partial and lower-confidence.
-    if (occupancy && room) {
+    if (occupancy && room && !foldedOnto) {
       rollOverhears({
         eventId, room, content: req.content, participants: witnessSet,
         occupancy: upOccupancy ?? occupancy, knowledge: this.knowledge, rng: this.rng,
@@ -580,6 +589,10 @@ export class EngineCommandsAdapter implements EngineCommands {
           if (e.direction === "more-threatened" && moved.has(e.holder)) this.playerCampaignFold(e.about, e.holder);
         }
       }
+    }
+    // ORW-988: after the overhears above, so a houseguest who caught a fragment is counted as one. A staged fold (`foldOnto`) reads the recorded scene's own parties. Player acts only; the Diary Room never comes here.
+    if (this.playerSceneSink && req.initiator === PLAYER) {
+      this.playerSceneSink({ eventId, ...(req.kind ? { kind: req.kind } : {}), content: foldedOnto?.content ?? req.content, parties: foldedOnto ? (foldedOnto.sceneParties ?? foldedOnto.witnessSet) : parties, witnesses: witnessSet, ...(req.ownSecret === true ? { confided: true } : {}) });
     }
     if (this.playerTalkNote && req.initiator === PLAYER) this.playerTalkNote(witnessSet.filter((w) => w !== PLAYER), req.kind, req.consequence?.aboutEdges?.find((e) => e.direction === "more-threatened" && isLiving(e.about))?.about);
     // L27: index the scene's SUMMARY into each houseguest's semantic recall memory (0024) — every

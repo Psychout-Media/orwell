@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -16,7 +17,7 @@ function circle(seed: number): GameSessionAdapter {
   s.setPremiereEntrancesEnabled(true); s.setBedRushEnabled(true); s.setHouseTourEnabled(true); s.setMeetTheCastEnabled(true);
   s.createCharacter({ playerName: "P", seed });
   s.noteMessage({ messageId: "m1" });
-  for (let i = 0; i < 40 && peOf(s).stage === "entrances"; i++) { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); }
+  for (let i = 0; i < 40 && peOf(s).stage === "entrances"; i++) { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); }
   return s;
 }
 type Sp = { id?: string; name: string; host?: true; isPlayer?: true };
@@ -31,7 +32,7 @@ describe("the toast of a houseguest the player has already spoken with", () => {
     // walk the circle one release at a time; at the release carrying a houseguest, read the prompt
     let metSeen = false; let strangerSeen = false;
     for (let i = 0; i < 40 && peOf(s).stage === "toast"; i++) {
-      s.advanceGame();
+      advancePremiere(s);
       const e = s.premiereIntros()?.entrance;
       if (!e || e.stage !== "toast") break;
       const people = ((e.speakers ?? []) as Sp[]).filter((x) => !x.host && !x.isPlayer);

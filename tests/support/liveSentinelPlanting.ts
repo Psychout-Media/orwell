@@ -183,6 +183,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "confide": return { npcId: npc(1) };
     case "callInFavor": return { npcId: npc(1) };
     case "askToTalkAlone": return { npcId: npc(1) }; // ORW-727b: an outcome and a room only
+    case "disposePromise": return { what: "no-nominate", to: [npc(1)] }; // ORW-1294: a receipt (outcome code, kind, the names in earshot); the promise it records is the engine's own
     // 0129 slice 3: a juror id (the engine returns null while no jury exists; the per-beat sweep below asks every REAL juror).
     case "askJuror": return { jurorId: npc(1) };
     // 0095: accuse a pair of a prior connection. The sweep plants no seeded tie between npc(1)/npc(2),
@@ -236,6 +237,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "noteReplyDelivered": return { text: "You walk to the kitchen. Maya tucks her hair behind an ear." }; // ORW-1160: FE infra; a bare { shown } count out
     case "recordNarrationUse": return { text: "You walk to the kitchen. Maya tucks her hair behind an ear." };
     case "recordRoomCanon": return { roomId: "kitchen", feature: "a worn butcher-block counter" };
+    case "roomCanonOf": return { roomId: "kitchen" };
     case "resolveOpenLedger": return { entryId: "open:1", status: "kept", note: "she did" };
     case "openLedgerHere": return {};
     case "groupsAwaitingWords": return {};
@@ -243,6 +245,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "recordAllianceName": return { ticket: "nt-00000000", name: "A Quiet Table" };
     case "recordGroupIdentity": return { groupId: "alliance:1", name: "The Porch Crowd", ritual: "a quiet check-in after the week" };
     case "recordOpenLedger": return { text: "I will keep your secret", speaker: "player", addressedTo: [], kind: "promise" };
+    case "recordTexture": return { messageId: "sentinel-texture", items: [{ type: "ledger", entry: { text: "I will keep your secret", speaker: "player", addressedTo: [], kind: "promise" } }, { type: "roomCanon", entry: { roomId: "kitchen", feature: "a worn butcher-block counter" } }] };
     // 0070: the FE texture write-back addresses a planted HIDDEN off-screen event by id and writes
     // voiced prose — content-only. Point it at the real sentinel-bearing hidden event so the sweep
     // exercises the live write path; its result is a bare {ok} status that never echoes hidden content.

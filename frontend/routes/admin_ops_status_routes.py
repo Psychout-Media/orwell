@@ -21,6 +21,7 @@ Boundaries / security:
 
 import json
 import os
+import re
 
 from fastapi import APIRouter, Request
 
@@ -53,6 +54,64 @@ def _ops_dir() -> str:
     return os.path.join(_data_dir(), "ops")
 
 
+def _outcome(raw: dict) -> str:
+    """running | ok | failed | cancelled. Uses the explicit field when present, else derives it (older status files)."""
+    o = raw.get("outcome")
+    if o in ("running", "ok", "failed", "cancelled"):
+        return o
+    if raw.get("running"):
+        return "running"
+    if raw.get("ok") is True:
+        return "ok"
+    if "ok" in raw and raw.get("ok") is None:
+        return "cancelled"
+    return "failed"
+
+
+_RUN_HEADER = re.compile(r"^== (?:orwell-update\.sh invoked (?P<t1>\S+?): user=|orwell update · (?P<t2>\S+) \()")
+_RUN_RECORD = re.compile(
+    r"^== orwell-update\.sh run record (?P<t>\S+?): result=(?P<res>\w+) exit=(?P<rc>\d+)"
+    r"(?: from=(?P<frm>\w+) to=(?P<to>\w+))?")
+_LOG_TAIL_BYTES = 512 * 1024
+
+
+def update_runs(limit: int = 5) -> list[dict]:
+    """The last ``limit`` update runs, newest first, from data/ops-update.log: aggregate fields only
+    (time, short sha, outcome). A run is one header ("invoked ..." or the older "orwell update ·" line) plus its
+    one run-record line. A header with no record is "deferred" (waiting, or killed before it recorded). The old
+    log format (headers only, no records) and any junk line are tolerated; never raises."""
+    path = os.path.join(_data_dir(), "ops-update.log")
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - _LOG_TAIL_BYTES))
+            text = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    runs: list[dict] = []
+    open_run: dict | None = None
+    for line in text.splitlines():
+        h = _RUN_HEADER.match(line)
+        if h:
+            open_run = {"time": h.group("t1") or h.group("t2") or "", "sha": "", "outcome": "deferred"}
+            runs.append(open_run)
+            continue
+        m = _RUN_RECORD.match(line)
+        if not m:
+            continue
+        res = m.group("res")
+        outcome = res if res in ("ok", "failed", "cancelled") else ("ok" if m.group("rc") == "0" else "failed")
+        rec = {"time": m.group("t") or "", "sha": m.group("to") or "", "outcome": outcome}
+        if open_run is not None and open_run["outcome"] == "deferred":
+            open_run.update(outcome=rec["outcome"], sha=rec["sha"])   # keep the header's start time
+            open_run = None
+        else:
+            runs.append(rec)
+    runs.reverse()
+    return runs[: max(0, limit)]
+
+
 def _read_status(action: str) -> dict | None:
     """Read data/ops/<action>-status.json, tolerating absence / partial writes / bad JSON.
 
@@ -78,7 +137,9 @@ def _read_status(action: str) -> dict | None:
         "total": _int(raw.get("total")),
         "message": str(raw.get("message") or ""),
         "running": bool(raw.get("running")),
-        "ok": bool(raw.get("ok")),
+        # ok is true / false, or null for a deliberately cancelled run (ORW-1048); never coerce null to false.
+        "ok": None if raw.get("ok") is None and "ok" in raw else bool(raw.get("ok")),
+        "outcome": _outcome(raw),
         "error": str(raw.get("error") or ""),
         "ts": str(raw.get("ts") or ""),
         "log": _OPS_ACTIONS.get(action),
@@ -114,6 +175,7 @@ def setup_admin_ops_status_routes() -> APIRouter:
             "actions": actions,
             "running": running,
             "latest": latest,
+            "updateRuns": update_runs(5),   # ORW-1048: last 5 update runs (time, short sha, outcome)
         }
 
     return router

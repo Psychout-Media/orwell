@@ -437,7 +437,7 @@ export function parsePlayerPersonIntent(text: string, current: Room | null, them
 
 /** Match a name phrase to ONE of the candidates by full name or first name (case/diacritic-insensitive); null when none or ambiguous. */
 export function matchHouseguestName<T extends { name: string }>(phrase: string, candidates: readonly T[]): T | null {
-  const norm = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9 -]+/g, " ").replace(/\s+/g, " ").trim();
+  const norm = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/['\u2019]+/g, "").replace(/[^a-z0-9 -]+/g, " ").replace(/\s+/g, " ").trim();
   const q = norm(phrase);
   if (q === "") return null;
   const hits = candidates.filter((c) => { const n = norm(c.name); return n === q || n.split(" ")[0] === q; });

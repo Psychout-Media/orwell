@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -9,16 +10,16 @@ import { resolvePending } from "../../features/support/answerPending";
 type Live = { premiereEntrance?: { stage: string; order: string[]; arrived: number; playerPos: number }; houseTour?: { seen: string[] }; champagneCircle?: string; beds?: { owner: Record<string, string>; claims: Array<{ who: string; why: string }> }; bedRush?: { done: boolean; windowEnded?: boolean } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
 let n = 0;
-function start(seed: number, tour = true): GameSessionAdapter {
+function start(seed: number, tour = true, spoken = true): GameSessionAdapter {
   const s = new GameSessionRegistry().sandboxFor(`tour-${n++}`).session as GameSessionAdapter;
   s.setPremiereEntrancesEnabled(true);
   s.setBedRushEnabled(true);
   s.setHouseTourEnabled(tour);
   s.createCharacter({ playerName: "P", seed });
-  s.noteMessage({ messageId: "m1" }); // a person is playing
+  if (spoken) s.noteMessage({ messageId: "m1" }); // a person is playing (ORW-1524: their first message walks them in)
   return s;
 }
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
 const pe = (s: GameSessionAdapter) => liveOf(s).premiereEntrance!;
 /** Advance until the player has walked in. */
 function toWalkedIn(s: GameSessionAdapter): void { for (let i = 0; i < 20 && pe(s).arrived <= pe(s).playerPos; i++) step(s); }
@@ -28,13 +29,14 @@ const where = (s: GameSessionAdapter) => s.whereabouts()!;
 
 describe("the tour: the player is free once they have walked in, and not before", () => {
   it("before the player's own entrance the house holds the player; after it they can walk", () => {
-    const seed = [3, 5, 7, 9, 11, 13, 17].find((x) => { const t = start(x); return pe(t).playerPos >= 2; })!;
-    const s = start(seed);
+    const seed = [3, 5, 7, 9, 11, 13, 17].find((x) => { const t = start(x, true, false); return pe(t).playerPos >= 2; })!;
+    const s = start(seed, true, false);
     expect(pe(s).arrived).toBeLessThanOrEqual(pe(s).playerPos);
     const before = where(s).room;
     s.movePlayer("kitchen");
     expect(where(s).room, "held before they walk in").toBe(before);
-    toWalkedIn(s);
+    s.noteMessage({ messageId: "m1" });
+    expect(pe(s).arrived).toBe(pe(s).playerPos + 1);
     expect(pe(s).stage).toBe("entrances");
     s.movePlayer("kitchen");
     expect(where(s).room).toBe("kitchen");

@@ -92,4 +92,17 @@ describe("B44 — a player HOH breaks a tied eviction vote", () => {
     expect(ev.beat).toBe("eviction");
     expect(restored.evictionOrder).toContain(npc(1));
   });
+
+  it("ORW-1532: the player's tie-break is a vote - it reaches the promise hooks like any ballot, in the open", () => {
+    const seen: string[] = [];
+    const ctx: SeasonCtx = {
+      ...ctxOf(tiedVoters()),
+      assuranceVotedOut: (v, n, among) => { if (v === PLAYER) seen.push(`out:${n}:${among ? "sealed" : "open"}`); },
+      assuranceKeptAtVote: (v, spared, among) => { if (v === PLAYER) seen.push(`kept:${spared}:${among ? "sealed" : "open"}`); },
+    };
+    const s = tiedEvictionState(PLAYER);
+    driveToEvictionResult(s, ctx, new SeededRandom(1));
+    applyDecision(s, { kind: "tie-break", evict: npc(2) }, ctx);
+    expect(seen).toEqual([`out:${npc(2)}:open`, `kept:${npc(1)}:open`]);
+  });
 });

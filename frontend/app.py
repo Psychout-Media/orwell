@@ -681,6 +681,10 @@ app.include_router(setup_workspace_routes())
 from routes.orwell_routes import setup_orwell_routes
 app.include_router(setup_orwell_routes())
 
+# /play: the new React front end, served beside the classic UI (own routes only; no shared state).
+from routes.play_routes import setup_play_routes
+app.include_router(setup_play_routes())
+
 # Multi-platform gateway (feature 0072): lets a player reach their game from messaging
 # platforms (Telegram, etc.) over the Vault-free MCP player channel.
 # Mounted unconditionally — the Telegram adapter is a no-op when TELEGRAM_BOT_TOKEN is
@@ -1289,6 +1293,11 @@ async def _startup_event():
         _startup_tasks.append(asyncio.create_task(one_check_judge_run.watch_ops_flag()))
     except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
         logger.warning("Failed to start the fact-judge ops watcher: %s", _e)
+    try:  # ORW-1531: the ops-file trigger for the one check's rewrite probe (real narrator calls, counts only)
+        from src import one_check_rewrite_probe
+        _startup_tasks.append(asyncio.create_task(one_check_rewrite_probe.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the rewrite-probe ops watcher: %s", _e)
     try:  # ORW-1019: the hourly read-only provider balance check (warns under the configured line)
         from src import orwell_provider_balance
         _startup_tasks.append(asyncio.create_task(orwell_provider_balance.run_forever()))
@@ -1593,6 +1602,12 @@ async def _shutdown_event():
     try:  # ORW-954: flush the pacing counters (the entrance cadence) now - the debounced turn-end save may still be waiting on its timer
         from src import belt_state_persist as _bsp_shutdown
         _bsp_shutdown.save_now()
+    except Exception:  # failsoft-ok: best-effort durability
+        pass
+    try:  # ORW-1508: write any retry-list snapshot still pending on the writer thread. uvicorn re-raises SIGTERM after its graceful shutdown with the
+        # default handler back in place, so the process dies by the signal and atexit never runs; this hook is the flush the service's stop gets.
+        from src import orwell_retry_policy as _rp_shutdown
+        await asyncio.to_thread(_rp_shutdown.flush)
     except Exception:  # failsoft-ok: best-effort durability
         pass
     if upload_cleanup_task:

@@ -94,9 +94,13 @@ def _guard(text, oc_defer, promote):
 
 
 @pytest.mark.parametrize("oc_defer,promote,kept", [(False, False, False), (True, False, False), (False, True, False), (True, True, True)])
-def test_the_chyron_rail_stops_only_when_the_check_judges_a_promoted_outcome_rule(oc_defer, promote, kept):
+def test_the_outcome_cut_stops_only_when_the_check_judges_a_promoted_outcome_rule(monkeypatch, oc_defer, promote, kept):
     from routes import chat_helpers as ch
     assert ch._sentence_has_chyron_covered_claim(EARLY)
+
+    async def board_contradicts(user, sentence):  # ORW-1303: the engine's answer is 'yes, contradiction'; the pattern alone never cuts
+        return False
+    monkeypatch.setattr(ch, "screen_streamed_outcome", board_contradicts)
     out = _guard(EARLY, oc_defer, promote)
     assert (EARLY in out) is kept
 

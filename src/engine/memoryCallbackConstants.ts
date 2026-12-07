@@ -32,7 +32,7 @@ export const MEMORY_CALLBACK = {
 } as const;
 
 /**
- * The default-OFF runtime flag. Read at the FE framing seam (`apply_game_framing`): absent ⇒ the FE
+ * The default-ON runtime flag (ORW-1522). Read at the FE framing seam (`apply_game_framing`): `=0` ⇒ the FE
  * never calls the recall tool and the framing is byte-identical (the floor contract). Named here in
  * the engine purely so the flag name lives beside the tunables it governs; the engine tool itself is
  * always safe to call (it is a pure Vault-free read) — the gate is deliberately FE-side, where the

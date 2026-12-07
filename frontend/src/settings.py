@@ -49,14 +49,27 @@ DEFAULT_SETTINGS = {
     # ORW-1235 (owner ruling 2026-12-01, "hold until checked"): a game turn's narrator prose is held server-side until the whole reply has passed the pre-display checks, then delivered
     # whole (nothing the player reads is later cut or swapped). ON by default; OFF streams prose as it is generated (the fallback, one step, read per turn).
     "game_hold_until_checked": True,
-    # ORW-1249 (contract step 4): ONE check of the whole held reply before display, with a rewrite and the plain line (module `one_check`). OFF by default; it means something only for a game turn with `game_hold_until_checked` on (`one_check_active` in agent_loop).
-    "game_one_check": False,
+    # ORW-1249 (contract step 4): ONE check of the whole held reply before display, with a rewrite and the plain line (module `one_check`). ON (go-live); it means something only for a game turn with `game_hold_until_checked` on (`one_check_active` in agent_loop). False is the rollback.
+    "game_one_check": True,
+    # ORW-1249 go-live: every save writes the whole merged dict, so an install that saved anything before go-live holds `false` for the two switches. A file without this mark has those two
+    # `false` values dropped once (`_migrate_one_check_golive`); a `false` saved after go-live carries the mark and stands (the rollback).
+    "game_one_check_golive": True,
     # ORW-1249 C.2: the fact judge, one rule of the one check that asks the utility model which sentences the turn's facts contradict
-    # (module `one_check_rules.fact_judge`). OFF by default; it runs only inside the one check. Its critical-path wait in seconds, and
+    # (module `one_check_rules.fact_judge`). ON (go-live); it runs only inside the one check. Its critical-path wait in seconds, and
     # the share of judged turns on which it may ask for a rewrite (past it, its findings are only counted; an open question for Ryne).
-    "game_one_check_judge": False,
+    "game_one_check_judge": True,
     "game_one_check_judge_timeout_s": 2.0,
     "game_one_check_judge_max_rewrite_rate": 0.05,
+    # ORW-1249 go-live (the C.2 verdict passed 2026-12-06): the rules of the one check that ACT (a finding: one rewrite, else the plain line), and the only rules
+    # the verdict scores (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule is count-only and the screen it would replace keeps running.
+    # Naming a rule here promotes it; an empty list lets nothing act. `role-claim` is never promoted while the judge is on.
+    "game_one_check_go_live_rules": ["fact-judge", "scene-breaker"],
+
+    # ORW-1306 (TC-4.7, one check S13, DARK): with the one check active, switch OFF the stitching and continuation machinery (orphan-continuation cut, replay guard, announcement tail, the
+    # scene-cut re-voice, the quiet notools continuation) so the check's rewrite and plain line are the only remedy. OFF by default; meaningful only when
+    # `one_check_active` is true. The removal gate: one dev season with it on shows no stitched reply (TC-0.12 = 0) and rewrites under 5% (TC-0.16), then the paths are deleted.
+    # ships-off: ORW-1306 one dev season with it on shows no stitched reply and rewrites under 5%.
+    "game_one_check_no_stitch": False,
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
     # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
     "act_first_enabled": True,
@@ -67,6 +80,7 @@ DEFAULT_SETTINGS = {
     # without a redeploy. OFF ⇒ the veto-ceremony handler runs exactly as today (no
     # DECIDE micro-call dispatched), falling through to the existing NPC-veto-resolve
     # or player-pending path, with zero behavior change.
+    # ships-off: ORW-1527 not built (#1782 placeholder: nothing reads this key); delete it or build the pipeline.
     "act_commit_voice_veto_ceremony": False,
     # #764 - the animated background SOURCE behind the (pre-auth) login glass panel.
     # Cosmetic-only enum; the login page reads it via the PUBLIC GET
@@ -91,6 +105,7 @@ DEFAULT_SETTINGS = {
     # overhear/gossip pathways carry the engine's deterministic templates). OFF until the prose is routed
     # into a player-visible surface (audit 2026-10-25 Tier 1 #10, option (b)). Presentation-only: no balance
     # or game-state effect either way.
+    # ships-off: ORW-1526 the voiced prose reaching a player-visible surface.
     "offscreen_texture_enrichment": False,
     # OOB default image model (ORW-362, Kevin 2026-11-14): OpenAI GPT Image 2.6 Sunburst via OpenRouter's
     # Image API (POST /api/v1/images; see orwell_portraits._generate_via_openrouter_images). If that call
@@ -117,7 +132,7 @@ DEFAULT_SETTINGS = {
     "cast_author_concurrency": 4,
     # ORW-1205: the most cast photos one season may generate (all paths; the player's own photo is outside it).
     "portrait_season_image_budget": 20,
-    "portrait_gemini_fallback": False,  # ORW-480: allow the Gemini chat route when GPT Image fails (off: a fallback image can carry a visible watermark)
+    "portrait_gemini_fallback": False,  # ships-off: ORW-480 allow the Gemini chat route when GPT Image fails (off: a fallback image can carry a visible watermark)
     "portrait_brief_enabled": True,  # ORW-480: per-person authored shot briefs for cast photos (on: the shot cards alone gave the 11-17 cast its costumes and look-alikes)
     "portrait_check_model": "deepseek-flash",
     "vision_model": "",
@@ -132,6 +147,7 @@ DEFAULT_SETTINGS = {
     "tts_model": "tts-1",
     "tts_voice": "alloy",
     "tts_speed": "1",
+    # ships-off: ORW-1528 voice is opt-in (0032 4.5) and needs a speech provider chosen.
     "stt_enabled": False,
     "stt_provider": "disabled",
     "stt_model": "base",
@@ -188,7 +204,7 @@ DEFAULT_SETTINGS = {
     # Tune via Settings or by editing data/settings.json.
     "research_run_timeout_seconds": 1800,
     "agent_max_tool_calls": 0,
-    "agent_max_rounds": 20,  # per-message agent step cap (clamped 1..200)
+    "agent_max_rounds": 12,  # per-message agent step cap (clamped 1..200); ORW-884: twice the observed prod maximum of 6 (was 20)
     "agent_input_token_budget": 6000,
     # Ceiling on the *auto-derived* input budget (#1230). No effect when `agent_input_token_budget` is
     # explicitly changed off its default. 0 (the default) means AUTO: a model whose context window is
@@ -474,6 +490,7 @@ DEFAULT_SETTINGS = {
     # when explicitly saved (is_setting_overridden), else falls to the env / resolver active default.
     "faithfulness_mode": "active",
     "teacher_model": "",
+    # ships-off: ORW-1529 inherited workspace feature, not part of the game; needs a teacher model.
     "teacher_enabled": False,
     # Skills: minimum self-reported confidence for an auto-written (LLM-authored)
     # DRAFT skill to be injected into the agent prompt. Published skills always
@@ -485,6 +502,7 @@ DEFAULT_SETTINGS = {
     "skill_max_injected": 3,
     # Reminders
     "reminder_channel": "browser",   # "browser" | "email" | "ntfy" | "webhook"
+    # ships-off: ORW-1529 inherited workspace reminders, not part of the game build.
     "reminder_llm_synthesis": False,
     "reminder_ntfy_topic": "Reminders",
     "reminder_email_to": "",
@@ -634,12 +652,48 @@ def world_first_startup_line() -> str:
     return f"world_first={'on' if world_first_enabled() else 'off'} (source: {'env' if from_env else 'default'})"
 
 
+def scene_roster_claims_enabled() -> bool:
+    """ORW-1382: the scene breaker also reports the roster-and-claim-form contradictions (`src/scene_claims.py`). ON by default (built means on; a blind check reported 1 of 120 honest sentences). ``ORWELL_SCENE_ROSTER_CLAIMS=0|false|no|off``
+    turns it off, read per call; the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_SCENE_ROSTER_CLAIMS", "")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def reground_withheld_enabled() -> bool:
+    """ORW-1308 (TC-4.8): the storyteller is never told in the next turn that it got the last one wrong. When on, the queued next-turn correction notes (the RE-GROUND family) are still queued and logged, and drained as always, but
+    NOT added to the prompt: the belt `desync-reground-withheld` counts them instead of `desync-reground-voiced`. Its OWN setting, OFF by default: it is the card's removal gate (one dev season with notes logged but not sent shows no rise in
+    the wrong-fact rate, TC-0.11, against the season before), and the code that queues the notes goes only after that gate passes. ships-off: ORW-1308 that measurement. ``ORWELL_REGROUND_WITHHELD=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_REGROUND_WITHHELD", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
 def reading_call_enabled() -> bool:
     """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, OFF by default and separate from world first: it goes live only in its own change, after the corpus run on dev
     passes the 98 percent gate. ``ORWELL_READING_CALL=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
     return str(os.getenv("ORWELL_READING_CALL", "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+def overseer_escalate_alarm_enabled() -> bool:
+    """ORW-1310 (TC-4.10): an overseer ``escalate`` verdict raises a RED health alarm (``overseer-escalate``): the right fix is outside the overseer's levers and a person must look. ON by default (built means on); ``ORWELL_OVERSEER_ESCALATE_ALARM=0|false|no|off`` is the
+    rollback (read per call), and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It changes no overseer behavior: it only reads the OVERSEER ring."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_OVERSEER_ESCALATE_ALARM", "")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def prose_toolless_enabled() -> bool:
+    """ORW-1298 (TC-3.10): the storyteller's prose request carries no state-changing tool, and a state-changing call it returns anyway is ignored and logged. Built means on: ON by default, but it engages only when world first AND the reading call are on, so it follows the reading call's own gate (98 percent, 1 wrong commit in 200). ``ORWELL_PROSE_TOOLLESS=0|false|no|off`` is the rollback (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off.
+    With no reading, nothing else would move the game, so it never stands without it."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    raw = os.getenv("ORWELL_PROSE_TOOLLESS")
+    if raw is not None and raw.strip().lower() in _GAME_BUILD_FALSEY:
+        return False
+    return world_first_enabled() and reading_call_enabled()
 
 
 _FELT_MINUTES_FIELD = re.compile(r',"feltMinutes":<[^>]*>')  # the field in a JSON shape line
@@ -652,6 +706,14 @@ def without_felt_minutes_text(text: str) -> str:
     if not world_first_enabled():
         return text
     return _FELT_MINUTES_SENTENCE.sub("", _FELT_MINUTES_FIELD.sub("", text))
+
+
+def record_texture_enabled() -> bool:
+    """ORW-1250 (turn-contract step 5, R2): the end-of-turn recorder that hands a shown reply's open texture (ledger items and room canon) to the engine's `recordTexture` door in ONE call. OFF by default, so shipping it changes nothing (ships-off: ORW-1317 the one recorder that replaces the three extractors; on today it would record beside them);
+    ``ORWELL_RECORD_TEXTURE=1|true|yes|on`` turns it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read per call so an operator can flip it without a restart."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_RECORD_TEXTURE", "")).strip().lower() in ("1", "true", "yes", "on")
 
 
 def game_build_enabled() -> bool:
@@ -798,6 +860,7 @@ def load_settings() -> dict:
         if not isinstance(saved, dict):
             raise ValueError("settings must be an object")
         saved = _migrate_legacy_hard_max(saved)
+        saved = _migrate_one_check_golive(saved)
         merged = {**DEFAULT_SETTINGS, **saved}
     except (FileNotFoundError, PermissionError, json.JSONDecodeError, ValueError):
         merged = dict(DEFAULT_SETTINGS)
@@ -829,6 +892,25 @@ def _migrate_legacy_hard_max(saved: dict) -> dict:
         atomic_write_json(SETTINGS_FILE, migrated, indent=2)
     except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated
         logger.debug("settings: could not persist hard_max migration: %s", e)
+    return migrated
+
+
+def _migrate_one_check_golive(saved: dict) -> dict:
+    """ORW-1249 one-time migration: drop the pre-go-live saved `false` of the one check and the fact judge (the old defaults, persisted by any save), so the shipped default applies.
+    Applied in memory always, written back once (best effort). The marker is written on the first load even with nothing to drop, so a `false` set later (the rollback, by hand or by
+    the admin route) is never dropped."""
+    if "game_one_check_golive" in saved:
+        return saved
+    stale = [k for k in ("game_one_check", "game_one_check_judge") if saved.get(k) is False]
+    migrated = {k: v for k, v in saved.items() if k not in stale}
+    migrated["game_one_check_golive"] = True
+    try:
+        from core.atomic_io import atomic_write_json
+        atomic_write_json(SETTINGS_FILE, migrated, indent=2)
+        if stale:
+            logger.warning("settings: the one check is live; dropped the saved pre-go-live values of %s", ", ".join(stale))
+    except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated
+        logger.debug("settings: could not persist the one-check go-live migration: %s", e)
     return migrated
 
 

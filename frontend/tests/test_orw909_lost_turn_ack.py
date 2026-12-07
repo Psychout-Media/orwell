@@ -17,7 +17,7 @@ import pytest
 
 from test_m0_3_midgen_join import STUB, _boot_stack
 from test_p0h_day1_clock_e2e import _session
-from test_orw191_golden_flows import AI_BUBBLE, _count_containing, _launch, _open, _wait_settled
+from test_orw191_golden_flows import AI_BUBBLE, _count_containing, _launch, _wait_settled
 
 pytestmark = pytest.mark.browser
 
@@ -103,7 +103,10 @@ def test_a_lost_turn_ack_never_strands_the_composer(_casting_stack):
         b = _launch(pw)
         ctx = b.new_context()
         ctx.add_init_script(_DROP_ACK_INIT)
-        page = _open(b, stack, ctx)
+        # Not the shared `_open`: it waits 20s for an enabled composer, but this stack's stub feed lists as offline and onboarding's "no feed" gate holds the composer until the stand-in below
+        # runs; on a slow runner the gate outlasted 20s (main run 47553065425, fe-browser 5/10, even after a rerun). The wait is the same 90s `_type_once` already gives it.
+        page = ctx.new_page()
+        page.goto(stack["fe"] + "/", wait_until="load")
         page.wait_for_function("(id) => window.sessionModule && window.sessionModule.getCurrentSessionId() === id", arg=sid, timeout=20000)
         _wait_settled(page, opener)
         # The stub endpoint lists as offline with no models, which holds onboarding's "no feed" gate on the composer. On the live box the narrator model is listed. Stand in for that the

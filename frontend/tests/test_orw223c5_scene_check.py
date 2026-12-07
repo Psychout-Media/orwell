@@ -265,3 +265,12 @@ def test_the_belt_is_deferred_to_settle_when_a_session_is_given_and_still_counts
     ok = _run(al._auto_record_scene("n", "u", ROSTER, "http://x", "m", {}, "o", session_id="s",
                                     raw=json.dumps(clean(withIds=["npc:1", "npc:2"]))))
     assert ok is True and staged[0]["with_ids"] == ["npc:1"] and env.belts == ["scene-check-trim"]
+
+
+def test_a_gate_emptied_content_stand_in_is_counted_never_silent(monkeypatch):
+    """ORW-1072: when the gate strips every sentence the stand-in line is counted as a validator drop."""
+    al = __import__("src.agent_loop", fromlist=["x"])
+    before = al._VALIDATOR_DROPS.get("scene:content-defaulted", 0)
+    env = Env(monkeypatch)
+    assert env.record(clean(content="The HOH won the veto and was nominated again.")) is True
+    assert al._VALIDATOR_DROPS.get("scene:content-defaulted", 0) == before + 1

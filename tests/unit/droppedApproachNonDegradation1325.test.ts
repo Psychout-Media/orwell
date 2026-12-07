@@ -21,7 +21,11 @@ describe("a dropped world-first approach never un-asks its question", () => {
     s.worldFirstTurn = "m1";
     s.deferredRoomMoves = [{ id: npc, to: "kitchen", from, queuedAt: "x", cause: { category: "scheme", source: "approach" } }];
     const before = JSON.parse(JSON.stringify(s.snapshot()));
-    s.flushDeferredRoomMoves();
+    s.flushDeferredRoomMoves(); // ORW-1518: an approach whose rule can pass is HELD (its question withdrawn at once), and dropped only when the bound runs out
+    expect(s.deferredRoomMoves.length).toBe(1);
+    expect(s.live.approachAsked[npc].withdrawn).toBe(true);
+    expect(sessionCoreSupersetViolation(JSON.parse(JSON.stringify(s.snapshot())), before)).toBeNull();
+    for (let i = 0; i < 3; i++) s.flushDeferredRoomMoves();
     expect(s.deferredRoomMoves.length).toBe(0);
     const after = JSON.parse(JSON.stringify(s.snapshot()));
     expect(sessionCoreSupersetViolation(after, before)).toBeNull();

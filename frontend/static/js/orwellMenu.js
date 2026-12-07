@@ -101,7 +101,7 @@ function ensureCss() {
     '.ow-menu-submenu-caret { flex: 0 0 auto; margin-left: auto; opacity: .6; }' +
     '.ow-menu-sep { height: 1px; margin: 5px 6px; background: color-mix(in srgb, var(--fg, #fff) 14%, transparent); }' +
     '.ow-menu-section {' +
-    '  padding: 6px 10px 3px; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; opacity: .55; }' +
+    '  padding: 6px 10px 3px; font-size: max(11px, .72rem); text-transform: uppercase; letter-spacing: .04em; opacity: .55; }' +
     // ── tap targets & motion ────────────────────────────────────────────────────────────
     // Coarse-pointer floor: 44px rows (WCAG 2.5.5 / HIG); shortcut hints hide on coarse. The
     // desktop density (~30px rows) is unchanged on fine pointers.

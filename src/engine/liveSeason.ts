@@ -1,3 +1,4 @@
+import { seasonQuizFacts, quizFactForRound, quizLine } from "./seasonQuiz";
 import type { Agenda } from "./agenda";
 import { termsFromWhy, reasonGoalOf, softStackSigned, type StatedReasonRecord, type GoalPull, type RealReason, type StatedReason, type DecisionKind } from "./agendaDecisions";
 import type { EntityId } from "../domain/ids";
@@ -626,7 +627,7 @@ export interface LiveSeasonState {
   houseThemeDef?: import("./data/houseThemes").HouseTheme;
   /** ORW-466: the player's recent seasons' house themes (most recent first, bounded), so this season draws a different one. Carried across a confirmed restart. */
   priorHouseThemes?: string[];
-  premiereEntrance?: { order: string[]; playerPos: number; arrived: number; stage: "entrances" | "toast" | "done"; spoke: string[]; /** ORW-653 / 0205: the houseguests officially introduced at the circle (the player's own id once their slot has come up); append-only. Present only when the meet-the-cast circle is armed. */ introduced?: string[]; /** ORW-997: how many toast speakers the latest release handed over (a release may carry several batches); absent = the old fixed batch. */ lastRelease?: number; /** ORW-1130: houseguests the player already spoke with before the circle (a recorded scene); their toast is not a first introduction. Append-only. */ spokeWithPlayer?: string[]; /** ORW-1140: arrivals a delivered reply has named while the entrances ran (append-only); the circle is not called while a committed arrival is still unnamed. Present only once a narrator echo has been seen. */ voicedArrivals?: string[]; /** ORW-1140: how many times the call to the circle was held for an unvoiced arrival (bounded, so a narrator that never names someone cannot stall the premiere). */ circleHolds?: number };
+  premiereEntrance?: { order: string[]; playerPos: number; arrived: number; stage: "entrances" | "toast" | "done"; spoke: string[]; /** ORW-653 / 0205: the houseguests officially introduced at the circle (the player's own id once their slot has come up); append-only. Present only when the meet-the-cast circle is armed. */ introduced?: string[]; /** ORW-997: how many toast speakers the latest release handed over (a release may carry several batches); absent = the old fixed batch. */ lastRelease?: number; /** ORW-1130: houseguests the player already spoke with before the circle (a recorded scene); their toast is not a first introduction. Append-only. */ spokeWithPlayer?: string[]; /** ORW-1140: arrivals a delivered reply has named while the entrances ran (append-only); the circle is not called while a committed arrival is still unnamed. Present only once a narrator echo has been seen. */ voicedArrivals?: string[]; /** ORW-1140: how many times the call to the circle was held for an unvoiced arrival (bounded, so a narrator that never names someone cannot stall the premiere). */ circleHolds?: number; /** ORW-1524: the absolute game minute of production's next release (an arrival, or the call to the circle). Played games with the clock running only. */ nextAt?: number };
   /** ORW-654 / 0206 (`ORWELL_HOUSE_TOUR`): the self-guided tour, armed when a person starts playing during the premiere. `seen` = the rooms the player has stepped into (append-only; the first entry into each is the one-time room card). Absent when the flag is off or the game is headless (byte-identical). */
   houseTour?: import("./houseTour").HouseTourState;
   /** The player's declared intent for the upcoming competition (B46); consumed when it resolves. */
@@ -1071,12 +1072,18 @@ export interface LiveSeasonState {
   desireApproachedAt?: Record<string, number>;
   /** ORW-423 (played games only): the running run of same-purpose approaches to the player (desire, count, last in-game hour); caps lobbying pile-ups. Absent in headless sims => byte-identical. */
   approachStreak?: { desire: string; count: number; lastHour: number };
+  /** ORW-1319 (played games only): how many approaches have reached the player on this game day (the per-day reserve reads it). */
+  approachDay?: { day: number; n: number };
   /** ORW-341 (Vault-class, engine-only): `holder>target` -> the week the holder last PITCHED that target in house life for a pull-them-in goal. The alliance tick counts a target pitched this week a little warmer. */
   pitched?: Record<string, number>;
   /** ORW-1080: houseguest -> their first impression of the player, recorded once when a person starts playing (what they took the player for, and their read then). Engine-only (Vault class); played games. */
   firstImpressions?: Record<string, { took: "warm" | "cool" | "threat" | "overlooked"; warmth: number; threat: number }>;
   /** ORW-1080: houseguest -> the morning their first impression came back to them, and how. Once each; engine-only; played games. */
   firstReturns?: Record<string, { day: number; took: "warm" | "cool" | "threat" | "overlooked"; held: boolean }>;
+  /** ORW-1367: houseguest -> (other houseguest -> their first impression of them), recorded once when a person starts playing. Engine-only (Vault class); played games. */
+  peerImpressions?: Record<string, Record<string, { took: "warm" | "cool" | "threat" | "overlooked"; warmth: number; threat: number }>>;
+  /** ORW-1367: `holder>target` -> the day that first impression came back to the holder, and how. Once each; engine-only; played games. */
+  peerReturns?: Record<string, { day: number; took: "warm" | "cool" | "threat" | "overlooked"; held: boolean }>;
   /** ORW-963: `holder>target` -> the in-game day of that houseguest pitch, while it is still open (how long depends on the pitcher). Engine-only; played games. */
   pitchedDay?: Record<string, number>;
   /** ORW-963: alliance id -> the in-game day an unanswered pitch to the PLAYER was first seen open. Engine-only; played games. */
@@ -1350,6 +1357,10 @@ export interface SeasonCtx {
    * ORW-269 - how hard `id` is SEEN to fight in `round` of the current staged comp. Supplied only for a game a person is playing; drawn on a dedicated side stream by the adapter. Omitted => no tally kept
    * (headless sims byte-identical). Observability only: the winner and the drop order are already fixed.
    */
+  /** ORW-655: tell the effort a witness SAW in each round as behaviour on the drop beat (words only, never a number). Absent => no line, byte-identical. ENGINE-ONLY switch. */
+  showCompEffort?: boolean;
+  /** ORW-642: a quiz competition's drop beats ask a question from the season's own public record and give its true answer. Absent => no line, byte-identical. ENGINE-ONLY switch. */
+  seasonQuiz?: boolean;
   compEffortFor?: (id: EntityId, comp: "hoh-competition" | "veto-competition", round: number, playerApproach?: string) => CompEffort;
   /** B29 (ORWELL_TELL_REACTIONS): the holder's small, decaying exploit tilt toward `subject`, whom they saw visibly rattled. Absent => 0, byte-identical. */
   moodTiltFor?: (subject: EntityId, holder: EntityId) => number;
@@ -1409,6 +1420,11 @@ export interface SeasonCtx {
   feelingKeepFor?: (nominee: EntityId, voter: EntityId) => number;
   /** 0180 part 2: the herd's pull on `voter` toward evicting `nominee` (signed), from who they heard is going after each nominee this week. Absent => 0 => byte-identical. */
   herdFor?: (nominee: EntityId, voter: EntityId, fn: readonly [EntityId, EntityId]) => number;
+  /**
+   * ORW-644: the lean of `nominee`'s plea at the ceremony on `voter` (<= 0: toward keeping them; bounded by `DECISION.vote.speechBase`). Read ONLY when the voter is undecided (the two scores within
+   * `DECISION.vote.speechSwing`), so a speech never moves a made-up mind. Absent => 0 => byte-identical. ENGINE-ONLY.
+   */
+  speechTiltFor?: (nominee: EntityId, voter: EntityId) => number;
   /** B4 slice 4: `voter` actually voted `nominee` out - any open assurance they made to `nominee` is broken (resolved + folded by the adapter). */
   assuranceVotedOut?: (voter: EntityId, nominee: EntityId, sealedAmong?: readonly EntityId[]) => void;
   /** ORW-1079: who leads this voter's eviction vote (a puppet-master, else a mentor) and by how much. Absent provider => no term (byte-identical). */
@@ -1879,6 +1895,20 @@ function eliminationContent(dropped: readonly EntityId[], stillInCount: number, 
     : `${dropped.join(", ")} ${verb.many}; ${stillInCount} remain`;
 }
 
+/**
+ * ORW-655 (Ryne 2026-11-18, "4 sounds great"): the effort a witness could SEE this round, as behaviour on the drop beat - who fought it out, who went down without a fight. Words only (no number, no band name);
+ * the effort is the ORW-269 seen-effort draw, so a skilled thrower who hides it simply reads as steady and says nothing. At most two lines, in drop order. Presentation: no rng, no fold; the outcome is already fixed.
+ */
+export function effortLines(dropped: readonly EntityId[], seen: Readonly<Record<EntityId, CompEffort>>): string {
+  const out: string[] = [];
+  for (const id of dropped) {
+    if (out.length >= 2) break;
+    if (seen[id] === "all-out") out.push(`${id} fights it out to the last`);
+    else if (seen[id] === "light") out.push(`${id} goes down without much of a fight, and it looks a little too easy`);
+  }
+  return out.length ? `. ${out.join("; ")}` : "";
+}
+
 function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | null {
   const c = s.competition!;
   // The crowned winner stands alone — crown them.
@@ -1888,13 +1918,16 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
   // (the outcome is already fixed), so we no longer pause to re-ask the player each round (PO review
   // 2026-06-28: the per-round ask was non-binding flavor that only added taps it could never change).
   // The reveals now play out as drama without interrupting the player for a choice that cannot matter.
+  const seenThisRound: Record<EntityId, CompEffort> = {};
   if (ctx.compEffortFor) { // ORW-269: tally what a witness could see this round, for everyone still in (no rng here; the hook owns its side stream)
     if (s.compIntent && !c.playerApproach) c.playerApproach = s.compIntent as "compete" | "throw" | "play-safe";
     const tally = (c.effort ??= {});
     for (const id of c.stillIn) {
       const t = (tally[id] ??= { rounds: 0, hard: 0 });
       t.rounds += 1;
-      if (ctx.compEffortFor(id, c.comp, c.round, c.playerApproach) === "all-out") t.hard += 1;
+      const seen = ctx.compEffortFor(id, c.comp, c.round, c.playerApproach);
+      seenThisRound[id] = seen;
+      if (seen === "all-out") t.hard += 1;
     }
   }
   s.compIntent = undefined; // round 1's committed approach is consumed on the first reveal, then cleared
@@ -1928,6 +1961,9 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
   // clashing with the model's own richer prose for the SAME drop — #1400's precedence rule: authored
   // fiction is never displaced) and the layer is on.
   const wipeout = authored ? undefined : wipeoutContentFor(c, droppedThisRound);
+  const effortSaid = authored || !ctx.showCompEffort ? "" : effortLines(droppedThisRound, seenThisRound); // ORW-655
+  const quizFact = ctx.seasonQuiz && competitionDefFor(s, c)?.format === "quiz" ? quizFactForRound(seasonQuizFacts(s.weekDigests, s.week), s.week, c.round) : undefined; // ORW-642
+  const quizSaid = quizFact ? quizLine(quizFact) : ""; // also after authored fiction: the question and its true answer are the season record, never invented
   // C1 (#1788, P1 fixes — PR #1831 review, both leaks): record the reveal into the season-spanning,
   // monotonic history ONLY when the failure-style text actually RIDES the emitted beat below.
   // INVARIANT: wipeoutHistory ⊆ AIRED reel moments. Two paths previously violated it:
@@ -1952,7 +1988,7 @@ function advanceCompetition(s: LiveSeasonState, ctx: SeasonCtx): BeatEvent | nul
     // `comp-elimination` falls through every commit side-effect switch (no fold, no soul inflection, no
     // confessional, no rng) — so a reveal is inert to the game state, keeping the trajectory unchanged.
     beat: "comp-elimination",
-    content: authored ?? (wipeout ? `${template}. ${wipeout}` : template),
+    content: (authored ?? (wipeout ? `${template}. ${wipeout}` : template)) + effortSaid + quizSaid,
     participants: [...droppedThisRound, ...c.stillIn],
   };
   if (!crowning) return dropEvent;
@@ -2638,11 +2674,18 @@ export function voteChoice(
     ctx.herdFor?.(n, voter, fn) ?? 0,
     // 0193 (ORW-623): at four left or fewer, the voter's own "can I beat you?" read. Absent provider => 0 => byte-identical.
     ctx.endgameFor?.(n, voter) ?? 0,
+    // ORW-644: the nominee's plea, filled in below ONLY for an undecided voter (0 here => byte-identical without the hook).
+    0,
     // ORW-1079: the lean toward the leader's pick (a puppet-master's, else a mentor's). Absent => 0 => byte-identical.
     lead !== undefined && leadPick === n ? lead.lean : 0,
   ];
   const v0 = termVals(fn[0]);
   const v1 = termVals(fn[1]);
+  if (ctx.speechTiltFor && Math.abs(sumVals(v0) - sumVals(v1)) <= V.speechSwing) { // ORW-644: only an undecided voter is moved by a speech
+    const at = VOTE_TERM_NAMES.indexOf("speech");
+    v0[at] = ctx.speechTiltFor(fn[0], voter);
+    v1[at] = ctx.speechTiltFor(fn[1], voter);
+  }
   const s0 = sumVals(v0);
   const s1 = sumVals(v1);
   const pick = s0 >= s1 ? fn[0] : fn[1];
@@ -2657,7 +2700,7 @@ export function voteChoice(
 }
 
 /** ORW-305: the vote score's term names, in the order `voteChoice` adds them. */
-export const VOTE_TERM_NAMES = ["threat", "bloc", "pre-show-tie", "campaign", "memory", "mood", "belief", "assurance", "deal", "jury-management", "bond-keep", "hoh-referendum", "agenda", "feeling", "favor", "herd", "endgame", "steer"] as const;
+export const VOTE_TERM_NAMES = ["threat", "bloc", "pre-show-tie", "campaign", "memory", "mood", "belief", "assurance", "deal", "jury-management", "bond-keep", "hoh-referendum", "agenda", "feeling", "favor", "herd", "endgame", "speech", "steer"] as const;
 
 /** Count the eviction votes (NPCs threat-driven; the player's own vote, if any) WITHOUT breaking a tie. */
 function countEvictionVotes(s: LiveSeasonState, ctx: SeasonCtx, playerVote?: EntityId): {
@@ -3770,6 +3813,19 @@ function precomputeVotes(s: LiveSeasonState, ctx: SeasonCtx, f: FinaleProgress, 
 }
 
 /**
+ * The order the jury votes are read in. #1790 AC4: with traitorsFury ON the reveal is regrouped for drama (by the finalist voted for);
+ * the script's own order is untouched and the tally/winner are order-independent. The ONE order for the beats, the chyron and the finale view.
+ */
+export function finaleRevealOrder(f: FinaleProgress, traitorsFury?: boolean): EntityId[] {
+  return traitorsFury && f.votes
+    ? [
+        ...f.jury.filter((j) => f.votes![j] === f.finalists[0]!),
+        ...f.jury.filter((j) => f.votes![j] === f.finalists[1]!),
+      ]
+    : f.script.revealOrder;
+}
+
+/**
  * Advance the live finale ONE step (0037). Statements → each juror questions both finalists → the
  * vote → a one-at-a-time reveal → the winner. Pauses (returns null with `s.pending` set) for the
  * player's own statement / answers / juror vote; everything else resolves deterministically.
@@ -3817,15 +3873,7 @@ function advanceFinale(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSource
       return { beat: "finale", content: `the jury casts their votes`, participants: [...f.finalists] };
     }
     case "reveal": {
-      // #1790 AC4 — regroup the reveal order for drama when traitorsFury is ON
-      // (groups jurors by which finalist they voted for). The original revealOrder is
-      // untouched; the tally/winner are order-independent. Pure presentation-only regrouping.
-      const revealOrder = ctx.traitorsFury && f.votes
-        ? [
-            ...f.jury.filter((j) => f.votes![j] === f.finalists[0]!),
-            ...f.jury.filter((j) => f.votes![j] === f.finalists[1]!),
-          ]
-        : f.script.revealOrder;
+      const revealOrder = finaleRevealOrder(f, ctx.traitorsFury);
       if (f.revealIx < revealOrder.length) {
         const juror = revealOrder[f.revealIx]!;
         const voted = f.votes![juror]!;
@@ -4584,6 +4632,9 @@ export function applyDecision(
       const e = s.eviction!;
       if (!e.nominees.includes(input.evict)) throw new Error("the tie-break must choose a current nominee");
       s.pending = undefined;
+      // ORW-1532: the player's tie-break is a vote too (as an NPC HOH's is): it breaks or keeps what they said about it, in the open.
+      ctx.assuranceVotedOut?.(s.hoh!, input.evict);
+      ctx.assuranceKeptAtVote?.(s.hoh!, e.nominees[0] === input.evict ? e.nominees[1] : e.nominees[0]);
       return commitStagedEviction(s, ctx, input.evict, rng);
     }
     case "final-eviction": {

@@ -182,6 +182,10 @@ def get_status(session_id: str) -> Optional[str]:
     return r.status if r else None
 
 
+# ORW-1427: seconds a chained game turn may wait on its predecessor before the QUEUE-WAIT marker is logged.
+QUEUE_WAIT_MARK_SECONDS = 60.0
+
+
 async def _drain(session_id: str, agen: AsyncGenerator[str, None],
                  prev_task: Optional[asyncio.Task] = None, run: Optional["_Run"] = None) -> None:
     """Pull every event from the wrapped generator into the run buffer, fanning
@@ -202,7 +206,13 @@ async def _drain(session_id: str, agen: AsyncGenerator[str, None],
     if prev_task is not None and not prev_task.done():
         _t0 = time.monotonic()
         try:
-            await asyncio.wait({prev_task})
+            # ORW-1427: a game turn chained behind a run that does not end is the one shape that could hold a real player's turn. Wait in two legs so a long wait is NAMED while it is still
+            # happening (one marker line, grep `[agent-run] QUEUE-WAIT`), not only after the fact. The wait itself is unchanged: no deadline is added here.
+            _done, _pending = await asyncio.wait({prev_task}, timeout=QUEUE_WAIT_MARK_SECONDS)
+            if _pending:
+                logger.warning("[agent-run] QUEUE-WAIT run %s on %s has waited more than %.0f s behind the previous turn (still running; no deadline)",
+                               run.run_id, session_id, QUEUE_WAIT_MARK_SECONDS)
+                await asyncio.wait({prev_task})
         except asyncio.CancelledError:
             raise            # our own cancellation — propagate
         except Exception:
@@ -214,8 +224,24 @@ async def _drain(session_id: str, agen: AsyncGenerator[str, None],
             await agen.aclose()
             return
         run.started = True
-        async for ev in agen:
-            _publish(run, ev)
+        # ORW-1427: the second marker. A run that has begun but has produced no event after QUEUE_WAIT_MARK_SECONDS names itself ONCE (`[agent-run] NO-EVENT`), so "stuck before the
+        # provider call" can be told from "slow reply". Cancelled the moment the first event arrives or the drain ends; it only logs.
+        _first_event = asyncio.Event()
+        async def _no_event_mark() -> None:
+            try:
+                await asyncio.wait_for(_first_event.wait(), timeout=QUEUE_WAIT_MARK_SECONDS)
+            except asyncio.TimeoutError:
+                logger.warning("[agent-run] NO-EVENT run %s on %s started but has produced no event in %.0f s", run.run_id, session_id, QUEUE_WAIT_MARK_SECONDS)
+            except asyncio.CancelledError:
+                pass
+        _mark_task = asyncio.create_task(_no_event_mark())
+        try:
+            async for ev in agen:
+                _first_event.set()
+                _publish(run, ev)
+        finally:
+            _first_event.set()
+            _mark_task.cancel()
         if run.status == "running":
             run.status = "done"
     except asyncio.CancelledError:

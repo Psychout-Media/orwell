@@ -454,7 +454,8 @@ def validate(obj: dict, text: str, view: dict) -> dict:
         if room not in valid_rooms or not af.grounded(room, text, rn):
             codes.append("move-room-not-grounded")
             continue
-        if room == view.get("here") and not _summoned(text, (by_id.get(hid) or {}).get("name")):
+        asked = view.get("asked")  # ORW-1300: the reading call's own answer when it read this message; else the word test
+        if room == view.get("here") and not (hid in asked if asked is not None else _summoned(text, (by_id.get(hid) or {}).get("name"))):
             codes.append("move-unrequested-arrival")
             continue
         seen.add(hid)
@@ -665,6 +666,8 @@ async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = 
                 "last_partner": last_partner(user, wa.get("room")), "last_speaker": last_speaker(previous_reply, people),
                 "pending": ((pend.get("kind") or pend.get("type") or "pending") if isinstance(pend, dict) and pend else None),
                 "earshot_out": sorted({p.get("id") for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("outOfEarshot") and isinstance(p.get("id"), str)})}
+        from src import reading_intents as _ri
+        view["asked"] = _ri.asked(user, text)
         if call is None:
             from src.llm_core import llm_call_async
             from src.endpoint_resolver import resolve_session_headers
@@ -779,6 +782,12 @@ def loop_half(owner, session_id, tool_events: list, round_num: int, note_belt: C
         from routes import chat_helpers as _ch
         from src import fold_ledger as _fl
         pledge = scene.get("pledge") if isinstance(scene.get("pledge"), dict) else {}
+        try:
+            from src import reading_call as _rc_pc, reading_dispose as _rd
+            if pledge and _rc_pc.enabled() and _rd.promise_took(owner):  # ORW-1294: the engine already disposed this message's promise from the reading: the plan's pledge never writes a second one
+                pledge = {}
+        except Exception:  # failsoft-ok: the pledge rides as before
+            pass
         _fl.stage_pending_fold(owner, session_id, content=scene["content"][:400], with_ids=scene["withIds"], kind=scene["kind"], consequence=None,
                                felt_minutes=scene.get("feltMinutes"), idempotency_key=_ch._mint_idempotency_key(),
                                assurance=pledge.get("assurance"), promise=pledge.get("promise"))

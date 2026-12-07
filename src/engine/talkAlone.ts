@@ -2,6 +2,7 @@ import { HOUSE_ADJACENCY, isPrivateRoom, type Room } from "../domain/house";
 import { dealWillingness, type DealConsentInputs } from "./dealConsent";
 import { DEAL_CONSENT } from "./dealConsentConstants";
 
+/** ORW-1262 (TC-0.3): the private-talk lock below is the rule of ADR 0023 amendment 3 (K2): nobody else enters or overhears a granted private talk until it ends; the partner may still leave with a visible exit on their own reason or a production call. Ryne's yes or no to K2 is still to be recorded on ORW-1169. */
 /**
  * ORW-727b: the player asks a houseguest for a private word ("let's talk alone", "meet me in the storage room"), or to come over ("come here", "come find me"). The model maps the player's words to ONE lever
  * (`askToTalkAlone`); nothing here parses text. Pure: room choice and the houseguest's answer; the adapter reads the bond, places both, holds the houseguest and records who saw them go.

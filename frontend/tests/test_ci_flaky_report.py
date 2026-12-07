@@ -32,6 +32,16 @@ def test_a_test_rerun_then_passed_is_flaky_and_one_rerun_then_failed_is_still_re
     assert "**1 test(s) were still red after the rerun**" in md and "- t.py::broken" in md
 
 
+def test_a_test_marked_expected_rerun_is_not_reported_as_a_flake():
+    """ORW-867's test fails its first attempt on purpose; the report listed it as a flake in every fe-unit run."""
+    kw = {"expected_rerun": 1}
+    stats = {
+        "rerun": [R(nodeid="t.py::on_purpose", keywords=kw), R(nodeid="t.py::wobbly", keywords={})],
+        "passed": [R(nodeid="t.py::on_purpose", when="call", keywords=kw), R(nodeid="t.py::wobbly", when="call", keywords={})],
+    }
+    assert flakes(stats) == ([("t.py::wobbly", 1)], [])
+
+
 def test_nothing_to_report_writes_nothing():
     assert flakes({"passed": [R(nodeid="t.py::a", when="call")]}) == ([], [])
     assert summary_markdown([], [], "unit") == ""

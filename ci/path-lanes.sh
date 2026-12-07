@@ -2,7 +2,7 @@
 # ORW-1044: the ONE place that maps a pull request's changed paths to the CI lanes it can affect (pure: no git, no network, no GITHUB_OUTPUT).
 #   stdin : the changed paths, one per line (the `changes` job's `git diff --name-only`; an EMPTY list counts as every file changed)
 #   env   : EVENT_NAME   `pull_request` narrows `heavy`/`fe_render`/`deploy` further (ORW-193); every other event (push to main, merge_group) uses the broad sets
-#   stdout: `engine=true|false`, `frontend=...`, `fe_render=...`, `deploy=...`, `heavy=...` (the `changes` job appends them to $GITHUB_OUTPUT; `ci-gate` reads them)
+#   stdout: `engine=true|false`, `frontend=...`, `fe_render=...`, `deploy=...`, `heavy=...`, `web=...` (the `changes` job appends them to $GITHUB_OUTPUT; `ci-gate` reads them)
 # CONSERVATIVE BY CONSTRUCTION: a path that matches no known lane set and is not on the short INERT list (docs, root markdown, LICENSE) is UNKNOWN, and one
 # unknown path turns EVERY lane on. So a new top-level directory, a root config file (.dependency-cruiser.cjs, .gitignore ...), `.claude/`, `debug/`, `dev/` and
 # `patches/` all run everything until someone proves them inert and adds them here. A skip therefore always means "the mapping proved this lane cannot be affected".
@@ -29,7 +29,7 @@ FE_READS_ENGINE_RE='^src/(surfaces/tools/|ports/|adapters/mcp/|adapters/engine/G
 # ORW-416 (root cause of the #2681 main break): front-end tests also READ repo files outside frontend/ and src/ (deploy scripts, systemd units, ci/ and harness
 # scripts, a few design docs and fixtures). #2681 changed only deploy/, fe-unit was skipped, and test_orw174 (which reads deploy/orwell-backup.sh) broke every later PR.
 # frontend/tests/test_ci_fe_reads_repo_filter.py proves this list covers EVERY such path the front-end tests read.
-FE_READS_REPO_RE='^(deploy/|ci/|\.github/workflows/|scripts/(live-run|rehearsal-kit)/|scripts/ci(/|$)|tests/unit/beatsTerminateThemselves\.test\.ts$|tests/fixtures/orw480_(cast_s3_text|tag_cases|style_fit_cases)\.json$|tests/fixtures/orw563_dealt_lives\.json$|tests/fixtures/orw1008/corpus\.txt$|scripts/stage-finale-snapshot\.ts$|docs/audits/playtest-harness/|docs/design/(liquid-glass/|frontend-single-worker-ceiling\.md$)|docs/legacy/meta-feedback/|docs/mocks/)'
+FE_READS_REPO_RE='^(deploy/|ci/|\.github/workflows/|scripts/(live-run|rehearsal-kit)/|scripts/ci(/|$)|tests/unit/beatsTerminateThemselves\.test\.ts$|tests/fixtures/orw480_(cast_s3_text|tag_cases|style_fit_cases)\.json$|tests/fixtures/orw563_dealt_lives\.json$|tests/fixtures/orw1476_prompt_check_cases\.json$|tests/fixtures/orw1008/corpus\.txt$|scripts/stage-finale-snapshot\.ts$|docs/audits/playtest-harness/|docs/design/(liquid-glass/|frontend-single-worker-ceiling\.md$)|docs/legacy/meta-feedback/|docs/mocks/)'
 # DEPLOY: anything the end-to-end deploy smoke boots — engine, FE, deploy scripts, this workflow.
 DEPLOY_RE='^(src/|frontend/|deploy/|\.github/workflows/ci\.yml$|ci/|\.github/actions/)'
 # HEAVY (calibration-relevant): the simulation inputs. A subset of engine — a docs/frontend
@@ -62,8 +62,16 @@ if grep -qE "$SHARED_RE" <<<"$changed"; then unknown=1; fi
 # too wide to prove path by path, so ALL of frontend/ is engine-affecting (the engine lane also gates `bdd`, `test-unit`, `coverage`) EXCEPT the dirs and files nothing in tests/, features/, src/ or ci/ names:
 # frontend/integrations/, frontend/companion/, frontend/ACKNOWLEDGMENTS.md, frontend/README.md.
 engine_changed="$(grep -vE '^frontend/(integrations/|companion/|ACKNOWLEDGMENTS\.md$|README\.md$)' <<<"$changed" || true)"
-for name in engine frontend fe_render deploy heavy; do
-  subject="$changed"
+# ORW-1331: `/play` (the React app in frontend/web/**) has its own lane, `web` (the `fe-web` job), and must not wake the classic lanes: nothing in tests/, features/, src/, ci/ or
+# frontend/tests reads frontend/web (grep, 2026-12-04; test_orw229_update_fast_path builds its own fake frontend/web in a temp dir), and the classic page never loads it.
+# So frontend/web/** is taken out of every classic lane's subject (an unknown-path or shared-file change still runs everything).
+WEB_RE='^(frontend/web/|frontend/static/js/markdown(/|\.js$)|frontend/app\.py$|frontend/routes/(play|chat|orwell|session|auth|ws|history)_routes\.py$|frontend/routes/chat_helpers\.py$|frontend/core/session_manager\.py$|frontend/src/(agent_runs|session_events|orwell_game_session|orwell_engine)\.py$|docs/audits/playtest-harness/fake_model_server\.mjs$|\.github/workflows/ci\.yml$|ci/)'
+strip_web() { grep -vE '^frontend/web/' || true; }
+engine_changed="$(strip_web <<<"$engine_changed")"
+classic_changed="$(strip_web <<<"$changed")"
+fe_changed="$(strip_web <<<"$fe_changed")"
+for name in engine frontend fe_render deploy heavy web; do
+  subject="$classic_changed"
   case "$name" in
     engine)    re="$ENGINE_RE"; subject="$engine_changed" ;;
     # ORW-218 (root cause of the #2457 main break): front-end tests READ engine source (the tool registry, the GameSession port, the MCP server, the prompt text...), so an
@@ -74,6 +82,8 @@ for name in engine frontend fe_render deploy heavy; do
     fe_render) re="$FRONTEND_RE|^docs/audits/playtest-harness/"; subject="$fe_changed" ;;
     deploy)    re="$DEPLOY_RE"; subject="$fe_changed" ;;
     heavy)     re="$HEAVY_RE" ;;
+    # `web` runs on every non-PR event (a push to main, the merge queue), so a server change that slips past the path list is caught there.
+    web)       re="$WEB_RE"; subject="$changed"; { [ "$EVENT_NAME" = pull_request ] && [ "$unknown" = 0 ]; } || { echo "web=true"; continue; } ;;
   esac
   if [ "$unknown" = 1 ] || grep -qE "$re" <<<"$subject"; then
     echo "${name}=true"

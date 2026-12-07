@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -18,7 +19,7 @@ function start(seed: number): GameSessionAdapter {
   s.noteMessage({ messageId: "m1" }); // a person is playing
   return s;
 }
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
 /** Entrances and toast, up to the closed circle; asserts nobody has a bed on the way. */
 function toCircleClosed(s: GameSessionAdapter): void {
   for (let i = 0; i < 60 && liveOf(s).premiereEntrance!.stage !== "done"; i++) {

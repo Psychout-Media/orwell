@@ -90,10 +90,16 @@ READ_ONLY_TOOLS = frozenset({
     "recordProducerProfile",
     # ORW-223: `recordRoomCanon` is an FE-driven write-back of narrated room texture into the canon ledger; the status HUD never renders it.
     "recordRoomCanon",
+    # ORW-1311: `roomCanonOf` is an FE-driven read of the room's established details for the canon extraction; the status HUD never renders it.
+    "roomCanonOf",
+    # ORW-1250: `recordTexture` hands a shown reply's open texture (ledger items + room canon) to the engine in one FE-driven call; the status HUD never renders it.
+    "recordTexture",
     # ORW-510: `recordNarrationUse` hands a finished turn back for the rolling narration-use record; the status HUD never renders it.
     "recordNarrationUse",
     # ORW-407: `recordOpenLedger` is an FE-driven write-back of a narrated commitment/claim; the status HUD never renders it.
     "recordOpenLedger",
+    # ORW-1294: `disposePromise` is an FE-driven write-back of the player's promise (from the turn reading) into the promise ledger, like recordOpenLedger above; the status HUD never renders it.
+    "disposePromise",
     # ORW-407 slice 2: its resolve write-back and its read of the still-open entries; neither is rendered by the status HUD.
     "resolveOpenLedger", "openLedgerHere",
     # ORW-369: the look-only write-back (wardrobe + onCamera of one houseguest); the status HUD never renders it.

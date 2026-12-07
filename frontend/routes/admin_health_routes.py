@@ -922,6 +922,14 @@ def _token_ledger_section(user: str | None) -> dict:
     return _token_economy(user)
 
 
+def _open_ledger_counts() -> dict:
+    try:
+        from src import orwell_open_ledger as _ol
+        return _ol.discard_counts()
+    except Exception:  # failsoft-ok: a read-only count for the admin page
+        return {}
+
+
 def _sync_ledger_section(user: str | None) -> dict:
     """0065 Part D — the per-turn sync/divergence ledger + the belt-fire telemetry
     aggregate (`get_belt_totals`)."""
@@ -930,7 +938,8 @@ def _sync_ledger_section(user: str | None) -> dict:
     return {"meta": {"count": len(recent)}, "recent": recent,
             "beltTotals": _sl.get_belt_totals(user),
             "driverTotals": _sl.get_driver_totals(user),
-            "accuracy": _sl.accuracy_report(user)}  # ORW-1252: the turn contract's season accuracy numbers
+            "accuracy": _sl.accuracy_report(user),  # ORW-1252: the turn contract's season accuracy numbers
+            "openLedgerCounts": _open_ledger_counts()}  # ORW-1065: per-reason discard/refusal/grounding counts (counts only, no text)
 
 
 def _enrichment_section(user: str | None) -> dict:
@@ -1612,7 +1621,7 @@ def _cast_faults_section() -> dict:
 
 def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_totals=None,
                     sandbox=None, faithfulness=None, capability=None, season=None, backup=None, credit=None,
-                    cast_faults=None) -> list:
+                    cast_faults=None, overseer_escalations: int = 0, held_per_turn=None, pause_lines=None) -> list:
     """WI3 — derive the RED alarms for game-breaking signals from the rollup + the snapshot reads.
     Pure over its inputs (unit-testable): returns a list of ``{code, severity:'red', label, count,
     detail, autoCorrected}``. Vault-free — every input is a count / flag / class token."""
@@ -1793,6 +1802,27 @@ def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_tot
             f"{len(open_cast) - len(gave_up)} retrying behind a substitute, {len(gave_up)} gave up at the retry cap: "
             + ", ".join(f"{f.get('kind')}:{f.get('item')} ({f.get('status')}, {f.get('attempts')} retr{'y' if f.get('attempts') == 1 else 'ies'})" for f in open_cast)))  # every open fault is named; a cut-off list would hide one (the short-list guard)
 
+    # 4i) ORW-1310 (TC-4.10): an overseer `escalate` verdict (the fix is outside its levers) is a RED alarm. The caller passes 0 unless `overseer_escalate_alarm_enabled()`.
+    if int(overseer_escalations or 0) > 0:
+        alarms.append(_alarm("overseer-escalate", "Overseer escalated", overseer_escalations,
+                             "the overseer chose `escalate`: the right fix is outside its levers and needs an operator"))
+
+    # 4j) ORW-1021: reply guards holding text on more than 2 percent of recent turns (the section already requires a minimum sample).
+    if isinstance(held_per_turn, dict) and held_per_turn.get("alert"):
+        alarms.append(_alarm(
+            "held-per-turn", "Reply guards holding too many turns", held_per_turn.get("held", 0),
+            f"{held_per_turn.get('held')} of the last {held_per_turn.get('turns')} turns had a guard hold, cut or withhold text "
+            f"({round(float(held_per_turn.get('share') or 0) * 100, 1)} percent, line is {round(float(held_per_turn.get('alertShare') or 0) * 100, 1)}); by guard: "
+            + ", ".join(f"{g} {n}" for g, n in (held_per_turn.get("byGuard") or {}).items())))
+
+    # 4k) ORW-1249: the one check's pause line (the player got no reply) on more than 2 percent of recent turns (the section already requires a minimum sample).
+    if isinstance(pause_lines, dict) and pause_lines.get("alert"):
+        alarms.append(_alarm(
+            "one-check-pause", "Too many pause lines", pause_lines.get("paused", 0),
+            f"{pause_lines.get('paused')} of the last {pause_lines.get('turns')} turns showed the pause line instead of a reply "
+            f"({round(float(pause_lines.get('share') or 0) * 100, 1)} percent, line is {round(float(pause_lines.get('alertShare') or 0) * 100, 1)}): "
+            "the one check could not read the game state or raised; to switch the check off set game_one_check to false"))
+
     # 5) Embeddings degraded (semantic recall fell back).
     if isinstance(embeddings, dict) and embeddings.get("degraded"):
         alarms.append(_alarm(
@@ -1864,6 +1894,20 @@ def _faithfulness_section(user: str | None) -> dict | None:
         return None
 
 
+def _overseer_escalations(user, window_s: int = _ROLLUP_WINDOW_S, now_ms=None) -> int:
+    """ORW-1310 (TC-4.10): this user's overseer `escalate` entries in the window; 0 while `overseer_escalate_alarm_enabled()` is off. Reads the OVERSEER ring only; never raises."""
+    try:
+        from src.settings import overseer_escalate_alarm_enabled
+        if not overseer_escalate_alarm_enabled():
+            return 0
+        now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+        _, lines = log_rings.OVERSEER.since(0, limit=_BUNDLE_RING_LIMIT)
+        return sum(1 for e in lines if isinstance(e, dict) and e.get("lever") == "escalate"
+                   and _norm_user(e.get("user")) == _norm_user(user) and _within_window(e.get("ts"), now_ms, window_s))
+    except Exception:
+        return 0
+
+
 async def _rollup_and_alarms(user: str | None, engine: dict,
                              faithfulness: dict | None = None,
                              capability: dict | None = None) -> tuple[dict, list]:
@@ -1895,7 +1939,9 @@ async def _rollup_and_alarms(user: str | None, engine: dict,
         alarms = _compute_alarms(rollup, embeddings=engine.get("embeddings"),
                                  sync_recent=sync_recent, belt_totals=belt_totals, sandbox=sandbox,
                                  faithfulness=faithfulness, capability=capability, season=_season_section(),
-                                 backup=_backup_section(), credit=_credit_section(), cast_faults=_cast_faults_section())
+                                 backup=_backup_section(), credit=_credit_section(), cast_faults=_cast_faults_section(),
+                                 overseer_escalations=_overseer_escalations(user), held_per_turn=_held_per_turn_section(user),
+                                 pause_lines=_pause_lines_section(user))
     except Exception:
         alarms = []
     return rollup, alarms
@@ -1906,6 +1952,24 @@ def _turn_drivers_section(user: str | None) -> dict | None:
     try:
         from src import orwell_sync_ledger as _sl
         return _sl.get_driver_totals(user)
+    except Exception:
+        return None
+
+
+def _held_per_turn_section(user: str | None) -> dict | None:
+    """ORW-1021: the share of recent turns in which a reply guard held, cut or withheld something, split by guard id; `alert` above 2 percent. Numbers only."""
+    try:
+        from src import orwell_sync_ledger as _sl
+        return _sl.get_held_per_turn(user)
+    except Exception:
+        return None
+
+
+def _pause_lines_section(user: str | None) -> dict | None:
+    """ORW-1249: how many recent turns showed the one check's pause line; `alert` above 2 percent. Numbers only."""
+    try:
+        from src import orwell_sync_ledger as _sl
+        return _sl.get_pause_lines(user)
     except Exception:
         return None
 
@@ -1932,6 +1996,28 @@ def _guard_samples_section() -> list | None:
         from src import orwell_sync_ledger as _sl
         return _sl.get_guard_samples(50)
     except Exception:
+        return None
+
+
+def _reply_tics_section(user: str | None, limit: int = 300) -> dict | None:
+    """ORW-1032 (a): the phrases the narrator reuses most across this user's latest chat's shown replies (a count over text the player already read)."""
+    try:
+        from core.database import SessionLocal, Session as DbSession, ChatMessage as DbChatMessage
+        from src import reply_tics as _rt
+        db = SessionLocal()
+        try:
+            q = db.query(DbSession)
+            if user:
+                q = q.filter(DbSession.owner == user)
+            s = q.order_by(DbSession.last_message_at.desc()).first()
+            if s is None:
+                return None
+            rows = (db.query(DbChatMessage.content).filter(DbChatMessage.session_id == s.id, DbChatMessage.role == "assistant")
+                    .order_by(DbChatMessage.seq.desc()).limit(limit).all())
+            return _rt.tic_report([r[0] for r in rows])
+        finally:
+            db.close()
+    except Exception:  # failsoft-ok: a diagnostic section; absent is None
         return None
 
 
@@ -2059,10 +2145,13 @@ async def _health_snapshot(user: str | None) -> dict:
         "turnDrivers": _turn_drivers_section(user),
         # ORW-1042: how many times each steer / re-ground directive was produced (process-wide since start; names and counts only).
         "steerCounts": _steer_counts_section(),
+        "heldPerTurn": _held_per_turn_section(user),  # ORW-1021: {share, turns, held, byGuard, alert}; counts only
+        "pauseLines": _pause_lines_section(user),  # ORW-1249: {share, turns, paused, alert}; counts only
         # ORW-1061: the newest editing-guard drops (guard, reason, user, sentences, chars, time; never the sentence text), for sampling false positives.
         "guardSamples": _guard_samples_section(),
         # ORW-1042: per belt, gate passed (attempts) vs correction applied, and the misses between them (process-wide since start; names and counts only).
         "beltPrecision": _belt_precision_section(),
+        "replyTics": _reply_tics_section(user),   # ORW-1032 (a)
         # ORW-1014 PR 2: the act-first round's flag state, outcome counts, misses and latency p50/p95 (ms).
         "actFirst": _act_first_section(),
         "gates": _gates_section(),
@@ -2756,6 +2845,8 @@ _STATUS_PAGE = """<!doctype html>
   <div id="ops-progress-msg" class="sub" style="margin-top:6px"></div>
 </div>
 <style>@keyframes opsspin { to { transform: rotate(360deg); } }</style>
+<!-- ORW-1048: the last 5 update runs (time, short sha, outcome), read-only, from ops-update.log. -->
+<div id="update-runs" class="sub" style="display:none;margin:0 0 12px"></div>
 <!-- END ops-progress lane -->
 <div id="failwrap"></div>
 <!-- #1599 WI2 — the per-class/-tool rolling failure-rate rollup (LLM call classes + engine tools +
@@ -3488,11 +3579,20 @@ function renderOpsProgress(s) {
     msgEl.textContent = "";
   }
 }
+function renderUpdateRuns(runs) {
+  const el = document.getElementById("update-runs");
+  if (!el) return;
+  if (!Array.isArray(runs) || !runs.length) { el.style.display = "none"; el.textContent = ""; return; }
+  el.style.display = "block";
+  el.innerHTML = "<strong>Recent update runs</strong><br>" + runs.slice(0, 5).map(x =>
+    esc(x.time || "?") + " &middot; " + esc(x.sha || "-") + " &middot; <span class=\\"" + (x.outcome === "ok" ? "ok" : (x.outcome === "failed" ? "bad" : "")) + "\\">" + esc(x.outcome || "?") + "</span>").join("<br>");
+}
 async function pollOpsProgress() {
   try {
     const r = await fetch("/api/admin/ops-status", { credentials: "same-origin", cache: "no-store" });
     if (!r.ok) return;
     const d = await r.json();
+    renderUpdateRuns(d.updateRuns);
     const acts = d.actions || {};
     const inPanel = a => OPS_PANEL_ACTIONS.indexOf(a) !== -1;
     const watching = opsGetWatching();

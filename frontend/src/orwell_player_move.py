@@ -114,6 +114,10 @@ async def escort_before_narrator(text: Any, user: Optional[str], client_msg_id: 
     stash as notes the narrator must voice (she came / she said no); the narration never moves a houseguest the engine did not. Returns {notes, done, committed} for `apply_escort`, or None when the words held no escort. Never raises."""
     try:
         _ESCORT_DECLINED.pop(user or "", None)  # a new message: last turn's refusals are over
+        from src import reading_intents as ri
+        seen = ri.verdict(user, text)
+        if seen is not None and not seen["invite_left"]:
+            return None  # ORW-1300: the reading call read this message and holds no invitation for this gate: it stands down
         from src import act_first as af
         if not isinstance(text, str) or not af.escort_cue(text):
             return None
@@ -141,7 +145,24 @@ async def escort_before_narrator(text: Any, user: Optional[str], client_msg_id: 
         intent = af.escort_intent(text, ctx)
         if not intent:
             return None
-        hid, who, dest = intent["id"], intent["name"], intent["room"]
+        return await escort_commit(intent["id"], intent["name"], intent["room"], here=here, user=user, engine=engine, ch=_ch)
+    except Exception as exc:
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("escort:failed", exc, corrected="the ordinary path runs", user=user)
+        except Exception:  # failsoft-ok: the recorder itself is down
+            logger.warning("[orwell] escort failed (fail-soft): %s", exc)
+        return None
+
+
+async def escort_commit(hid: str, who: str, dest: str, *, here: str, user: Optional[str], engine: Any, ch: Any = None, origin: Optional[str] = None) -> Optional[dict]:
+    """The commit half of an escort (ORW-1168), shared by the text reading above and the reading call (ORW-1290): the houseguest's walk through `askToTalkAlone` (they come or DECLINE), then the
+    player's own move. Returns {notes, done, committed} for `apply_escort`."""
+    try:
+        if ch is None:
+            from routes import chat_helpers as ch  # type: ignore[no-redef]
+        _ch = ch
+        from src import act_first as af
         res = await engine.ask_to_talk_alone(hid, dest, False, user=user)
         outcome = res.get("outcome") if isinstance(res, dict) else None
         if isinstance(res, dict):
@@ -173,13 +194,13 @@ async def escort_before_narrator(text: Any, user: Optional[str], client_msg_id: 
             notes.append(f"The player is NOW in {label}: voice the move.")
         done = [("moveTo", {"room": dest}, True)] if moved else []
         if not came:
-            _ESCORT_DECLINED[user or ""] = {hid}
+            _ESCORT_DECLINED.setdefault(user or "", set()).add(hid)
         if moved:
             af.note_commit("moveTo", True)
         try:
             from src import orwell_sync_ledger as _led
             _led.note_belt_fire(user, "escort-accepted" if came else "escort-declined")
-            if came and dest != here:
+            if came and dest != (origin or here):  # ORW-1520: the second of several invitees is asked after the player has arrived
                 from src import orwell_companions as _oc
                 _oc.add(user, hid, who)  # ORW-1030: an agreed companion stays with the player until the player ends it
         except Exception:  # failsoft-ok: telemetry and the companion store are aids; the engine board holds the truth
@@ -319,7 +340,12 @@ async def join_conversation_before_narrator(text: Any, user: Optional[str], clie
         if not isinstance(wa, dict) or not wa.get("zone"):
             return None  # not a zoned room: nothing to join
         people = [{"id": str(p.get("id")), "name": str(p.get("name"))} for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("id") and p.get("name")]
-        call_over = call_over_ids(text, people) if people else []
+        from src import reading_intents as ri
+        seen = ri.verdict(user, text)
+        if seen is not None:  # ORW-1300: the reading's own call-over, never the words
+            call_over = [p["id"] for p in people if p["id"] in seen["called"]]
+        else:
+            call_over = call_over_ids(text, people) if people else []
         addressed = addressed_id(text, people) if people else None
         import uuid
         mid = client_msg_id or f"srv-{uuid.uuid4().hex}"
@@ -587,6 +613,64 @@ async def _go_off_alone(text: str, user: Optional[str], client_msg_id: Optional[
 
 
 # ── ORW-1201: a PRIVATE TALK ("start my one on one with Kai") commits the engine's askToTalkAlone before the narrator ────────────
+async def private_ask(hid: str, who: str, said_room: Optional[str], *, text: Any, here: str, user: Optional[str], client_msg_id: Optional[str], engine: Any,
+                  previous_reply: Optional[str] = None) -> bool:
+    """The commit half of a private talk, shared by the text reading below and the reading call (ORW-1520): ask the houseguest (they agree or DECLINE), hand the narrator the answer. True when the engine answered."""
+    from src import act_first as af
+    from routes import chat_helpers as _ch
+    # ORW-1290 ("Can we talk in private? I go to the backyard with her" ended in the bathroom): the engine's rule (ORW-727b) is that a named room which is not private falls back to a private one. When the
+    # player's own words name a place, the ask is made as a plain one to that place (not private), and their own words walk them there below; the houseguest's consent is the same ask. A phrase the
+    # engine cannot read as one room falls back to the private ask.
+    res = await engine.ask_to_talk_alone(hid, said_room, False, user=user) if said_room else None
+    shared = isinstance(res, dict) and res.get("outcome") == "accepted"
+    if said_room and not shared and isinstance(res, dict) and res.get("outcome") in ("unknown-room", "ambiguous-room"):
+        res = None
+    if res is None:
+        res = await engine.ask_to_talk_alone(hid, None, True, user=user)
+    if not isinstance(res, dict):
+        return False
+    outcome = res.get("outcome")
+    try:
+        _ch._refresh_beat_seq(user, res)
+    except Exception:  # failsoft-ok: the next engine call reconciles a stale token
+        pass
+    came = outcome == "accepted"
+    room = res.get("room") if came else None
+    label = str(res.get("roomName") or (room or "").replace("-", " ") or "a private room")
+    done: list = []
+    if came:
+        if room and room != here and not shared:
+            done = [("moveTo", {"room": room}, True)]
+            af.note_commit("moveTo", True)
+        if shared:  # ORW-1290: the room the player named is not a private one
+            notes = [f"The player asked {who} for a private talk in {label} and {who} AGREED: the engine has the houseguest in {label} now, and the player's own move takes them there"
+                     + f". It is not a walled-off room: anyone the game shows there is there; voice {who} and the player together."]
+        else:
+            notes = [f"The player asked {who} for a private talk and {who} AGREED: the engine has the two of them alone in {label} now"
+                     + (" (the player walked there too)" if done else "") + ". PRIVATE TALK: voice only the two of them, alone together; no other houseguest speaks or walks in."]
+    elif outcome == "declined":
+        notes = [f"The player asked {who} for a private talk and {who} said NO on their own read of the player: no talk began and nobody moved. Voice {who} declining in character, with no reason given; "
+                 f"{who} stays where they were. NEVER write {who} walking off alone with the player."]
+    else:
+        notes = [f"The player asked {who} for a private talk but the game could not give them one just now ({outcome or 'no answer'}): nobody moved. Voice that in the fiction; do not write them alone together."]
+    if not came:
+        _ESCORT_DECLINED[user or ""] = {hid}
+    key = user or "default"
+    af.put_stash(key, {"outcome": "private-talk", "text": text, "done": done, "pending": [], "blocked": [], "notes": notes})
+    if came:
+        af.put_commit_memo(key, client_msg_id, notes)
+    _DECIDED.add(user or "")
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_belt_fire(user, "private-talk-accepted" if came else "private-talk-declined")
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+    logger.info("[orwell] private-talk user=%s outcome=%s", user, outcome)  # no content
+    extra = {"previous_reply": previous_reply} if previous_reply else {}
+    await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["bed"] if shared else ["move", "bed"], **extra)  # the other text resolvers still run; a private walk is the engine's already, a named public room is walked by the player's own words
+    return True
+
+
 async def private_talk_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, previous_reply: Optional[str] = None,
                                        recent_user=(), engine: Any = None) -> bool:
     """ORW-1201: the player's plain words ask ONE houseguest for a private talk. The engine picks the private room, asks the houseguest's own consent (an open ask from them is a yes with no roll) and, on yes, walks
@@ -617,60 +701,7 @@ async def private_talk_before_narrator(text: Any, user: Optional[str], client_ms
             return False
         if intent.get("alone"):
             return await _go_off_alone(text, user, client_msg_id, here, engine, previous_reply=previous_reply)
-        hid, who = intent["id"], intent["name"]
-        from routes import chat_helpers as _ch
-        # ORW-1290 ("Can we talk in private? I go to the backyard with her" ended in the bathroom): the engine's rule (ORW-727b) is that a named room which is not private falls back to a private one. When the
-        # player's own words name a place, the ask is made as a plain one to that place (not private), and their own words walk them there below; the houseguest's consent is the same ask. A phrase the
-        # engine cannot read as one room falls back to the private ask.
-        said_room = named_room_phrase(text)
-        res = await engine.ask_to_talk_alone(hid, said_room, False, user=user) if said_room else None
-        shared = isinstance(res, dict) and res.get("outcome") == "accepted"
-        if said_room and not shared and isinstance(res, dict) and res.get("outcome") in ("unknown-room", "ambiguous-room"):
-            res = None
-        if res is None:
-            res = await engine.ask_to_talk_alone(hid, None, True, user=user)
-        if not isinstance(res, dict):
-            return False
-        outcome = res.get("outcome")
-        try:
-            _ch._refresh_beat_seq(user, res)
-        except Exception:  # failsoft-ok: the next engine call reconciles a stale token
-            pass
-        came = outcome == "accepted"
-        room = res.get("room") if came else None
-        label = str(res.get("roomName") or (room or "").replace("-", " ") or "a private room")
-        done: list = []
-        if came:
-            if room and room != here and not shared:
-                done = [("moveTo", {"room": room}, True)]
-                af.note_commit("moveTo", True)
-            if shared:  # ORW-1290: the room the player named is not a private one
-                notes = [f"The player asked {who} for a private talk in {label} and {who} AGREED: the engine has the houseguest in {label} now, and the player's own move takes them there"
-                         + f". It is not a walled-off room: anyone the game shows there is there; voice {who} and the player together."]
-            else:
-                notes = [f"The player asked {who} for a private talk and {who} AGREED: the engine has the two of them alone in {label} now"
-                         + (" (the player walked there too)" if done else "") + ". PRIVATE TALK: voice only the two of them, alone together; no other houseguest speaks or walks in."]
-        elif outcome == "declined":
-            notes = [f"The player asked {who} for a private talk and {who} said NO on their own read of the player: no talk began and nobody moved. Voice {who} declining in character, with no reason given; "
-                     f"{who} stays where they were. NEVER write {who} walking off alone with the player."]
-        else:
-            notes = [f"The player asked {who} for a private talk but the game could not give them one just now ({outcome or 'no answer'}): nobody moved. Voice that in the fiction; do not write them alone together."]
-        if not came:
-            _ESCORT_DECLINED[user or ""] = {hid}
-        key = user or "default"
-        af.put_stash(key, {"outcome": "private-talk", "text": text, "done": done, "pending": [], "blocked": [], "notes": notes})
-        if came:
-            af.put_commit_memo(key, client_msg_id, notes)
-        _DECIDED.add(user or "")
-        try:
-            from src import orwell_sync_ledger as _led
-            _led.note_belt_fire(user, "private-talk-accepted" if came else "private-talk-declined")
-        except Exception:  # failsoft-ok: telemetry only
-            pass
-        logger.info("[orwell] private-talk user=%s outcome=%s", user, outcome)  # no content
-        extra = {"previous_reply": previous_reply} if previous_reply else {}
-        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["bed"] if shared else ["move", "bed"], **extra)  # the other text resolvers still run; a private walk is the engine's already, a named public room is walked by the player's own words
-        return True
+        return await private_ask(intent["id"], intent["name"], named_room_phrase(text), text=text, here=here, user=user, client_msg_id=client_msg_id, engine=engine, previous_reply=previous_reply)
     except Exception as exc:
         try:
             from src import log_rings
@@ -682,6 +713,79 @@ async def private_talk_before_narrator(text: Any, user: Optional[str], client_ms
 
 # ── ORW-1014 PR 2: the ACT-FIRST owner of this slot (flag ORWELL_ACT_FIRST, default ON) ───────────────────────────
 _AF_ROOMS_ID = None
+
+
+async def commit_acts(acts: list, *, text: str, user: Optional[str], client_msg_id: Optional[str], engine: Any, here: Optional[str], names: Any, ctx: dict,
+                      previous_reply: Optional[str], outcome: str) -> None:
+    """ORW-1290 (TC-3.2): commit a list of the player's acts - (tool, args) pairs, tool in moveTo | claimBed | search | followInvite | turnIn | advance | submitDecision - through the engine's doors, once, before the narrator:
+    the move / bed / search commit here, the loop tools ride the stash to the agent loop, the blocked ones become notes the narrator voices. The ONE commit routine: act-first (its own forced round) and the reading call
+    (`reading_dispose`) both end here, so a move can only be committed one way. Moved out of `act_first_before_narrator` unchanged."""
+    key = user or "default"
+    from src import act_first as af
+    done, blocked, notes, pending = [], [], [], []
+    from src import tool_implementations as _ti
+    msgid = client_msg_id or "nomsgid"
+    for act in acts:
+        tool, args = act
+        why = af.blocked_precondition(act, blocked)
+        if why:
+            blocked.append(act)
+            notes.append(f"The player's {tool} was NOT run: {why}.")
+            af.note_commit(tool, False)
+            continue
+        if tool in af.LOOP_TOOLS:
+            pending.append(act)
+            continue
+        ok = False
+        if tool == "followInvite":
+            fr = await commit_follow({"id": args["id"], "name": (ctx.get("roster") or {}).get(args["id"]) or "the houseguest", "room": args.get("room"), "source": args.get("source")},
+                                     text, user, engine=engine, here=here, room_names=names)
+            if fr is None:
+                continue  # nothing to move (no place named): the ordinary path below reads the words
+            notes.extend(fr["notes"])
+            ok = bool(fr["committed"])
+            for d_ in fr["done"]:
+                done.append(d_)
+                af.note_commit(d_[0], bool(d_[2]))
+            if not ok:
+                blocked.append(act)
+            af.note_commit("followInvite", ok)
+            continue
+        if tool == "moveTo":
+            import json as _json
+            res = await _ti.do_move_to(_json.dumps(args), owner=user)
+            try:
+                out = _json.loads(res.get("output") or "{}") if isinstance(res, dict) else {}
+            except Exception:
+                out = {}
+            ok = isinstance(res, dict) and not res.get("error") and str(out.get("room") or "").lower() == args["room"]
+            if ok:
+                notes.append(f"The player is NOW in {args['room']}: voice the move.")
+        elif tool == "claimBed":
+            room_word = args["room"].replace("-", " ")  # "bedroom a": the engine's own bed-claim reader takes this sentence
+            kind_word = {"single": "single ", "double": "double "}.get(args.get("kind"), "")
+            r = await engine.resolve_player_move(f"I take a {kind_word}bed in {room_word}.", f"actfirst-bed:{msgid}:{len(done)}", user=user)
+            ok = isinstance(r, dict)
+        elif tool == "search":
+            r = await engine.resolve_player_move(f"I look for {args['who']}.", f"actfirst-search:{msgid}", user=user, max_legs=af.SEARCH_MAX_LEGS)  # ORW-1135: capped legs
+            sr = r.get("search") if isinstance(r, dict) and isinstance(r.get("search"), dict) else None
+            ok = isinstance(r, dict) and bool(sr or r.get("playerMove"))
+            if sr is not None and sr.get("outcome") == "found" and not sr.get("legs"):
+                # ORW-1136: the target is already in the player's room: a success, not a block; no walk, no clock spent
+                notes.append(f"{args['who']} is right here in the player's current room: no walk was needed. Voice them present in this room; do not send them or the player anywhere.")
+            elif sr is not None and sr.get("outcome") == "stopped":
+                notes.append(f"The player's search for {args['who']} ended early: {sr.get('reason') or 'it was capped'}. Voice only the legs the engine returned and where the player now stands.")
+        if not ok:
+            blocked.append(act)
+            notes.append(f"The player's {tool} was BLOCKED by the game: voice that in the fiction.")
+        af.note_commit(tool, ok)
+        done.append((tool, args, ok))
+    # the engine's other text resolvers still run; the move / bed / search text parses are the model's now. Skipped when the model's own commit already ran the real text.
+    extra = {"previous_reply": previous_reply} if previous_reply else {}
+    await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)
+    af.put_stash(key, {"outcome": outcome, "text": text, "done": done, "pending": pending, "blocked": blocked, "notes": notes})
+    if done:
+        af.put_commit_memo(key, client_msg_id, notes)
 
 
 async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None,
@@ -750,70 +854,7 @@ async def act_first_before_narrator(text: Any, user: Optional[str], client_msg_i
             # the model). It must not own the message then: the engine's ordinary text parser (move + bed) runs, so a move can never be silently dropped. The outcome still rides a stash for the ledger.
             af.put_stash(key, {"outcome": outcome, "text": text, "done": [], "pending": [], "blocked": [], "notes": []})
             return False
-        done, blocked, notes, pending = [], [], [], []
-        from src import tool_implementations as _ti
-        msgid = client_msg_id or "nomsgid"
-        for act in d["acts"]:
-            tool, args = act
-            why = af.blocked_precondition(act, blocked)
-            if why:
-                blocked.append(act)
-                notes.append(f"The player's {tool} was NOT run: {why}.")
-                af.note_commit(tool, False)
-                continue
-            if tool in af.LOOP_TOOLS:
-                pending.append(act)
-                continue
-            ok = False
-            if tool == "followInvite":
-                fr = await commit_follow({"id": args["id"], "name": (ctx.get("roster") or {}).get(args["id"]) or "the houseguest", "room": args.get("room"), "source": args.get("source")},
-                                         text, user, engine=engine, here=here, room_names=names)
-                if fr is None:
-                    continue  # nothing to move (no place named): the ordinary path below reads the words
-                notes.extend(fr["notes"])
-                ok = bool(fr["committed"])
-                for d_ in fr["done"]:
-                    done.append(d_)
-                    af.note_commit(d_[0], bool(d_[2]))
-                if not ok:
-                    blocked.append(act)
-                af.note_commit("followInvite", ok)
-                continue
-            if tool == "moveTo":
-                import json as _json
-                res = await _ti.do_move_to(_json.dumps(args), owner=user)
-                try:
-                    out = _json.loads(res.get("output") or "{}") if isinstance(res, dict) else {}
-                except Exception:
-                    out = {}
-                ok = isinstance(res, dict) and not res.get("error") and str(out.get("room") or "").lower() == args["room"]
-                if ok:
-                    notes.append(f"The player is NOW in {args['room']}: voice the move.")
-            elif tool == "claimBed":
-                room_word = args["room"].replace("-", " ")  # "bedroom a": the engine's own bed-claim reader takes this sentence
-                kind_word = {"single": "single ", "double": "double "}.get(args.get("kind"), "")
-                r = await engine.resolve_player_move(f"I take a {kind_word}bed in {room_word}.", f"actfirst-bed:{msgid}:{len(done)}", user=user)
-                ok = isinstance(r, dict)
-            elif tool == "search":
-                r = await engine.resolve_player_move(f"I look for {args['who']}.", f"actfirst-search:{msgid}", user=user, max_legs=af.SEARCH_MAX_LEGS)  # ORW-1135: capped legs
-                sr = r.get("search") if isinstance(r, dict) and isinstance(r.get("search"), dict) else None
-                ok = isinstance(r, dict) and bool(sr or r.get("playerMove"))
-                if sr is not None and sr.get("outcome") == "found" and not sr.get("legs"):
-                    # ORW-1136: the target is already in the player's room: a success, not a block; no walk, no clock spent
-                    notes.append(f"{args['who']} is right here in the player's current room: no walk was needed. Voice them present in this room; do not send them or the player anywhere.")
-                elif sr is not None and sr.get("outcome") == "stopped":
-                    notes.append(f"The player's search for {args['who']} ended early: {sr.get('reason') or 'it was capped'}. Voice only the legs the engine returned and where the player now stands.")
-            if not ok:
-                blocked.append(act)
-                notes.append(f"The player's {tool} was BLOCKED by the game: voice that in the fiction.")
-            af.note_commit(tool, ok)
-            done.append((tool, args, ok))
-        # the engine's other text resolvers still run; the move / bed / search text parses are the model's now. Skipped when the model's own commit already ran the real text.
-        extra = {"previous_reply": previous_reply} if previous_reply else {}
-        await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)
-        af.put_stash(key, {"outcome": outcome, "text": text, "done": done, "pending": pending, "blocked": blocked, "notes": notes})
-        if done:
-            af.put_commit_memo(key, client_msg_id, notes)
+        await commit_acts(d["acts"], text=text, user=user, client_msg_id=client_msg_id, engine=engine, here=here, names=names, ctx=ctx, previous_reply=previous_reply, outcome=outcome)
         return True
     except Exception as exc:
         try:

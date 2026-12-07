@@ -1,0 +1,127 @@
+"""ORW-1300 precision: an unsure game-changing reading is talk, and the settled meanings are what the sets expect (no model calls)."""
+import json
+import os
+
+from src import reading_call as rc
+from src import reading_corpus_run as rcr
+
+ROSTER = {"npc:1": "Role Alpha"}
+
+
+def _read(**p):
+    raw = [{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"words": "w", "targets": {"ids": ["npc:1"], "room": "kitchen"}, **p}]}}]
+    return rc.validate(raw, roster=ROSTER, rooms=["kitchen"])[0]
+
+
+def test_an_unsure_game_changing_act_is_talk():
+    for kind in rc.GAME_CHANGING:
+        got = _read(kind=kind, sure=False)
+        assert got["kind"] == "talk" and got["unsure"] == kind
+        assert not {"promise", "dealKind", "socialKind", "wait", "private"} & set(got)
+
+
+def test_a_sure_act_and_an_unmarked_one_stand():
+    assert _read(kind="move", sure=True)["kind"] == "move"
+    assert _read(kind="move")["kind"] == "move"
+
+
+def test_an_unsure_wait_passes_no_time():
+    got = _read(kind="other", sure=False, wait={"passesTime": True, "minutes": 60})
+    assert got["kind"] == "talk" and "wait" not in got
+
+
+def test_the_tool_asks_whether_it_is_sure():
+    item = rc.tool_schema()["function"]["parameters"]["properties"]["proposals"]["items"]
+    assert "sure" in item["required"] and "sure" in item["properties"]
+
+
+def test_the_sets_follow_the_settled_meanings():
+    with open(os.path.join(os.path.dirname(__file__), "fixtures", "orw1289_reading_corpus.json"), encoding="utf-8") as fh:
+        rows = json.load(fh)["rows"]
+    assert {rows[i]["acts"][0]["kind"] for i in (6, 33, 54, 108, 125, 192)} == {"promise"}  # a vote pledge is a promise
+    assert {rows[i]["acts"][0]["kind"] for i in (60, 93, 124)} == {"promise"} and {rows[i]["acts"][0]["kind"] for i in (48, 52)} == {"pitch"}  # a stated word is a promise, a proposal awaiting a yes is a pitch
+    assert [a["kind"] for a in rows[60]["acts"]] == ["promise", "ask"]
+    assert {r["acts"][0]["kind"] for r in rcr.paraphrase_rows() if r["intent"] == "invite-along"} == {"invite-along"}  # its own intent: the player moving with a companion
+
+
+def test_an_invitation_along_is_earned_only_by_naming_who_goes_where():
+    ok = rcr._corpus().first_matches
+    row = {"acts": [{"kind": "invite-along", "room": "kitchen"}]}
+    who, there = {"ids": ["npc:1"], "room": "kitchen"}, {"ids": [], "room": "kitchen"}
+    assert ok([{"kind": "call-over", "targets": who}], row)
+    assert ok([{"kind": "move", "targets": who}], row)
+    assert ok([{"kind": "move", "targets": there}, {"kind": "call-over", "targets": {"ids": ["npc:1"], "room": None}}], row)
+    assert not ok([{"kind": "move", "targets": there}], row)  # nobody comes along
+    assert not ok([{"kind": "call-over", "targets": {"ids": ["npc:1"], "room": None}}], row)  # called to where the player is
+    assert not ok([{"kind": "pitch", "targets": who}], row)
+
+
+def test_a_miss_the_model_would_not_vouch_for_says_so(monkeypatch):
+    """ORW-1300: the dev run's misses tell an abstention apart from a plain reading of talk."""
+    import asyncio
+
+    from test_orw1289_corpus_run import _cfg
+
+    async def call(url, model, messages, tools, **kw):
+        return [{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "promise", "words": "w", "sure": False}]}}]
+    _cfg(monkeypatch)
+    out = asyncio.run(rcr.run(call=call, rows=[{"text": "w", "roles": [], "acts": [{"kind": "promise"}]}]))
+    assert out["misses"] == [{"row": 0, "want": "promise", "got": "talk", "outcome": "read", "unsure": "promise", "read": ["talk"]}], out
+
+
+def test_the_fields_the_engine_acts_on_are_scored():
+    """ORW-1521: a missed, wrong or invented wait, private asked or invented, and a call-over sent to a room nobody named."""
+    from _reading_corpus import field_scores
+
+    talk = [{"kind": "talk", "targets": {"ids": [], "room": None}}]
+    rows = [{"acts": [{"kind": "other"}], "wait": {"minutes": 60}}, {"acts": [{"kind": "other"}], "wait": {"clock": 11}}, {"acts": [{"kind": "other"}], "wait": {"untilEvent": True}},
+            {"acts": [{"kind": "talk"}]}, {"acts": [{"kind": "other"}], "wait": "either"}, {"acts": [{"kind": "call-over"}], "private": True}, {"acts": [{"kind": "call-over"}]}]
+    read = [[{"kind": "other", "wait": {"minutes": 60}}], [{"kind": "other", "wait": {"clock": 23.0}}], talk, [{"kind": "other", "wait": {}}], [{"kind": "other", "wait": {}}],
+            [{"kind": "call-over", "targets": {"room": None}}], [{"kind": "call-over", "private": True, "targets": {"room": "kitchen"}}]]
+    got = field_scores(rows, read)
+    assert got["wait"] == {"labelled": 3, "right": 1, "missed": [2], "wrong": [1], "invented": [3]}
+    assert got["private"] == {"labelled": 1, "right": 0, "missed": [5], "invented": [6]}
+    assert got["callRoomInvented"] == [6] and got["commits"] == [1, 3, 6]
+
+
+def test_the_labelled_fields_are_in_both_sets():
+    from _reading_corpus import field_scores, rows
+
+    corpus = rows()
+    blank = field_scores(corpus, [[] for _ in corpus])
+    assert blank["wait"]["labelled"] == 27 and blank["private"]["labelled"] == 2 and not blank["commits"]
+    path = os.path.join(os.path.dirname(__file__), "fixtures", "orw1300_paraphrases.json")
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    para = data if isinstance(data, list) else data["rows"]
+    assert field_scores(para, [[] for _ in para])["wait"]["labelled"] == 10
+
+
+def test_a_walk_into_the_room_the_player_is_in_may_be_skipped():
+    from _reading_corpus import first_matches
+
+    row = {"acts": [{"kind": "move", "room": "living-room"}, {"kind": "ask"}]}
+    assert first_matches([{"kind": "ask"}], row) and first_matches([{"kind": "move", "targets": {"room": "living-room"}}], row)
+    assert not first_matches([{"kind": "talk"}], row)
+    assert not first_matches([{"kind": "ask"}], {"acts": [{"kind": "move", "room": "kitchen"}, {"kind": "ask"}]})
+
+
+def test_every_wrong_commit_is_listed_with_why():
+    import _reading_corpus as corpus
+    from src import reading_corpus_run as run_mod
+
+    rows = [{"acts": [{"kind": "talk"}]}, {"acts": [{"kind": "other"}], "wait": {"minutes": 60}}, {"acts": [{"kind": "talk"}]}]
+    read = [[{"kind": "advance", "targets": {}}], [{"kind": "other", "targets": {}, "wait": {"minutes": 5}}], [{"kind": "talk", "targets": {}}]]
+    got = run_mod._wrong_commits(rows, read, corpus.field_scores(rows, read), corpus, corpus.COMMITTING)
+    assert [(x["row"], x["why"]) for x in got] == [(0, ["kind"]), (1, ["wait-wrong"])]
+    assert got[1]["gotWait"] == {"minutes": 5} and got[0]["read"] == ["advance"]
+
+
+def test_bed_is_never_also_a_wait_and_a_wait_is_never_an_advance():
+    from src import reading_call as rc
+
+    raw = [{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "bed", "targets": {}, "words": "x", "pressed": [], "wait": {"passesTime": True, "minutes": 300}},
+                                                           {"kind": "advance", "targets": {}, "words": "x", "pressed": [], "wait": {"passesTime": True, "untilEvent": True}},
+                                                           {"kind": "advance", "targets": {}, "words": "x", "pressed": []}]}}]
+    got = rc.validate(raw, roster={}, rooms=[])
+    assert [p["kind"] for p in got] == ["bed", "other", "advance"] and "wait" not in got[0] and got[1]["wait"] == {"untilEvent": True}

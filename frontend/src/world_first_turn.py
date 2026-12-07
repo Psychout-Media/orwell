@@ -70,6 +70,23 @@ def pop_block(session_id: Any) -> Optional[str]:
     return _BLOCK.pop(_okey(session_id), None)
 
 
+def must_voice_items(owner: Any) -> "list[dict]":
+    """This turn's must-voice arrivals and departures as the block listed them: [{name, kind, groupId?, asleep?}] (production items have no name and are left out)."""
+    items = _ITEMS.get(_okey(owner)) or {}
+    return [dict(it) for it in ((items.get("mustVoice") or []) if isinstance(items, dict) else [])
+            if isinstance(it, dict) and it.get("kind") in ("arrival", "departure") and isinstance(it.get("name"), str) and it["name"].strip()]
+
+
+def hoh_room_items(owner: Any) -> "Optional[dict]":
+    """ORW-1286 (R2-3): this turn's HOH-room item from the block, or None: {hoh: the new HOH's name, open: the room is open to the house now, mustVoice: the lines to voice ("open", "letter")}."""
+    items = _ITEMS.get(_okey(owner)) or {}
+    hr = items.get("hohRoom") if isinstance(items, dict) else None
+    if not isinstance(hr, dict) or not isinstance(hr.get("hoh"), str) or not hr["hoh"].strip():
+        return None
+    mv = [t for t in (hr.get("mustVoice") or []) if t in ("open", "letter")] if isinstance(hr.get("mustVoice"), list) else []
+    return {"hoh": hr["hoh"].strip(), "open": hr.get("open") is True, "mustVoice": mv}
+
+
 def must_voice_names(owner: Any) -> "tuple[set, set]":
     """(arriving, leaving): the names the block told the narrator to voice this turn. An arrival may be written present; a departure is excused only in a sentence that shows the exit."""
     items = _ITEMS.get(_okey(owner)) or {}
@@ -129,6 +146,25 @@ def stats() -> "dict[str, Any]":
             "settleMsP50": round(_percentile(ms, 0.5), 1), "settleMsP90": round(_percentile(ms, 0.9), 1)}
 
 
+#: ORW-1282: the engine's move reason categories (``MOVE_CATEGORIES`` in the engine); anything else is not counted.
+_MOVE_CATEGORIES = ("routine-personality", "scheme", "scarcity", "show-pacing", "summoned", "narrator")
+
+
+def _note_move_day(user: Any, day: Any) -> None:
+    """ORW-1282 (TC-2.5): the finished game day's move counts go to the turn row for the season accuracy report, and nowhere else (the narrator never sees them). Fail-soft."""
+    try:
+        if not isinstance(day, dict) or not isinstance(day.get("day"), int) or not isinstance(day.get("byCategory"), dict):
+            return
+        from src import orwell_sync_ledger as _led
+        counts = {c: day["byCategory"].get(c) for c in _MOVE_CATEGORIES}
+        counts["held"] = day.get("held")
+        for name, n in counts.items():
+            if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+                _led.note_counter(user, "move-day:%d:%s" % (day["day"], name), n)
+    except Exception as e:  # failsoft-ok: telemetry must never hurt the turn
+        logger.warning("[world-first] move-day note failed: %s", type(e).__name__)
+
+
 async def settle_for_turn(user: Any, session_id: Any, message_id: Any) -> Optional[str]:
     """Call `settleWorld` for this message and keep the snapshot id. Returns the id, or None when there is none (the call failed, or the engine answered without one): the turn then carries on exactly as
     it would without the setting. Also reads the frozen facts once (`turnFacts`) so the reply check can use them without another engine read; a missing snapshot is logged, never raised."""
@@ -139,10 +175,16 @@ async def settle_for_turn(user: Any, session_id: Any, message_id: Any) -> Option
     t0 = time.monotonic()
     try:
         res = await orwell_engine.settle_world(str(message_id), user=user)
-    except Exception as e:  # failsoft-ok: a failed settle must never stop the turn; the board is read live as without the setting
-        SETTLE_STATS["failed"] += 1
-        logger.warning("[world-first] settleWorld failed (turn carries on without a snapshot): %s", type(e).__name__)
-        return None
+    except Exception as e1:  # failsoft-ok: see below
+        # ORW-1443 (S2): a timeout does not mean the engine did not settle: it may have frozen the picture and answered too late, and would then stay frozen with this turn running on no id. settleWorld is idempotent per
+        # message id (a repeat returns the stored view), so ask once more: the same id comes back when the first call landed, and the world settles now when it did not.
+        logger.warning("[world-first] settleWorld failed once (%s); asking again for the same message", type(e1).__name__)
+        try:
+            res = await orwell_engine.settle_world(str(message_id), user=user)
+        except Exception as e:  # failsoft-ok: a failed settle must never stop the turn; the board is read live as without the setting
+            SETTLE_STATS["failed"] += 1
+            logger.warning("[world-first] settleWorld failed (turn carries on without a snapshot): %s", type(e).__name__)
+            return None
     ms = (time.monotonic() - t0) * 1000.0
     sid = res.get("snapshotId") if isinstance(res, dict) else None
     SETTLE_STATS["ms"] = (SETTLE_STATS["ms"] + [ms])[-200:]
@@ -155,6 +197,7 @@ async def settle_for_turn(user: Any, session_id: Any, message_id: Any) -> Option
     minutes = res.get("minutes") if isinstance(res, dict) else None
     deferred = res.get("deferredApplied") if isinstance(res, dict) else None
     logger.info("[world-first] settled ms=%.0f minutes=%s deferredApplied=%s", ms, minutes, deferred)  # ids and numbers only
+    _note_move_day(user, res.get("moveDay"))
     try:
         facts = await orwell_engine.turn_facts(sid, user=user)
     except Exception as e:  # failsoft-ok: the check falls back to a live read

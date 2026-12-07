@@ -68,11 +68,11 @@
     const content = document.createElement("div");
     content.innerHTML = `
       <style>
-        #orwell-dossier { width: min(360px, 92vw); }
+        @media (min-width: 769px) { #orwell-dossier { width: min(360px, 92vw); } }
         /* ORW-437: the kit's viewport re-clamp measures the window's max-content width. The 100%-wide photo contributes nothing to it, so a short
            dossier measured ~240 px and was shrunk to that, leaving a 216 px photo. The head holds the window's own width, so the photo keeps it. */
         /* ORW-1466: the card may use the viewport's height (the kit still caps the window to the room it has). */
-        #orwell-dossier .ow-body { max-height: min(88vh, 860px); max-height: min(88dvh, 860px); }
+        @media (min-width: 769px) { #orwell-dossier .ow-body { max-height: min(88vh, 860px); max-height: min(88dvh, 860px); } }
         #orwell-dossier .od-head { display: flex; flex-direction: column; align-items: stretch; gap: .5rem; margin-bottom: .5rem; min-width: calc(min(360px, 92vw) - 40px); max-width: 100%; box-sizing: border-box; }
         /* ORW-359: the photo is shown large, full width, square, above the name. When a photo
            exists it is a button that opens the full-size viewer (no right-click needed). */
@@ -94,7 +94,7 @@
         #orwell-dossier .od-portrait .ow-mono-face { display: block; width: 100%; height: 100%; }
         #orwell-dossier .od-portrait.od-evicted img, #orwell-dossier .od-portrait.od-evicted .ow-mono-svg { filter: grayscale(1); }
         #orwell-dossier .od-name { font-weight: 700; font-size: 1rem; color: var(--fg, #9cdef2); }
-        #orwell-dossier .od-status { font-size: .72rem; opacity: .68; text-transform: uppercase; letter-spacing: .04em; margin-top: .1rem; }
+        #orwell-dossier .od-status { font-size: max(11px, .72rem); opacity: .68; text-transform: uppercase; letter-spacing: .04em; margin-top: .1rem; }
         #orwell-dossier .od-section { margin-top: .7rem; }
         #orwell-dossier .od-h {
           margin: 0 0 .3rem; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: .06em;
@@ -103,7 +103,7 @@
         #orwell-dossier .od-bio { font-size: .82rem; line-height: 1.45; opacity: .9; margin-bottom: .4rem; }
         #orwell-dossier .od-facts { display: flex; flex-wrap: wrap; gap: .3rem .5rem; }
         #orwell-dossier .od-fact {
-          font-size: .72rem; background: rgba(255,255,255,.05); border: 1px solid var(--border, #355a66);
+          font-size: max(11px, .72rem); background: rgba(255,255,255,.05); border: 1px solid var(--border, #355a66);
           border-radius: 6px; padding: .18rem .45rem;
         }
         #orwell-dossier .od-fact b { opacity: .65; font-weight: 600; margin-right: .25rem; }
@@ -374,7 +374,8 @@
     // Mount/show the window FIRST — render() reads its DOM, which exists only once the kit
     // has actually opened it (create() alone just constructs the instance; open() builds +
     // appends the element, or restores it if already mounted).
-    if (_win) { _win.open(opener); _win.raise(); }
+    // ORW-1407: on a phone this reading window is a sheet at its taller height, so the biography shows without scrolling.
+    if (_win) { _win.open(opener); _win.setDetent('full'); _win.raise(); }
     _targetId = String(houseguestId);
     refresh(); // the kit's own non-blocking loading sliver covers the fetch — no manual flash
   }

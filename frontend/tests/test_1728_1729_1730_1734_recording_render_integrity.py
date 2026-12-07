@@ -142,7 +142,7 @@ def _drive(monkeypatch, extraction_json, last_user="Let's talk strategy with npc
         return extraction_json
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
         captured["record_called"] = True
         captured["with_ids"] = with_ids
         captured["content"] = content
@@ -400,17 +400,18 @@ def test_regenerate_supersedes_by_id_leaves_exactly_one_row():
 # ─────────────────────────────────────────────────────────────────────────────
 
 def _read_chat_js():
+    # ORW-761 slice 1: _renderCancelledBubble moved to chatStop.js (a pure move).
     import os
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        "static", "js", "chat.js")
+                        "static", "js", "chatStop.js")
     with open(path, encoding="utf-8") as f:
         return f.read()
 
 
 def test_cancelled_bubble_never_persists_an_empty_row():
     js = _read_chat_js()
-    fn = js[js.index("function _renderCancelledBubble(holder)"):]
-    fn = fn[:fn.index("\n  }\n") + 4]
+    fn = js[js.index("export function _renderCancelledBubble(holder)"):]
+    fn = fn[:fn.index("\n}\n") + 3]
     assert "inject_messages" not in fn, (
         "a cancelled/empty generation must be DISCARDED, never persisted as an empty "
         "stopped+cancelled assistant row (#1728 T2)"
@@ -419,8 +420,8 @@ def test_cancelled_bubble_never_persists_an_empty_row():
 
 def test_cancelled_bubble_still_renders_local_indicator():
     js = _read_chat_js()
-    fn = js[js.index("function _renderCancelledBubble(holder)"):]
-    fn = fn[:fn.index("\n  }\n") + 4]
+    fn = js[js.index("export function _renderCancelledBubble(holder)"):]
+    fn = fn[:fn.index("\n}\n") + 3]
     assert "[Cancelled by user]" in fn, "the local transient UI feedback must remain"
 
 
@@ -572,7 +573,9 @@ def _drive_staged(monkeypatch, extraction_json, owner="owner", session_id="sess-
         return extraction_json
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
+        if kind is None and consequence is None:
+            return {"recorded": True, "beatSeq": 2, "eventId": "evt-display"}  # ORW-1314: the scene event recorded at display carries no fold; only a fold counts as a commit here
         captured["record_called"] = True
         captured["with_ids"] = with_ids
         captured["content"] = content
@@ -662,7 +665,7 @@ def test_settle_reuses_the_stage_time_idempotency_key(monkeypatch):
     _ok2, cap = ok, {}
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
         cap["idempotency_key"] = idempotency_key
         return {"recorded": True, "beatSeq": 3}
 
@@ -729,7 +732,7 @@ def test_settle_failure_then_a_new_turn_stage_settles_both_in_order(monkeypatch)
     applied = []
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
         applied.append((content, idempotency_key))
         return {"recorded": True, "beatSeq": 4 + len(applied)}
 
@@ -863,7 +866,7 @@ def test_truncate_from_the_newest_row_only_leaves_the_older_fold_to_settle(monke
     applied = []
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
         applied.append(content)
         return {"recorded": True, "beatSeq": 9}
 
@@ -1183,7 +1186,7 @@ def test_truncate_negative_keep_count_rejected_before_touching_anything(monkeypa
     applied = []
 
     async def fake_record(content, with_ids=None, kind=None, consequence=None,
-                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None):
+                          expected_beat_seq=None, idempotency_key=None, felt_minutes=None, user=None, **_kw):
         applied.append(content)
         return {"recorded": True, "beatSeq": 9}
 

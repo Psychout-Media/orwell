@@ -196,13 +196,14 @@ from who *won* the veto competition) flips from **fallible verify-then-correct d
 model's prose **unconditionally, before emission, regardless of whether the claim would have been
 correct** — the chyron is the only source of truth for the fact, so a correct restatement is exactly
 as redundant (and exactly as capable of silently disagreeing with the chyron, F4's failure mode) as a
-wrong one. The remaining 2 (the season winner — finale scope, an explicit follow-up; a player (ORW-886)
-expulsion — no ceremony-fact analogue) keep the pre-existing verify-then-correct behavior unchanged.
+wrong one. The remaining 2 (the season winner; a player expulsion — no ceremony-fact analogue) keep the
+pre-existing verify-then-correct behavior unchanged.
+
+> **Amendment (ORW-1263, TC-0.4): the hard-drop rail above is superseded by ADR 0023 (principle 9, step 5).** A wrong game fact is fixed by one clean rewrite, never by cutting sentences or by correcting the narrator on a later turn. A keyword match only nominates a sentence and a question; the engine's state answers it (TC-4.3, ORW-1303). The rail's text is kept as the record of what was built.
 
 **Scope is exact — the open set is untouched.** This amendment governs *only* the closed-set weekly
-loop as defined above. It does **not** extend to: the finale (statements, jury Q&A, the vote reveal,
-the crowned winner) — an explicit, scoped-out follow-up, not yet chyron-covered; twist/battle-back (ORW-886)
-reveals; or — critically — **any** open-set content (the meaning, texture, and social consequence of
+loop as defined above, plus the finale's two closed-set facts (the ORW-886 amendment below). It does **not**
+extend to: finalist statements or jury Q&A; twist/battle-back reveals; or — critically — **any** open-set content (the meaning, texture, and social consequence of
 play: how a houseguest reacts to losing, what a betrayal costs a friendship, the jury's private read
 of a blindside). ADR 0005's split stands exactly as written: the engine states the *closed-set fact*,
 the model still owns *everything about what that fact means to the people living it*. A chyron says
@@ -218,7 +219,7 @@ room. This amendment narrows *who gets to state a decided fact*, not *who gets t
   **byte-equal to engine data** (`eviction-reveal`'s `BeatEvent.participants`, projected verbatim).
 - **The pre-existing verify-then-correct guards are demoted, not deleted** (the T9 resiliency
   doctrine, 2026-07-21 owner ruling): `_narration_claims_outcome`, `screen_streamed_outcome`, and the
-  post-turn re-ground backstop stay live, unchanged, for the two claim kinds not yet chyron-covered,
+  post-turn re-ground backstop stay live, unchanged, for the two claim kinds outside the rail,
   and stay in the source as the designated fallback if a chyron-covered kind is ever reopened. Nothing
   that hardens the game is thrown away.
 - **T0-2 (beats terminate themselves) and this amendment compose.** A ceremony beat auto-advanced by
@@ -232,3 +233,14 @@ room. This amendment narrows *who gets to state a decided fact*, not *who gets t
   fact specifically, does the change let the engine state it once, authoritatively, instead of asking
   the model to improvise something that was never the model's to decide? If yes, the fact belongs to
   the chyron; everything else about the moment still belongs to the conversation.
+
+## Amendment — the finale's jury vote reveal and crowned winner are announced too (ORW-886, owner ruling 2026-12-06)
+
+The owner's ruling: **yes.** The game itself announces the finale jury vote reveal and the crowned winner on screen, the way it announces evictions; finalist speeches and jury questions stay the narrator's. Built means on (no flag).
+
+- **`jury-vote`:** one chyron per revealed vote, in the beat that reveals it: "<juror> votes for <finalist>." A jury vote is already read with the juror's name (the finale view's reveals), so nothing wider crosses. No running tally.
+- **`season-winner`:** one chyron after the last vote: "By a vote of N to M, <winner> wins the season." The count is of votes already revealed; a tied jury says the last juror evicted broke it.
+- **Not announced:** opening statements, jury questions and answers, the casting of the votes.
+- **Eviction ballots are unchanged:** anonymized during play (E12); per-voter attribution unseals only in the post-season retrospective (0048).
+- **One reveal order:** the beats, the chyron and the finale view all read `finaleRevealOrder`.
+- **Narration guard:** a winner claim in prose is still checked against the engine's state (ADR 0023).

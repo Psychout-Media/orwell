@@ -24,7 +24,7 @@ DELETING = ("zero_clock", "empty_room", "vote_pattern", "headcount", "clock_miss
 
 # Measured on main 2026-12-01. Ratchet: lower a number when a fix makes it pass; never raise one.
 FP_BUDGET = {"zero_clock": 2, "empty_room": 0, "vote_pattern": 1, "headcount": 0, "clock_misstated": 0}  # zero_clock ck-08, ck-09; vote_pattern vt-07
-MISS_BUDGET = {"zero_clock": 1,  # ck-12 (ORW-1236)
+MISS_BUDGET = {"zero_clock": 0,  # ck-12 passes since ORW-1236
                 "empty_room": 0, "vote_pattern": 0, "headcount": 0, "clock_misstated": 0}
 
 

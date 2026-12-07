@@ -1,5 +1,5 @@
 """ORW-1249 S4: the scene circuit-breaker becomes a finding of the one check (narrowed). The breaker's engine-answered verdict is a PURE function (`chat_helpers.scene_break_verdict`); the adapter
-`one_check_rules/scene.py` CALLS it; before the check has run the per-chunk breaker only reports (it neither cuts the rest of the round nor emits its cutaway line). The rule merges in COUNT mode:
+`one_check_rules/scene.py` CALLS it; before the check has run the per-chunk breaker only reports (it neither cuts the rest of the round nor emits its cutaway line). The rule is promoted by the go-live setting;
 these tests run it in both modes. Stubbed model and engine, invented names."""
 import asyncio
 import json
@@ -10,7 +10,7 @@ from test_a2_presence_wall import _house
 from test_one_check_wired import BOARD, _clean, _metrics, _on, _rw, _run as _run_with  # noqa: F401
 from test_orw408_sentence_rewrite import CLEAN_A, TAIL  # noqa: F401
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off"), pytest.mark.usefixtures("converted_rules_promoted")]
 
 VOTED_OUT = "Before the ceremony starts, Bo Lane tells everyone that Ana Reed has been voted out."
 SPEECH = 'Cy Moss leans in. "Bo says Ana Reed has been voted out," he whispers.'
@@ -134,11 +134,21 @@ def test_after_the_engine_evicted_her_there_is_no_finding_in_either_mode():
         assert r.result == "pass" and not r.findings and not r.counted, mode
 
 
-def test_a_wrong_tally_names_the_engine_fact_and_an_early_claim_says_not_yet():
-    r = _check(TALLY, _state(phase="eviction", evict_ana=True), before=_sig(phase="eviction"))
-    assert len(r.findings) == 1 and "evicted: Ana Reed" in r.findings[0].correction
+def test_the_adapter_does_not_read_the_turn_start_board():
+    """ORW-1525: "it did not move this turn" is not judged here (with a start board it flagged true standing facts and questions); that is the fact judge's."""
+    for text, state, before in ((TALLY, _state(phase="eviction", evict_ana=True), _sig(phase="eviction")),
+                                ("Has Ana Reed really been evicted, or is that another rumor?", _state(phase="eviction"), _sig(phase="eviction"))):
+        r = _check(text, state, before=before)
+        assert not r.findings and not r.counted, text
+
+
+def test_a_winner_named_while_the_competition_is_still_running_is_a_finding_with_the_roster_claims_on(monkeypatch):
+    """ORW-1382 (ships on): the engine has no winner yet, so the narrator naming one is a false result. Turning the roster claims off restores the old silence."""
     r = _check(EARLY, _state(phase="hoh"), before=_sig(phase="hoh"))
-    assert len(r.findings) == 1 and "has not been announced" in r.findings[0].correction
+    assert [(f.rule, f.fact_kind) for f in r.findings] == [("scene-breaker", "outcome")]
+    monkeypatch.setenv("ORWELL_SCENE_ROSTER_CLAIMS", "0")
+    r = _check(EARLY, _state(phase="hoh"), before=_sig(phase="hoh"))
+    assert not r.findings and not r.counted
 
 
 def test_an_unreadable_board_is_counted_only_and_the_text_is_unchanged():
@@ -326,9 +336,18 @@ def test_setting_off_the_breaker_runs_per_chunk_and_the_cutaway_line_appears(mon
     assert CLEAN_A.strip() in shown and "voted out" not in shown and TAIL.strip() not in shown, "the claim and the whole rest of the round were cut"
 
 
-@pytest.mark.parametrize("mode", ["count", "finding"])
-def test_setting_on_no_cutaway_line_ever_appears_and_the_per_chunk_breaker_is_not_asked_before_the_check(monkeypatch, only_the_breaker, mode):
+def test_setting_on_with_the_rule_not_promoted_the_per_chunk_breaker_still_cuts(monkeypatch, only_the_breaker):
+    calls = _stub_breaker(monkeypatch)
+    _on(monkeypatch)
+    _real_board(monkeypatch, _sig())
+    _rw(monkeypatch, REWRITE)
+    shown, _, _ = _drive(monkeypatch, SCENE_ROUNDS, "s4-unpromoted")
+    assert any("voted out" in c for c in calls) and "voted out" not in shown, "count mode keeps the screen that acts today"
+
+
+def test_setting_on_in_finding_mode_no_cutaway_line_appears(monkeypatch, only_the_breaker):
     from src import one_check
+    mode = "finding"
     _on(monkeypatch)
     calls = _stub_breaker(monkeypatch)
     _real_board(monkeypatch, _sig())
@@ -340,13 +359,8 @@ def test_setting_on_no_cutaway_line_ever_appears_and_the_per_chunk_breaker_is_no
     monkeypatch.setattr(one_check, "register_rule", reg)
     shown, stored, extra = _drive(monkeypatch, SCENE_ROUNDS, f"s4-on-{mode}")
     assert _cutaway()[:40] not in shown and not any(_cutaway()[:40] in c for c in extra["chunks"])
-    assert calls == [] or mode == "finding"  # in finding mode the REWRITE passes through the (stubbed) breaker as today
-    if mode == "count":
-        for part in (CLEAN_A.strip(), VOTED_OUT, TAIL.strip(), "The morning moves on."):
-            assert part in shown, "count mode changes nothing: every sentence of the draft is shown"
-        assert calls == []
-    else:
-        assert shown.strip() == REWRITE
+    assert calls == [], "the per-chunk breaker is stood down for the draft and for the rewrite"
+    assert shown.strip() == REWRITE
 
 
 def test_setting_on_in_finding_mode_the_rewrite_note_names_the_not_yet_fact_and_the_ledger_has_the_finding(monkeypatch, only_the_breaker):
@@ -367,6 +381,7 @@ def test_setting_on_in_finding_mode_the_rewrite_note_names_the_not_yet_fact_and_
 def test_setting_on_in_count_mode_the_finding_is_counted_so_the_ledger_is_complete(monkeypatch, only_the_breaker):
     from src import one_check
     _on(monkeypatch)
+    _stub_breaker(monkeypatch, directive=None)
     _real_board(monkeypatch, _sig())
     _rw(monkeypatch, REWRITE)
     _drive(monkeypatch, SCENE_ROUNDS, "s4-count")
