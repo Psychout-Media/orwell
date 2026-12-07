@@ -17,6 +17,7 @@ _HERE = os.path.dirname(__file__)
 #: settings that ship off ON PURPOSE and whose "on" behaviour is tested ahead of the switch
 _OFF_ON_PURPOSE = {
     "act_first_enabled": "ORW-1014 PR 2: the act-first round, off until measured",
+    "teacher_enabled": "ORW-1529: inherited workspace only; its test checks it does nothing in the game build",
 }
 
 
