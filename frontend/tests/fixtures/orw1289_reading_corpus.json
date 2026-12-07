@@ -652,7 +652,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "pitch"
     }
    ]
   },
@@ -698,7 +698,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     }
    ]
   },
@@ -800,7 +800,7 @@
    ],
    "acts": [
     {
-     "kind": "ask"
+     "kind": "promise"
     }
    ]
   },
@@ -1195,7 +1195,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "ask"
@@ -1574,7 +1574,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     }
    ]
   },
