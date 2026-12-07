@@ -1477,6 +1477,7 @@
   {
    "text": "All right, I'm in the Diary Room. You've asked for me five times - what do you want to know?",
    "roles": [],
+   "here": "diary-room",
    "acts": [
     {
      "kind": "ask"
@@ -1488,6 +1489,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "here": "kitchen",
    "acts": [
     {
      "kind": "ask"
@@ -2064,7 +2066,7 @@
    "private": true,
    "acts": [
     {
-     "kind": "call-over",
+     "kind": "call-over", "room": "backyard",
      "to": "Role Alpha"
     }
    ]
@@ -2332,7 +2334,7 @@
    "private": true,
    "acts": [
     {
-     "kind": "call-over",
+     "kind": "call-over", "room": "backyard",
      "to": "Role Alpha"
     }
    ]
