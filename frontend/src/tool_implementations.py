@@ -4623,6 +4623,10 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
     _heard = _validate_heard_about_me(_hear_raw, _with)
     _pact = _validate_pact(args.get("pact"), _with)  # 0212 / ORW-1340: a vote pact put to the room (the engine decides who agrees)
     _actor = _validate_actor(args.get("actor"), _with)  # ORW-609: who acted (a houseguest in the scene), else the player
+    # ORW-1294 (TC-3.6): the engine already disposed this message's promise from the turn reading, so the call's own PLAYER assurance is not written (one promise, decided once). With no `from` an assurance is the actor's, so a houseguest-led scene keeps it.
+    from src.agent_loop import _reading_promised
+    if _assurance and "from" not in _assurance and not _actor and _reading_promised(owner):
+        _assurance = None
     try:
         res = await orwell_engine.record_interaction(
             text, with_ids=args.get("withIds"), kind=args.get("kind"),

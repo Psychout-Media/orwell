@@ -11,7 +11,7 @@ import { isBetrayal, ledgerPlanKey, type PlanStore, type StoredPlan } from "./de
 
 /**
  * What was promised, as a closed engine set (engine keys, never shown to a player as text). `share-info` is open text and is never judged.
- * `evict-vote` (ORW-1532) is the pledge to vote the `subject` OUT: only the PLAYER makes it (no rule makes a houseguest's ballot follow one), and it always names its subject.
+ * `evict-vote` (ORW-1532) is the pledge to vote the `subject` OUT, and it always names its subject. A houseguest's own (ORW-1534) weighs on their ballot as a vow to keep does.
  */
 export const PROMISE_WHATS = ["no-nominate", "no-evict-vote", "evict-vote", "use-veto-on", "not-use-veto-on", "final-two", "share-info"] as const;
 export type PromiseWhat = (typeof PROMISE_WHATS)[number];
@@ -141,7 +141,7 @@ export function termPlanDealKind(what: PromiseWhat): DealKind | undefined {
     case "no-nominate": case "use-veto-on": case "not-use-veto-on": return "target-other";
     case "no-evict-vote": return "vote";
     case "final-two": return "final-two";
-    case "evict-vote": case "share-info": return undefined; // evict-vote is the player's only, and the engine never plans for the player
+    case "evict-vote": case "share-info": return undefined; // no secret plan: a houseguest's vow is kept or broken by their own pull at the vote (ORW-1534)
   }
 }
 

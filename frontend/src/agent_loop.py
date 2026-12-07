@@ -3911,7 +3911,9 @@ def _promise_words_unfit(text, kind: str = "vote") -> str | None:
     for c in _clauses(t):
         if kind == "vote" and _PROMISE_VOTE_OUT_RE.search(c) and not _PROMISE_NEGATED_VOTE_RE.search(c):
             return "vote-out"
-        if kind != "vote" and _PROMISE_NOMINATE_RE.search(c) and not _PROMISE_NEGATED_NOMINATE_RE.search(c):
+        if kind == "evict" and _PROMISE_NEGATED_VOTE_RE.search(c):
+            return "vote-keep"  # ORW-1534: "I will not vote them out" is a vow to keep, the opposite
+        if kind not in ("vote", "evict") and _PROMISE_NOMINATE_RE.search(c) and not _PROMISE_NEGATED_NOMINATE_RE.search(c):
             return "nominate"
     return None
 
@@ -7061,10 +7063,10 @@ _PROMISE_SIGNAL_RE = re.compile(
     r"\b(?:promis\w*|swear\w*|swore|my word|word of honou?r|you have my vote|my vote|vote (?:to keep|with you|for you)|"
     r"keep (?:you|her|him|them|\w+)\b[^.]{0,40}\b(?:vote|safe|here)|got your back|you'?re safe|i'?m with you|"
     r"i (?:won'?t|will not|would never) (?:vote|put|nominate|evict|backdoor)|not (?:going to|gonna) (?:vote|put|nominate)|"
-    r"(?:you'?re|she'?s|he'?s|they'?re) not going (?:up|home)|on my life)\b", re.I)
+    r"(?:you'?re|she'?s|he'?s|they'?re) not going (?:up|home)|on my life|i(?:'m| am|'ll| will)(?: going to| gonna)? vot(?:e|ing)\b)\b", re.I)
 
 # What the promise term means to the engine (the closed kinds `_PROMISE_WHATS` the engine judges from the board).
-_VOICED_PROMISE_WHAT = {"vote": "no-evict-vote", "loyal": "no-nominate"}
+_VOICED_PROMISE_WHAT = {"vote": "no-evict-vote", "loyal": "no-nominate", "evict": "evict-vote"}
 
 
 def _validate_voiced_promises(raw_items, roster_ids, standing, skip_by) -> list:
@@ -7081,7 +7083,7 @@ def _validate_voiced_promises(raw_items, roster_ids, standing, skip_by) -> list:
         if not (isinstance(by, str) and by in roster_ids) or kind not in _VOICED_PROMISE_WHAT or not line.strip():
             _note_validator_drop("voiced-promise", "malformed")
             continue
-        _unfit = _promise_words_unfit(line, "vote" if kind == "vote" else "loyal")  # ORW-1069: the promiser's own words decide polarity and firmness, never the extraction's label alone
+        _unfit = _promise_words_unfit(line, kind)  # ORW-1069: the promiser's own words decide polarity and firmness, never the extraction's label alone
         if _unfit:
             _note_validator_drop("voiced-promise", _unfit)
             continue
@@ -7154,9 +7156,9 @@ async def _auto_promise(narration, last_user, house, endpoint_url, model, header
                 _EXTRACTION_UNTRUSTED_FENCE +
                 "Find every promise a HOUSEGUEST (never the player) voiced in this Big Brother scene about how they will vote on who goes home, or "
                 "that they will not put someone on the block. Reply IMMEDIATELY with ONLY a JSON object, no prose, no code fence:\n"
-                '{"promises":[{"by":"<the promiser, an id from the ROSTER>","about":"<the houseguest they promised to keep, an id from the ROSTER, or player when it is the player>",'
-                '"kind":"<vote|loyal>","line":"<their promise in the words spoken>"}]}\n'
-                "vote = they promised to vote to KEEP someone (never a promise to vote someone out: a vow to vote a person out is NOT recorded); loyal = they said they will not nominate someone. Include ONLY a clear, first-person "
+                '{"promises":[{"by":"<the promiser, an id from the ROSTER>","about":"<who the promise is about, an id from the ROSTER, or player when it is the player>",'
+                '"kind":"<vote|evict|loyal>","line":"<their promise in the words spoken>"}]}\n'
+                "vote = they promised to vote to KEEP someone; evict = they vowed their own vote to send someone OUT; loyal = they said they will not nominate someone. Include ONLY a clear, first-person "
                 "promise that was actually voiced and is firm and unconditional; a hope, a question, a threat, a hedge, an attempt ('I will try'), an 'if' promise or a promise by the player => leave it out. No promise voiced => "
                 '{"promises":[]}. NEVER invent an id not in the ROSTER.'},
             {"role": "user", "content":
@@ -7175,7 +7177,9 @@ async def _auto_promise(narration, last_user, house, endpoint_url, model, header
         from routes import chat_helpers as _ch_idem
         _any = False
         for it in items:
-            promise = {"what": _VOICED_PROMISE_WHAT[it["kind"]], "from": it["by"], **({"subject": it["about"]} if it["about"] else {})}
+            # ORW-1534: a vow to vote someone out always names them (the player by id)
+            subject = it["about"] or ("player" if it["kind"] == "evict" else None)
+            promise = {"what": _VOICED_PROMISE_WHAT[it["kind"]], "from": it["by"], **({"subject": subject} if subject else {})}
             res = await _backfill_with_cas(owner, _oe.record_interaction, it["line"], with_ids=[it["by"]], user=owner, defer_fold=True,
                                            idempotency_key=_ch_idem._mint_idempotency_key(), promise=promise)
             if res is None:

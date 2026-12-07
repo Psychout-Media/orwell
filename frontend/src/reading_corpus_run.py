@@ -101,7 +101,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
     async def one(i: int, row: dict) -> None:
         async with sem:
             t0 = time.monotonic()
-            r = await rc.read(row["text"], call=call, roster=roster, rooms=list(_HOUSE_ROOMS), here="living-room", url=url, model=model, headers=headers, timeout_s=20.0)
+            r = await rc.read(row["text"], call=call, roster=roster, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
             results[i] = (r, (time.monotonic() - t0) * 1000.0)
 
     await asyncio.gather(*(one(i, r) for i, r in enumerate(rows)))

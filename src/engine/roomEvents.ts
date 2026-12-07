@@ -76,6 +76,7 @@ export function kindForSource(source: string): PublicKind {
   switch (source) {
     case "ceremony-gather": case "premiere-circle": case "tour": case "tour-hold": return "production";
     case "approach": return "approach";
+    case "bedtime": return "bedtime"; // a bedtime walk that waited for the settle
     case "summon": return "summoned"; // S9 (TC-2.10): the player called them and they came
     case "partner-routine": return "routine"; // S5: a conversation partner's routine slot starts: the house can see it is that time of day
     default: return "plain"; // a walk-out when the player walks in, and everything else, looks like any other move

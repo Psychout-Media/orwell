@@ -115,3 +115,13 @@ def test_every_wrong_commit_is_listed_with_why():
     got = run_mod._wrong_commits(rows, read, corpus.field_scores(rows, read), corpus, corpus.COMMITTING)
     assert [(x["row"], x["why"]) for x in got] == [(0, ["kind"]), (1, ["wait-wrong"])]
     assert got[1]["gotWait"] == {"minutes": 5} and got[0]["read"] == ["advance"]
+
+
+def test_bed_is_never_also_a_wait_and_a_wait_is_never_an_advance():
+    from src import reading_call as rc
+
+    raw = [{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "bed", "targets": {}, "words": "x", "pressed": [], "wait": {"passesTime": True, "minutes": 300}},
+                                                           {"kind": "advance", "targets": {}, "words": "x", "pressed": [], "wait": {"passesTime": True, "untilEvent": True}},
+                                                           {"kind": "advance", "targets": {}, "words": "x", "pressed": []}]}}]
+    got = rc.validate(raw, roster={}, rooms=[])
+    assert [p["kind"] for p in got] == ["bed", "other", "advance"] and "wait" not in got[0] and got[1]["wait"] == {"untilEvent": True}

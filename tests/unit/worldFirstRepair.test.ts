@@ -26,8 +26,8 @@ function calm(sess: any): void {
   sess.ceremonyHeld = null; for (const [id, room] of sess.presenceBase ?? []) if (sess.presence.has(id)) sess.presence.set(id, room); // main's game start gathers the champagne circle: let everyone go back to where the house had them
 }
 const cause = { category: "show-pacing", source: "test" } as const;
-/** ORW-1444: the tick's planned walks into or out of the player's room are held like any engine move; the tests about OTHER held moves look past them. */
-const notPlanWalk = (sess: any): any[] => sess.deferredRoomMoves.filter((d: any) => d.cause.source !== "plan-walk");
+/** ORW-1444: the tick's planned walks into or out of the player's room are held like any engine move, and so is a bedtime walk the tick after the settle has just queued; the tests about OTHER held moves look past them. */
+const notPlanWalk = (sess: any): any[] => sess.deferredRoomMoves.filter((d: any) => d.cause.source !== "plan-walk" && !(d.cause.source === "bedtime" && d.age === undefined));
 const open = (m: string) => ({ messageId: m, worldFirst: true });
 
 async function scatter(wf: boolean, user: string) {

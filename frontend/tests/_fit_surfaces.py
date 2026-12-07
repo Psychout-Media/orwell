@@ -51,7 +51,8 @@ SURFACES = {
         }),
         "open": "async () => { window._orwellFinaleEnsure(); await window.orwellRefreshFinale(); window._orwellFinaleEnsure(); }",
     },
-    "orwell-new-season": {"open": "() => { window._orwellNewSeasonShow('post-season'); }"},
+    # the window polls the game state and takes itself down unless the season is over: say it is, or the poll races the measurement
+    "orwell-new-season": {"api": {"/api/orwell/state": {"started": True, "finished": True}}, "open": "() => { window._orwellNewSeasonShow('post-season'); }"},
     "orwell-cast": {"api": _ROSTER_API, "open": "() => { window._orwellCastEnsure(); }"},
     "orwell-retro": {
         "api": {"/api/orwell/state": {"started": True},

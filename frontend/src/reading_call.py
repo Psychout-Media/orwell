@@ -184,6 +184,10 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
             wait = _wait_of(p.get("wait"))
             if wait is not None:
                 item["wait"] = wait  # ORW-1300
+            if item["kind"] == "bed":
+                item.pop("wait", None)  # going to bed owns the time: it is never also a wait
+            elif item["kind"] == "advance" and "wait" in item:
+                item["kind"] = "other"  # waiting for something is a wait, not a request to move the game on
             if p.get("sure") is False and "roomOptions" not in item["targets"] and (item["kind"] in GAME_CHANGING or "wait" in item):  # abstain: nothing the engine would act on survives a guess
                 item = {"kind": "talk", "targets": item["targets"], "words": item["words"], "pressed": item["pressed"], "unsure": item["kind"]}
             out.append(item)

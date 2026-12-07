@@ -214,7 +214,9 @@ export function placeText(place: Place, hometown: string | undefined, k = 0): st
   const h = fnv1a(town);
   const pickAt = <X>(xs: readonly X[], i: number): X => xs[i % xs.length]!;
   const out = f.out.length > 0 ? pickAt(f.out, k + (h % 5)) : "", home = f.home.length > 0 ? pickAt(f.home, k + (h % 3)) : "";
-  return place.phrase.replace(/\{town\}/g, town).replace(/\{detail\}/g, pickAt(place.details ?? [""], k + (h % 7)))
+  // ORW-1012: an "outside X" hometown is itself the preposition: "the person's own kitchen outside Atlanta, GA".
+  const phrase = town.startsWith("outside ") ? place.phrase.replace("the main street of {town}", "a main street {town}").replace(/\b(?:in|near) \{town\}/g, "{town}") : place.phrase;
+  return phrase.replace(/\{town\}/g, town).replace(/\{detail\}/g, pickAt(place.details ?? [""], k + (h % 7)))
     .replace(/,\s*\{out\}/g, out !== "" ? `, ${out}` : "").replace(/,\s*\{home\}/g, home !== "" ? `, ${home}` : "");
 }
 

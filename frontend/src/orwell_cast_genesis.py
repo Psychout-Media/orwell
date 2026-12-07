@@ -552,6 +552,8 @@ def render_slot_directive(hid: str, d: dict) -> str:
     if d.get("dealtHometown"):
         town_clause = (f" HOMETOWN (fixed): {d.get('dealtHometown')}. Write the biography and background from this town; "
                        "do not choose a different one.")
+        if str(d.get("dealtHometown")).startswith("outside "):  # ORW-1012 (owner: metro areas, never a named suburb)
+            town_clause += " They are from the area around that city, not the city itself: do not name a particular suburb or town."
     return (f"{hid} — cast as: {d.get('role')} ({d.get('roleNote')}); archetype tag: {d.get('archetype')}; "
             f"age ~{d.get('ageLo')}-{d.get('ageHi')} (name from that birth era); {accent}; "
             f"energy: {d.get('energy')}; register: {d.get('register')}; "
