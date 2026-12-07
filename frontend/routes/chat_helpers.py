@@ -4885,13 +4885,20 @@ def cut_repeated_voice(user, rounds: list, player_msg: str = "") -> "tuple[list,
         if not ops or not apply_voice_line_cuts(joined, ops).strip():
             return rounds, [], []
         found = voice_repeat_findings(user, joined, player_msg)
-        _VOICE_CUT_CLAUSES[_runway_key(user)] = said
+        cut_now = _VOICE_CUT_CLAUSES.setdefault(_runway_key(user), {})  # merged: the draft and the one check's rewrite are each cut
+        for who, clauses in said.items():
+            cut_now.setdefault(who, []).extend(clauses)
         directive = _voice_repeat_directive(found)
         if directive:
             _reground_enqueue(_desync_key(user), directive)
         _note_belt(user, "repeated-voice-cut", len(ops))
         logger.warning("[orwell] repeated voice cut for user=%s (lines=%d)", user, len(ops))
-        return [apply_voice_line_cuts(r, ops) if r else r for r in rounds], ops, removed
+        for old, new in reversed(ops):  # each cut once, in the last round that holds the line: an identical line said first in an earlier round stays
+            for i in range(len(rounds) - 1, -1, -1):
+                if old in (rounds[i] or ""):
+                    rounds[i] = apply_voice_line_cuts(rounds[i], [(old, new)])
+                    break
+        return rounds, ops, removed
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:cut_repeated_voice:1", _fs_exc)
         return rounds, [], []

@@ -152,3 +152,41 @@ def test_the_held_reply_a_player_gets_has_the_repeat_cut_and_stores_the_same(mon
     shown, _cont, _stored = _run(monkeypatch, [CLEAN_A, "\n\n" + _say("Ana Reed", "Move over. " + LONG)], "")
     assert LONG not in shown and "Move over." in shown and CLEAN_A.strip() in shown
     assert "\n\n".join(x.strip() for x in kept_rounds[-1] if x.strip()).split() == shown.split(), "the rounds a reload paints are what was shown"
+
+
+def test_an_identical_line_in_an_earlier_round_stays():
+    first = _say("Ana Reed", LONG)
+    rounds, _ops, _removed = ch.cut_repeated_voice(USER, [first, first + "\n\nThe kettle clicks."], "I sit down.")
+    assert rounds == [first, "The kettle clicks."]
+
+
+@pytest.mark.usefixtures("non_game_text_routing", "zero_clocks_off")
+def test_with_the_check_on_it_judges_the_cut_reply_and_the_cut_is_not_a_finding(monkeypatch, caplog):
+    import logging
+    from test_one_check_wired import _run, _rw
+    from test_orw408_sentence_rewrite import CLEAN_A
+    from test_orw1249_go_live_loop import _judge
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(ch, "_runway_key", lambda user: "k-orw1151")
+    ch.note_voiced_lines("x", _say("Ana Reed", LONG))
+    sent = _judge(monkeypatch, flags=("come in fourth",))  # would report the repeat if the judge were shown it
+    calls = _rw(monkeypatch, "never used")
+    shown, _stored, _extra = _run(monkeypatch, [{"deltas": [CLEAN_A, "\n\n" + _say("Ana Reed", "Move over. " + LONG)]}], owner="orw1151-check")
+    assert LONG not in shown and "Move over." in shown and CLEAN_A.strip() in shown and calls == []
+    assert sent and not any("come in fourth" in s for s in sent), "the judge reads the reply the player gets"
+    line = [r.getMessage() for r in caplog.records if r.getMessage().startswith("[one-check] findings")]
+    assert len(line) == 1 and "result=pass" in line[0]
+
+
+@pytest.mark.usefixtures("non_game_text_routing", "zero_clocks_off")
+def test_with_the_check_on_its_rewrite_is_cut_too(monkeypatch):
+    from test_one_check_wired import _run, _rw
+    from test_orw408_sentence_rewrite import CLEAN_A, TAIL
+    from test_orw1249_go_live_loop import WRONG, _judge
+    monkeypatch.setattr(ch, "_runway_key", lambda user: "k-orw1151")
+    ch.note_voiced_lines("x", _say("Ana Reed", LONG))
+    sent = _judge(monkeypatch)
+    calls = _rw(monkeypatch, _say("Ana Reed", "Move over. " + LONG))
+    shown, _stored, _extra = _run(monkeypatch, [{"deltas": [CLEAN_A, WRONG, TAIL]}], owner="orw1151-rewrite")
+    assert len(calls) == 1 and shown.strip() == _say("Ana Reed", "Move over.")
+    assert not any("come in fourth" in s for s in sent)
