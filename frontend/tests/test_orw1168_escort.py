@@ -5,7 +5,6 @@ Needs the built engine bundle (`npm run build`)."""
 from __future__ import annotations
 
 import os
-import pathlib
 
 import pytest
 
@@ -21,18 +20,9 @@ pytestmark = pytest.mark.browser
 def stack_es():
     prior = os.environ.get("ORWELL_ACT_FIRST")
     os.environ["ORWELL_ACT_FIRST"] = "1"
-    auth_json = pathlib.Path(m03.FRONTEND) / "data" / "auth.json"
-    aside = auth_json.with_name("auth.json.orw1168-aside")
-    had = auth_json.exists()
-    if had:
-        auth_json.replace(aside)
     try:
         yield from m03._boot_stack(auth_user="orw1144")
     finally:
-        if auth_json.exists():
-            auth_json.unlink()
-        if had:
-            aside.replace(auth_json)
         if prior is None:
             os.environ.pop("ORWELL_ACT_FIRST", None)
         else:
