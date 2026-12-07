@@ -318,8 +318,7 @@ import type { CeremonyAct } from "../../engine/relationshipConstants";
 import { COMP_EFFORT, natureFoldImpact, scaleImpactByValence } from "../../engine/relationshipConstants";
 import type { CompEffort } from "../../engine/liveSeason";
 import { ToldLedger } from "../../engine/heldFacts";
-import { producerReadPrompt, type ExchangeAccounting } from "../../engine/producerRead";
-import { buildShowBrief, upcomingLine } from "../../engine/showBrief";
+import { buildShowBrief, openThreadsSection, upcomingLine, TURN_FACTS_MAX_CHARS } from "../../engine/showBrief";
 import { buildWorldBlock, renderWorldBlock, type WorldBlockAnswer } from "../../engine/worldBlock";
 import { doingNowSection, doingNowOf, DOING_NOW_MAX_LINES } from "../../engine/routineNow";
 import { isKnownRoom, roomCanonEntries, roomCanonProposal, canonBriefSection, saidByThose } from "../../engine/roomCanon";
@@ -934,13 +933,6 @@ const JURY_HOUSE_ENABLED_DEFAULT = flagDefaultOn("ORWELL_JURY_HOUSE");
  * via `setTraitorsFuryEnabled`.
  */
 const TRAITORS_FURY_ENABLED_DEFAULT = flagDefaultOn("ORWELL_TRAITORS_FURY");
-/**
- * #1792 — whether the Producer Read (post-scene exchange-accounting beat) runs
- * by DEFAULT. ON unless `ORWELL_PRODUCER_READ=0` (or the diagnostic `ORWELL_FLAGS_OFF=1`). Flag-gated so a disabled
- * flag means the `recordInteraction` sink is never wired ⇒ nothing computed ⇒
- * byte-identical. A test overrides per-session via `setProducerReadEnabled`.
- */
-const PRODUCER_READ_ENABLED_DEFAULT = flagDefaultOn("ORWELL_PRODUCER_READ");
 /**
  * #1802 — whether the DEAL WITNESSES (formation-witness collateral on deals) layer runs
  * by DEFAULT. ON unless `ORWELL_DEAL_WITNESSES=0` (or the diagnostic `ORWELL_FLAGS_OFF=1`). Flag-gated so a disabled flag means
@@ -4022,8 +4014,6 @@ export class GameSessionAdapter implements GameSession {
    * and the seeded jury-read spine is byte-identical. A test flips it via `setTraitorsFuryEnabled`.
    */
   private traitorsFuryEnabled = TRAITORS_FURY_ENABLED_DEFAULT;
-  /** #1792 — whether the Producer Read (post-scene exchange-accounting beat) runs. ON by default (2026-11 flip). */
-  private producerReadEnabled = PRODUCER_READ_ENABLED_DEFAULT;
   /** #1802 — whether formation-witness deal collateral is active (ORWELL_DEAL_WITNESSES). */
   private dealsWitnessesEnabled = DEALS_WITNESSES_ENABLED_DEFAULT;
   /** #1800 — whether the Booth Has Receipts runs (deterministic player-contradiction extraction). OFF by default. */
@@ -16242,17 +16232,6 @@ export class GameSessionAdapter implements GameSession {
     }
   }
 
-  /** #1792 — pending ExchangeAccounting from the last substantive recordInteraction, consumed once
-   *  by the next getMomentPrompt call (one-shot delivery — never fires on the HUD/view()). */
-  private pendingExchangeAccounting?: ExchangeAccounting;
-  /** Stash the exchange-accounting fact for one-shot delivery in the next moment prompt.
-   *  No-ops when the producer-read flag is off (safety net — the sink is only wired when ON,
-   *  so this is defense-in-depth). */
-  stashExchangeAccounting(acc: ExchangeAccounting): void {
-    if (!this.producerReadEnabled) return;
-    this.pendingExchangeAccounting = acc;
-  }
-
   /**
    * The directed `a→b` arc's hidden TRAJECTORY (0087) — passed to the off-screen society's nature pick when
    * the layer is ON. Returns `STEADY` (no tilt) when the layer is off OR the pair has no momentum yet, so a
@@ -17781,14 +17760,6 @@ export class GameSessionAdapter implements GameSession {
   /** Whether the traitors'-fury layer is live (#1790) — exposed for the orchestrator's wiring
    *  symmetry/tests. */
   traitorsFuryEnabledNow(): boolean { return this.traitorsFuryEnabled; }
-
-  /** Turn the Producer Read exchange-accounting beat on/off (#1792). OFF by default — with it
-   *  off the sink is never wired ⇒ nothing computed ⇒ byte-identical. */
-  setProducerReadEnabled(on: boolean): void { this.producerReadEnabled = on; }
-
-  /** Whether the Producer Read is live (#1792) — exposed for the orchestrator's wiring
-   *  symmetry/tests. */
-  producerReadEnabledNow(): boolean { return this.producerReadEnabled; }
 
   /** Turn formation-witness deal collateral on/off (#1802). ON by default (2026-11 flip). */
   setDealsWitnessesEnabled(on: boolean): void { this.dealsWitnessesEnabled = on; }
@@ -21217,14 +21188,14 @@ export class GameSessionAdapter implements GameSession {
    * STATUS only (never an id, a number, a term, or any NPC motive). Sources are the player's own deals (the public
    * ledger view) and what reached the player's knowledge since the last day close (the daily-recap source). No rng.
    */
-  private openThreadLines(): string[] {
+  private openThreadLines(hereIds: ReadonlySet<EntityId>): string[] {
     if (!this.house || !this.live) return [];
     const week = this.live.week;
     const lines: string[] = [];
     for (const d of this.deals.forParty(PLAYER)) {
       if (d.status !== "open") continue;
       const other = d.parties.find((p) => p !== PLAYER);
-      if (!other) continue;
+      if (!other || !hereIds.has(other)) continue; // ORW-1330 (TC-7.6): this turn's facts only, what stands with someone HERE
       const who = this.nameOf(other);
       const owed = isPositiveObligation(d.kind) && d.condition.promisors.includes(PLAYER);
       const running = d.vague === true || (d.expiresWeek !== undefined && d.expiresWeek - week <= 1);
@@ -25847,14 +25818,6 @@ export class GameSessionAdapter implements GameSession {
   }
 
   getMomentPrompt(req: MomentPromptReq): MomentPromptView {
-    // #1792 — one-shot Producer Read: consume the pending ExchangeAccounting and clear
-    // it so it never fires again (not even on the shared view()/HUD path). Convert to
-    // a Vault-free second-person string.
-    const pendingPr = this.pendingExchangeAccounting;
-    this.pendingExchangeAccounting = undefined;
-    const prLine = pendingPr && this.producerReadEnabled
-      ? producerReadPrompt(pendingPr)
-      : undefined;
     const baseView = this.view();
     const slept = this.takeWhileYouSlept(); // 0148: one-shot, only right after a nap
     // ADR 0019 Layer 2: augment the NARRATION view (only) with each present houseguest's own knowledge
@@ -25862,14 +25825,7 @@ export class GameSessionAdapter implements GameSession {
     const pk = this.presentKnowledgeForPrompt();
     this.zoneJoinSeen = null; // ORW-1357 rule F: the join's one item is handed over exactly once (the view above already carries it)
     const disc = this.discretionForPrompt(); // ORW-1171: who in earshot is in on what, and the engine's discretion call
-    // Augment the narration view with the one-shot Producer Read string (if any).
-    // Present ONLY in the getMomentPrompt path — the shared view() never carries it,
-    // so the HUD/getGameState never sees or consumes it.
-    const view0 = prLine
-      ? { ...baseView, presentKnowledge: pk?.length ? pk : undefined, producerRead: prLine }
-      : pk.length
-        ? { ...baseView, presentKnowledge: pk }
-        : baseView;
+    const view0 = pk.length ? { ...baseView, presentKnowledge: pk } : baseView;
     const view0d = disc ? { ...view0, discretion: disc } : view0;
     const view1 = slept ? { ...view0d, whileYouSlept: slept } : view0d;
     const view2 = this.napOpenNow() ? { ...view1, napOpen: true as const } : view1; // 0148: the NAP line only when a nap is possible
@@ -25926,13 +25882,16 @@ export class GameSessionAdapter implements GameSession {
     // FE behind ORWELL_SHOW_BRIEF). Absent ⇒ no field ⇒ the response is byte-identical. A pure read of the SAME
     // Vault-free view the prompt is built from; `systemPrompt` is untouched either way (the cached prefix).
     let showBrief: ShowBriefView | undefined;
+    const learned = this.freshSurfacedFacts();
     if (req.brief !== undefined) {
       // ORW-277: fail-soft. A build that throws, or builds nothing for a started player with whereabouts in a played game,
       // raises ONE admin-visible alarm per session (a counter always) and the turn goes on without a brief. Nothing here
       // reads or prints game content; the output is otherwise byte-identical.
       const played = this.live?.playedGame === true;
       try {
-        showBrief = buildShowBrief(narrView, req.brief, this.roomCanonEnabled && played ? (room, here) => canonBriefSection(room, here as readonly string[], activeCanon(this.canonLedger), (id) => this.nameOf(id as never)) : undefined, played ? this.openThreadLines() : undefined, this.openLedgerEnabled && played ? (here) => openLedgerSection(this.openLedger, here, (id) => this.nameOf(id as never), this.beatSeq, { day: this.ledgerDay() ?? 1, ...(this.live?.timeOfDay ? { part: this.live.timeOfDay } : {}) }) : undefined, this.narrationUsageEnabled && played ? (here) => narrationUsageSection(this.narrationUse, here as readonly string[], (id) => this.nameOf(id as never), narrationAnchor(this.gameSeed ?? 0, this.narrationUse.turns)) : undefined, played ? (here, rm) => doingNowSection((id) => this.routinePickNow(id), here, rm, this.live?.timeOfDay, (id) => this.nameOf(id as never)) : undefined, played ? new Map(Object.entries(this.live?.shownMoves ?? {}).map(([id, dir]) => [id as EntityId, { dir: dir as "in" | "out" }])) : undefined);
+        const threads = played ? this.openThreadLines(new Set((narrView.whereabouts?.present ?? []).map((p) => p.id))) : undefined;
+        const used = this.narrationUsageEnabled && played ? (here: readonly EntityId[]) => narrationUsageSection(this.narrationUse, here as readonly string[], (id) => this.nameOf(id as never), narrationAnchor(this.gameSeed ?? 0, this.narrationUse.turns)) : undefined;
+        showBrief = buildShowBrief(narrView, req.brief, this.roomCanonEnabled && played ? (room, here) => canonBriefSection(room, here as readonly string[], activeCanon(this.canonLedger), (id) => this.nameOf(id as never)) : undefined, threads, this.openLedgerEnabled && played ? (here) => openLedgerSection(this.openLedger, here, (id) => this.nameOf(id as never), this.beatSeq, { day: this.ledgerDay() ?? 1, ...(this.live?.timeOfDay ? { part: this.live.timeOfDay } : {}) }, TURN_FACTS_MAX_CHARS - (learned?.length ?? 0) - (openThreadsSection(threads)?.length ?? 0) - (used?.(here)?.length ?? 0)) : undefined, used, played ? (here, rm) => doingNowSection((id) => this.routinePickNow(id), here, rm, this.live?.timeOfDay, (id) => this.nameOf(id as never)) : undefined, played ? new Map(Object.entries(this.live?.shownMoves ?? {}).map(([id, dir]) => [id as EntityId, { dir: dir as "in" | "out" }])) : undefined);
         this.pendingMoves.clear(); // a new narration begins: moves pending from an earlier attempt were never delivered
         if (!showBrief && played && view.started && view.player && view.whereabouts) this.noteBriefFailure("empty");
       } catch {
@@ -25947,7 +25906,7 @@ export class GameSessionAdapter implements GameSession {
       moment,
       systemPrompt: buildSystemPrompt(
         moment, promptView, this.storyFacts(moment), this.worldContext(moment), this.producerVoice(moment),
-        this.freshSurfacedFacts(),
+        learned,
         // the diary levers are advertised only while their engine flags are live (a flag-off tool is dead)
         { playerDossier: this.playerDossierEnabled, boothReceipts: this.boothReceiptsEnabled, npcTells: this.npcTellsEnabled, npcMemorySpeech: this.npcMemorySpeechEnabled && this.npcMemoryEnabled, goalMood: this.goalMoodEnabled || this.moodCausesEnabled, confrontMisfire: this.gossipConsequenceEnabled, disclosureEngine: this.disclosureEngineOn() && !this.juryHouseView(), disclosureSpin: this.disclosureSpinOn() && !this.juryHouseView(), dodging: this.dodgingOn() && !this.juryHouseView(), askSource: this.coverSlipsOn() && !this.juryHouseView(), ...(req.worldFirst === true ? { worldFirst: true } : {}) },
       ),

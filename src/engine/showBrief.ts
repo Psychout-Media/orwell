@@ -29,6 +29,9 @@ export const BRIEF_ABSENCES_MAX = 6;
 /** A change line names at most this many people, then "and N more". */
 export const BRIEF_NAMES_PER_LINE = 8;
 
+/** ORW-1330 (TC-7.6): OPEN BETWEEN, OPEN THREADS, ALREADY USED and WHAT YOU'VE LEARNED together stay under this; the open ledger takes what the other three leave. */
+export const TURN_FACTS_MAX_CHARS = 4000;
+
 /** The OPEN THREADS section holds at most this many lines. */
 export const BRIEF_THREADS_MAX = 6;
 
