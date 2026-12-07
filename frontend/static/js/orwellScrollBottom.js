@@ -180,7 +180,7 @@
           if (prefersReducedMotion()) {
             b.scrollTop = top;
           } else if (typeof b.scrollTo === "function") {
-            b.scrollTo({ top: top, behavior: "smooth" });
+            b.scrollTo({ top: top, behavior: window.orwellScrollBehavior ? window.orwellScrollBehavior() : "auto" });
           } else {
             b.scrollTop = top;
           }

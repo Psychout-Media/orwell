@@ -6910,11 +6910,15 @@ a.chat-link:hover {
 .provider-logo svg { width: 14px; height: 14px; display: block; }
 .provider-logo:hover { opacity: 1 !important; transform: scale(1.2); }
 
-/* Hide session menu button until hover — use width:0 so it doesn't steal space from text */
+/* Hide session menu button until hover or keyboard focus — use width:0 so it doesn't steal space from
+   text. ORW-1412: a finger has no hover, so on a touch screen of any width it is always drawn. */
 .list-item .hamburger { opacity: 0; width: 0; min-width: 0; overflow: hidden; padding: 0 !important; transition: opacity 0.15s, width 0.15s, padding 0.15s; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
-.list-item:hover .hamburger { opacity: 1; width: 24px; min-width: 24px; padding: 0 4px !important; }
-@media (max-width: 768px) {
+.list-item:hover .hamburger,
+.list-item:focus-within .hamburger { opacity: 1; width: 24px; min-width: 24px; padding: 0 4px !important; }
+@media (max-width: 768px), (hover: none), (pointer: coarse) {
   .list-item .hamburger { opacity: 0.5; width: 28px; min-width: 28px; padding: 0 4px !important; }
+  .list-item:hover .hamburger,
+  .list-item:focus-within .hamburger { width: 28px; min-width: 28px; }
   .list-item .hamburger:active { opacity: 1; }
 }
 
@@ -18161,7 +18165,9 @@ body.theme-frosted .ow-controls .ow-dock::before { font-size: 11px; }
 body.theme-frosted .ow-titlebar:hover .ow-controls .ow-close::before,
 body.theme-frosted .ow-titlebar:hover .ow-controls .ow-min::before,
 body.theme-frosted .ow-titlebar:hover .ow-controls .ow-dock::before,
-body.theme-frosted .ow-controls button:focus-visible::before {
+body.theme-frosted .ow-controls .ow-close:focus-visible::before,
+body.theme-frosted .ow-controls .ow-min:focus-visible::before,
+body.theme-frosted .ow-controls .ow-dock:focus-visible::before {
   color: rgba(0,0,0,0.6);
 }
 /* FOCUSED window → colored lights (green dock dot only ever exists on dockable windows) */
@@ -19995,7 +20001,9 @@ body:not(.theme-frosted) .ow-controls .ow-dock::before { font-size: 11px; }
 body:not(.theme-frosted) .ow-titlebar:hover .ow-controls .ow-close::before,
 body:not(.theme-frosted) .ow-titlebar:hover .ow-controls .ow-min::before,
 body:not(.theme-frosted) .ow-titlebar:hover .ow-controls .ow-dock::before,
-body:not(.theme-frosted) .ow-controls button:focus-visible::before {
+body:not(.theme-frosted) .ow-controls .ow-close:focus-visible::before,
+body:not(.theme-frosted) .ow-controls .ow-min:focus-visible::before,
+body:not(.theme-frosted) .ow-controls .ow-dock:focus-visible::before {
   color: color-mix(in srgb, var(--fg, #fff) 75%, transparent);
 }
 /* Mirror the frosted rule: a disabled (non-dockable / non-minimizable) disc stays glyphless
@@ -22236,3 +22244,27 @@ button.ow-history-more {
 }
 
 body[data-zero-clocks] .role-timestamp:not(.role-timestamp-moment){display:none}
+
+/* ORW-1412: what :hover reveals, the keyboard and a finger reach too (lint: test_orw1412_hover_reveal.py). */
+.folder-delete-btn:focus-visible,
+.folder-rename-btn:focus-visible,
+.msg .copy-btn:focus-visible,
+pre .copy-code:focus-visible,
+pre .edit-code:focus-visible,
+pre .use-code:focus-visible,
+pre .run-code:focus-visible,
+.user-template-delete:focus-visible,
+.memory-item:focus-within .memory-item-actions,
+.memory-pinned:focus-within .memory-item-actions .memory-item-btn:not(.pin),
+#email-compose-btn:focus-visible,
+#library-new-doc-btn:focus-visible { opacity: 1; }
+.rail-new-chat:focus-visible::after { opacity: 1; transform: translateY(-50%) translateX(0); }
+.list-item-plus-btn:focus-visible .list-item-plus-label { opacity: 1; transform: translateY(-50%) translateX(0); }
+@media (hover: none) {
+  pre .use-code,
+  .user-template-card .user-template-delete,
+  .memory-item .memory-item-actions,
+  .memory-pinned .memory-item-actions .memory-item-btn:not(.pin),
+  #email-compose-btn,
+  #library-new-doc-btn { opacity: 0.7; }
+}

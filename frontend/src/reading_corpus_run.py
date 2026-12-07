@@ -6,6 +6,7 @@ import asyncio
 import importlib.util
 import json
 import os
+import re
 import time
 from types import SimpleNamespace
 
@@ -38,11 +39,25 @@ def _signature(props: list) -> str:
     return "|".join(parts).rstrip("|")
 
 
+def _would_commit(p: dict, gated) -> bool:
+    """A move with no room commits nothing (the scene asks where, ORW-1347): a recall miss, never a wrong commit."""
+    if p["kind"] == "move" and not (p.get("targets") or {}).get("room"):
+        return False
+    return p["kind"] in gated
+
+
+def parse_flag(text: str) -> tuple:
+    """The trigger file's contents: an optional model id and/or the word `confirm`. Empty = the default model, no second read."""
+    tokens = (text or "").split()
+    models = [t for t in tokens if t != "confirm" and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
+    return (models[0] if models else None), "confirm" in tokens
+
+
 def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> list:
     """Every row behind the wrong-commit count and why: the first act's kind, an invented or wrong wait, or an invented room. Row numbers and typed fields only, never text."""
     out: list = []
     for i, (row, props) in enumerate(zip(rows, readings)):
-        why = ["kind"] if not corpus.first_matches(props, row) and props and props[0]["kind"] in gated else []
+        why = ["kind"] if not corpus.first_matches(props, row) and props and _would_commit(props[0], gated) else []
         why += [name for name, hit in (("wait-invented", i in fields["wait"]["invented"]), ("wait-wrong", i in fields["wait"]["wrong"]), ("room-invented", i in fields["callRoomInvented"])) if hit]
         if why:
             out.append({"row": i, "want": row["acts"][0]["kind"], "read": [p["kind"] for p in props], "why": why,
@@ -72,9 +87,10 @@ def gate_pass(changing: list, wrong_commits: int, p95_ms: float) -> bool:
     return bool(total and correct / total >= 0.98 and wrong_commits <= 1 and p95_ms <= 2000)
 
 
-async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
+async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool = False) -> dict:
     from core.database import ModelEndpoint, SessionLocal
     from src import reading_call as rc
+    from src import reading_confirm
     from src.agent_loop import _HOUSE_ROOMS
     from src.endpoint_resolver import resolve_session_headers
     from src.settings import get_setting
@@ -82,7 +98,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
         from src.llm_core import llm_tool_call_async as call
     corpus = _corpus()
     gated = corpus.COMMITTING | DISPOSED_SOCIAL
-    model = str(get_setting("default_model", "") or "")
+    model = str(model_override or get_setting("default_model", "") or "")  # an override is for this run only; no setting changes
     ep_id = str(get_setting("default_endpoint_id", "") or "")
     db = SessionLocal()
     try:
@@ -98,11 +114,17 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
     rows = (corpus.rows() if rows is None else rows)[: limit or None]
     sem = asyncio.Semaphore(4)
     results: list = [None] * len(rows)
+    confirms = [0, 0]  # [second reads asked, of which failed]
 
     async def one(i: int, row: dict) -> None:
         async with sem:
             t0 = time.monotonic()
             r = await rc.read(row["text"], call=call, roster=roster, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
+            if confirm and r["outcome"] == "read":
+                c = await reading_confirm.confirm(row["text"], r["proposals"], call=call, roster=roster, changing=rc.GAME_CHANGING, url=url, model=model, headers=headers)
+                r = {**r, "proposals": c["proposals"]}
+                confirms[0] += c["asked"]
+                confirms[1] += c["failed"]
             results[i] = (r, (time.monotonic() - t0) * 1000.0)
 
     await asyncio.gather(*(one(i, r) for i, r in enumerate(rows)))
@@ -125,8 +147,8 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
             misses.append({"row": i, "want": row["acts"][0]["kind"], "got": props[0]["kind"] if props else None, "outcome": r["outcome"],
                            **({"unsure": props[0]["unsure"]} if props and props[0].get("unsure") else {}),
                            "read": [p["kind"] for p in props]})  # what the model meant but would not vouch for
-            wrong += bool(props and props[0]["kind"] in gated)
-        if i in fields["commits"] and (ok or not (props and props[0]["kind"] in gated)):
+            wrong += bool(props and _would_commit(props[0], gated))
+        if i in fields["commits"] and (ok or not (props and _would_commit(props[0], gated))):
             wrong += 1  # ORW-1521: an invented or wrong-length wait, or an invented room, changes the game too (a row counts once)
     wrong_commits = _wrong_commits(rows, [r["proposals"] for r, _ms in results], fields, corpus, gated)
     by_kind: dict = {}  # per labelled kind [correct, total]: the owner's bar reads the game-changing kinds on their own
@@ -139,7 +161,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
     n = len(rows)
     p95 = lat[min(n - 1, int(n * 0.95))] if n else 0.0
     rate = correct / n if n else 0.0
-    return {"model": model, "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
+    return {"model": model, "confirm": confirm, "confirmAsked": confirms[0], "confirmFailed": confirms[1], "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
             "p95Ms": round(p95), "byKind": by_kind, "fields": fields, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "wrongCommitRows": wrong_commits, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95)}
 
 
@@ -152,14 +174,14 @@ PARAPHRASE_RESULT = "reading-paraphrase-result.json"
 async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
     """Ops-file trigger (no admin login needed): when `<ops_dir>/reading-corpus-requested` exists, delete it, run the corpus inside this app and write `<ops_dir>/reading-corpus-result.json`
     (counts, outcomes, misses, latencies, verdict; no message text, no key). Returns True when it ran. Never raises."""
-    return await _serve(ops_dir, REQUEST_FLAG, RESULT_FILE, lambda: run(0, call=call))
+    return await _serve(ops_dir, REQUEST_FLAG, RESULT_FILE, lambda model, conf: run(0, call=call, model_override=model, confirm=conf))
 
 
 async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
     """ORW-1300: one trigger, both answers (280 paid calls): the labelled corpus (the bar) and the 80 paraphrases (does wording matter). Writes `reading-paraphrase-result.json`."""
-    async def both() -> dict:
-        corpus_ev = await run(0, call=call)
-        return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows())}  # `pass` is the bar, read from the corpus alone
+    async def both(model, conf) -> dict:
+        corpus_ev = await run(0, call=call, model_override=model, confirm=conf)
+        return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows(), model_override=model, confirm=conf)}  # `pass` is the bar, read from the corpus alone
     return await _serve(ops_dir, PARAPHRASE_FLAG, PARAPHRASE_RESULT, both)
 
 
@@ -168,11 +190,13 @@ async def _serve(ops_dir: str, flag_name: str, result_name: str, work) -> bool:
     if not os.path.exists(flag):
         return False
     try:
+        with open(flag, encoding="utf-8", errors="replace") as fh:
+            model, conf = parse_flag(fh.read(500))
         os.remove(flag)  # consumed first: one request, one run
     except OSError:
         return False
     try:
-        ev = await work()
+        ev = await work(model, conf)
     except Exception as e:  # failsoft-ok: the reason (class only) is the result
         ev = {"error": type(e).__name__}
     ev["finishedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
