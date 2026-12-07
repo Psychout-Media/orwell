@@ -46,11 +46,16 @@ def _would_commit(p: dict, gated) -> bool:
     return p["kind"] in gated
 
 
+def _harm(read: list, why: list) -> str:
+    """How much a wrong commit costs: LOW = only a houseguest called over (they can be waved off); HIGH = the player moved, slept, time or the game moved on, or a pledge or deal was recorded."""
+    return "low" if (read[:1] == ["call-over"] or why == ["room-invented"]) and not any(w.startswith("wait") for w in why) else "high"
+
+
 def parse_flag(text: str) -> tuple:
-    """The trigger file's contents: an optional model id and/or the word `confirm`. Empty = the default model, no second read."""
+    """The trigger file's contents: an optional model id and/or the words `confirm` and `baseline`. Empty = the default model, the new reading, no second read."""
     tokens = (text or "").split()
-    models = [t for t in tokens if t != "confirm" and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
-    return (models[0] if models else None), "confirm" in tokens
+    models = [t for t in tokens if t not in ("confirm", "baseline") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
+    return (models[0] if models else None), "confirm" in tokens, "baseline" in tokens
 
 
 def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> list:
@@ -60,7 +65,7 @@ def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> l
         why = ["kind"] if not corpus.first_matches(props, row) and props and _would_commit(props[0], gated) else []
         why += [name for name, hit in (("wait-invented", i in fields["wait"]["invented"]), ("wait-wrong", i in fields["wait"]["wrong"]), ("room-invented", i in fields["callRoomInvented"])) if hit]
         if why:
-            out.append({"row": i, "want": row["acts"][0]["kind"], "read": [p["kind"] for p in props], "why": why,
+            out.append({"row": i, "want": row["acts"][0]["kind"], "read": [p["kind"] for p in props], "why": why, "harm": _harm([p["kind"] for p in props], why),
                         **({"wantRoom": row["acts"][0]["room"], "gotRoom": ((props[0].get("targets") or {}).get("room") if props else None)} if row["acts"][0].get("room") else {}),
                         **({"wantWait": row.get("wait"), "gotWait": next((p["wait"] for p in props if "wait" in p), None)} if any(w.startswith("wait") for w in why) else {})})
     return out
@@ -87,11 +92,11 @@ def gate_pass(changing: list, wrong_commits: int, p95_ms: float) -> bool:
     return bool(total and correct / total >= 0.98 and wrong_commits <= 1 and p95_ms <= 2000)
 
 
-async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool = False) -> dict:
+async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool = False, baseline: bool = False) -> dict:
     from core.database import ModelEndpoint, SessionLocal
     from src import reading_call as rc
-    from src import reading_confirm
-    from src.agent_loop import _HOUSE_ROOMS
+    from src import reading_baseline, reading_confirm
+    from src.agent_loop import _EXTRACTION_UNTRUSTED_FENCE, _HOUSE_ROOMS
     from src.endpoint_resolver import resolve_session_headers
     from src.settings import get_setting
     if call is None:
@@ -119,8 +124,11 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
     async def one(i: int, row: dict) -> None:
         async with sem:
             t0 = time.monotonic()
-            r = await rc.read(row["text"], call=call, roster=roster, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
-            if confirm and r["outcome"] == "read":
+            if baseline:  # today's gates on the same message, for comparison
+                r = await reading_baseline.read(row["text"], call=call, names=GREEK, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, fence=_EXTRACTION_UNTRUSTED_FENCE, url=url, model=model, headers=headers)
+            else:
+                r = await rc.read(row["text"], call=call, roster=roster, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
+            if confirm and not baseline and r["outcome"] == "read":
                 c = await reading_confirm.confirm(row["text"], r["proposals"], call=call, roster=roster, changing=rc.GAME_CHANGING, url=url, model=model, headers=headers)
                 r = {**r, "proposals": c["proposals"]}
                 confirms[0] += c["asked"]
@@ -161,7 +169,11 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
     n = len(rows)
     p95 = lat[min(n - 1, int(n * 0.95))] if n else 0.0
     rate = correct / n if n else 0.0
-    return {"model": model, "confirm": confirm, "confirmAsked": confirms[0], "confirmFailed": confirms[1], "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
+    moved = [i for i, row in enumerate(rows) if row["acts"][0]["kind"] in reading_baseline.MOVEMENT_KINDS]
+    wrong_rows = _wrong_commits(rows, [r["proposals"] for r, _ms in results], fields, corpus, gated)
+    return {"baseline": baseline, "movement": [sum(bool(corpus.first_matches(results[i][0]["proposals"], rows[i])) for i in moved), len(moved)],
+            "movementWrongCommits": sum(1 for w in wrong_rows if w["read"] and w["read"][0] in reading_baseline.MOVEMENT_KINDS),
+            "harm": {h: sum(1 for w in wrong_rows if w["harm"] == h) for h in ("high", "low")}, "model": model, "confirm": confirm, "confirmAsked": confirms[0], "confirmFailed": confirms[1], "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
             "p95Ms": round(p95), "byKind": by_kind, "fields": fields, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "wrongCommitRows": wrong_commits, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95)}
 
 
@@ -174,14 +186,14 @@ PARAPHRASE_RESULT = "reading-paraphrase-result.json"
 async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
     """Ops-file trigger (no admin login needed): when `<ops_dir>/reading-corpus-requested` exists, delete it, run the corpus inside this app and write `<ops_dir>/reading-corpus-result.json`
     (counts, outcomes, misses, latencies, verdict; no message text, no key). Returns True when it ran. Never raises."""
-    return await _serve(ops_dir, REQUEST_FLAG, RESULT_FILE, lambda model, conf: run(0, call=call, model_override=model, confirm=conf))
+    return await _serve(ops_dir, REQUEST_FLAG, RESULT_FILE, lambda model, conf, base: run(0, call=call, model_override=model, confirm=conf, baseline=base))
 
 
 async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
     """ORW-1300: one trigger, both answers (280 paid calls): the labelled corpus (the bar) and the 80 paraphrases (does wording matter). Writes `reading-paraphrase-result.json`."""
-    async def both(model, conf) -> dict:
-        corpus_ev = await run(0, call=call, model_override=model, confirm=conf)
-        return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows(), model_override=model, confirm=conf)}  # `pass` is the bar, read from the corpus alone
+    async def both(model, conf, base) -> dict:
+        corpus_ev = await run(0, call=call, model_override=model, confirm=conf, baseline=base)
+        return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows(), model_override=model, confirm=conf, baseline=base)}  # `pass` is the bar, read from the corpus alone
     return await _serve(ops_dir, PARAPHRASE_FLAG, PARAPHRASE_RESULT, both)
 
 
@@ -191,12 +203,12 @@ async def _serve(ops_dir: str, flag_name: str, result_name: str, work) -> bool:
         return False
     try:
         with open(flag, encoding="utf-8", errors="replace") as fh:
-            model, conf = parse_flag(fh.read(500))
+            model, conf, base = parse_flag(fh.read(500))
         os.remove(flag)  # consumed first: one request, one run
     except OSError:
         return False
     try:
-        ev = await work(model, conf)
+        ev = await work(model, conf, base)
     except Exception as e:  # failsoft-ok: the reason (class only) is the result
         ev = {"error": type(e).__name__}
     ev["finishedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

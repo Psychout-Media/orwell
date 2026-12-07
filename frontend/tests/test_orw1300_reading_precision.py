@@ -130,11 +130,11 @@ def test_bed_is_never_also_a_wait_and_a_wait_is_never_an_advance():
 def test_the_trigger_file_names_a_model_and_the_second_read():
     from src import reading_corpus_run as run_mod
 
-    assert run_mod.parse_flag("") == (None, False) and run_mod.parse_flag("\n") == (None, False)
-    assert run_mod.parse_flag("some-model-pro\n") == ("some-model-pro", False)
-    assert run_mod.parse_flag("confirm") == (None, True)
-    assert run_mod.parse_flag("vendor/model:v1 confirm") == ("vendor/model:v1", True)
-    assert run_mod.parse_flag("bad name!") == ("bad", False)
+    assert run_mod.parse_flag("") == (None, False, False) and run_mod.parse_flag("\n") == (None, False, False)
+    assert run_mod.parse_flag("some-model-pro\n") == ("some-model-pro", False, False)
+    assert run_mod.parse_flag("confirm") == (None, True, False)
+    assert run_mod.parse_flag("vendor/model:v1 confirm") == ("vendor/model:v1", True, False)
+    assert run_mod.parse_flag("bad name!") == ("bad", False, False)
 
 
 def test_a_move_with_no_room_is_a_miss_and_not_a_wrong_commit():
@@ -174,3 +174,18 @@ def test_only_a_confirmed_act_or_wait_stands():
     assert props[1]["wait"] == {"minutes": 5}  # the first reading is not changed in place
     quiet = asyncio.run(cf.confirm("hi", [props[2]], call=None, roster={}, changing=rc.GAME_CHANGING))
     assert quiet["asked"] is False
+
+
+def test_todays_gates_are_scored_like_a_reading_and_wrong_commits_are_split_by_harm():
+    import asyncio
+
+    from src import reading_baseline as base
+    from src import reading_corpus_run as run_mod
+
+    async def call(**k):
+        return [{"name": "moveTo", "arguments": {"room": "kitchen"}}]
+
+    got = asyncio.run(base.read("I walk to the kitchen.", call=call, names=["Alpha", "Bravo"], rooms=["kitchen", "living-room"], here="living-room", fence=""))
+    assert got["outcome"] == "read" and [p["kind"] for p in got["proposals"]] == ["move"] and got["proposals"][0]["targets"]["room"] == "kitchen"
+    assert run_mod.parse_flag("baseline") == (None, False, True)
+    assert run_mod._harm(["call-over"], ["kind"]) == "low" and run_mod._harm(["move"], ["kind"]) == "high" and run_mod._harm(["call-over"], ["wait-invented"]) == "high"
