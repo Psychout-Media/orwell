@@ -39,4 +39,16 @@ def test_the_sets_follow_the_settled_meanings():
     with open(os.path.join(os.path.dirname(__file__), "fixtures", "orw1289_reading_corpus.json"), encoding="utf-8") as fh:
         rows = json.load(fh)["rows"]
     assert {rows[i]["acts"][0]["kind"] for i in (6, 33, 54, 108, 125, 192)} == {"promise"}  # a vote pledge is a promise
-    assert {r["acts"][0]["kind"] for r in rcr.paraphrase_rows() if r["intent"] == "invite-along"} == {"call-over"}  # asking someone along is a call-over
+    assert {r["acts"][0]["kind"] for r in rcr.paraphrase_rows() if r["intent"] == "invite-along"} == {"invite-along"}  # its own intent: the player moving with a companion
+
+
+def test_an_invitation_along_is_earned_only_by_naming_who_goes_where():
+    ok = rcr._corpus().first_matches
+    row = {"acts": [{"kind": "invite-along", "room": "kitchen"}]}
+    who, there = {"ids": ["npc:1"], "room": "kitchen"}, {"ids": [], "room": "kitchen"}
+    assert ok([{"kind": "call-over", "targets": who}], row)
+    assert ok([{"kind": "move", "targets": who}], row)
+    assert ok([{"kind": "move", "targets": there}, {"kind": "call-over", "targets": {"ids": ["npc:1"], "room": None}}], row)
+    assert not ok([{"kind": "move", "targets": there}], row)  # nobody comes along
+    assert not ok([{"kind": "call-over", "targets": {"ids": ["npc:1"], "room": None}}], row)  # called to where the player is
+    assert not ok([{"kind": "pitch", "targets": who}], row)
