@@ -61,20 +61,6 @@ describe("ORW-1280 the walk cost", () => {
     expect(minuteOf(sess) - before).toBe(2);
   });
 
-  it("a nap bills the walk to bed on top of the slept span", async () => {
-    const { sess, me } = await turn(73, "w-c");
-    sess.live.premiereEntrance = undefined; sess.inPremiere = () => false;
-    sess.live.nightDepth = 9; sess.live.timeOfDay = "morning";
-    sess.setNapEnabled?.(true); sess.napEnabled = true;
-    const before = minuteOf(sess);
-    const v = sess.nap({ hours: 1 });
-    expect(v.ok, JSON.stringify(v)).toBe(true);
-    const walked = walkMinutes("living-room", sess.presence.get(me));
-    expect(walked).toBeGreaterThan(0);
-    expect(v.slept).toBe(1);
-    expect(minuteOf(sess) - before).toBe(60 + walked);
-  });
-
   it("a houseguest called from four rooms away takes 8 minutes: not there after one 5-minute message, there after two", async () => {
     const { mcp, sess, me, npc, put } = await turn(74, "w-d");
     put(me, "backyard"); put(npc, "bedroom-a");

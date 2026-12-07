@@ -9449,7 +9449,7 @@ export class GameSessionAdapter implements GameSession {
 
   /**
    * ORW-1280: the player walked from `from` to `dest`: the clock moves `walkMinutes` (2 per room walked through) in a game a person is playing, and the minutes join what this opted-in message cost (`settleWorld`).
-   * A search bills its own legs; a production gather and the walk to the night's sleep are inside the event's and the sleep's own time. No rng.
+   * A search bills its own legs; a production gather and the walk to bed (a nap or the night) are inside the event's and the sleep's own time. No rng.
    */
   private billWalk(from: Room | null, dest: Room): void {
     const live = this.live;
@@ -21312,6 +21312,7 @@ export class GameSessionAdapter implements GameSession {
     if (napClamp) this.noteInputRefusal("nap-clamped");
     return remember(this.inOneCommit(() => {
       const me = PLAYER;
+      const startHour = live.nightDepth ?? WAKE_HOUR;
       const eveningStart = CLOCK.phaseStartsHour.evening;
       // The player goes to their own bedroom (the HOH room when they hold the crown), unless they are already in one.
       const here = this.presence!.get(me) ?? null;
@@ -21328,16 +21329,13 @@ export class GameSessionAdapter implements GameSession {
         (this.presenceTenure ??= new Map()).set(me, 0);
       }
       this.sendOccupancy = null; // the player changed rooms: the frozen send-time roster is stale
-      this.billWalk(here, dest); // ORW-1280: the walk to the bed is on top of the slept span
-      const startHour = live.nightDepth ?? WAKE_HOUR;
       const awake = this.awakeNow();
       const inRoom = [...this.presence!].filter(([id, where]) => id !== me && where === dest && (!awake || awake.has(id))).map(([id]) => id).sort();
       // Sleep the span in 0.1h clock steps: cut at the evening, woken on the dot by a scheduled event coming due.
       const want = Math.min(hours, eveningStart - startHour);
       let slept = 0;
       let wokenBy: "event" | "evening" | undefined;
-      if (milestoneDueOf(live) && startHour < eveningStart - 1e-6) wokenBy = "event"; // ORW-1280: the walk itself reached the event's time
-      while (wokenBy === undefined && slept + 1e-9 < want) {
+      while (slept + 1e-9 < want) {
         // Clamp the step to the exact time left before a scheduled event (same night-gate rule as milestoneDue), so the wake lands ON the dot and no time past it counts as slept.
         const untilEvent = hoursUntilDue(live);
         const step = Math.min(NAP.clockStepHours, want - slept, untilEvent !== null && untilEvent > 1e-9 ? untilEvent : Infinity);
