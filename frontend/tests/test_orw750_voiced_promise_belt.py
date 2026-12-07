@@ -57,7 +57,7 @@ def _drive(monkeypatch, *, scene=SCENE, extraction=EXTRACT, engine_accepts=True,
         pr = k.get("promise")
         if engine_accepts and isinstance(pr, dict):  # the engine validates, then writes the open-ledger entry (and rolls sincerity itself)
             engine["ledger"].append({"id": f"ol:{len(engine['ledger']) + 1}", "text": content, "speaker": pr["from"], "parties": [pr["from"], "player"],
-                                     "kind": "promise", **({"about": pr["subject"]} if pr.get("subject") else {})})
+                                     "kind": "promise", **({"about": pr["subject"]} if pr.get("subject") and pr["subject"] != "player" else {})})
         return {"eventId": "evt:1"}
 
     async def fake_advance(*a, **k):
@@ -124,6 +124,21 @@ def test_a_promise_to_the_player_carries_no_subject_and_no_sincerity(monkeypatch
     assert engine["calls"][0]["promise"] == {"what": "no-nominate", "from": "npc:3"}
     assert "sincerity" not in json.dumps(engine["calls"]), "the engine rolls sincerity; the belt never authors it"
     assert belts.count("auto-promise") == 1
+
+
+@pytest.mark.parametrize("about,subject", [("npc:2", "npc:2"), ("player", "player")])
+def test_a_voiced_vow_to_vote_someone_out_is_recorded_with_who_is_to_go(monkeypatch, about, subject):
+    """ORW-1534."""
+    engine, belts, _ = _drive(monkeypatch, extraction='{"promises":[{"by":"npc:1","about":"%s","kind":"evict","line":"I am voting them out, you have my word."}]}' % about)
+    assert engine["calls"][0]["promise"] == {"what": "evict-vote", "from": "npc:1", "subject": subject}
+    assert belts.count("auto-promise") == 1
+
+
+def test_a_vow_to_keep_mislabelled_as_a_vow_out_is_dropped():
+    from src import agent_loop as al
+
+    items = [{"by": "npc:1", "about": "npc:2", "kind": "evict", "line": "I will not vote them out."}]
+    assert al._validate_voiced_promises(items, {"npc:1", "npc:2"}, set(), None) == []
 
 
 def test_an_engine_refusal_records_nothing_and_is_not_counted(monkeypatch):

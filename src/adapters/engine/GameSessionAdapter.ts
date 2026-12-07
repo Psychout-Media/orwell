@@ -2616,8 +2616,28 @@ export class GameSessionAdapter implements GameSession {
   assuranceBindFor(voter: EntityId, fn: readonly [EntityId, EntityId]): EntityId | undefined {
     if (!this.assurancePullEnabled || voter === PLAYER || !this.live || this.live.playedGame !== true || voter === this.live.hoh || fn.includes(voter) || !this.livingIds().includes(voter)) return undefined;
     if (!fn.every((n) => this.livingIds().includes(n))) return undefined;
-    const bound = fn.filter((n) => { const r = this.assuranceVoteRead(n, voter); return !!r && r.pulled && r.kept && (this.live!.assurances?.items ?? []).some((a) => a.status === "open" && a.from === voter && a.to === n && (a.kind === "vote" || a.kind === "safe") && a.sincerity >= ASSURANCE.sincereAt); });
-    return bound.length === 1 ? bound[0] : undefined;
+    const kept = fn.filter((n) => { const r = this.assuranceVoteRead(n, voter); return !!r && r.pulled && r.kept && (this.live!.assurances?.items ?? []).some((a) => a.status === "open" && a.from === voter && a.to === n && (a.kind === "vote" || a.kind === "safe") && a.sincerity >= ASSURANCE.sincereAt); });
+    // ORW-1534: a vow to vote one nominee out, kept, spares the other. Two promises that disagree bind nothing: the voter's own read decides.
+    const bound = new Set<EntityId>([...kept, ...this.keptEvictVows(voter, fn).map((out) => (fn[0] === out ? fn[1] : fn[0]))]);
+    return bound.size === 1 ? [...bound][0] : undefined;
+  }
+  /**
+   * ORW-1534: the nominees `voter` vowed this week to vote OUT and will. The same keep-or-break call as a vow to keep (ORW-723): the voter's own loyalty and honesty and their bond with the one they told,
+   * weighed against their bond with the one they vowed to send out, on the entry's own keyed roll (stable across reads, never the shared rng). A broken one is judged and folded at the ballot, sealed.
+   */
+  private keptEvictVows(voter: EntityId, fn: readonly [EntityId, EntityId]): EntityId[] {
+    if (!this.promiseTermsLive) return [];
+    const { loyalty, honesty } = this.assuranceTraitsOf(voter);
+    const out: EntityId[] = [];
+    for (const e of this.openLedger.entries) {
+      const t = e.status === "open" ? e.term : undefined;
+      if (!t || t.what !== "evict-vote" || t.by !== voter || t.week !== this.live!.week) continue;
+      const against = termSubject(t) as EntityId;
+      if (!fn.includes(against)) continue;
+      const pull = assurancePull({ loyalty, honesty, bond: this.rel.bondStrength(voter, t.to as EntityId), threat: this.rel.bondStrength(voter, against) });
+      if (pullKeeps(pull, new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:evict-vow:${e.id}`)).next())) out.push(against);
+    }
+    return out;
   }
   /**
    * ORW-723 (Ryne 2026-11-19: "Depends on the person. For sure."): a vote promise's pull comes from the voter's own traits and bond, not a fixed weight. Loyal, honest, bonded houseguests usually keep it and
@@ -26282,9 +26302,9 @@ export class GameSessionAdapter implements GameSession {
     if (req.window !== undefined && window === undefined) return { accepted: false, reason: "bad-shape" };
     const term: PromiseTerm = { by: req.by, to: req.to, what: req.what as PromiseWhat, ...(req.subject ? { subject: req.subject } : {}), ...(window ? { window } : {}), week: this.live.week };
     if (typeof req.by !== "string" || typeof req.to !== "string" || req.by === req.to || !termIdsKnown(term, isKnown)) return { accepted: false, reason: "bad-speaker" };
-    // ORW-1532: a vote-out pledge is the player's, names who is to go, and said again (to the same one, about the same one, the same week) is the same pledge: never a second fold at the ballot.
+    // ORW-1532 / ORW-1534: a vote-out pledge (the player's, or a houseguest's own vow) names who is to go, never the speaker; said again (to the same one, about the same one, the same week) it is the same pledge.
     if (term.what === "evict-vote") {
-      if (term.by !== OPEN_LEDGER_PLAYER || !term.subject || term.subject === OPEN_LEDGER_PLAYER) return { accepted: false, reason: "bad-shape" };
+      if (!term.subject || term.subject === term.by) return { accepted: false, reason: "bad-shape" };
       const standing = this.openLedger.entries.find((e) => e.status === "open" && e.term?.what === "evict-vote" && e.term.by === term.by && e.term.to === term.to && e.term.subject === term.subject && e.term.week === term.week);
       if (standing) return { accepted: true, duplicate: true, entryId: standing.id };
     }
