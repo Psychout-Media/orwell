@@ -6554,6 +6554,26 @@ async def do_ask_to_talk_alone(content: str, owner: Optional[str] = None) -> Dic
         return {"error": f"engine error: {e}", "exit_code": 1}
 
 
+async def do_ask_for_privacy(content: str, owner: Optional[str] = None) -> Dict:
+    """ORW-1523 - the player asks whoever walked in for some privacy. The ENGINE decides each answer; we forward {npcIds} and return its Vault-free {outcome, answers}."""
+    from src import orwell_engine
+    try:
+        args = _parse_tool_args(content)
+    except ValueError:
+        return {"error": "Invalid JSON arguments", "exit_code": 1}
+    ids = args.get("npcIds") or args.get("npc_ids")
+    if ids is not None and not (isinstance(ids, list) and all(isinstance(i, str) for i in ids)):
+        return {"error": "npcIds must be a list of houseguest ids when given", "exit_code": 1}
+    try:
+        res = await orwell_engine.ask_for_privacy(ids, user=owner)
+        if res is None:
+            return {"output": json.dumps({"outcome": None, "note": "no game is being played"}), "exit_code": 0}
+        await _refresh_after_model_progression(owner, res)
+        return {"output": json.dumps(res, indent=2), "exit_code": 0}
+    except Exception as e:
+        return {"error": f"engine error: {e}", "exit_code": 1}
+
+
 async def do_accuse_tie(content: str, owner: Optional[str] = None) -> Dict:
     """Feature 0095 — the player accuses two houseguests of a PRE-SHOW tie. The ENGINE checks whether
     a real connection exists — never invented or confirmed here — and a miss must stay

@@ -72,6 +72,7 @@ TOOL_TAGS = {"bash", "python", "web_search", "web_fetch", "read_file", "write_fi
              "callInFavor",
              # ORW-727b: a private word with a houseguest, or asking one to come over (engine-decided).
              "askToTalkAlone",
+             "askForPrivacy",  # ORW-1523
              "premiereIntros", "markHouseguestMet",
              "seasonRecap", "seasonRetrospective", "npcVoice",
              # #1800 / #1793: the player's OWN Diary-Room record (receipts mirror + per-houseguest dossier).
@@ -132,6 +133,7 @@ GAME_TOOL_KEEP = frozenset({
     "callInFavor",
     # ORW-727b: a private word with a houseguest, or asking one to come over (engine-decided).
     "askToTalkAlone",
+    "askForPrivacy",  # ORW-1523
     # B64/0049: the Vault-free presence read (lingering play has engine ground truth).
     "whereabouts",
     # L21/L24: the player walks where they choose; the engine never auto-relocates a person.
@@ -175,7 +177,7 @@ GAME_TOOL_KEEP = frozenset({
 # socialRead, the recaps, npcVoice and the rest) stay until a test shows the narrator does not need them. Casting tools (createCharacter, updateCasting) are TC-3.13 and are not in this set.
 NARRATOR_STATE_CHANGING_TOOLS = frozenset({
     "advanceGame", "submitDecision", "runCompetition", "recordInteraction", "surfaceInformationTo", "moveTo", "searchForHouseguest", "markHouseguestMet",
-    "makeDeal", "confide", "formAlliance", "joinAlliance", "exposeSecret", "tradeSecret", "askToTalkAlone", "callInFavor", "confront", "accuseTie",
+    "makeDeal", "confide", "formAlliance", "joinAlliance", "exposeSecret", "tradeSecret", "askToTalkAlone", "askForPrivacy", "callInFavor", "confront", "accuseTie",
     "turnIn", "nap", "diaryRoom", "askJuror", "requestSelfEviction",
 })
 

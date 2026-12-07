@@ -84,15 +84,21 @@ describe("ORW-1167 case A: 'go somewhere alone' (no one named) takes the player 
 });
 
 describe("ORW-1167 case B: a held one-to-one gets no third person in the brief", () => {
-  it("the private-talk brief forbids anyone walking in, interrupting or overhearing, with no exception for 'an interruption the story shows'", () => {
+  it("the private-talk brief keeps the narrator from writing anyone in: only who the engine lists is there (ORW-1523: the room is not locked)", () => {
     const { s, with: [val] } = inCompany(1);
     s.noteConversationPartners([val as never]);
     expect(s.whereabouts()!.privateTalk?.with.id).toBe(val);
     const brief = renderGameContext(s.getGameState() as never);
-    expect(brief).toContain("PRIVATE TALK (engine truth)");
     expect(brief).not.toMatch(/interruption the story shows/);
-    expect(brief).toMatch(/nobody else walks in, comes over, interrupts, overhears/);
-    expect(brief).toMatch(/only the two of you are in earshot/);
+    const joined = s.whereabouts()!.privateTalk!.others ?? []; // ORW-1523: whoever the engine has walked in is named; nobody else may be written in
+    if (joined.length === 0) {
+      expect(brief).toContain("PRIVATE TALK (engine truth)");
+      expect(brief).toMatch(/nobody else is in earshot right now/);
+      expect(brief).toMatch(/write nobody else into the room unless the With-you list names them/);
+    } else {
+      expect(brief).toContain("PRIVATE TALK, JOINED (engine truth)");
+      for (const o of joined) expect(brief).toContain(o.name);
+    }
   });
   it("a private ask for one houseguest commits the lock the brief describes", () => {
     const { s, with: [val] } = inCompany(2);

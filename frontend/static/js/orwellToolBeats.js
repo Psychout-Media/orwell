@@ -65,6 +65,7 @@ export const ORWELL_TOOL_BEATS = {
   'callInFavor': '🤝 Calling in a favor',
   // ORW-727b: a private word with a houseguest, or asking one to come over.
   'askToTalkAlone': '🤫 Asking for a private word',
+  'askForPrivacy': '🤫 Asking for a moment',
   'accuseTie': '🔍 Calling out a tie',
   // 0075: the player presses an ally to open up; the engine decides the disclosure.
   'confide': '🤫 Confiding',

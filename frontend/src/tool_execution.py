@@ -1179,7 +1179,7 @@ async def execute_tool_block(
         do_social_initiatives, do_diary_room, do_make_deal, do_confide, do_ask_juror, do_whereabouts, do_move_to, do_search_for_houseguest,
         do_form_alliance, do_join_alliance,
         do_expose_secret, do_trade_secret,
-        do_confront, do_accuse_tie, do_call_in_favor, do_ask_to_talk_alone,
+        do_confront, do_accuse_tie, do_call_in_favor, do_ask_to_talk_alone, do_ask_for_privacy,
         do_premiere_intros, do_mark_houseguest_met,
         do_season_recap, do_season_retrospective, do_player_receipts, do_player_dossier, do_daily_recap, do_world_snapshot_view, do_npc_voice,
         do_app_api,
@@ -1648,6 +1648,9 @@ async def execute_tool_block(
     elif tool == "askToTalkAlone":
         desc = "askToTalkAlone"
         result = await do_ask_to_talk_alone(content, owner=owner)
+    elif tool == "askForPrivacy":
+        desc = "askForPrivacy"
+        result = await do_ask_for_privacy(content, owner=owner)
     elif tool == "confront":
         desc = "confront"
         result = await do_confront(content, owner=owner)

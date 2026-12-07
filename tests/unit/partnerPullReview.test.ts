@@ -58,7 +58,6 @@ describe("M1: production sends the partner away, the talk and the tether end, an
     const f2 = facts(sess, "m2");
     expect(f2.mustVoice.find((m: any) => m.id === a)).toMatchObject({ kind: "departure", wasPartner: true });
     expect(sess.live.talkHold, "the private talk ended with the call").toBeUndefined();
-    expect(sess.privateTalkRoom(), "nothing stays locked").toBeUndefined();
     expect(sess.convoTether.has(a), "the tether ended").toBe(false);
     sess.live.diaryCalls.away = undefined; // the call is over: they are back in the room
     await mcp.callTool("noteMessage", { messageId: "m3", worldFirst: true });

@@ -1,0 +1,74 @@
+/**
+ * ORW-1523 (Ryne, 2026-12-06: "I think a house guest could walk in, but... whoever was a part of the private conversation, I think could easily... Do you mind coming back in 5-10 minutes?"). A private talk is not locked:
+ * anyone may walk in, a nosy houseguest more often; either person in the talk can ask the one who walked in for some privacy, and that one decides from who they are and how they feel about the asker.
+ * Pure: no state, no rng, no I/O. The caller supplies the sheet reads and a keyed jitter from a side stream; nothing here is ever shown to the player.
+ */
+import { clamp01 } from "../domain/num";
+import { REASONS } from "./agendaConstants";
+
+export const TALK_WALK_IN = {
+  /** Game hours between one nosy houseguest's chances to drift in on a talk they notice (the clock, never a count of messages). */
+  slotHours: 0.25,
+  /** Game hours after a talk begins in which the house's own movement seats nobody beside the two (less than one message of game time). */
+  arriveHours: 0.05,
+  /** Game hours a houseguest who gave the talk some room stays away before they may come back. */
+  backAfterHours: 0.5,
+  /** The chance per slot: a floor anyone has, what nosiness adds (squared, so the nosy stand out), and what feeling threatened by the two adds. */
+  driftFloor: 0.02,
+  driftNosy: 0.4,
+  driftThreat: 0.15,
+  /** The width of the keyed jitter that separates near ties. */
+  jitter: 0.08,
+  /** The partner speaks up when their wish for privacy clears this. */
+  partnerAsksAt: 0.3,
+} as const;
+
+/** How much each archetype wants to know what is going on (0..1). */
+const NOSY_BY_ARCHETYPE: Readonly<Record<string, number>> = {
+  "comp-beast": 0.25, mastermind: 0.85, "social-butterfly": 0.9, floater: 0.55, villain: 0.75, underdog: 0.4,
+  flirt: 0.55, loyalist: 0.3, wildcard: 0.65, analyst: 0.8, hothead: 0.45, peacemaker: 0.2,
+};
+const NOSY_BY_STYLE: Readonly<Record<string, number>> = { aggressive: 0, social: 0.1, strategic: 0.1, "under-the-radar": 0.05, emotional: -0.05, loyal: -0.1 };
+
+export function nosinessOf(archetype: string | undefined, strategyStyle: string | undefined): number {
+  return clamp01((NOSY_BY_ARCHETYPE[archetype ?? ""] ?? 0.5) + (NOSY_BY_STYLE[strategyStyle ?? ""] ?? 0));
+}
+
+/** How openly this person acts (the same candor the mood-cause telling uses): a candid one stays and says so, a closed one pretends to go. */
+export function candorOf(archetype: string | undefined, strategyStyle: string | undefined): number {
+  return clamp01((REASONS.candorByArchetype[archetype ?? ""] ?? 0.5) + (REASONS.candorByStyle[strategyStyle ?? ""] ?? 0));
+}
+
+/** The chance, per time slot, that a houseguest who can notice the talk drifts into it. `threat` is the larger threat they feel from either of the two. */
+export function talkDriftChance(nosiness: number, threat: number): number {
+  const n = clamp01(nosiness);
+  return TALK_WALK_IN.driftFloor + TALK_WALK_IN.driftNosy * n * n + TALK_WALK_IN.driftThreat * Math.max(0, clamp01(threat) - 0.5);
+}
+
+export interface PrivacySheet {
+  nosiness: number;
+  candor: number;
+  /** How the one who walked in feels about the one asking them, 0..1. */
+  affinityToAsker: number;
+  /** How much of a threat they find the one asking, 0..1. */
+  threatFromAsker: number;
+}
+
+/** `leaves`: gives them the room. `lingers`: stays and hears. `listens`: seems to go, and listens from next door. */
+export type PrivacyAnswer = "leaves" | "lingers" | "listens";
+
+export function privacyAnswer(s: PrivacySheet, jitter = 0): PrivacyAnswer {
+  const n = clamp01(s.nosiness), c = clamp01(s.candor), a = clamp01(s.affinityToAsker), t = clamp01(s.threatFromAsker);
+  const hostility = Math.max(0, 0.5 - a) * 2;
+  const leaves = 0.75 + 0.4 * (a - 0.5) - 0.35 * n + jitter;
+  const lingers = 0.1 + 0.45 * n * c + 0.7 * hostility + 0.2 * c;
+  const listens = 0.1 + 0.85 * n * (1 - c) + 0.2 * t + 0.2 * hostility;
+  if (leaves >= lingers && leaves >= listens) return "leaves";
+  return lingers >= listens ? "lingers" : "listens";
+}
+
+/** Does the houseguest in the talk speak up themselves? A closed person, or one wary of who walked in, does; one who is open or likes them does not. */
+export function partnerAsksForPrivacy(partner: { candor: number; affinityToWalkIn: number; affinityToPlayer: number }, jitter = 0): boolean {
+  const wish = 0.6 * (1 - clamp01(partner.candor)) + 0.8 * (0.5 - clamp01(partner.affinityToWalkIn)) + 0.3 * (clamp01(partner.affinityToPlayer) - 0.5) + jitter;
+  return wish > TALK_WALK_IN.partnerAsksAt;
+}

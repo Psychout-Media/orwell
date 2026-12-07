@@ -94,16 +94,11 @@ describe("ORW-1357 the prompt states one snapshot", () => {
     d.s.joinConversation({ messageId: "f4" });
     expect(itemOf(d.s)).toContain("The player drifts over to where the others are, at the patio end.");
     expect(itemOf(d.s)).not.toContain("walks over");
-    // asleep, and the called person (not their talk partner) in the private-talk line
+    // asleep
     const e = scene([["P", "poolside"], [1, "poolside"], [2, "workout"], [3, "workout"], [4, "workout"], [5, "workout"], [6, "workout"]]);
     (e.s as unknown as { awakeNow(): Set<EntityId> | null }).awakeNow = () => new Set(idsOf(e.s).filter((id) => id !== idsOf(e.s)[1]));
     e.s.joinConversation({ messageId: "f5", addressed: idsOf(e.s)[1]! });
     expect(itemOf(e.s)).toContain(`${e.names[1]!} is asleep and does not stir.`);
-    const f = scene([["P", "poolside"], [1, "poolside"], [2, "workout"], [3, "workout"], [4, "workout"], [5, "workout"], [6, "workout"]]);
-    (f.s as unknown as Priv).live.talkHold = { npc: idsOf(f.s)[0]!, room: "backyard", until: 1e9, private: true };
-    f.s.joinConversation({ messageId: "f6", addressed: idsOf(f.s)[1]! });
-    expect(itemOf(f.s)).toContain(`${f.names[1]!} is in a private talk and does not look up.`);
-    expect(itemOf(f.s)).not.toContain(f.names[0]!);
   });
 
   it("rule F: the item is handed over exactly once, even on a later turn that carries a vote or ceremony beat (no new announcement)", () => {
