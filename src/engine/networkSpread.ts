@@ -76,12 +76,8 @@ export function rolesFromGraph(graph: HouseGraph, tie: (a: EntityId, b: EntityId
     if (members.includes(id)) return true;
     return members.filter((m) => tie(id, m) >= HOUSE_GRAPH.tieThreshold).length >= HOUSE_GRAPH.brokerMinLinks;
   };
-  const brokers = new Map<EntityId, boolean>();
-  const isBroker = (id: EntityId): boolean => {
-    let b = brokers.get(id);
-    if (b === undefined) { b = groups.filter((_, g) => tiedInto(id, g)).length >= 2; brokers.set(id, b); }
-    return b;
-  };
+  // ORW-889: no memo. A value kept from whenever it was first asked cannot be rebuilt after a restart (the ties are live reads).
+  const isBroker = (id: EntityId): boolean => groups.filter((_, g) => tiedInto(id, g)).length >= 2;
   const structured = groups.length > 0; // an untied house has no loners worth the name: everyone is outside every group
   const loners = new Set(structured ? graph.loners : []);
   return { cliquesOf: (id) => memberOf.get(id) ?? [], tiedInto, isBroker, isLoner: (id) => loners.has(id), tie };

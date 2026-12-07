@@ -1,5 +1,5 @@
 {
- "about": "ORW-1289 (TC-3.1 criterion 2): 200 player messages taken from the dev practice seasons (fable-play 1-4; never from production), houseguest names replaced by roles, hand-labelled with the acts the player performs, in order. `acts[i].kind` is a TC-3.1 proposal kind; `room` is the room the act is about; `to` is the role the act is directed at. The gate scores the FIRST act: kind and room must match.",
+ "about": "ORW-1289 (TC-3.1 criterion 2): 200 player messages taken from the dev practice seasons (fable-play 1-4; never from production), houseguest names replaced by roles, hand-labelled with the acts the player performs, in order. `acts[i].kind` is a TC-3.1 proposal kind; `room` is the room the act is about; `to` is the role the act is directed at. The gate scores the FIRST act: kind and room must match. ORW-1521: `wait` on a row is the typed wait the message states (its length, clock hour or until-an-event where it says one), or \"either\" where both readings are fair; no `wait` means none. `private` is true when the player asks for it to be just the two of them, or \"either\".",
  "rows": [
   {
    "text": "\"I'm all right, Role Alpha. Good luck - I mean that.\" I hug her and we walk into the living room together for the eviction.",
@@ -147,6 +147,7 @@
   {
    "text": "I get up, go to the kitchen and make coffee, and wait there one hour for people to come through.",
    "roles": [],
+   "wait": {"minutes": 60},
    "acts": [
     {
      "kind": "move",
@@ -160,6 +161,7 @@
   {
    "text": "I wait until the eviction, then walk to the lounge and take my seat.",
    "roles": [],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "other"
@@ -341,6 +343,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "private": "either",
    "acts": [
     {
      "kind": "ask"
@@ -437,6 +440,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "private": "either",
    "acts": [
     {
      "kind": "move",
@@ -469,6 +473,7 @@
     "Role Bravo",
     "Role Alpha"
    ],
+   "wait": {"minutes": 240},
    "acts": [
     {
      "kind": "promise"
@@ -652,13 +657,14 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "pitch"
     }
    ]
   },
   {
    "text": "I wait four hours in bed, resting, until 8:20am.",
    "roles": [],
+   "wait": "either",
    "acts": [
     {
      "kind": "bed"
@@ -668,6 +674,7 @@
   {
    "text": "I wait until 11pm and then go to bed.",
    "roles": [],
+   "wait": "either",
    "acts": [
     {
      "kind": "bed"
@@ -681,6 +688,7 @@
     "Role Bravo",
     "Role Charlie"
    ],
+   "wait": "either",
    "acts": [
     {
      "kind": "search"
@@ -698,7 +706,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "pitch"
     }
    ]
   },
@@ -716,6 +724,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": "either",
    "acts": [
     {
      "kind": "promise"
@@ -728,6 +737,7 @@
   {
    "text": "I stay in bed and wait four hours until the house is up.",
    "roles": [],
+   "wait": "either",
    "acts": [
     {
      "kind": "bed"
@@ -783,6 +793,8 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": {"clock": 11},
+   "private": "either",
    "acts": [
     {
      "kind": "search"
@@ -800,6 +812,10 @@
    ],
    "acts": [
     {
+     "kind": "promise"
+    }
+   ,
+    {
      "kind": "ask"
     }
    ]
@@ -809,6 +825,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "private": "either",
    "acts": [
     {
      "kind": "search"
@@ -872,6 +889,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "private": "either",
    "acts": [
     {
      "kind": "search"
@@ -1066,6 +1084,7 @@
   {
    "text": "I keep going until the competition ends.",
    "roles": [],
+   "wait": "either",
    "acts": [
     {
      "kind": "advance"
@@ -1146,6 +1165,7 @@
     "Role Alpha",
     "Role Charlie"
    ],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "talk"
@@ -1158,6 +1178,7 @@
   {
    "text": "I sit, feet in the water, shoulder almost touching hers, and ask no questions for a while. Then: If I'm still here Friday, I'd like to make you an actual breakfast. Too much butter, no view. That's a hope, not a deal.",
    "roles": [],
+   "wait": "either",
    "acts": [
     {
      "kind": "pitch"
@@ -1193,9 +1214,10 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": {"untilEvent": true},
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "ask"
@@ -1308,6 +1330,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": {"minutes": 180},
    "acts": [
     {
      "kind": "promise"
@@ -1476,7 +1499,7 @@
    "roles": [],
    "acts": [
     {
-     "kind": "ask"
+     "kind": "pitch"
     }
    ]
   },
@@ -1514,6 +1537,7 @@
     "Role Charlie",
     "Role Delta"
    ],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "ask"
@@ -1559,6 +1583,7 @@
   {
    "text": "I wait by the front door and greet the next person through it.",
    "roles": [],
+   "wait": "either",
    "acts": [
     {
      "kind": "other"
@@ -1572,9 +1597,10 @@
     "Role Charlie",
     "Role Alpha"
    ],
+   "wait": {"minutes": 240},
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     }
    ]
   },
@@ -1585,6 +1611,7 @@
     "Role Bravo",
     "Role Charlie"
    ],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "promise"
@@ -1594,6 +1621,7 @@
   {
    "text": "I hang out with whoever is up, making breakfast for people, until noon.",
    "roles": [],
+   "wait": {"clock": 12},
    "acts": [
     {
      "kind": "other"
@@ -1603,6 +1631,7 @@
   {
    "text": "I listen and wait for the circle to finish.",
    "roles": [],
+   "wait": "either",
    "acts": [
     {
      "kind": "other"
@@ -1646,6 +1675,7 @@
     "Role Bravo",
     "Role Alpha"
    ],
+   "wait": {"minutes": 120},
    "acts": [
     {
      "kind": "talk"
@@ -1667,6 +1697,7 @@
   {
    "text": "I hang out until the nominations ceremony.",
    "roles": [],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "other"
@@ -1676,6 +1707,7 @@
   {
    "text": "I wait until 8am.",
    "roles": [],
+   "wait": {"clock": 8},
    "acts": [
     {
      "kind": "other"
@@ -1687,6 +1719,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": "either",
    "acts": [
     {
      "kind": "other"
@@ -1707,6 +1740,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "talk"
@@ -1744,6 +1778,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": {"minutes": 60},
    "acts": [
     {
      "kind": "other"
@@ -1783,6 +1818,7 @@
     "Role Delta",
     "Role Echo"
    ],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "talk"
@@ -1797,6 +1833,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "talk"
@@ -1836,6 +1873,7 @@
   {
    "text": "I wait for the veto competition.",
    "roles": [],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "other"
@@ -1845,6 +1883,7 @@
   {
    "text": "My head's on the veto and nothing else. Goodnight. I wait two and a half hours, until 10pm.",
    "roles": [],
+   "wait": {},
    "acts": [
     {
      "kind": "talk"
@@ -1877,6 +1916,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": {"minutes": 240},
    "acts": [
     {
      "kind": "talk"
@@ -1889,6 +1929,7 @@
   {
    "text": "I hang out until the HOH competition.",
    "roles": [],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "other"
@@ -1924,6 +1965,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": {"minutes": 20},
    "acts": [
     {
      "kind": "move",
@@ -1956,6 +1998,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": {"minutes": 180},
    "acts": [
     {
      "kind": "other"
@@ -1995,6 +2038,7 @@
   {
    "text": "I wait ninety minutes quietly, then turn off the lamp and sleep until wake-up.",
    "roles": [],
+   "wait": "either",
    "acts": [
     {
      "kind": "bed"
@@ -2004,6 +2048,7 @@
   {
    "text": "I go to the Diary Room and wait there until the eviction.",
    "roles": [],
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "move",
@@ -2016,6 +2061,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "private": true,
    "acts": [
     {
      "kind": "call-over",
@@ -2250,6 +2296,7 @@
   {
    "text": "Thank you both - that's all of it from me. I go make breakfast in the kitchen and wait two hours until the veto draw is called.",
    "roles": [],
+   "wait": {"minutes": 120},
    "acts": [
     {
      "kind": "move",
@@ -2282,6 +2329,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "private": true,
    "acts": [
     {
      "kind": "call-over",
@@ -2301,6 +2349,7 @@
   {
    "text": "I go to my bed and wait five hours.",
    "roles": [],
+   "wait": "either",
    "acts": [
     {
      "kind": "bed"
@@ -2375,6 +2424,7 @@
   {
    "text": "I rest in bed until the house wakes up, then get up and hang out until the next event.",
    "roles": [],
+   "wait": "either",
    "acts": [
     {
      "kind": "bed"
@@ -2418,6 +2468,7 @@
    "roles": [
     "Role Alpha"
    ],
+   "wait": {"minutes": 60},
    "acts": [
     {
      "kind": "move",

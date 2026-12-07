@@ -22,8 +22,8 @@ describe("ORW-1451: who witnessed a hang-out observed event", () => {
           if (!SEEN.test(e.content)) continue;
           checked++;
           expect(e.hidden, "the player saw it: not secret").toBe(false);
-          // The premise the Coordinator asked to guard (12-05): an observed sighting is content-free and has NO pair fold (its type is not a scene-fold kind and it carries no interactionKind), so the extra
-          // witnesses cannot stop a pair fold from running or turn the pair into bystanders. If a fold is ever added for these events, it must read the pair from the event, not from the witness count.
+          // The premise the Coordinator asked to guard (12-05): the recorded sighting itself is content-free and folds nothing from the record (its type is not a scene-fold kind and it carries no interactionKind), so the extra
+          // witnesses cannot turn the pair into bystanders. ORW-889 folds the watched pair at the hang-out itself, from the two it saw, never from the witness set.
           expect(SCENE_FOLDS.has(e.type), `observed sighting type ${e.type} has no scene fold`).toBe(false);
           expect((e as { interactionKind?: string }).interactionKind, "no interaction kind: nothing folds").toBeUndefined();
           expect(e.witnessSet).toContain(PLAYER);

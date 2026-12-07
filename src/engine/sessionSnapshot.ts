@@ -28,6 +28,7 @@ import type { PersistedCanon } from "../domain/canon";
 import { canonSupersetProblems, restoreCanon } from "./canonLedger";
 import type { NarrationUse } from "./narrationUsage";
 import { openLedgerSuperset, restoreOpenLedger, type OpenLedger } from "./openLedger";
+import type { MoveDayTally } from "./roomEvents";
 
 /**
  * The current durable-snapshot schema version (B40/audit C4). Bump when the shape changes; a save
@@ -188,6 +189,8 @@ export interface SessionCore {
   secretBarterCount?: number;
   /** ORW-688: each houseguest's recent trading, `{ n: decayed count at tick t }`, so the appetite for trading survives a restart. Absent => none. ENGINE-ONLY, never outward. */
   secretBarterRecent?: Record<EntityId, { n: number; t: number }>;
+  /** ORW-889: the in-game day's derived house graph (cliques, hubs, loners, brokers), derived once a day, so a restart mid-day decides from the same one. Absent => derived on the next read. ENGINE-ONLY, never outward. */
+  houseGraph?: import("./houseGraph").DailyHouseGraph;
   /** ORW-581 (Fable T1-14): the per-night conflict tally (0066 Phase-2 Extension 2) - a fight tonight sends the people in it to bed earlier. Persisted so a restart mid-night turns the same people in at the same hour. Cleared at each new morning. Absent => none (a pre-ORW-581 save, or no fight tonight). ENGINE-ONLY. */
   nightConflicts?: Record<EntityId, number>;
   /** ORW-1426: tonight's conflicts recorded while the turn's picture was frozen; they take effect at the next settle's minute step (absent => none). */
@@ -602,6 +605,8 @@ export interface SessionCore {
     lastStepAbsMinute?: number | null;
     msgNo?: number;
     touches?: number[];
+    moveDay?: MoveDayTally; // ORW-1282
+    closedMoveDay?: MoveDayTally;
     deferredRoomMoves?: Array<{ id: EntityId; to: string; cause: { category: string; source: string; [k: string]: unknown }; queuedAt: string; from?: string; bare?: boolean }>;
     pendingProduction?: Array<{ id: EntityId; groupId: string }>;
     /** ORW-1518: the deferred-move health ledger (counts, minutes, fixed reason codes; never a name or room). Written once a move was ever held; absent otherwise and on older saves (zero ledger). */

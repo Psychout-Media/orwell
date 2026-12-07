@@ -33,13 +33,13 @@ describe("the house graph accessor on the adapter", () => {
     expect(g2).not.toBe(g1);
     expect(g2.day).toBe((g1.day ?? 1) + 1);
   });
-  it("is derived state: it adds nothing to the snapshot beyond the bond read it rides on (bondReader() itself catches the bond record up, idempotently)", () => {
+  it("a view adds nothing to the snapshot beyond the bond read it rides on (bondReader() itself catches the bond record up, idempotently)", () => {
     const a = game(), b = game();
     for (let i = 0; i < 4; i++) { a.advanceGame(); b.advanceGame(); }
     b.bondReader(); // the only snapshot-visible effect of a graph read: the bond record's own fold
     a.houseGraph(); a.houseGraph();
     expect(JSON.stringify(a.snapshot())).toBe(JSON.stringify(b.snapshot()));
-    expect(JSON.stringify(a.snapshot())).not.toMatch(/houseGraph/i);
+    // ORW-889: the engine's own graph for the day IS saved (derived once a day: re-deriving it after a restart decided the rest of the day differently); the view above seated nothing.
     a.restore(JSON.parse(JSON.stringify(a.snapshot())));
     expect(JSON.stringify(a.snapshot())).toBe(JSON.stringify(b.snapshot()));
   });

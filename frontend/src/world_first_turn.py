@@ -146,6 +146,25 @@ def stats() -> "dict[str, Any]":
             "settleMsP50": round(_percentile(ms, 0.5), 1), "settleMsP90": round(_percentile(ms, 0.9), 1)}
 
 
+#: ORW-1282: the engine's move reason categories (``MOVE_CATEGORIES`` in the engine); anything else is not counted.
+_MOVE_CATEGORIES = ("routine-personality", "scheme", "scarcity", "show-pacing", "summoned", "narrator")
+
+
+def _note_move_day(user: Any, day: Any) -> None:
+    """ORW-1282 (TC-2.5): the finished game day's move counts go to the turn row for the season accuracy report, and nowhere else (the narrator never sees them). Fail-soft."""
+    try:
+        if not isinstance(day, dict) or not isinstance(day.get("day"), int) or not isinstance(day.get("byCategory"), dict):
+            return
+        from src import orwell_sync_ledger as _led
+        counts = {c: day["byCategory"].get(c) for c in _MOVE_CATEGORIES}
+        counts["held"] = day.get("held")
+        for name, n in counts.items():
+            if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+                _led.note_counter(user, "move-day:%d:%s" % (day["day"], name), n)
+    except Exception as e:  # failsoft-ok: telemetry must never hurt the turn
+        logger.warning("[world-first] move-day note failed: %s", type(e).__name__)
+
+
 async def settle_for_turn(user: Any, session_id: Any, message_id: Any) -> Optional[str]:
     """Call `settleWorld` for this message and keep the snapshot id. Returns the id, or None when there is none (the call failed, or the engine answered without one): the turn then carries on exactly as
     it would without the setting. Also reads the frozen facts once (`turnFacts`) so the reply check can use them without another engine read; a missing snapshot is logged, never raised."""
@@ -178,6 +197,7 @@ async def settle_for_turn(user: Any, session_id: Any, message_id: Any) -> Option
     minutes = res.get("minutes") if isinstance(res, dict) else None
     deferred = res.get("deferredApplied") if isinstance(res, dict) else None
     logger.info("[world-first] settled ms=%.0f minutes=%s deferredApplied=%s", ms, minutes, deferred)  # ids and numbers only
+    _note_move_day(user, res.get("moveDay"))
     try:
         facts = await orwell_engine.turn_facts(sid, user=user)
     except Exception as e:  # failsoft-ok: the check falls back to a live read

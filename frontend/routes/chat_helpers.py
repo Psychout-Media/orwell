@@ -590,6 +590,7 @@ def clear_social_runway(user) -> None:
     _TURN_SCHEDULE_ARM.pop(key, None)
     _VOICE_LOG.pop(key, None)  # ORW-1133: a reset forgets who introduced themselves and what they said
     _VOICE_INTRODUCED.pop(key, None)
+    _VOICE_CUT_CLAUSES.pop(key, None)
     _PREMIERE_CIRCLE_CLOSED.discard(key)
     _PRODUCTION_HOLD.pop(key, None)
     _PREMIERE_MSGS.pop(key, None)
@@ -4686,12 +4687,20 @@ def note_eviction_result_for_voicing(user, adv) -> None:
 # ORW-1133 (Ryne, 2026-11-28 prod game, "Valerie just introduced herself to me for like the 3rd time ... how people are responding feels so unnatural"): nothing checked what a houseguest said
 # against what the SAME houseguest already said. After the champagne circle closed, houseguests recited name / hometown / job again and repeated their own lines word for word. This is the deterministic
 # check: it reads the tagged dialogue of every reply, remembers who has introduced themselves and what each speaker said in the last few replies, and when a reply re-introduces someone (circle closed,
-# or already introduced) or repeats one of their own clauses, it counts a belt and re-grounds the next turn with the exact offence. Never rewrites the reply; never raises.
+# or already introduced) or repeats one of their own clauses, it counts a belt and re-grounds the next turn with the exact offence. Never raises.
+# ORW-1151 (decided 2026-12-06): the held reply is also CUT before the player sees it (`cut_repeated_voice`). A second self-introduction goes (unless the player asked for it). A repeated line stays when it is
+# in character (a short signature said once, a while ago) and goes when the model is looping (the count below).
 _VOICE_LOG: dict = {}           # runway key -> the last _VOICE_LOG_REPLIES replies' {speaker full name: [normalised clauses]}
 _VOICE_INTRODUCED: dict = {}    # runway key -> full names a reply has shown introducing themselves
 _PREMIERE_CIRCLE_CLOSED: set = set()  # runway keys whose champagne circle is over (entrance stage done, or the game is past the premiere): any self-introduction after that is a repeat
 _VOICE_LOG_REPLIES = 4
 _VOICE_CLAUSE_MIN_WORDS = 7
+_VOICE_LOOP_WORDS = 10          # ORW-1151: a repeated clause this long is nobody's catchphrase
+_VOICE_LOOP_TIMES = 2           # ORW-1151: or one the speaker already said in this many of the logged replies (this makes the third)
+_VOICE_CUT_CLAUSES: dict = {}   # ORW-1151: runway key -> {speaker: [clauses]} cut from the reply being finished: still counted as said, or the window would forget a loop and let it back
+_ASKS_INTRO_RE = re.compile(r"\b(?:your name|name again|who are you|who(?:'re| are) you|where (?:are |'re )?(?:you|ya) from|where(?:'re| are) you from|what do you do|what did you do|for a living|"
+                            r"introduce yourself|about yourself|tell me about you)\b", re.I)
+_VOICE_SENT_RE = re.compile(r"(?<!\bSt\.)(?<!\bMt\.)(?<!\bFt\.)(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bMrs\.)(?<=[.!?\u2026])\s+")
 _TAGGED_LINE_RE = re.compile(r"^\s*@\[([^\]\n]{2,60})\]\s*[\u2014\u2013-]+\s*(.*)$")
 _VOICE_QUOTE_RE = re.compile(r"[\"\u201c]([^\"\u201d]*)[\"\u201d]")
 _INTRO_FACT_RE = re.compile(r"\b(?:I run|I own|I work|I manage|I teach|I'm a|I am a|I\u2019m a)\b|[A-Z][\w'.-]+(?: [A-Z][\w'.-]+)*,\s+[A-Z][\w'.-]+(?: [A-Z][\w'.-]+)*\s*[.\u2014\u2013-]")
@@ -4736,29 +4745,167 @@ def _is_self_introduction(full: str, spans) -> bool:
     return bool(named and _INTRO_FACT_RE.search(" ".join(spans)))
 
 
-def voice_repeat_findings(user, narration: str) -> dict:
+def _voice_sentences(span: str) -> list:
+    return [x for x in _VOICE_SENT_RE.split((span or "").strip()) if x]
+
+
+def _is_intro_sentence(full: str, sentence: str) -> bool:
+    """ORW-1151: one sentence of a self-introduction: the speaker's own name, a "Town, State." or what they do for work. Pure."""
+    parts = full.split()
+    first, last = re.escape(parts[0]), re.escape(parts[-1])
+    t = sentence.strip()
+    if re.match(rf"(?:(?:I'm|I am|I\u2019m|My name is|My name's|Name's)\s+)?{first}(?:\s+{last})?\s*(?:[.!,\u2014\u2013-]|$)", t, re.I):
+        return True
+    if re.fullmatch(r"(?:(?:From|Out of)\s+)?(?:(?:St|Mt|Ft)\.\s)?[A-Z][\w'-]+(?: [A-Z][\w'-]+)*,\s+[A-Z][\w'-]+(?: [A-Z][\w'-]+)*[.!]?", t):
+        return True
+    return bool(re.match(r"(?:And |So )?(?:I run|I own|I work|I manage|I teach|(?:I'm|I am|I\u2019m) an? (?!little|bit|lot|good|bad)|(?:I'm|I am|I\u2019m) (?:\d{2}\b|(?:twenty|thirty|forty|fifty)\b))", t))
+
+
+def _voice_loops(clause: str, who: str, log: list, this_reply: set) -> bool:
+    """ORW-1151: the deterministic count. True = the model looping; False = new, or a short signature said once a while ago (in character)."""
+    if clause in this_reply:
+        return True
+    said = [clause in rec[who] for rec in log if who in rec]  # this houseguest's own replies, oldest first
+    n = sum(said)
+    return bool(n and (len(clause.split()) >= _VOICE_LOOP_WORDS or said[-1] or n >= _VOICE_LOOP_TIMES))
+
+
+def _scan_voice(user, narration: str, player_msg: str = "") -> list:
+    """ORW-1133 / ORW-1151: one entry per tagged line that offends: {line, who, reintro, spans: [(kept sentences, removed sentences)], loops: [clauses]}. Pure read of the per-game voice log."""
+    key = _runway_key(user)
+    closed = key in _PREMIERE_CIRCLE_CLOSED
+    staged = _PREMIERE_ENTRANCE_STAGE.get(key) in ("entrances", "toast", "tour")  # the toast introduces someone who spoke at the door: that is the show, not a repeat
+    asked = bool(_ASKS_INTRO_RE.search(player_msg or ""))
+    introduced = set(_VOICE_INTRODUCED.get(key) or ())
+    log = list(_VOICE_LOG.get(key) or [])
+    mine: dict = {}
+    out = []
+    for ln in (narration or "").split("\n"):
+        tagged = _tagged_speech(ln)
+        if not tagged:
+            continue
+        who, spans = tagged[0]
+        intro = _is_self_introduction(who, spans)
+        if intro and (staged or asked):
+            continue  # the show's own toast, or the answer the player asked for: nothing in it is a repeat
+        reintro = intro and (closed or who in introduced)
+        if intro:
+            introduced.add(who)
+        seen = mine.setdefault(who, set())
+        loops, cut_spans = [], []
+        for sp in spans:
+            kept, gone = [], []
+            for sent in _voice_sentences(sp):
+                clauses = _speech_clauses([sent])
+                again = [c for c in clauses if _voice_loops(c, who, log, seen)]
+                seen.update(clauses)
+                loops.extend(again)
+                # a whole sentence goes, never a fragment: only when the repeated part is most of it
+                if (reintro and _is_intro_sentence(who, sent)) or (again and 2 * sum(len(c.split()) for c in again) >= len(_voice_norm(sent).split())):
+                    gone.append(sent)
+                else:
+                    kept.append(sent)
+            cut_spans.append((kept, gone))
+        if reintro or loops:
+            out.append({"line": ln.strip(), "who": who, "reintro": reintro, "spans": cut_spans, "loops": loops})
+    return out
+
+
+def voice_repeat_findings(user, narration: str, player_msg: str = "") -> dict:
     """ORW-1133: {"reintro": [names], "repeat": [(name, clause)]} for this reply against what the game has already heard. Pure read of the per-game voice log. Never raises."""
     found = {"reintro": [], "repeat": []}
     try:
-        key = _runway_key(user)
-        closed = key in _PREMIERE_CIRCLE_CLOSED
-        introduced = _VOICE_INTRODUCED.get(key) or set()
-        prior = {}
-        for rec in _VOICE_LOG.get(key) or []:
-            for who, cl in rec.items():
-                prior.setdefault(who, set()).update(cl)
-        for who, spans in _tagged_speech(narration):
-            if _is_self_introduction(who, spans) and (closed or who in introduced):
-                if who not in found["reintro"]:
-                    found["reintro"].append(who)
-                continue
-            for c in _speech_clauses(spans):
-                if c in prior.get(who, ()):
-                    found["repeat"].append((who, c))
-                    break
+        for hit in _scan_voice(user, narration, player_msg):
+            if hit["reintro"]:
+                if hit["who"] not in found["reintro"]:
+                    found["reintro"].append(hit["who"])
+            elif hit["loops"]:
+                found["repeat"].append((hit["who"], hit["loops"][0]))
     except Exception as _fs_exc:
         _failsoft_note("chat_helpers:voice_repeat_findings:1", _fs_exc)
     return found
+
+
+def _rebuild_voice_line(hit: dict) -> str:
+    """ORW-1151: the tagged line without its removed sentences; "" when nothing the houseguest says is left."""
+    line = hit["line"]
+    m = _TAGGED_LINE_RE.match(line)
+    if not m or not any(kept for kept, _ in hit["spans"]):
+        return ""
+    body, out, pos, i = m.group(2), [], 0, 0
+
+    def narration(seg: str) -> str:
+        if not hit["reintro"] or "own name" not in seg:
+            return seg
+        return " " + " ".join(x for x in _voice_sentences(seg) if "own name" not in x) + " "  # narration about the name that is no longer said
+
+    for q in _VOICE_QUOTE_RE.finditer(body):
+        out.append(narration(body[pos:q.start()]))
+        pos = q.end()
+        if not q.group(1).strip():
+            out.append(q.group(0))
+            continue
+        kept, gone = hit["spans"][i]
+        i += 1
+        if not gone:
+            out.append(q.group(0))
+        elif kept:
+            out.append(q.group(0)[0] + " ".join(kept) + q.group(0)[-1])
+    out.append(narration(body[pos:]))
+    return line[:m.start(2)] + " ".join("".join(out).split())
+
+
+def apply_voice_line_cuts(text: str, ops: list) -> str:
+    """ORW-1151: apply [(old line, new line)] to a reply, last occurrence first (the repeat is the later one). The same function edits the held text and the stored rounds."""
+    for old, new in reversed(ops):
+        i = (text or "").rfind(old)
+        if i < 0:
+            continue
+        head, tail = text[:i], text[i + len(old):]
+        if not new:
+            tail = tail.lstrip("\n")
+            if not tail:
+                head = head.rstrip()
+        text = head + new + tail
+    return text
+
+
+def cut_repeated_voice(user, rounds: list, player_msg: str = "") -> "tuple[list, list, list]":
+    """ORW-1151: cut second introductions and looping lines from the held reply. Returns (rounds, [(old line, new line)], removed texts). A cut counts a belt and re-grounds the next turn.
+    A reply that would be left empty is delivered as written (the re-ground still follows). Never raises."""
+    rounds = list(rounds)
+    try:
+        joined = "\n".join(r for r in rounds if r)
+        hits = _scan_voice(user, joined, player_msg)
+        ops, removed, said = [], [], {}
+        for hit in hits:
+            gone = [x for _, g in hit["spans"] for x in g]
+            if not gone:
+                continue
+            new = _rebuild_voice_line(hit)
+            ops.append((hit["line"], new))
+            removed.append(" ".join(gone) if new else hit["line"])
+            said.setdefault(hit["who"], []).extend(_speech_clauses(gone))
+        if not ops or not apply_voice_line_cuts(joined, ops).strip():
+            return rounds, [], []
+        found = voice_repeat_findings(user, joined, player_msg)
+        cut_now = _VOICE_CUT_CLAUSES.setdefault(_runway_key(user), {})  # merged: the draft and the one check's rewrite are each cut
+        for who, clauses in said.items():
+            cut_now.setdefault(who, []).extend(clauses)
+        directive = _voice_repeat_directive(found)
+        if directive:
+            _reground_enqueue(_desync_key(user), directive)
+        _note_belt(user, "repeated-voice-cut", len(ops))
+        logger.warning("[orwell] repeated voice cut for user=%s (lines=%d)", user, len(ops))
+        for old, new in reversed(ops):  # each cut once, in the last round that holds the line: an identical line said first in an earlier round stays
+            for i in range(len(rounds) - 1, -1, -1):
+                if old in (rounds[i] or ""):
+                    rounds[i] = apply_voice_line_cuts(rounds[i], [(old, new)])
+                    break
+        return rounds, ops, removed
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:cut_repeated_voice:1", _fs_exc)
+        return rounds, [], []
 
 
 def note_voiced_lines(user, narration: str) -> None:
@@ -4770,7 +4917,8 @@ def note_voiced_lines(user, narration: str) -> None:
         for who, spans in _tagged_speech(narration):
             if _is_self_introduction(who, spans):
                 intro.add(who)
-            cl = _speech_clauses(spans)
+            rec.setdefault(who, []).extend(_speech_clauses(spans))  # an entry even with no long clause: the count needs to know they spoke
+        for who, cl in (_VOICE_CUT_CLAUSES.pop(key, None) or {}).items():
             if cl:
                 rec.setdefault(who, []).extend(cl)
         log = _VOICE_LOG.setdefault(key, [])
@@ -7628,8 +7776,10 @@ def scene_break_verdict(text: str, before, live):
     houseguest of the board; a claim only inside quoted speech has `in_speech`. Pure: no read, no cut, no ledger line, no re-ground."""
     if not isinstance(live, dict) or not live or not live.get("phase"):
         return SCENE_UNANSWERED
-    if not text or not text.strip() or not _scene_break_gate(text):
+    if not text or not text.strip():
         return []
+    if not _scene_break_gate(text):
+        return _roster_scene_claims(text, live, [])  # ORW-1382: a roster claim form the old word gate does not know ("the house voted X out") still counts, with the setting on
     from src.predisplay_check import _outside_quotes, quote_open_after
     names = [n for n in ([live.get("hohName"), live.get("playerName")] + list(live.get("nomNames") or []) + list(live.get("activeNames") or []) + list(live.get("evictedNames") or [])) if n]
     out = []
@@ -7645,7 +7795,20 @@ def scene_break_verdict(text: str, before, live):
         kind, label = v
         named = kind != "absent" or any(re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", unit) for n in names)
         out.append(SceneClaim(unit.strip(), (m.start() + lead, m.start() + len(unit.rstrip())), kind, _scene_fact_key(label), named, not (narr.strip() and _scene_unit_verdict(narr, before, live))))
-    return out
+    return out + _roster_scene_claims(text, live, out)
+
+
+def _roster_scene_claims(text: str, live: dict, found) -> list:
+    """ORW-1382: the roster-and-claim-form contradictions (`src/scene_claims.py`) as `SceneClaim`s (kind "roster"), for sentences the old verifiers did not already report. Only with the setting on (dark by default)."""
+    try:
+        from src import settings, scene_claims
+        if not settings.scene_roster_claims_enabled():
+            return []
+        seen = {c.span for c in found}
+        return [SceneClaim(c.sentence, c.span, "roster", scene_claims.KIND_FACT_KEY.get(c.kind, ""), True, False) for c in scene_claims.contradictions(text, live) if c.span not in seen]
+    except Exception as _fs_exc:
+        _failsoft_note("chat_helpers:_roster_scene_claims:1", _fs_exc)
+        return []
 
 
 async def screen_streamed_scene_break(user, text: str) -> Optional[str]:
