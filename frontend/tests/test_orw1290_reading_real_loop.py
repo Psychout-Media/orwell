@@ -58,12 +58,12 @@ def test_a_refused_move_is_committed_once_refused_by_the_engine_and_told_to_the_
     STUB.script.clear()
     STUB.forced_script.clear()
     STUB.reading_script.clear()
-    STUB.reading_script.append({"proposals": [{"kind": "move", "targets": {"ids": [], "room": "kitchen"}, "words": "go to the kitchen", "pressed": []}]})
+    STUB.reading_script.append({"proposals": [{"kind": "move", "targets": {"ids": [], "room": "bedroom-a"}, "words": "go to the bedroom", "pressed": []}]})
     STUB.script.append({"deltas": ["The house stays together for the toast."], "delay": 0})
     req_before = len(STUB.requests)
-    res = ws_turn(stack_rd["fe"], sid, "Let's go to the kitchen.", timeout=120, client_msg_id="rd1290-0", headers=stack_rd["auth"])
+    res = ws_turn(stack_rd["fe"], sid, "Let's go to the bedroom.", timeout=120, client_msg_id="rd1290-0", headers=stack_rd["auth"])
     assert res["done"] and res["saved"], res
-    # the engine refused: the player is where they were
+    # the engine refused (ORW-1524: the bedrooms are locked until the champagne circle closes): the player is where they were
     assert _engine(stack_rd, "whereabouts").get("room") == before
     # the reading owned the message and the narrator was told the move was blocked, exactly once
     log = pathlib.Path(stack_rd["fe_log"]).read_text(errors="replace")
