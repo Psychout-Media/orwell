@@ -652,7 +652,7 @@ def world_first_startup_line() -> str:
 
 
 def scene_roster_claims_enabled() -> bool:
-    """ORW-1382: the scene breaker also reports the roster-and-claim-form contradictions (`src/scene_claims.py`). OFF by default (ships dark, behind the ORW-1366 ruling); ``ORWELL_SCENE_ROSTER_CLAIMS=1|true|yes|on``
+    """ORW-1382: the scene breaker also reports the roster-and-claim-form contradictions (`src/scene_claims.py`). OFF by default. ships-off: ORW-1382 a held-out check labelled by someone else, and the ORW-1366 owner ruling on what the breaker does. ``ORWELL_SCENE_ROSTER_CLAIMS=1|true|yes|on``
     turns it on, read per call; the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
