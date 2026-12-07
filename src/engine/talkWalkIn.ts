@@ -9,6 +9,8 @@ import { REASONS } from "./agendaConstants";
 export const TALK_WALK_IN = {
   /** Game hours between one nosy houseguest's chances to drift in on a talk they notice (the clock, never a count of messages). */
   slotHours: 0.25,
+  /** Game hours after a talk begins in which the house's own movement seats nobody beside the two (less than one message of game time). */
+  arriveHours: 0.05,
   /** Game hours a houseguest who gave the talk some room stays away before they may come back. */
   backAfterHours: 0.5,
   /** The chance per slot: a floor anyone has, what nosiness adds (squared, so the nosy stand out), and what feeling threatened by the two adds. */

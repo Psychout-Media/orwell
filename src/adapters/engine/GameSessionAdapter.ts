@@ -9092,8 +9092,8 @@ export class GameSessionAdapter implements GameSession {
     if (here === undefined || this.presence.get(npc) !== here || here === "diary-room" || this.houseEventInSession()) return;
     const cur = this.talkHoldNow();
     if (cur && cur.npc !== npc) return;
-    // a talk BEGINS only with the two of them; one already going on is renewed whoever has since walked in
-    if (!cur && [...this.presence].some(([id, where]) => id !== PLAYER && id !== npc && where === here && this.presenceActive().includes(id))) return;
+    // a private talk BEGINS only with the two of them (a "come here" hold too); one already going on is renewed whoever has since walked in
+    if (!cur?.private && [...this.presence].some(([id, where]) => id !== PLAYER && id !== npc && where === here && this.presenceActive().includes(id))) return;
     const until = Math.max(cur?.until ?? 0, this.absHour() + TALK_ALONE.sceneHours);
     live.talkHold = cur ? { ...live.talkHold!, until, private: true } : { npc, room: here, until, private: true, scene: true as const, since: this.absHour() };
   }
@@ -9977,8 +9977,10 @@ export class GameSessionAdapter implements GameSession {
     if (!h) return;
     if (h.npc !== PLAYER && !exempt?.has(h.npc)) next.set(h.npc, h.room); // S5: a partner whose routine takes them is let go (the minute step only) // ORW-1167: the player alone holds only the room closed
     for (const id of this.talkEavesdroppers()) { const was = this.presence?.get(id); if (was !== undefined && next.has(id)) next.set(id, was); }
+    const since = this.live?.talkHold?.since;
+    const arriving = h.private && since !== undefined && this.absHour() - since < TALK_WALK_IN.arriveHours; // ORW-1523: the two start out alone; nobody appears at the very instant they get there
     for (const [id, r] of next) {
-      if (!this.roomKeptFrom(id, r)) continue;
+      if (!this.roomKeptFrom(id, r) && !(arriving && r === h.room && id !== PLAYER && id !== h.npc && this.presence?.get(id) !== h.room)) continue;
       const was = this.presence?.get(id);
       next.set(id, was !== undefined && was !== h.room ? was : "living-room");
     }
