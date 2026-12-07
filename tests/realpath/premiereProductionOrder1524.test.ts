@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { PREMIERE_ARRIVAL_EVERY_MINUTES, PREMIERE_CIRCLE_AFTER_LAST_MINUTES } from "../../src/engine/premiereEntrances";
+import { MINUTES_PER_MESSAGE } from "../../src/engine/sleepConstants";
 import { isCommonArea, isSleepingRoom } from "../../src/engine/houseTour";
 import { answerPending } from "../../features/support/answerPending";
 
@@ -72,12 +73,17 @@ describe("ORW-1524: the scripted premiere logs the nine beats in order, spaced i
       expect(s.movePlayer("kitchen").room, "the tour: everyone is in and the player still walks freely").toBe("kitchen");
       expect(s.movePlayer("backyard").room).toBe("backyard");
       mark(4);
-      for (let i = 1; i < arrivals.length; i++) expect(arrivals[i]! - arrivals[i - 1]!).toBe(PREMIERE_ARRIVAL_EVERY_MINUTES);
+      // ORW-1280: a walk costs minutes, so the clock can sit between the five-minute message ticks; production keeps its own ten-minute schedule and each arrival shows at the first message after its minute
+      for (let i = 1; i < arrivals.length; i++) {
+        expect(arrivals[i]! - arrivals[i - 1]!).toBeGreaterThan(PREMIERE_ARRIVAL_EVERY_MINUTES - MINUTES_PER_MESSAGE);
+        expect(arrivals[i]! - arrivals[i - 1]!).toBeLessThan(PREMIERE_ARRIVAL_EVERY_MINUTES + MINUTES_PER_MESSAGE);
+      }
       // 5) the circle is called on production timing, with no ready cue from the player
-      const lastArrival = minute(s);
+      const lastArrival = arrivals[arrivals.length - 1]!; // the arrival itself, not the end of the tour walk after it
       for (let i = 0; i < 20 && pe(s).stage === "entrances"; i++) say(s);
       expect(pe(s).stage).toBe("toast");
-      expect(minute(s) - lastArrival).toBe(PREMIERE_CIRCLE_AFTER_LAST_MINUTES);
+      expect(minute(s) - lastArrival).toBeGreaterThan(PREMIERE_CIRCLE_AFTER_LAST_MINUTES - MINUTES_PER_MESSAGE);
+      expect(minute(s) - lastArrival).toBeLessThan(PREMIERE_CIRCLE_AFTER_LAST_MINUTES + MINUTES_PER_MESSAGE);
       expect(s.whereabouts().room).toBe("living-room");
       expect(s.movePlayer("bedroom-a").moveRefused?.reason).toBe("bedroom-locked");
       mark(5);

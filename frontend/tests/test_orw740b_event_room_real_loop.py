@@ -61,7 +61,7 @@ def test_go_to_a_room_and_the_event_rooms_agree_through_the_real_loop(_stack):  
         else:
             mu = (s or {}).get("minutesUntil")
             if isinstance(mu, int) and mu > 60:
-                for k in range(mu // 5 - 12):
+                for k in range(max(1, mu // 5 - 12)):  # ORW-1280: a walk leaves the clock off the five-minute grid, so 61-64 minutes is possible and still has to move
                     ff += 1
                     _engine(_stack, "noteMessage", {"messageId": f"orw740b-ff-{ff}"})
                 continue

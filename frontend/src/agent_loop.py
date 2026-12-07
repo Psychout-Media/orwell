@@ -10619,6 +10619,9 @@ class _HeldReply:
                 cut = str(d.get("discard") or "")
                 if cut and self.text.endswith(cut):
                     self.text = self.text[:len(self.text) - len(cut)]
+                if d.get("lines"):  # ORW-1151: the repeated-voice cuts, applied to the held text exactly as to the stored rounds
+                    from routes.chat_helpers import apply_voice_line_cuts
+                    self.text = apply_voice_line_cuts(self.text, d["lines"])
                 self.redo += int(d.get("redo") or 0)
                 self.fallback = self.fallback or bool(d.get("fallback"))
                 return []
@@ -11400,6 +11403,30 @@ async def _stream_agent_loop_impl(
         except Exception as _fs_exc:  # failsoft-ok: no baseline means nothing is taken back
             _failsoft_note("agent_loop:one-check-reground-base", _fs_exc)
 
+    def _voice_cut():
+        """ORW-1151: cut a second self-introduction or a looping line from the held reply. Yields the event that applies the same cut inside the hold. It runs BEFORE the one check, so the check judges
+        what the player will see; a cut is written to the guard ledger and is never a check finding. Check off: it runs once, at the turn's end."""
+        nonlocal full_response, cleaned_round, _round_emitted_text
+        if not (_is_live_game and _hold_prose) or _narrator_paused:
+            return
+        try:
+            from routes.chat_helpers import apply_voice_line_cuts, cut_repeated_voice
+            rounds, ops, removed = cut_repeated_voice(owner, round_texts, _pv_msg)
+            if not ops:
+                return
+            round_texts[:] = rounds
+            full_response = apply_voice_line_cuts(full_response, ops)
+            try:  # the last round's two copies exist only once a round has run
+                cleaned_round = apply_voice_line_cuts(cleaned_round, ops)
+                _round_emitted_text = apply_voice_line_cuts(_round_emitted_text, ops)
+            except NameError:  # failsoft-ok: no round text to edit
+                pass
+            for text in removed:
+                _guard_cuts.record_cut("repeated-voice", text, owner)
+            yield f'data: {json.dumps({"type": _HELD_EVT, "lines": ops})}\n\n'
+        except Exception as err:  # failsoft-ok: the reply is delivered as written; the post-turn check still re-grounds
+            logger.warning(f"[orwell] repeated-voice cut skipped: {err}")
+
     async def _oc_pipeline(text):
         """ORW-1249: the rewrite arrives whole; it goes through the SAME per-chunk helpers the draft went through, in the loop's order, as one delta plus the stream end, so every rule that still deletes acts on it as it does on a draft.
         The presence wall and the pre-display facts are skipped only when their rules are promoted (the check judges them next). Returns the text the loop would have shown ("" when the rules removed all of it)."""
@@ -11445,7 +11472,16 @@ async def _stream_agent_loop_impl(
                     _oc_chr._reground_remove(_oc_rk, _oc_dseg)
         except Exception as _fs_exc:  # failsoft-ok: a queue that cannot be read is left as it is
             _failsoft_note("agent_loop:one-check-reground-draft", _fs_exc)
-        return await _oc_pipeline(raw)
+        out = await _oc_pipeline(raw)
+        try:  # ORW-1151: the rewrite is cut the same way before it is re-checked
+            from routes.chat_helpers import cut_repeated_voice
+            rounds, _ops, removed = cut_repeated_voice(owner, [out], _pv_msg)
+            for gone in removed:
+                _guard_cuts.record_cut("repeated-voice", gone, owner)
+            return rounds[0].strip()
+        except Exception as _fs_exc:  # failsoft-ok: the rewrite stands as it is
+            _failsoft_note("agent_loop:one-check-rewrite-voice", _fs_exc)
+            return out
 
     def _oc_commit(events):
         """ORW-1156 (decision L2): the draft claims a bed or a room the player asked for: the engine runs that request through the real tool, exactly as the pre-display redo path does today, BEFORE the check;
@@ -11491,6 +11527,9 @@ async def _stream_agent_loop_impl(
         from routes.chat_helpers import _round_join_exact
         from src import one_check as _oc
         from src import one_check_turn as _oct
+        if not _oc_done:
+            for evt in _voice_cut():  # ORW-1151: before the draft is read
+                yield evt
         draft = _round_join_exact(round_texts)
         if _oc_tail.strip() and _oc_tail not in draft:
             draft = (draft + "\n\n" + _oc_tail).strip()  # ask_user: the question is part of the reply
@@ -15876,6 +15915,8 @@ async def _stream_agent_loop_impl(
     if _oc_on and not _oc_done:  # ORW-1249: every other way a turn ends (round cap, tool budget, ask_user, an outage pause after earlier prose) releases the held reply only through the check too
         async for _oc_evt in _oc_check():
             yield _oc_evt
+    for _vc_evt in _voice_cut():  # ORW-1151: the check-off path (with the check on, only prose written after it can still match), before the post-turn checks read the reply
+        yield _vc_evt
     # If the loop hit the round cap while still working, tell the client so it
     # can show a "Continue" affordance instead of the turn just stopping.
     if _exhausted_rounds:

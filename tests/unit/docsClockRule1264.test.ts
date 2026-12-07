@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { MINUTES_PER_MESSAGE, } from "../../src/engine/sleepConstants";
-import { NAP } from "../../src/engine/sleepConstants";
+import { NAP, WALK_MINUTES_PER_ROOM } from "../../src/engine/sleepConstants";
 import { HANGOUT } from "../../src/engine/hangOut";
 
 /** ORW-1264 (TC-0.5): the clock rule (P4c: a flat 5 minutes per message, plus engine-charged walking, activities and sleep) is in the decision records, feature 0066 says its felt-minutes text is superseded, and the record's numbers are the engine's. Docs lint. */
@@ -23,6 +23,7 @@ describe("TC-0.5 the clock rule is written down", () => {
   it("the record's numbers are the engine's: 5 minutes a message, the nap range, the hang-out beats", () => {
     expect(MINUTES_PER_MESSAGE).toBe(5);
     expect(ADR).toContain("`MINUTES_PER_MESSAGE` = 5");
+    expect(ADR).toContain(`\`WALK_MINUTES_PER_ROOM\` = ${WALK_MINUTES_PER_ROOM}`);
     expect(ADR).toContain(`${NAP.minHours} to ${NAP.maxHours} hours`);
     const beatMax = HANGOUT.beatMinutesBase + HANGOUT.beatMinutesStep * (HANGOUT.beatMinutesChoices - 1);
     expect(ADR).toContain(`up to ${HANGOUT.maxBeats} beats of ${HANGOUT.beatMinutesBase} to ${beatMax} minutes`);
