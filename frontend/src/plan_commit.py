@@ -454,7 +454,8 @@ def validate(obj: dict, text: str, view: dict) -> dict:
         if room not in valid_rooms or not af.grounded(room, text, rn):
             codes.append("move-room-not-grounded")
             continue
-        if room == view.get("here") and not _summoned(text, (by_id.get(hid) or {}).get("name")):
+        asked = view.get("asked")  # ORW-1300: the reading call's own answer when it read this message; else the word test
+        if room == view.get("here") and not (hid in asked if asked is not None else _summoned(text, (by_id.get(hid) or {}).get("name"))):
             codes.append("move-unrequested-arrival")
             continue
         seen.add(hid)
@@ -665,6 +666,8 @@ async def commit_before_narrator(text: Any, user: Optional[str], *, sess: Any = 
                 "last_partner": last_partner(user, wa.get("room")), "last_speaker": last_speaker(previous_reply, people),
                 "pending": ((pend.get("kind") or pend.get("type") or "pending") if isinstance(pend, dict) and pend else None),
                 "earshot_out": sorted({p.get("id") for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("outOfEarshot") and isinstance(p.get("id"), str)})}
+        from src import reading_intents as _ri
+        view["asked"] = _ri.asked(user, text)
         if call is None:
             from src.llm_core import llm_call_async
             from src.endpoint_resolver import resolve_session_headers

@@ -45,6 +45,8 @@ export interface RecallResult {
   /** 0–K Vault-free moment strings for the narrator, most-relevant-first. Empty ⇒ no relevant history
    *  (the FE emits no framing block — the byte-identical floor). */
   moments: string[];
+  /** ORW-1522: for each moment (same order), which of the SCENE's houseguests were in it, so the narrator never lets one speak of a talk they were not part of. */
+  present: EntityId[][];
 }
 
 export interface RecallArgs {
@@ -67,7 +69,7 @@ export function recallWitnessedMoments(args: RecallArgs): RecallResult {
   const cue = (args.cue ?? "").trim();
   const npcSet = new Set(args.npcIds ?? []);
   // Enrichment policy: recall ABSENCE is not a failure — no cue / no NPC ⇒ no block (byte-identical floor).
-  if (cue.length === 0 || npcSet.size === 0) return { moments: [] };
+  if (cue.length === 0 || npcSet.size === 0) return { moments: [], present: [] };
 
   // Narrow the (already player-visible) pool to events that INVOLVE one of the scene's NPCs — the
   // player↔NPC scenes that make a genuine callback. Empty content is skipped (a bare provenance event).
@@ -76,7 +78,7 @@ export function recallWitnessedMoments(args: RecallArgs): RecallResult {
       e.content.trim().length > 0 &&
       (npcSet.has(e.initiator) || e.witnessSet.some((w) => npcSet.has(w))),
   );
-  if (involving.length === 0) return { moments: [] };
+  if (involving.length === 0) return { moments: [], present: [] };
 
   // Bound the pool (most-recent-first) so per-scene embedding work is O(poolCap), never O(season).
   const pool = [...involving]
@@ -93,6 +95,7 @@ export function recallWitnessedMoments(args: RecallArgs): RecallResult {
   // Take up to K, clipped per-moment, then enforce the TOTAL character budget (the token cap). The
   // single most-relevant moment always survives if it fits the per-moment clip (which is ≤ the total).
   const moments: string[] = [];
+  const present: EntityId[][] = [];
   let used = 0;
   for (const { e } of ranked) {
     if (moments.length >= cfg.k) break;
@@ -100,9 +103,10 @@ export function recallWitnessedMoments(args: RecallArgs): RecallResult {
     if (text.length === 0) continue;
     if (moments.length >= 1 && used + text.length > cfg.maxCharsTotal) break;
     moments.push(text);
+    present.push([...npcSet].filter((id) => id === e.initiator || e.witnessSet.includes(id)));
     used += text.length;
   }
-  return { moments };
+  return { moments, present };
 }
 
 /** Cosine similarity over two vectors (equal length in practice — one embedder per call). 0 when

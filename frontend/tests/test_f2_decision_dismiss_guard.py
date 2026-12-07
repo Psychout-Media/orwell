@@ -39,10 +39,13 @@ def test_rearm_short_circuits_the_same_dismissed_pending():
 def test_dismiss_sites_record_the_signature():
     js = _read()
     # The × button and the Escape handler (the dismiss-to-talk paths) must record the signature.
-    assert "_userDismissed = true; _dismissedSig = _sig(pending); removeCard();" in js, (
-        "the × dismiss must record the dismissed signature."
+    # ORW-1409: × and Escape share one helper, and it records the signature.
+    assert 'x.addEventListener("click", () => _dismissByPlayer(pending));' in js
+    helper = js.split("function _dismissByPlayer(pending) {", 1)[1].split("removeCard();", 1)[0]
+    assert "_userDismissed = true;" in helper and "_dismissedSig = _sig(pending);" in helper, (
+        "a dismissal must record the dismissed signature."
     )
-    # at least 3 sites set _dismissedSig (×, Escape, and the handled/submit + cancel paths).
+    # at least 3 sites set _dismissedSig (the player dismiss, and the handled/submit + cancel paths).
     assert js.count("_dismissedSig = _sig(pending)") >= 3, (
         "every _userDismissed=true site should record the signature so no path re-nags."
     )
