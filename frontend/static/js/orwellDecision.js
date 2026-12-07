@@ -1537,6 +1537,7 @@
     "eviction-ballot": "\u{1F5F3}️", "eviction-result": "\u{1F5F3}️", "comp-round-result": "\u{1F3C1}", "final-hoh-part": "\u{1F3C6}",
     "correction": "\u{1F4FC}",  // #1785 AC3: diegetic control-room correction card
     "veto-field": "\u{1F48E}",  // ORW-281 4b: the veto field is set (the six who play)
+    "jury-vote": "\u{1F5F3}\uFE0F", "season-winner": "\u{1F451}",  // ORW-886: the finale
   };
   const _CHYRON_KICKER = {
     "hoh-winner": "Head of Household", nominations: "Nominations", "veto-winner": "Power of Veto",
@@ -1544,6 +1545,7 @@
     "eviction-ballot": "Live Vote", "eviction-result": "Eviction", "comp-round-result": "Competition", "final-hoh-part": "Final HOH",
     "correction": "Control Room",  // #1785 AC3: diegetic control-room correction card
     "veto-field": "Power of Veto",  // ORW-281 4b
+    "jury-vote": "Jury Vote", "season-winner": "The Winner",  // ORW-886
   };
   // F4: dedup by announcement id — a chyron renders exactly once per session. Backed ALSO by a DOM
   // check (`data-chyron-id`) so a transcript replay on reload — which re-delivers the SAME historical
@@ -1568,7 +1570,7 @@
       .ow-chyron .ow-chyron-icon { font-size: 1.1em; line-height: 1; flex: none; }
       .ow-chyron .ow-chyron-text { flex: 1 1 auto; }
       .ow-chyron .ow-chyron-kicker {
-        display: block; font-size: .7rem; letter-spacing: .06em; text-transform: uppercase;
+        display: block; font-size: max(11px, .7rem); letter-spacing: .06em; text-transform: uppercase;
         color: color-mix(in srgb, var(--fg, currentColor) 73%, transparent);
         margin-bottom: .15rem;
       }

@@ -145,3 +145,18 @@ describe("#1394 recallWitnessedMoments — works with the real deterministic emb
     expect(res.moments).toEqual([relevant.content]);
   });
 });
+
+describe("ORW-1522: each recalled moment says who of the scene was in it", () => {
+  it("lists only the scene houseguests in that moment, in moment order", () => {
+    const out = recallWitnessedMoments({
+      events: [
+        { id: "a", ts: 2, content: "the veto talk in the kitchen", initiator: "player", witnessSet: ["player", "npc:1"] },
+        { id: "b", ts: 1, content: "the veto talk in the yard", initiator: "npc:2", witnessSet: ["player", "npc:2", "npc:9"] },
+      ],
+      npcIds: ["npc:1", "npc:2"],
+      cue: "the veto talk",
+      embed: () => [1, 0],
+    });
+    expect(out.present).toEqual([["npc:1"], ["npc:2"]]);
+  });
+});
