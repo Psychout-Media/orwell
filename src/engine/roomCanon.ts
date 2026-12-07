@@ -48,9 +48,11 @@ export function propCategoryFor(room: Room, feature: string): PropCategory | und
 export function roomCanonProposal(req: unknown): { room: Room; feature: string; proposal: CanonProposal } | RoomCanonRejection {
   if (!req || typeof req !== "object" || Array.isArray(req)) return "bad-shape";
   const keys = Object.keys(req as object).sort();
-  if (keys.length !== 2 || keys[0] !== "feature" || keys[1] !== "roomId") return "bad-shape";
-  const { roomId, feature } = req as { roomId: unknown; feature: unknown };
+  const withClash = keys.length === 3 && keys[0] === "contradicts" && keys[1] === "feature" && keys[2] === "roomId"; // ORW-1311: the one optional field
+  if (!withClash && (keys.length !== 2 || keys[0] !== "feature" || keys[1] !== "roomId")) return "bad-shape";
+  const { roomId, feature, contradicts } = req as { roomId: unknown; feature: unknown; contradicts?: unknown };
   if (typeof roomId !== "string" || typeof feature !== "string") return "bad-shape";
+  if (withClash && typeof contradicts !== "string") return "bad-shape";
   if (!isKnownRoom(roomId)) return "bad-room";
   const text = normalizeCanonText(feature);
   if (!text) return "empty";
@@ -63,8 +65,17 @@ export function roomCanonProposal(req: unknown): { room: Room; feature: string; 
       text, category: "house-detail", scope: { kind: "room", room: roomId }, persistence: "permanent",
       speaker: "narrator", witnesses: ["player"], room: roomId, quote: text,
       ...(propCategory !== undefined ? { propCategory } : {}),
+      ...(withClash ? { contradicts: contradicts as string } : {}), // ORW-1311: the model's proposal; only an active entry of this room is accepted (the adapter checks)
     },
   };
+}
+
+/** ORW-1311: the active established details of a room, oldest first, for the extraction model to judge against (ids and text only). */
+export function roomCanonEntries(room: Room, entries: readonly CanonEntry[]): Array<{ id: string; text: string }> {
+  return entries
+    .filter((e) => e.status === "active" && e.category === "house-detail" && e.scope.kind === "room" && e.scope.room === room)
+    .sort((a, b) => Number(a.id.slice(6)) - Number(b.id.slice(6)))
+    .map((e) => ({ id: e.id, text: e.text }));
 }
 
 /** The Show Brief's Canon section for the player's room, or undefined when nothing is recorded there. */

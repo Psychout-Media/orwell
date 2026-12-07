@@ -29,7 +29,7 @@ FE_READS_ENGINE_RE='^src/(surfaces/tools/|ports/|adapters/mcp/|adapters/engine/G
 # ORW-416 (root cause of the #2681 main break): front-end tests also READ repo files outside frontend/ and src/ (deploy scripts, systemd units, ci/ and harness
 # scripts, a few design docs and fixtures). #2681 changed only deploy/, fe-unit was skipped, and test_orw174 (which reads deploy/orwell-backup.sh) broke every later PR.
 # frontend/tests/test_ci_fe_reads_repo_filter.py proves this list covers EVERY such path the front-end tests read.
-FE_READS_REPO_RE='^(deploy/|ci/|\.github/workflows/|scripts/(live-run|rehearsal-kit)/|scripts/ci(/|$)|tests/unit/beatsTerminateThemselves\.test\.ts$|tests/fixtures/orw480_(cast_s3_text|tag_cases|style_fit_cases)\.json$|tests/fixtures/orw563_dealt_lives\.json$|tests/fixtures/orw1008/corpus\.txt$|scripts/stage-finale-snapshot\.ts$|docs/audits/playtest-harness/|docs/design/(liquid-glass/|frontend-single-worker-ceiling\.md$)|docs/legacy/meta-feedback/|docs/mocks/)'
+FE_READS_REPO_RE='^(deploy/|ci/|\.github/workflows/|scripts/(live-run|rehearsal-kit)/|scripts/ci(/|$)|tests/unit/beatsTerminateThemselves\.test\.ts$|tests/fixtures/orw480_(cast_s3_text|tag_cases|style_fit_cases)\.json$|tests/fixtures/orw563_dealt_lives\.json$|tests/fixtures/orw1476_prompt_check_cases\.json$|tests/fixtures/orw1008/corpus\.txt$|scripts/stage-finale-snapshot\.ts$|docs/audits/playtest-harness/|docs/design/(liquid-glass/|frontend-single-worker-ceiling\.md$)|docs/legacy/meta-feedback/|docs/mocks/)'
 # DEPLOY: anything the end-to-end deploy smoke boots — engine, FE, deploy scripts, this workflow.
 DEPLOY_RE='^(src/|frontend/|deploy/|\.github/workflows/ci\.yml$|ci/|\.github/actions/)'
 # HEAVY (calibration-relevant): the simulation inputs. A subset of engine — a docs/frontend
@@ -65,7 +65,7 @@ engine_changed="$(grep -vE '^frontend/(integrations/|companion/|ACKNOWLEDGMENTS\
 # ORW-1331: `/play` (the React app in frontend/web/**) has its own lane, `web` (the `fe-web` job), and must not wake the classic lanes: nothing in tests/, features/, src/, ci/ or
 # frontend/tests reads frontend/web (grep, 2026-12-04; test_orw229_update_fast_path builds its own fake frontend/web in a temp dir), and the classic page never loads it.
 # So frontend/web/** is taken out of every classic lane's subject (an unknown-path or shared-file change still runs everything).
-WEB_RE='^(frontend/web/|frontend/static/js/markdown(/|\.js$)|frontend/app\.py$|frontend/routes/(play|chat|orwell|session|auth|ws|history)_routes\.py$|frontend/routes/chat_helpers\.py$|frontend/core/session_manager\.py$|frontend/src/(agent_runs|session_events|orwell_game_session)\.py$|docs/audits/playtest-harness/fake_model_server\.mjs$|\.github/workflows/ci\.yml$|ci/)'
+WEB_RE='^(frontend/web/|frontend/static/js/markdown(/|\.js$)|frontend/app\.py$|frontend/routes/(play|chat|orwell|session|auth|ws|history)_routes\.py$|frontend/routes/chat_helpers\.py$|frontend/core/session_manager\.py$|frontend/src/(agent_runs|session_events|orwell_game_session|orwell_engine)\.py$|docs/audits/playtest-harness/fake_model_server\.mjs$|\.github/workflows/ci\.yml$|ci/)'
 strip_web() { grep -vE '^frontend/web/' || true; }
 engine_changed="$(strip_web <<<"$engine_changed")"
 classic_changed="$(strip_web <<<"$changed")"

@@ -10,7 +10,26 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # ORW-1333: fastembed 0.9.1 (the newest release) caps huggingface-hub below 2 and loguru below 0.8, so a bump of either cannot resolve and
+    # every group PR that carried one failed at install. Skip those two until a fastembed release lifts the caps (then delete these lines).
+    ignore:
+      - dependency-name: "huggingface-hub"
+        versions: [">=2.0.0"]
+      - dependency-name: "loguru"
+        versions: [">=0.8.0"]
+      # websockets is the game's only live transport and a test pins the exact version in both requirement files; a 17.x move needs a deliberate
+      # two-window live check first, not a bot bump.
+      - dependency-name: "websockets"
+        versions: [">=17.0.0"]
+      # recurring-ical-events (via caldav) requires python-dateutil below 3, so 4.0.0 cannot resolve.
+      - dependency-name: "python-dateutil"
+        versions: [">=3.0.0"]
     groups:
+      # The OpenTelemetry packages pin each other exactly (sdk 1.45.x needs semantic-conventions 0.66bN, the exporters need the same bN), and the 0.xxbN ones
+      # arrive as their own update type, so a single bump of one cannot install (#3952 and #3954 both failed at the lock install). One group, whatever the
+      # update type, listed first so it claims them before python-minor-patch does.
+      opentelemetry:
+        patterns: ["opentelemetry-*"]
       python-minor-patch:
         update-types: ["minor", "patch"]
   - package-ecosystem: "npm"
@@ -18,6 +37,14 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    # ORW-1332: TypeScript 7.0 ships no JS compiler API and dependency-cruiser 18 supports only TypeScript 6 or 7.1+, so 7.0.x cannot be used.
+    # Stay on 6.x until 7.1 is stable (then delete this ignore and move the test imports if any still need the compiler API).
+    ignore:
+      - dependency-name: "typescript"
+        versions: [">= 7.0.0, < 7.1.0"]
+      # The engine's patch-package patch for fastembed does not apply to 3.x; closed Dependabot's 2 -> 3 bump until the patch is ported.
+      - dependency-name: "fastembed"
+        versions: [">= 3.0.0"]
     groups:
       npm-minor-patch:
         update-types: ["minor", "patch"]

@@ -1308,6 +1308,11 @@ async def _startup_activate():
         _startup_tasks.append(asyncio.create_task(one_check_judge_run.watch_ops_flag()))
     except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
         logger.warning("Failed to start the fact-judge ops watcher: %s", _e)
+    try:  # ORW-1531: the ops-file trigger for the one check's rewrite probe (real narrator calls, counts only)
+        from src import one_check_rewrite_probe
+        _startup_tasks.append(asyncio.create_task(one_check_rewrite_probe.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the rewrite-probe ops watcher: %s", _e)
     try:  # ORW-1019: the hourly read-only provider balance check (warns under the configured line)
         from src import orwell_provider_balance
         _startup_tasks.append(asyncio.create_task(orwell_provider_balance.run_forever()))
@@ -1617,6 +1622,12 @@ async def _shutdown_event():
     _promote_task = getattr(app.state, "_fe_promote_task", None)   # ORW-1475: a standby that was never promoted stops waiting
     if _promote_task is not None and not _promote_task.done():
         _promote_task.cancel()
+    try:  # ORW-1508: write any retry-list snapshot still pending on the writer thread. uvicorn re-raises SIGTERM after its graceful shutdown with the
+        # default handler back in place, so the process dies by the signal and atexit never runs; this hook is the flush the service's stop gets.
+        from src import orwell_retry_policy as _rp_shutdown
+        await asyncio.to_thread(_rp_shutdown.flush)
+    except Exception:  # failsoft-ok: best-effort durability
+        pass
     if upload_cleanup_task:
         upload_cleanup_task.cancel()
         try:

@@ -26,7 +26,8 @@ ALLOWED = {
     "pending.offer.from.id", "pending.offer.from.name", "pending.offer.kind", "pending.offer.terms", "pending.ceremony.kind", "pending.ceremony.step", "pending.ceremony.of",
 }
 STATE_PATH_ROOTS = {"started", "finished", "week", "phase", "moment", "timeOfDay", "earlyMorning", "dayNumber", "unarrivedCount", "player", "house", "asleep", "awake", "deals", "premiere",
-                    "daySchedule", "watching", "casting", "castingHouse", "enterHouse", "ceremony"}
+                    "daySchedule", "watching", "casting", "castingHouse", "enterHouse", "ceremony",
+                    "ownCharacters"}  # ORW-751: the player's own earlier characters (season number + name), served by /state; the new-season panel reads them
 
 
 def _paths(v, p=""):

@@ -7,6 +7,10 @@ from src import agent_loop as al
 from src import orwell_player_move
 from test_orw310_bedtime_belt import _drive
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("readable_board")
+
 
 class _Engine:
     def __init__(self, move):

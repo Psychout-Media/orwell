@@ -272,6 +272,13 @@ describe("0101/#1401 Phase-2 — reweight ON re-paces the hidden layer within th
       anyReweighted = true;
       // The mandate proof (per seed, counted): the CLOSED-SET deterministic-driver outcome is UNCHANGED.
       if (on.closedHash === off.closedHash) held.push(seed); else diverged.push(seed);
+      // ORW-904: the invariant behind the count. The reweight has no writer to a closed-set read (it only re-orders which open-set storyline the scheduler visits first), so a closed-set outcome can differ ON vs OFF
+      // ONLY through the hidden layer it re-paced (relationships, beliefs, thread lifecycle) that the engine's own decisions then legitimately read: the same channel any differing play travels. A season whose closed
+      // set moved while its hidden layer did not would be a closed-set writer the reweight must not have, and fails here on EVERY seed examined, not on a curated list.
+      if (on.closedHash !== off.closedHash) {
+        expect(on.relHash !== off.relHash || on.knowHash !== off.knowHash || on.lifecycleHash !== off.lifecycleHash,
+          `seed ${seed}: the closed-set outcome moved with the reweight ON but the hidden layer did not: a closed-set writer the reweight must not have`).toBe(true);
+      }
       // The bound: the hard season surfacing cap still binds (never bypassed).
       expect(on.surfaced, `seed ${seed}: the season surfacing cap still binds ON`).toBeLessThanOrEqual(THREAD.maxSurfacedPerSeason);
       // Genuine work: the hidden layer (relationship OR knowledge OR thread lifecycle) moved on this seed.

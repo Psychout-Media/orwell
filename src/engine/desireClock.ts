@@ -25,6 +25,8 @@ export const DESIRE = {
   goalMinTrust: 0.25,
   /** ORW-423 (played games only): at most this many CONSECUTIVE approaches of the same purpose (desire) reach the player in one stretch; the next one is HELD: the player is not interrupted. What that houseguest does next comes from THEIR OWN sheet (ORW-452 point 2, `heldApproach.ts`): come straight back (the want is kept), wait (the want is spent with the normal 3-hour cooldown) or give up (a second cooldown). */
   streakCap: 2,
+  /** ORW-1319: a game day with fewer than this many approaches so far is owed one: the per-week press damping may not keep that day's best candidate under the threshold (a plea or a probe on the eviction day and the new Head of Household's day still comes). */
+  dayReserve: 2,
   /** ORW-423: in-game hours without any approach that end a stretch (the cap releases). */
   streakQuietHours: 2,
 } as const;

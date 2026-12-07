@@ -51,7 +51,7 @@ def test_kicker_css_has_correct_structure():
     css = _kicker_css_block()
     # Should have display, font-size, letter-spacing, text-transform
     assert "display: block" in css
-    assert "font-size: .7rem" in css
+    assert "font-size: max(11px, .7rem)" in css
     assert "letter-spacing: .06em" in css
     assert "text-transform: uppercase" in css
     # Should have margin-bottom

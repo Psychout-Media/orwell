@@ -12,7 +12,7 @@ from test_one_check_wired import BOARD, CALLS, PLAIN, _delta_frames, _metrics, _
 from test_orw408_sentence_rewrite import CLEAN_A, TAIL, OR_URL
 from test_orw1235_whole_reply import _PHANTOM, _REDO, _frames, _route_text
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off"), pytest.mark.usefixtures("converted_rules_promoted")]
 TWO = CALLS + CALLS
 
 
@@ -433,3 +433,9 @@ def test_a_two_prose_round_turn_with_a_finding_in_round_one_is_rewritten_whole(m
     md = {"round_texts": list(m["round_texts"]), "tool_events": m["tool_events"]}
     ch._reconcile_round_texts(md, shown.strip(), "oc2r")
     assert md["round_texts"] == m["round_texts"], "reload equals live"
+
+
+@pytest.fixture(autouse=True)
+def _orw1297_world_first_off(monkeypatch):
+    """ORW-1297 slice 2: under world first the schedule moves the weekly beats and these narrator-advance belts stand down (pinned in test_orw1297_s2_belts_stand_down.py). This file pins the belt itself, so it runs with world first off."""
+    monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")

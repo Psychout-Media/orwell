@@ -125,7 +125,7 @@ def test_belt_prompt_is_a_rule_with_no_examples_or_menu_and_every_hop_is_wired()
 def test_the_engine_closed_set_is_the_fe_set_plus_open_text():
     ts = open(__import__("os").path.join(__import__("os").path.dirname(__file__), "..", "..", "src", "engine", "promiseTerms.ts"), encoding="utf-8").read()
     line = next(l for l in ts.splitlines() if l.startswith("export const PROMISE_WHATS"))
-    engine = {w for w in al._PROMISE_WHATS} | {"share-info"}
+    engine = {w for w in al._PROMISE_WHATS} | {"share-info", "evict-vote"}  # ORW-1532: evict-vote comes only from the turn reading, never from this word-gated belt
     assert all(f'"{w}"' in line for w in engine) and line.count('"') == 2 * len(engine)
 
 

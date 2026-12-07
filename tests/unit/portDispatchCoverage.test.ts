@@ -27,7 +27,7 @@ import { INFRA_TOOL_NAMES } from "../../src/adapters/mcp/McpServer";
 // Every current GameSession port method, exhaustively — TS errors if this drifts from the interface.
 const GAME_SESSION_METHODS: Record<keyof GameSession, true> = {
   accuseTie: true, advanceGame: true, beatLog: true, cancelSelfEviction: true, raiseSpectatorChoice: true, competitionStagingView: true,
-  askJuror: true, confide: true, confront: true, callInFavor: true, askToTalkAlone: true,
+  askJuror: true, confide: true, confront: true, callInFavor: true, askToTalkAlone: true, disposePromise: true,
   createCharacter: true, dailyRecap: true, dayLedger: true, recordDaySummary: true, recordEpisodeTitles: true,
   exposeSecret: true, finaleView: true, formAlliance: true, gameStatus: true, getGameState: true, pipelineCast: true,
   getMomentPrompt: true, hallOfFame: true, recallSceneMemories: true, getOffscreenSceneSkeletons: true, getPortraitPrompt: true, joinAlliance: true,
@@ -37,7 +37,7 @@ const GAME_SESSION_METHODS: Record<keyof GameSession, true> = {
   voiceLookup: true, notorietySummary: true, noteMessage: true, markCompetitionVoiced: true, settleWorld: true, turnFacts: true, summonHouseguest: true, joinConversation: true,
   playerDossier: true,
   playerReceipts: true,
-  recordOffscreenSceneTexture: true, recordWorldSnapshot: true, recordNpcTraits: true, recordNpcReflections: true, recordHouseCulture: true, recordGroupIdentity: true, groupsAwaitingWords: true, allianceNameTickets: true, recordAllianceName: true, recordRoomCanon: true, recordOpenLedger: true, recordNarrationUse: true, resolveOpenLedger: true, openLedgerHere: true, recordProducerProfile: true, requestSelfEviction: true,
+  recordOffscreenSceneTexture: true, roomCanonOf: true, recordTexture: true, recordWorldSnapshot: true, recordNpcTraits: true, recordNpcReflections: true, recordHouseCulture: true, recordGroupIdentity: true, groupsAwaitingWords: true, allianceNameTickets: true, recordAllianceName: true, recordRoomCanon: true, recordOpenLedger: true, recordNarrationUse: true, resolveOpenLedger: true, openLedgerHere: true, recordProducerProfile: true, requestSelfEviction: true,
   runCompetition: true, sealedFromHouse: true, knowledgeScopeManifest: true, seasonRecap: true, seasonRetrospective: true,
   socialInitiatives: true, stateDelta: true, submitDecision: true, tradeSecret: true, turnIn: true, hangOut: true, nap: true,
   updateCasting: true, whereabouts: true, worldSnapshotView: true,

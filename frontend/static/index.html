@@ -2045,7 +2045,7 @@
               <div class="settings-row">
                 <label class="settings-label">Results</label>
                 <div style="display:flex;gap:8px;flex:1;">
-                  <select id="set-searchResultCount" class="settings-select" style="flex:1;">
+                  <select id="set-searchResultCount" class="ow-select settings-select" style="flex:1;">
                     <option value="3">3</option>
                     <option value="5" selected>5</option>
                     <option value="10">10</option>
@@ -2732,8 +2732,8 @@
 
   <!-- Search overlay (Ctrl+K command palette) -->
   <div class="search-overlay hidden" id="search-overlay">
-    <div class="search-popup">
-      <input type="text" id="search-input" placeholder="Search conversations..." autocomplete="off" />
+    <div class="search-popup" role="dialog" aria-modal="true" aria-label="Search conversations">
+      <input type="text" id="search-input" aria-label="Search conversations" placeholder="Search conversations..." autocomplete="off" />
       <div class="search-results" id="search-results"></div>
     </div>
   </div>

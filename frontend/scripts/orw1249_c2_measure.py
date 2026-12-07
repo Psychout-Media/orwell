@@ -3,8 +3,8 @@
 
 Each set is {boards, sentences}. A board is a plain record of the game's state (phase, hoh, nominees, veto_holder, veto_used,
 evicted, houseguests, ...); a sentence has id, board, text and label ("must_catch" or "keep"). For every sentence the harness
-builds the check's one snapshot from its board, sets the turn's starting board to the same board (nothing moved this turn, so a
-claim of a move is a claim the engine does not back), runs every registered rule through `one_check.run_check`, and counts the
+builds the check's one snapshot from its board, sets the turn's starting board to the same board (a quiet turn; since ORW-1525 the
+go-live rules judge it exactly as with no starting board), runs every registered rule through `one_check.run_check`, and counts the
 sentence as flagged when any rule reports it, in count or finding mode.
 
 It reports, per set and overall: recall (must_catch rows flagged / must_catch rows), false positives (keep rows flagged / keep
@@ -70,6 +70,7 @@ async def judge_async(text: str, board: dict, baseline: Optional[str] = None) ->
     """The rules that flag this sentence on this board (sorted, unique)."""
     from routes import chat_helpers as ch
     from src import one_check
+    from src.one_check_rules import fact_judge as fj
     from src.one_check_rules.scene import live_signature
     snap = snapshot(board)
     if (baseline or BASELINE) == "same":
@@ -77,7 +78,11 @@ async def judge_async(text: str, board: dict, baseline: Optional[str] = None) ->
     else:
         ch._LAST_BEAT_SIG.pop(ch._desync_key(OWNER), None)
     ctx = one_check.CheckContext(OWNER, "game", reader=lambda o: snap)
-    res = await one_check.run_check(ctx, text)
+    token = fj.UNMETERED.set(True)  # the rewrite-rate limit is for player turns: a labelled set is mostly wrong sentences on purpose
+    try:
+        res = await one_check.run_check(ctx, text)
+    finally:
+        fj.UNMETERED.reset(token)
     return sorted({f.rule for f in tuple(res.findings) + tuple(res.counted)})
 
 
@@ -89,14 +94,19 @@ def measure(path: Path) -> dict:
     return asyncio.run(measure_async(path))
 
 
-async def measure_async(path: Path, baseline: Optional[str] = None) -> dict:
+async def measure_async(path: Path, baseline: Optional[str] = None, score: "Optional[tuple[str, ...]]" = None) -> dict:
+    """`score` (ORW-1249 C.2): when given, only these rules count toward caught and false positives (the rules that would act at go-live);
+    every rule's catches and false positives stay in `by_rule`, and the others are listed in `counted_beside`. None scores every rule."""
     doc = json.loads(path.read_text(encoding="utf-8"))
     boards = {b["id"]: b for b in doc["boards"]}
     out = {"set": path.name, "must_catch": 0, "caught": 0, "keep": 0, "false_positives": 0,
            "by_rule": {}, "missed_ids": [], "flagged_keep_ids": []}
+    if score is not None:
+        out["scored_rules"] = sorted(score)
     by_rule: "dict[str, Counter]" = {}
     for s in doc["sentences"]:
-        rules = await judge_async(s["text"], boards[s["board"]], baseline)
+        all_rules = await judge_async(s["text"], boards[s["board"]], baseline)
+        rules = all_rules if score is None else [r for r in all_rules if r in score]
         must = s["label"] == "must_catch"
         out["must_catch" if must else "keep"] += 1
         if must:
@@ -106,9 +116,11 @@ async def measure_async(path: Path, baseline: Optional[str] = None) -> dict:
         elif rules:
             out["false_positives"] += 1
             out["flagged_keep_ids"].append(s["id"])
-        for r in rules:
+        for r in all_rules:
             by_rule.setdefault(r, Counter())["catch" if must else "fp"] += 1
     out["by_rule"] = {r: dict(c) for r, c in sorted(by_rule.items())}
+    if score is not None:
+        out["counted_beside"] = {r: c for r, c in out["by_rule"].items() if r not in score}
     return out
 
 
@@ -124,7 +136,7 @@ def main(argv=None) -> int:
     ap.add_argument("sets", nargs="*", type=Path)
     ap.add_argument("--json", action="store_true", help="print one JSON document")
     ap.add_argument("--baseline", choices=("same", "none"), default="same",
-                    help="the turn's starting board: the row's own board (default: nothing moved this turn) or unknown")
+                    help="the turn's starting board: the row's own board (default: a quiet turn) or unknown")
     ap.add_argument("--ids", action="store_true", help="also list missed / falsely flagged row ids (never text)")
     a = ap.parse_args(argv)
     global BASELINE

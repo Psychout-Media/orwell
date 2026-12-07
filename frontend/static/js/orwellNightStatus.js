@@ -24,6 +24,9 @@
 
   let timer = null;
   let _failures = 0;
+  // ORW-1507: the poll timer and every orwell:gamechanged both call tick(), so two state reads can be in flight at once. Only the
+  // newest read paints: a slow older reply (evening) landing after a newer one (night) used to put the old house back on screen.
+  let _readSeq = 0;
   let _lastAwake = null;
   let _lastAnnounced = null; // A11Y-1: announce nightfall state only when it changes
   function _pollDelay() { return Math.min(POLL_MS * Math.pow(2, _failures), 120000); }
@@ -151,12 +154,16 @@
   }
 
   async function tick() {
+    let mine = 0;
     try {
       if (document.hidden) return; // a hidden tab polls nothing (C18)
+      mine = ++_readSeq;
       const state = await getJSON("/api/orwell/state");
+      if (mine !== _readSeq) return; // ORW-1507: a newer read was asked after this one; its reply owns the widget
       render(state || null);
       _failures = 0;
     } catch (_) {
+      if (mine && mine !== _readSeq) return; // ORW-1507: a stale read's failure never hides the newer state
       _failures += 1;
       if (window.OrwellReport) window.OrwellReport.fail("night", "state-poll", _); // G11: fail open, never silent
       render(null); // fail OPEN: the gadget simply isn't there

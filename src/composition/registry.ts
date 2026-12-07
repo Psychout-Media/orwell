@@ -117,6 +117,8 @@ function buildUserSandbox(user = "default"): UserSandbox {
   });
   // ORW-612 part C: the player's own claim about a third person (flag-gated: ORWELL_PROMISE_TERMS + the open ledger).
   commands.setStatementSink((s) => session.recordPlayerStatement(s));
+  // ORW-988: what houseguests take in of the player's own talk (took part, saw, overheard, was confided in); engine-only, nothing returns.
+  commands.setPlayerSceneSink((scene) => session.notePlayerScene(engine.knowledge, scene));
   // B24: an NPC's tell about the player (a recorded chat scene) is held as a belief by each named listener (flag-gated, default ON; `ORWELL_HEARD_ABOUT_ME=0` turns it off).
   commands.setHeardAboutMeSink((h) => session.recordHeardAboutMe(h));
   // Phase 2 (duration-based clock): a recorded social scene that proposed how long it FELT hands its
@@ -198,7 +200,7 @@ function buildUserSandbox(user = "default"): UserSandbox {
       npcIds,
       cue,
       embed: engine.embed,
-    }).moments,
+    }),
   );
   // Reserve twists (0025/B53): the loaded schedule is SEALED into the Vault — the audit copy no
   // player or admin surface can reach (0001 holds structurally), and 0048's unsealing payoff.

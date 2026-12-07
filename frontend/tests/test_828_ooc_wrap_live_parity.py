@@ -130,9 +130,11 @@ def test_observer_mirror_also_classifies_live_not_just_the_sender():
     classify its own wrap live — otherwise a SECOND window on the same game would still show
     the sender's OOC bubble unstyled until that window reloads, a narrower repeat of #828."""
     js = _read("static", "js", "chat.js")
-    start = js.index("function _renderLiveStream(contentDiv, replyText, reasoningText, render, state, wrap)")
-    end = js.index("\n  }", start)
-    body = js[start:end]
+    # ORW-761 slice 5: _renderLiveStream moved to chatLiveStream.js (its call sites stay in chat.js).
+    live = _read("static", "js", "chatLiveStream.js")
+    start = live.index("function _renderLiveStream(contentDiv, replyText, reasoningText, render, state, wrap)")
+    end = live.index("\n}\n", start)
+    body = live[start:end]
     assert "chatRenderer.applyOocClass(wrap" in body
     # the wrap parameter must actually be threaded through from the one real call site
     # (resumeStream's renderDelta) — a 5-arg call here would silently pass `wrap` as
@@ -165,4 +167,4 @@ def test_live_sites_feed_marker_stripped_text_downstream():
     assert "dt = chatRenderer.applyOocClass(roundHolder, dt.trim(), 'assistant').text;" in window
     assert "processWithThinking(markdownModule.squashOutsideCode(dt))" in window
     # observer mirror
-    assert "const replySrc = _liveOoc.text;" in js
+    assert "const replySrc = _liveOoc.text;" in _read("static", "js", "chatLiveStream.js")

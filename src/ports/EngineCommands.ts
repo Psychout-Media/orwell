@@ -95,6 +95,8 @@ export interface RecordInteractionReq {
    * byte-identical to the legacy 7-way path.
    */
   kind?: string;
+  /** ORW-1314: the id of a scene event this caller already recorded (at display, no fold). The fold in this request lands on that event with its own witnesses; no second event, co-presence pass or overhear roll. An id that names no such event is ignored (a normal record). */
+  foldOnto?: string;
   /**
    * B4 (casual assurances, behind ORWELL_ASSURANCES, default ON): this scene carried a cheap promise - "you're safe with me" (`safe`), "you have my vote" (`vote`), "I'm with you"
    * (`loyal`). Only a RECORDED assurance exists to the engine. `from` defaults to the initiator (the player assuring the others); name an NPC speaker to record THEIR assurance to the
@@ -127,6 +129,11 @@ export interface RecordInteractionReq {
    * listener believes it (the teller's reliability) and whether they mishear it - the model never does. Ignored unless the flag and the belief layer are on.
    */
   heardAboutMe?: { nature: "targeting" | "betrayal"; from?: EntityId };
+  /**
+   * ORW-988: the PLAYER confided something private about THEMSELF to the houseguests in the scene. They hold it as a thing about the player and may pass it on, by who they are.
+   * Only `true` crosses; the words are the scene's own. Ignored unless the player acted. Absent => the scene's kind alone decides what anyone takes in.
+   */
+  ownSecret?: true;
   /** Whose hidden opinion of the initiator moves (default: the other witnesses). */
   toward?: EntityId[];
   /**

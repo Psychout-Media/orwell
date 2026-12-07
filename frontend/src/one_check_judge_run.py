@@ -9,8 +9,8 @@ deletes it, runs, and writes `<ops_dir>/one-check-judge-result.json`. The flag's
 
 The verdict (C.2, the Coordinator 2026-12-04): on each set, the whole one check (every rule) catches at least 17 of 18 must-catch
 rows and flags at most 1 of 18 keep rows, overall precision at least 0.9, and the judge's call p95 at most 1.2 s. It is judged with
-the turn's start unknown (`none`: the sets label sentences against a board, not a turn); `same` (nothing moved this turn) is reported
-beside it.
+the turn's start unknown (`none`: the sets label sentences against a board, not a turn). `same` (a quiet turn: the start is the row's
+board) is reported beside it; since ORW-1525 a quiet turn sends what `none` sends, so the two must agree.
 """
 from __future__ import annotations
 
@@ -73,13 +73,15 @@ async def run(mode: str = "set1", *, call=None, endpoint=None, ops_dir: str = ""
     if call is None:
         from src.llm_core import llm_tool_call_async as call
     token = fj.OVERRIDE.set((endpoint, call))  # this task only: live turns keep the setting
-    out: dict = {"mode": mode, "model": endpoint[1], "runs": {}}
+    from src.one_check import go_live_rules
+    go_live = go_live_rules()  # ORW-1249 C.2: the verdict scores the rules that would act at go-live; the rest are reported beside
+    out: dict = {"mode": mode, "model": endpoint[1], "goLiveRules": list(go_live), "runs": {}}
     try:
         register_all()  # idempotent; the live mode table and counters are left alone
         for baseline in ("none", "same"):
             fj.reset_stats()
             t0 = time.monotonic()
-            sets = [await h.measure_async(p, baseline) for p in paths]
+            sets = [await h.measure_async(p, baseline, score=go_live) for p in paths]
             st = fj.stats()
             rows = sum(r["must_catch"] + r["keep"] for r in sets)
             for k, r in enumerate(sets):

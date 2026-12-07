@@ -8,6 +8,9 @@
    ],
    "acts": [
     {
+     "kind": "talk"
+    },
+    {
      "kind": "move",
      "room": "living-room"
     }
@@ -60,11 +63,11 @@
    ],
    "acts": [
     {
-     "kind": "move",
-     "room": "dining-room"
+     "kind": "talk"
     },
     {
-     "kind": "talk"
+     "kind": "move",
+     "room": "dining-room"
     }
    ]
   },
@@ -84,7 +87,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "move",
@@ -468,7 +471,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "move",
@@ -634,10 +637,10 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "bed"
     },
     {
-     "kind": "bed"
+     "kind": "talk"
     }
    ]
   },
@@ -715,7 +718,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "bed"
@@ -727,7 +730,7 @@
    "roles": [],
    "acts": [
     {
-     "kind": "other"
+     "kind": "bed"
     }
    ]
   },
@@ -839,6 +842,9 @@
    ],
    "acts": [
     {
+     "kind": "ask"
+    },
+    {
      "kind": "search"
     },
     {
@@ -854,10 +860,10 @@
    ],
    "acts": [
     {
-     "kind": "search"
+     "kind": "talk"
     },
     {
-     "kind": "talk"
+     "kind": "search"
     }
    ]
   },
@@ -928,6 +934,9 @@
     "Role Alpha"
    ],
    "acts": [
+    {
+     "kind": "talk"
+    },
     {
      "kind": "search"
     },
@@ -1372,7 +1381,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "ask"
@@ -1536,7 +1545,7 @@
    "roles": [],
    "acts": [
     {
-     "kind": "other"
+     "kind": "bed"
     },
     {
      "kind": "move",
@@ -1578,7 +1587,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     }
    ]
   },
@@ -2134,10 +2143,10 @@
    "roles": [],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "bed"
     },
     {
-     "kind": "bed"
+     "kind": "talk"
     }
    ]
   },
@@ -2344,7 +2353,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "other"

@@ -4631,6 +4631,7 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
             **({"assurance": _assurance} if _assurance else {}),
             **({"heard_about_me": _heard} if _heard else {}),
             **({"pact": _pact} if _pact else {}),
+            **({"own_secret": True} if args.get("ownSecret") is True and not _actor else {}),
         )
         # ORW-188: a recorded scene commits (bumps beatSeq) and the engine echoes the post-commit token. Adopt it (the belt path already does) so a later mutating
         # call this turn (advanceGame) does not carry a stale token and 409.
@@ -4806,6 +4807,17 @@ async def _refusal_with_warm(owner, base_message: str) -> str:
     return base_message
 
 
+
+def _list_owed_cast_work(owner, step: str, e, *, warm: bool = False) -> None:
+    """ORW-1486 (RT3): a finalize-time cast start that raised. The owed faces (or, for an authoring kick, the cast warm) go on the
+    persisted retry list with a record; game start is never affected. Never raises."""
+    try:
+        from src import orwell_prewarm
+        orwell_prewarm.defer(step, e, kind=orwell_prewarm.WARM_KIND if warm else orwell_prewarm.PORTRAIT_KIND, user=owner,
+                             substitute="floor-cards-stand" if warm else "no-photo-yet")
+    except Exception:  # pragma: no cover - failsoft-ok: the recorder must never affect game start
+        pass
+
 async def do_create_character(
     content: str, owner: Optional[str] = None,
     progress_cb: Optional[Callable[[Dict], Awaitable[None]]] = None,
@@ -4933,8 +4945,15 @@ async def do_create_character(
             if not _identity_belt.applied_for(owner, _cast_seed):
                 _roster = await orwell_engine.pre_seed_cast(seed=args.get("seed"), user=owner)
                 if isinstance(_roster, dict) and _roster.get("house"):
-                    await asyncio.wait_for(_identity_belt.ensure_identity(_roster["house"], owner, _cast_seed),
-                                           timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S)
+                    try:
+                        await asyncio.wait_for(_identity_belt.ensure_identity(_roster["house"], owner, _cast_seed),
+                                               timeout=_GENESIS_WALL_CLOCK_BACKSTOP_S)
+                    except asyncio.TimeoutError:
+                        # ORW-1477 (I6): the 90 s wall used to cancel the create-time identity belt with no record at all. It now goes on the persisted retry list (the worker redoes it
+                        # after game start) and is recorded as an open fault; game start still never waits longer than the wall.
+                        from src import orwell_retry_policy as _rp_ident
+                        _rp_ident.defer_now("cast-identity:create-belt-timeout", f"the create-time identity belt passed its {_GENESIS_WALL_CLOCK_BACKSTOP_S:g} s wall",
+                                            kind=_identity_belt.IDENTITY_KIND, owner=owner, item=str(_cast_seed), payload={"seed": _cast_seed}, substitute="engine-identity-floor")
     except Exception as e:
         logger.warning("[cast-genesis] pre-finalize genesis kick failed open for %s: %s", owner, e)
     # 0116 — the model-authored cast-genesis LOUD PRE-FINALIZE GATE (§4 / #1313 precedent). Genesis
@@ -5177,15 +5196,16 @@ async def do_create_character(
                     await orwell_prewarm.warm_portraits(owner)  # gated: never shoots before authoring done
                     portraits_started = bool(
                         orwell_prewarm.warm_state(owner).get("portraitsStarted", False))
-                except Exception:
+                except Exception as _e1486:  # failsoft-ok: the direct kicks below stand in; ORW-1486 (RT3): the faces are listed
                     portraits_started = False
+                    _list_owed_cast_work(owner, "finalize-portraits", _e1486)
                 if not portraits_started and prompts:
                     if _floor_shoot_ok:
                         try:
                             from src import orwell_portraits
                             orwell_portraits.kickoff_generation(prompts, owner)
-                        except Exception:
-                            pass  # immediate kick is best-effort — never let it affect game start
+                        except Exception as _e1486:  # never let it affect game start; ORW-1486 (RT3): the faces are listed
+                            _list_owed_cast_work(owner, "finalize-portraits", _e1486)
                     elif cast:
                         try:
                             from src import orwell_cast_authoring
@@ -5196,13 +5216,13 @@ async def do_create_character(
                                 # refetch its (now authored) prompt via the backfill (idempotent).
                                 try:
                                     orwell_portraits.kickoff_backfill([str(hid)], owner, force=True)
-                                except Exception:
-                                    pass
+                                except Exception as _e1486:  # failsoft-ok: ORW-1486 (RT3): the face is listed
+                                    _list_owed_cast_work(owner, "finalize-portraits", _e1486)
                             orwell_cast_authoring.kickoff_authoring(
                                 cast, owner, then=None, on_authored=_shoot_authored_prewarm,
                                 seed=_cast_seed)
-                        except Exception:
-                            pass  # best-effort — never let it affect game start
+                        except Exception as _e1486:  # never let it affect game start; ORW-1486 (RT3): the warm is listed
+                            _list_owed_cast_work(owner, "finalize-authoring", _e1486, warm=True)
             else:
                 # FALLBACK (no pre-warm — no model at casting open, or the trigger didn't fire): the
                 # in-line pipeline. ADR 0013 (#1313): a face is shot ONLY from a MODEL-AUTHORED
@@ -5224,8 +5244,8 @@ async def do_create_character(
                         # (now authored) prompt via the backfill (idempotent — skips a face on disk).
                         try:
                             orwell_portraits.kickoff_backfill([str(hid)], owner, force=True)
-                        except Exception:
-                            pass
+                        except Exception as _e1486:  # failsoft-ok: ORW-1486 (RT3): the face is listed
+                            _list_owed_cast_work(owner, "finalize-portraits", _e1486)
 
                     def _refresh_authored_portraits():
                         # GATE-OFF top-up only: the seeded floor IS the final cast here, so fill any
@@ -5241,8 +5261,8 @@ async def do_create_character(
                                     ids.append(str(hid))
                             if ids:
                                 orwell_portraits.kickoff_backfill(ids, owner, force=True)
-                        except Exception:
-                            pass
+                        except Exception as _e1486:  # failsoft-ok: ORW-1486 (RT3): the faces are listed
+                            _list_owed_cast_work(owner, "finalize-portraits", _e1486)
 
                     def _author_then_refresh():
                         # Deep authoring runs AFTER the AI identity seed has folded (so the authored look +

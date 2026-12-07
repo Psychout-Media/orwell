@@ -10,13 +10,13 @@ import sys
 import time
 from pathlib import Path
 
-from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import Tool, TextContent
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-server = Server("memory")
+from mcp_servers._common import build_server  # ORW-1334: the mcp 2.x construction door
+
 
 # Late-initialized managers (set during first tool call)
 _memory_manager = None
@@ -44,7 +44,6 @@ def _ensure_init():
         _memory_vector = None
 
 
-@server.list_tools()
 async def list_tools() -> list[Tool]:
     return [
         Tool(
@@ -72,7 +71,6 @@ async def list_tools() -> list[Tool]:
     ]
 
 
-@server.call_tool()
 async def call_tool(name: str, arguments: dict) -> list[TextContent]:
     if name != "manage_memory":
         return [TextContent(type="text", text=f"Unknown tool: {name}")]
@@ -196,6 +194,9 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
 
     else:
         return [TextContent(type="text", text=f"Error: Unknown action '{action}'. Use: list, add, edit, delete, search")]
+
+
+server = build_server("memory", list_tools, call_tool)
 
 
 async def run():

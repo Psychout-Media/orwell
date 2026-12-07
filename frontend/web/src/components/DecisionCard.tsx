@@ -1,9 +1,55 @@
 import { useState } from 'react';
-import { decisionKey, submitDecision, type DecisionPayload } from '../api/game';
+import { decisionKey, type DecisionPayload } from '../api/game';
 import type { Pending, PendingOption } from '../api/types';
+import { sendDecision, sendHiddenCue } from '../store/chat';
+import { onEdge } from '../store/edges';
 import { useStore } from '../store/gameStore';
-import { refreshNow } from '../store/poller';
+import { WsRequestError } from '../ws/socket';
 import styles from './DecisionCard.module.css';
+
+/** N-12: a server that never answers must not wedge Confirm. Retrying is safe (stable idempotency key). */
+export const DECISION_TIMEOUT_MS = 30_000;
+
+/**
+ * How each engine pending kind (DECISION_KINDS, frontend/src/orwell_engine.py) is answered on /play.
+ * `card`: the decision card below. `continue`: the ceremony watch step (Continue -> POST /ceremony-continue).
+ * `chat`: an open state the player answers in conversation; never a card (ORW-596, ORW-743, classic does the same).
+ */
+export const KIND_SURFACE: Record<string, 'card' | 'continue' | 'chat'> = {
+  nominations: 'card',
+  'veto-decision': 'card',
+  'comp-intent': 'card',
+  'comp-round': 'card',
+  'houseguests-choice': 'card',
+  replacement: 'card',
+  'eviction-vote': 'card',
+  'tie-break': 'card',
+  'final-eviction': 'card',
+  'goodbye-message': 'card',
+  'finale-statement': 'card',
+  'finale-answer': 'card',
+  'juror-question': 'card',
+  'juror-vote': 'card',
+  'exit-interview': 'card',
+  'spectator-choice': 'card',
+  'finale-interview': 'card',
+  'self-evict': 'card',
+  'secret-veto': 'card',
+  'deal-offer': 'card',
+  'meeting-answer': 'chat',
+  'say-it-first': 'chat',
+  'ceremony-step': 'continue',
+};
+
+// ORW-919: hidden production cues (no player bubble). The server arms each one and recognises it by this text.
+export const DECISION_BEAT_CUE =
+  "(Production cue \u2014 the player locked in their decision on the card. Voice what the game's facts now show, short; never speak for the player and add no outcome the facts do not show.)";
+export const VOTE_BEAT_CUE =
+  "(Production cue \u2014 the player pressed Continue through the eviction vote. Voice the beat the game's facts hand you, short, with no ballot content.)";
+export const DRAW_BEAT_CUE =
+  "(Production cue \u2014 the player pressed Continue through the veto draw. Voice the beat the game's facts hand you, short, and name no veto winner and no result.)";
+export const CEREMONY_RESULT_BEAT_CUE =
+  "(Production cue \u2014 the player pressed Continue through a ceremony result. Voice the beat the game's facts hand you, short: the result exactly as the game states it, with any count it gives.)";
 
 // Mirrors buildPayload / SINGLE_PICK_FIELD in frontend/static/js/orwellDecision.js.
 const SINGLE_PICK_FIELD: Record<string, 'vote' | 'replacement'> = {
@@ -66,25 +112,6 @@ export function buildPayload(p: Pending, s: Selection): DecisionPayload | null {
   return null;
 }
 
-// Same cues as prefillCueFor in orwellDecision.js: offered (never auto-sent) after a decision so the narrator narrates the outcome.
-const CUES: Record<string, string> = {
-  nominations: "I've named my nominees — let's see the room when I say it out loud.",
-  'veto-decision': "I've decided on the veto — time to make it official at the ceremony.",
-  'finale-statement': "I've made my final case to the jury — let's see how it lands.",
-  'juror-question': "I've decided what to ask — let's hear their answer.",
-  'finale-answer': "I've cast my jury vote — let's see who takes it.",
-  'goodbye-message': "I've recorded my goodbye message — let's see how the house reacts.",
-  'exit-interview': "I've given my exit interview — that's my side of it.",
-  'spectator-choice': "I've decided how to follow the rest of the season.",
-  'finale-interview': "I've given my finale-night interview — that's my side of it.",
-  'comp-intent': "I've set my approach for this competition — let's compete.",
-  'comp-round': "I'm committing to this round — let's push on.",
-  'self-evict': "I've made my choice to walk — let's see how the house takes it.",
-};
-export function prefillCueFor(kind: string): string {
-  return CUES[kind] ?? "I've made my decision — let's see how the house takes it.";
-}
-
 /** Context the player must see before a binding choice: who, what offer, which round, what the jurors said. */
 export function ContextBlock({ p }: { p: Pending }) {
   const rows: string[] = [];
@@ -128,10 +155,65 @@ export function DecisionCard() {
   const pending = useStore((s) => s.pending);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   if (!pending || !pending.kind) return null;
-  const key = decisionKey(pending);
+  const surface = KIND_SURFACE[pending.kind] ?? 'card';
+  if (surface === 'chat') return null;
+  const key = decisionKey(pending) + '|' + (pending.ceremony?.step ?? '');
   if (dismissedKey === key) return null;
   // `key` remounts the form whenever the engine's pending changes, so a stale selection never survives.
+  if (surface === 'continue') return <CeremonyStep key={key} pending={pending} />;
   return <Card key={key} pending={pending} onDismiss={() => setDismissedKey(key)} />;
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(Object.assign(new Error('timeout'), { timedOut: true })), ms))]);
+}
+
+function ceremonyTitle(kind: string | undefined): string {
+  const t: Record<string, string> = { nominations: 'Nomination ceremony', veto: 'Veto ceremony', 'veto-draw': 'Veto draw', eviction: 'Eviction', 'eviction-vote': 'Eviction vote' };
+  return (kind && t[kind]) || 'Ceremony';
+}
+
+/** ORW-281 4b: a staged-ceremony WATCH step. Not a decision: one line and a Continue that moves the ceremony one step. */
+function CeremonyStep({ pending }: { pending: Pending }) {
+  const [state, setState] = useState<'idle' | 'sending' | 'error'>('idle');
+  const setPending = useStore((s) => s.setPending);
+  const cer = pending.ceremony ?? {};
+  const stepOf = cer.step && cer.of ? ` · ${cer.step} of ${cer.of}` : '';
+  const press = async () => {
+    setState('sending');
+    try {
+      const r = await withTimeout(fetch('/api/orwell/ceremony-continue', { method: 'POST', credentials: 'same-origin' }), DECISION_TIMEOUT_MS);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const res = (await r.json().catch(() => ({}))) as Record<string, unknown> & { pending?: Pending | null };
+      setPending(res.pending && res.pending.kind ? res.pending : null);
+      onEdge();
+      const ev = res.eviction as { voteBeat?: { sealed?: boolean } } | undefined;
+      if (res.voteBeatCue === true && ev?.voteBeat?.sealed) sendHiddenCue(VOTE_BEAT_CUE);
+      else if (res.drawBeatCue === true && res.vetoDrawBeat) sendHiddenCue(DRAW_BEAT_CUE);
+      else if (res.ceremonyResultBeatCue === true) sendHiddenCue(CEREMONY_RESULT_BEAT_CUE);
+    } catch {
+      setState('error');
+    }
+  };
+  return (
+    <section className={styles.card} data-testid="ceremony-step" data-surface="ceremony-step" data-kind="ceremony-step" aria-label={ceremonyTitle(cer.kind)}>
+      <div className={styles.head}>
+        <strong>
+          {ceremonyTitle(cer.kind)}
+          {stepOf}
+        </strong>
+      </div>
+      {pending.text || pending.prompt ? <p className={styles.prompt}>{pending.text || pending.prompt}</p> : null}
+      <div className={styles.row}>
+        <span className={styles.note} role="status">
+          {state === 'sending' ? 'Moving the ceremony along…' : state === 'error' ? "Continue didn't go through. Your place is kept." : ''}
+        </span>
+        <button type="button" className={styles.confirm} disabled={state === 'sending'} onClick={() => void press()} data-testid="ceremony-continue">
+          {state === 'error' ? 'Continue (try again)' : 'Continue'}
+        </button>
+      </div>
+    </section>
+  );
 }
 
 function Card({ pending, onDismiss }: { pending: Pending; onDismiss: () => void }) {
@@ -152,42 +234,32 @@ function Card({ pending, onDismiss }: { pending: Pending; onDismiss: () => void 
       return cur.length >= pick ? cur : [...cur, v];
     });
 
-  const setDraft = useStore((st) => st.setDraft);
   const confirm = async () => {
     if (!payload) return;
     setState('sending');
     try {
-      await submitDecision({ ...payload, idempotency_key: decisionKey(pending) });
+      // The `decision` up-frame (contract section 3.5): the classic body plus expectedBeatSeq and the idempotency key.
+      await withTimeout(sendDecision(payload as unknown as Record<string, unknown>, decisionKey(pending)), DECISION_TIMEOUT_MS);
       setState('done');
-      // The play continues in conversation: offer (never send) a cue so the narrator narrates the outcome.
-      setDraft(prefillCueFor(pending.kind));
-      refreshNow();
+      onEdge();
+      // ORW-919: the play continues at once. A hidden cue has the narrator voice the locked-in beat; the composer is left alone.
+      sendHiddenCue(DECISION_BEAT_CUE);
     } catch (e) {
       setState('error');
-      const timedOut = !!(e && typeof e === 'object' && 'timedOut' in e);
-      const msg = e instanceof Error ? e.message : '';
-      setErr(
-        timedOut
-          ? 'That is taking too long. It may not have reached the house. Tap Confirm to try again (it is safe).'
-          : /409/.test(msg)
-            ? 'The board moved since this card appeared. Refreshing the latest state.'
-            : /400/.test(msg)
-              ? "That move isn't legal right now. Pick another, or decide in conversation."
-              : "Connection problem. That didn't reach the house. Try again, or decide in conversation.",
-      );
-      refreshNow();
+      setErr(decisionError(e));
+      onEdge();
     }
   };
 
   if (state === 'done') {
     return (
-      <section className={styles.card} data-testid="decision-card" data-done="true">
+      <section className={styles.card} data-testid="decision-card" data-surface="decision-card" data-done="true">
         <strong>Locked in.</strong>
       </section>
     );
   }
   return (
-    <section className={`${styles.card} ${risky ? styles.risk : ''}`} data-testid="decision-card" data-kind={pending.kind} aria-label={title(pending)}>
+    <section className={`${styles.card} ${risky ? styles.risk : ''}`} data-testid="decision-card" data-surface="decision-card" data-kind={pending.kind} aria-label={title(pending)}>
       <div className={styles.head}>
         <strong>{title(pending)}</strong>
         {risky ? <span className={styles.badge}>Binding. No taking it back.</span> : null}
@@ -217,4 +289,14 @@ function Card({ pending, onDismiss }: { pending: Pending; onDismiss: () => void 
       {state === 'error' ? <p className={styles.err}>{err}</p> : null}
     </section>
   );
+}
+
+/** The player's words for a refused or lost decision (codes from ws_routes `_handle_decision`). */
+export function decisionError(e: unknown): string {
+  if (e && typeof e === 'object' && 'timedOut' in e) return 'That is taking too long. It may not have reached the house. Tap Confirm to try again (it is safe).';
+  const code = e instanceof WsRequestError ? e.code : '';
+  if (code === 'stale-beat') return 'The board moved since this card appeared. Refreshing the latest state.';
+  if (code === 'unknown-kind' || code === 'no-game' || code === 'engine-error' || code === 'debounced')
+    return "That move isn't legal right now. Pick another, or decide in conversation.";
+  return "Connection problem. That didn't reach the house. Try again, or decide in conversation.";
 }

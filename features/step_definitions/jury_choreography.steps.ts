@@ -57,6 +57,32 @@ Then("the votes are revealed one juror at a time before the winner is named", fu
   assert.ok(finished.finished && finished.winner, "a winner is named at the end");
 });
 
+// --- ORW-886: the game announces the reveal and the winner ----------------------
+
+Then("each revealed jury vote is announced once with its juror and finalist", function (this: BbWorld) {
+  const reveals = this.finaleViews!.filter((v) => v.event?.beat === "finale-reveal");
+  assert.equal(reveals.length, 9);
+  for (const v of reveals) {
+    const votes = (v.announcements ?? []).filter((a) => a.kind === "jury-vote");
+    assert.equal(votes.length, 1, "one announcement per reveal");
+    assert.deepEqual([votes[0]!.detail!.by, ...votes[0]!.subjects], v.event!.participants);
+  }
+});
+
+Then("the crowned winner is announced once, after the last vote", function (this: BbWorld) {
+  const all = this.finaleViews!.flatMap((v) => v.announcements ?? []);
+  const winners = all.filter((a) => a.kind === "season-winner");
+  assert.equal(winners.length, 1);
+  assert.equal(winners[0]!.subjects[0]!.id, this.finaleViews![this.finaleViews!.length - 1]!.winner!.id);
+  assert.ok(all.indexOf(winners[0]!) > all.map((a) => a.kind).lastIndexOf("jury-vote"));
+});
+
+Then("no statement or question beat is announced", function (this: BbWorld) {
+  const talk = this.finaleViews!.filter((v) => v.event?.beat === "finale");
+  assert.ok(talk.length > 0);
+  for (const v of talk) assert.deepEqual(v.announcements ?? [], []);
+});
+
 // --- S2: validated answer seam -------------------------------------------------
 
 Given("a live game at Final 2 with the player as a finalist", async function (this: BbWorld) {

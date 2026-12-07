@@ -20,3 +20,19 @@ def truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     if len(text) > limit:
         return text[:limit] + f"\n... (truncated, {len(text)} chars total)"
     return text
+
+
+def build_server(name: str, list_tools, call_tool):
+    """The built-in MCP servers' one construction door (ORW-1334): a low-level mcp 2.x ``Server`` from two plain coroutines,
+    ``list_tools() -> list[Tool]`` and ``call_tool(name, arguments) -> list[TextContent]``. The 1.x decorator API
+    (``@server.list_tools()`` / ``@server.call_tool()``) is gone in mcp 2, so each server hands its two functions here."""
+    from mcp import types
+    from mcp.server import Server
+
+    async def _on_list_tools(ctx, params):
+        return types.ListToolsResult(tools=await list_tools())
+
+    async def _on_call_tool(ctx, params):
+        return types.CallToolResult(content=await call_tool(params.name, params.arguments or {}))
+
+    return Server(name, on_list_tools=_on_list_tools, on_call_tool=_on_call_tool)

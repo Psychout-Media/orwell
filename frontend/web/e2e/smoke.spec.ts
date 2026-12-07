@@ -19,12 +19,6 @@ test('logged out: /play sends you to sign in, never a blank page', async ({ brow
   await ctx.close();
 });
 
-// ORW-1331 M0: the two send tests below wait for M1. On main the game build is WebSocket-only (ADR 0017 amendment 2026-11-12):
-// POST /api/chat_stream answers 426 `ws-only`, and this branch's turn path still posts there. M1 moves the turn onto the
-// game WebSocket (`turn` up-frame, `chat` event frames, the held reply of ADR 0023) and turns these back on.
-const M1_STATUS = 'M1 (ORW-1331): on main the decision card reads `pending` from /api/orwell/status (ORW-733 cut it from /state), so a /state mock no longer tests the real path';
-const M1_WS_TURN = 'M1 (ORW-1331): the game build refuses POST /api/chat_stream (426 ws-only); /play sends turns over the WebSocket from M1';
-
 test('/play loads the bound game from history without errors', async ({ page }) => {
   await signIn(page);
   const consoleErrors: string[] = [];
@@ -32,14 +26,14 @@ test('/play loads the bound game from history without errors', async ({ page }) 
   await page.goto('/play');
   await expect(page.getByTestId('status-bar')).toBeVisible();
   await expect(page.getByTestId('transcript')).toBeVisible();
-  // The room strip returns in M1: main's /api/orwell/state no longer carries `whereabouts` (ORW-707/733, Vault Wall); it is read from /api/orwell/whereabouts.
+  // The room strip reads /api/orwell/whereabouts (ORW-768): /state no longer carries it.
+  await expect(page.getByTestId('room-strip')).toBeVisible();
   await page.reload();
   await expect(page.getByTestId('transcript')).toBeVisible();
   expect(consoleErrors).toEqual([]);
 });
 
 test('load, send, stream, reload: no lost or doubled messages', async ({ page }) => {
-  test.fixme(true, M1_WS_TURN);
   await signIn(page);
   const consoleErrors: string[] = [];
   page.on('pageerror', (e) => consoleErrors.push(String(e)));
@@ -54,8 +48,9 @@ test('load, send, stream, reload: no lost or doubled messages', async ({ page })
   await page.getByLabel('Say or do something').fill(`I wave hello ${marker}`);
   await page.getByTestId('send').click();
 
-  // The reply streams into a live bubble, then settles into a stored one.
+  // The held reply (ADR 0023): a visible wait with a timer ("checking the scene"), then the whole reply, then a stored bubble.
   await expect(page.getByTestId('msg-live')).toBeVisible();
+  await expect(page.getByTestId('waiting')).toBeVisible();
   await expect(page.getByTestId('msg-live')).toHaveCount(0, { timeout: 30_000 });
   await expect(userBubbles(page)).toHaveCount(before.u + 1);
   await expect(aiBubbles(page)).toHaveCount(before.a + 1);
@@ -75,7 +70,6 @@ test('load, send, stream, reload: no lost or doubled messages', async ({ page })
 });
 
 test('reload while a reply is streaming: the turn is reconciled by clientMsgId, not lost or doubled', async ({ page }) => {
-  test.fixme(true, M1_WS_TURN);
   await signIn(page);
   await page.goto('/play');
   await expect(page.getByTestId('transcript')).toBeVisible();
@@ -102,23 +96,51 @@ async function sessionId(page: Page): Promise<string> {
   return ((await r.json()) as { sessionId: string }).sessionId;
 }
 
-test('decision card: a pending nominations card submits the classic payload with an idempotency key', async ({ page }) => {
-  test.fixme(true, M1_STATUS);
+/** Simulate the engine's pending card at the network edge: /status carries it (ORW-768); the decision goes up the socket. */
+async function withPending(page: Page, pending: (house: Array<{ id: string; name: string }>) => Record<string, unknown>) {
+  const st = (await (await page.request.get('/api/orwell/state')).json()) as { house?: Array<{ id: string; name: string }> };
+  const p = pending((st.house ?? []).slice(0, 4));
+  await page.route('**/api/orwell/status', async (route) => {
+    try {
+      const r = await route.fetch();
+      const j = await r.json();
+      j.pending = p;
+      await route.fulfill({ response: r, json: j });
+    } catch (e) {
+      // ORW-1516: the page can move on (a reload, a navigation, the test ending) while a status request is in flight; Playwright then disposes that response and
+      // `r.json()` rejects with "Response has been disposed". That request is no longer wanted: let it go. Any other failure still fails the test.
+      if (!/disposed|closed|aborted|Target page/i.test(String(e))) throw e;
+    }
+  });
+}
+
+/** Proxy the game socket; capture `decision` and hidden-cue `turn` frames and answer them here (they never reach the engine). */
+async function captureSocket(page: Page) {
+  const seen = { decisions: [] as Array<Record<string, unknown>>, cues: [] as string[] };
+  await page.routeWebSocket('**/api/ws/session', (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const f = JSON.parse(String(raw)) as { t: string; cid?: string; ch?: string; d?: Record<string, unknown> };
+      if (f.t === 'decision') {
+        seen.decisions.push(f.d ?? {});
+        ws.send(JSON.stringify({ t: 'ack', ch: 'chat', cid: f.cid, d: { accepted: true } }));
+        return;
+      }
+      if (f.t === 'turn' && String(f.d?.message ?? '').startsWith('(Production cue')) {
+        seen.cues.push(String(f.d?.message));
+        ws.send(JSON.stringify({ t: 'ack', ch: 'chat', cid: f.cid, d: { duplicate: true, finished: true } }));
+        return;
+      }
+      server.send(raw);
+    });
+  });
+  return seen;
+}
+
+test('decision card: a pending nominations card goes up the socket as the classic payload with an idempotency key', async ({ page }) => {
   await signIn(page);
-  // The seeded game sits at the premiere with nothing pending, so the engine's pending is simulated at the
-  // network edge; the POST is captured and never reaches the engine.
-  await page.route('**/api/orwell/state', async (route) => {
-    const r = await route.fetch();
-    const j = await r.json();
-    const house = (j.house ?? []).slice(0, 4) as Array<{ id: string; name: string }>;
-    j.pending = { kind: 'nominations', prompt: 'Nominate two houseguests.', options: house.map((h) => ({ id: h.id, name: h.name })) };
-    await route.fulfill({ response: r, json: j });
-  });
-  let posted: Record<string, unknown> | null = null;
-  await page.route('**/api/orwell/decision', async (route) => {
-    posted = route.request().postDataJSON() as Record<string, unknown>;
-    await route.fulfill({ json: { beatSeq: 99 } });
-  });
+  await withPending(page, (house) => ({ kind: 'nominations', prompt: 'Nominate two houseguests.', options: house.map((h) => ({ id: h.id, name: h.name })) }));
+  const seen = await captureSocket(page);
   await page.goto('/play');
   const card = page.getByTestId('decision-card');
   await expect(card).toBeVisible();
@@ -131,24 +153,28 @@ test('decision card: a pending nominations card submits the classic payload with
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(card).toContainText('Locked in');
-  expect(posted).toMatchObject({ kind: 'nominations' });
-  expect((posted as unknown as { choice: string[] }).choice).toHaveLength(2);
-  expect(String((posted as unknown as { idempotency_key: string }).idempotency_key)).toMatch(/^dec:nominations\|/);
+  expect(seen.decisions).toHaveLength(1);
+  const d = seen.decisions[0] as { kind: string; choice: string[]; idempotencyKey: string; expectedBeatSeq: unknown };
+  expect(d.kind).toBe('nominations');
+  expect(d.choice).toHaveLength(2);
+  expect(d.idempotencyKey).toMatch(/^dec:nominations\|/);
+  expect(typeof d.expectedBeatSeq).toBe('number');
 });
 
-test('decision card: a deal offer shows its terms before the player can accept, and Confirm leaves a cue in the composer', async ({ page }) => {
-  test.fixme(true, M1_STATUS);
+test('decision card: a deal offer shows its terms first, and Confirm sends a hidden cue, never words for the player', async ({ page }) => {
   await signIn(page);
-  await page.route('**/api/orwell/state', async (route) => {
-    const r = await route.fetch();
-    const j = await r.json();
-    j.pending = { kind: 'deal-offer', offer: { from: { id: 'npc:1', name: 'Juan Wong' }, kind: 'alliance', terms: 'Keep me safe this week and I keep you safe next week.' }, options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }] };
-    await route.fulfill({ response: r, json: j });
-  });
-  await page.route('**/api/orwell/decision', (route) => route.fulfill({ json: { beatSeq: 100 } }));
+  await withPending(page, () => ({
+    kind: 'deal-offer',
+    offer: { from: { id: 'npc:1', name: 'Juan Wong' }, kind: 'alliance', terms: 'Keep me safe this week and I keep you safe next week.' },
+    options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }],
+  }));
+  const seen = await captureSocket(page);
   await page.goto('/play');
   await expect(page.getByTestId('decision-context')).toContainText('Keep me safe this week');
   await page.getByTestId('decision-card').locator('button[aria-pressed]').first().click();
   await page.getByTestId('decision-confirm').click();
-  await expect(page.getByLabel('Say or do something')).toHaveValue(/made my decision/);
+  await expect(page.getByTestId('decision-card')).toContainText('Locked in');
+  await expect.poll(() => seen.cues.length).toBe(1);
+  expect(seen.cues[0]).toMatch(/locked in their decision on the card/);
+  await expect(page.getByLabel('Say or do something')).toHaveValue('');
 });

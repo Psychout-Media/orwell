@@ -220,3 +220,11 @@ Feature: House presence and lingering play
     When the player walks into the kitchen
     Then the player has walked in on nothing
 
+
+  # ORW-473 (Ryne 2026-11-17, option b: "people can try to play it off but they also might give themselves away"): an ordinary talk is walked in on too, so a walk-in alone proves nothing; an innocent pair has nothing to give away.
+  Scenario: Walking in on an ordinary friendly talk: sometimes it is walked in on, and nobody gives anything away
+    Given a played game where two houseguests are in the kitchen in an ordinary friendly talk and the player is in the backyard
+    And both houseguests have the sheet of one who goes quiet
+    When the player walks into the kitchen on many different days
+    Then they were walked in on some of the time and not every time
+    And nobody on it ever gave themselves away

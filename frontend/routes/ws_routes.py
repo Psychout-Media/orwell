@@ -831,6 +831,12 @@ async def ws_session(websocket: WebSocket) -> None:
                     "messageId": _done.get("id"), "seq": _done.get("seq"), "reply": _done.get("reply"), "beatSeq": sock.get("beatSeq")}})
                 return
             _adm_key = _tok or (str(cid) if cid is not None else f"ws-{id(frame)}")
+            if d.get("rewrite") is True:
+                try:
+                    from src.orwell_sync_ledger import note_counter as _note_rewrite
+                    _note_rewrite(user, "player-rewrite")   # ORW-1275 (TC-0.16): the player asked for this reply again; reported apart from the rewrites the checks caused, with no target
+                except Exception as _rw:  # failsoft-ok: a measurement, never the turn
+                    logger.debug("[ws] player-rewrite count skipped: %s", _rw)
             _held_until = _turn_inflight.check_and_admit(_adm_key)
             if _held_until is not None:
                 await send({"t": "error", "ch": "chat", "cid": cid,

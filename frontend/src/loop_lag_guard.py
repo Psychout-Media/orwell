@@ -53,6 +53,8 @@ class LoopLagGuard:
         self.loop_thread: Optional[int] = None
         self.records: list = []
         self.max_lag_s = 0.0
+        # How late the watcher THREAD itself was woken (a thread that only sleeps): scheduler starvation on a loaded host, which a synchronous call on the loop does not cause. Lets a reader tell "the host was starved" from "a call held the loop".
+        self.max_watch_oversleep_s = 0.0
         self._stop = threading.Event()
         self._task: Optional[asyncio.Task] = None
         self._thread: Optional[threading.Thread] = None
@@ -67,10 +69,19 @@ class LoopLagGuard:
     def _watch(self) -> None:
         stalled_since = None
         frames: list = []
+        stall_over = 0.0
+        woke = time.monotonic()
         while not self._stop.wait(BEAT_S / 2):
-            late = time.monotonic() - self.beat
+            now = time.monotonic()
+            over = max(0.0, now - woke - BEAT_S / 2)
+            woke = now
+            self.max_watch_oversleep_s = max(self.max_watch_oversleep_s, over)
+            late = now - self.beat
             if late > self.threshold_s:
+                if stalled_since is not None:
+                    stall_over = max(stall_over, over)
                 if stalled_since is None:
+                    stall_over = over
                     stalled_since = self.beat
                     try:
                         frames = _app_frames(sys._current_frames().get(self.loop_thread))
@@ -78,11 +89,11 @@ class LoopLagGuard:
                         frames = []
             elif stalled_since is not None:
                 blocked = self.beat - stalled_since
-                rec = {"at": time.time(), "blocked_s": round(blocked, 3), "frames": frames}
+                rec = {"at": time.time(), "blocked_s": round(blocked, 3), "host_delay_s": round(stall_over, 3), "frames": frames}
                 self.records = (self.records + [rec])[-_KEEP:]
                 logger.warning("[loop-lag] the event loop was blocked %.0f ms (guard %.0f ms); held by: %s",
                                blocked * 1000, self.threshold_s * 1000, " <- ".join(reversed(frames)) or "unknown")
-                stalled_since, frames = None, []
+                stalled_since, frames, stall_over = None, [], 0.0
 
     def start(self) -> None:
         loop = asyncio.get_running_loop()
@@ -121,6 +132,16 @@ def stop() -> None:
     if _GUARD is not None:
         _GUARD.stop()
         _GUARD = None
+
+
+def held_s(guard) -> float:
+    """The longest the loop was held by the app itself: the worst lag minus the worst moment the host starved the watcher thread (a loaded box delays every thread, a synchronous call delays only the loop)."""
+    return max(0.0, guard.max_lag_s - guard.max_watch_oversleep_s)
+
+
+def real_stalls(guard, threshold_s: float) -> list:
+    """The guard's records that are not explained by host starvation: still blocked past the threshold once the watcher's own delay is taken off."""
+    return [r for r in guard.records if r["blocked_s"] - r.get("host_delay_s", 0.0) >= threshold_s]
 
 
 def stalls() -> list:

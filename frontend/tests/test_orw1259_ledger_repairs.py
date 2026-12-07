@@ -86,6 +86,7 @@ def test_the_flush_drop_of_a_final_unterminated_sentence_is_ledgered(monkeypatch
     assert sum(v["chars"] for r, v in snap.items() if r in ("predisplay-drop", "predisplay-withhold")) == len("".join(sent)) - len(emitted), snap
 
 
+@pytest.mark.usefixtures("readable_board", "no_rule_promoted")
 def test_the_scene_breakers_later_chunks_are_one_line_and_the_total_equals_what_was_not_shown(monkeypatch):
     async def breaker(user, text):
         if "PHANTOM" in text:

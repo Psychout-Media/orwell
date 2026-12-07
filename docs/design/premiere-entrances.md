@@ -1,6 +1,6 @@
 # A9 - Premiere entrances + the champagne toast (`ORWELL_PREMIERE_ENTRANCES`, default OFF)
 
-> **Superseded in part by [ADR 0025](../decisions/0025-the-premiere-order.md) (2026-12-01):** the premiere order, the toast batch of two and the walk-in bed claims here are replaced by the single order in ADR 0025.
+> **Superseded in part by [ADR 0025](../decisions/0025-the-premiere-order.md) (2026-12-01, amended 2026-12-06):** the premiere order, the toast batch of two, the walk-in bed claims, and the lull/"next" arrival cadence here are replaced by the single order in ADR 0025.
 
 PO (Ryne 2026-11-04, brief: orwell-playtest/bdd-audit/design/premiere-entrances-and-toast-brief.md). Coordinator rulings: ONE houseguest at a time (15 individual entrances, no groups); each entrance a SHORT vignette; the next arrival comes after 1-2 player messages of lull, or immediately on "next"/watching; NEVER gate on talking to them; the player's own toast speech is chat-authored, never forced. Old premiere (0111 champagne circle) stays BYTE-IDENTICAL when the flag is off (nothing new written to live state).
 
@@ -28,7 +28,7 @@ PO (Ryne 2026-11-04, brief: orwell-playtest/bdd-audit/design/premiere-entrances-
 
 Shipped DEFAULT ON (`ORWELL_PREMIERE_ENTRANCES`, #2086 / #2113; `=0` restores the old champagne circle byte-identically). Differences from the contract above, each driven by a live finding:
 
-- **Toast batch is 2** (was 4): the narrator voices one or two speeches a turn; a bigger batch left recorded speeches unvoiced. The host is first. The toast is ~9 advances for 16 speakers + host, so the premiere is ~16 entrance turns + ~9 toast turns before the morning.
+- **Toast batch is 1** (ORW-1131, Ryne 2026-11-28: one speaker per turn plus two or three reactions; "keep going" gives two or three, never the whole circle; it was 2, and 4 before that): the narrator voices one speech a turn; a bigger batch left recorded speeches unvoiced. The host opens with the first speaker. The toast is ~9 advances for 16 speakers + host, so the premiere is ~16 entrance turns + ~9 toast turns before the morning.
 - **Voice-hold (#2123).** The engine records each batch, but a chatting player pulls the narrator off the circle. The pacing ladder holds the NEXT batch (max 2 consecutive turns) until this turn's narration voices every listed speaker.
 - **No message-count hold once the toast is done.** The entrances + toast ARE the premiere; stacking the 48-message premiere hold on top froze the engine at `phase=premiere` for 25+ messages. The stall-nudge brings the day-break immediately and the ENGINE CLOCK then owns the 48-message morning (5 in-game min/message).
 - **The schedule owns the hold once the clock is live** (`daySchedule` on the board): not due => hold; DUE => release at once (a hang-out that ran the clock to the HOH comp used to be frozen behind the count).

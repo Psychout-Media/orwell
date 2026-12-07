@@ -210,8 +210,8 @@ function _renderSettingsBody(body, data, tzList) {
       </div>
       <div class="assistant-field">
         <span style="display:flex;align-items:center;gap:8px;">Tools
-          <button type="button" id="assistant-tools-all" class="assistant-tools-toggle" style="font-size:10px;opacity:0.5;cursor:pointer;background:none;border:1px solid var(--border);border-radius:3px;padding:1px 6px;">all</button>
-          <button type="button" id="assistant-tools-none" class="assistant-tools-toggle" style="font-size:10px;opacity:0.5;cursor:pointer;background:none;border:1px solid var(--border);border-radius:3px;padding:1px 6px;">none</button>
+          <button type="button" id="assistant-tools-all" class="assistant-tools-toggle" style="font-size:11px;opacity:0.5;cursor:pointer;background:none;border:1px solid var(--border);border-radius:3px;padding:1px 6px;">all</button>
+          <button type="button" id="assistant-tools-none" class="assistant-tools-toggle" style="font-size:11px;opacity:0.5;cursor:pointer;background:none;border:1px solid var(--border);border-radius:3px;padding:1px 6px;">none</button>
         </span>
         <div class="assistant-tools-grid" id="assistant-tools-grid">
           ${toolsHTML}

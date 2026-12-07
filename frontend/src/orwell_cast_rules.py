@@ -103,7 +103,7 @@ SENTENCES = {
         "hobby or a habit), is something they could really buy or do where they live on their own money, and is something nobody else in "
         "the cast has: a different kind of thing from every signature in taken.signatures. It is a real, ordinary choice (a hairstyle, "
         "jewellery, glasses, a garment worn a certain way, facial hair, nails), never a costume, a uniform, a prop, a tattoo or anything "
-        "with words on it, and the wardrobe carries it (the pieces and this line agree). It is ONE thing, never a whole outfit, and names no second garment (not \"a jacket worn open over a polo\"). When it is "
+        "with words on it, and the card carries it (the wardrobe, the photoHair line or the look fields show it, and this line agrees with them: a pair of glasses, nails or a beard are in the look, not in the garments). It is a different thing from the card's distinguishingMark, which lives only in distinguishingMark, so glasses are not the signature when the mark is glasses. It is ONE thing, never a whole outfit, and names no second garment (not \"a jacket worn open over a polo\"). When it is "
         "about hair it names only the cut, length and texture that this card's own hair and photoHair lines already carry. "),
     # the first-draft prompt (_SYSTEM) and its per-card user message
     "identity-length": f"ONE sentence (at least {IDENTITY_MIN_CHARS} and under {IDENTITY_MAX_CHARS} characters)",
