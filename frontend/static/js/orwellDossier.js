@@ -60,6 +60,7 @@
 
   let _win = null;
   let _targetId = null;   // the houseguest this instance is currently showing
+  let _shownId = null;    // whose card is rendered right now (null: none)
   let _reqSeq = 0;        // guards a slow fetch from clobbering a LATER re-target
 
   function ensurePanel() {
@@ -120,14 +121,14 @@
         #orwell-dossier .od-row-kind { font-size: var(--fs-2xs); opacity: .7; text-transform: uppercase; letter-spacing: .04em; }
         #orwell-dossier .od-row-terms { opacity: .85; margin-top: .1rem; font-size: .8rem; }
         #orwell-dossier .od-row-tag { flex: 0 0 auto; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: .05em; opacity: .65; }
-        #orwell-dossier .od-offline { font-size: .82rem; opacity: .65; padding: .3rem 0; }
+        #orwell-dossier .od-missing { font-size: .82rem; opacity: .65; padding: .3rem 0; }
         body.theme-frosted #orwell-dossier .od-portrait,
         body.theme-frosted #orwell-dossier .od-fact,
         body.theme-frosted #orwell-dossier .od-row {
           border-color: rgba(255,255,255,0.14);
         }
       </style>
-      <div class="od-offline" id="od-offline" style="display:none">The dossier is offline right now.</div>
+      <div class="od-missing" id="od-missing" style="display:none">There's no dossier for this houseguest.</div>
       <div id="od-content" style="display:none">
         <div class="od-head">
           <div class="od-portrait" id="od-portrait"></div>
@@ -162,7 +163,7 @@
       slot: "top-right", slotKey: "dossier", role: "complementary",
       minimizable: true, closable: true, draggable: true, resizable: true,
       content,
-      onClose: () => { _win = null; _targetId = null; },
+      onClose: () => { _win = null; _targetId = null; _shownId = null; },
     });
     return document.getElementById(PANEL_ID);
   }
@@ -320,18 +321,26 @@
     old.replaceWith(fresh);
   }
 
+  // Hide whatever card is up (no card for this id, or its read failed and the card is someone else's).
+  function blank() {
+    const el = ensurePanel();
+    el.querySelector("#od-missing").style.display = "none";
+    el.querySelector("#od-content").style.display = "none";
+    setTitle(null);
+    _shownId = null;
+  }
+
   function render(data) {
     const el = ensurePanel();
-    const offline = el.querySelector("#od-offline");
+    const missing = el.querySelector("#od-missing");
     const content = el.querySelector("#od-content");
     if (!data || !data.found) {
-      offline.style.display = "";
-      offline.textContent = "The dossier is offline right now.";
-      content.style.display = "none";
-      setTitle(null);
+      blank();
+      missing.style.display = "";
       return;
     }
-    offline.style.display = "none";
+    _shownId = _targetId;
+    missing.style.display = "none";
     content.style.display = "";
     setTitle(data.name);
     el.querySelector("#od-name").textContent = data.name || "";
@@ -354,11 +363,15 @@
     try {
       const data = await getJSON("/api/orwell/dossier/" + encodeURIComponent(_targetId));
       if (seq !== _reqSeq || _targetId == null) return; // superseded by a later open() / closed meanwhile
+      if (data && data.unavailable) throw new Error("dossier unavailable");
+      if (_win && _win.clearLoadError) _win.clearLoadError();
       render(data);
     } catch (e) {
       if (window.OrwellReport) window.OrwellReport.fail("dossier", "fetch", e); // fail open, never silent
       if (seq !== _reqSeq || _targetId == null) return;
-      render(null);
+      // ORW-1417: say the read failed, with Retry. This houseguest's last good card stays up; anyone else's never does.
+      if (_shownId !== _targetId) blank();
+      if (_win && _win.setFailed) _win.setFailed("The dossier didn't load.", refresh);
     } finally {
       if (_win && _win.setLoading) _win.setLoading(false);
     }
@@ -377,6 +390,8 @@
     // ORW-1407: on a phone this reading window is a sheet at its taller height, so the biography shows without scrolling.
     if (_win) { _win.open(opener); _win.setDetent('full'); _win.raise(); }
     _targetId = String(houseguestId);
+    if (_win && _win.clearLoadError) _win.clearLoadError(); // the last target's error is not this one's
+    if (_shownId !== _targetId && _shownId !== null) blank();
     refresh(); // the kit's own non-blocking loading sliver covers the fetch — no manual flash
   }
 
