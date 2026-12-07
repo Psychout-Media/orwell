@@ -39,7 +39,8 @@ def test_the_sets_follow_the_settled_meanings():
     with open(os.path.join(os.path.dirname(__file__), "fixtures", "orw1289_reading_corpus.json"), encoding="utf-8") as fh:
         rows = json.load(fh)["rows"]
     assert {rows[i]["acts"][0]["kind"] for i in (6, 33, 54, 108, 125, 192)} == {"promise"}  # a vote pledge is a promise
-    assert {rows[i]["acts"][0]["kind"] for i in (52, 60, 93, 124)} == {"promise"} and rows[48]["acts"][0]["kind"] == "pitch"  # a stated word is a promise, a proposal awaiting a yes is a pitch
+    assert {rows[i]["acts"][0]["kind"] for i in (60, 93, 124)} == {"promise"} and {rows[i]["acts"][0]["kind"] for i in (48, 52)} == {"pitch"}  # a stated word is a promise, a proposal awaiting a yes is a pitch
+    assert [a["kind"] for a in rows[60]["acts"]] == ["promise", "ask"]
     assert {r["acts"][0]["kind"] for r in rcr.paraphrase_rows() if r["intent"] == "invite-along"} == {"invite-along"}  # its own intent: the player moving with a companion
 
 

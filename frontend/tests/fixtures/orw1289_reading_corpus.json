@@ -698,7 +698,7 @@
    ],
    "acts": [
     {
-     "kind": "promise"
+     "kind": "pitch"
     }
    ]
   },
@@ -801,6 +801,10 @@
    "acts": [
     {
      "kind": "promise"
+    }
+   ,
+    {
+     "kind": "ask"
     }
    ]
   },
