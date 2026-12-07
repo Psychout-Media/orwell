@@ -1,7 +1,7 @@
 """ORW-1415 S1: the fit guard. It opens every surface in `_fit_surfaces.SURFACES` in a REAL browser at the card's sizes and judges what the browser DRAWS
 (not the kit's source), with Reduce Motion on. Failures that exist today are listed in `fit_guard_known.json` by surface, size and check: a new failure fails, and
 a listed one that stops happening fails too, so the list can only shrink. To rewrite the list after a fix: ORWELL_FIT_WRITE=1 (one pytest process).
-This file runs the touch sizes; test_orw1415_fit_guard_wide_browser.py runs the others, so CI can put them on different legs. Auto-marked ``browser``."""
+This file runs three touch sizes; test_orw1415_fit_guard_{more_touch,wide,4k}_browser.py run the others, so CI can put them on different legs. Auto-marked ``browser``."""
 import json
 import os
 import sys
@@ -102,20 +102,18 @@ def _browser():
 
 
 def _context(browser, size):
-    """One context per size (the app's ~130 scripts load once); every page starts with empty storage."""
+    """A context for one size (the app's ~130 scripts load once per context); every page starts with empty storage."""
     width, height, scale, touch, _ = SIZES[size]
     ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=scale, has_touch=touch, reduced_motion="reduce", service_workers="block")
     ctx.add_init_script("try { localStorage.clear(); sessionStorage.clear(); } catch (_) {}")
     return ctx
 
 
-def _open_and_judge(ctx, base, ident, size):
-    """{check: [detail, ...]} for one surface at one size."""
-    spec = s.SURFACES[ident]
-    width, _, _, touch, font = SIZES[size]
+def _start_load(ctx, base, ident):
+    """A page with this surface's API answers in place and the app already loading: `goto` returns on commit, the load goes on while the caller works."""
     page = ctx.new_page()
-    try:
-        api = spec.get("api", {})
+    api = s.SURFACES[ident].get("api", {})
+    if api:
 
         def answer(route):
             path = route.request.url.split("?")[0]
@@ -124,9 +122,17 @@ def _open_and_judge(ctx, base, ident, size):
                     return route.fulfill(status=200, content_type="application/json", body=json.dumps(api[key]))
             route.continue_()
 
-        if api:
-            page.route("**/api/**", answer)
-        page.goto(base + "/", wait_until="domcontentloaded")
+        page.route("**/api/**", answer)
+    page.goto(base + "/", wait_until="commit")
+    return page
+
+
+def _open_and_judge(page, ident, size):
+    """{check: [detail, ...]} for one surface at one size, on a page `_start_load` opened for it."""
+    spec = s.SURFACES[ident]
+    width, _, _, touch, font = SIZES[size]
+    try:
+        page.wait_for_load_state("domcontentloaded")
         page.wait_for_function("() => window.OrwellWindowKit && window.uiModule && window.themeModule && window.sessionModule && window._orwellOnboardingMount", timeout=30000)
         page.evaluate("() => { window.__fitOnboarding = window._orwellOnboardingMount; }")
         assert ready(page), "the page never came free of its boot overlays"
@@ -175,16 +181,20 @@ def judge_size(_browser, size):
     width = SIZES[size][0]
     found, detail = {}, {}
     only = os.environ.get("ORWELL_FIT_ONLY")
-    ctx = _context(browser, size)
-    for ident, spec in s.SURFACES.items():
-        if (spec.get("phone_only") and width > 768) or (only and ident not in only.split(",")):
-            continue
+    idents = [i for i, spec in s.SURFACES.items() if not ((spec.get("phone_only") and width > 768) or (only and i not in only.split(",")))]
+    # ORW-414: the next surface's page loads while this one is open (its fixed settle waits are the load's time). Two contexts take turns, so the page being
+    # judged never shares storage with the page that is loading.
+    contexts = [_context(browser, size), _context(browser, size)]
+    loading = _start_load(contexts[0], base, idents[0]) if idents else None
+    for n, ident in enumerate(idents):
         started = time.time()
-        got = _open_and_judge(ctx, base, ident, size)
+        page, loading = loading, _start_load(contexts[(n + 1) % 2], base, idents[n + 1]) if n + 1 < len(idents) else None
+        got = _open_and_judge(page, ident, size)
         if got:
             found[ident], detail[ident] = sorted(got), {k: v[:3] for k, v in got.items()}
         print("%s %s %.1fs %s" % (size, ident, time.time() - started, detail.get(ident, "ok")))
-    ctx.close()
+    for ctx in contexts:
+        ctx.close()
     if os.environ.get("ORWELL_FIT_WRITE"):
         known = _known() if os.path.exists(KNOWN_FILE) else {}
         known[size] = found
@@ -201,6 +211,6 @@ def judge_size(_browser, size):
     assert not gone, "fixed at %s; delete from tests/fit_guard_known.json (it only shrinks):\n  %s" % (size, "\n  ".join(gone))
 
 
-@pytest.mark.parametrize("size", ["phone-small", "phone", "tablet", "keyboard", "text-200", "landscape"])
+@pytest.mark.parametrize("size", ["phone-small", "phone", "tablet"])
 def test_every_surface_fits(_browser, size):
     judge_size(_browser, size)
