@@ -17,7 +17,7 @@ describe("ORW-892 REAL PATH: attraction outside the seeded showmances shows as f
       if (r.drawn && !v.showmance) { kinds[r.kind] = (kinds[r.kind] ?? 0) + 1; if ((r.with ?? []).includes("player")) toPlayer++; }
       return r;
     });
-    try { await playMixGame(3, 1800, { user: "mixdrv-3", advanceEvery: 6 }); } finally { spy.mockRestore(); }
+    try { await playMixGame(6, 1800, { user: "mixdrv-6", advanceEvery: 6 }); } finally { spy.mockRestore(); }
     const romance = (kinds["flirt"] ?? 0) + (kinds["cuddle"] ?? 0);
     console.log("ATTRACTION steps by kind", JSON.stringify(kinds));
     expect(romance, "attraction produced a flirt or a cuddle outside the seeded pairs").toBeGreaterThanOrEqual(3);

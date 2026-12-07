@@ -1,7 +1,9 @@
 """World first, slice S10 (ORW-1285 / TC-2.8, TC-2.9 rule): the world block's must-voice items are checked before display. Each arrival and departure the block told the narrator to voice
 must be shown in the reply; one that is left out enters the one check's rewrite (mode `once`: the first check only, so a second miss leaves the reply as it is; a missed departure is then re-grounded
 into the next turn by the exit check, ORW-1160). A departure uses the exit check's own predicate (`chat_helpers._exit_unvoiced`); an arrival is voiced when a sentence names the houseguest with an arrival cue (or the next sentence
-carries the cue); someone who arrived asleep is voiced when named at all. Items moving as a group count as voiced when any one of them is. No block this turn, no items, no hits."""
+carries the cue); someone who arrived asleep is voiced when named at all. Items moving as a group count as voiced when any one of them is. No block this turn, no items, no hits.
+ORW-1286 (R2-3): after a crown the block also hands over the new HOH's room opened to the house and the photos and letter (must voice; a snub or a slip is detail, never checked) and, while
+the room stays open, a sentence that calls it shut, locked or empty is a finding. Same mode once: one rewrite, never the plain line."""
 from __future__ import annotations
 
 import re
@@ -54,12 +56,82 @@ def missed_items(text: str, items: "list[dict]") -> "list[dict]":
     return [it for it in items if not (it.get("groupId") and it.get("groupId") in voiced_groups) and unvoiced(it)]
 
 
+# ---- ORW-1286 (R2-3): the crown's HOH room -------------------------------------------------------------------------------------------------------------------------------------
+_HOH_REF = r"(?:\bthe\s+hoh\b|\bhead\s+of\s+household\b|\bnew\s+hoh\b)"
+_ROOM_CUE_RE = re.compile(r"\b(?:room|suite|upstairs|up\s+the\s+stairs|up\s+to|stairs|door\s+(?:opens|swings)|reveal\w*)\b", re.IGNORECASE)
+_LETTER_CUE_RE = re.compile(r"\b(?:letters?|photos?|photographs?|pictures?\s+from\s+home|note\s+from\s+home)\b", re.IGNORECASE)
+_SHUT_RE = re.compile(r"\b(?:shut|locked|closed|sealed|empty|deserted|off[\s-]+limits|nobody|no[\s-]+one|no\s+one)\b", re.IGNORECASE)
+_NEG_BEFORE_RE = re.compile(r"(?:\bnot|\bnever|n't|\bno\s+longer|\bisn't|\baren't|\bwasn't|\bhardly)\b[^.!?]{0,20}$", re.IGNORECASE)
+
+
+def _hoh_tokens(hoh: str) -> "list[str]":
+    """The HOH's full name and each part of it at ANY length (matched on word boundaries, so a short name such as "Bo" is safe)."""
+    low = hoh.strip().lower()
+    return [low] + [p for p in re.split(r"\s+", low) if p and p != low]
+
+
+def _hoh_ref_re(hoh: str) -> "re.Pattern[str]":
+    parts = [re.escape(p) for p in _hoh_tokens(hoh)]
+    return re.compile(r"(?<![\w'’])(?:" + "|".join(parts) + r")(?![\w])|" + _HOH_REF, re.IGNORECASE)
+
+
+def hoh_open_unvoiced(text: str, hoh: str) -> bool:
+    """True when no sentence names the new HOH (or "the HOH") with a room cue in it or the next sentence ("Everyone piles up the stairs to Alpha's room.")."""
+    ref = _hoh_ref_re(hoh)
+    sents = _sentences(text)
+    for i, sent in enumerate(sents):
+        if ref.search(sent) and _ROOM_CUE_RE.search(sent + " " + (sents[i + 1] if i + 1 < len(sents) else "")):
+            return False
+    return True
+
+
+def hoh_letter_unvoiced(text: str) -> bool:
+    """True when the reply never shows the photos or the letter from home."""
+    return not _LETTER_CUE_RE.search(text or "")
+
+
+def hoh_room_shut_claims(text: str, hoh: str) -> "list[tuple[int, int, int, str]]":
+    """(sentence_no, start, end, sentence) of each sentence that calls the open HOH room shut, locked or empty (not negated: "the HOH room isn't locked" is fine)."""
+    from src import predisplay_check as pd
+    first = r"|".join(re.escape(p) for p in _hoh_tokens(hoh) if " " not in p)
+    room = re.compile(r"(?:\bhoh\s+(?:room|suite)\b|\bhead\s+of\s+household(?:['’]s)?\s+(?:room|suite)\b" + (r"|\b(?:" + first + r")['’]s\s+(?:hoh\s+)?(?:room|suite)\b" if first else "") + r")", re.IGNORECASE)
+    out, off = [], 0
+    for i, part in enumerate(pd._parts(text), 1):
+        if room.search(part):
+            for m in _SHUT_RE.finditer(part):
+                if not _NEG_BEFORE_RE.search(part[:m.start()]):
+                    out.append((i, off, off + len(part), part))
+                    break
+        off += len(part)
+    return out
+
+
+def _hoh_room_hits(text: str, owner) -> list:
+    from src import world_first_turn
+    hr = world_first_turn.hoh_room_items(owner)
+    if not hr:
+        return []
+    out = []
+    if "open" in hr["mustVoice"] and hoh_open_unvoiced(text, hr["hoh"]):
+        out.append(one_check.Hit(0, (0, 0), "", key="hoh_room_opened", subject=hr["hoh"], source=("worldBlockItems",)))
+    if "letter" in hr["mustVoice"] and hoh_letter_unvoiced(text):
+        out.append(one_check.Hit(0, (0, 0), "", key="hoh_letter", subject=hr["hoh"], source=("worldBlockItems",)))
+    if hr["open"]:
+        for n, a, b, sent in hoh_room_shut_claims(text, hr["hoh"]):
+            if a < b:
+                out.append(one_check.Hit(n, (a, b), sent.strip(), key="hoh_room_open", subject=hr["hoh"], source=("worldBlockItems",)))
+    return out
+
+
 def must_voice_hits(text: str, snap: dict, ctx):
     from src import world_first_turn
-    items = world_first_turn.must_voice_items(ctx.owner)
-    if not items or not (text or "").strip():
+    if not (text or "").strip():
         return []
-    out, seen_groups = [], set()
+    out = _hoh_room_hits(text, ctx.owner)
+    items = world_first_turn.must_voice_items(ctx.owner)
+    if not items:
+        return out
+    seen_groups = set()
     for it in missed_items(text, items):
         g = it.get("groupId")
         if g and g in seen_groups:

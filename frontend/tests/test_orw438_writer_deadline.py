@@ -7,6 +7,7 @@ import time
 from conftest import _run
 
 from src import orwell_cast_authoring as ca
+from src import orwell_retry_policy as RP
 from routes import orwell_routes as R
 
 CEILING = 0.3
@@ -151,10 +152,17 @@ def test_one_stalled_call_retries_once_on_a_fresh_request_and_the_card_is_writte
     assert elapsed < CEILING + 1.0, elapsed
 
 
-def test_two_stalls_fall_to_the_floor_after_exactly_one_retry():
+def test_two_stalls_are_retried_again_and_the_third_call_is_written():
+    # ORW-1480: a stalled stream is retried through the shared policy (it was one retry before), so two stalls no longer end on the floor
     ca.reset_attempts("u438")
     n, calls, writes, _ = _drive({1, 2}, [_NPC])
-    assert n == 0 and len(calls) == 2 and writes == []
+    assert n == 1 and len(calls) == 3 and len(writes) == 1
+
+
+def test_stalls_on_every_attempt_fall_to_the_floor_after_the_whole_ladder():
+    ca.reset_attempts("u438")
+    n, calls, writes, _ = _drive({1, 2, 3, 4, 5}, [_NPC])
+    assert n == 0 and len(calls) == 1 + RP.IMMEDIATE_RETRIES + RP.BACKOFF_RETRIES and writes == []
 
 
 def test_the_authoring_slot_is_free_at_the_ceiling_so_the_next_houseguest_starts_then():

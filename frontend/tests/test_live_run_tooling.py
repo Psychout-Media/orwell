@@ -254,6 +254,35 @@ def test_a_cancelled_run_kills_its_children_and_stops_the_rig(tmp_path, script, 
 
 
 @pytest.mark.skipif(not __import__("shutil").which("flock"), reason="needs flock")
+@pytest.mark.parametrize("sig,rc", [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_a_cancel_during_a_slow_foreground_step_still_ends_the_run_at_once(tmp_path, sig, rc):
+    """ORW-1509 (spend safety): the paid driver's pid is held in a variable, never read back through `$(cat ...)`. With `cat` made slow, a
+    signal sent just after the driver starts must still end the script, the driver and the spend guard within 2 seconds."""
+    env, p = _stub_rig(tmp_path)
+    bindir = tmp_path / "bin"
+    real_cat = __import__("shutil").which("cat")
+    (bindir / "cat").write_text(f"#!/usr/bin/env bash\nsleep 4\nexec {real_cat} \"$@\"\n"); (bindir / "cat").chmod(0o755)
+    proc = subprocess.Popen(["bash", str(LIVE / "run_short.sh")], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+                            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+    try:
+        for _ in range(100):
+            if p["driver_pid"].exists() and p["driver_pid"].read_text().strip() and (p["run"] / "spend.pid").exists(): break
+            time.sleep(0.1)
+        kids = [int(p["driver_pid"].read_text()), int((p["run"] / "spend.pid").read_text())]
+        t0 = time.time(); proc.send_signal(sig)
+        assert proc.wait(timeout=10) == rc
+        assert time.time() - t0 < 2, "the script ends within 2 s of the signal, not after a slow foreground step"
+        time.sleep(0.2)
+        assert not [k for k in kids if _alive(k)], "the driver and the spend guard are both gone"
+    finally:
+        proc.kill()
+        for f in (p["driver_pid"], p["run"] / "spend.pid"):
+            if f.exists():
+                try: os.kill(int(f.read_text()), signal.SIGKILL)
+                except (ProcessLookupError, ValueError): pass
+
+
+@pytest.mark.skipif(not __import__("shutil").which("flock"), reason="needs flock")
 def test_a_capped_run_is_recorded_as_run_so_if_new_does_not_re_spend_the_cap(tmp_path):
     # the spend guard TERMs the driver: it exits 143 with SPEND-CAP-HIT set. That run happened and spent its cap.
     env, p = _stub_rig(tmp_path, driver_body=f'touch {tmp_path}/run/SPEND-CAP-HIT; exit 143')

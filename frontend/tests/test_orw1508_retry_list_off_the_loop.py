@@ -50,7 +50,7 @@ def test_deferring_on_the_loop_never_holds_it_and_the_items_read_back_at_once(sl
             guard.stop()
         return guard
     guard = asyncio.run(run())
-    assert guard.max_lag_s < GUARD_S, f"the event loop was held {guard.max_lag_s * 1000:.0f} ms: {guard.records}"
+    assert G.held_s(guard) < GUARD_S, f"the event loop was held {G.held_s(guard) * 1000:.0f} ms (host delay {guard.max_watch_oversleep_s * 1000:.0f} ms): {guard.records}"
     assert not any("_save" in f or "atomic_write_json" in f for r in guard.records for f in r.get("frames", []))
     rp.flush()
     on_disk = json.loads(rp.RETRY_LIST_PATH.read_text())["items"]

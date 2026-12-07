@@ -252,7 +252,7 @@ export interface SessionCore {
   habitSightings?: Array<{ pair: [EntityId, EntityId]; room: Room; onlookers: EntityId[] }>;
   /** ORW-694 / B1-11: long Diary Room stays the house saw, not yet whispered. */
   diaryStaySightings?: Array<{ who: EntityId; onlookers: EntityId[] }>;
-  walkIn?: { msg?: string; room: Room; with: EntityId[]; reactions: { id: EntityId; reaction: "goes-quiet" | "carries-on-guarded" | "moves-the-talk" | "pulls-the-player-in" }[] };
+  walkIn?: { msg?: string; room: Room; with: EntityId[]; reactions: { id: EntityId; reaction: "goes-quiet" | "carries-on-guarded" | "moves-the-talk" | "pulls-the-player-in"; left?: true; slipped?: true }[] };
   /**
    * The presence-tick COUNTER (L21/L24). Movement randomness rides a DEDICATED stream forked off the
    * game seed + this counter — never the orchestrator's shared per-user stream — so personality-weighted
@@ -602,6 +602,10 @@ export interface SessionCore {
     touches?: number[];
     deferredRoomMoves?: Array<{ id: EntityId; to: string; cause: { category: string; source: string; [k: string]: unknown }; queuedAt: string; from?: string; bare?: boolean }>;
     pendingProduction?: Array<{ id: EntityId; groupId: string }>;
+    /** ORW-1518: the deferred-move health ledger (counts, minutes, fixed reason codes; never a name or room). Written once a move was ever held; absent otherwise and on older saves (zero ledger). */
+    deferredLedger?: { queued: number; fired: number; retried: number; expired: number; dropped: number; droppedByReason: Record<string, number>; waitMinutesTotal: number; waitMinutesMax: number; presenceMismatches: number };
+    /** ORW-1286 (R2-3): the last crown's HOH-room lines not yet handed to a settle, and the open-to-the-house window (absolute game hour it ends). Written only when set. */
+    hohRoom?: { hoh: EntityId; pending: Array<{ text: string; tag: "open" | "letter" | "detail" }>; until: number };
     roomEvents?: Array<{ id: EntityId; from?: string; to: string; category: string; kind: string; cue: string; atMinute: number; msg: string }>;
     roomEventsRefused?: number;
     /**

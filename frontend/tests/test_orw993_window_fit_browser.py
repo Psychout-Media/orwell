@@ -119,6 +119,22 @@ _MEASURE = r"""
 """
 
 
+# A kit window slides in (a bottom sheet on a phone): under load a fixed pause measured it mid-slide, partly below the viewport. Wait for its own animations to end and its box to hold still, then measure.
+_SETTLED = r"""
+(id) => new Promise((done) => {
+  const w = document.getElementById(id);
+  if (!w) return done(true);
+  const box = () => { const r = w.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].join(); };
+  const before = box();
+  setTimeout(() => done(box() === before && !w.getAnimations().some((a) => a.playState === 'running')), 150);
+})
+"""
+
+
+def _settle(page, wid):
+    page.wait_for_function(_SETTLED, arg=wid, timeout=15000)
+
+
 def _check(res, label):
     assert res.get("error") is None, (label, res)
     tol = 1
@@ -228,6 +244,7 @@ def test_every_kit_slot_window_fits_viewport(_app, vw, vh):
         for slot in _SLOTS:
             wid = page.evaluate(_PROBE, slot)
             page.wait_for_timeout(350)
+            _settle(page, wid)
             _check(page.evaluate(_MEASURE, wid), f"probe {slot} {vw}x{vh}")
             page.evaluate("(id) => { const e = document.getElementById(id); const b = e && e.querySelector('.ow-close, [aria-label=Close]'); if (b) b.click(); }", wid)
         browser.close()
@@ -248,5 +265,6 @@ def test_hall_of_fame_and_cast_windows_fit_viewport(_app, vw, vh):
                 continue  # the game-build gate has not revealed this button (no game yet): nothing to measure
             page.wait_for_selector("#" + win, timeout=15000)
             page.wait_for_timeout(400)
+            _settle(page, win)
             _check(page.evaluate(_MEASURE, win), f"{win} {vw}x{vh}")
         browser.close()

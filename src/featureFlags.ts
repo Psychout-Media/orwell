@@ -57,6 +57,7 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   // B4 / #2017: casual assurances ("you're safe with me") recorded on scenes. ON by default since 2026-11-05 (PO: "if it's built, turn it on"); `=0` turns it off.
   { envKey: 'ORWELL_ASSURANCES', key: 'assurances', parser: 'defaultOn' },
   // 0212 / ORW-1340: the bloc vote pact (allies agree a target and vote it together, bound by personality and stakes). OPT-IN (`=1`) until the spec's calibration gates pass on a runner; unset/`=0` = byte-identical.
+  // ships-off: ORW-1340 the calibration gates and Ryne's open questions on spec 0212.
   { envKey: 'ORWELL_BLOC_PACT', key: 'blocPact', parser: 'strict' },
   // ORW-723 (Ryne: "Depends on the person. For sure."): a vote promise's pull comes from the voter's own loyalty, honesty and bond to the nominee (not a fixed weight); loyal honest friends keep it, schemers often break it. Needs ORWELL_ASSURANCES. Played games only. `=0` restores the fixed weight byte for byte.
   { envKey: 'ORWELL_ASSURANCE_PULL', key: 'assurancePull', parser: 'defaultOn' },
@@ -196,6 +197,12 @@ export const FEATURE_FLAGS: FeatureFlagDef[] = [
   // 0156 / ORW-330 (theme 2 slice 7a): house meetings - an accusation in front of the house, the accused answers, each listener decides who to believe. NPCs call at most one a week; the player's call is slice 7b.
   { envKey: 'ORWELL_HOUSE_MEETINGS', key: 'houseMeetings', parser: 'defaultOn' },
   // 0180 / ORW-552 (Theme 3 slice 12 part 1): house norms - the house shuns a houseguest (or the player) it KNOWS broke their word (each observer's own held beliefs). `=0` = no shunning.
+  // ORW-655 (Ryne 2026-11-18): a competition's play-by-play shows effort as behaviour (who fights it out, who goes down without a fight; a skilled thrower can hide it). ON; `=0` = no effort line, byte-identical.
+  { envKey: 'ORWELL_COMP_EFFORT_SHOWN', key: 'compEffortShown', parser: 'defaultOn' },
+  // ORW-642 (Ryne 2026-11-17): a quiz competition asks questions from this season's own public record and gives the true answer on each drop. ON; `=0` = no question line, byte-identical.
+  { envKey: 'ORWELL_SEASON_QUIZ', key: 'seasonQuiz', parser: 'defaultOn' },
+  // ORW-644 (Ryne 2026-11-17): a nominee's plea at the eviction ceremony leans an UNDECIDED voter a little toward keeping them (small; a campaign is the main lever). ON; `=0` = no speech lean, byte-identical.
+  { envKey: 'ORWELL_SPEECH_TILT', key: 'speechTilt', parser: 'defaultOn' },
   { envKey: 'ORWELL_HOUSE_NORMS', key: 'houseNorms', parser: 'defaultOn' },
   // ORW-654 / 0206: the SELF-GUIDED TOUR - once the player has walked in they explore the house freely, the houseguests mostly gather in the open common area with a few wandering, and the first entry into each room hands the narrator that room's card (the season's own name and look for it). The champagne circle is called after the tour. A played game only. `=0` restores the held premiere.
   { envKey: 'ORWELL_HOUSE_TOUR', key: 'houseTour', parser: 'defaultOn' },

@@ -91,9 +91,11 @@ def test_loose_list_never_freezes_across_the_blank_line(measured):
 # ---- source pins: chat.js keeps its conventions around the coalescing ----------------------------------------------------------------
 def test_chat_js_coalesces_only_the_plain_delta_render():
     chat = _read("static", "js", "chat.js")
-    assert "function _makeFrameCoalescer(run)" in chat
-    co = chat[chat.index("function _makeFrameCoalescer(run)"):]
-    co = co[:co.index("\n  }\n")]
+    # ORW-761 slice 5: the coalescer moved to chatLiveStream.js (the sender call site stays in chat.js).
+    live = _read("static", "js", "chatLiveStream.js")
+    assert "function _makeFrameCoalescer(run)" in live
+    co = live[live.index("function _makeFrameCoalescer(run)"):]
+    co = co[:co.index("\n}\n")]
     assert "requestAnimationFrame(fire)" in co and "setTimeout(fire, 100)" in co  # rAF + a 100 ms backstop: replies appear in a hidden/backgrounded window
     assert "const _renderStreamSoon = () =>" in chat and "document.hidden" in chat
     # exactly one sender call site: the "Normal streaming" branch; the thinking/tool/agent/settle paths stay synchronous
@@ -112,8 +114,10 @@ def test_chat_js_coalesces_only_the_plain_delta_render():
 
 def test_sender_and_mirror_share_one_coalescer():
     chat = _read("static", "js", "chat.js")
-    live = chat[chat.index("  function _renderLiveStream(contentDiv, replyText"):]
-    live = live[:live.index("\n  }\n")]
+    # ORW-761 slice 5: _renderLiveStream moved to chatLiveStream.js (the read loops stay in chat.js).
+    src = _read("static", "js", "chatLiveStream.js")
+    live = src[src.index("function _renderLiveStream(contentDiv, replyText"):]
+    live = live[:live.index("\n}\n")]
     assert "_makeFrameCoalescer(" in live and "state._replyCo.soon()" in live  # the mirror/observer paints through the same helper
     assert "!state._replyPainted" in live  # ...with a synchronous first paint
     # ...also for a NEW reply container (the OOC wrap flipped and the old one was removed): no empty mirror frame

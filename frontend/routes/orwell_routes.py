@@ -637,6 +637,7 @@ _BROWSER_STATE_SHAPE = {
     "enterHouse": {"available": _T, "label": _T, "reason": _T},
     "ceremony": {"hoh": _NAMED, "nominees": [_NAMED], "veto": {"holder": _NAMED, "used": _T, "players": [_NAMED]}},
     "eviction": {"stage": _T, "evictee": _NAMED, "nominees": [_NAMED]},
+    "ownCharacters": [{"season": _T, "name": _T}],  # ORW-751: the player's own previous characters (name + season number), post-season only
     "pending": {"kind": _T},
 }
 _BROWSER_STATE_KEYS = frozenset(_BROWSER_STATE_SHAPE)
@@ -1201,6 +1202,10 @@ class NextSeasonRequest(BaseModel):
     keep: bool = True
     # Explicit confirm — starting a new season ends the current one (mirrors /new-game's guard).
     confirm: bool = False
+    # ORW-751 (0208 rule 1): the player's own choice of how to come back. `returnAs` = the season number of one of THEIR previous characters (the engine refuses a number that names none);
+    # `start` = "new" | "return" (the engine refuses any other value). Both only meaningful with keep=true; absent = today's behaviour.
+    start: Optional[str] = None
+    returnAs: Optional[int] = None
 
 
 class ResetProgressRequest(BaseModel):
@@ -2499,7 +2504,10 @@ def setup_orwell_routes() -> APIRouter:
             orwell_prewarm.reset_user_season(user)
             if body.keep:
                 # Keep the houseguest (0056): a confirmed restart carrying the prior CHARACTER.
-                res = await orwell_engine.create_character(None, confirm_restart=True, keep_character=True, user=user)
+                # ORW-751: `returnAs` names one of the player's own previous characters (it restores that character, and is a return); `start` passes the player's new-or-return choice through.
+                _ra = body.returnAs if isinstance(body.returnAs, int) and not isinstance(body.returnAs, bool) and body.returnAs >= 1 else None
+                _st = body.start if body.start in ("new", "return") else None
+                res = await orwell_engine.create_character(None, confirm_restart=True, keep_character=(_ra is None), start=_st, return_as=_ra, user=user)
             else:
                 # Recreate: reset to OOBE so the casting interview (0050) runs fresh for the new season.
                 res = await orwell_engine.manage_sandbox("reset", user=user)

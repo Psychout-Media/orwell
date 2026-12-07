@@ -5,7 +5,8 @@ already has, by the ONE commit routine act-first uses (`orwell_player_move.commi
 dispatches from the stash). The engine decides legality and cost; a refusal comes back as a note the narrator voices. No pattern decides anything here: the model's reading is the only reading.
 
 One path only: when the reading owns the message this returns True and the caller's old move slots (escort, follow, private talk, act-first, the engine's text parser) do not run for it. When the reading failed, found nothing the engine
-can commit, or holds an act this slice does not dispose (a move WITH a houseguest, a call-over, a pitch, a promise: later slices), it returns False and the old paths run exactly as they did. The gates stay until ORW-1300.
+can commit, or holds an act this slice does not dispose (an invitation to several people or for a private talk), it returns False and the old paths run exactly as they did. The gates stay until ORW-1300.
+ORW-1300 slices: an invitation along is committed here; a call-over and a wait are kept in `reading_intents` for their own doors (the summon rule, the hang-out), whose word gates stand down for that message.
 Never raises.
 """
 from __future__ import annotations
@@ -71,13 +72,31 @@ async def dispose_promises(proposals: Any, *, user: Optional[str], text: str, ro
     return n
 
 
+#: ORW-1300: speech that may ride along with a walk with someone.
+_SPEECH = frozenset({"talk", "ask", "pitch", "promise"})
+
+
+def _plain_walk(p: dict, dest: str) -> bool:
+    t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
+    return p.get("kind") == "move" and not t.get("ids") and t.get("room") == dest
+
+
 #: The acts that change where the player is / who they are with. One message commits at most one of them.
 MOVEMENT_ACTS = frozenset({"moveTo", "escort", "search", "turnIn"})
 
 
 def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional[list]:
     """The (tool, args) acts this slice commits from a reading's proposals, in the order read; [] when none; None when a proposal holds an act it does not dispose (the old paths then own the whole message)."""
+    from src import reading_intents as ri
     acts: list = []
+    invites = ri.split_invites(proposals, roster=roster, here=here)["invites"]  # ORW-1300: a call-over that says another place is an invitation along
+    if invites:
+        if len(invites) != 1 or any(isinstance(p, dict) and p.get("private") for p in proposals):
+            return None  # several people, or just the two of them: the old paths
+        hid, dest = invites[0]
+        if any(isinstance(p, dict) and p.get("kind") not in _NO_ACT and p.get("kind") != "call-over" and not _plain_walk(p, dest) for p in proposals):
+            return None  # an invitation mixed with another act that changes the game
+        return [("escort", {"id": hid, "name": roster[hid], "room": dest})]
     for p in proposals if isinstance(proposals, list) else []:
         if not isinstance(p, dict):
             continue
@@ -91,8 +110,8 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
             if not room:
                 return None  # no place: the old parser
             if ids:
-                if len(ids) != 1 or ids[0] not in roster or len(proposals) != 1:
-                    return None  # several people, someone not in the house, or a walk mixed with other acts: the old paths
+                if len(ids) != 1 or ids[0] not in roster or p.get("private") or any(q is not p and not (isinstance(q, dict) and room != here and q.get("kind") in _SPEECH) for q in proposals):
+                    return None  # several people, someone not in the house, just the two of them, or a walk mixed with more than speech to another room: the old paths
                 return [("escort", {"id": ids[0], "name": roster[ids[0]], "room": room})]  # a walk WITH one houseguest: the engine asks them (they come or decline) and walks the player
             if room != here:
                 acts.append(("moveTo", {"room": room}))
@@ -102,7 +121,9 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
             acts.append(("search", {"who": roster[ids[0]]}))
         elif kind == "bed":
             acts.append(("turnIn", {}))
-        else:  # call-over and anything new: not this slice's
+        elif kind == "call-over":
+            continue  # ORW-1300: the summon rule's (`summon_call`), after the player's own act
+        else:  # anything new: not this slice's
             return None
     if sum(1 for a in acts if a[0] in MOVEMENT_ACTS) > 1:
         return None  # one message commits at most ONE act that changes where the player is or who they are with (never two moves, never a move AND a search or a bed): the old paths own an ambiguous message
@@ -119,6 +140,56 @@ def pitch_disposed(user) -> bool:
         _PITCH_DISPOSED.discard(k)
         return True
     return False
+
+
+_OTHER_RECORDED: set = set()  # users whose CURRENT message's unmatched act was recorded here (the scene-record belt stands down: one scene record per message)
+
+
+def other_recorded(user) -> bool:
+    """One-shot: True once after `_record_other` wrote this user's record, then False."""
+    k = user or "default"
+    if k in _OTHER_RECORDED:
+        _OTHER_RECORDED.discard(k)
+        return True
+    return False
+
+
+def other_from(proposals: list, *, roster: dict) -> Optional[dict]:
+    """ORW-1296: the ONE unmatched act, as {ids, words}; None unless the message holds exactly one "other" proposal with words and at least one roster houseguest named (nothing else the engine disposes)."""
+    if not isinstance(proposals, list) or not proposals:
+        return None
+    others = [p for p in proposals if isinstance(p, dict) and p.get("kind") == "other"]
+    if len(others) != 1 or any(isinstance(p, dict) and p.get("kind") not in ("other", "talk") for p in proposals):
+        return None
+    p = others[0]
+    t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
+    ids = [i for i in (t.get("ids") or []) if isinstance(i, str) and i in roster][:8]
+    words = str(p.get("words") or "").strip()[:300]
+    if not (ids and words):
+        return None
+    return {"ids": ids, "words": words, **({"nature": p["nature"]} if isinstance(p.get("nature"), str) and p.get("nature") else {})}
+
+
+async def _record_other(rec: dict, *, text: Any, user: Optional[str], client_msg_id: Optional[str], engine: Any, roster: dict) -> bool:
+    """Record what the player did, in their own words, with who was there, so it is never dropped. The engine decides the witnesses and keeps no nature fold without a proposed nature (TC-3.7), so the consequence here is the record itself."""
+    # ORW-1295 (TC-3.7): the reading proposes the nature; the engine sizes the fold (bounded, seeded) and records once. A stable key per message makes a retried turn fold once.
+    kw: dict = {"kind": rec["nature"]} if rec.get("nature") else {}
+    if kw and client_msg_id:
+        kw["idempotency_key"] = f"reading-scene:{client_msg_id}"
+    r = await engine.record_interaction(rec["words"], with_ids=rec["ids"], initiator="player", user=user, **kw)
+    if not isinstance(r, dict) or r.get("error"):
+        return False
+    from src import act_first as af
+    _OTHER_RECORDED.add(user or "default")
+    note = "What the player just did is recorded in the game in their own words: " + rec["words"] + ". Voice it as the player's own act; the game has no rule for it, so add no outcome, prize or rule."
+    af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [("recordInteraction", {"with": rec["ids"]}, True)], "pending": [], "blocked": [], "notes": [note]})
+    af.put_commit_memo(user or "default", client_msg_id, [note])
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(user, "reading-disposed", 1)
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+    return True
 
 
 def pitch_from(proposals: list, *, roster: dict) -> Optional[dict]:
@@ -200,6 +271,8 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
     """True when the reading owned this message's act (committed, or refused by the engine); False when the old paths must run."""
     try:
         _PROMISE_TOOK.pop(user or "default", None)  # ORW-1294: a new message ends last message's promise verdict, even when this one returns early
+        from src import reading_intents as ri
+        ri.clear(user)  # ORW-1300: and its invite / call-over / wait verdict
         from src import reading_call as rc
         if not rc.enabled() or not isinstance(text, str) or not text.strip():
             return False
@@ -213,6 +286,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         from src import act_first as af
         memo = af.take_retry_memo(key, text, client_msg_id)
         if memo is not None:
+            ri.put(user, text, res.get("proposals"), roster={}, here=None, retried=True)  # ORW-1300: no second wait, and no old gate re-reads the words
             af.put_stash(key, {"outcome": "retry-after-failure", "text": "", "done": [], "pending": [], "blocked": [],
                                "notes": list(memo.get("notes") or []) + ["The previous reply failed to reach the player. The change above is already in the game: voice it now, change nothing again."]})
             return True
@@ -222,6 +296,10 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"}
         wa = await engine.whereabouts(user=user)
         here = (wa or {}).get("room") if isinstance(wa, dict) else None
+        from src import orwell_player_move as pm
+        pm._DECIDED.discard(user or "")  # ORW-1300: last message's move verdicts are over (the old slots that cleared them stand down on an owned message)
+        pm._ESCORT_DECLINED.pop(user or "", None)
+        seen = ri.put(user, text, res.get("proposals"), roster=roster, here=here)  # ORW-1300
         await dispose_promises(res.get("proposals") or [], user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1294: a promise needs no move; it never blocks one
         acts = acts_from(res.get("proposals") or [], roster=roster, here=here)
         if not acts:
@@ -231,18 +309,32 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
                 ppend = ((pst or {}).get("pending") or {}) if isinstance(pst, dict) else {}
                 if not (isinstance(ppend, dict) and (ppend.get("kind") or "").strip()):  # a card decision open: the card owns the turn
                     return await _dispose_pitch(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine)
+            rec = other_from(res.get("proposals") or [], roster=roster)
+            if rec is not None:
+                ost = await engine.game_status(user=user)
+                opend = ((ost or {}).get("pending") or {}) if isinstance(ost, dict) else {}
+                if not (isinstance(opend, dict) and (opend.get("kind") or "").strip()):
+                    return await _record_other(rec, text=text, user=user, client_msg_id=client_msg_id, engine=engine, roster=roster)
+            if acts == [] and seen["called"] and not seen["invite_left"] and not any(isinstance(p, dict) and p.get("private") for p in res.get("proposals") or []):
+                # ORW-1300: a plain call-over: the player stays where they are, so no old slot may read these words as a walk of theirs; the engine's other text resolvers still run
+                extra = {"previous_reply": previous_reply} if previous_reply else {}
+                await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)
+                pm._DECIDED.add(user or "")
+                return True
             return False
         status = await engine.game_status(user=user)
         pend = ((status or {}).get("pending") or {}) if isinstance(status, dict) else {}
         if acts[0][0] == "escort":
             if (isinstance(pend, dict) and (pend.get("kind") or "").strip()) or not here:
                 return False  # a card decision is open (it owns the turn) or no place is known: the old paths
-            from src import orwell_player_move as pm
             a = acts[0][1]
             payload = await pm.escort_commit(a["id"], a["name"], a["room"], here=here, user=user, engine=engine)
             if not payload:
                 return False
             pm.apply_escort(user, payload, client_msg_id)
+            ri.invite_disposed(user)
+            if a["id"] in pm.escort_declined_ids(user):
+                ri.refuse(user, a["id"])
             try:
                 from src import orwell_sync_ledger as _led
                 _led.note_counter(user, "reading-disposed", 1)
@@ -256,7 +348,6 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
                 return False
         from routes import chat_helpers as _ch
         names = _season_room_names(user) or _ch.room_names_of(wa)
-        from src import orwell_player_move as pm
         await pm.commit_acts(acts, text=text, user=user, client_msg_id=client_msg_id, engine=engine, here=here, names=names, ctx={"roster": roster},
                              previous_reply=previous_reply, outcome="reading")
         pm._DECIDED.add(user or "")  # the post-reply move belt never writes a second, different move over this verdict
@@ -269,6 +360,8 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         return True
     except Exception as exc:  # failsoft-ok: the old paths run
         try:
+            from src import reading_intents as _ri_x
+            _ri_x.clear(user)  # ORW-1300: a half-disposed reading never silences the old gates
             from src import log_rings
             log_rings.record_soft_failure("reading-dispose:failed", exc, corrected="the ordinary move paths run", user=user)
         except Exception:  # failsoft-ok: the recorder itself is down; the WARN below carries the failure

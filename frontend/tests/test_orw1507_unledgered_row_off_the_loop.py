@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from tests.test_orw1493_predisplay_off_the_loop import GUARD_S, _guarded_turn
+from tests.test_orw1493_predisplay_off_the_loop import G, GUARD_S, _guarded_turn
 
 pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
 
@@ -33,5 +33,5 @@ def test_a_turn_with_no_ledger_row_writes_its_unledgered_row_without_holding_the
     assert emitted.strip()
     assert led.unledgered_count("orw408") == before + 1, "the turn's unledgered row was not written"
     assert writes, "the ledger was never written"
-    assert guard.max_lag_s < GUARD_S, f"the event loop was held {guard.max_lag_s * 1000:.0f} ms: {guard.records}"
+    assert G.held_s(guard) < GUARD_S, f"the event loop was held {G.held_s(guard) * 1000:.0f} ms (host delay {guard.max_watch_oversleep_s * 1000:.0f} ms): {guard.records}"
     assert not any("record_unledgered_turn" in f for r in guard.records for f in r.get("frames", []))

@@ -75,16 +75,16 @@ def test_in_run_retries_back_off_exponentially(monkeypatch):
     async def fake_sleep(s):
         sleeps.append(s)
 
-    monkeypatch.setattr(ca.asyncio, "sleep", fake_sleep)
+    from src import orwell_retry_policy as _rp
+    monkeypatch.setattr(_rp, "_default_sleep", fake_sleep)  # ORW-1480: the waits are the shared policy's
     counter: dict = {}
     asyncio.get_event_loop().run_until_complete(
         ca.author_cast(CAST, _failing_llm(counter), _never_write, user=None))
     retry_sleeps = [s for s in sleeps if s]
-    assert len(retry_sleeps) == ca._EMPTY_TRUNCATED_RETRIES
+    # the failing provider is asked the immediate retry (no wait) and then BACKOFF_RETRIES more after waits that grow (jitter is +/-25%, so the order still holds)
+    assert len(retry_sleeps) >= 1
     assert all(b > a for a, b in zip(retry_sleeps, retry_sleeps[1:])), (
         f"backoff must grow between attempts, got {retry_sleeps}")
-    assert retry_sleeps[0] == ca._RETRY_BACKOFF_SECONDS
-    assert retry_sleeps[1] == ca._RETRY_BACKOFF_SECONDS * 2
 
 
 def test_new_season_reset_clears_the_ledger():

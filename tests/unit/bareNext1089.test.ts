@@ -11,7 +11,7 @@ interface Inside { presence: Map<EntityId, string> | null; names?: unknown }
 describe("ORW-1089: the bare-next fast-forward", () => {
   it("stops only on something that calls for the player, and a newcomer it names really is in the room and was not before", () => {
     const reasons = new Map<string, number>();
-    for (const seed of [1, 2, 3, 4, 5, 6]) {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) { // ORW-1428: four more seeds; none in 1..6 has a houseguest walk in once the weighted orientation draw re-seeded the casts
       const g = playedGame({ seed });
       const inside = g.s as unknown as Inside;
       for (let t = 0; t < 400; t++) {

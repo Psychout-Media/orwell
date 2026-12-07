@@ -107,8 +107,9 @@ def test_the_predisplay_check_of_a_long_reply_never_holds_the_loop(monkeypatch):
     assert calls, "the pre-display split never ran in the turn"
     assert emitted.strip() == text.strip()                    # nothing in this reply conflicts: shown whole, as before
     print(f"[orw1493] max loop lag {guard.max_lag_s * 1000:.0f} ms")
-    assert guard.max_lag_s < GUARD_S, f"the event loop was held {guard.max_lag_s * 1000:.0f} ms: {guard.records}"
-    assert guard.records == []
+    # ORW-1427: a loaded host delays every thread; only what the app itself held counts (loop_lag_guard.held_s / real_stalls)
+    assert G.held_s(guard) < GUARD_S, f"the event loop was held {G.held_s(guard) * 1000:.0f} ms (host delay {guard.max_watch_oversleep_s * 1000:.0f} ms): {guard.records}"
+    assert G.real_stalls(guard, GUARD_S) == [], guard.records
     assert not any("predisplay_check" in f for r in G.stalls() for f in r.get("frames", []))
 
 
@@ -130,7 +131,8 @@ def test_a_withheld_sentence_and_a_whole_redo_never_hold_the_loop(monkeypatch):
     assert passes and max(passes) >= 70, passes                # the drop pass judged the whole redo
     assert "morning light" not in emitted                      # the check decided as before: the conflicting sentence is never shown
     print(f"[orw1493] max loop lag {guard.max_lag_s * 1000:.0f} ms")
-    assert guard.max_lag_s < GUARD_S, f"the event loop was held {guard.max_lag_s * 1000:.0f} ms: {guard.records}"
+    # ORW-1427: a loaded host delays every thread; only what the app itself held counts (loop_lag_guard.held_s / real_stalls)
+    assert G.held_s(guard) < GUARD_S, f"the event loop was held {G.held_s(guard) * 1000:.0f} ms (host delay {guard.max_watch_oversleep_s * 1000:.0f} ms): {guard.records}"
     assert not any("predisplay_check" in f for r in guard.records for f in r.get("frames", []))
 
 

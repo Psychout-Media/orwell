@@ -700,6 +700,7 @@
     var pr = _request("turn", "chat", {
       message: payload.message,
       clientMsgId: payload.clientMsgId,
+      rewrite: payload.rewrite === true ? true : undefined,   // ORW-1275: the player asked for this reply again (Re-narrate); counted apart from the checks' own rewrites
       expectedBeatSeq: _beatFor(payload.expectedBeatSeq),
       attachments: payload.attachments || [],
       mode: payload.mode || "agent"

@@ -115,6 +115,10 @@ import {
 // re-export. Imported here only, so #1399 single-eval holds.
 import { _ensureStreamLayout, _toolLabels, _thinkingLabel, _showThinkingSpinner } from './chatStreamLoop.js';
 import { frameBatched, liveAddedElements } from './frameBatch.js';
+// #1414 (R3 PR9, ORW-761 slice 1): the Stop/cancel path's self-contained pieces (the cancelled bubble, the agent-thread/spinner cleanup, the socket-round release). The per-turn locals (currentHolder/currentSpinner/currentAccumulated) are reassigned in handleChatSubmit, so those assignments stay here.
+import { _makeFrameCoalescer, _renderLiveStream } from './chatLiveStream.js';
+import { _queueIfStreaming, _joinOutboxFifo, _interceptSetupMode, _enqueueIfOffline } from './chatSubmitGate.js';
+import { _renderCancelledBubble, _cleanStoppedAgentUi, _releaseStoppedRound, _renderStoppedPartial, _wsOnlyTransport, abortCurrentRequest, _detachStream } from './chatStop.js';
 
 // ORW-183: the stream event types that make a run "rich" (tools, sources, research). A mirrored / reattached run that sees one of these is rebuilt from the DB at the end instead of being finalized in place.
 // The two background-stream readers each carried their own copy of this list (one as a regex, one as an || chain); this is the single definition both use.
@@ -749,16 +753,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // queues; an EMPTY composer (or the explicit Stop button) still falls through to the Stop branch,
     // and a slash command runs through its own dispatcher below (never queued as chat). The compare/
     // group routing above has already returned, so this is the plain-chat send path only.
-    if (chatState.isStreaming && !_headless) {
-      const _qInput = uiModule.el('message');
-      const _qText = _qInput ? (_qInput.value || '') : '';
-      const _qTrim = _qText.trim();
-      if (_qTrim && !isCommand(_qTrim) && slashCommands.getSetupMode && !slashCommands.getSetupMode()) {
-        _enqueueSend(_qText);
-        return;
-      }
-      // empty composer / slash / setup mode → fall through to the existing Stop semantics
-    }
+    if (_queueIfStreaming(_headless)) return;
 
     // If currently streaming, stop it (a headless/programmatic send never toggles Stop — it sends).
     if (chatState.isStreaming && !_headless) {
@@ -771,40 +766,10 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       }
       abortCurrentRequest(true);  // explicit user Stop → also cancel the detached server run
 
-      // Clean up any running agent thread nodes (stop wave animation, remove "running" state)
-      document.querySelectorAll('.agent-thread-node.running').forEach(node => {
-        if (node._waveInterval) { clearInterval(node._waveInterval); node._waveInterval = null; }
-        if (node._elapsedTicker) { clearInterval(node._elapsedTicker); node._elapsedTicker = null; }
-        node.classList.remove('running');
-        // The timeline dot is the SINGLE state marker (no separate glyph): dropping
-        // `.running` settles it to the solid done fill, and the "stopped" status below
-        // labels the halt.
-        const wave = node.querySelector('.agent-thread-wave');
-        if (wave) wave.textContent = '';
-        const statusEl = node.querySelector('.agent-thread-status');
-        if (!statusEl) {
-          const header = node.querySelector('.agent-thread-header');
-          if (header) {
-            const s = document.createElement('span');
-            s.className = 'agent-thread-status';
-            s.textContent = 'stopped';
-            header.appendChild(s);
-          }
-        }
-      });
-      document.querySelectorAll('.agent-thread.streaming').forEach(t => t.classList.remove('streaming'));
-
-      // Clean up any thinking spinners
-      document.querySelectorAll('.agent-thinking-dots').forEach(el => {
-        if (el._spinner) el._spinner.destroy();
-        el.remove();
-      });
+      _cleanStoppedAgentUi();
       // ORW-1379: a turn on the socket renders in its pinned round. Release it; text already shown stays (the saved partial replaces it at the run's end).
-      const _stopRound = _wsSenderRound();
+      const _stopRound = _releaseStoppedRound();
       if (_stopRound) {
-        if (_stopRound._spinner) { try { _stopRound._spinner.destroy(); } catch (_) {} }
-        if (!_stopRound.reply && !_stopRound.reasoning) { _renderCancelledBubble(_stopRound.holder); _stopRound.holder.classList.remove('streaming'); }
-        _wsResetRound();   // releases the hold: the turn's own settle runs (it drains anything queued meanwhile)
         currentHolder = null;
         currentSpinner = null;
       }
@@ -824,60 +789,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       }
       // Render whatever was accumulated so far
       if (currentHolder && currentAccumulated) {
-        // Store accumulated in a closure variable before it gets cleared
-        const stoppedContent = currentAccumulated;
-
-        // Store raw content in dataset for consistency with other messages. FEDEEP-2: scrub any
-        // reasoning/machinery that bled into plain content before caching the raw copy (same chain
-        // processWithThinking's public-reply branch runs on the rendered body below) — a leak must
-        // not survive into the copy/regen/TTS cache just because the stream was user-stopped.
-        currentHolder.dataset.raw = markdownModule.scrubMachineryForPersistence(stoppedContent);
-        
-        currentHolder.querySelector('.body').innerHTML = markdownModule.processWithThinking(
-          markdownModule.squashOutsideCode(stoppedContent)
-        );
-        
-        // Highlight code blocks
-        if (window.hljs) {
-          currentHolder.querySelectorAll('pre code').forEach((block) => {
-            window.hljs.highlightElement(block);
-          });
-        }
-        
-        // Add the stopped indicator with continue button
-        const stoppedIndicator = document.createElement('div');
-        stoppedIndicator.className = 'stopped-indicator';
-        const stoppedLabel = document.createElement('span');
-        stoppedLabel.textContent = '[Message interrupted]';
-        stoppedIndicator.appendChild(stoppedLabel);
-        const continueBtn = document.createElement('button');
-        continueBtn.className = 'continue-btn';
-        continueBtn.title = 'Continue';
-        continueBtn.textContent = '\u25B8';
-        const _stoppedHolder = currentHolder; // capture before it gets cleared
-        continueBtn.addEventListener('click', () => {
-          stoppedIndicator.remove();
-          chatState._hideUserBubble = true;
-          chatState._pendingContinue = _stoppedHolder;
-          const cutoff = stoppedContent;
-          // Headless send (no composer puppeteering) — the _hideUserBubble/_pendingContinue flags set
-          // above flow through; the continuation merges into the existing bubble.
-          handleChatSubmit(null, 'Your previous response was interrupted. It ended with:\n\n' + cutoff.slice(-500) + '\n\nDo NOT repeat what you already said. Continue exactly from where you were cut off.');
-        });
-        stoppedIndicator.appendChild(continueBtn);
-        currentHolder.querySelector('.body').appendChild(stoppedIndicator);
-
-        // Tell server to mark this message as stopped
-        const _sid = sessionModule.getCurrentSessionId();
-        if (_sid) fetch(`${API_BASE}/api/session/${_sid}/mark-stopped`, { method: 'POST' }).catch(e => console.warn('mark-stopped failed:', e));
-
-        // Add footer with copy/regen if not already present
-        if (!currentHolder.querySelector('.msg-footer')) {
-          currentHolder.dataset.raw = markdownModule.scrubMachineryForPersistence(stoppedContent);
-          currentHolder.appendChild(createMsgFooter(currentHolder));
-        }
-
-        uiModule.scrollHistory();
+        _renderStoppedPartial(currentHolder, currentAccumulated, API_BASE, (text) => handleChatSubmit(null, text));
       }
       
       // Reset button state
@@ -916,22 +828,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // then dispatches everything in original send order. Scope mirrors the queue/offline branches:
     // plain composer chat only — headless machinery, slash commands, setup input, and
     // attachment-carrying sends (their upload needs the inline path) keep the direct route.
-    if (!chatState.isStreaming && !_headless) {
-      const _fifoInput = uiModule.el('message');
-      const _fifoText = _fifoInput ? (_fifoInput.value || '') : '';
-      const _fifoTrim = _fifoText.trim();
-      if (_fifoTrim && !isCommand(_fifoTrim) &&
-          slashCommands.getSetupMode && !slashCommands.getSetupMode() &&
-          !fileHandlerModule.getPendingCount() &&
-          !(_pendingRegenAttachments && _pendingRegenAttachments.length) &&
-          _outboxHasBlockingSendFor(sessionModule.getCurrentSessionId())) {
-        _enqueueSend(_fifoText);
-        _armOutboxRetry();
-        // Nudge the drain: the restore's own kick may already have run and parked on backoff.
-        try { setTimeout(() => { try { _flushSendOutbox(); } catch (_) {} }, 0); } catch (_) {}
-        return;
-      }
-    }
+    if (_joinOutboxFifo(_headless, _pendingRegenAttachments)) return;
 
     // --- Send-path entry: block re-clicks between submit and stream start ---
     if (chatState._sendInFlight) return;
@@ -948,28 +845,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     };
 
     // --- Setup mode: intercept next message (but let slash commands through) ---
-    if (!_headless) {
-      const el = uiModule.el;
-      const rawMsg = (el('message').value || '').trim();
-      const currentSetupMode = slashCommands.getSetupMode();
-      if (currentSetupMode && rawMsg && !isCommand(rawMsg)) {
-        const mode = currentSetupMode;
-        slashCommands.clearSetupMode(mode === 'endpoint-provider' || mode === 'endpoint-key-for-provider');
-        el('message').value = '';
-        if (window._syncModelPickerAutohide) window._syncModelPickerAutohide();
-        if (uiModule.autoResize) uiModule.autoResize(el('message'));
-        if (mode === true || mode === 'endpoint') {
-          handleSetupInput(rawMsg);
-        } else {
-          handleSetupWizard(mode, rawMsg);
-        }
-        _releaseSendFlag();
-        return;
-      }
-      if (currentSetupMode && rawMsg && isCommand(rawMsg)) {
-        slashCommands.clearSetupMode();  // Clear setup mode, fall through to slash handler
-      }
-    }
+    if (_interceptSetupMode(_headless, _releaseSendFlag)) return;
 
     const el = uiModule.el;
     const msg = _headless ? overrideMsg : el('message').value;
@@ -998,13 +874,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
     // handleChatSubmit). Attachment-carrying sends keep the normal path (their upload needs its own
     // network round-trip + error surface), as do headless machinery sends (their text is not the
     // player's words — the auto-continue/recovery family owns those semantics).
-    if (!_headless && !_outboxOnline() && msg.trim() && !isCommand(msg.trim()) &&
-        !fileHandlerModule.getPendingCount() && !(_pendingRegenAttachments && _pendingRegenAttachments.length)) {
-      _enqueueSend(msg);
-      _armOutboxRetry();
-      _releaseSendFlag();
-      return;
-    }
+    if (_enqueueIfOffline(_headless, msg, _pendingRegenAttachments, _releaseSendFlag)) return;
 
     // --- BUG 1 (never eat a message): render the optimistic user bubble SYNCHRONOUSLY here,
     // BEFORE anything that might clear the composer or early-return. The first send of a session
@@ -1787,12 +1657,14 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
           onHold: function () { try { if (clearResponseTimeout) clearResponseTimeout(); } catch (_) {} if (_userMsgEl) { try { _setQueuedTag(_userMsgEl, 'held'); } catch (_) {} } },
           onRelease: function () { if (_userMsgEl) { try { _setQueuedTag(_userMsgEl, null); } catch (_) {} } }
         };
+        const _playerRewriteSend = chatState._playerRewrite === true; chatState._playerRewrite = false;   // ORW-1275: read once, so the next ordinary send is never counted as a rewrite
         try {
           // ORW-406: sendTurnWhenLive re-sends (same clientMsgId) only when the frame provably never left the device.
           const _turnAck = await (window.OrwellWs.sendTurnWhenLive || window.OrwellWs.sendTurn)({
             message: _finalMsgWithInject,
             clientMsgId: _clientMsgId,
             mode: isAgentMode ? 'agent' : 'chat',
+            rewrite: _playerRewriteSend,
             expectedBeatSeq: (window.OrwellWs.lastBeatSeq && window.OrwellWs.lastBeatSeq()) || undefined
           }, undefined, _holdOpts);
           // Accepted: the persistent consumer renders the reply frames and runs the
@@ -1823,6 +1695,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                 message: _finalMsgWithInject,
                 clientMsgId: _clientMsgId,
                 mode: isAgentMode ? 'agent' : 'chat',
+                rewrite: _playerRewriteSend,
                 // Don't pass expectedBeatSeq — sendTurn uses lastBeatSeq() as default
               }, undefined, _holdOpts);   // review of #2805: an update hold during the retry shows "one moment…" too
               // Retry ACCEPTED — normal stream flow continues. Keep the pinned round.
@@ -4796,38 +4669,6 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
   // (_outboxConfirmDelivery) via the imports above — the dispatch stays the SOLE handleChatSubmit.
 
   /**
-   * Abort current chat request
-   */
-  // stopServer=true ONLY for an explicit user Stop. The run is now DETACHED
-  // (survives tab close / navigation), so the generic abort used by cleanup
-  // paths (session switch, delete, reader teardown on tab close) must NOT stop
-  // the server run — otherwise closing the tab would kill the background task,
-  // defeating the whole point. Only the Stop button cancels the server run.
-  export function abortCurrentRequest(stopServer = false) {
-    if (stopServer && chatState.currentAbort) chatState.currentAbort._userStopped = true;
-    if (chatState.currentAbort) {
-      chatState.currentAbort.abort();
-      // Don't set to null here - let catch block handle it
-    }
-    if (stopServer && _wsSenderRound()) { _wsStopRound(_wsSenderRound()); return; }   // ORW-1379: stop this turn's own run
-    if (stopServer && _wsOnlyTransport()) return;   // ORW-1379: nothing of ours has gone up yet: never stop another turn's run
-    if (stopServer) {
-      try {
-        const _sid = chatState._streamSessionId
-          || (window.sessionModule && window.sessionModule.getCurrentSessionId && window.sessionModule.getCurrentSessionId());
-        if (_sid) {
-          fetch(`/api/chat/stop/${encodeURIComponent(_sid)}`, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
-        }
-      } catch (_) {}
-    }
-  }
-
-  // ORW-44: the game build with the WebSocket transport on is WebSocket-ONLY; the operator's ORWELL_WS_TRANSPORT=0 rollback keeps the old SSE paths.
-  function _wsOnlyTransport() {
-    return isGameBuild() && !!(window.OrwellWs && window.OrwellWs.flagOn && window.OrwellWs.flagOn());
-  }
-
-  /**
    * D2 — self-resume: reattach to the SAME server-buffered run after a mid-stream SSE drop,
    * painting continued tokens into the EXISTING holder (from_seq = _sseEventCount) so
    * no tokens are duplicated and no new user turn is submitted. Returns true if
@@ -5064,69 +4905,16 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
   // auto-continue loop-breaker supersede the old "still working?" banner; see
   // CLAUDE.md "Front-end client conventions".)
 
-  /** Show a "Cancelled by user" record in `holder` for THIS tab's live view only.
-   *
-   *  #1728 (D1/T2) — cancel = discard: a generation cancelled before any tokens streamed must
-   *  NOT persist a durable assistant row. This used to `inject_messages` an empty
-   *  `{stopped:true, cancelled:true}` placeholder "so the turn survives a refresh" — which is
-   *  exactly the bug (a fresh bundle showed TWO such zero-length rows at one timestamp). There is
-   *  nothing to survive a refresh WITH: the turn produced no content, so discarding it entirely
-   *  (no DB row at all) is the correct "cancel" — not persisting an empty stand-in for it. The
-   *  local indicator below is purely transient UI feedback for the tab that clicked Stop. */
-  function _renderCancelledBubble(holder) {
-    if (!holder) return;
-    holder.dataset.raw = '';
-    const body = holder.querySelector('.body');
-    if (body) {
-      body.innerHTML = '';
-      const indicator = document.createElement('div');
-      indicator.className = 'stopped-indicator';
-      const label = document.createElement('span');
-      label.style.fontStyle = 'italic';
-      label.style.opacity = '0.7';
-      label.textContent = '[Cancelled by user]';
-      indicator.appendChild(label);
-      body.appendChild(indicator);
-    }
-    if (typeof createMsgFooter === 'function' && !holder.querySelector('.msg-footer')) {
-      holder.appendChild(createMsgFooter(holder));
-    }
-  }
-
   /**
    * Detach current stream to run in background instead of aborting.
    * Called when user switches sessions mid-stream.
    */
   export function detachCurrentStream(sessionId) {
-    const _sent = _wsSenderRound();
-    if (_sent) { _sent.onRelease = null; updateSubmitButton('idle', document.querySelector('.send-btn')); }   // ORW-1379: a socket turn is not backgrounded
-    if (_sent || !chatState.isStreaming || !chatState.currentAbort) {
-      // Not streaming — fall through to abort
-      abortCurrentRequest();
-      return;
+    // ORW-761 slice 2: the bookkeeping lives in chatStop.js; the per-turn locals (reassigned here) stay here.
+    if (_detachStream(sessionId, currentAccumulated, currentHolder ? (currentHolder._researchQuery || '') : '')) {
+      currentHolder = null;
+      currentAccumulated = '';
     }
-    // Store background stream state
-    chatState._backgroundStreams.set(sessionId, {
-      status: 'running',
-      accumulated: currentAccumulated,
-      sourcesHtml: '',
-      findingsData: null,
-      abortCtrl: chatState.currentAbort,
-      query: currentHolder ? (currentHolder._researchQuery || '') : '',
-      metrics: null,
-    });
-    // Mark session with pulsing dot in sidebar
-    if (sessionModule && sessionModule.markStreaming) {
-      sessionModule.markStreaming(sessionId);
-    }
-    // Clear local state WITHOUT aborting the fetch
-    chatState.currentAbort = null;
-    chatState.isStreaming = false;
-    currentHolder = null;
-    currentAccumulated = '';
-    // Reset submit button so the new chat is ready to send
-    const submitBtn = document.querySelector('.send-btn');
-    if (submitBtn) updateSubmitButton('idle', submitBtn);
   }
 
   // _notifyStreamComplete and _insertStreamDoneToast now in chatStream.js
@@ -5145,123 +4933,6 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
   // liveness helper), resumeStream (the R2 live-resume attach), and a () => API_BASE resolver —
   // through _setReconcileDeps, mirroring the PR2..PR6 injection pattern. The reconcile Sets stay
   // chatState-backed (PR0), so submit / outbox / reconcile serialize on ONE instance.
-
-  // ORW-156: ONE per-frame coalescer shared by the sender (`_renderStreamSoon`) and the mirror/observer (`_renderLiveStream`), so both
-  // windows paint on the same cadence. `soon()` schedules `run` once per animation frame with a 100 ms timer backstop (rAF does not fire in a
-  // hidden/backgrounded window); `now()` runs a pending `run` immediately; `cancel()` drops it. `run` always renders the LATEST buffers.
-  function _makeFrameCoalescer(run) {
-    let raf = 0;
-    let timer = 0;
-    const cancel = () => {
-      if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
-      clearTimeout(timer);
-      raf = 0;
-      timer = 0;
-    };
-    const fire = () => { cancel(); run(); };
-    return {
-      soon() { if (raf || timer) return; if (typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(fire); timer = setTimeout(fire, 100); },
-      now() { if (raf || timer) fire(); },
-      cancel,
-    };
-  }
-
-  /**
-   * R2 (refactor-roadmap / ADR 0012 §3.3): the SHARED incremental live-stream renderer that BOTH
-   * the sender (its `.live-reply-content` path) and the observer (resumeStream) feed, so two windows
-   * on one game render the LIVE stream through the SAME machinery — `createStreamRenderer` (freeze
-   * finalized blocks, re-render only the growing tail, token-fade) — not a per-delta full repaint.
-   * The observer used to `contentDiv.innerHTML = processWithThinking(_combined())` on EVERY delta
-   * (renderDelta) — a different live engine that unmounts+remounts the whole subtree per token, the
-   * two-window "scratch and grind". This unifies it.
-   *
-   * The reasoning CHANNEL SPLIT is sacred and preserved BY CONSTRUCTION: `replyText` (the public
-   * reply) feeds the incremental renderer into `.live-reply-content`; `reasoningText` lands ONLY in a
-   * default-collapsed `.thinking-section` accordion above it — reasoning can NEVER paint in the public
-   * reply container. (`stripToolBlocks` keeps not-yet-finalized tool syntax out of the reply, matching
-   * the sender's `_renderStream`.)
-   *
-   * `render` is the canonical reply renderer the CALLER supplies (the same `processWithThinking ∘
-   * squashOutsideCode` shape the sender's `_renderStream` feeds `createStreamRenderer`) — so this helper
-   * never invents its own markdown path; it shares the caller's. `state` is a per-stream scratch object
-   * the caller owns (`{}` initially); the helper hangs the accordion refs + the reply renderer off it
-   * across delta calls. Idempotent + self-contained: it only ever writes its own children of
-   * `contentDiv`.
-   *
-   * `wrap` (#828) is the outer `.msg` bubble — passed through to `chatRenderer.applyOocClass` so the
-   * OBSERVER's bubble gets the SAME `.msg-ooc`/`.msg-ooc-producer` wrap classification the sender's
-   * `_renderStream` applies, live, instead of only picking it up on a later reload.
-   */
-  function _renderLiveStream(contentDiv, replyText, reasoningText, render, state, wrap) {
-    if (!contentDiv) return;
-    const reasoning = (reasoningText || '').trim();
-    // 1) Reasoning → a default-COLLAPSED live accordion at the top of the content. Created lazily the
-    //    first time reasoning arrives; never placed in the reply container (the channel split).
-    if (reasoning) {
-      if (!state._thinkSection) {
-        const sec = document.createElement('div');
-        sec.className = 'thinking-section';
-        const domId = 'resume-think-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
-        // M2-7 — game build reads the reasoning accordion as diegetic "Production notes".
-        const _thinkLabel = isGameBuild() ? 'Production notes' : 'View thinking process';
-        sec.innerHTML =
-          '<div class="thinking-header" data-thinking-id="' + domId + '">' +
-            '<div class="thinking-header-left"><span class="live-think-header-text">' + _thinkLabel + '</span></div>' +
-            '<span class="thinking-toggle live-think-toggle" id="' + domId + '-toggle"></span>' +
-          '</div>' +
-          '<div class="thinking-content" id="' + domId + '"><div class="thinking-content-inner live-think-inner"></div></div>';
-        contentDiv.insertBefore(sec, contentDiv.firstChild);
-        state._thinkSection = sec;
-        state._thinkInner = sec.querySelector('.live-think-inner');
-      }
-      if (state._thinkInner) {
-        const t = reasoning.replace(/^\s*Thinking(?:\s+Process)?:\s*/i, '');
-        state._thinkInner.innerHTML = markdownModule.mdToHtml(t);
-      }
-    }
-    // 2) Reply → the SHARED incremental renderer into a dedicated `.live-reply-content` child (the same
-    //    container class the sender's post-thinking reply path mounts), so the gate sees both windows
-    //    mount the streaming container and stream through createStreamRenderer.
-    const replySrcRaw = stripToolBlocks(replyText || '');
-    if (!replySrcRaw.trim()) { uiModule.scrollHistory(); return; }
-    // #828: classify the OBSERVER's wrap the SAME way the sender's `_renderStream` does, so a
-    // producer/OOC turn picks up `.msg-ooc`/`.msg-ooc-producer` in BOTH windows the instant it
-    // streams, not only the sender's — and feed the marker-stripped text through so `render`
-    // (processWithThinking) doesn't ALSO wrap it in the inner `.ooc-producer-aside` div.
-    const _liveOoc = chatRenderer.applyOocClass(wrap, replySrcRaw.trim(), 'assistant');
-    const replySrc = _liveOoc.text;
-    let replyEl = state._replyEl;
-    if (!replyEl || !replyEl.isConnected || state._replyRendererOoc !== _liveOoc.ooc) {
-      if (replyEl && replyEl.isConnected) replyEl.remove();
-      replyEl = document.createElement('div');
-      replyEl.className = 'live-reply-content';
-      contentDiv.appendChild(replyEl);
-      state._replyEl = replyEl;
-      state._replyRendererOoc = _liveOoc.ooc;
-      state._replyRenderer = createStreamRenderer(replyEl, { render, hljs: window.hljs, needsFullRender: markdownModule.createRestatementWatch() });
-      // ORW-156: a NEW reply container (first delta, or the OOC wrap flipped and the old one was just removed) paints synchronously, as the
-      // sender's re-created renderer does, so the mirror never shows an empty reply for a frame.
-      state._replyPainted = false;
-    }
-    // ORW-156: the first reply paint is synchronous; later deltas are coalesced to one per frame through the SAME coalescer the sender uses.
-    state._pendingReplySrc = replySrc;
-    if (!state._replyPainted || document.hidden) {
-      state._replyPainted = true;
-      if (state._replyCo) state._replyCo.cancel();
-      state._replyRenderer.update(replySrc);
-      uiModule.scrollHistory();
-      return;
-    }
-    if (!state._replyCo) {
-      state._replyCo = _makeFrameCoalescer(() => {
-        if (state._replyRenderer && state._replyEl && state._replyEl.isConnected) {
-          state._replyRenderer.update(state._pendingReplySrc);
-          uiModule.scrollHistory();
-        }
-      });
-    }
-    state._replyCo.soon();
-  }
 
   /**
    * F1 (concurrent-session consistency — the causal-inversion fix): render the prompting USER bubble
