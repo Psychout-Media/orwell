@@ -652,7 +652,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "pitch"
     }
    ]
   },
@@ -698,7 +698,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "pitch"
     }
    ]
   },
@@ -799,6 +799,10 @@
     "Role Bravo"
    ],
    "acts": [
+    {
+     "kind": "promise"
+    }
+   ,
     {
      "kind": "ask"
     }
@@ -1195,7 +1199,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "ask"
@@ -1574,7 +1578,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     }
    ]
   },
