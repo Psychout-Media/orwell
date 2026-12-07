@@ -5970,7 +5970,7 @@ export class GameSessionAdapter implements GameSession {
    * truth (mirrors the 0051 portrait handshake). NOW LIVE: it validates (non-player-mirroring),
    * SPLITS across the Vault Wall (PUBLIC biography/physical facet → the byte-stable Character; HIDDEN
    * secrets/goals/weakness/Day-1 perception → the engine-only deep layer + the Vault), re-derives the
-   * story threads, re-seeds the NPC→player edge from the new Day-1 read, and re-indexes for full
+   * story threads when their material changed (progressed ones are kept, ORW-1544), and re-indexes for full
    * recall — REPLACING the seeded floor for that houseguest (idempotent; no stale/duplicated records).
    *
    * The split is ENFORCED by construction: the result reports PUBLIC and HIDDEN field NAMES on separate
@@ -6250,7 +6250,9 @@ export class GameSessionAdapter implements GameSession {
     // are byte-identical — and we carry the PRIOR `dayOnePerception` across regardless, so the move-in
     // NPC→player edge (the juryReach calibration) is provably untouched.
     const prior: DeepProfile | undefined = ctx.profiles[target.id];
-    const prev: DeepProfile = occupationChanged
+    // ORW-1544: never once this houseguest's story is in play; the stored profile is then played detail, not a floor.
+    const inPlay = ctx.getThreads().some((t) => t.sourceId === target.id && t.status !== "dormant");
+    const prev: DeepProfile = occupationChanged && !inPlay
       ? { ...seededFloor(), dayOnePerception: (prior ?? seededFloor()).dayOnePerception }
       : (prior ?? seededFloor());
     const next: DeepProfile = {
@@ -6263,11 +6265,23 @@ export class GameSessionAdapter implements GameSession {
     };
     ctx.profiles[target.id] = next;
 
-    // (3) Re-derive THIS source's story threads (replace), deterministic off the name. The NPC→player
-    // edge keeps its seeded lean (the engine owns the numbers — see above), so no edge re-seed here.
-    const thrRng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:deep-thread-authored:${target.name}`));
-    ctx.setThreads(ctx.getThreads().filter((t) => t.sourceId !== target.id)
-      .concat(deriveStoryThreads(thrRng, target.id, next)));
+    // (3) Re-derive THIS source's story threads, deterministic off the name, ONLY when the material they derive from
+    // (secrets / true goals / weakness) changed: a look-only or public-only write leaves them as stored (ORW-1544).
+    // A thread that has left `dormant` is played detail and survives any re-author with its id; the new dormant ones
+    // take the free ids. The NPC→player edge keeps its seeded lean (the engine owns the numbers — see above).
+    const material = (p: DeepProfile): string => JSON.stringify([p.secrets, p.trueGoals, p.weakness]);
+    if (!prior || material(prior) !== material(next)) {
+      const thrRng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:deep-thread-authored:${target.name}`));
+      const kept = ctx.getThreads().filter((t) => t.sourceId === target.id && t.status !== "dormant");
+      const taken = new Set(kept.map((t) => t.id));
+      const told = new Set(kept.map((t) => t.premise));
+      let n = 0;
+      const fresh = deriveStoryThreads(thrRng, target.id, next).filter((t) => !told.has(t.premise)).map((t) => {
+        while (taken.has(`thread:${target.id}:${n}`)) n++;
+        return { ...t, id: `thread:${target.id}:${n++}` };
+      });
+      ctx.setThreads(ctx.getThreads().filter((t) => t.sourceId !== target.id).concat(kept, fresh));
+    }
 
     // (4) Full-fidelity recall (L27b): replace the prior deep-profile note in the authoritative soul
     // memory (engine-only; never crosses) so the authored detail is recall-able in full and persists +
