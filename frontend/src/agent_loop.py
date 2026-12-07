@@ -10619,6 +10619,9 @@ class _HeldReply:
                 cut = str(d.get("discard") or "")
                 if cut and self.text.endswith(cut):
                     self.text = self.text[:len(self.text) - len(cut)]
+                if d.get("lines"):  # ORW-1151: the repeated-voice cuts, applied to the held text exactly as to the stored rounds
+                    from routes.chat_helpers import apply_voice_line_cuts
+                    self.text = apply_voice_line_cuts(self.text, d["lines"])
                 self.redo += int(d.get("redo") or 0)
                 self.fallback = self.fallback or bool(d.get("fallback"))
                 return []
@@ -15874,6 +15877,18 @@ async def _stream_agent_loop_impl(
     if _oc_on and not _oc_done:  # ORW-1249: every other way a turn ends (round cap, tool budget, ask_user, an outage pause after earlier prose) releases the held reply only through the check too
         async for _oc_evt in _oc_check():
             yield _oc_evt
+    if _is_live_game and _hold_prose and not _narrator_paused:  # ORW-1151: nothing is shown yet, so a second self-introduction or a looping line is cut here, before the post-turn checks read the reply
+        try:
+            from routes.chat_helpers import apply_voice_line_cuts, cut_repeated_voice
+            _vc_rounds, _vc_ops, _vc_removed = cut_repeated_voice(owner, round_texts, _pv_msg)
+            if _vc_ops:
+                round_texts[:] = _vc_rounds
+                full_response = apply_voice_line_cuts(full_response, _vc_ops)
+                for _vc_text in _vc_removed:
+                    _guard_cuts.record_cut("repeated-voice", _vc_text, owner)
+                yield f'data: {json.dumps({"type": _HELD_EVT, "lines": _vc_ops})}\n\n'
+        except Exception as _vc_err:  # failsoft-ok: the reply is delivered as written; the post-turn check still re-grounds
+            logger.warning(f"[orwell] repeated-voice cut skipped: {_vc_err}")
     # If the loop hit the round cap while still working, tell the client so it
     # can show a "Continue" affordance instead of the turn just stopping.
     if _exhausted_rounds:
