@@ -174,7 +174,7 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
     expect(r.room).toBe("kitchen"); expect(roomOf(at, npc)).toBe("kitchen"); expect(roomOf(at, PLAYER)).toBe(from);
   }, 120_000);
 
-  it("in a private room nobody else comes in while the hold lasts, the held houseguest does not leave, a narrated move cannot break it, and nobody steps in on the private word", async () => {
+  it("while the hold lasts the held houseguest does not leave and a narrated move cannot take them, and no approach is raised on the private word (others may walk in, ORW-1523)", async () => {
     for (const seed of [11]) {
       const { yes: { at, npc, r } } = await untilYes(seed);
       let checked = 0;
@@ -183,19 +183,17 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
         await at.call("noteMessage", { messageId: `p-${i}` });
         if (!at.sess.live.talkHold) break;
         checked++;
-        expect(inRoom(at, r.room!), `seed ${seed}: only the two`).toEqual([PLAYER, npc].sort());
+        expect(roomOf(at, npc), `seed ${seed}: the partner stays`).toBe(r.room);
         expect(((await at.call("moveHouseguest", { id: npc, room: "kitchen" })) as { status: string }).status).toBe("illegal");
-        const other = (at.sess.livingIds() as string[]).find((x) => x !== PLAYER && x !== npc)!;
-        expect(((await at.call("moveHouseguest", { id: other, room: r.room! })) as { status: string }).status).toBe("illegal");
         expect(at.sess.desireApproach((at.sess.livingIds() as string[]).filter((x) => x !== PLAYER)), "nobody steps in on a private word (the engine's own approach read)").toBeNull();
       }
       expect(checked, `seed ${seed}: the hold lasted some messages`).toBeGreaterThan(0);
     }
   }, 300_000);
 
-  // ORW-836 (found under ORW-812): the picker chooses an EMPTY private room, and it is closed from the moment the two arrive, on every seed (the player's walk persists, and the movement tick that runs
+  // ORW-836 (found under ORW-812): the picker chooses an EMPTY private room, and only the two are there the moment they arrive, on every seed (the player's walk persists, and the movement tick that runs
   // inside that persist used to seat others in the room because the hold was written after the walk).
-  it("real path: the private room holds only the two from the moment they arrive, on seeds 3, 5 and 11", async () => {
+  it("real path: the private room holds only the two at the moment they arrive, on seeds 3, 5 and 11", async () => {
     for (const seed of [3, 5, 11]) {
       const { yes: { at, npc, r } } = await untilYes(seed);
       expect(inRoom(at, r.room!), `seed ${seed}: only the two, the moment they arrive`).toEqual([PLAYER, npc].sort());

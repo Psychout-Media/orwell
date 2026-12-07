@@ -1763,14 +1763,18 @@ def _whereabouts_barrier_directive(whereabouts, asleep=None, player_move=None, e
     here = ", ".join(present) if present else "no other houseguest"
     nearby_line = ("\nAdjacent rooms right now: " + "; ".join(nearby_bits) + ". Those people STAY in their rooms this turn."
                    if nearby_bits else "")
-    # ORW-1167 (season 3, 12-01 04:17Z): a one-to-one the engine held (the private-talk lock) still got a third houseguest "coming in from the hall": this, the most prominent location block, never said the talk was private, and
-    # the TS brief allowed "an interruption the story shows". The engine's private hold is said here too, so the commit, the lock and the brief agree.
+    # ORW-1167 (season 3, 12-01 04:17Z): the most prominent location block says the one-to-one as the engine holds it, so the reply and the roster agree. ORW-1523: it is not locked - who walked in is on the roster and can hear.
     _pt = whereabouts.get("privateTalk") if isinstance(whereabouts.get("privateTalk"), dict) else None
     _pt_name = str(((_pt or {}).get("with") or {}).get("name") or "").strip() if _pt else ""
     private_line = ""
     if _pt_name:
-        private_line = (f"\nPRIVATE TALK (engine truth): the player and {_pt_name} are talking one to one; only the two of them are in earshot. Nobody else walks in, comes over, interrupts, overhears, calls out or joins this turn, "
-                        "including anyone in an adjacent room; the talk ends only when the player or " + _pt_name + " ends it.")
+        _joined = _names(_pt.get("others"))
+        private_line = (f"\nPRIVATE TALK (engine truth): the player and {_pt_name} were talking one to one; {', '.join(_joined)} is here now too and hears every word. The talk is private only if they leave, and only the game decides that."
+                        if _joined else
+                        f"\nPRIVATE TALK (engine truth): the player and {_pt_name} are talking one to one and nobody else is in earshot right now. Nothing locks the room, but write nobody in who is not on the roster below.")
+        for _a in _pt.get("asked") or []:
+            if isinstance(_a, dict) and str(_a.get("name") or "").strip():
+                private_line += f"\n{_pt_name} asked {_a['name']} for a moment with the player; {_a['name']} {'stepped out' if _a.get('left') else 'stayed'}. Voice that in one short beat."
     elif whereabouts.get("alone") is True:
         private_line = ("\nALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player this turn, "
                         "including anyone in an adjacent room.")

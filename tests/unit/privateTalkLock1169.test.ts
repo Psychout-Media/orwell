@@ -6,7 +6,7 @@ import { roomDisplayName, WALKABLE_ROOMS, type Room } from "../../src/domain/hou
 
 /**
  * ORW-1169 (prod 11-28 05:31-05:46Z, as codes): the player took one houseguest aside and talked; an invite to come along moved the player alone, the belt moved the partner mid-talk, and other houseguests walked into the talk.
- * A one-to-one talk is a lock: both are busy until it ends; an invite moves the partner along (they may decline, and the move says so); the lock shows in the whereabouts. Roles only.
+ * A one-to-one talk holds the PARTNER: an invite moves them along (they may decline, and the move says so); the talk shows in the whereabouts. ORW-1523: the room is not locked, others may walk in. Roles only.
  */
 type Live = { playedGame?: boolean; talkHold?: { npc: string; room: string; private: boolean } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
@@ -41,29 +41,28 @@ function oneToOne(): { s: GameSessionAdapter; here: Room; val: string; valName: 
   throw new Error("no seed put the player in company");
 }
 
-describe("ORW-1169: a one-to-one talk is a lock", () => {
-  it("a recorded scene with one partner alone in the room locks them and the whereabouts say so", () => {
+describe("ORW-1169: a one-to-one talk holds the partner", () => {
+  it("a recorded scene with one partner alone in the room holds them and the whereabouts say so", () => {
     const { s, val } = oneToOne();
     s.noteConversationPartners([val as never]);
     expect(liveOf(s).talkHold).toMatchObject({ npc: val, private: true });
     expect(s.whereabouts()!.privateTalk?.with.id).toBe(val);
   });
-  it("the belt cannot walk the partner out mid-talk, and no other houseguest can be walked in", () => {
+  it("the belt cannot walk the partner out mid-talk; another houseguest CAN walk in, and the whereabouts say who can hear (ORW-1523)", () => {
     const { s, val, others, here, dest } = oneToOne();
     s.noteConversationPartners([val as never]);
     expect(s.recordHouseguestMove(val as never, dest).status).toBe("illegal");
-    expect(s.recordHouseguestMove(others[0] as never, here).status).toBe("illegal");
+    expect(s.recordHouseguestMove(others[0] as never, here).status).toBe("moved");
     expect(s.occupancy()!.get(val as never)).toBe(here);
+    expect(s.whereabouts()!.privateTalk?.others?.map((o) => o.id)).toEqual([others[0]]);
   });
-  it("the movement tick keeps the partner in the room and everyone else out of it", () => {
+  it("the movement tick keeps the partner in the room", () => {
     const { s, val, here } = oneToOne();
     s.noteConversationPartners([val as never]);
     for (let i = 0; i < 25; i++) s.presenceTick();
-    const occ = s.occupancy()!;
-    expect(occ.get(val as never)).toBe(here);
-    expect([...occ].filter(([id, r]) => r === here && id !== "player" && id !== val)).toEqual([]);
+    expect(s.occupancy()!.get(val as never)).toBe(here);
   });
-  it("two houseguests in the room is no private talk: nothing is locked", () => {
+  it("two houseguests in the room begins no private talk", () => {
     const { s, val, others, here } = oneToOne();
     (s.occupancy()! as unknown as Map<string, Room>).set(others[0]!, here);
     s.noteConversationPartners([val as never]);
@@ -97,7 +96,7 @@ describe("ORW-1169: a named invite takes the invited along, who may decline", ()
     expect(s.occupancy()!.get(val as never)).toBe(here);
     expect(s.whereabouts()!.privateTalk).toBeUndefined();
   });
-  it("a plain move with no invite leaves the partner behind and the lock ends", () => {
+  it("a plain move with no invite leaves the partner behind and the talk ends", () => {
     const { s, val, valName, dest } = oneToOne();
     s.noteConversationPartners([val as never]);
     const r = s.resolvePlayerMove({ text: `I head to the ${roomDisplayName(dest)}.` });
@@ -141,8 +140,8 @@ describe("ORW-1193: the player's own refusal of company is not read as an invita
   });
 });
 
-describe("ORW-1194: the house tour respects a private talk (plan 3.10 rule 4: the lock stands, the tour does not overrule it)", () => {
-  it("over the tour's steps the partner stays and no outsider is placed in the held room", () => {
+describe("ORW-1194: the house tour respects a private talk (the partner stays; the room is not locked, ORW-1523)", () => {
+  it("over the tour's steps the partner stays", () => {
     for (const seed of [2, 4]) {
       const s = new GameSessionRegistry().sandboxFor(`orw1194-${n++}`).session as GameSessionAdapter;
       s.setPremiereEntrancesEnabled(true);
@@ -164,7 +163,6 @@ describe("ORW-1194: the house tour respects a private talk (plan 3.10 rule 4: th
         if (!liveOf(s).talkHold) break;
         const o = s.occupancy()!;
         expect(o.get(val as never), `seed ${seed} step ${i}: partner stays`).toBe(room);
-        expect([...o].filter(([id, r]) => r === room && id !== "player" && id !== val), `seed ${seed} step ${i}: no outsider`).toEqual([]);
       }
     }
   });
