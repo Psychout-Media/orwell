@@ -136,10 +136,19 @@ def test_after_the_engine_evicted_her_there_is_no_finding_in_either_mode():
 
 def test_the_adapter_does_not_read_the_turn_start_board():
     """ORW-1525: "it did not move this turn" is not judged here (with a start board it flagged true standing facts and questions); that is the fact judge's."""
-    for text, state, before in ((TALLY, _state(phase="eviction", evict_ana=True), _sig(phase="eviction")), (EARLY, _state(phase="hoh"), _sig(phase="hoh")),
+    for text, state, before in ((TALLY, _state(phase="eviction", evict_ana=True), _sig(phase="eviction")),
                                 ("Has Ana Reed really been evicted, or is that another rumor?", _state(phase="eviction"), _sig(phase="eviction"))):
         r = _check(text, state, before=before)
         assert not r.findings and not r.counted, text
+
+
+def test_a_winner_named_while_the_competition_is_still_running_is_a_finding_with_the_roster_claims_on(monkeypatch):
+    """ORW-1382 (ships on): the engine has no winner yet, so the narrator naming one is a false result. Turning the roster claims off restores the old silence."""
+    r = _check(EARLY, _state(phase="hoh"), before=_sig(phase="hoh"))
+    assert [(f.rule, f.fact_kind) for f in r.findings] == [("scene-breaker", "outcome")]
+    monkeypatch.setenv("ORWELL_SCENE_ROSTER_CLAIMS", "0")
+    r = _check(EARLY, _state(phase="hoh"), before=_sig(phase="hoh"))
+    assert not r.findings and not r.counted
 
 
 def test_an_unreadable_board_is_counted_only_and_the_text_is_unchanged():
