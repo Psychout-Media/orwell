@@ -103,7 +103,7 @@ def split_asks(proposals: Any) -> tuple:
 
 
 async def dispose_asks(asks: list, *, user: Optional[str], text: str, roster: dict, client_msg_id: Optional[str] = None, engine: Any = None) -> int:
-    """ORW-1293 (TC-3.5): each typed question about another houseguest, put to ONE houseguest, goes to the engine's `disposeAsk` before the settle; the engine's answer rides the world block. Returns how many the
+    """ORW-1293 (TC-3.5): each typed question that matters to the game, put to ONE houseguest, goes to the engine's `disposeAsk` before the settle; the engine's answer rides the world block. Returns how many the
     engine answered. Never raises."""
     n = 0
     try:
@@ -112,10 +112,11 @@ async def dispose_asks(asks: list, *, user: Optional[str], text: str, roster: di
             return 0
         for i, p in asks:
             about = p["about"]
-            ids = [x for x in ((p.get("targets") or {}).get("ids") or []) if x in roster and x != about["subject"]]
+            subject = about.get("subject")
+            ids = [x for x in ((p.get("targets") or {}).get("ids") or []) if x in roster and x != subject and x != "player"]
             if len(ids) != 1:
                 continue  # nobody, or several, asked by name: no one answer to decide
-            res = await engine.dispose_ask(ids[0], about["topic"], about["subject"], user=user, idempotency_key=(f"ask:{client_msg_id}:{i}" if client_msg_id else None))
+            res = await engine.dispose_ask(ids[0], about["topic"], subject, user=user, idempotency_key=(f"ask:{client_msg_id}:{i}" if client_msg_id else None))
             if isinstance(res, dict) and res.get("outcome") == "answered":
                 n += 1
                 if about["topic"] == "whereabouts":

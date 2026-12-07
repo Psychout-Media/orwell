@@ -7,6 +7,7 @@ import type { AdminPort } from "../../surfaces/admin/AdminPort";
 import type { SummaryService } from "../../services/SummaryService";
 import type { EngineCommands, RecordInteractionReq, SurfaceReq, DiaryRoomReq, RecordImageBeatReq } from "../../ports/EngineCommands";
 import type { EntityId } from "../../domain/ids";
+import { ASK_TOPICS } from "../../ports/GameSession";
 import type { GameSession, RecordTextureReq, ConfideResult, DisposeAskReq, DisposePromiseReq, CreateCharacterReq, UpdateCastingReq, PreSeedCastReq, PreSeedNextSeasonReq, RecordCastProfileReq, RecordCastIdentityReq, RecordCastGenesisReq, RecordWorldSnapshotReq, RecordNpcTraitsReq, RecordNpcReflectionsReq, RecordHouseCultureReq, RecordGroupIdentityReq, RecordAllianceNameReq, RecordRoomCanonReq, RecordNarrationUseReq, RecordOpenLedgerReq, ResolveOpenLedgerReq, RecordLookExtrasReq, RecordProducerProfileReq, RecordCompetitionFictionReq, MomentPromptReq, RecallSceneMemoriesReq, RunCompetitionReq, SubmitDecisionReq, MakeDealReq, FormAllianceReq, JoinAllianceReq, RecordOffscreenSceneTextureReq, ExposeSecretReq, AskToTalkAloneReq, AskForPrivacyReq, TradeSecretReq, BehavioralFlags, RecordDaySummaryReq, RecordEpisodeTitlesReq } from "../../ports/GameSession";
 
 
@@ -365,8 +366,8 @@ function requireShape(name: string, args: Record<string, unknown>): void {
     case "disposeAsk": // ORW-1293
       guardSyncFields(true); // CAS + at-most-once: it can record a telling
       if (!isStr(args["npcId"])) refuse("npcId", "a houseguest id (string)");
-      if (!isStr(args["subject"])) refuse("subject", "a houseguest id (string)");
-      if (args["topic"] !== "whereabouts" && args["topic"] !== "secret") refuse("topic", "whereabouts or secret");
+      if (!(ASK_TOPICS as readonly unknown[]).includes(args["topic"])) refuse("topic", ASK_TOPICS.join(", "));
+      if ((args["topic"] !== "vote" || args["subject"] !== undefined) && !isStr(args["subject"])) refuse("subject", "a houseguest id (string)");
       return;
     case "askToTalkAlone": // ORW-727b
       guardSyncFields(true); // CAS + at-most-once: it moves two people, so a re-drive of the same ask must not move them twice

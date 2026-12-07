@@ -90,3 +90,35 @@ def test_the_engine_call_names_the_tool(monkeypatch):
     monkeypatch.setattr(orwell_engine, "_call", _call)
     asyncio.run(orwell_engine.dispose_ask("npc:1", "secret", "npc:2", user="u", idempotency_key="k"))
     assert seen == [("disposeAsk", {"npcId": "npc:1", "topic": "secret", "subject": "npc:2", "idempotencyKey": "k"}, "u")]
+
+
+def _one(about, roster=ROSTER):
+    p = {"kind": "ask", "targets": {"ids": ["npc:1"]}, "words": "w", "sure": True, "about": about}
+    return rc.validate(_raw([p]), roster=roster, rooms=ROOMS)[0]
+
+
+def test_the_reading_keeps_a_vote_a_feeling_and_a_who_said_what_question():
+    assert _one({"topic": "vote"})["about"] == {"topic": "vote"}
+    assert _one({"topic": "said", "subject": "npc:2"})["about"] == {"topic": "said", "subject": "npc:2"}
+    assert _one({"topic": "feeling", "subject": "player"}, {**ROSTER, "player": "The Player"})["about"] == {"topic": "feeling", "subject": "player"}
+    assert "about" not in _one({"topic": "feeling"})  # a feeling about nobody is no game question
+
+
+def test_a_vote_question_names_nobody_and_a_question_about_the_player_is_put_to_the_other_one(monkeypatch):
+    eng = _Engine()
+    asks = [(0, {**ASK, "about": {"topic": "vote"}}), (1, {**ASK, "targets": {"ids": ["npc:1", "player"]}, "about": {"topic": "feeling", "subject": "player"}})]
+    assert asyncio.run(rd.dispose_asks(asks, user="a5", text="t", roster={**ROSTER, "player": "The Player"}, engine=eng)) == 2
+    assert [c[1:4] for c in eng.calls] == [("npc:1", "vote", None), ("npc:1", "feeling", "player")]
+    seen = []
+
+    async def _call(name, args=None, user=None, **kw):
+        seen.append(args)
+        return {"outcome": "answered"}
+    monkeypatch.setattr(orwell_engine, "_call", _call)
+    asyncio.run(orwell_engine.dispose_ask("npc:1", "vote", None))
+    assert seen == [{"npcId": "npc:1", "topic": "vote"}]
+
+
+def test_small_talk_carries_no_question_for_the_engine():
+    small = rc.validate(_raw([{"kind": "ask", "targets": {"ids": ["npc:1"]}, "words": "how did you sleep?", "sure": True}]), roster=ROSTER, rooms=ROOMS)
+    assert rd.split_asks(small) == ([], [])
