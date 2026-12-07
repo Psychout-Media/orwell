@@ -8161,6 +8161,16 @@ def _oc_time_in_narration(part: str) -> bool:
         return False
 
 
+def _oc_owns_predisplay() -> bool:
+    """ORW-1249: True only when EVERY pre-display fact class is promoted in the check; until then the streaming withhold, redo and drop act as before."""
+    try:
+        from src.one_check_rules import predisplay as _pd_rules
+        return all(_oc_defers("predisplay-" + k) for k in _pd_rules.KINDS)
+    except Exception as _fs_exc:  # failsoft-ok: the streaming screen keeps acting
+        _failsoft_note("agent_loop:_oc_owns_predisplay", _fs_exc)
+        return False
+
+
 class _OcBeltDeferred(Exception):
     """ORW-1249 S9: the round-end overclaim belt stands down because the one check judges every family it covers (the belt's own fail-open `except` takes it)."""
 
@@ -8966,7 +8976,7 @@ async def _emit_guarded_scene(clean: str, owner, *, scene_broken: bool, emitted_
     except Exception:
         chat_helpers = None
     _rewrite = None
-    if not scene_broken and chat_helpers is not None and not oc_report:  # ORW-1249 S4: before the one check has run the breaker only REPORTS (the check judges the whole reply): it neither cuts the rest of the round nor emits its cutaway line
+    if not scene_broken and chat_helpers is not None and not ((oc_report or _OC_REWRITE_PASS.get()) and _oc_defers("scene-breaker")):  # ORW-1249 S4: with the rule promoted, the check judges the whole reply: no cut of the rest of the round and no cutaway line here
         try:
             if await chat_helpers.screen_streamed_scene_break(owner, clean):
                 scene_broken = True
@@ -11370,7 +11380,9 @@ async def _stream_agent_loop_impl(
     # keyed by game) sets message forcefulness and carries across turns, so repeated stalls
     # stay maximally forceful instead of resetting to gentle each turn.
     _is_live_game = game_mode in (True, "game")
-    _oc_on = bool(_hold_prose) and one_check_active(game_mode)  # ORW-1249: the one check owns the pre-display hard facts and the presence wall; off => every path below is unchanged
+    _oc_on = bool(_hold_prose) and one_check_active(game_mode)  # ORW-1249: the one check judges the held reply; off => every path below is unchanged
+    _oc_owns_pw = _oc_on and _oc_defers("presence-wall")  # a streaming screen stands down only when its rule in the check is promoted
+    _oc_owns_pd = _oc_on and _oc_owns_predisplay()
     _oc_done = False
     _OC_JUDGES_NOTES.set(bool(_oc_on and _oc_defers("planning-note")))  # ORW-1305: until the check runs, notes stay in the held reply for it (edge: stripped; in prose: rewritten)
     _oc_no_stitch = _oc_on and _no_stitch_setting()  # ORW-1306 S13 (dark): the check's rewrite is the only remedy; the stitch and continuation paths stand down for the whole turn
@@ -11385,7 +11397,7 @@ async def _stream_agent_loop_impl(
 
     async def _oc_pipeline(text):
         """ORW-1249: the rewrite arrives whole; it goes through the SAME per-chunk helpers the draft went through, in the loop's order, as one delta plus the stream end, so every rule that still deletes acts on it as it does on a draft.
-        The two converted families (presence wall, pre-display facts) are not run here: the check judges them next. Returns the text the loop would have shown ("" when the rules removed all of it)."""
+        The presence wall and the pre-display facts are skipped only when their rules are promoted (the check judges them next). Returns the text the loop would have shown ("" when the rules removed all of it)."""
         rr = text
         clean = _scrub_inline_planning_leak(_scrub_game_leak(text, record_owner=owner, game=True), reasoning_empty=True, at_bubble_start=True, record_owner=owner)
         rr, clean, _rf, _to = _screen_reply_chunk(owner, round_num, rr, clean, "", text, False)
@@ -11400,6 +11412,16 @@ async def _stream_agent_loop_impl(
         from src.player_voice_guard import PlayerVoiceState as _PVS2
         pv_text, _ops = await _player_voice_guard(cf_text, owner, _pv_msg, (_PVS2() if _pv_state is not None else None), False)  # a FRESH carry: the draft's open quote and recent words are not the rewrite's
         shown = await _knowledge_wall_guard(pv_text, owner, oc_defer=True)  # the rewrite is re-checked
+        if not _oc_owns_pw:
+            shown = await _presence_wall_guard(shown, owner, alt_state=_pre_bed_state)
+        if not _oc_owns_pd and shown:
+            try:
+                from src.predisplay_check import drop_conflicting_sentences_async as _oc_pd_drop
+                shown, _oc_pd_gone = await _oc_pd_drop(shown, owner, skip=_pd_bed_skip(_pre_bed_state))
+                if _oc_pd_gone:
+                    _guard_cuts.record_cut("predisplay-drop", "".join(_oc_pd_gone), owner)
+            except Exception as _fs_exc:  # failsoft-ok: the rewrite stands as it is
+                _failsoft_note("agent_loop:one-check-rewrite-predisplay", _fs_exc)
         seam = _speaker_turns.TurnSeam()
         shown, rr = _turn_seam_apply(seam, clean, shown or "", rr, owner)
         held, rr = _turn_seam_release(seam, rr, owner)
@@ -11483,7 +11505,7 @@ async def _stream_agent_loop_impl(
                 _failsoft_note("agent_loop:ooc-edge-strip", _fs_exc)
         evts: list = []
         task = asyncio.ensure_future(_oct.check_turn(owner, draft, messages=messages, rewrite=_oc_rewrite, tool_events=tool_events, alt_state=_pre_bed_state,
-                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts), tail=_oc_tail, player_msg=_pv_msg))
+                                                     skip_facts=_pd_bed_skip(_pre_bed_state), commit=_oc_commit(evts) if _oc_owns_pd else None, tail=_oc_tail, player_msg=_pv_msg))
         try:
             while not (await asyncio.wait({task}, timeout=_PD_BEAT_S))[0]:
                 yield _PD_KEEPALIVE
@@ -12655,7 +12677,7 @@ async def _stream_agent_loop_impl(
                                     _guarded = _guarded._replace(text=_pv_text)
                                     _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
                                     _pw_in = _guarded_text
-                                    if not (_oc_on and not _oc_done):  # ORW-1249: before the check the wall only REPORTS (the check runs it over the whole reply); after it, prose of the same turn is cut as today
+                                    if not (_oc_owns_pw and not _oc_done):  # ORW-1249: with the wall promoted, it only REPORTS before the check (the check runs it over the whole reply); otherwise it cuts here
                                         _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
                                     try:  # ORW-408: count (never alter) narration that contradicts an engine hard fact; the rewrite needs a held-back reply (see src/predisplay_check.py)
                                         from src.predisplay_check import check_and_count as _pd_check
@@ -12664,7 +12686,7 @@ async def _stream_agent_loop_impl(
                                         await _pd_check(_guarded_text or "", owner, in_quote=_pd_inq)  # review of #2682: count what the player is shown (post-wall), not the pre-wall text
                                     except Exception:  # failsoft-ok: counter only
                                         pass
-                                    if (not (_oc_on and not _oc_done) and not _oc_no_stitch and not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
+                                    if (not (_oc_owns_pd and not _oc_done) and not _oc_no_stitch and not _pd_rewrite_used and (_guarded_text or _pw_in) and not _scene_broken and not _visible_halted
                                             and tool_call_opener_index(round_response) < 0):
                                         try:  # ORW-408: withhold the first sentence that contradicts an engine hard fact (nothing emitted yet); fail-open => emitted as today
                                             _pd_wall_case = False
@@ -13008,7 +13030,7 @@ async def _stream_agent_loop_impl(
                 _guarded = _guarded._replace(text=_pv_text)
                 _guarded_text = await _knowledge_wall_guard(_guarded.text, owner, oc_defer=(_oc_on and not _oc_done))
                 _pw_in_f = _guarded_text
-                if not (_oc_on and not _oc_done):  # ORW-1249
+                if not (_oc_owns_pw and not _oc_done):  # ORW-1249
                     _guarded_text = await _presence_wall_guard(_guarded_text, owner, alt_state=_pre_bed_state, carry=_pw_carry)
                 # Greptile P1 (#1746): mirror any DROP back into the raw round buffer (see
                 # `_mirror_wall_drop`'s docstring) so a phantom sentence never survives into the
@@ -13025,7 +13047,7 @@ async def _stream_agent_loop_impl(
                     await _pd_check_f(_guarded_text or "", owner, in_quote=_pd_qopen_f(_round_emitted_text))
                 except Exception:  # failsoft-ok: counter only
                     pass
-                if not (_oc_on and not _oc_done) and (_pd_rw_cont or (not _pd_rw_round and not _visible_halted)):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
+                if not (_oc_owns_pd and not _oc_done) and (_pd_rw_cont or (not _pd_rw_round and not _visible_halted)):  # review of #2723: also the unterminated final sentence of an un-withheld stream (no later chunk would have judged it)
                     try:  # ORW-408: the redo (or the trailing unterminated sentence) still states a hard-fact conflict -> drop that WHOLE sentence (never part of one), from the stream AND the stored text
                         from src.predisplay_check import drop_conflicting_sentences_async as _pd_drop_fn
                         from src.predisplay_check import quote_open_after as _pd_qopen2
