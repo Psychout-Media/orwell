@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -18,11 +19,11 @@ function fullCircle(seed: number): { voicings: Record<string, number>; closed: b
   s.setPremiereEntrancesEnabled(true); s.setBedRushEnabled(true); s.setHouseTourEnabled(true); s.setMeetTheCastEnabled(true);
   s.createCharacter({ playerName: "P", seed });
   s.noteMessage({ messageId: "m1" });
-  for (let i = 0; i < 40 && peOf(s).stage === "entrances"; i++) { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); }
+  for (let i = 0; i < 40 && peOf(s).stage === "entrances"; i++) { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); }
   const voicings: Record<string, number> = {};
   let turns = 0;
   for (; turns < 60 && peOf(s).stage === "toast"; turns++) {
-    s.advanceGame();
+    advancePremiere(s);
     const e = s.premiereIntros()?.entrance;
     if (!e || e.stage !== "toast") break;
     // the stub narrator voices the batch the board lists (never the host or the player's slot)

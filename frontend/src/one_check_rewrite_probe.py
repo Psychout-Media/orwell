@@ -96,8 +96,8 @@ async def run(turns: int = DEFAULT_TURNS, *, narrator=None, utility=None, draft_
     if judge_call is None:
         from src.llm_core import llm_tool_call_async as judge_call
     url, model, headers = narrator
-    out: dict = {"requested": turns, "narratorModel": model, "judgeModel": utility[1], "oneCheckOn": bool(get_setting("game_one_check", False)), "forced": True,  # the probe runs the check and the judge itself, whatever the switches say
-                 "judgeOn": bool(get_setting("game_one_check_judge", False)), "goLiveRules": list(go_live_rules()),
+    out: dict = {"requested": turns, "narratorModel": model, "judgeModel": utility[1], "settingOneCheck": bool(get_setting("game_one_check", False)), "forced": True,  # the probe runs the check and the judge itself, whatever the two saved switches say
+                 "settingJudge": bool(get_setting("game_one_check_judge", False)), "goLiveRules": list(go_live_rules()),
                  "planted": _bucket(), "asWritten": _bucket(), "foundByRule": {}, "errors": {}}
     draft_ms, check_ms, rewrite_ms = [], [], []
 
@@ -121,7 +121,7 @@ async def run(turns: int = DEFAULT_TURNS, *, narrator=None, utility=None, draft_
             messages = draft_messages(snap, PLAYER_LINES[i % len(PLAYER_LINES)])
             t0 = time.monotonic()
             try:
-                draft = (await draft_call(url=url, model=model, messages=messages, headers=headers, max_tokens=DRAFT_MAX_TOKENS, timeout=DRAFT_TIMEOUT_S, max_retries=0) or "").strip()
+                draft = (await draft_call(url=url, model=model, messages=messages, headers=headers, max_tokens=DRAFT_MAX_TOKENS, timeout=DRAFT_TIMEOUT_S, max_retries=1) or "").strip()
             except Exception as e:  # failsoft-ok: counted by class, the next turn runs
                 error("draft:" + type(e).__name__)
                 continue

@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { GameSessionRegistry } from "../../src/composition/registry";
@@ -14,7 +15,7 @@ import { roomDisplayName, type Room } from "../../src/domain/house";
  */
 type Live = { playedGame?: boolean; beds?: BedsState; premiereEntrance?: { arrived: number; playerPos: number } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 
 function inside(): GameSessionAdapter {
   const s = new GameSessionRegistry().sandboxFor(`orw522-${Math.random()}`).session as GameSessionAdapter;

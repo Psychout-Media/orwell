@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -24,10 +25,10 @@ function onTour() {
   const s = start(seedWithLateArrivals());
   const i = s as unknown as Internals;
   const pe = i.live.premiereEntrance;
-  for (let k = 0; k < 30 && pe.arrived <= pe.playerPos; k++) s.advanceGame();
+  for (let k = 0; k < 30 && pe.arrived <= pe.playerPos; k++) advancePremiere(s);
   s.whereabouts();
   const inside = pe.order.slice(0, pe.arrived).filter((id) => id !== PLAYER);
-  i.presence.set(PLAYER, "bedroom-a"); i.presenceBase?.set(PLAYER, "bedroom-a"); // the player is in an empty bedroom
+  i.presence.set(PLAYER, "bathroom"); i.presenceBase?.set(PLAYER, "bathroom"); // the player is in an empty room (ORW-1524: the bedrooms are locked this night)
   return { s, i, pe, inside };
 }
 const here = (s: GameSessionAdapter): string[] => (s.whereabouts() as unknown as { present: { id: string }[] }).present.map((p) => p.id);
@@ -37,22 +38,22 @@ describe("ORW-1228: a narrated arrival into the player's room commits and sticks
     const { s, i, inside } = onTour();
     const darren = inside[0]!;
     i.presence.set(darren, "living-room");
-    expect(s.recordHouseguestMove(darren, "bedroom-a").status).toBe("moved");
+    expect(s.recordHouseguestMove(darren, "bathroom").status).toBe("moved");
     for (let m = 1; m <= 5; m++) {
       s.noteMessage({ messageId: `a${m}`, withIds: [darren] } as { messageId: string }); // the talk goes on: the scene fold of the last reply names them, as the front end announces it
       expect(here(s), `message ${m}`).toContain(darren);
-      expect(i.presence.get(darren), `message ${m}`).toBe("bedroom-a");
+      expect(i.presence.get(darren), `message ${m}`).toBe("bathroom");
     }
   });
   it("also while the house is still gathering (an arrival is still to come)", () => {
     const { s, i, pe, inside } = onTour();
     expect(pe.arrived).toBeLessThan(pe.order.length);
     const darren = inside[1]!;
-    expect(s.recordHouseguestMove(darren, "bedroom-a").status).toBe("moved");
-    s.advanceGame(); s.whereabouts(); // another arrival walks in
+    expect(s.recordHouseguestMove(darren, "bathroom").status).toBe("moved");
+    advancePremiere(s); s.whereabouts(); // another arrival walks in
     s.noteMessage({ messageId: "b1" });
     expect(here(s)).toContain(darren);
-    expect(i.presence.get(darren)).toBe("bedroom-a");
+    expect(i.presence.get(darren)).toBe("bathroom");
   });
 });
 
@@ -62,25 +63,26 @@ describe("ORW-1228: the engine's hard reasons still refuse the arrival (negative
     const sleeper = inside[0]!;
     i.presence.set(sleeper, "kitchen");
     i.awakeNow = () => new Set<string>([PLAYER, ...inside.filter((x) => x !== sleeper)]);
-    expect(s.recordHouseguestMove(sleeper, "bedroom-a").status).toBe("illegal");
-    expect(i.presence.get(sleeper)).not.toBe("bedroom-a");
+    expect(s.recordHouseguestMove(sleeper, "bathroom").status).toBe("illegal");
+    expect(i.presence.get(sleeper)).not.toBe("bathroom");
   });
   it("a houseguest the premiere has not let in yet is not committed", () => {
     const { s, i, pe } = onTour();
     const late = pe.order[pe.arrived]!;
     expect(late).not.toBe(PLAYER);
-    expect(s.recordHouseguestMove(late, "bedroom-a").status).toBe("illegal");
-    expect(i.presence.get(late)).not.toBe("bedroom-a");
+    i.presence.set(late, "kitchen");
+    expect(s.recordHouseguestMove(late, "bathroom").status).toBe("illegal");
+    expect(i.presence.get(late)).not.toBe("bathroom");
   });
   it("a houseguest production has called to the Diary Room is not committed", () => {
     const { s, i, inside } = onTour();
     const called = inside[2]!;
     i.presence.set(called, "diary-room");
-    expect(s.recordHouseguestMove(called, "bedroom-a").status).toBe("illegal");
-    expect(i.presence.get(called)).not.toBe("bedroom-a");
+    expect(s.recordHouseguestMove(called, "bathroom").status).toBe("illegal");
+    expect(i.presence.get(called)).not.toBe("bathroom");
   });
   it("an unknown id is not committed", () => {
     const { s } = onTour();
-    expect(s.recordHouseguestMove("npc:999", "bedroom-a").status).toBe("illegal");
+    expect(s.recordHouseguestMove("npc:999", "bathroom").status).toBe("illegal");
   });
 });

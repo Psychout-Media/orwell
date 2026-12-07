@@ -50,21 +50,26 @@ def _engine(stack, name, args=None):
     return r["result"]
 
 
-def test_a_refused_move_is_committed_once_refused_by_the_engine_and_told_to_the_narrator(stack_rd):
-    r = _post_json(stack_rd["fe"], "/api/orwell/new-game", {"playerName": "P", "confirm": True, "seed": 1}, timeout=120, headers=stack_rd["auth"])
+def _new_game(stack):
+    """Each test starts its own game: CI may give the two tests of this file to different workers, so neither can lean on the other having run."""
+    r = _post_json(stack["fe"], "/api/orwell/new-game", {"playerName": "P", "confirm": True, "seed": 1}, timeout=120, headers=stack["auth"])
     assert r.get("started"), r
+
+
+def test_a_refused_move_is_committed_once_refused_by_the_engine_and_told_to_the_narrator(stack_rd):
+    _new_game(stack_rd)
     sid = _post_form(stack_rd["fe"], "/api/session", {"name": "rd1290", "model": "stub-narrator", "skip_validation": "true", "endpoint_id": stack_rd["endpoint_id"]}, headers=stack_rd["auth"]).get("id")
     assert sid
     before = _engine(stack_rd, "whereabouts").get("room")
     STUB.script.clear()
     STUB.forced_script.clear()
     STUB.reading_script.clear()
-    STUB.reading_script.append({"proposals": [{"kind": "move", "targets": {"ids": [], "room": "kitchen"}, "words": "go to the kitchen", "pressed": []}]})
+    STUB.reading_script.append({"proposals": [{"kind": "move", "targets": {"ids": [], "room": "bedroom-a"}, "words": "go to the bedroom", "pressed": []}]})
     STUB.script.append({"deltas": ["The house stays together for the toast."], "delay": 0})
     req_before = len(STUB.requests)
-    res = ws_turn(stack_rd["fe"], sid, "Let's go to the kitchen.", timeout=120, client_msg_id="rd1290-0", headers=stack_rd["auth"])
+    res = ws_turn(stack_rd["fe"], sid, "Let's go to the bedroom.", timeout=120, client_msg_id="rd1290-0", headers=stack_rd["auth"])
     assert res["done"] and res["saved"], res
-    # the engine refused: the player is where they were
+    # the engine refused (ORW-1524: the bedrooms are locked until the champagne circle closes): the player is where they were
     assert _engine(stack_rd, "whereabouts").get("room") == before
     # the reading owned the message and the narrator was told the move was blocked, exactly once
     log = pathlib.Path(stack_rd["fe_log"]).read_text(errors="replace")
@@ -75,6 +80,7 @@ def test_a_refused_move_is_committed_once_refused_by_the_engine_and_told_to_the_
 
 def test_a_wait_in_words_no_gate_knows_reaches_the_engines_hang_out_through_the_real_turn(stack_rd):
     """ORW-1300: the reading's typed wait is carried from the pre-narrator slot to the framing of the same turn; the engine decides (a pass of time or a refusal) and the narrator is told which."""
+    _new_game(stack_rd)
     sid = _post_form(stack_rd["fe"], "/api/session", {"name": "rd1300", "model": "stub-narrator", "skip_validation": "true", "endpoint_id": stack_rd["endpoint_id"]}, headers=stack_rd["auth"]).get("id")
     assert sid
     STUB.script.clear()
