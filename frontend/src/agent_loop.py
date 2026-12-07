@@ -1744,9 +1744,9 @@ def _pitch_disposed(owner) -> bool:
 def _narrator_game_allowed(allowed):
     """ORW-1297 slice 3 (TC-3.9 acceptance 1): under world first the game's schedule and the player's own cards advance the game, so the narrator is not offered `advanceGame` (the FE and the pre-resolve still call the engine's advance themselves). Otherwise the set is returned as it was."""
     out = frozenset(set(allowed) - {"advanceGame"}) if _schedule_owns_advance() else allowed
-    if prose_toolless_enabled():  # ORW-1298 (TC-3.10): no state-changing tool on the prose request
-        from src.agent_tools import NARRATOR_STATE_CHANGING_TOOLS
-        out = frozenset(set(out) - NARRATOR_STATE_CHANGING_TOOLS)
+    if prose_toolless_enabled():  # ORW-1298 (TC-3.10): the prose request carries nothing the reading decides
+        from src.agent_tools import NARRATOR_READING_OWNED_TOOLS
+        out = frozenset(set(out) - NARRATOR_READING_OWNED_TOOLS)
     return out
 
 
@@ -1754,7 +1754,7 @@ def _ignore_state_changing_calls(native_tool_calls, tool_blocks=None):
     """ORW-1298 (TC-3.10 acceptance 2): with the prose-toolless setting on, a state-changing tool call the prose call returns anyway is ignored and logged (name only). Returns the lists with those removed; with the setting off, the lists as they were."""
     if not prose_toolless_enabled():
         return native_tool_calls, tool_blocks
-    from src.agent_tools import NARRATOR_STATE_CHANGING_TOOLS as _SC
+    from src.agent_tools import NARRATOR_READING_OWNED_TOOLS as _SC
     ignored = [c.get("name") for c in (native_tool_calls or []) if c.get("name") in _SC] + [b.tool_type for b in (tool_blocks or []) if b.tool_type in _SC]
     if not ignored:
         return native_tool_calls, tool_blocks

@@ -18,6 +18,12 @@ REDO = "Everyone else keeps their voices low. "
 
 
 @pytest.fixture(autouse=True)
+def _narrator_tools_path(monkeypatch):
+    """ORW-1300: these tests drive the narrator's own action tools, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
+@pytest.fixture(autouse=True)
 def _hold_off(monkeypatch):
     """ORW-1352: this file pins the STREAMING rewrite (a kept prefix plus ONE continuation). Under the hold (game_hold_until_checked, the default) the reply is redone whole instead
     (test_orw1235_whole_reply.py), so the streaming behaviour is exercised with the hold turned off."""
