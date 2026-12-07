@@ -1236,6 +1236,14 @@ if (!window._odyEscExpandGuard) {
     } else if (active && active !== document.body) {
       return;  // the user moved focus elsewhere — don't yank it back
     }
+    // ORW-1409: an opener inside the phone drawer that has since closed is off screen and focus would drop to the page, so it goes to the drawer's own visible button.
+    const r = opener.closest && opener.closest('#sidebar') ? opener.getBoundingClientRect() : null;
+    if (r && (!r.width || r.right <= 0 || r.left >= window.innerWidth || getComputedStyle(opener).visibility === 'hidden')) {
+      for (const id of ['hamburger-btn', 'mobile-menu-btn']) {
+        const b = document.getElementById(id);
+        if (b && b.getClientRects().length) { try { b.focus(); } catch {} if (document.activeElement === b) return; }
+      }
+    }
     try { opener.focus(); } catch {}
   };
   window._owReturnFocus = _returnFocus;
