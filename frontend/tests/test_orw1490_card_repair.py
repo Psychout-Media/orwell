@@ -201,3 +201,33 @@ def test_a_nameless_line_counts_only_when_it_speaks_of_someone_like_them():
     card = _guest()
     assert R.was_said(["He tugs the beanie down."], card, [card, OTHER], {"beanie"})
     assert not R.was_said(["I take a short walk."], card, [card, OTHER], {"short"})
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_shown_face_is_never_deleted_before_the_new_one_exists(monkeypatch, tmp_path, refused):
+    from src import orwell_engine, orwell_portrait_upgrade as U, orwell_portraits as P
+    seen = []
+    monkeypatch.setattr(P, "load_manifest", lambda user: {P._safe_id("npc:1"): {"file": "a.png", "fingerprint": "old"}})
+    monkeypatch.setattr(P, "portrait_file", lambda user, hid: tmp_path / "a.png")
+    monkeypatch.setattr(P, "image_gen_disabled", lambda: False)
+    monkeypatch.setattr(P, "_look_fingerprint", lambda p: "new")
+    monkeypatch.setattr(P, "_rebaseline_fingerprint", lambda user, hid, fp: seen.append(("baseline", fp)))
+    monkeypatch.setattr(P, "discard_portraits", lambda *a: pytest.fail("deleted the shown face"))
+    monkeypatch.setattr(P, "kickoff_authored_reshoot", lambda *a: pytest.fail("took the delete-first path"))
+
+    async def prompt(hid, user=None):
+        return {"prompt": "p"}
+
+    async def shoot(user, sid, card):
+        seen.append(("shoot", sid))
+        if refused:
+            raise RuntimeError("HTTP 402")
+        return True
+    monkeypatch.setattr(orwell_engine, "get_portrait_prompt", prompt)
+    monkeypatch.setattr(U, "shoot_one", shoot)
+    if refused:
+        with pytest.raises(RuntimeError):
+            _run(R._reshoot("npc:1", {}, "u"))
+    else:
+        _run(R._reshoot("npc:1", {}, "u"))
+    assert seen == [("baseline", "new"), ("shoot", "npc:1")]  # the baseline first, so no later sweep deletes it

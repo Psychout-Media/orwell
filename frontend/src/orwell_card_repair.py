@@ -315,14 +315,30 @@ async def repair_one(user: Optional[str], card: dict, cast: list) -> list:
             entries.append({"id": hid, "field": "traits", "rule": str(code), "outcome": "left", "why": "identity-never-rewritten"})
     if set(res.get("fields") or []) & set(_RESHOOT_FIELDS):
         try:
-            from src import orwell_portraits
-            orwell_portraits.kickoff_authored_reshoot(hid, user)  # the look moved: the photo follows, within the season's allowance
-        except Exception as e:  # failsoft-ok: the staleness heal re-shoots it later
+            await _reshoot(hid, card, user)  # the look moved: the photo follows, within the season's allowance
+        except Exception as e:  # failsoft-ok: best-effort-enrichment (the old photo stays; the card repair itself is done)
             logger.info("[card-repair] re-shoot kick for %s failed: %s", hid, type(e).__name__)
     return entries
 
 
 _NONE = object()
+
+
+async def _reshoot(hid: str, card: dict, user) -> None:
+    """A face already shown is replaced only once the new one exists. The authoring re-shoot and the staleness sweep
+    delete it first, which would leave a blank when the provider refuses (no balance, the season's allowance spent),
+    so the face takes today's fingerprint and is re-shot in place."""
+    from src import orwell_engine
+    from src import orwell_portraits as P
+    entry = P.load_manifest(user).get(P._safe_id(hid))
+    if not isinstance(entry, dict) or P.portrait_file(user, hid) is None:
+        P.kickoff_authored_reshoot(hid, user)  # no face yet: a plain first shot
+        return
+    if entry.get("source") == "upload" or P.image_gen_disabled():
+        return
+    from src import orwell_portrait_upgrade as U
+    P._rebaseline_fingerprint(user, hid, P._look_fingerprint(await orwell_engine.get_portrait_prompt(hid, user=user)))
+    await U.shoot_one(user, hid, card)
 
 
 async def repair_tick(user: Optional[str], *, now: Optional[float] = None) -> str:
