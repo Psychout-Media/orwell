@@ -100,6 +100,8 @@ READ_ONLY_TOOLS = frozenset({
     "recordOpenLedger",
     # ORW-1294: `disposePromise` is an FE-driven write-back of the player's promise (from the turn reading) into the promise ledger, like recordOpenLedger above; the status HUD never renders it.
     "disposePromise",
+    # ORW-1293: `disposeAsk` is FE-driven turn infra (the engine's answer to the player's question goes to the narrator); the status HUD never renders it.
+    "disposeAsk",
     # ORW-407 slice 2: its resolve write-back and its read of the still-open entries; neither is rendered by the status HUD.
     "resolveOpenLedger", "openLedgerHere",
     # ORW-369: the look-only write-back (wardrobe + onCamera of one houseguest); the status HUD never renders it.
