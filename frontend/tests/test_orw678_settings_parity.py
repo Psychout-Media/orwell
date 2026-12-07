@@ -50,8 +50,7 @@ _NOT_A_FEATURE = {
     "ORWELL_OVERSEER": "legacy override; the overseer's own default is active",
     "ORWELL_OVERSEER_EXPLAIN": "diagnostic: model text for the admin log (ORW-1238)",
 }
-#: marked here instead of at the switch: ORW-1300 is switching it on in another change
-_MARKED_ELSEWHERE = {"ORWELL_READING_CALL": "ORW-1300"}
+_MARKED_ELSEWHERE: dict = {}
 
 
 def _opt_in_names(scope, constants) -> set:

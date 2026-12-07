@@ -323,7 +323,7 @@ def test_a_failed_reading_or_the_setting_off_leaves_every_word_gate_as_it_was(mo
     text = "I wait for a couple of hours"
     for outcome in ("fallback:error", "fallback:timeout", "fallback:empty"):
         assert dispose(text, read(P("talk"), outcome=outcome), eng) is False and ri.verdict("u") is None
-    monkeypatch.delenv("ORWELL_READING_CALL")
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
     assert dispose(text, read(P("talk")), eng) is False and ri.verdict("u") is None
     assert asyncio.run(ch.maybe_hang_out("u", BOARD, text)) is True and seen == [{"max_minutes": 120}]
     assert _summon("Alpha, come here", eng)["outcome"] == "comes" and eng.summoned == ["hg1"]
