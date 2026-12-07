@@ -7,6 +7,7 @@ dispatches from the stash). The engine decides legality and cost; a refusal come
 One path only: when the reading owns the message this returns True and the caller's old move slots (escort, follow, private talk, act-first, the engine's text parser) do not run for it. When the reading failed, found nothing the engine
 can commit, or holds an act this slice does not dispose (people asked to different places), it returns False and the old paths run exactly as they did. The gates stay until ORW-1300.
 ORW-1300 slices: an invitation along (one or several, and a private one: ORW-1520) and a walk after a houseguest with no place said (ORW-1520) are committed here; a call-over and a wait are kept in `reading_intents` for their own doors (the summon rule, the hang-out), whose word gates stand down for that message.
+ORW-1541: a confrontation over something learned and an accusation of a pre-show tie go to the engine through `reading_accusations`.
 Never raises.
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ from typing import Any, Optional
 logger = logging.getLogger("orwell.reading_dispose")
 
 #: Kinds that carry no engine act: talk, ask, pitch, promise... never block ownership of a message that also holds a plain act, never commit anything here.
-_NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "ask-privacy", "listen-in", "interrupt", "advance", "other"})
+_NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie", "ask-privacy", "listen-in", "interrupt", "advance", "other"})
 
 
 #: ORW-1294: owners whose CURRENT message had a promise the reading proposed and the engine disposed (recorded or refused). While set, the promise belts and the plan-commit pledge stand down for that message,
@@ -158,7 +159,7 @@ async def dispose_privacy(proposals: Any, *, user: Optional[str], text: Any, cli
 
 
 #: ORW-1300: speech that may ride along with a walk with someone.
-_SPEECH = frozenset({"talk", "ask", "pitch", "promise"})
+_SPEECH = frozenset({"talk", "ask", "pitch", "promise", "confront", "accuse-tie"})
 
 
 def _plain_walk(p: dict, dest: str) -> bool:
@@ -400,6 +401,18 @@ async def _dispose_social(pitch: dict, *, text: Any, user: Optional[str], client
 async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None, previous_reply: Optional[str] = None,
                                   engine: Any = None, reading: Optional[dict] = None, call: Any = None) -> bool:
     """True when the reading owned this message's act (committed, or refused by the engine); False when the old paths must run."""
+    from src import reading_accusations as ra
+    ra.clear(user)  # ORW-1541: last message's confrontations and accusations are over
+    try:
+        return await _dispose(text, user, client_msg_id, sess=sess, previous_reply=previous_reply, engine=engine, reading=reading, call=call)
+    finally:
+        try:
+            ra.flush(user, text, client_msg_id)  # whatever the engine answered is voiced, however the rest of the message went
+        except Exception as exc:  # failsoft-ok: the answer stands in the game; only its note is lost
+            logger.warning("[reading-dispose] accusation note failed (fail-soft): %s", type(exc).__name__)
+
+
+async def _dispose(text: Any, user: Optional[str], client_msg_id: Optional[str], *, sess: Any, previous_reply: Optional[str], engine: Any, reading: Optional[dict], call: Any) -> bool:
     try:
         _PROMISE_TOOK.pop(user or "default", None)  # ORW-1294: a new message ends last message's promise verdict, even when this one returns early
         _ASK_TOOK.pop(user or "default", None)  # ORW-1293
@@ -435,12 +448,20 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         await dispose_promises(res.get("proposals") or [], user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1294: a promise needs no move; it never blocks one
         asks_first, asks_later = split_asks(res.get("proposals"))
         answered = await dispose_asks(asks_first, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1293: like a promise, it needs no move
+        from src import reading_accusations as ra  # ORW-1541: a confrontation or an accusation needs no move either; one said after the player's act is put where that act leaves them
+        accuse_first, accuse_later = ra.split(res.get("proposals"), _NO_ACT)
+
+        async def _accuse(items: list) -> int:
+            return await ra.dispose(items, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine, call=call, sess=sess)
+
+        accused = await _accuse(accuse_first)
         alone_with = private_from(res.get("proposals") or [], roster=roster, here=here)
         if alone_with and here:
             ast = await engine.game_status(user=user)
             apend = ((ast or {}).get("pending") or {}) if isinstance(ast, dict) else {}
             if not (isinstance(apend, dict) and (apend.get("kind") or "").strip()) and await pm.private_ask(alone_with, roster[alone_with], None, text=text, here=here, user=user,
                                                                                                          client_msg_id=client_msg_id, engine=engine, previous_reply=previous_reply):
+                await _accuse(accuse_later)
                 ri.invite_disposed(user)
                 if alone_with in pm.escort_declined_ids(user):
                     ri.refuse(user, alone_with)
@@ -453,6 +474,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         acts = acts_from(res.get("proposals") or [], roster=roster, here=here)
         if not acts:
             answered += await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
+            accused += await _accuse(accuse_later)
             places = open_place(res.get("proposals"))
             if places:
                 return await _ask_which_place(places, proposals=res["proposals"], roster=roster, wa=wa, text=text, user=user, client_msg_id=client_msg_id, previous_reply=previous_reply, engine=engine)
@@ -470,7 +492,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
                 opend = ((ost or {}).get("pending") or {}) if isinstance(ost, dict) else {}
                 if not (isinstance(opend, dict) and (opend.get("kind") or "").strip()):
                     return await _record_other(rec, text=text, user=user, client_msg_id=client_msg_id, engine=engine, roster=roster)
-            only_asking = answered > 0 and all(isinstance(p, dict) and p.get("kind") in ("ask", "talk") and "wait" not in p for p in res.get("proposals") or [])  # ORW-1293: "where did they go?" walks nobody
+            only_asking = (answered + accused) > 0 and all(isinstance(p, dict) and p.get("kind") in ("ask", "talk", "confront", "accuse-tie") and "wait" not in p for p in res.get("proposals") or [])  # ORW-1293 / ORW-1541: "where did they go?" or a confrontation walks nobody
             if acts == [] and (only_asking or (seen["called"] and not seen["invite_left"] and not any(isinstance(p, dict) and p.get("private") for p in res.get("proposals") or []))):
                 # ORW-1300: a plain call-over: the player stays where they are, so no old slot may read these words as a walk of theirs; the engine's other text resolvers still run
                 extra = {"previous_reply": previous_reply} if previous_reply else {}
@@ -494,6 +516,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
                 if any(done[0] == "moveTo" for done in payload.get("done") or []):
                     at = a["room"]
             await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
+            await _accuse(accuse_later)
             ri.invite_disposed(user)
             for hid in pm.escort_declined_ids(user):
                 ri.refuse(user, hid)
@@ -519,6 +542,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         await pm.commit_acts(acts, text=text, user=user, client_msg_id=client_msg_id, engine=engine, here=here, names=names, ctx={"roster": roster},
                              previous_reply=previous_reply, outcome="reading")
         await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
+        await _accuse(accuse_later)
         pm._DECIDED.add(user or "")  # the post-reply move belt never writes a second, different move over this verdict
         try:
             from src import orwell_sync_ledger as _led

@@ -48,6 +48,18 @@ def deal_pitch_of(res: Optional[dict]) -> Optional[bool]:
     return any(isinstance(p, dict) and p.get("kind") == "pitch" for p in (res.get("proposals") or []))
 
 
+def model_call(sess: Any, user: Optional[str]) -> Optional[tuple]:
+    """(call, kwargs) for one forced tool call on the session's own narrator model, or None when its route does not honour a forced tool choice."""
+    from src.agent_loop import _model_honors_forced_tool_choice
+    url = getattr(sess, "endpoint_url", "") or ""
+    model = getattr(sess, "model", "") or ""
+    if not _model_honors_forced_tool_choice(model, route=url, site="reading"):
+        return None
+    from src.llm_core import llm_tool_call_async
+    from src.endpoint_resolver import resolve_session_headers
+    return llm_tool_call_async, {"url": url, "model": model, "headers": resolve_session_headers(sess, user)}
+
+
 async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, sess: Any = None, previous_reply: Optional[str] = None,
                                call: Any = None, engine: Any = None) -> Optional[dict]:
     """Make (or reuse) this message's reading. Returns the `reading_call.read` result, or None when nothing was read (flag off, no game started, a card decision open, nothing to read)."""
@@ -72,19 +84,16 @@ async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Op
         wa = await engine.whereabouts(user=user)
         here = (wa or {}).get("room") if isinstance(wa, dict) else None
         roster = {str(h.get("id")): str(h.get("name")) for h in (state.get("house") or []) if isinstance(h, dict) and h.get("id") and h.get("name") and str(h.get("status") or "active") == "active"}
-        from src.agent_loop import _EXTRACTION_UNTRUSTED_FENCE, _HOUSE_ROOMS, _model_honors_forced_tool_choice
+        from src.agent_loop import _EXTRACTION_UNTRUSTED_FENCE, _HOUSE_ROOMS
         kw: dict = {}
         if call is None:
-            url = getattr(sess, "endpoint_url", "") or ""
-            model = getattr(sess, "model", "") or ""
-            if not _model_honors_forced_tool_choice(model, route=url, site="reading"):
+            got = model_call(sess, user)
+            if got is None:
                 res = {"proposals": rc.fallback(text), "outcome": "fallback:unsupported", "latencyMs": 0.0}
                 rc._count(user, "reading-fallback")
                 put(user, client_msg_id, res)
                 return res
-            from src.llm_core import llm_tool_call_async as call  # type: ignore[no-redef]
-            from src.endpoint_resolver import resolve_session_headers
-            kw = {"url": url, "model": model, "headers": resolve_session_headers(sess, user)}
+            call, kw = got
         history = [{"role": "assistant", "content": previous_reply}] if previous_reply else []
         from routes.chat_helpers import room_names_of
         res = await rc.read(text, call=call, roster=roster, rooms=list(_HOUSE_ROOMS), history=history, here=str(here or ""), fence=_EXTRACTION_UNTRUSTED_FENCE, user=user,
