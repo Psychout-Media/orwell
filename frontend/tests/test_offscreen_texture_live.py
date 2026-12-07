@@ -17,84 +17,48 @@ import pytest
 from src import orwell_offscreen_texture as T
 
 
+ASKED = {"tone": "hushed", "brief": "two people talking very low", "wanted": 6}
+HEARD = "- two low voices, quickly hushed.\n2. a long whisper and a tight reply.\n\"murmuring that never quite carries.\""
+
+
 @pytest.fixture(autouse=True)
-def _enrichment_on(monkeypatch):
-    """#1936: the enrichment is OFF by default; these tests exercise the ENABLED path (the gate itself is
-    pinned in test_1936_offscreen_texture_off_by_default.py)."""
-    monkeypatch.setattr(T, "enrichment_enabled", lambda: True)
+def _engine_asks(monkeypatch):
+    async def asks(user=None):
+        return [dict(ASKED)]
+
+    monkeypatch.setattr("src.orwell_engine.get_offscreen_scene_skeletons", asks)
 
 
 def _run(coro):
     return asyncio.get_event_loop().run_until_complete(coro)
 
 
-# ── run_enrich: the write-back actually fires with voiced prose ───────────────────────────────
+# ── run_enrich: the write-back actually fires with sound lines ────────────────────────────────
 
-def test_run_enrich_voices_each_skeleton_and_writes_it_back(monkeypatch):
-    """With a utility model resolved and a recorded off-screen scene, the driver voices the scene
-    and CALLS recordOffscreenSceneTexture with the voiced prose — the path that was dead on main."""
+def test_run_enrich_writes_each_asked_tone_back_as_clean_lines(monkeypatch):
+    prompts: list = []
+
     async def fake_llm(messages):
-        # The model returns vivid prose; the driver sanitizes + writes it back.
-        return "The two houseguests traded a wary, low-voiced exchange by the kitchen counter."
+        prompts.append(messages)
+        return HEARD
 
     async def fake_resolve(owner):
         return fake_llm
 
-    skeleton = {
-        "eventId": "offscreen:42",
-        "nature": "gossip",
-        "participants": ["npc:3", "npc:7"],
-        "templateContent": "two houseguests talked off-screen",
-    }
+    writes: list = []
 
-    async def fake_get_skeletons(user=None):
-        return [skeleton]
-
-    writes: list[tuple[str, str]] = []
-
-    async def fake_write(event_id, content, user=None):
-        writes.append((event_id, content))
+    async def fake_write(tone, lines, user=None):
+        writes.append((tone, lines, user))
         return {"ok": True}
 
     monkeypatch.setattr("src.orwell_cast_authoring._resolve_llm_fn", fake_resolve)
-    monkeypatch.setattr("src.orwell_engine.get_offscreen_scene_skeletons", fake_get_skeletons)
     monkeypatch.setattr("src.orwell_engine.record_offscreen_scene_texture", fake_write)
 
-    result = _run(T.run_enrich(owner="player-1"))
-
-    assert result == {"voiced": 1, "total": 1}
-    assert len(writes) == 1, "the write-back must actually be called — not a silent no-op"
-    event_id, content = writes[0]
-    assert event_id == "offscreen:42"
-    assert "houseguests" in content and content.strip() != ""
-
-
-def test_run_enrich_is_content_only_passes_no_forbidden_fields(monkeypatch):
-    """The driver's write-back is (eventId, content) ONLY — it never threads a witness set, a
-    hidden flag, or any relationship number toward the closed-set boundary."""
-    async def fake_resolve(owner):
-        async def llm(messages):
-            return "A quiet, ambiguous moment between two houseguests."
-        return llm
-
-    async def fake_get_skeletons(user=None):
-        return [{"eventId": "offscreen:1", "nature": "bonding",
-                 "participants": ["npc:1", "npc:2"], "templateContent": "t"}]
-
-    captured: dict = {}
-
-    async def fake_write(event_id, content, user=None):
-        captured["args"] = {"event_id": event_id, "content": content, "user": user}
-        return {"ok": True}
-
-    monkeypatch.setattr("src.orwell_cast_authoring._resolve_llm_fn", fake_resolve)
-    monkeypatch.setattr("src.orwell_engine.get_offscreen_scene_skeletons", fake_get_skeletons)
-    monkeypatch.setattr("src.orwell_engine.record_offscreen_scene_texture", fake_write)
-
-    _run(T.run_enrich(owner="player-1"))
-
-    # Exactly the content-only triple — nothing that could pierce the closed set.
-    assert set(captured["args"].keys()) == {"event_id", "content", "user"}
+    assert _run(T.run_enrich(owner="player-1")) == {"voiced": 1, "total": 1}
+    assert writes == [("hushed", ["two low voices, quickly hushed.", "a long whisper and a tight reply.",
+                                  "murmuring that never quite carries."], "player-1")]
+    text = " ".join(m["content"] for m in prompts[0])
+    assert ASKED["brief"] in text and "npc:" not in text, "the request carries the brief and nothing about the game"
 
 
 # ── fail-soft: no model ⇒ the deterministic template stands, no write fires ──────────────────────
@@ -105,7 +69,7 @@ def test_run_enrich_no_model_writes_nothing(monkeypatch):
 
     wrote = {"called": False}
 
-    async def fake_write(event_id, content, user=None):
+    async def fake_write(tone, lines, user=None):
         wrote["called"] = True
         return {"ok": True}
 
@@ -118,55 +82,22 @@ def test_run_enrich_no_model_writes_nothing(monkeypatch):
     assert wrote["called"] is False, "no model ⇒ the engine's template stands; nothing is written"
 
 
-def test_run_enrich_no_scenes_writes_nothing(monkeypatch):
-    async def fake_resolve(owner):
-        async def llm(messages):
-            return "prose"
-        return llm
-
-    async def fake_get_skeletons(user=None):
-        return []  # nothing recorded this tick
-
-    wrote = {"called": False}
-
-    async def fake_write(event_id, content, user=None):
-        wrote["called"] = True
-        return {"ok": True}
-
-    monkeypatch.setattr("src.orwell_cast_authoring._resolve_llm_fn", fake_resolve)
-    monkeypatch.setattr("src.orwell_engine.get_offscreen_scene_skeletons", fake_get_skeletons)
-    monkeypatch.setattr("src.orwell_engine.record_offscreen_scene_texture", fake_write)
-
-    result = _run(T.run_enrich(owner="player-1"))
-
-    assert result == {"voiced": 0, "total": 0}
-    assert wrote["called"] is False
-
-
 def test_run_enrich_empty_model_output_does_not_write(monkeypatch):
-    """A model that returns nothing usable ⇒ the template stands (fail-soft per-scene)."""
     async def fake_resolve(owner):
         async def llm(messages):
-            return "   "  # whitespace only → sanitized to empty
+            return "   "
         return llm
-
-    async def fake_get_skeletons(user=None):
-        return [{"eventId": "offscreen:9", "nature": "conflict",
-                 "participants": ["npc:4", "npc:5"], "templateContent": "t"}]
 
     wrote = {"called": False}
 
-    async def fake_write(event_id, content, user=None):
+    async def fake_write(tone, lines, user=None):
         wrote["called"] = True
         return {"ok": True}
 
     monkeypatch.setattr("src.orwell_cast_authoring._resolve_llm_fn", fake_resolve)
-    monkeypatch.setattr("src.orwell_engine.get_offscreen_scene_skeletons", fake_get_skeletons)
     monkeypatch.setattr("src.orwell_engine.record_offscreen_scene_texture", fake_write)
 
-    result = _run(T.run_enrich(owner="player-1"))
-
-    assert result == {"voiced": 0, "total": 1}
+    assert _run(T.run_enrich(owner="player-1")) == {"voiced": 0, "total": 1}
     assert wrote["called"] is False
 
 
@@ -252,22 +183,12 @@ def test_run_enrich_fetches_zeitgeist_and_colors_the_voicing_prompt(monkeypatch)
 
     async def fake_llm(messages):
         seen_messages.append(messages)
-        return "The two houseguests traded a wary, low-voiced exchange by the kitchen counter."
+        return HEARD
 
     async def fake_resolve(owner):
         return fake_llm
 
-    skeleton = {
-        "eventId": "offscreen:42",
-        "nature": "gossip",
-        "participants": ["npc:3", "npc:7"],
-        "templateContent": "two houseguests talked off-screen",
-    }
-
-    async def fake_get_skeletons(user=None):
-        return [skeleton]
-
-    async def fake_write(event_id, content, user=None):
+    async def fake_write(tone, lines, user=None):
         return {"ok": True}
 
     view_calls: list = []
@@ -282,7 +203,6 @@ def test_run_enrich_fetches_zeitgeist_and_colors_the_voicing_prompt(monkeypatch)
         }
 
     monkeypatch.setattr("src.orwell_cast_authoring._resolve_llm_fn", fake_resolve)
-    monkeypatch.setattr("src.orwell_engine.get_offscreen_scene_skeletons", fake_get_skeletons)
     monkeypatch.setattr("src.orwell_engine.record_offscreen_scene_texture", fake_write)
     monkeypatch.setattr("src.orwell_engine.world_snapshot_view", fake_world_snapshot_view)
 
@@ -297,51 +217,37 @@ def test_run_enrich_fetches_zeitgeist_and_colors_the_voicing_prompt(monkeypatch)
 
 
 def test_run_enrich_zeitgeist_fetch_failure_is_fail_soft(monkeypatch):
-    """A worldSnapshotView read failure must never block voicing (0062 §6 — flavor only)."""
+    """A worldSnapshotView read failure must never block writing (0062 §6 — flavor only)."""
     async def fake_llm(messages):
-        return "A quiet, ambiguous moment between two houseguests."
+        return HEARD
 
     async def fake_resolve(owner):
         return fake_llm
 
-    async def fake_get_skeletons(user=None):
-        return [{"eventId": "offscreen:1", "nature": "bonding",
-                 "participants": ["npc:1", "npc:2"], "templateContent": "t"}]
-
     writes: list = []
 
-    async def fake_write(event_id, content, user=None):
-        writes.append((event_id, content))
+    async def fake_write(tone, lines, user=None):
+        writes.append(tone)
         return {"ok": True}
 
     async def boom_world_snapshot_view(user=None):
         raise RuntimeError("engine unreachable")
 
     monkeypatch.setattr("src.orwell_cast_authoring._resolve_llm_fn", fake_resolve)
-    monkeypatch.setattr("src.orwell_engine.get_offscreen_scene_skeletons", fake_get_skeletons)
     monkeypatch.setattr("src.orwell_engine.record_offscreen_scene_texture", fake_write)
     monkeypatch.setattr("src.orwell_engine.world_snapshot_view", boom_world_snapshot_view)
 
-    result = _run(T.run_enrich(owner="player-1"))
-
-    assert result == {"voiced": 1, "total": 1}
-    assert len(writes) == 1, "a zeitgeist-fetch fault must not block the scene from being voiced"
+    assert _run(T.run_enrich(owner="player-1")) == {"voiced": 1, "total": 1}
+    assert writes == ["hushed"]
 
 
 def test_voicing_messages_omits_zeitgeist_section_when_absent():
-    """No snapshot captured ⇒ the prompt is byte-identical to the pre-0062-wiring shape (no
-    zeitgeist section at all), not an empty/awkward block."""
-    msgs = T._voicing_messages("gossip", ["npc:1", "npc:2"], "template text")
-    user = msgs[1]["content"]
-    assert "world they moved in with" not in user
+    assert "world they moved in with" not in T._voicing_messages(ASKED["brief"], 6)[1]["content"]
 
 
 def test_voicing_messages_includes_zeitgeist_section_when_present():
-    msgs = T._voicing_messages("gossip", ["npc:1", "npc:2"], "template text",
-                                zeitgeist="a heat wave dominates the news")
-    user = msgs[1]["content"]
-    assert "world they moved in with" in user
-    assert "a heat wave dominates the news" in user
+    user = T._voicing_messages(ASKED["brief"], 6, zeitgeist="a heat wave dominates the news")[1]["content"]
+    assert "world they moved in with" in user and "a heat wave dominates the news" in user
 
 
 def test_kickoff_enrich_dedupes_overlapping_runs(monkeypatch):

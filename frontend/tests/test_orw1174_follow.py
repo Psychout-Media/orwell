@@ -59,6 +59,7 @@ def _guest(stack):
 
 
 _n = [0]
+_mark = [0]  # where the last turn's own model requests start
 
 
 def _turn(stack, sid, text, reply, forced=None):
@@ -68,6 +69,7 @@ def _turn(stack, sid, text, reply, forced=None):
     if forced is not None:
         STUB.forced_script.append({"tool_calls": forced})
     STUB.script.append({"deltas": [reply], "delay": 0})
+    _mark[0] = len(STUB.requests)
     res = ws_turn(stack["fe"], sid, text, timeout=120, client_msg_id=f"orw1174-{_n[0]}", headers=stack["auth"])
     assert res["done"] and res["saved"], f"no completed reply for {text!r}"
     return res
@@ -83,7 +85,7 @@ def _invited(stack, sid, gid, gname, line):
 
 def _told_rule(stack):
     return any("is on their way with" in str(m.get("content", ""))
-               for r in STUB.requests[-8:] for m in (r.get("messages") or []) if isinstance(m, dict) and m.get("role") == "system")
+               for r in STUB.requests[_mark[0]:] for m in (r.get("messages") or []) if isinstance(m, dict) and m.get("role") == "system")
 
 
 # (the player's line with {n} = the inviter's first name, what the inviter said, the room the two end in)

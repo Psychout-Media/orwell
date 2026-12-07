@@ -27,6 +27,8 @@ KINDS = ("move", "talk", "pitch", "promise", "ask", "search", "call-over", "ask-
 PROMISE_WHATS = ("no-nominate", "no-evict-vote", "evict-vote", "use-veto-on", "not-use-veto-on", "final-two", "share-info")
 #: ORW-1300: the scheduled events a wait may name (the engine's schedule decides when each one is).
 WAIT_EVENTS = ("hoh-competition", "nominations", "veto-draw", "veto-competition", "veto-ceremony", "eviction")
+#: ORW-1293: what a question can be about when the engine must decide the answer (the engine's own list).
+ASK_TOPICS = ("whereabouts", "secret")
 #: kinds the engine acts on: an unsure one is read as talk instead (abstain rather than act on a guess)
 GAME_CHANGING = frozenset({"move", "search", "call-over", "ask-privacy", "bed", "advance", "pitch", "promise"})
 TOOL_NAME = "readPlayerMessage"
@@ -82,6 +84,9 @@ def tool_schema() -> dict:
                 "what": {"type": "string", "enum": list(PROMISE_WHATS), "description": "no-nominate: will not put them up. no-evict-vote: will not vote them out. evict-vote: will vote them OUT, a pledge of their vote against that houseguest (always give subject). use-veto-on / not-use-veto-on: will / will not use the veto on them. final-two: will take them to the final two. share-info: will tell them what they learn."},
                 "conditional": {"type": "boolean", "description": "true when the player only says what they would do IF something happens (\"if I win, I'd keep you\"), not a commitment."},
                 "subject": {"type": "string", "description": "The houseguest it concerns when that is not who it was said to. For evict-vote ALWAYS the one to be voted out, even when it is said to that very houseguest."}}, "required": ["what"]},
+            "about": {"type": "object", "description": "Only for kind ask, when the player asks the one(s) in targets.ids about ANOTHER houseguest and the answer matters to the game. Leave it out for small talk, a question about how someone is, or when unsure.", "properties": {
+                "topic": {"type": "string", "enum": list(ASK_TOPICS), "description": "whereabouts: where that houseguest is or went. secret: what the one asked knows about that houseguest that is not openly known (what they are hiding, planning or up to)."},
+                "subject": {"type": "string", "description": "The id of the houseguest the question is about, never the one being asked."}}, "required": ["topic", "subject"]},
             "socialKind": {"type": "string", "enum": list(SOCIAL_KINDS), "description": "For a pitch only: join-alliance when the player says yes to a houseguest who asked them into an alliance; favour when the player asks ONE houseguest to honour a favour they owe. Leave it out otherwise or when unsure."},
             "dealKind": {"type": "string", "enum": list(DEAL_KINDS), "description": "For a pitch only, when the player clearly proposes one of these: safety (promise not to nominate or target each other), vote (a vote deal), final-two (take each other to the final two), target-other (go after a named third houseguest together). Leave it out when unsure or for any other kind."},
             "nature": {"type": "string", "enum": list(NATURE_WORDS), "description": "For an other act aimed at named houseguests only: how it lands between the player and them, as the engine's nature word. Leave it out when unsure; the engine decides how much it matters."},
@@ -93,6 +98,7 @@ def tool_schema() -> dict:
                 "restOfPartOfDay": {"type": "boolean", "description": "true when they wait out the rest of the morning, afternoon or evening."},
                 "untilEvent": {"type": "boolean", "description": "true when they wait until production calls or the next scheduled thing happens."},
                 "event": {"type": "string", "enum": list(WAIT_EVENTS), "description": "The scheduled event they name as the end of the wait."}}, "required": ["passesTime"]},
+            "addressed": {"type": "string", "description": "The id of the one houseguest the player turns to and speaks to in this act. Leave it out when they only talk about someone, speak to the whole room, or tell that houseguest to stay where they are, wait or not come over."},
             "pressed": {"type": "array", "maxItems": MAX_PRESSED, "items": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "The addressed houseguest's id."},
                 "question": {"type": "string", "description": "The question they are naturally pressed to answer, in a few words, as the houseguest would hear it."}}, "required": ["id", "question"]}}},
@@ -106,6 +112,7 @@ _SYSTEM = (
     "search: the player looks for a named houseguest. call-over: the player calls a named houseguest to come to them or to come along with them; give a room only when they are asked to some OTHER room. Merely naming or talking about someone calls nobody. bed: the player goes to bed, sleeps or turns in, including waiting in bed until morning or waiting until a time and then going to bed. Lying down to nap or doze is bed too, however long and whatever they say they will sleep until, and walking to their own bed is part of it, not a move. "
     "advance: the player's whole act is to let what is under way go on to its next turn: asking for it, going along with what the house does next, staying in and carrying on in a competition or round, or listening for the next speaker or toast. Only waiting for a thing that has not started yet to be called or announced, taking a seat for it, or saying they wait for one named moment, is other, with wait when time passes. "
     "For a promise, also fill the promise object: what is promised, and conditional true when it is only what the player would do IF something happens. A pledge that sends someone out with the player's vote is evict-vote with that houseguest as subject; a pledge to keep someone is no-evict-vote. "
+    "For an ask about another houseguest's whereabouts or hidden business, also fill the about object, with targets.ids the one being asked. "
     "talk: the player says something to a houseguest or the room that is not a question, a deal or a promise. ask: the player puts a question to someone, or asks for a word with them; trying to get someone to open up is ask too, however it is put, and a reassurance given to draw them out is part of that ask. pitch, promise or neither turns on whether the words wait for the other person's yes. pitch: they do: a deal, an alliance or a plan put or renewed, whether stated, asked, or offered on a condition. promise: they do not: the player states what they themselves will or will not do, their vote and that someone is safe from them included, even while agreeing to what was just offered. Neither: agreeing or thanking with no new commitment of their own, how they see things going, an opinion, a standard or a wish is talk; asking whether something still holds is ask; asking someone to go somewhere with the player is call-over, never pitch. "
     "ask-privacy: the player asks a houseguest who is with them (often one who walked in) to give them some privacy, to leave them to their talk, to come back in a while, or says they will find that one later. targets.ids are the ones asked to go, never the one the player wants to stay with. Talking ABOUT privacy, or asking someone for a private word, is not this. "
     "listen-in: only secretly listening in on others' private talk (hearing someone's turn in front of everyone is advance, not listen-in). interrupt: cutting into others' talk. "
@@ -168,11 +175,16 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                     item["targets"]["roomOptions"] = opts[:4]
                 elif opts and len(t["roomOptions"]) == 1:
                     item["targets"]["room"] = opts[0]
+            if isinstance(p.get("addressed"), str) and p["addressed"] in roster:
+                item["addressed"] = p["addressed"]  # ORW-1520
             pr = p.get("promise") if isinstance(p.get("promise"), dict) else None
             if p["kind"] == "promise" and pr and pr.get("what") in PROMISE_WHATS:  # ORW-1294: the typed promise; anything else is dropped, never passed on
                 subj = pr.get("subject") if isinstance(pr.get("subject"), str) and pr.get("subject") in roster else None
                 if subj or pr["what"] != "evict-vote":  # ORW-1532: who is to be voted out is never guessed from who was spoken to
                     item["promise"] = {"what": pr["what"], "conditional": pr.get("conditional") is True, **({"subject": subj} if subj else {})}
+            ab = p.get("about") if isinstance(p.get("about"), dict) else None
+            if p["kind"] == "ask" and p.get("sure") is not False and ab and ab.get("topic") in ASK_TOPICS and isinstance(ab.get("subject"), str) and ab["subject"] in roster:
+                item["about"] = {"topic": ab["topic"], "subject": ab["subject"]}  # ORW-1293: a guessed question is never answered by the game
             if p["kind"] == "pitch" and p.get("socialKind") in SOCIAL_KINDS:
                 item["socialKind"] = p["socialKind"]  # ORW-1292
             if p["kind"] == "pitch" and p.get("dealKind") in DEAL_KINDS:

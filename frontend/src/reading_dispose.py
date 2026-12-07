@@ -6,7 +6,7 @@ dispatches from the stash). The engine decides legality and cost; a refusal come
 
 One path only: when the reading owns the message this returns True and the caller's old move slots (escort, follow, private talk, act-first, the engine's text parser) do not run for it. When the reading failed, found nothing the engine
 can commit, or holds an act this slice does not dispose (people asked to different places), it returns False and the old paths run exactly as they did. The gates stay until ORW-1300.
-ORW-1300 slices: an invitation along (one or several, and a private one: ORW-1520) is committed here; a call-over and a wait are kept in `reading_intents` for their own doors (the summon rule, the hang-out), whose word gates stand down for that message.
+ORW-1300 slices: an invitation along (one or several, and a private one: ORW-1520) and a walk after a houseguest with no place said (ORW-1520) are committed here; a call-over and a wait are kept in `reading_intents` for their own doors (the summon rule, the hang-out), whose word gates stand down for that message.
 Never raises.
 """
 from __future__ import annotations
@@ -77,6 +77,64 @@ async def dispose_promises(proposals: Any, *, user: Optional[str], text: str, ro
     return n
 
 
+#: ORW-1293: owners whose CURRENT message had a whereabouts question the engine answered (the old phrase-read house search stands down for it).
+_ASK_TOOK: dict = {}
+
+
+def whereabouts_answered(user: Optional[str], text: Any) -> bool:
+    """True when the engine answered a whereabouts question of THIS message: its answer is in the world block, and no second one is built from the words."""
+    got = _ASK_TOOK.get(user or "default")
+    return got is not None and got == _msg_key(text)
+
+
+def split_asks(proposals: Any) -> tuple:
+    """The questions asked before the player's first act of another sort, and those asked after it, as (index, proposal): a question is answered where the player was when they put it."""
+    before: list = []
+    after: list = []
+    acted = False
+    for i, p in enumerate(proposals if isinstance(proposals, list) else []):
+        if not isinstance(p, dict):
+            continue
+        if p.get("kind") == "ask" and isinstance(p.get("about"), dict):
+            (after if acted else before).append((i, p))
+        elif p.get("kind") not in _NO_ACT:
+            acted = True
+    return before, after
+
+
+async def dispose_asks(asks: list, *, user: Optional[str], text: str, roster: dict, client_msg_id: Optional[str] = None, engine: Any = None) -> int:
+    """ORW-1293 (TC-3.5): each typed question about another houseguest, put to ONE houseguest, goes to the engine's `disposeAsk` before the settle; the engine's answer rides the world block. Returns how many the
+    engine answered. Never raises."""
+    n = 0
+    try:
+        from src.ooc_aside import is_aside_only
+        if not asks or is_aside_only(text):
+            return 0
+        for i, p in asks:
+            about = p["about"]
+            ids = [x for x in ((p.get("targets") or {}).get("ids") or []) if x in roster and x != about["subject"]]
+            if len(ids) != 1:
+                continue  # nobody, or several, asked by name: no one answer to decide
+            res = await engine.dispose_ask(ids[0], about["topic"], about["subject"], user=user, idempotency_key=(f"ask:{client_msg_id}:{i}" if client_msg_id else None))
+            if isinstance(res, dict) and res.get("outcome") == "answered":
+                n += 1
+                if about["topic"] == "whereabouts":
+                    _ASK_TOOK[user or "default"] = _msg_key(text)
+        if n:
+            try:
+                from src import orwell_sync_ledger as _led
+                _led.note_counter(user, "reading-ask-answered", n)
+            except Exception:  # failsoft-ok: telemetry only
+                pass
+    except Exception as exc:  # failsoft-ok: the turn goes on without an engine answer (the block carries none)
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("reading-dispose:ask-failed", exc, corrected="the narrator answers without an engine outcome", user=user)
+        except Exception:  # failsoft-ok: the recorder itself is down
+            logger.warning("[reading-dispose] ask failed (fail-soft): %s", type(exc).__name__)
+    return n
+
+
 async def dispose_privacy(proposals: Any, *, user: Optional[str], text: Any, client_msg_id: Optional[str] = None, engine: Any = None) -> bool:
     """ORW-1523: the player asked whoever walked in for some privacy. The engine asks them (each decides by who they are) and the narrator is told who left and who stayed. True when the engine answered."""
     asks = [p for p in (proposals if isinstance(proposals, list) else []) if isinstance(p, dict) and p.get("kind") == "ask-privacy"]
@@ -109,7 +167,7 @@ def _plain_walk(p: dict, dest: str) -> bool:
 
 
 #: The acts that change where the player is / who they are with. One message commits at most one of them.
-MOVEMENT_ACTS = frozenset({"moveTo", "escort", "search", "turnIn"})
+MOVEMENT_ACTS = frozenset({"moveTo", "escort", "search", "follow", "turnIn"})
 
 
 def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional[list]:
@@ -136,7 +194,10 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
             continue
         if kind == "move":
             if not room:
-                return None  # no place: the old parser
+                if not ids or ids[0] not in roster or t.get("roomOptions"):
+                    return None  # no place and nobody to follow: the old parser
+                acts.append(("follow", {"id": ids[0], "name": roster[ids[0]]}))  # ORW-1520: after them, to wherever the engine has them going
+                continue
             if ids:
                 if any(i not in roster for i in ids) or any(q is not p and not (isinstance(q, dict) and room != here and q.get("kind") in _SPEECH) for q in proposals):
                     return None  # someone not in the house, or a walk mixed with more than speech to another room: the old paths
@@ -341,6 +402,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
     """True when the reading owned this message's act (committed, or refused by the engine); False when the old paths must run."""
     try:
         _PROMISE_TOOK.pop(user or "default", None)  # ORW-1294: a new message ends last message's promise verdict, even when this one returns early
+        _ASK_TOOK.pop(user or "default", None)  # ORW-1293
         from src import reading_intents as ri
         ri.clear(user)  # ORW-1300: and its invite / call-over / wait verdict
         from src import reading_call as rc
@@ -371,6 +433,8 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         pm._ESCORT_DECLINED.pop(user or "", None)
         seen = ri.put(user, text, res.get("proposals"), roster=roster, here=here)  # ORW-1300
         await dispose_promises(res.get("proposals") or [], user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1294: a promise needs no move; it never blocks one
+        asks_first, asks_later = split_asks(res.get("proposals"))
+        answered = await dispose_asks(asks_first, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1293: like a promise, it needs no move
         alone_with = private_from(res.get("proposals") or [], roster=roster, here=here)
         if alone_with and here:
             ast = await engine.game_status(user=user)
@@ -388,6 +452,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
                 return True
         acts = acts_from(res.get("proposals") or [], roster=roster, here=here)
         if not acts:
+            answered += await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
             places = open_place(res.get("proposals"))
             if places:
                 return await _ask_which_place(places, proposals=res["proposals"], roster=roster, wa=wa, text=text, user=user, client_msg_id=client_msg_id, previous_reply=previous_reply, engine=engine)
@@ -405,7 +470,8 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
                 opend = ((ost or {}).get("pending") or {}) if isinstance(ost, dict) else {}
                 if not (isinstance(opend, dict) and (opend.get("kind") or "").strip()):
                     return await _record_other(rec, text=text, user=user, client_msg_id=client_msg_id, engine=engine, roster=roster)
-            if acts == [] and seen["called"] and not seen["invite_left"] and not any(isinstance(p, dict) and p.get("private") for p in res.get("proposals") or []):
+            only_asking = answered > 0 and all(isinstance(p, dict) and p.get("kind") in ("ask", "talk") and "wait" not in p for p in res.get("proposals") or [])  # ORW-1293: "where did they go?" walks nobody
+            if acts == [] and (only_asking or (seen["called"] and not seen["invite_left"] and not any(isinstance(p, dict) and p.get("private") for p in res.get("proposals") or []))):
                 # ORW-1300: a plain call-over: the player stays where they are, so no old slot may read these words as a walk of theirs; the engine's other text resolvers still run
                 extra = {"previous_reply": previous_reply} if previous_reply else {}
                 await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)
@@ -427,6 +493,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
                 pm.apply_escort(user, payload, client_msg_id)
                 if any(done[0] == "moveTo" for done in payload.get("done") or []):
                     at = a["room"]
+            await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
             ri.invite_disposed(user)
             for hid in pm.escort_declined_ids(user):
                 ri.refuse(user, hid)
@@ -436,6 +503,12 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
             except Exception:  # failsoft-ok: telemetry only
                 pass
             return True
+        if any(a[0] == "follow" for a in acts):
+            if isinstance(pend, dict) and (pend.get("kind") or "").strip():
+                return False  # a card decision is open: the card owns the turn
+            asked_by = state.get("openTalkAsk")
+            if isinstance(asked_by, dict) and isinstance(asked_by.get("from"), dict):  # ORW-1520: following the one who asked for a word is saying yes: their ask says where
+                acts = [("followInvite", {"id": a[1]["id"], "room": asked_by.get("room"), "source": "ask"}) if a[0] == "follow" and a[1]["id"] == str(asked_by["from"].get("id")) else a for a in acts]
         from src.agent_loop import _bedtime_board_allows, _season_room_names
         if any(a[0] == "turnIn" for a in acts) and not _bedtime_board_allows(status):
             acts = [a for a in acts if a[0] != "turnIn"]  # the board does not allow a night's sleep just now: the engine's own rule, not a pattern
@@ -445,6 +518,7 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         names = _season_room_names(user) or _ch.room_names_of(wa)
         await pm.commit_acts(acts, text=text, user=user, client_msg_id=client_msg_id, engine=engine, here=here, names=names, ctx={"roster": roster},
                              previous_reply=previous_reply, outcome="reading")
+        await dispose_asks(asks_later, user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)
         pm._DECIDED.add(user or "")  # the post-reply move belt never writes a second, different move over this verdict
         try:
             from src import orwell_sync_ledger as _led

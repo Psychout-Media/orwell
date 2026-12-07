@@ -78,13 +78,6 @@ DEFAULT_SETTINGS = {
     "act_first_enabled": True,
     # ORW-1011 C3: commit scene records and planned houseguest moves from a pre-reply plan (the belts stay as the fallback). ON by default (ORW-1242); the env flag ORWELL_COMMIT_FROM_PLAN=0 turns it off.
     "commit_from_plan_enabled": True,
-    # #1782 — the veto-ceremony DECIDE→COMMIT→VOICE micro-call pipeline.
-    # OFF by default; this is the runtime KILL-SWITCH so the pipeline can be disabled
-    # without a redeploy. OFF ⇒ the veto-ceremony handler runs exactly as today (no
-    # DECIDE micro-call dispatched), falling through to the existing NPC-veto-resolve
-    # or player-pending path, with zero behavior change.
-    # ships-off: ORW-1527 not built (#1782 placeholder: nothing reads this key); delete it or build the pipeline.
-    "act_commit_voice_veto_ceremony": False,
     # #764 - the animated background SOURCE behind the (pre-auth) login glass panel.
     # Cosmetic-only enum; the login page reads it via the PUBLIC GET
     # /api/auth/login-background. One of: gradient (default) | photo | particles | bundled.
@@ -103,13 +96,9 @@ DEFAULT_SETTINGS = {
     "login_particles_speed": 0.25,     # 0.05..1.2
     "login_particles_color": "",       # blank ⇒ default neutral white (client floor)
     "image_gen_enabled": True,
-    # #1936 (0070) — the off-screen society TEXTURE enrichment pays for up to MAX_SCENES_PER_TICK LLM calls
-    # per advance to voice hidden NPC-to-NPC scenes as prose that NO surface ever shows (the existing
-    # overhear/gossip pathways carry the engine's deterministic templates). OFF until the prose is routed
-    # into a player-visible surface (audit 2026-10-25 Tier 1 #10, option (b)). Presentation-only: no balance
-    # or game-state effect either way.
-    # ships-off: ORW-1526 the voiced prose reaching a player-visible surface.
-    "offscreen_texture_enrichment": False,
+    # 0070 / ORW-1526 — how an overheard off-screen scene SOUNDED: a model writes short nameless sound lines (four
+    # calls a season) that the engine attaches to real overhears. Presentation only: no outcome changes either way.
+    "offscreen_texture_enrichment": True,
     # OOB default image model (ORW-362, Kevin 2026-11-14): OpenAI GPT Image 2.6 Sunburst via OpenRouter's
     # Image API (POST /api/v1/images; see orwell_portraits._generate_via_openrouter_images). If that call
     # fails, the one portrait falls back to google/gemini-3.1-flash-image on /chat/completions. Rollback:

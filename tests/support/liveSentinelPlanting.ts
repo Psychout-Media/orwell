@@ -184,6 +184,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "callInFavor": return { npcId: npc(1) };
     case "askToTalkAlone": return { npcId: npc(1) }; // ORW-727b: an outcome and a room only
     case "askForPrivacy": return {}; // ORW-1523: who left and who stayed only
+    case "disposeAsk": return { npcId: npc(1), topic: "secret", subject: npc(2) }; // ORW-1293: a receipt (outcome code) only
     case "disposePromise": return { what: "no-nominate", to: [npc(1)] }; // ORW-1294: a receipt (outcome code, kind, the names in earshot); the promise it records is the engine's own
     // 0129 slice 3: a juror id (the engine returns null while no jury exists; the per-beat sweep below asks every REAL juror).
     case "askJuror": return { jurorId: npc(1) };
@@ -250,7 +251,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     // 0070: the FE texture write-back addresses a planted HIDDEN off-screen event by id and writes
     // voiced prose — content-only. Point it at the real sentinel-bearing hidden event so the sweep
     // exercises the live write path; its result is a bare {ok} status that never echoes hidden content.
-    case "recordOffscreenSceneTexture": return { eventId: `b42:hidden:${seed}`, content: "voiced off-screen prose" };
+    case "recordOffscreenSceneTexture": return { tone: "hushed", lines: ["two low voices, quickly hushed.", "a long whisper and a tight reply.", "murmuring that never quite carries."] };
     // #1400: the FE competition-fiction write-back — presentation-only flavor over the fixed roll. Valid
     // shape so the arg-guard passes; an empty eliminations is rejected (no comp match), and the result is
     // a bare {accepted, reason} status that never echoes hidden content. `competitionStagingView` (the

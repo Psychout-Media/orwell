@@ -5302,6 +5302,12 @@ async def do_create_character(
         # cast is ready. Only the watch's own expiry is the LOUD "house entry refused" failure.
         try:
             _started = isinstance(res, dict) and res.get("started") and not res.get("createRefused")
+            if _started:  # 0070 / ORW-1526: write the overheard sound lines before the first overhear can happen
+                try:
+                    from src import orwell_offscreen_texture
+                    orwell_offscreen_texture.kickoff_enrich(owner)
+                except Exception:  # pragma: no cover - failsoft-ok: augmentation must never affect game start
+                    pass
             if _started:  # ORW-970: the durable season-start checklist (a fresh record per genuine start; the steps below report into it)
                 from src import orwell_season_checklist
                 orwell_season_checklist.begin_season(owner, hold=bool(_gate_on))
@@ -5595,9 +5601,8 @@ async def do_advance_game(content: str, owner: Optional[str] = None) -> Dict:
         except Exception:
             pass
         orwell_engine.remember_pending(res, user=owner)  # D3/E66: the card survives a reload
-        # 0070: an advance runs the bounded off-screen tick, which may record new HIDDEN NPC-to-NPC
-        # scenes. Fire-and-forget their FE-driven prose enrichment — best-effort, never blocks the
-        # advance, and a silent no-op when no utility model resolves (the deterministic template stands).
+        # 0070 / ORW-1526: fire-and-forget any sound lines the engine still wants (a season that missed
+        # them at its start). Best-effort, never blocks the advance; a no-op once they are written.
         try:
             from src import orwell_offscreen_texture
             orwell_offscreen_texture.kickoff_enrich(owner)

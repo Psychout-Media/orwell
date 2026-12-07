@@ -441,6 +441,8 @@ export function rollOverhears(deps: {
   sceneZone?: Zone;
   /** ORW-579: what a listener could actually hear (built from the act, never from the engine's motive label). When given, it IS the fragment (a prefix of the line cut before the label); absent = the player's own words, sliced as before. */
   heard?: string;
+  /** ORW-1526: how the scene sounded, kept on the overhearer's fact. Absent = none. Draws nothing. */
+  sounded?: string;
   zoneOf?: (id: EntityId) => Zone | undefined;
 }): EntityId[] {
   const listeners: EntityId[] = [];
@@ -466,11 +468,11 @@ export function rollOverhears(deps: {
  * The one overheard item. Partial by DESIGN and by construction: the overhearer catches a strict fragment (never the whole line), so a hidden scene's full content can never reach anyone verbatim through a wall —
  * the orchestrator's vault-leak checkpoint (a full-content substring sweep) stays strict and green. Draws nothing (ORW-1523: also used for the houseguest who stays by the door of a private talk).
  */
-export function surfaceOverheard(who: EntityId, deps: { eventId: string; content: string; heard?: string; knowledge: KnowledgeService }): void {
+export function surfaceOverheard(who: EntityId, deps: { eventId: string; content: string; heard?: string; sounded?: string; knowledge: KnowledgeService }): void {
   const caught = deps.heard ?? deps.content.slice(0, Math.max(1, Math.floor(deps.content.length * PRESENCE.overhearFraction)));
   deps.knowledge.surfaceInformationTo(
     who,
-    { content: `(overheard, muffled) ${caught}…`, confidence: PRESENCE.overhearConfidence },
+    { content: `(overheard, muffled) ${caught}…`, confidence: PRESENCE.overhearConfidence, ...(deps.sounded !== undefined ? { sounded: deps.sounded } : {}) },
     `overheard:${deps.eventId}`,
   );
 }

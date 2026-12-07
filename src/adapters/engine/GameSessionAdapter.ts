@@ -85,7 +85,7 @@ import type { Habit } from "../../engine/houseLifeConstants";
 import { HOUSE_LIFE, ROOM_LIFE } from "../../engine/houseLifeConstants";
 import { REASONS } from "../../engine/agendaConstants";
 import { askRoll } from "../../engine/askAround";
-import { whereaboutsAnswer } from "../../engine/askAnswer";
+import { secretAskAnswer, whereaboutsAnswer, type WhereaboutsAnswer } from "../../engine/askAnswer";
 import { noteToldLead, resolveToldLeads, recentWrongLeads } from "../../engine/toldLeads";
 import { heldApproachReaction, heldSheetOf } from "../../engine/heldApproach";
 import { allowedHeldVoicing, chooseHeldVoicing, heldUrgency, heldVoicingSheet, type HeldVoicing } from "../../engine/heldVoicing";
@@ -115,7 +115,7 @@ import { ACCUSE, hitReaction, sourChance } from "../../engine/accuseConstants";
 import { DEAL_NOMS } from "../../engine/dealNomConstants";
 import { proposeNpcDeals, planAwareDealPush, type PairBondRead } from "../../engine/npcDeals";
 import { decideDodge, dodgeStakes, type DodgeFact } from "../../engine/dodging";
-import { confideToDisclosure, confideRisk, dripToDisclosure, routeConfide, routeDisclosureFull, type DisclosureEvent } from "../../engine/disclosureRoute";
+import { confideToDisclosure, confideRisk, disclosureInputOf, dripToDisclosure, routeConfide, routeDisclosureFull, type DisclosureEvent } from "../../engine/disclosureRoute";
 import { beatShare, endgamePush, endgameFakeLean, isEndgame } from "../../engine/endgameTrust";
 import { heirOf, partnerReaction, debtorRelief } from "../../engine/evictedTake";
 import { AssuranceLedger, type Assurance, assuranceKeepWeight, decideKeep, assurancePull, pullVerdict, assuranceTermScale, ASSURANCE, npcAssuranceSincerity, isRumoredBreak, declaredStance, pullKeeps, type DeclaredStance } from "../../engine/assurances";
@@ -169,7 +169,7 @@ import type { PlayerSaid, PlayerDid } from "../../engine/production";
 import { DIARY_CALLS, decideDiaryCall, awayHours, seenOf, callEventText, backEventText, playerVisitText, producerRegisterWords, type DiaryCallsState, type DiaryCallView } from "../../engine/diaryCalls";
 import { buildHouseStories } from "../../engine/houseStory";
 import type { StatedReasonView } from "../../ports/GameSession";
-import type { AskToTalkAloneReq, AskToTalkAloneResult, AskForPrivacyReq, AskForPrivacyResult,DisposePromiseReq, DisposePromiseResult } from "../../ports/GameSession";
+import type { AskToTalkAloneReq, AskToTalkAloneResult, AskForPrivacyReq, AskForPrivacyResult,AskTopic, DisposeAskReq, DisposeAskResult, DisposePromiseReq, DisposePromiseResult } from "../../ports/GameSession";
 import { TALK_ALONE, decideTalkAlone, talkAloneRoom } from "../../engine/talkAlone";
 import { TALK_WALK_IN, candorOf, nosinessOf, partnerAsksForPrivacy, privacyAnswer, talkDriftChance } from "../../engine/talkWalkIn";
 import { tetherHolds, type TetherMark } from "../../engine/conversationTether";
@@ -320,7 +320,7 @@ import type { CompEffort } from "../../engine/liveSeason";
 import { ToldLedger } from "../../engine/heldFacts";
 import { producerReadPrompt, type ExchangeAccounting } from "../../engine/producerRead";
 import { buildShowBrief, upcomingLine } from "../../engine/showBrief";
-import { buildWorldBlock, renderWorldBlock } from "../../engine/worldBlock";
+import { buildWorldBlock, renderWorldBlock, type WorldBlockAnswer } from "../../engine/worldBlock";
 import { doingNowSection, doingNowOf, DOING_NOW_MAX_LINES } from "../../engine/routineNow";
 import { isKnownRoom, roomCanonEntries, roomCanonProposal, canonBriefSection, saidByThose } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
@@ -437,6 +437,8 @@ import type { CastGenesisProposal, SeasonBrief, GenesisContext } from "../../eng
 import { surfaceSeededTies } from "../../engine/seededTieSurfacing";
 import type { SurfacedTie } from "../../engine/seededTieSurfacing";
 import { overhearTieReveal } from "../../engine/tieReveal";
+import { HEARD_TONES, SOUND, TONE_BRIEF, isHeardTone, validSoundLine, type HeardScene, type SoundBank } from "../../engine/overheardSound";
+import { heardTone } from "../../engine/houseLife";
 import type { TieRevealEvent } from "../../engine/tieReveal";
 import { TIE_REVEAL } from "../../engine/tieRevealConstants";
 import { isMateriallyDistorted } from "../../engine/beliefReliability";
@@ -1514,7 +1516,7 @@ export class GameSessionAdapter implements GameSession {
   private hearersOf(wa: { present: ReadonlyArray<{ id: unknown; outOfEarshot?: boolean }> }): string[] { return wa.present.filter((x) => !x.outOfEarshot).map((x) => x.id as string); }
   /** The join this turn did, for the narrator's one fixed item (rule F). Memory-only. */
   private zoneJoinSeen: { turn: number; moved: "player" | "houseguest" | "none"; zone: string; how?: "group" | "one" | "drift"; who?: EntityId; refused?: "asleep" } | null = null;
-  joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string }): JoinAnswer {
+  joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string; approach?: string }): JoinAnswer {
     const id = String(req.messageId);
     this.zoneOptTurn = this.playerTurnNo; // the web tier asked for it on this message
     const seen = this.joinedMessages.get(id);
@@ -1532,10 +1534,11 @@ export class GameSessionAdapter implements GameSession {
     const phrase = typeof req.text === "string" && req.text.trim() !== "" ? parsePlayerPersonIntent(zoneApproachText(req.text), room, this.themedAliases()) : null;
     const approachId = phrase ? matchHouseguestName(phrase, occupants.map((o) => ({ ...o, name: this.nameOf(o.id as EntityId) })))?.id : undefined;
     const known = new Set(occupants.map((o) => o.id));
+    const goesTo = req.approach !== undefined && known.has(String(req.approach)) ? String(req.approach) : approachId; // ORW-1520: the reading's own id wins over the words
     const d = decideZoneJoin({
       playerZone: this.seatedZone(me, room) ?? zonesFor(room)[0]!,
       occupants,
-      ...(approachId ? { approach: approachId } : {}),
+      ...(goesTo ? { approach: goesTo } : {}),
       ...(req.callOver?.length ? { callOver: req.callOver.map(String).filter((x) => known.has(x)) } : {}),
       ...(req.addressed && known.has(String(req.addressed)) ? { addressed: String(req.addressed) } : {}),
       lastPartners: [...(this.convoPartners?.ids ?? [])],
@@ -1588,8 +1591,11 @@ export class GameSessionAdapter implements GameSession {
 
   /** S9 (TC-2.10): a called houseguest's summons that has not been applied yet: `due: "this"` arrives at this message's settle, `"next"` (on the way) at the next one. Memory-only. */
   private summonPending: Array<{ id: EntityId; messageId: string; due: "this" | "next"; turn: number; readyAtMinute?: number }> = [];
-  /** S9: the answers given (the last two), one per message; the world block reads the latest through `summonAnswerFor`. */
+  /** S9: the answers given, one per houseguest called (ORW-1520), for the last two messages; the world block reads them through `summonAnswersFor`. */
   private summonAnswers: Array<{ messageId: string; id: EntityId; outcome: SummonOutcome }> = [];
+  /** ORW-1293: the answers given to the player's questions, per message (memory-only like the summons answers; the world block reads its own message's), and the one secret answer each beat gives. */
+  private askAnswers: Array<{ messageId: string; key: string; answer: WorldBlockAnswer }> = [];
+  private askBeatAnswers = new Map<string, WorldBlockAnswer>();
   /** S9: where the player WATCHED a houseguest step out of their own room into the next one (the player's room at that time, the turn it happened): the only lead a declined call may repeat. */
   private watchedLeaves = new Map<EntityId, { to: Room; from: Room; turn: number }>();
   /** S3 (TC-2.5): the latest engine moves with their reason category and public cue (memory-only, bounded; recorded only while a world-first message is open, so a game without the setting keeps no log). */
@@ -2060,11 +2066,15 @@ export class GameSessionAdapter implements GameSession {
   private retractSummons(id: EntityId): void {
     const msg = this.worldFirstTurn;
     if (msg === null) return; // a message that did not opt in carries no world block
-    const own = this.summonAnswers.find((a) => a.messageId === msg);
-    if (own && own.id !== id) { console.warn("[world-first] summons retraction not told: this message has its own answer"); return; }
     const outcome: SummonOutcome = { outcome: "not-coming", cue: SUMMON_CUES.notAfterAll };
-    this.summonAnswers = [...this.summonAnswers.filter((a) => a.messageId !== msg), { messageId: msg, id, outcome }].slice(-2);
+    this.keepSummonAnswer({ messageId: msg, id, outcome });
     console.warn("[world-first] summon retracted: the promised arrival failed");
+  }
+  /** ORW-1520: one answer per (message, houseguest); only the last two messages' are kept. */
+  private keepSummonAnswer(answer: GameSessionAdapter["summonAnswers"][number]): void {
+    const all = [...this.summonAnswers.filter((a) => a.messageId !== answer.messageId || a.id !== answer.id), answer];
+    const recent = new Set([...new Set(all.map((a) => a.messageId))].slice(-2));
+    this.summonAnswers = all.filter((a) => recent.has(a.messageId));
   }
   /** S9: a houseguest with a summons that has not been applied: an idle engine move of theirs waits. */
   private summonHeld(id: EntityId): boolean { return this.summonPending.some((p) => p.id === id && this.playerTurnNo - p.turn <= SUMMON_HOLD_TURNS) || this.deferredRoomMoves.some((d) => d.id === id && d.promised === true && d.age !== undefined); }
@@ -2094,8 +2104,8 @@ export class GameSessionAdapter implements GameSession {
   summonHouseguest(req: { id: EntityId; messageId: string }): SummonOutcome | null {
     const id = String(req.id) as EntityId, msg = String(req.messageId);
     if (!this.house || !this.live || !this.presence || this.live.playedGame !== true) return null;
-    const prior = this.summonAnswers.find((a) => a.messageId === msg);
-    if (prior) return prior.id === id ? { ...prior.outcome, ...(prior.outcome.lead ? { lead: { ...prior.outcome.lead } } : {}) } : null;
+    const prior = this.summonAnswers.find((a) => a.messageId === msg && a.id === id);
+    if (prior) return { ...prior.outcome, ...(prior.outcome.lead ? { lead: { ...prior.outcome.lead } } : {}) };
     if (this.worldFirstTurn !== msg) return null;
     const me = this.house.player.id;
     const mine = this.presence.get(me), theirs = this.presence.get(id);
@@ -2118,7 +2128,7 @@ export class GameSessionAdapter implements GameSession {
     if (verdict.outcome === "not-coming") this.deferredRoomMoves = this.deferredRoomMoves.filter((d) => !(d.id === id && d.promised === true)); // ORW-1519: a held earlier call must not arrive after this answer
     const calledAt = this.inGameAbsHour();
     if (verdict.outcome !== "not-coming") { this.summonPending.push({ id, messageId: msg, due: verdict.outcome === "comes" ? "this" : "next", turn: this.playerTurnNo, ...(calledAt !== undefined ? { readyAtMinute: Math.round(calledAt * 60) + walkMinutes(theirs, mine) } : {}) }); delete this.live.talkHold?.joined?.[id]; } // ORW-1523: called by the player, they are no longer giving the talk room
-    this.summonAnswers = [...this.summonAnswers, { messageId: msg, id, outcome: out }].slice(-2);
+    this.keepSummonAnswer({ messageId: msg, id, outcome: out });
     console.warn(`[world-first] summon outcome=${out.outcome} lead=${out.lead ? 1 : 0}`); // measured for S11: the outcome split (counts only)
     return { ...out, ...(out.lead ? { lead: { ...out.lead } } : {}) };
   }
@@ -2132,8 +2142,12 @@ export class GameSessionAdapter implements GameSession {
   }
   /** S9: the answer to the player's call in `messageId`, in the shape the world block's `summon` field takes (slice S6): name, outcome, the public cue, and the lead as a short phrase. Null when there was none. */
   summonAnswerFor(messageId: string): { name: string; outcome: SummonOutcome["outcome"]; cue: string; lead?: string } | null {
-    const a = this.summonAnswers.find((x) => x.messageId === String(messageId));
-    return a ? { name: this.nameOf(a.id), outcome: a.outcome.outcome, cue: a.outcome.cue, ...(a.outcome.lead ? { lead: `last seen heading for ${a.outcome.lead.roomName}` } : {}) } : null;
+    return this.summonAnswersFor(messageId)[0] ?? null;
+  }
+  /** ORW-1520: every answer to the player's calls in `messageId`, in the order called. */
+  summonAnswersFor(messageId: string): Array<{ name: string; outcome: SummonOutcome["outcome"]; cue: string; lead?: string }> {
+    return this.summonAnswers.filter((x) => x.messageId === String(messageId))
+      .map((a) => ({ name: this.nameOf(a.id), outcome: a.outcome.outcome, cue: a.outcome.cue, ...(a.outcome.lead ? { lead: `last seen heading for ${a.outcome.lead.roomName}` } : {}) }));
   }
   /** The picture of the house as of now, ids and public words only. */
   private buildSnapshot(messageId: string, mustVoice: TurnFactsView["mustVoice"]): TurnFactsView {
@@ -4284,6 +4298,8 @@ export class GameSessionAdapter implements GameSession {
    * Persisted (serialized to/from `SessionCore.textureOverrides`). Absent on pre-0070 saves.
    */
   private textureOverrides: Map<string, string> = new Map();
+  /** 0070 / ORW-1526: written overheard sound lines per tone (see `overheardSound`). Persisted. */
+  private soundBank: SoundBank = {};
   /**
    * Showrunner memory (K4 §2.5) — the canon ledger (the pure `src/engine/canonLedger.ts`): details the narration
    * established on screen, each with its provenance. Persisted in `SessionCore.canon`; empty, and absent from the
@@ -4296,12 +4312,6 @@ export class GameSessionAdapter implements GameSession {
    * set, nothing may write canon (the write-back must refuse), so the stored copy stays the complete one.
    */
   private canonAsLoaded: PersistedCanon | undefined;
-  /**
-   * 0070 — the event ids of the off-screen scenes recorded in the most recent tick, in order.
-   * Used by `getOffscreenSceneSkeletons` to return a Vault-free summary. TRANSIENT (not persisted —
-   * refreshed on each tick, empty between ticks). The event store remains the source of truth.
-   */
-  private lastTickOffscreenIds: string[] = [];
 
   // ─── PREMIERE meet-everyone tracker (feature #380 follow-on) — NEW BLOCK ─────────────────────────
   /**
@@ -5161,7 +5171,7 @@ export class GameSessionAdapter implements GameSession {
    */
   private playerKnowledgeReader?: () => ReadonlyArray<{
     id: string; content: string; subject?: EntityId; factId?: string; pathway?: string;
-    distortion?: number; confidence?: number; hops?: number;
+    distortion?: number; confidence?: number; hops?: number; sounded?: string;
   }>;
   /**
    * 0093/0099 — surface a fact INTO another houseguest's (or the house's) knowledge through the in-game
@@ -7490,6 +7500,7 @@ export class GameSessionAdapter implements GameSession {
       // byte-identical (0030). Absent when no texture has been written back (pre-0070 saves).
       ...(this.textureOverrides.size > 0
         ? { textureOverrides: Object.fromEntries(this.textureOverrides) } : {}),
+      ...(Object.keys(this.soundBank).length > 0 ? { soundBank: { ...this.soundBank } } : {}),
       // Showrunner memory (K4 §2.5) — the canon ledger. Absent while nothing is recorded (byte-identical saves); a
       // ledger that could not be fully read on load is saved back exactly as it was loaded (never thinned).
       ...(this.canonAsLoaded !== undefined
@@ -7917,6 +7928,7 @@ export class GameSessionAdapter implements GameSession {
     // 0070 — restore the prose texture layer (persisted so voiced scenes survive a restart byte-identical).
     // Absent on pre-0070 saves ⇒ empty (the deterministic template content simply stands, no regression).
     this.textureOverrides = core.textureOverrides ? new Map(Object.entries(core.textureOverrides)) : new Map();
+    this.soundBank = { ...(core.soundBank ?? {}) };
     // Showrunner memory (K4 §2.5) — restore the canon ledger (absent on a pre-ledger save ⇒ empty). A ledger that
     // fails the shape check keeps its readable entries live and is saved back exactly as loaded, and the problems
     // are reported (codes and ids only, never a recorded word).
@@ -7934,13 +7946,11 @@ export class GameSessionAdapter implements GameSession {
     if (ol.problems > 0) console.warn(`[orwell] open ledger loaded with ${ol.problems} problem(s), kept exactly as saved`); // counts only, never a recorded word
     // ORW-510: restore the narration-use record (absent on an older save => empty; a malformed one is bounded or emptied, never thrown on).
     this.narrationUse = restoreNarrationUse(core.narrationUse);
-    // lastTickOffscreenIds is TRANSIENT (never persisted) — starts empty on every restore; the FE
-    // re-fans-out on the next off-screen tick.
-    this.lastTickOffscreenIds = [];
     // ORW-247: the ceremony hold is memory-only. A save taken mid-ceremony has the player seated in the ceremony room on the player-facing map while the base still holds the room they really
     // had; rebuild the hold from that so a resumed tick keeps the base exactly as uninterrupted play would.
     this.ceremonyHeld = null; this.ceremonyBasePlayerRoom = null;
     this.ceremonyBeat = null; // memory-only: a restore into a live adapter must not read the previous game's scene
+    this.askAnswers = []; this.askBeatAnswers.clear();
     this.worldFirstTurn = null; this.frozen = null; this.shownHere = new Set(); this.shownRoom = undefined; this.facts = []; this.deferredRoomMoves = []; this.deferredStats = { queued: 0, fired: 0, retried: 0, expired: 0, dropped: 0, droppedByReason: {}, waitMinutesTotal: 0, waitMinutesMax: 0, presenceMismatches: 0 }; this.pendingProduction = []; this.hohRoomShow = null; this.settledViews = []; this.summonPending = []; this.summonAnswers = []; this.watchedLeaves = new Map(); this.worldFirstMinutes = 0; // ORW-1247 S1: the world-first memory belongs to the game that was running
     { // S4: the step's counters and, for an opted-in turn in progress, the per-turn memory come back from the save. Tolerant: every field defaults, a key without a turn marker means no opted-in turn in progress, unknown fields are ignored.
       const wf = core.worldFirst;
@@ -9932,13 +9942,31 @@ export class GameSessionAdapter implements GameSession {
     if (replay.hit) return replay.value;
     this.guardBeatSeq(req.expectedBeatSeq);
     if (!this.house || !this.presence) return null;
-    const res = this.walkSearch(String(req.name ?? ""), req.maxLegs);
+    const res = this.walkSearch(String(req.name ?? ""), req.maxLegs, req.follow === true);
     if (res === null) return null;
     const out: SearchForHouseguestResult = { search: res, whereabouts: this.whereabouts(), beatSeq: this.beatSeqNow() };
     return idemKey ? this.rememberFoldIdempotent(idemKey, out) : out;
   }
 
-  private walkSearch(phrase: string, maxLegsIn?: number): HouseSearchWalk | null {
+  /**
+   * ORW-1520: where the player who FOLLOWS `id` out of `from` heads first. In the same room with a step out the player has been told is coming: that step happens now. Gone next door in front of the player this turn or last:
+   * that room. Otherwise undefined, and the ordinary search finds them where they are. Nothing the player could not know is read.
+   */
+  private followLead(id: EntityId, from: Room): Room | undefined {
+    if (this.presence!.get(id) !== from) {
+      const w = this.watchedLeaves.get(id);
+      return w && w.from === from && this.playerTurnNo - w.turn <= 1 ? w.to : undefined;
+    }
+    const d = this.deferredRoomMoves.find((x) => x.id === id && x.from === from && x.to !== from);
+    if (!d) return undefined;
+    this.deferredRoomMoves = this.deferredRoomMoves.filter((x) => x !== d);
+    this.recordRoomMove(id, from, d.to, d.cause.category, kindForSource(d.cause.source));
+    this.applyNpcMove(id, d.to, false, d.bare === true);
+    this.deferredStats.fired++;
+    return d.to;
+  }
+
+  private walkSearch(phrase: string, maxLegsIn?: number, follow = false): HouseSearchWalk | null {
     const house = this.house!;
     const me = house.player.id;
     const live = this.live;
@@ -9954,7 +9982,9 @@ export class GameSessionAdapter implements GameSession {
       return walk;
     };
     if (target === null) return null; // not a houseguest: nothing to search for
-    if (this.houseEventInSession()) return finish("pinned", `the whole house is gathered for the event; the player stays with everyone, so there is no walking the house for ${target.name} now`, target);
+    const beside = follow && this.presence!.get(target.id) === startRoom; // ORW-1520: going over to someone in the same room is no walk through the house
+    if (this.houseEventInSession() && !beside) return finish("pinned", `the whole house is gathered for the event; the player stays with everyone, so there is no walking the house for ${target.name} now`, target);
+    const lead = follow && !this.houseEventInSession() ? this.followLead(target.id, startRoom) : undefined;
     const clockRuns = this.perConversationClockEnabled && this.timeOfDayEnabled && !!live && live.timeOfDay !== undefined && live.nightDepth !== undefined;
     const legHours = WALK_MINUTES_PER_ROOM / 60; // ORW-1280: a leg is one room walked
     const maxLegs = typeof maxLegsIn === "number" && Number.isFinite(maxLegsIn) && maxLegsIn >= 1 ? Math.floor(maxLegsIn) : Infinity;
@@ -9979,7 +10009,7 @@ export class GameSessionAdapter implements GameSession {
         return finish("found", base.legs.length === 0 ? `${target.name} is right here` : `found ${target.name} in the ${this.roomName(me0)}`, target);
       }
       // ORW-1135: the houseguest's own bed is in this very room: nothing to walk to. They are simply not here now (out of it, awake), so the narrator says that and invents no tour of the house.
-      const targetBed = base.legs.length === 0 ? live?.beds?.owner[target.id] : undefined;
+      const targetBed = base.legs.length === 0 && !follow ? live?.beds?.owner[target.id] : undefined; // ORW-1520: a follower goes after them, whatever room their bed is in
       if (targetBed && roomOfBed(targetBed) === me0) return finish("stopped", `${target.name}'s bed is in this room and ${target.name} is not in it right now: no walk was run; say they are not here at the moment and invent no search of the house`, target);
       if (xRoom === "diary-room") return finish("closed-room", `${target.name} is in the Diary Room, a door the player cannot go through; the search ends here, and the player cannot follow`, target);
       if (xRoom !== undefined && closedFor(xRoom)) return finish("closed-room", `${target.name} is behind the closed door of the ${this.roomName(xRoom)}, which is not open to the player; the search ends here`, target);
@@ -9990,7 +10020,8 @@ export class GameSessionAdapter implements GameSession {
       // choose the goal room: what the player can SEE, then their own record (a recorded sighting or a tip), then the nearest room not yet looked in
       const view = this.houseSearchView(me, me0, false, target.name).houseguests.find((e) => e.id === target.id);
       let goal: Room | null = null;
-      if (view?.room !== undefined && (view.status === "awake" || view.status === "asleep") && !spent.has(view.room as Room)) { goal = view.room as Room; why = "in-view"; }
+      if (lead !== undefined && lead !== me0 && !spent.has(lead)) { goal = lead; why = "sighting"; }
+      else if (view?.room !== undefined && (view.status === "awake" || view.status === "asleep") && !spent.has(view.room as Room)) { goal = view.room as Room; why = "in-view"; }
       else if (view?.room !== undefined && (view.status === "lead" || view.status === "told") && !spent.has(view.room as Room) && view.room !== me0 && !closedFor(view.room as Room)) { goal = view.room as Room; why = view.status === "told" ? "tip" : "sighting"; }
       if (goal === null) {
         const open = WALKABLE_ROOMS.filter((r) => r !== me0 && !closedFor(r));
@@ -11664,6 +11695,117 @@ export class GameSessionAdapter implements GameSession {
     return "open";
   }
 
+  private sightingAge(r: { tick: number; day: number; part: string }): string {
+    return r.day === (this.live?.dayNumber ?? 1) ? (this.presenceTickCount - r.tick <= 1 ? "a moment ago" : r.part ? `around the ${r.part}` : "earlier today") : `on day ${r.day}`;
+  }
+  /**
+   * ORW-475 / ORW-1293: where `v` SAYS `subject` is, from their own record only (tells, dodges or misleads by their sheet; no record, no idea). The roll is keyed per (asked, subject, day, part of day), so asking
+   * twice, or asking after the house search, gets the same answer. A named room is kept as a lead (0197), with - engine-only - the truth and whether it was meant to mislead.
+   */
+  private whereaboutsFrom(v: EntityId, subject: EntityId, me: EntityId, myRoom: Room): WhereaboutsAnswer<Room> {
+    const rec = this.npcSightings?.get(v)?.get(subject);
+    const character = this.agendaCharacterOf(v);
+    const candor = Math.max(0, Math.min(1, (REASONS.candorByArchetype[character?.archetype ?? ""] ?? 0.5) + (REASONS.candorByStyle[character?.strategyStyle ?? ""] ?? 0)));
+    const key = hashSeed(`${this.gameSeed ?? ""}:ask:${v}:${subject}:${this.live?.dayNumber ?? 1}:${this.live?.timeOfDay ?? ""}`);
+    const truth = this.presence?.get(subject);
+    const answer = whereaboutsAnswer<Room>({
+      ...(rec ? { sighting: { room: rec.room, ...(rec.heading ? { heading: true } : {}) } } : {}),
+      sheet: { candor, affinityToPlayer: this.rel.edge(v, me).affinity, affinityToSubject: this.rel.edge(v, subject).affinity },
+      roll: askRoll(key),
+      misleadRooms: WALKABLE_ROOMS.filter((r) => r !== rec?.room && r !== truth && r !== myRoom),
+      roomRoll: askRoll(hashSeed(`${key}:room`)),
+    });
+    // 0197 / ORW-631: keep the lead (played games, flag on). Idempotent per speaker, subject and part of day.
+    if (answer.kind === "room" && this.catchMisdirectionEnabled && this.live?.playedGame === true) {
+      const day = this.live.dayNumber ?? 1;
+      const part = this.live.timeOfDay ?? "";
+      noteToldLead((this.live.toldLeads ??= []), { key: `${v}|${subject}|${day}|${part}`, speaker: v, subject, toldRoom: answer.room, ...(truth !== undefined ? { truthRoom: truth } : {}), misled: answer.mode === "lie", tick: this.presenceTickCount, day, part });
+    }
+    return answer;
+  }
+
+  /**
+   * ORW-1293 (TC-3.5): the player's question to a houseguest, answered by the engine before the story is written. Whereabouts come from that houseguest's own sightings; a secret about a third houseguest only from
+   * what the asked one has witnessed or been told (the subject's own sheet is never read, so a houseguest who does not know a thing can never return it). What is said goes into this message's world block; a
+   * thing they tell is recorded as the player's knowledge through the told-by pathway. A question about their OWN secret stays with `confide` (ORW-1541).
+   */
+  disposeAsk(req: DisposeAskReq): DisposeAskResult | null {
+    const idemKey = this.foldLedgerKey("disposeAsk", req.idempotencyKey);
+    const replay = this.foldReplay<DisposeAskResult | null>(idemKey);
+    if (replay.hit) return replay.value;
+    this.guardBeatSeq(req.expectedBeatSeq);
+    const msg = this.worldFirstTurn;
+    if (!this.house || !this.live || !this.presence || this.live.playedGame !== true || msg === null) return null;
+    const finish = (r: DisposeAskResult): DisposeAskResult => { r.beatSeq = this.beatSeqNow(); return idemKey ? this.rememberFoldIdempotent(idemKey, r) : r; };
+    const refuse = (reason: NonNullable<DisposeAskResult["reason"]>): DisposeAskResult => finish({ outcome: "refused", reason });
+    const { npcId, subject } = req;
+    const topic: AskTopic = req.topic;
+    if ((topic !== "whereabouts" && topic !== "secret") || typeof npcId !== "string" || typeof subject !== "string" || subject === PLAYER) return refuse("malformed");
+    if (subject === npcId) return refuse(topic === "secret" ? "own-secret" : "malformed");
+    if (!this.isActiveNpc(npcId) || !this.isActiveNpc(subject)) return refuse("not-in-play");
+    const wa = this.whereabouts();
+    const mine = this.presence.get(PLAYER);
+    if (!wa || mine === undefined || !this.hearersOf(wa).includes(npcId)) return refuse("not-here");
+    const awake = this.awakeNow();
+    if (awake && !awake.has(npcId)) return refuse("asleep");
+    const key = `${msg}|${npcId}|${topic}|${subject}`;
+    if (this.askAnswers.some((a) => a.key === key)) return finish({ outcome: "answered" });
+    const base = { name: this.nameOf(npcId), about: this.nameOf(subject), topic };
+    let answer: WorldBlockAnswer;
+    let wrote = false;
+    if (topic === "whereabouts") {
+      const theirs = this.presence.get(subject);
+      if (this.houseEventInSession() || (theirs !== undefined && (theirs === mine || areVisible(mine, theirs)) && !this.notInHouseNow()?.has(subject))) return refuse("in-view"); // the player can see them
+      const rec = this.npcSightings?.get(npcId)?.get(subject);
+      const leads = this.live.toldLeads?.length ?? 0;
+      const a = this.whereaboutsFrom(npcId, subject, PLAYER, mine);
+      wrote = (this.live.toldLeads?.length ?? 0) !== leads;
+      answer = a.kind === "room" ? { ...base, says: "room", room: this.roomRefOf(a.room), heading: a.heading, when: this.sightingAge(rec!) } : a.kind === "dodge" ? { ...base, says: "dodge" } : { ...base, says: "no-idea" };
+    } else {
+      const beat = `${npcId}:${subject}:${this.week}:${this.phase}`;
+      const again = this.askBeatAnswers.get(beat); // one beat, one decision: pressing twice gets the same answer
+      if (again) answer = again;
+      else {
+        ({ answer, wrote } = this.secretAnswerFrom(npcId, subject, beat, base));
+        this.askBeatAnswers.set(beat, answer);
+      }
+    }
+    this.askAnswers = [...this.askAnswers, { messageId: msg, key, answer }].slice(-8);
+    if (wrote) this.persist();
+    return finish({ outcome: "answered" });
+  }
+
+  /** ORW-1293: what `npcId` says about `subject`'s business: the holder's choice (`disclosure.ts`) over what they themselves hold. */
+  private secretAnswerFrom(npcId: EntityId, subject: EntityId, beat: string, base: Pick<WorldBlockAnswer, "name" | "about" | "topic">): { answer: WorldBlockAnswer; wrote: boolean } {
+    const none = { answer: { ...base, says: "no-idea" as const }, wrote: false };
+    const held = (this.npcKnowledge?.known(npcId) ?? []).filter((f) => f.factId && f.subject === subject && f.pathway !== "diary-room" && !GameSessionAdapter.isSealedAttribution(f) && !f.factId.startsWith(RELIABLE_FACT_PREFIX));
+    const player = this.playerKnowledgeReader?.() ?? [];
+    const heard = new Set(player.map((k) => k.content));
+    const heardIds = new Set(player.flatMap((k) => (k.factId ? [k.factId] : [])));
+    const unheard = held.filter((f) => !heardIds.has(f.factId!) && !heard.has(f.content));
+    if (held.length > 0 && unheard.length === 0) return { answer: { ...base, says: "nothing-new" }, wrote: false };
+    const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:ask-secret:${beat}`));
+    const pick = unheard[Math.floor(rng.next() * unheard.length)];
+    const npc = this.house!.npcs.find((n) => n.id === npcId)!;
+    const signals = this.confidenceSignalsFor(npc);
+    // Telling on someone costs more the fonder the holder is of them than of the player.
+    const risk = Math.max(0, Math.min(1, 0.2 + 0.6 * Math.max(0, this.rel.edge(npcId, subject).affinity - this.rel.edge(npcId, PLAYER).affinity)));
+    const said = secretAskAnswer({
+      factId: pick?.factId ?? "", holds: new Set(unheard.map((f) => f.factId!)),
+      disclosure: disclosureInputOf({ signals, style: npc.character.strategyStyle, volatility: this.soulObj(npcId)?.volatility, audience: this.audienceAround(npcId), pressure: 1, risk, roll: rng.next() }),
+    });
+    if (said.kind === "no-idea") return none;
+    if (said.kind === "withholds") {
+      this.recordDodge(npc, signals);
+      const approach = this.dodgeFor(npcId)?.approach;
+      return { answer: { ...base, says: "dodge", ...(approach ? { approach } : {}) }, wrote: false };
+    }
+    if (said.mode === "lie") return none; // a flat denial: it reads exactly like not knowing
+    const content = this.onJurorTell?.(npcId, said.factId, said.mode === "softened" ? 0.7 * SPIN.spunConfidence : 0.7); // the told-by pathway: only what the teller holds can surface
+    if (content === null || content === undefined) return none;
+    return { answer: { ...base, says: "tells", content: this.humanize(content), manner: said.slipped ? "slip" : said.mode === "softened" ? "hedged" : "plain" }, wrote: true };
+  }
+
   /**
    * ORW-386 - the house search (a read-side projection, no rng, no fold): every living houseguest in the house exactly once - the room they are in and whether the player can
    * walk in, or that they are asleep. A room and an access word only (what a person could learn walking the house), never an activity, a companion or a number about anyone.
@@ -11686,7 +11828,6 @@ export class GameSessionAdapter implements GameSession {
     // ORW-475: houseguests the player can ask: awake and in the player's view (their own room first)
     const rankOf = (id: EntityId): number => (gathered || this.presence!.get(id) === myRoom ? 0 : areVisible(myRoom, this.presence!.get(id) as Room) ? 1 : 2);
     const askable = (): EntityId[] => this.presenceActive().filter((x) => x !== me && rankOf(x) < 2 && (!awake || awake.has(x)) && !notHere?.has(x)).sort((a, b) => rankOf(a) - rankOf(b) || (a < b ? -1 : 1));
-    const ageWords = (r: { tick: number; day: number; part: string }): string => (r.day === (this.live?.dayNumber ?? 1) ? (this.presenceTickCount - r.tick <= 1 ? "a moment ago" : r.part ? `around the ${r.part}` : "earlier today") : `on day ${r.day}`);
     const playerLeadTick = (id: EntityId): number => Math.max(tracked.get(id)?.sighting.tick ?? -1, this.lastSeenAt?.get(id)?.tick ?? -1);
     /** The houseguests present answer from their OWN record; the one with the freshest sighting speaks, in their own voice, as tells / dodges / misleads from their sheet. */
     const askAround = (id: EntityId, name: string): HouseSearchEntry | undefined => {
@@ -11697,29 +11838,10 @@ export class GameSessionAdapter implements GameSession {
       const rec = this.npcSightings!.get(v)!.get(id)!;
       if (rec.tick <= playerLeadTick(id)) return undefined; // the player's own record is as fresh: it stands
       const speaker: NamedRef = { id: v, name: this.nameOf(v) };
-      const character = this.agendaCharacterOf(v);
-      const candor = Math.max(0, Math.min(1, (REASONS.candorByArchetype[character?.archetype ?? ""] ?? 0.5) + (REASONS.candorByStyle[character?.strategyStyle ?? ""] ?? 0)));
-      const key = hashSeed(`${this.gameSeed ?? ""}:ask:${v}:${id}:${this.live?.dayNumber ?? 1}:${this.live?.timeOfDay ?? ""}`);
-      // ORW-1293 (TC-3.5): the engine's answer to a whereabouts ask is one pure decision (`whereaboutsAnswer`: tells, dodges or misleads from the asked houseguest's own sheet); the pool a mislead may name and its roll are the same as before.
-      const truth = this.presence?.get(id);
-      const answer = whereaboutsAnswer<Room>({
-        sighting: { room: rec.room, ...(rec.heading ? { heading: true } : {}) },
-        sheet: { candor, affinityToPlayer: this.rel.edge(v, me).affinity, affinityToSubject: this.rel.edge(v, id).affinity },
-        roll: askRoll(key),
-        misleadRooms: WALKABLE_ROOMS.filter((r) => r !== rec.room && r !== truth && r !== myRoom),
-        roomRoll: askRoll(hashSeed(`${key}:room`)),
-      });
+      const answer = this.whereaboutsFrom(v, id, me, myRoom);
       if (answer.kind === "dodge") return { id, name, status: "unknown", toldBy: speaker, fact: `${speaker.name} does not give a straight answer about where ${name} is: say they dodge or change the subject; nothing is given away` };
       const room: Room = answer.kind === "room" ? answer.room : rec.room;
-      const outcome = answer.mode === "lie" ? "misleads" : "tells";
-      // 0197 / ORW-631: keep the lead (played games, flag on): the room named, and - engine-only - where the person really was and whether it was meant to mislead. Idempotent per speaker, subject and part of day.
-      if (this.catchMisdirectionEnabled && this.live?.playedGame === true) {
-        const day = this.live.dayNumber ?? 1;
-        const part = this.live.timeOfDay ?? "";
-        const truthRoom = this.presence?.get(id);
-        noteToldLead((this.live.toldLeads ??= []), { key: `${v}|${id}|${day}|${part}`, speaker: v, subject: id, toldRoom: room, ...(truthRoom !== undefined ? { truthRoom } : {}), misled: outcome === "misleads", tick: this.presenceTickCount, day, part });
-      }
-      return { id, name, status: "told", room, toldBy: speaker, fact: `${speaker.name} says ${name} ${rec.heading ? "was heading into" : "was in"} ${this.roomRefOf(room)} ${ageWords(rec)}: in ${speaker.name}'s own voice, as something said that may be out of date - the player can go and look` };
+      return { id, name, status: "told", room, toldBy: speaker, fact: `${speaker.name} says ${name} ${rec.heading ? "was heading into" : "was in"} ${this.roomRefOf(room)} ${this.sightingAge(rec)}: in ${speaker.name}'s own voice, as something said that may be out of date - the player can go and look` };
     };
     const record = (id: EntityId, name: string): HouseSearchEntry => {
       const t = tracked.get(id);
@@ -13115,7 +13237,7 @@ export class GameSessionAdapter implements GameSession {
       this.triggerTickCount = 0;
       this.confideState = {};
     this.jurorTold = new Set();
-      this.lieCount = 0; this.confideLiesBy = {}; this.dodgeLog = [];
+      this.lieCount = 0; this.confideLiesBy = {}; this.dodgeLog = []; this.askAnswers = []; this.askBeatAnswers.clear();
       this.resetSecretPower(); // 0093/0099 — a fresh season has spent no secrets and an unspent cap
       this.resetTieSurfacing(); // 0059 §5 — a fresh season: no tie discovered, the player-surface cap unspent
       this.resetSecretPacing(); // 0092 — a fresh season: the weekly drip cadence + anti-spam start clean
@@ -13454,7 +13576,7 @@ export class GameSessionAdapter implements GameSession {
     this.triggerTickCount = 0;
     this.confideState = {};
     this.jurorTold = new Set();
-    this.lieCount = 0; this.confideLiesBy = {}; this.dodgeLog = [];
+    this.lieCount = 0; this.confideLiesBy = {}; this.dodgeLog = []; this.askAnswers = []; this.askBeatAnswers.clear();
     this.resetSecretPower(); // 0093/0099 — a warmed/fresh cast has spent no secrets, the caps unspent
     this.resetTieSurfacing(); // 0059 §5 — a warmed/fresh cast carries no tie-surfacing history
     this.resetSecretPacing(); // 0092 — a warmed/fresh cast carries no secret-pacing drip history
@@ -13996,7 +14118,7 @@ export class GameSessionAdapter implements GameSession {
     // 0075 — a fresh season has heard no confidences and spent no lies.
     this.confideState = {};
     this.jurorTold = new Set();
-    this.lieCount = 0; this.confideLiesBy = {}; this.dodgeLog = [];
+    this.lieCount = 0; this.confideLiesBy = {}; this.dodgeLog = []; this.askAnswers = []; this.askBeatAnswers.clear();
     this.resetSecretPower(); // 0093/0099 — a fresh season has spent no secrets, the caps unspent
     // 0059 §5 — a fresh season: no tie discovered, the player-surface cap unspent, the stream at 0.
     this.resetTieSurfacing();
@@ -25850,6 +25972,11 @@ export class GameSessionAdapter implements GameSession {
         const h = this.deferredRoomMoves.filter((d) => d.told?.msg === msg);
         return h.length ? { held: h.map((d) => ({ name: named(d.id), voicing: d.told!.how, ...(d.promised ? { called: true } : {}) })) } : {};
       })(),
+      ...((): { answers?: WorldBlockAnswer[] } => { // ORW-1293: the engine's answers to this message's questions
+        const msg = snapshotId.slice(snapshotId.indexOf(":") + 1);
+        const got = this.askAnswers.filter((a) => a.messageId === msg).map((a) => a.answer);
+        return got.length ? { answers: got } : {};
+      })(),
       // ORW-1286 (R2-3): the crown's HOH-room lines as production items (the open line and the letter must be voiced; a snub or a slip is detail); while the room stays open, one plain line says so
       ...((): { production?: Array<{ kind: "hoh-room"; text: string; mustVoice: boolean }> } => {
         const hr = facts.hohRoom;
@@ -25858,8 +25985,8 @@ export class GameSessionAdapter implements GameSession {
         if (hr.open && !hr.lines.some((l) => l.tag === "open")) lines.push({ kind: "hoh-room" as const, text: `${named(hr.hoh)}'s HOH room is open to the house right now`, mustVoice: false });
         return lines.length > 0 ? { production: lines } : {};
       })(),
-      // S7 (ORW-1285): the engine's answer to the player's call for a houseguest in this message (slice S9), in the block's own shape
-      ...((): { summon?: NonNullable<ReturnType<GameSessionAdapter["summonAnswerFor"]>> } => { const msg = snapshotId.slice(snapshotId.indexOf(":") + 1); const s = this.summonAnswerFor(msg); return s && !this.deferredRoomMoves.some((d) => d.promised === true && d.told?.msg === msg && named(d.id) === s.name) ? { summon: s } : {}; })(), // ORW-1519: a call answered "comes" and held at the same settle is told by its held line only
+      // S7 (ORW-1285): the engine's answer to the player's call for a houseguest in this message (slice S9), in the block's own shape; ORW-1520: one per houseguest called
+      ...((): { summon?: ReturnType<GameSessionAdapter["summonAnswersFor"]> } => { const msg = snapshotId.slice(snapshotId.indexOf(":") + 1); const s = this.summonAnswersFor(msg).filter((a) => !this.deferredRoomMoves.some((d) => d.promised === true && d.told?.msg === msg && named(d.id) === a.name)); return s.length ? { summon: s } : {}; })(), // ORW-1519: a call answered "comes" and held at the same settle is told by its held line only
     });
     return {
       worldBlock: renderWorldBlock(block),
@@ -26757,65 +26884,28 @@ export class GameSessionAdapter implements GameSession {
     return { accepted: true };
   }
 
-  /**
-   * 0070 — called by the orchestrator after every off-screen tick to register the ids of the scenes
-   * that were just recorded. TRANSIENT: the registry is replaced on each tick so only the MOST RECENT
-   * batch is addressable via `getOffscreenSceneSkeletons`. The event store is the durable source of
-   * truth; this is a convenience index for the current-tick FE fan-out only.
-   */
-  notifyOffscreenTick(eventIds: string[]): void {
-    this.lastTickOffscreenIds = [...eventIds];
-  }
-
-  /**
-   * 0070 — the Vault-free skeletons of the off-screen scenes recorded in the most recent tick.
-   * Returns only public participant ids, interaction nature, and current prose content (either the
-   * deterministic template or the voiced texture if a write-back has already landed). Never returns
-   * hidden attributes, relationship numbers, or soul data. Returns [] before a game starts or when
-   * no off-screen tick has run yet.
-   */
+  /** 0070 / ORW-1526: the sound-line batches still unwritten. Fixed tones: nothing here depends on what happened off screen. */
   getOffscreenSceneSkeletons(): import("../../ports/GameSession").OffscreenSceneSkeleton[] {
-    if (!this.house || this.lastTickOffscreenIds.length === 0) return [];
-    // ORW-570 (Fable T1-1, the BDD Auditor's ruling): an NPC-to-NPC scene whose witness set excludes the player is Vault-class: its people, its nature
-    // and its text alike. This read is on the PLAYER channel, so it returns NO hidden scene at all (an empty list for the off-screen society); it
-    // keeps returning an event the player witnessed, should the tick registry ever hold one. Hidden-scene texture, if wanted later, is rebuilt on the
-    // sealed-prompt pattern (k-anonymous inputs, decoys, an opaque ticket, engine-side storage), never on this read.
-    const events = this.record?.events() ?? [];
-    const byId = new Map(events.map((e) => [e.id, e]));
-    const result: import("../../ports/GameSession").OffscreenSceneSkeleton[] = [];
-    for (const id of this.lastTickOffscreenIds) {
-      const ev = byId.get(id);
-      if (!ev || ev.hidden) continue;
-      result.push({
-        eventId: ev.id,
-        nature: ev.type,
-        participants: [...ev.witnessSet],
-        templateContent: this.textureOverrides.get(id) ?? ev.baseContent ?? ev.content,
-      });
-    }
-    return result;
+    if (!this.house) return [];
+    return HEARD_TONES.filter((t) => !this.soundBank[t]).map((tone) => ({ tone, brief: TONE_BRIEF[tone], wanted: SOUND.wanted }));
   }
 
-  /**
-   * FE-driven write-back (0070): enrich the prose `content` of an already-recorded hidden off-screen
-   * event with model-voiced texture. CONTENT ONLY — it cannot create an event, alter a witness set,
-   * flip the hidden flag, or carry a relationship number. Idempotent; a no-op for an unknown or
-   * non-hidden event (returns `{ ok: false }`). Fail-soft: a missing driver leaves the deterministic
-   * template content intact.
-   */
+  /** FE-driven write-back (0070 / ORW-1526): keep one tone's lines, screened by the engine. The first accepted batch stands for the season. */
   recordOffscreenSceneTexture(req: import("../../ports/GameSession").RecordOffscreenSceneTextureReq): import("../../ports/GameSession").RecordOffscreenSceneTextureResult {
-    const { eventId, content } = req;
-    if (typeof eventId !== "string" || !eventId.trim()) return { ok: false };
-    const sanitized = sanitizeFlavor(content, 1000);
-    if (!sanitized) return { ok: false };
-    // Verify the event exists, is hidden, and was not witnessed by the player — content-only guard.
-    // ORW-570 (the Auditor's follow-up): this is a PLAYER-channel write keyed by event id, so a well-formed request gets the SAME bare receipt whether the id is a hidden scene, a witnessed one or unknown: it cannot probe whether a hidden scene exists. Only a hidden scene's text is stored.
-    const events = this.record?.events() ?? [];
-    const ev = events.find((e) => e.id === eventId);
-    if (!ev || !ev.hidden) return { ok: true };
-    this.textureOverrides.set(eventId, sanitized);
-    this.backgroundPersist(); // R-BND (#628): durable, but NOT a board beat — no beatSeq bump
+    const { tone, lines } = req;
+    if (!this.house || !isHeardTone(tone) || this.soundBank[tone] || !Array.isArray(lines)) return { ok: false };
+    const names = [this.house.player.name, ...this.house.npcs.map((n) => n.name)];
+    const kept = [...new Set(lines.map((l) => sanitizeFlavor(l, SOUND.maxChars + 1)).filter((l) => validSoundLine(l, names)))].slice(0, SOUND.wanted);
+    if (kept.length < SOUND.minLines) return { ok: false };
+    this.soundBank = { ...this.soundBank, [tone]: kept };
+    this.backgroundPersist(); // R-BND (#628): durable, but NOT a board beat - no beatSeq bump
     return { ok: true };
+  }
+
+  /** ORW-1526: how one off-screen scene sounds to whoever overhears it. Keyed on the seed and the scene, so it draws from no game stream; undefined until the bank is written. */
+  overheardSound(e: HeardScene & { id: string }): string | undefined {
+    const lines = this.soundBank[heardTone(e)];
+    return lines?.[hashSeed(`${this.gameSeed ?? ""}:overheard-sound:${e.id}`) % lines.length];
   }
 
   /** How many recorded witnessed events ground a server-initiated lifecycle beat (B62). */
@@ -26872,8 +26962,8 @@ export class GameSessionAdapter implements GameSession {
       .filter((f) => f.pathway !== NO_NPC_PATHWAY)
       .slice(-GameSessionAdapter.SURFACED_FACTS_WINDOW)
       .map((f) => drift
-        ? { content: this.humanize(f.content), hops: f.hops }
-        : { content: this.humanize(f.content) });
+        ? { content: this.humanize(f.content), hops: f.hops, sounded: f.sounded }
+        : { content: this.humanize(f.content), sounded: f.sounded });
     return renderSurfacedFacts(facts);
   }
 

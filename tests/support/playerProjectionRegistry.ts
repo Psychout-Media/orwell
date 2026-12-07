@@ -76,6 +76,7 @@ export const PLAYER_PROJECTION_REGISTRY: readonly ProjectionEntry[] = [
   { method: "preSeedNextSeason", coveredBy: "pre-game", note: "next-season warm; liveSentinel sweeps" },
   { method: "summonHouseguest", coveredBy: "receipt", note: "ORW-1247 S9: {outcome, cue, lead?}: a fixed public cue and at most a room the player watched them head for; no id, no hidden reason" },
   { method: "settleWorld", coveredBy: "receipt", note: "ORW-1247 S1: {snapshotId, minutes, deferredApplied} - ids and counts, no text" },
+  { method: "disposeAsk", coveredBy: "receipt", note: "ORW-1293: {outcome, reason?, beatSeq?} - a fixed outcome code only; what the houseguest says goes into the world block, never here" },
   { method: "disposePromise", coveredBy: "receipt", note: "ORW-1294: {outcome, reason?, what?, to, heardBy, beatSeq?} - a fixed outcome code, the promise kind, and the names of the houseguests in earshot (the engine's own hearer set); no text, no hidden state" },
   { method: "turnFacts", coveredBy: "port-only", note: "ORW-1247 S1: the frozen snapshot read by the front-end check: room name, houseguest ids, the part of day and must-voice ids; no agenda, secret or hidden reason; returns null for an unknown id" },
   { method: "markCompetitionVoiced", coveredBy: "receipt", note: "ORW-1189: FE-driven command at the end of a narrated turn; returns only { marked: EntityId[] } - ids, no text, no hidden reason" },
