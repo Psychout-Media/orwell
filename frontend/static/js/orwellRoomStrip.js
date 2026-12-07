@@ -138,11 +138,11 @@
       }
       #orwell-room-strip .ors-face-wrap .ow-mono-face { border-radius: 10px; }
       #orwell-room-strip .ors-moon {
-        position: absolute; left: -2px; top: -2px; font-size: .58rem; line-height: 1;
+        position: absolute; left: -2px; top: -2px; font-size: max(11px, .58rem); line-height: 1;
         background: rgba(10,14,20,.78); border-radius: 50%; padding: 2px 3px;
       }
       #orwell-room-strip .ors-name {
-        font-size: .65rem; line-height: 1.15; text-align: center; max-width: 52px;
+        font-size: max(11px, .65rem); line-height: 1.15; text-align: center; max-width: 52px;
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .82;
       }
       /* ORW-246c: the empty-room chip owns an OPAQUE dark pill + light ink. The ambient notice card is glass, so inherited ink composited over whatever wallpaper sits behind it (dark ink on teal measured 3.63:1

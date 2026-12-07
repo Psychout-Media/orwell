@@ -25,7 +25,7 @@
   /* Container tiers (for @container rules): 360px, 620px.                    */
 
   /* --- Type scale (rem — scales with the fluid root and density) ---------- */
-  --fs-2xs: 0.6875rem;   /* ~11px at 16px root — the FLOOR for any UI text    */
+  --fs-2xs: max(11px, 0.6875rem); /* the FLOOR for any UI text: never under 11px (ORW-1410) */
   --fs-xs: 0.75rem;      /* ~12px — hints, captions                           */
   --fs-sm: 0.8125rem;    /* ~13px — secondary UI                              */
   --fs-md: 0.875rem;     /* ~14px — body UI                                   */
@@ -52,7 +52,8 @@
 /* --- Fluid root type (S10): rem surfaces breathe with the viewport; the
        density classes (style.css :root.density-*) still override by design. -- */
 html {
-  font-size: clamp(15px, 14.2px + 0.3vw, 17.5px);
+  /* ORW-1410: in PERCENT of the player's own text-size setting (the same 15px..17.5px at the 16px default), so a larger browser/system size reaches the page. */
+  font-size: clamp(93.75%, 88.75% + 0.3vw, 109.375%);
   /* iOS landscape auto-inflation of fixed-px panels (S8). */
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
