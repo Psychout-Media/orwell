@@ -76,7 +76,7 @@ VIEWPORTS = [
     ("wide-1440", 1440, 900, False),
 ]
 
-FS_FLOOR_PX = 10.5  # the --fs-2xs floor (~11px) with sub-pixel slack
+FS_FLOOR_PX = 10.95  # ORW-1410: Apple's 11px floor (a hair of sub-pixel slack)
 
 # ORW-1405: the kit's window controls are 12px discs with a 44px invisible hit region (tap-exempt from the box-size
 # floor), so they are checked by REAL hit-testing instead: nine points of the 44x44 box round each control must land

@@ -114,6 +114,10 @@ async def escort_before_narrator(text: Any, user: Optional[str], client_msg_id: 
     stash as notes the narrator must voice (she came / she said no); the narration never moves a houseguest the engine did not. Returns {notes, done, committed} for `apply_escort`, or None when the words held no escort. Never raises."""
     try:
         _ESCORT_DECLINED.pop(user or "", None)  # a new message: last turn's refusals are over
+        from src import reading_intents as ri
+        seen = ri.verdict(user, text)
+        if seen is not None and not seen["invite_left"]:
+            return None  # ORW-1300: the reading call read this message and holds no invitation for this gate: it stands down
         from src import act_first as af
         if not isinstance(text, str) or not af.escort_cue(text):
             return None
@@ -336,7 +340,12 @@ async def join_conversation_before_narrator(text: Any, user: Optional[str], clie
         if not isinstance(wa, dict) or not wa.get("zone"):
             return None  # not a zoned room: nothing to join
         people = [{"id": str(p.get("id")), "name": str(p.get("name"))} for p in (wa.get("present") or []) if isinstance(p, dict) and p.get("id") and p.get("name")]
-        call_over = call_over_ids(text, people) if people else []
+        from src import reading_intents as ri
+        seen = ri.verdict(user, text)
+        if seen is not None:  # ORW-1300: the reading's own call-over, never the words
+            call_over = [p["id"] for p in people if p["id"] in seen["called"]]
+        else:
+            call_over = call_over_ids(text, people) if people else []
         addressed = addressed_id(text, people) if people else None
         import uuid
         mid = client_msg_id or f"srv-{uuid.uuid4().hex}"

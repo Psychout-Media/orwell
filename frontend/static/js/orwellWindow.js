@@ -756,6 +756,10 @@ function _closePhoneDrawer() {
   if (back) back.classList.remove('visible');
   try { if (window.syncRailSide) window.syncRailSide(); } catch (_) {}
 }
+
+let _lastClick = null;
+if (typeof document !== 'undefined') document.addEventListener('click', (e) => { _lastClick = { el: e.target, at: Date.now() }; }, true);
+const _justClicked = (opener) => !!(opener && opener !== document.body && _lastClick && Date.now() - _lastClick.at < 1500 && opener.contains && opener.contains(_lastClick.el));
 const _byId = new Map();
 
 function emitWindowLayout(id, state) {
@@ -1566,7 +1570,8 @@ export class OrwellWindow {
     if (this.o.modal || (this._sheet && this.o.scrim)) this._mountModalChrome();
     this.raise();
     if (this.o.modal) this._focusIntoModal();
-    else if (this.o.focus) this.el.focus({ preventScroll: true }); // #837: ring-free root, not the titlebar
+    // ORW-1409: a window the player just opened takes focus too (else a keyboard user tabs the whole page to reach it); one that opens by itself does not.
+    else if (this.o.focus || _justClicked(this.opener)) this.el.focus({ preventScroll: true }); // #837: ring-free root, not the titlebar
     // 0064 Part F: apply a synced layout seed from another device once layout settles. min/dock/size
     // also restore via localStorage (the kit's existing load); this additionally covers POSITION and
     // keeps a just-opened window consistent with a change made elsewhere while it was closed.
@@ -1633,6 +1638,8 @@ export class OrwellWindow {
     // (dismissTop) and a remote-layout minimize both funnel here too, so a dockable window tucks
     // into the rail consistently however it was triggered; restore is the dock's own undock (⇱)
     // toggle — one gesture back out, the same single destination.
+    // ORW-1409: a window put away with the focus inside it hands the focus back to what opened it, as closing does.
+    if (this.el.contains(document.activeElement) && window._owReturnFocus) window._owReturnFocus(this.opener, this.el);
     if (this.o.dockable) { this.toggleDock(); return; }
     saveParked(this.o.id, true); // F2 (G16): parked means parked — survive a refresh (non-dockable)
     this._emit({ minimized: true });  // 0064/D1

@@ -1621,7 +1621,7 @@ def _cast_faults_section() -> dict:
 
 def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_totals=None,
                     sandbox=None, faithfulness=None, capability=None, season=None, backup=None, credit=None,
-                    cast_faults=None, overseer_escalations: int = 0, held_per_turn=None) -> list:
+                    cast_faults=None, overseer_escalations: int = 0, held_per_turn=None, pause_lines=None) -> list:
     """WI3 — derive the RED alarms for game-breaking signals from the rollup + the snapshot reads.
     Pure over its inputs (unit-testable): returns a list of ``{code, severity:'red', label, count,
     detail, autoCorrected}``. Vault-free — every input is a count / flag / class token."""
@@ -1815,6 +1815,14 @@ def _compute_alarms(rollup: dict, *, embeddings=None, sync_recent=None, belt_tot
             f"({round(float(held_per_turn.get('share') or 0) * 100, 1)} percent, line is {round(float(held_per_turn.get('alertShare') or 0) * 100, 1)}); by guard: "
             + ", ".join(f"{g} {n}" for g, n in (held_per_turn.get("byGuard") or {}).items())))
 
+    # 4k) ORW-1249: the one check's pause line (the player got no reply) on more than 2 percent of recent turns (the section already requires a minimum sample).
+    if isinstance(pause_lines, dict) and pause_lines.get("alert"):
+        alarms.append(_alarm(
+            "one-check-pause", "Too many pause lines", pause_lines.get("paused", 0),
+            f"{pause_lines.get('paused')} of the last {pause_lines.get('turns')} turns showed the pause line instead of a reply "
+            f"({round(float(pause_lines.get('share') or 0) * 100, 1)} percent, line is {round(float(pause_lines.get('alertShare') or 0) * 100, 1)}): "
+            "the one check could not read the game state or raised; to switch the check off set game_one_check to false"))
+
     # 5) Embeddings degraded (semantic recall fell back).
     if isinstance(embeddings, dict) and embeddings.get("degraded"):
         alarms.append(_alarm(
@@ -1932,7 +1940,8 @@ async def _rollup_and_alarms(user: str | None, engine: dict,
                                  sync_recent=sync_recent, belt_totals=belt_totals, sandbox=sandbox,
                                  faithfulness=faithfulness, capability=capability, season=_season_section(),
                                  backup=_backup_section(), credit=_credit_section(), cast_faults=_cast_faults_section(),
-                                 overseer_escalations=_overseer_escalations(user), held_per_turn=_held_per_turn_section(user))
+                                 overseer_escalations=_overseer_escalations(user), held_per_turn=_held_per_turn_section(user),
+                                 pause_lines=_pause_lines_section(user))
     except Exception:
         alarms = []
     return rollup, alarms
@@ -1952,6 +1961,15 @@ def _held_per_turn_section(user: str | None) -> dict | None:
     try:
         from src import orwell_sync_ledger as _sl
         return _sl.get_held_per_turn(user)
+    except Exception:
+        return None
+
+
+def _pause_lines_section(user: str | None) -> dict | None:
+    """ORW-1249: how many recent turns showed the one check's pause line; `alert` above 2 percent. Numbers only."""
+    try:
+        from src import orwell_sync_ledger as _sl
+        return _sl.get_pause_lines(user)
     except Exception:
         return None
 
@@ -2128,6 +2146,7 @@ async def _health_snapshot(user: str | None) -> dict:
         # ORW-1042: how many times each steer / re-ground directive was produced (process-wide since start; names and counts only).
         "steerCounts": _steer_counts_section(),
         "heldPerTurn": _held_per_turn_section(user),  # ORW-1021: {share, turns, held, byGuard, alert}; counts only
+        "pauseLines": _pause_lines_section(user),  # ORW-1249: {share, turns, paused, alert}; counts only
         # ORW-1061: the newest editing-guard drops (guard, reason, user, sentences, chars, time; never the sentence text), for sampling false positives.
         "guardSamples": _guard_samples_section(),
         # ORW-1042: per belt, gate passed (attempts) vs correction applied, and the misses between them (process-wide since start; names and counts only).

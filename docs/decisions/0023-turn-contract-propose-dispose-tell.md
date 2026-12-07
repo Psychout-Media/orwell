@@ -136,6 +136,17 @@ Every deciding or judging model call runs at temperature 0. The narrator stays a
 6. **Toast circle.** ORW-1131 (one toast per turn, 11-28) replaces the 11-04 batch of two.
 7. **Premiere order.** Feature 0102, the 11-04 entrances document and the 11-18 rulings give different orders; the newest ruling is to be written out once as the single order.
 
+## Rulings since acceptance (Ryne, 2026-12-06)
+
+Where an earlier line of this record differs, these stand. Nothing here, and nothing else in this record, waits for a further owner sign-off.
+
+- **No lock on private talks.** Anyone may walk in, nosy houseguests more often; either person in the talk can ask for privacy in their own words, and the one walking in decides by personality. Replaces amendment 3 (ORW-1523; ORW-1284 is withdrawn).
+- **Premiere.** An arrival about every 10 game minutes; the crowd fills the common area rather than being held in one room; bedrooms stay locked until the host opens them after the circle; the host never waits for the player (ORW-1524; record 0025 holds the detail).
+- **No exact clock times in speech.** The house has no clocks. A houseguest speaks loosely about the time of day; a hedged hour is allowed when it is within about an hour of the game clock (a technical default), and a loose phrase must fit the time of day. The one check reads meaning here, with no phrase list (ORW-1249).
+- **A failed reading call is plain talk.** The turn proceeds with no act taken from it, no word gate stands in, and the failure count shows in the health view so a provider outage is visible (ORW-1300).
+- **The reading call's bar.** At most 1 wrong commit, and the game-changing kinds read right; it must read meaning, never an exact wording (ORW-1289, ORW-1300).
+- **Walking costs time.** 2 game minutes for each room walked through, the same for the player and the houseguests (ORW-1280).
+
 ## Determinations by the audit lead (owners may overrule)
 Made on 2026-12-01 under the owners' instruction that fine detail is the audit lead's and product- and architecture-level questions go to them. Each is recorded on its requirement card so the owners can overrule it. Q1 was put to the owners and answered (see the eighth answer above); the rest are decided here from rulings already in force.
 

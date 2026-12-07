@@ -42,6 +42,7 @@ import { MOOD_CAUSES, causeLine, isBadNight, isCloseFriend, carryFactor, mayShar
 import { adjustedKeep, BOND_JEALOUSY, jealousy, jealousyKey, jealousyMoodKey, loyaltySplitOver, nextJealousy, sceneSeenBy, sharedScenes, type SeenScene } from "../../engine/bondJealousy";
 import { polarityAt } from "../../engine/dealTermPolarity";
 import { SECRET_BREAK, breakDecision, breakLine, keptOutGrudge, pickSpoken, standingMove } from "../../engine/secretBreak";
+import { CASTING_RUMOR_ID, PLAYER_FACT, PLAYER_FACT_PREFIX, castingRumor, pickConfidant, pickRumorHolder, pickupChance, sceneFact, spreadChance, type PlayerFactChannel, type PlayerFactSheet } from "../../engine/playerFacts";
 import { HOH_ROOM, decideVisit, backstoryFacets, pickBackstoryFact } from "../../engine/hohRoom";
 import { GRUDGES, REPAIR, combineSalience, easeGrudge, easedShareOf, freshness as grudgeFreshness, grudgeKey, halfLifeFor as grudgeHalfLife, noteGrudge, repairAmount, wrongWeight, type GrudgeKind } from "../../engine/grudges";
 import { breakDivisor, feelingKeep, feelsGuilt, guiltKey, guiltScale, markFeeling } from "../../engine/bondFeelings";
@@ -384,7 +385,7 @@ import { floaterRead, type Stats } from "../../engine/season";
 import { ROLES, EVERYONE, roleEvidence, roleRead, isRoleLabel, type RoleLabel, type RoleScene } from "../../engine/socialRoles";
 import {
   newLiveSeason, advance as advanceBeat, applyDecision, autoDecision, recordDealBetrayal, peekCompetition, COMP_INTENTS, deriveNpcCompIntent, GOODBYE_TONES, EXIT_STANCES, SPECTATOR_MODES,
-  firstCeremonyBeatResolved, competitionDefFor,
+  firstCeremonyBeatResolved, competitionDefFor, finaleRevealOrder,
   raiseSpectatorChoice as raiseSpectatorChoiceState, requestSelfEviction as requestSelfEvict, cancelSelfEviction as cancelSelfEvict, applySelfEviction, playerHasLeft,
   advanceClock, longNightRunning, competitionRoundHours, competitionCrownHours, advanceClockPerConversation, advanceClockPerMessage, playerTurnIn, playerRestDeficit, playerNightDeficit, napFactor, npcRestDeficit, isInertBeat, eventBeatHours, spreadClockHours, ceremonyRef, CEREMONY_STEP_TEXT,
   honorWeight, recordWhy, voteChoice, preJuryEvictionCount, jurorsOf, nightBreakPending, markNightGateCrossed, vetoDrawStage, nightHeld, tickPremiereClock, PREMIERE_ENTRY_HOUR, PREMIERE_STEP_HOURS, competitionStagingData, validateCompetitionFiction, competitionPresentation,
@@ -1552,7 +1553,7 @@ export class GameSessionAdapter implements GameSession {
   /** The last two snapshots (`turnFacts` reads them). */
   private facts: TurnFactsView[] = [];
   /** Engine moves into or out of the player's room that came due after the freeze; the next `settleWorld` applies them first. At most one per houseguest (a later move supersedes, logged). */
-  private deferredRoomMoves: Array<{ id: EntityId; to: Room; cause: MoveCause; queuedAt: string; from: Room | undefined; bare?: boolean; promised?: true; age?: number; queuedMin?: number }> = [];
+  private deferredRoomMoves: Array<{ id: EntityId; to: Room; cause: MoveCause; queuedAt: string; from: Room | undefined; bare?: boolean; promised?: true; age?: number; queuedMin?: number; late?: true }> = [];
   /** ORW-1421: the deferred-move ledger (memory-only, Vault-free: counts, minutes and fixed reason codes). */
   private deferredStats: DeferredMoveLedger = { queued: 0, fired: 0, retried: 0, expired: 0, dropped: 0, droppedByReason: {}, waitMinutesTotal: 0, waitMinutesMax: 0, presenceMismatches: 0 };
   /** ORW-1421: the counts and waits of moves that lost a conflict (a moves-held-and-retried ledger for the health view). Never a name, a room or a reason beyond the fixed codes. */
@@ -1655,6 +1656,13 @@ export class GameSessionAdapter implements GameSession {
     this.presenceTenure?.set(id, 0);
     this.presenceZone?.delete(id);
   }
+  /** ORW-1518: close what an approach set up for the narrator (the question, the entrance interruption, the private-word request). Closed as never put, not deleted (0007: an asked question is never un-asked). */
+  private withdrawApproach(id: EntityId): void {
+    if (!this.live) return;
+    const ask = this.live.approachAsked?.[id]; if (ask && ask.answered !== true) ask.withdrawn = true;
+    if (this.live.interruption?.npc === id) delete this.live.interruption;
+    if (this.live.talkAsk?.npc === id) delete this.live.talkAsk;
+  }
   /** A waiting move is dropped (logged with a reason code, never reported) when its houseguest is gone, asleep, in a talk the engine holds, already there, or was moved by someone else since it was queued. */
   private flushDeferredRoomMoves(final = false): EntityId[] {
     const moved: EntityId[] = [];
@@ -1670,19 +1678,21 @@ export class GameSessionAdapter implements GameSession {
       // ORW-1421 (resiliency plan 3.10, ruling a): a move that lost a conflict is deferred, not dropped. A rule that can pass again (asleep, held in a talk, a private talk's room, the room's rate,
       // the player out of reach) holds the move for a retry at the next settle, up to DEFERRED_MOVE_EXPIRY_SETTLES. A stale reason (gone, moved since, already there) is a real drop, and a promised
       // summons is never retried (its retraction has been told). A turn that did not opt in (final) applies or drops: nothing waits on a settle that is not coming.
-      if (!final && DEFERRED_RETRYABLE.has(why) && d.promised !== true && d.cause.source !== "approach") { // an approach is not retried: its question and interruption were handed to this turn's narrator, and a later arrival would land without them (ORW-1518)
+      // ORW-1518: an approach IS retried now, but only as a plain arrival: its question, interruption and private-word request were handed to the turn it was raised in, so they are withdrawn the moment the move is
+      // first held (never left standing for a late arrival to land with), and the move keeps `late`. A promised summons is still NEVER retried: the player was told "they are coming", the world block of this settle
+      // tells them "not after all" (the retraction), and a later arrival would contradict that told line; the player can call again. Both ends are pinned by tests/unit/deferredLedger1518.test.ts.
+      if (!final && DEFERRED_RETRYABLE.has(why) && d.promised !== true) {
         const age = d.age ?? 0;
-        if (age < DEFERRED_MOVE_EXPIRY_SETTLES) { d.age = age + 1; this.deferredRoomMoves.push(d); this.deferredStats.retried++; console.warn(`[world-first] waiting move held again: ${why} (${d.cause.source}, wait ${d.age})`); return; }
+        if (age < DEFERRED_MOVE_EXPIRY_SETTLES) {
+          d.age = age + 1; if (d.cause.source === "approach") { this.withdrawApproach(d.id); d.late = true; }
+          this.deferredRoomMoves.push(d); this.deferredStats.retried++; console.warn(`[world-first] waiting move held again: ${why} (${d.cause.source}, wait ${d.age})`); return;
+        }
         why = "expired";
       }
       if (why === "expired") this.deferredStats.expired++; else { this.deferredStats.dropped++; this.deferredStats.droppedByReason[why] = (this.deferredStats.droppedByReason[why] ?? 0) + 1; }
       console.warn(`[world-first] waiting move dropped: ${why} (${d.cause.source})`);
       if (d.promised && why !== "already-there") this.retractSummons(d.id); // S9: the player was told they were coming
-      if (d.cause.source === "approach" && this.live) { // the asker never came: nothing the approach set up for the narrator or the player is left standing without them
-        const ask = this.live.approachAsked?.[d.id]; if (ask && ask.answered !== true) ask.withdrawn = true; // the question: closed as never put, not deleted (0007: an asked question is never un-asked; deleting it refused the turn as degradation)
-        if (this.live.interruption?.npc === d.id) delete this.live.interruption; // "steps into your conversation: voice the entrance"
-        if (this.live.talkAsk?.npc === d.id) delete this.live.talkAsk; // a rare private-word request they made on the way
-      }
+      if (d.cause.source === "approach") this.withdrawApproach(d.id); // the asker never came: nothing the approach set up for the narrator or the player is left standing without them
     };
     for (const d of queue) {
       let to = d.to;
@@ -1693,7 +1703,7 @@ export class GameSessionAdapter implements GameSession {
       if (hold?.private && to === hold.room && d.id !== hold.npc) { drop(d, "private-talk-room"); continue; }
       if (d.cause.source !== "summon" && this.presence.get(d.id) !== d.from) { drop(d, "moved-since"); continue; } // S9: a summons goes from wherever they are now
       if (this.presence.get(d.id) === to) { drop(d, "already-there"); continue; }
-      if (this.minuteMapOn() && this.holdsForRoomRate(d.id, to, d.cause)) { // S4: the room has had its two in ten messages; an approach is let go the way a dropped one is (its question and interruption cleared), any other waiting move stays held for the next settle
+      if (this.minuteMapOn() && this.holdsForRoomRate(d.id, to, d.cause)) { // S4: the room has had its two in ten messages; an approach is held too (its question and interruption already withdrawn), any move stays held for the next settle
         drop(d, "room-rate");
         continue;
       }
@@ -2312,6 +2322,65 @@ export class GameSessionAdapter implements GameSession {
       }
     }
     if (show.pending.length > 0) this.hohRoomShow = show; // the latest crown replaces any earlier one
+  }
+  /** ORW-988 (`ORWELL_PLAYER_FACTS`, default ON; `=0` = none): the house comes to hold things about the player (`playerFacts.ts`). Played games only; every draw is keyed on its own side stream (no shared rng). */
+  private playerFactsEnabled = flagDefaultOn("ORWELL_PLAYER_FACTS");
+  setPlayerFactsEnabled(on: boolean): void { this.playerFactsEnabled = on; }
+  private playerFactsOn(): boolean { return this.playerFactsEnabled && this.live?.playedGame === true && !!this.house && this.livingIds().includes(PLAYER); }
+  private playerFactRoll(key: string): number { return (hashSeed(`${this.gameSeed ?? 0}:player-fact:${key}`) % 10000) / 10000; }
+  private playerFactSheet(id: EntityId): PlayerFactSheet {
+    const c = this.agendaCharacterOf(id);
+    return { ...(c?.archetype ? { archetype: c.archetype } : {}), ...(c?.strategyStyle ? { strategyStyle: c.strategyStyle } : {}), affinity: this.rel.edge(id, PLAYER).affinity };
+  }
+  /**
+   * ORW-988 - a recorded scene in which the PLAYER acted. Each houseguest who took part, saw it, overheard it (the `overheard:<event>` fragment already in their knowledge) or was confided in may come to
+   * hold one thing about the player, by their own sheet. A confidence is the player's own words, held by those told; anything else is a vague gloss, never the scene's words. Engine-only: nothing is returned.
+   */
+  notePlayerScene(knowledge: KnowledgeService, scene: { eventId: string; kind?: string; content: string; parties: readonly EntityId[]; witnesses: readonly EntityId[]; confided?: boolean }): void {
+    if (!this.playerFactsOn()) return;
+    const living = new Set(this.livingIds());
+    const here = (ids: readonly EntityId[]): EntityId[] => ids.filter((id) => id !== PLAYER && living.has(id));
+    const parties = here(scene.parties);
+    const confidence = scene.confided === true && parties.length > 0 ? { factId: `${PLAYER_FACT_PREFIX}confided:${scene.eventId}`, content: this.humanize(scene.content).trim().slice(0, PLAYER_FACT.maxContent) } : undefined;
+    const fact = confidence ?? (scene.kind ? sceneFact(scene.kind, this.nameOf(PLAYER), parties.map((id) => ({ id, name: this.nameOf(id) }))) : undefined);
+    if (!fact || !fact.content) return;
+    const witnesses = new Set(here(scene.witnesses));
+    const onlookers = [...witnesses].filter((id) => !parties.includes(id)).length;
+    for (const holder of [...living].filter((id) => id !== PLAYER).sort()) {
+      const channel: PlayerFactChannel | undefined = parties.includes(holder) ? (confidence ? "told" : "took-part")
+        : witnesses.has(holder) ? "saw"
+        : knowledge.knownTo(holder).some((k) => k.pathway === `overheard:${scene.eventId}`) ? "overheard" : undefined;
+      if (!channel || knowledge.knownTo(holder).some((k) => k.factId === fact.factId)) continue;
+      if (this.playerFactRoll(`pickup:${scene.eventId}:${holder}`) >= pickupChance(channel, this.playerFactSheet(holder), onlookers)) continue;
+      const pathway = channel === "told" ? `told-by:${PLAYER}` : channel === "overheard" ? `overheard:${scene.eventId}` : `witnessed:${scene.eventId}`;
+      knowledge.seedBelief(holder, { content: fact.content, originalContent: fact.content, factId: fact.factId, subject: PLAYER, confidence: PLAYER_FACT.confidence[channel], hops: 0, distortion: 0, ...(channel === "told" ? { source: PLAYER } : {}) }, pathway);
+    }
+  }
+  /**
+   * ORW-988 - the casting interview's private answer plants ONE vague rumour with one houseguest after the premiere: that there is a plan, never a word of it (the sealed text stays sealed). It then travels by
+   * its holders' own nature: once a day each may tell one other (the same keyed pair all day, so repeated ticks add nothing). The trading and co-presence paths carry it too.
+   */
+  playerRumorTick(knowledge: KnowledgeService): void {
+    if (!this.playerFactsOn() || this.inPremiere() || !(this.house!.player.privateStrategy ?? "").trim()) return;
+    const holds = (id: EntityId) => knowledge.knownTo(id).find((k) => k.factId === CASTING_RUMOR_ID);
+    const living = new Set(this.livingIds());
+    const npcs = this.house!.npcs.map((n) => n.id).filter((id) => living.has(id));
+    if (!this.house!.npcs.some((n) => holds(n.id))) {
+      const holder = pickRumorHolder(npcs.map((id) => ({ id, ...this.playerFactSheet(id) })), this.playerFactRoll("casting-holder"));
+      if (!holder) return;
+      const content = castingRumor(this.nameOf(PLAYER));
+      knowledge.seedBelief(holder.id, { content, originalContent: content, factId: CASTING_RUMOR_ID, subject: PLAYER, confidence: PLAYER_FACT.confidence.casting, hops: 1, distortion: 0 }, "origin");
+      return;
+    }
+    const day = this.live!.dayNumber ?? this.live!.week;
+    const awake = this.awakeAmong(npcs);
+    for (const holder of [...awake].sort()) {
+      const k = holds(holder);
+      if (!k || this.playerFactRoll(`rumor-tell:${holder}:${day}`) >= spreadChance(this.playerFactSheet(holder))) continue;
+      const to = pickConfidant(npcs.filter((id) => id !== holder).map((id) => ({ id, closeness: this.rel.edge(holder, id).affinity })), this.playerFactRoll(`rumor-to:${holder}:${day}`));
+      if (!to || !awake.includes(to.id) || holds(to.id)) continue;
+      knowledge.transmitGossip(holder, to.id, { content: k.content, originalContent: k.originalContent ?? k.content, factId: CASTING_RUMOR_ID, subject: PLAYER, confidence: (k.confidence ?? PLAYER_FACT.confidence.casting) * GOSSIP.decay, source: holder, hops: (k.hops ?? 0) + 1 }, `told-by:${holder}`);
+    }
   }
   /** 0204 / ORW-647: THE NIGHT IT ALL COMES OUT (`ORWELL_SECRET_BREAKS`, default ON; `=0` = none). Played games with the belief layer only. */
   private secretBreaksEnabled = flagDefaultOn("ORWELL_SECRET_BREAKS");
@@ -4575,9 +4644,9 @@ export class GameSessionAdapter implements GameSession {
    * raw event store for recall — it delegates to a closure that reads only the player projection.
    * Unwired ⇒ recall returns `[]` (a standalone adapter / test with no live projection).
    */
-  private sceneRecall?: (npcIds: readonly EntityId[], cue: string) => string[];
+  private sceneRecall?: (npcIds: readonly EntityId[], cue: string) => RecallSceneMemoriesView;
 
-  setSceneRecall(fn: (npcIds: readonly EntityId[], cue: string) => string[]): void {
+  setSceneRecall(fn: (npcIds: readonly EntityId[], cue: string) => RecallSceneMemoriesView): void {
     this.sceneRecall = fn;
   }
 
@@ -7193,6 +7262,7 @@ export class GameSessionAdapter implements GameSession {
       // ORW-1247 S4: the step's own counters are saved once the session has EVER opted in; the per-turn memory (marker, frozen picture, shown set, facts, settled views, waiting moves, production items, move log) only while an opted-in turn is in progress. A session that never opted in has no key.
       ...(this.worldFirstMsgNo > 0 ? { worldFirst: {
         lastStepAbsMinute: this.lastStepAbsMinute, msgNo: this.worldFirstMsgNo, touches: [...this.playerRoomTouches],
+        ...(this.deferredStats.queued > 0 || this.deferredStats.presenceMismatches > 0 ? { deferredLedger: { ...this.deferredStats, droppedByReason: { ...this.deferredStats.droppedByReason } } } : {}), // ORW-1518: the health ledger survives a restart; absent until a move was ever held
         ...(this.hohRoomShow ? { hohRoom: { hoh: this.hohRoomShow.hoh, pending: this.hohRoomShow.pending.map((l) => ({ ...l })), until: this.hohRoomShow.until } } : {}),
         ...(this.worldFirstTurn !== null ? {
           turn: this.worldFirstTurn, ...(this.frozen !== null ? { frozen: JSON.parse(JSON.stringify(this.frozen)) as unknown } : {}), shownHere: [...this.shownHere], ...(this.shownRoom !== undefined ? { shownRoom: this.shownRoom } : {}),
@@ -7776,6 +7846,11 @@ export class GameSessionAdapter implements GameSession {
       const num = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
       const list = <T>(x: unknown): T[] => (Array.isArray(x) ? (JSON.parse(JSON.stringify(x)) as T[]) : []);
       this.lastStepAbsMinute = num(wf?.lastStepAbsMinute); this.worldFirstMsgNo = num(wf?.msgNo) ?? 0; this.playerRoomTouches = list<number>(wf?.touches).filter((n) => typeof n === "number");
+      { // ORW-1518: the deferred-move ledger; tolerant, an absent or malformed key is the zero ledger
+        const dl = wf?.deferredLedger as Partial<DeferredMoveLedger> | undefined; const n = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : 0);
+        const by: Record<string, number> = {}; for (const [k, v] of Object.entries(dl?.droppedByReason && typeof dl.droppedByReason === "object" ? dl.droppedByReason : {})) if (typeof v === "number" && Number.isFinite(v) && v >= 0) by[k] = v;
+        this.deferredStats = { queued: n(dl?.queued), fired: n(dl?.fired), retried: n(dl?.retried), expired: n(dl?.expired), dropped: n(dl?.dropped), droppedByReason: by, waitMinutesTotal: n(dl?.waitMinutesTotal), waitMinutesMax: n(dl?.waitMinutesMax), presenceMismatches: n(dl?.presenceMismatches) };
+      }
       const hrs = wf?.hohRoom; // ORW-1286: a crown's lines and open window survive a reload
       this.hohRoomShow = hrs && typeof hrs.hoh === "string" && typeof hrs.until === "number" ? { hoh: hrs.hoh, until: hrs.until, pending: list<{ text: string; tag: "open" | "letter" | "detail" }>(hrs.pending).filter((l) => typeof l?.text === "string" && ["open", "letter", "detail"].includes(l.tag)) } : null;
       if (wf && typeof wf.turn === "string") {
@@ -17725,6 +17800,8 @@ export class GameSessionAdapter implements GameSession {
         }
       }
       if (!fires || bestSecret === undefined || bestRecipient === undefined) continue;
+      // ORW-988: whether THIS holder passes on a thing about the player is theirs (their sheet), on a keyed roll: the barter stream's own draws are untouched.
+      if (this.playerFactsEnabled && bestSecret.factId?.startsWith(PLAYER_FACT_PREFIX) === true && this.playerFactRoll(`spread:${holder}:${bestSecret.factId}:${this.secretBarterTickCount}`) >= spreadChance(this.playerFactSheet(holder))) continue;
       // Transfer the chosen secret NPC→NPC through the EXISTING diffusion pathway (0002/0094): a recorded
       // `told-by:` gossip event witnessed by {giver, recipient} — hidden (the player is not a witness),
       // reaching the player only if a later pathway terminates at them. The belief keeps its lineage
@@ -22953,6 +23030,7 @@ export class GameSessionAdapter implements GameSession {
         ...(d.votes !== undefined ? { votes: { ...d.votes } } : {}), // ORW-919: the public count (totals only)
         ...(d.remaining !== undefined ? { remaining: d.remaining } : {}),
         ...(d.part !== undefined ? { part: d.part } : {}),
+        ...(d.juryVotes !== undefined ? { juryVotes: { ...d.juryVotes } } : {}),
       };
     };
     const view: BeatAnnouncementView = {
@@ -24867,7 +24945,7 @@ export class GameSessionAdapter implements GameSession {
       stage: f.stage,
       finalists: f.finalists.map(ref),
       asking,
-      reveals: f.script.revealOrder.slice(0, f.revealIx).map((juror) => ({
+      reveals: finaleRevealOrder(f, this.traitorsFuryEnabled).slice(0, f.revealIx).map((juror) => ({
         juror: ref(juror), votedFor: ref(f.votes![juror]!),
       })),
       // The crowned winner is a PUBLIC fact only once the season is over — null while staging so the
@@ -25355,7 +25433,7 @@ export class GameSessionAdapter implements GameSession {
     const npcIds = (req.withIds ?? []).filter((id) => typeof id === "string" && id.length > 0);
     const cue = typeof req.cue === "string" ? req.cue : "";
     if (npcIds.length === 0 || cue.trim().length === 0 || !this.sceneRecall) return { moments: [] };
-    return { moments: this.sceneRecall(npcIds, cue) };
+    return this.sceneRecall(npcIds, cue);
   }
 
   /**

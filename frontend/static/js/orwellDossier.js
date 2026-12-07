@@ -94,7 +94,7 @@
         #orwell-dossier .od-portrait .ow-mono-face { display: block; width: 100%; height: 100%; }
         #orwell-dossier .od-portrait.od-evicted img, #orwell-dossier .od-portrait.od-evicted .ow-mono-svg { filter: grayscale(1); }
         #orwell-dossier .od-name { font-weight: 700; font-size: 1rem; color: var(--fg, #9cdef2); }
-        #orwell-dossier .od-status { font-size: .72rem; opacity: .68; text-transform: uppercase; letter-spacing: .04em; margin-top: .1rem; }
+        #orwell-dossier .od-status { font-size: max(11px, .72rem); opacity: .68; text-transform: uppercase; letter-spacing: .04em; margin-top: .1rem; }
         #orwell-dossier .od-section { margin-top: .7rem; }
         #orwell-dossier .od-h {
           margin: 0 0 .3rem; font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: .06em;
@@ -103,7 +103,7 @@
         #orwell-dossier .od-bio { font-size: .82rem; line-height: 1.45; opacity: .9; margin-bottom: .4rem; }
         #orwell-dossier .od-facts { display: flex; flex-wrap: wrap; gap: .3rem .5rem; }
         #orwell-dossier .od-fact {
-          font-size: .72rem; background: rgba(255,255,255,.05); border: 1px solid var(--border, #355a66);
+          font-size: max(11px, .72rem); background: rgba(255,255,255,.05); border: 1px solid var(--border, #355a66);
           border-radius: 6px; padding: .18rem .45rem;
         }
         #orwell-dossier .od-fact b { opacity: .65; font-weight: 600; margin-right: .25rem; }
