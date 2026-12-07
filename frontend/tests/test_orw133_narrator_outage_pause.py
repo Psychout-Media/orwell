@@ -7,6 +7,8 @@ import os
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("readable_board")
+
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _GOOD = ['data: ' + json.dumps({"delta": "The kitchen goes quiet as you walk in."}) + '\n\n',
          'data: ' + json.dumps({"type": "finish", "reason": "stop"}) + '\n\n', "data: [DONE]\n\n"]

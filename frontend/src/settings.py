@@ -59,9 +59,9 @@ DEFAULT_SETTINGS = {
     "game_one_check_judge": False,
     "game_one_check_judge_timeout_s": 2.0,
     "game_one_check_judge_max_rewrite_rate": 0.05,
-    # ORW-1249 C.2 (the Coordinator 2026-12-04): with the judge on, the rules that would ACT at go-live, and the only rules the C.2 verdict scores
-    # (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule stays count-only and is reported beside the score. This names the
-    # set; it promotes nothing by itself (promotion follows the verdict, in its own change). `role-claim` is never promoted while the judge is on.
+    # ORW-1249 go-live (the C.2 verdict passed 2026-12-06): the rules of the one check that ACT (a finding: one rewrite, else the plain line), and the only rules
+    # the verdict scores (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule is count-only and the screen it would replace keeps running.
+    # Naming a rule here promotes it; an empty list lets nothing act. `role-claim` is never promoted while the judge is on.
     "game_one_check_go_live_rules": ["fact-judge", "scene-breaker"],
 
     # ORW-1306 (TC-4.7, one check S13, DARK): with the one check active, switch OFF the stitching and continuation machinery (orphan-continuation cut, replay guard, announcement tail, the

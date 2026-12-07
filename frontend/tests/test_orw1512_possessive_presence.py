@@ -71,6 +71,7 @@ def test_the_place_mask_takes_the_possessive_place_span(text, masked):
     assert ch._mask_owned_places(text, "Bo") == masked
 
 
+@pytest.mark.usefixtures("converted_rules_promoted")
 def test_the_original_case_a_rewrite_naming_the_absent_hohs_room_is_shown(monkeypatch):
     """The real loop (stubbed narrator and rewrite): a draft that stages absent Bo Lane is rewritten; the rewrite names only his ROOM, so it is shown (before ORW-1512 the presence
     check refused it and the player got the plain line)."""
