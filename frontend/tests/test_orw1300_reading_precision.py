@@ -125,3 +125,52 @@ def test_bed_is_never_also_a_wait_and_a_wait_is_never_an_advance():
                                                            {"kind": "advance", "targets": {}, "words": "x", "pressed": []}]}}]
     got = rc.validate(raw, roster={}, rooms=[])
     assert [p["kind"] for p in got] == ["bed", "other", "advance"] and "wait" not in got[0] and got[1]["wait"] == {"untilEvent": True}
+
+
+def test_the_trigger_file_names_a_model_and_the_second_read():
+    from src import reading_corpus_run as run_mod
+
+    assert run_mod.parse_flag("") == (None, False) and run_mod.parse_flag("\n") == (None, False)
+    assert run_mod.parse_flag("some-model-pro\n") == ("some-model-pro", False)
+    assert run_mod.parse_flag("confirm") == (None, True)
+    assert run_mod.parse_flag("vendor/model:v1 confirm") == ("vendor/model:v1", True)
+    assert run_mod.parse_flag("bad name!") == ("bad", False)
+
+
+def test_a_move_with_no_room_is_a_miss_and_not_a_wrong_commit():
+    import _reading_corpus as corpus
+    from src import reading_corpus_run as run_mod
+
+    rows = [{"acts": [{"kind": "move", "room": "kitchen"}]}]
+    read = [[{"kind": "move", "targets": {"ids": [], "room": None}}]]
+    assert run_mod._wrong_commits(rows, read, corpus.field_scores(rows, read), corpus, corpus.COMMITTING) == []
+    assert not corpus.first_matches(read[0], rows[0])
+
+
+def test_only_a_confirmed_act_or_wait_stands():
+    import asyncio
+
+    from src import reading_call as rc
+    from src import reading_confirm as cf
+
+    props = [{"kind": "promise", "targets": {"ids": [], "room": None}, "words": "x", "pressed": []},
+             {"kind": "move", "targets": {"ids": [], "room": "kitchen"}, "words": "y", "pressed": [], "wait": {"minutes": 5}},
+             {"kind": "ask", "targets": {"ids": [], "room": None}, "words": "z", "pressed": []}]
+    seen = []
+
+    def run(answer):
+        async def call(**k):
+            seen.append(k["messages"][1]["content"])
+            if answer is None:
+                raise RuntimeError("down")
+            return [{"name": cf.TOOL_NAME, "arguments": {"verdicts": answer}}]
+        return asyncio.run(cf.confirm("a message", props, call=call, roster={}, changing=rc.GAME_CHANGING))
+
+    got = run([{"number": 1, "does": False}, {"number": 2, "does": True}, {"number": 3, "does": False}])["proposals"]
+    assert [p["kind"] for p in got] == ["talk", "move", "ask"] and got[0]["unsure"] == "promise" and "wait" not in got[1]
+    assert "3. wait" in seen[0] and "ask" not in seen[0]
+    down = run(None)
+    assert down["failed"] and [p["kind"] for p in down["proposals"]] == ["talk", "talk", "ask"]
+    assert props[1]["wait"] == {"minutes": 5}  # the first reading is not changed in place
+    quiet = asyncio.run(cf.confirm("hi", [props[2]], call=None, roster={}, changing=rc.GAME_CHANGING))
+    assert quiet["asked"] is False
