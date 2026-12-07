@@ -49,9 +49,14 @@ def _engine(stack, name, args=None):
     return r["result"]
 
 
-def test_a_refused_move_is_committed_once_refused_by_the_engine_and_told_to_the_narrator(stack_rd):
-    r = _post_json(stack_rd["fe"], "/api/orwell/new-game", {"playerName": "P", "confirm": True, "seed": 1}, timeout=120, headers=stack_rd["auth"])
+def _new_game(stack):
+    """Each test starts its own game: CI may give the two tests of this file to different workers, so neither can lean on the other having run."""
+    r = _post_json(stack["fe"], "/api/orwell/new-game", {"playerName": "P", "confirm": True, "seed": 1}, timeout=120, headers=stack["auth"])
     assert r.get("started"), r
+
+
+def test_a_refused_move_is_committed_once_refused_by_the_engine_and_told_to_the_narrator(stack_rd):
+    _new_game(stack_rd)
     sid = _post_form(stack_rd["fe"], "/api/session", {"name": "rd1290", "model": "stub-narrator", "skip_validation": "true", "endpoint_id": stack_rd["endpoint_id"]}, headers=stack_rd["auth"]).get("id")
     assert sid
     before = _engine(stack_rd, "whereabouts").get("room")
@@ -74,6 +79,7 @@ def test_a_refused_move_is_committed_once_refused_by_the_engine_and_told_to_the_
 
 def test_a_wait_in_words_no_gate_knows_reaches_the_engines_hang_out_through_the_real_turn(stack_rd):
     """ORW-1300: the reading's typed wait is carried from the pre-narrator slot to the framing of the same turn; the engine decides (a pass of time or a refusal) and the narrator is told which."""
+    _new_game(stack_rd)
     sid = _post_form(stack_rd["fe"], "/api/session", {"name": "rd1300", "model": "stub-narrator", "skip_validation": "true", "endpoint_id": stack_rd["endpoint_id"]}, headers=stack_rd["auth"]).get("id")
     assert sid
     STUB.script.clear()
