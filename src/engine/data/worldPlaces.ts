@@ -7,8 +7,14 @@
  * gzipped). A draw weighted by residents is the frequency of where Americans live.
  *
  * Region comes from the state (Census regions). Size class comes from the population.
+ *
+ * ORW-1012 (owner: "Use metro areas"): one "outside <anchor city>, ST" row per Metropolitan Statistical Area, for the metro's
+ * residents who live in no incorporated place (so no town above is counted twice), weighted by those residents. No suburb is
+ * named. Its size class is the ANCHOR city's: the job market the person can reach. Built by
+ * `scripts/orw1012-build-metro-outside.py` into `world/metro-outside.json`. Residents outside both are still not in the table.
  */
 import placesJson from "./world/places.json";
+import metroJson from "./world/metro-outside.json";
 
 /** The four Census regions (the hometown spread key; the legacy list adds "International"). */
 export type PlaceRegion = "Northeast" | "Midwest" | "South" | "West";
@@ -16,13 +22,15 @@ export type PlaceRegion = "Northeast" | "Midwest" | "South" | "West";
 export type SizeClass = "big-city" | "city" | "small-city" | "town";
 
 export interface WorldPlace {
-  /** "City, ST" (the string the card and the narrator use). */
+  /** "City, ST", or "outside City, ST" (the string the card and the narrator use). */
   readonly city: string;
   readonly state: string;
   readonly region: PlaceRegion;
   /** Residents in thousands (the draw weight before flattening). */
   readonly popK: number;
   readonly size: SizeClass;
+  /** ORW-1012: an incorporated place, or a metro's residents outside every incorporated place. */
+  readonly kind: "incorporated" | "outside";
 }
 
 const REGION_OF_STATE: Readonly<Record<string, PlaceRegion>> = {
@@ -41,11 +49,17 @@ export const WORLD_PLACES: readonly WorldPlace[] = (() => {
   const out: WorldPlace[] = [];
   for (const [name, state, pop] of placesJson.rows as unknown as ReadonlyArray<readonly [string, string, number]>) {
     const region = REGION_OF_STATE[state];
-    const city = `${name}, ${state}`;
+    const city = `${name.replace(/^Urban (Honolulu) CDP$/, "$1")}, ${state}`; // the Bureau's label for the city nobody calls that
     if (!region || seen.has(city)) continue; // a duplicate or unknown state is dropped, never thrown
     seen.add(city);
     const popK = pop / 1000;
-    out.push({ city, state, region, popK, size: sizeClassOf(popK) });
+    out.push({ city, state, region, popK, size: sizeClassOf(popK), kind: "incorporated" });
+  }
+  for (const [city, state, pop, anchorPop] of metroJson.rows as unknown as ReadonlyArray<readonly [string, string, number, number]>) {
+    const region = REGION_OF_STATE[state];
+    if (!region || seen.has(city)) continue;
+    seen.add(city);
+    out.push({ city, state, region, popK: pop / 1000, size: sizeClassOf(anchorPop / 1000), kind: "outside" });
   }
   return out;
 })();

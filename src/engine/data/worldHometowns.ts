@@ -54,7 +54,8 @@ export function dealWorldHometowns(
   // ORW-995: the memory never blocks a big city. There are only 37 of them and they hold a fifth of all residents,
   // so six seasons of ordinary draws had already used about half, and avoiding those took big cities from the
   // census 21.6% to 13.8% of draws. A repeat of Chicago is real life; a repeat of a town of 3,000 is the thing to avoid.
-  const avoided = (p: WorldPlace): boolean => !!avoid && p.size !== "big-city" && avoid.hometowns.has(p.city.toLowerCase());
+  // ORW-1012: nor a metro's outside row of 500,000+ residents (it is as common an answer as a big city).
+  const avoided = (p: WorldPlace): boolean => !!avoid && p.size !== "big-city" && !(p.kind === "outside" && p.popK >= 500) && avoid.hometowns.has(p.city.toLowerCase());
   const out: string[] = [];
   for (let i = 0; i < count; i++) {
     const fresh = (p: WorldPlace): boolean => !used.has(p.city);

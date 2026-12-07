@@ -19,6 +19,7 @@ describe("ORW-832 REAL PATH: the sweep's work follows the size of the season, no
     });
     // ORW-995: hint 3 (was 2, 4). Measured on a runner, one seed per process, work ratio late/early (limit 1.5 unchanged): seeds 1-12 on main (8 reach four blocks) median 1.14, max 1.72 (seed 2); on the census-hometown branch (11 reach four blocks) median 1.24, max 1.74 (seed 2). Seed 2 reads 1.72 on main as well, so it was a near-limit seed, not a regression; the paired per-seed changes run -0.47 to +0.28 with mean +0.03 (the casts differ), i.e. noise. Seed 3 reads 1.225, near the median.
     // ORW-920: the seed is picked, not pinned: the first season (hint 2; ORW-694 B1-11: seed 1 now also reaches four blocks and reads 1.55 there, its per-event work flat from block 3 to 4 (74 then 71): linear, not the square this guards) long enough to play four blocks (a played season ends when it ends, and a gameplay change moves that).
+    // ORW-1012: hint 12 (was 3): on the metro-hometown casts seeds 1-5 end before four blocks; seed 12 plays them, ratio 1.07.
     const found = await firstSeedWhere(async (seed, sandbox) => {
       sweeps.length = 0;
       const got: Array<{ work: number; calls: number; events: number }> = [];
@@ -32,7 +33,7 @@ describe("ORW-832 REAL PATH: the sweep's work follows the size of the season, no
       } });
       // ORW-1130: one toast a turn can keep this driver's premiere running through the whole first block, where nothing is hidden yet and so nothing is swept: such a season does not show what is measured
       return got.length === 4 && got[0]!.calls > 0 ? got : undefined;
-    }, { from: 1, to: 12, hint: [3], sandbox: (s) => `wf-${s}`, what: "a played season long enough for four blocks of 200 messages" }).finally(() => spy.mockRestore());
+    }, { from: 1, to: 12, hint: [12], sandbox: (s) => `wf-${s}`, what: "a played season long enough for four blocks of 200 messages" }).finally(() => spy.mockRestore());
     const rows = found.at;
     expect(rows.length, "four blocks of messages were played").toBe(4);
     for (const r of rows) { expect(r.calls, "the sweep ran").toBeGreaterThan(0); expect(r.calls, "at most a few sweeps per message").toBeLessThan(8); }

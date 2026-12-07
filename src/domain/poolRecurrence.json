@@ -1,5 +1,5 @@
 {
- "_about": "ORW-508 ratchet. Over 200 seeded casts (seeds 1000 + 7919 i) of 15: the measured value is today's; a field that gets worse than its ceiling fails. A fix lowers the ceiling in the same PR. distinguishingMark counts named marks only (none notable is the plain majority by design). Shot cards and portrait prompts: PR 2821. ORW-995: hometown and hometown.state were re-pinned on purpose to the census frequency (a fifth of all residents live in the 37 biggest cities and 15.7% in California, so those repeat more than the old flattened draw: hometown top share 2.1% to 3.1%, top state 11.0% to 15.4%); phys.style moved by 2 distinct and 0.1 shared-consecutive because the style deal reads the hometown. ORW-480 re-pinned four ceilings on purpose: the job deal now caps the casting-director sector and job head noun per cast, so the most common job (cashier, the most common US job) is in 22.5% of casts (vocation castPresenceMax 0.195 to 0.23, inside its 25% target) and phys.style lost 2 distinct (the style deal reads the job); voice energy and humor are now spread inside a cast (at most 4 of 15 on one value, where warm energy reached 10 of 15), so with only five values nearly every cast holds all five and consecutive casts share more (energy 3.98 to 4.75, humor 4.67 to 4.85). ORW-533 re-pinned three ceilings on purpose: jobs are dealt at the labour market's own frequency (JOB_FLATTEN 0.4 to 1; rare jobs under 50,000 workers fall from 18.4% to 3.2% of draws, the real share is 3.0%), and the recent-seasons memory, not a flattened weight, keeps a job from coming back (tests/unit/jobRealism533.test.ts holds seasons played in a row to no shared job between consecutive casts and the top job in at most 16% of casts). These seeded casts have no memory, like a first season, so the common jobs repeat as they do in life: vocation 418 to 316 distinct, top job in 61.5% of casts (fast-food cook and retail salesperson are about 4% of draws each). hometown.state moved by 0.24 points of top share because the hometown acceptance reads the job. ORW-563: phys.style castPresenceMax 0.105 to 0.12 (ceiling 0.11 to 0.125, inside its 0.25 target) on purpose: a family tied to one world (healthcare off-shift) is now dealt rarely outside it, so the look deal moved and the most common style text is in 24 of 200 casts instead of 21. ORW-1423: bornAbroad.place is new (its before is its first measurement); like vocation, its target is its ceiling, because the mix follows the sourced ACS birth places (Mexico leads, as it does among US immigrants).",
+ "_about": "ORW-508 ratchet. Over 200 seeded casts (seeds 1000 + 7919 i) of 15: the measured value is today's; a field that gets worse than its ceiling fails. A fix lowers the ceiling in the same PR. distinguishingMark counts named marks only (none notable is the plain majority by design). Shot cards and portrait prompts: PR 2821. ORW-995: hometown and hometown.state were re-pinned on purpose to the census frequency (a fifth of all residents live in the 37 biggest cities and 15.7% in California, so those repeat more than the old flattened draw: hometown top share 2.1% to 3.1%, top state 11.0% to 15.4%); phys.style moved by 2 distinct and 0.1 shared-consecutive because the style deal reads the hometown. ORW-480 re-pinned four ceilings on purpose: the job deal now caps the casting-director sector and job head noun per cast, so the most common job (cashier, the most common US job) is in 22.5% of casts (vocation castPresenceMax 0.195 to 0.23, inside its 25% target) and phys.style lost 2 distinct (the style deal reads the job); voice energy and humor are now spread inside a cast (at most 4 of 15 on one value, where warm energy reached 10 of 15), so with only five values nearly every cast holds all five and consecutive casts share more (energy 3.98 to 4.75, humor 4.67 to 4.85). ORW-533 re-pinned three ceilings on purpose: jobs are dealt at the labour market's own frequency (JOB_FLATTEN 0.4 to 1; rare jobs under 50,000 workers fall from 18.4% to 3.2% of draws, the real share is 3.0%), and the recent-seasons memory, not a flattened weight, keeps a job from coming back (tests/unit/jobRealism533.test.ts holds seasons played in a row to no shared job between consecutive casts and the top job in at most 16% of casts). These seeded casts have no memory, like a first season, so the common jobs repeat as they do in life: vocation 418 to 316 distinct, top job in 61.5% of casts (fast-food cook and retail salesperson are about 4% of draws each). hometown.state moved by 0.24 points of top share because the hometown acceptance reads the job. ORW-563: phys.style castPresenceMax 0.105 to 0.12 (ceiling 0.11 to 0.125, inside its 0.25 target) on purpose: a family tied to one world (healthcare off-shift) is now dealt rarely outside it, so the look deal moved and the most common style text is in 24 of 200 casts instead of 21. ORW-1423: bornAbroad.place is new (its before is its first measurement); like vocation, its target is its ceiling, because the mix follows the sourced ACS birth places (Mexico leads, as it does among US immigrants). ORW-1012 (owner: use metro areas): each metro's residents outside incorporated places are dealt as one 'outside <city>, ST', about 31% of draws, so hometown has 1,455 distinct values (1,621 before; the floor is lowered on purpose, the target stays) while its top value fell from 3.1% to 2.5% and California from 15.7% to 12.2%; states shared by consecutive casts 4.70 to 4.88 and phys.style 0.69 to 0.73 because the stream and the state mix moved.",
  "casts": 200,
  "fields": {
   "name.given": {
@@ -79,11 +79,11 @@
   },
   "hometown": {
    "measured": {
-    "distinct": 1621,
-    "topShare": 0.031,
-    "castPresenceMax": 0.465,
+    "distinct": 1455,
+    "topShare": 0.0247,
+    "castPresenceMax": 0.37,
     "castPresenceMean": 0.008,
-    "sharedConsecutive": 0.62
+    "sharedConsecutive": 0.59
    },
    "before": {
     "distinct": 105,
@@ -91,10 +91,10 @@
     "castPresenceMax": 0.295,
     "sharedConsecutive": 2.48
    },
-   "floorDistinct": 1621,
-   "maxTopShare": 0.032,
-   "maxCastPresence": 0.47,
-   "maxSharedConsecutive": 0.65,
+   "floorDistinct": 1455,
+   "maxTopShare": 0.026,
+   "maxCastPresence": 0.375,
+   "maxSharedConsecutive": 0.6,
    "target": {
     "distinct": 1965,
     "topShare": 0.02,
@@ -105,10 +105,10 @@
   "hometown.state": {
    "measured": {
     "distinct": 51,
-    "topShare": 0.1567,
-    "castPresenceMax": 0.955,
+    "topShare": 0.122,
+    "castPresenceMax": 0.89,
     "castPresenceMean": 0.24,
-    "sharedConsecutive": 4.7
+    "sharedConsecutive": 4.88
    },
    "before": {
     "distinct": 62,
@@ -117,9 +117,9 @@
     "sharedConsecutive": 3.94
    },
    "floorDistinct": 51,
-   "maxTopShare": 0.158,
-   "maxCastPresence": 0.96,
-   "maxSharedConsecutive": 4.75,
+   "maxTopShare": 0.123,
+   "maxCastPresence": 0.895,
+   "maxSharedConsecutive": 4.89,
    "target": {
     "distinct": 300,
     "topShare": 0.02,
@@ -673,9 +673,9 @@
   "phys.style": {
    "measured": {
     "distinct": 358,
-    "topShare": 0.007,
+    "topShare": 0.008,
     "castPresenceMax": 0.12,
-    "sharedConsecutive": 0.69
+    "sharedConsecutive": 0.73
    },
    "before": {
     "distinct": 30,
@@ -686,7 +686,7 @@
    "floorDistinct": 356,
    "maxTopShare": 0.008,
    "maxCastPresence": 0.125,
-   "maxSharedConsecutive": 0.695,
+   "maxSharedConsecutive": 0.735,
    "target": {
     "distinct": 360,
     "topShare": 0.02,

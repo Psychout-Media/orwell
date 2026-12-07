@@ -1767,7 +1767,8 @@ export class GameSessionAdapter implements GameSession {
       let to = d.to;
       if (d.cause.source === "approach" || d.cause.source === "summon") { const now = this.presence.get(me); if (now === undefined || now === "diary-room") { drop(d, "player-not-reachable"); continue; } to = now as Room; } // an approach goes to where the player is now
       if (!active.has(d.id)) { drop(d, "left-the-game"); continue; }
-      if (awake && !awake.has(d.id)) { drop(d, "asleep"); continue; }
+      if (awake && !awake.has(d.id) && d.cause.source !== "bedtime") { drop(d, "asleep"); continue; } // a bedtime walk is the sleeper's own
+      if (d.cause.source === "bedtime" && awake?.has(d.id)) { drop(d, "up-again"); continue; }
       if (d.cause.source !== "approach" && (tethered.has(d.id) || (hold && hold.npc === d.id))) { drop(d, "held-in-talk"); continue; } // an approach's own question ties the asker to the talk: that tie is the move's, not a reason to hold it back
       if (hold?.private && to === hold.room && d.id !== hold.npc) { drop(d, "private-talk-room"); continue; }
       if (d.cause.source !== "summon" && this.presence.get(d.id) !== d.from) { drop(d, "moved-since"); continue; } // S9: a summons goes from wherever they are now
@@ -9329,7 +9330,7 @@ export class GameSessionAdapter implements GameSession {
     this.presenceZone = minuteMode ? new Map(this.presenceZone ?? []) : nextZone;
     // ORW-1154 (Ryne, prod 2026-11-28: "where's everyone going when they're asleep? am I in a room alone?"): a houseguest who has turned in for the night sleeps in their OWN bed's room (the HOH in the HOH room) on every tick, not only
     // when the player turns in, so the player-facing occupancy never leaves a sleeper wandering the kitchen. Player-facing map only (the calibration base already drops sleepers); no rng; a played game with the clock running only.
-    if (this.live?.playedGame === true) { const up = this.awakeNow(); if (up) this.seatInOwnBeds(this.presenceActive().filter((id) => !up.has(id))); }
+    if (this.live?.playedGame === true) { const up = this.awakeNow(); if (up) this.seatInOwnBeds(this.presenceActive().filter((id) => !up.has(id)), this.presence, true); }
     this.gatherForCeremony(true); // ORW-247: the tick ran on its own streams (calibration untouched); a live ceremony keeps the house in its room
     this.observeSeatChanges(prev, next, me);
   }
@@ -11322,14 +11323,27 @@ export class GameSessionAdapter implements GameSession {
    * ORW-466 - sleepers sleep in their OWN bed: the HOH in the HOH room, everyone else in their bed's room. NPCs only (the player is `bedThePlayer`), on the PLAYER-FACING occupancy (`presence`; the
    * calibration-neutral base the society pairs on is untouched and already drops sleepers). Tenure resets so a houseguest does not read as having lingered in the bedroom. A played game only.
    */
-  private seatInOwnBeds(ids: Iterable<EntityId>, into: Map<EntityId, Room> | null = this.presence): void {
+  private seatInOwnBeds(ids: Iterable<EntityId>, into: Map<EntityId, Room> | null = this.presence, onTick = false): void {
     const beds = this.ensureBeds();
     if (!into || !beds) return;
     for (const id of ids) {
       if (id === PLAYER || !into.has(id)) continue;
       const room = sleepRoomOf(beds, id, this.live?.hoh);
-      if (room && into.get(id) !== room) { if (into === this.presence) this.recordRoomMove(id, into.get(id), room, "routine-personality", "bedtime"); /* S3: turning in for the night is the routine */ into.set(id, room); this.presenceTenure?.set(id, 0); }
+      if (room && into.get(id) !== room) { if (onTick && this.holdsBedtimeWalk(id, room)) continue; if (into === this.presence) this.recordRoomMove(id, into.get(id), room, "routine-personality", "bedtime"); /* S3: turning in for the night is the routine */ into.set(id, room); this.presenceTenure?.set(id, 0); }
     }
+  }
+
+  /** ORW-1444: a tick behind the frozen picture never takes a houseguest into or out of the player's room, bedtime included: the walk waits for the next settle, where it is voiced. */
+  private holdsBedtimeWalk(id: EntityId, to: Room): boolean {
+    if (this.worldFirstTurn === null || this.frozen === null || this.settling || !this.house || !this.presence) return false;
+    const mine = this.presence.get(this.house.player.id), from = this.presence.get(id);
+    if (mine === undefined || (from !== mine && to !== mine)) return false;
+    if (mine === this.shownRoom && (to === mine) === (this.shownHere.has(id) || this.frozen.asleep.includes(id))) return false; // the walk leaves the room as the picture has it (a sleeper shown in the room is in it)
+    if (!this.deferredRoomMoves.some((d) => d.id === id && d.cause.source === "bedtime" && d.to === to)) {
+      this.supersedeQueued(id, "bedtime");
+      this.pushDeferred({ id, to, cause: { category: "routine-personality", source: "bedtime" }, queuedAt: this.frozen.snapshotId, from: from as Room | undefined });
+    }
+    return true;
   }
 
   /**
