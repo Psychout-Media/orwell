@@ -2564,6 +2564,11 @@ function currentBlocs(s: LiveSeasonState, ctx: SeasonCtx): Bloc[] {
   return detectBlocs({ rel: ctx.rel, active: s.active, loyaltyOf: ctx.loyaltyOf, ...(ctx.allianceTie ? { tieBoost: ctx.allianceTie } : {}) });
 }
 
+/** ORW-1293: the ballot `voter` means to cast between `fn` right now (their own read, blocs and promises included). A pure read: no rng, nothing recorded. */
+export function voteIntentOf(s: LiveSeasonState, ctx: SeasonCtx, voter: EntityId, fn: [EntityId, EntityId]): EntityId {
+  return voteChoice(voter, fn, ctx, currentBlocs(s, ctx), s.hoh ?? undefined);
+}
+
 /**
  * A voter's pick between the two final nominees — the enriched vote model (feature 0044, layered
  * on the 0002 threat read). The blend, every magnitude from `decisionConstants`:

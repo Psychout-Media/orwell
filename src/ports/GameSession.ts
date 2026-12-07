@@ -3,7 +3,6 @@ import type { EntityId } from "../domain/ids";
 import type { Room } from "../domain/house";
 import type { PhysicalCharacteristics } from "../domain/physicalCharacteristics";
 import type { VoiceProfile } from "../domain/voiceProfile";
-import type { ExchangeAccounting } from "../engine/producerRead";
 import type { Receipt } from "../engine/receipts";
 import type { PullQuoteWeek } from "../engine/pullQuoteReel";
 import type { StructuralMilestone } from "../engine/daySchedule";
@@ -706,14 +705,6 @@ export interface GameStateView {
   blocPacts?: Array<{ target: NamedRef; with: NamedRef[] }>;
   /** ORW-930 (moment prompt only, the new week's HOH competition and nominations): the player's own deals whose week-long term ran out at the week roll, with a houseguest still in the house and nothing new between the two yet. */
   dealsClosed?: Array<{ with: NamedRef; kind: string }>;
-  /**
-   * #1792 — Producer Read: Vault-free post-scene exchange-accounting string,
-   * delivered ONCE in the moment prompt immediately following a substantive
-   * recordInteraction. Absent when no exchange is pending (flag OFF ⇒ byte-identical).
-   * Vault-free by construction — boolean accounting + open-set summary strings only,
-   * never numbers or hidden state.
-   */
-  producerRead?: string;
   /** Portrait prompts returned at season start (0051) — present only on the createCharacter response. The FE calls the image API with these and stores the results. */
   portraitPrompts?: PortraitPromptEntry[];
   /**
@@ -1208,10 +1199,12 @@ export interface DisposePromiseResult { outcome: "recorded" | "refused"; reason?
  * ORW-1293 (TC-3.5): the player's QUESTION to a houseguest about something that matters, as the turn reading proposes it. The ENGINE decides the answer (honest, softened, cover or a lie) from what that houseguest
  * saw or knows, and puts what they say into this message's world block. `npcId` is who is asked, `subject` who the question is about.
  */
-export type AskTopic = "whereabouts" | "secret";
-export interface DisposeAskReq { npcId: EntityId; topic: AskTopic; subject: EntityId; expectedBeatSeq?: number; idempotencyKey?: string }
+export const ASK_TOPICS = ["whereabouts", "secret", "vote", "feeling", "said"] as const;
+export type AskTopic = (typeof ASK_TOPICS)[number];
+/** `subject`: whose whereabouts or business, who the feeling is about (may be the player), or whose words. A `vote` question needs none. */
+export interface DisposeAskReq { npcId: EntityId; topic: AskTopic; subject?: EntityId; expectedBeatSeq?: number; idempotencyKey?: string }
 /** A receipt only: what was said travels in the world block, never here, and nothing here says whether it was true. */
-export interface DisposeAskResult { outcome: "answered" | "refused"; reason?: "malformed" | "not-in-play" | "not-here" | "asleep" | "in-view" | "own-secret"; beatSeq?: number }
+export interface DisposeAskResult { outcome: "answered" | "refused"; reason?: "malformed" | "not-in-play" | "not-here" | "asleep" | "in-view" | "own-secret" | "no-vote"; beatSeq?: number }
 
 /** 0142: the houseguests who owe the player a favor for a deal they kept (Vault-free; `n` is how many are banked). */
 export interface OwedFavorView { from: NamedRef; n: number }

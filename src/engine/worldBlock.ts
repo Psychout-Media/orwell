@@ -8,6 +8,8 @@
  * without zones `here` is the one list. The wording of that sentence is the same as the narrator prompt's OUT OF EARSHOT line (audit/zones), so the two agree when both are on main.
  */
 import { neutralizeForPrompt } from "./castingIntake";
+import type { AskTopic } from "../ports/GameSession";
+import { FEELING_PHRASES, type FeelingWord } from "./askAnswer";
 import type { HeldVoicing } from "./heldVoicing";
 import type { DodgeApproach } from "./dodging";
 import { worldBlockCue, pluralCue, type WorldBlockCueCause, type WorldBlockCueFn } from "./worldBlockCues";
@@ -33,12 +35,15 @@ export interface WorldBlockHeld { name: string; voicing: HeldVoicing; called?: b
  * ORW-1293 (TC-3.5): the engine's answer to a question the player put to a houseguest this message. Only what is SAID: a lie reads exactly like the honest answer it imitates (no mode field exists here, so the
  * narrator cannot give it away).
  */
-export type WorldBlockAnswer = { name: string; about: string; topic: "whereabouts" | "secret" } & (
+export type WorldBlockAnswer = { name: string; about: string; topic: AskTopic } & (
   | { says: "no-idea" }
   | { says: "nothing-new" }
   | { says: "dodge"; approach?: DodgeApproach }
   | { says: "room"; room: string; heading: boolean; when: string }
   | { says: "tells"; content: string; manner: "plain" | "hedged" | "slip" }
+  | { says: "vote"; evict: string; leaning: boolean }
+  | { says: "not-voting"; because: "hoh" | "on-block" }
+  | { says: "feeling"; word: FeelingWord; hedged: boolean }
 );
 export type WorldBlockArrivalCause = "routine" | "production" | "summoned" | "approach" | "deferred";
 
@@ -170,7 +175,7 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
     ...(input.summon ? { summon: [input.summon].flat().map((s) => ({ name: clean(s.name, 60), outcome: s.outcome, cue: clean(s.cue, 80), ...(s.lead ? { lead: clean(s.lead, 80) } : {}) })) } : {}),
     ...(input.pending?.length ? { pending: input.pending.map((x) => ({ name: clean(x.name, 60), dir: x.dir })) } : {}),
     ...(input.held?.length ? { held: input.held.map((h) => ({ name: clean(h.name, 60), voicing: h.voicing, ...(h.called ? { called: true } : {}) })) } : {}),
-    ...(input.answers?.length ? { answers: input.answers.map((a) => ({ ...a, name: clean(a.name, 60), about: clean(a.about, 60), ...(a.says === "room" ? { room: clean(a.room, 60), when: clean(a.when, 40) } : {}), ...(a.says === "tells" ? { content: clean(a.content, 300) } : {}) })) } : {}),
+    ...(input.answers?.length ? { answers: input.answers.map((a) => ({ ...a, name: clean(a.name, 60), about: clean(a.about, 60), ...(a.says === "room" ? { room: clean(a.room, 60), when: clean(a.when, 40) } : {}), ...(a.says === "tells" ? { content: clean(a.content, 300) } : {}), ...(a.says === "vote" ? { evict: clean(a.evict, 60) } : {}) })) } : {}),
     ...(input.privateTalk ? { privateTalk: { with: clean(input.privateTalk.with, 60), ...(input.privateTalk.others?.length ? { others: input.privateTalk.others.map((n) => clean(n, 60)) } : {}), ...(input.privateTalk.asked?.length ? { asked: input.privateTalk.asked.map((a) => ({ name: clean(a.name, 60), left: a.left })) } : {}) } } : {}),
     ...(input.upcoming ? { upcoming: clean(input.upcoming, 200) } : {}),
     ...(input.pairs?.length ? { pairs: input.pairs.map((p) => ({ a: clean(p.a, 60), b: clean(p.b, 60), word: clean(p.word, 20) })) } : {}),
@@ -193,13 +198,20 @@ const DODGE_WORDS: Record<DodgeApproach, string> = { "change-subject": "changes 
 
 /** ORW-1293: the fact to voice, in the houseguest's own words; never why, and never whether it is true. */
 function answerLine(a: WorldBlockAnswer): string {
-  const asked = `${a.name}, asked ${a.topic === "whereabouts" ? `where ${a.about} is` : `what they know about ${a.about}`},`;
-  const only = a.topic === "whereabouts" ? "Name no other room and no destination." : `Add nothing else about ${a.about}: no secret, no rumour.`;
-  if (a.says === "room") return `Answer (must voice): ${asked} says ${a.about} ${a.heading ? "was heading into" : "was in"} ${a.room} ${a.when}, as something that may be out of date. ${only}`;
-  if (a.says === "tells") return `Answer (must voice): ${asked} ${a.manner === "slip" ? "lets slip" : a.manner === "hedged" ? "hedges and tells it their own way" : "tells the player"}: "${a.content}" ${only}`;
-  if (a.says === "dodge") return `Answer (must voice): ${asked} gives no straight answer${a.approach ? ` (${DODGE_WORDS[a.approach]})` : ""}: nothing is given away. ${only}`;
-  if (a.says === "nothing-new") return `Answer (must voice): ${asked} has nothing beyond what the player has already heard. ${only}`;
-  return `Answer (must voice): ${asked} says they ${a.topic === "whereabouts" ? "have no idea" : "do not know of anything"}. ${only}`;
+  const q = { whereabouts: `where ${a.about} is`, secret: `what they know about ${a.about}`, vote: "how they are voting", feeling: `how they feel about ${a.about}`, said: `what ${a.about} has said` }[a.topic];
+  const only = {
+    whereabouts: "Name no other room and no destination.", secret: `Add nothing else about ${a.about}: no secret, no rumour.`, vote: "Name no other target and promise nothing more.",
+    feeling: `Add nothing else about ${a.about}: no secret, no rumour, no plan.`, said: `Put no other words in ${a.about}'s mouth.`,
+  }[a.topic];
+  const say = (what: string): string => `Answer (must voice): ${a.name}, asked ${q}, ${what} ${only}`;
+  if (a.says === "room") return say(`says ${a.about} ${a.heading ? "was heading into" : "was in"} ${a.room} ${a.when}, as something that may be out of date.`);
+  if (a.says === "tells") return say(`${a.manner === "slip" ? "lets slip" : a.manner === "hedged" ? "hedges and tells it their own way" : "tells the player"}: "${a.content}"`);
+  if (a.says === "vote") return say(a.leaning ? `says they are leaning toward voting to evict ${a.evict}, not locked in.` : `says they are voting to evict ${a.evict}.`);
+  if (a.says === "not-voting") return say(`says they have no vote this week, ${a.because === "hoh" ? "as Head of Household (only a tie)" : "being on the block"}.`);
+  if (a.says === "feeling") return say(`${a.hedged ? "carefully, hedging, " : ""}says ${FEELING_PHRASES[a.word](a.about)}.`);
+  if (a.says === "dodge") return say(`gives no straight answer${a.approach ? ` (${DODGE_WORDS[a.approach]})` : ""}: nothing is given away.`);
+  if (a.says === "nothing-new") return say("has nothing beyond what the player has already heard.");
+  return say(a.topic === "whereabouts" ? "says they have no idea." : a.topic === "said" ? `says they have heard nothing from ${a.about} worth passing on.` : "says they do not know of anything.");
 }
 
 /** "A, B and C", at most `max` names, then "and N more". */
