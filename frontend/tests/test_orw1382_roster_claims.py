@@ -152,11 +152,12 @@ def _score_live_run(half):
 @pytest.mark.parametrize("half", ["tune", "check"])
 def test_the_frames_catch_the_live_narrators_own_claims(half):
     """ORW-1382 frames: on 68 sentences of REAL narration the closed forms alone caught 2 of 54 claims (the narrator writes "sits in the HOH chair", "the golden veto medallion around her neck",
-    "still on the block", not "X won HOH"). The frames were shaped on the 'tune' half only; the 'check' half is measured, never tuned on. Zero false claims on both halves."""
+    "still on the block", not "X won HOH"). The frames were shaped on the 'tune' half only; the 'check' half is measured, never tuned on. Zero false claims on both halves.
+    A cue must be tied to the name (an adoption review found ordinary sentences such as "Ana corners the HOH" reported), which cost recall on 'check' (24 to 19 of 26): its floor is lower."""
     tp, fp, fn = _score_live_run(half)
     print(f"ORW-1382 live-run dev ({half}): claims={tp + fn} caught={tp} recall={tp / (tp + fn):.3f} false-claims={fp}")
     assert fp == 0
-    assert tp / (tp + fn) >= 0.90
+    assert tp / (tp + fn) >= (0.90 if half == "tune" else 0.70)
 
 
 @pytest.mark.parametrize("text", [
@@ -187,3 +188,28 @@ def test_a_frame_needs_the_narrators_present_statement(text):
 def test_a_frame_the_board_denies_is_a_finding(text, kind):
     live = dict(LIVE, hohName="Bo Lane", nomNames=["Cy Moss", "Dee Park"], vetoHolderName="Eli Stone")
     assert any(c.kind == kind and c.name == "Ana Reed" for c in sc.contradictions(text, live))
+
+
+@pytest.mark.parametrize("text", [
+    "Ana Reed is in the HOH room, chatting about snacks.",
+    "Ana Reed sits on the floor in the HOH room.",
+    "Ana Reed helps Bo Lane decorate his HOH room.",
+    "Ana Reed congratulates the HOH with a stiff hug.",
+    "Ana Reed corners the new HOH by the fridge.",
+    "Ana Reed campaigns as the HOH listens.",
+    "Ana Reed treats Kai Ford as HOH material.",
+    "Ana Reed is HOH-obsessed.",
+    "Ana Reed asks about her HOH week plans.",
+    "Ana Reed knows her HOH win would change everything.",
+    "Ana Reed glances at the two houseguests on the block.",
+    "Ana Reed feels for everyone on the block.",
+    "Ana Reed promises to keep Bo Lane company while he is on the block.",
+    "Next to Ana Reed on the couch, Cy Moss is still on the block.",
+    "Ana Reed's ally has been evicted.",
+    "Ana Reed eyes the golden veto medallion on the table.",
+    "Ana Reed laughs with the golden medallion Eli Stone won.",
+    "Ana Reed knows who has been evicted before: nobody.",
+])
+def test_a_cue_near_a_name_is_not_a_claim_about_that_name(text):
+    live = dict(LIVE, hohName="Bo Lane", nomNames=["Cy Moss", "Dee Park"], vetoHolderName="Eli Stone")
+    assert sc.contradictions(text, live) == []

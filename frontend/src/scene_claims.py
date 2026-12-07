@@ -83,7 +83,7 @@ def _forms_cached(aliases):
     house = r"(?:the\s+house|the\s+houseguests|everyone|everybody|the\s+others|they|the\s+vote|america|the\s+jury)"
     be = r"(?:was|is|has\s+(?:just\s+)?been|had\s+been|got|gets)"
     adv = r"(?:(?:\w+ly|just|now|also)\s+)*"
-    hoh_w = r"(?:head\s+of\s+household|hoh)\b"
+    hoh_w = r"(?:head\s+of\s+household|hoh)\b(?!-)"
     I = re.IGNORECASE
     return [
         ("evicted", re.compile(pre + n + appos + r"\s+" + be + r"\s+" + adv + evict_verb, I)),
@@ -154,19 +154,45 @@ def _is_assertion(sent: str, m: "re.Match[str]", masked: Optional[str] = None) -
 # fiction), plus a FORMER role ("former HOH", "outgoing HOH", "nearly won HOH", "HOH contender"). Precision first: a cue needs the prop or the seat, never
 # the bare word ("veto comp", "veto winner" as a career line, "the HOH competition" are not claims).
 _HOH_W = r"(?:head\s+of\s+household|hoh)"
+# How a cue is tied to the name before it. "tight": only a closed run of linking words may sit between them, so "Ana glances at the two on the block" and "Ana corners the HOH" are not claims about Ana.
+# "worn": a prop on the person (or a title adverbial such as "as HOH"), tied to the clause's subject across a longer predicate, unless that predicate only LOOKS at or reaches for it.
 _CUES = [
-    ("hoh", re.compile(r"\b(?:sits?|sitting|seated|is|was|perched|crying|curled|lounging|sprawled)\b[^.;:]{0,25}?\bin\s+the\s+" + _HOH_W + r"\s+(?:chair|room|suite|bed)\b", re.I)),
-    ("hoh", re.compile(r"\b(?:wearing|wears|holds|holding|clutching|clutches|with)\s+(?:the|her|his|their)\s+" + _HOH_W + r"\s+key\b", re.I)),
-    ("hoh", re.compile(r"(?:^|[\s,—–-])(?:is\s+|as\s+|the\s+)(?:the\s+)?(?:new\s+)?" + _HOH_W + r"\b(?!\s+(?:comp\w*|competition|race|battle|contest|contender|hopeful|challenge|ceremony|chair|room|suite|bed|key|reign|title|endurance))", re.I)),
-    ("hoh", re.compile(r"(?:['’]s|\b(?:her|his|their))\s+(?:new\s+)?" + _HOH_W + r"\s+(?:reign|week|room|suite|title|win|key)\b", re.I)),
-    ("hoh", re.compile(r"\b(?:stands?|standing|steps?\s+up|stepping\s+up)\s+(?:before|in\s+front\s+of|at|to)\s+the\s+nomination\s+wheel\b", re.I)),
-    ("hoh", re.compile(r"\b(?:rose|rises|rising|stood|stands)\s+from\s+the\s+" + _HOH_W + r"\s+chair\b", re.I)),
-    ("veto", re.compile(r"\b(?:the\s+)?(?:golden\s+)?(?:veto|pov)\s+(?:medallion|necklace|pendant)\b|\bgolden\s+medallion\b", re.I)),
-    ("veto", re.compile(r"\b(?:the\s+)?power\s+of\s+veto\s+is\s+(?:hers|his|theirs)\b", re.I)),
-    ("nominated", re.compile(r"\b(?:still\s+|now\s+|right\s+back\s+|back\s+)?on\s+the\s+(?:block|nomination\s+(?:couch|chairs?|seats?|bench))\b(?!\s+(?:of|for)\b)", re.I)),
-    ("nominated", re.compile(r"\b(?:rises|rose|rising|sits|sat|sitting)\s+(?:from|in|on)\s+the\s+(?:eviction|nomination|nominee['’]?s?)\s+(?:chair|seat|couch)\b", re.I)),
-    ("evicted", re.compile(r"\b(?:has|have|had)\s+(?:just\s+)?been\s+(?:officially\s+)?evicted\b(?!\s+(?:from|out\s+of)\s+(?!the\s+(?:big\s+brother\s+)?(?:house|game|show)\b))", re.I)),
+    ("tight", "hoh", re.compile(r"\b(?:sits?|sitting|seated|perched|lounging|sprawled|curled(?:\s+up)?)\s+in\s+the\s+" + _HOH_W + r"\s+chair\b", re.I)),
+    ("worn", "hoh", re.compile(r"\b(?:wearing|wears)\s+(?:the|her|his|their)\s+" + _HOH_W + r"\s+key\b|\b(?:holds|holding|clutching|clutches|with)\s+(?:her|his|their)\s+" + _HOH_W + r"\s+key\b", re.I)),
+    ("tight", "hoh", re.compile(r"\bis\s+(?:the\s+)?(?:new\s+)?" + _HOH_W + r"\b(?!-|\s+(?:comp\w*|competition|race|battle|contest|contender|hopeful|challenge|ceremony|chair|room|suite|bed|key|reign|title|endurance|door))", re.I)),
+    ("tight", "hoh", re.compile(r"(?<=[,\u2014\u2013])\s*the\s+(?:new\s+|accidental\s+)?" + _HOH_W + r"\b(?=\s*(?:[,.;:!\u2014\u2013]|$|\s+who\b))", re.I)),
+    ("worn", "hoh", re.compile(r"\bas\s+(?:the\s+new\s+)?" + _HOH_W + r"\b(?=\s*(?:[,.;:!\u2014\u2013]|$|\s+(?:and|who)\b))", re.I)),
+    ("tight", "hoh", re.compile(r"^(?:\s+(?-i:[A-Z])[\w-]+)?['\u2019]s\s+(?:new\s+)?" + _HOH_W + r"\s+(?:reign|week|room|suite|title|win|key)\b", re.I)),
+    ("worn", "hoh", re.compile(r"\b(?:riding|basking\s+in|enjoying|fresh\s+off)\b[^.;:]{0,25}?\b(?:her|his|their)\s+(?:new\s+)?" + _HOH_W + r"\s+(?:win|reign)\b", re.I)),
+    ("tight", "hoh", re.compile(r"\b(?:stands?|standing|steps?\s+up|stepping\s+up)\s+(?:before|in\s+front\s+of|at|to)\s+the\s+nomination\s+wheel\b", re.I)),
+    ("tight", "hoh", re.compile(r"\b(?:rose|rises|rising|stood|stands)\s+from\s+the\s+" + _HOH_W + r"\s+chair\b", re.I)),
+    ("worn", "veto", re.compile(r"\b(?:wearing|wears)\s+(?:the\s+|her\s+|his\s+|their\s+)?(?:golden\s+)?(?:(?:veto|pov)\s+)?(?:medallion|necklace|pendant)\b|"
+                                r"\b(?:(?:veto|pov)\s+(?:medallion|necklace|pendant)|golden\s+medallion)(?:\s+(?:still\s+)?(?:swinging|glinting|hanging|gleaming|resting))?\s+(?:around|from|on|at|against)\s+(?:her|his|their)\s+(?:neck|chest)\b|"
+                                r"\bwith\s+the\s+golden\s+(?:(?:veto|pov)\s+)?medallion(?=[,.;:!]|\s+aroun|$)", re.I)),
+    ("tight", "veto", re.compile(r"\bthe\s+power\s+of\s+veto\s+is\s+(?:hers|his|theirs)\b", re.I)),
+    ("tight", "nominated", re.compile(r"\b(?:still\s+|now\s+|right\s+back\s+|back\s+)?on\s+the\s+(?:block|nomination\s+(?:couch|chairs?|seats?|bench))\b(?!\s+(?:of|for)\b)", re.I)),
+    ("tight", "nominated", re.compile(r"\b(?:rises|rose|rising|sits|sat|sitting)\s+(?:from|in|on)\s+the\s+(?:eviction|nomination|nominee['\u2019]?s?)\s+(?:chair|seat|couch)\b", re.I)),
+    ("tight", "evicted", re.compile(r"\b(?:has|have|had)\s+(?:just\s+)?been\s+(?:officially\s+)?evicted\b(?!\s+(?:from|out\s+of)\s+(?!the\s+(?:big\s+brother\s+)?(?:house|game|show)\b))", re.I)),
 ]
+# the linking run a "tight" cue allows after the name (after any appositive set off by a pair of dashes or commas)
+_LINK = re.compile(r"(?:[\s,\u2014\u2013]|\b(?:is|are|was|were|has|have|had|you|she|he|they|and|both|still|now|already|just|officially|finally|currently|right|back|again|side\s+by\s+side|together|"
+                   r"sits?|sitting|seated|sat|stands?|standing|stood|remains?|stays?|waits?|waiting)\b)*", re.I)
+_APPOSITIVE = re.compile(r"^\s*(?:[\u2014\u2013][^\u2014\u2013]*[\u2014\u2013]|,[^,\u2014\u2013]*,)")
+_ONLY_LOOKS = re.compile(r"\b(?:eye(?:s|d|ing)?|star(?:es?|ed|ing)|look(?:s|ed|ing)?|glanc\w*|glar\w*|watch\w*|stud(?:y|ies|ied|ying)|point\w*|reach\w*|touch\w*|admir\w*|notic\w*|sees?|saw|nods?|gestur\w*)\b", re.I)
+
+
+def _tied(attach: str, gap: str) -> bool:
+    if attach == "worn":
+        return not _ONLY_LOOKS.search(gap)
+    while True:
+        if _LINK.fullmatch(gap):
+            return True
+        m = _APPOSITIVE.match(gap)
+        if not m:
+            return False
+        gap = gap[m.end():]
+
+
 # a houseguest doing the host ("does his best host voice — Ana Reed, you have been evicted —", "plays host for the camera") is a performance, not the narrator's statement
 _PLAYING_HOST = re.compile(r"\b(?:host\s+voice|plays?\s+(?:the\s+)?host|playing\s+(?:the\s+)?host|impression\s+of|impersonat\w*|does\s+(?:his|her|their)\s+best)\b", re.I)
 _LEAD_COND = re.compile(r"\s*(?:if|when|once|after|before|unless|suppose|imagine|whenever|should|what\s+if)\b", re.I)
@@ -227,9 +253,9 @@ def _frame_claims(sent: str, masked: str, amap: dict) -> "set[tuple[str, str]]":
             continue
         if "," not in before and _LEAD_COND.match(sent):
             continue
-        for kind, rx in _CUES:
+        for attach, kind, rx in _CUES:
             c = rx.search(window)
-            if not c:
+            if not c or not _tied(attach, window[:c.start()]):
                 continue
             lo = max([b.end() for b in re.finditer(r"[,;:—–]", masked[:m.start()])], default=0) if len(masked) == len(sent) else 0
             lead = (masked if len(masked) == len(sent) else sent)[lo:m.start()]
@@ -242,7 +268,7 @@ def _frame_claims(sent: str, masked: str, amap: dict) -> "set[tuple[str, str]]":
     # the object of a nominating act: "put A and B on the block", "put up A and B", "named her replacement: A", "beside A on the block"
     for rx in (re.compile(r"\b(?:put|puts|putting|placed|places)\s+(?:up\s+)?(?=[A-Z])", re.I),
                re.compile(r"\bnamed\s+(?:her|his|their|the)\s+replacement(?:\s+nominee)?\s*[:,—–-]?\s*", re.I),
-               re.compile(r"\b(?:beside|alongside|next\s+to)\s+(?=[A-Z][^.;:]{0,40}\bon\s+the\s+block\b)", re.I)):
+               re.compile(r"\b(?:beside|alongside|next\s+to)\s+(?=(?-i:[A-Z])[\w'’-]*(?:\s+(?-i:[A-Z])[\w'’-]*)?\s+on\s+the\s+block\b)", re.I)):
         for c in rx.finditer(sent):
             upto = masked[:c.start()] if len(masked) == len(sent) else sent[:c.start()]
             if _NEG.search(upto[-60:]) or _MODAL.search(upto[-60:]):
