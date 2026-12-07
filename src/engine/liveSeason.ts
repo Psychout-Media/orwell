@@ -4632,6 +4632,9 @@ export function applyDecision(
       const e = s.eviction!;
       if (!e.nominees.includes(input.evict)) throw new Error("the tie-break must choose a current nominee");
       s.pending = undefined;
+      // ORW-1532: the player's tie-break is a vote too (as an NPC HOH's is): it breaks or keeps what they said about it, in the open.
+      ctx.assuranceVotedOut?.(s.hoh!, input.evict);
+      ctx.assuranceKeptAtVote?.(s.hoh!, e.nominees[0] === input.evict ? e.nominees[1] : e.nominees[0]);
       return commitStagedEviction(s, ctx, input.evict, rng);
     }
     case "final-eviction": {

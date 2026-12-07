@@ -9,8 +9,11 @@ import type { DealKind } from "../domain/deal";
 import type { EntityId } from "../domain/ids";
 import { isBetrayal, ledgerPlanKey, type PlanStore, type StoredPlan } from "./dealPlans";
 
-/** What was promised, as a closed engine set (engine keys, never shown to a player as text). `share-info` is open text and is never judged. */
-export const PROMISE_WHATS = ["no-nominate", "no-evict-vote", "use-veto-on", "not-use-veto-on", "final-two", "share-info"] as const;
+/**
+ * What was promised, as a closed engine set (engine keys, never shown to a player as text). `share-info` is open text and is never judged.
+ * `evict-vote` (ORW-1532) is the pledge to vote the `subject` OUT: only the PLAYER makes it (no rule makes a houseguest's ballot follow one), and it always names its subject.
+ */
+export const PROMISE_WHATS = ["no-nominate", "no-evict-vote", "evict-vote", "use-veto-on", "not-use-veto-on", "final-two", "share-info"] as const;
 export type PromiseWhat = (typeof PROMISE_WHATS)[number];
 /** `week`: tested on the board events of the week it was made. `season`: tested on every later board event, so it can only ever be BROKEN (it is never "kept" before the season ends; it lapses like any open entry). */
 export type PromiseWindow = "week" | "season";
@@ -68,6 +71,9 @@ export function termAssuranceKind(t: PromiseTerm): "loyal" | "vote" | undefined 
   return undefined;
 }
 
+/** ORW-1532: a vote-out pledge told to the very houseguest it is against is no favour owed to them and no wrong done to them: judged for the record, folded on nobody. */
+export const termFoldsNobody = (t: PromiseTerm): boolean => t.what === "evict-vote" && termSubject(t) === t.to;
+
 /** The stable id of the lied-to-me claim a broken termed promise writes for the wronged houseguest: one claim per (wronged, promiser, entry), so a repeat fold is a no-op. */
 export const brokenPromiseClaimId = (wronged: string, promiser: string, entryId: string): string => `${wronged}|lied-to-me|${promiser}|promise:${entryId}`;
 
@@ -98,6 +104,11 @@ export function judgePromise(term: PromiseTerm, fact: PromiseBoardFact): Promise
       if (fact.kind !== "eviction-vote" || fact.by !== term.by) return undefined;
       if (fact.votedOut === subject) return "broken";
       if (fact.spared === subject) return out("kept");
+      return undefined;
+    case "evict-vote": // ORW-1532: the mirror of the one above
+      if (fact.kind !== "eviction-vote" || fact.by !== term.by) return undefined;
+      if (fact.votedOut === subject) return out("kept");
+      if (fact.spared === subject) return "broken";
       return undefined;
     case "use-veto-on":
       if (fact.kind !== "veto-used" || fact.by !== term.by) return undefined;
@@ -130,7 +141,7 @@ export function termPlanDealKind(what: PromiseWhat): DealKind | undefined {
     case "no-nominate": case "use-veto-on": case "not-use-veto-on": return "target-other";
     case "no-evict-vote": return "vote";
     case "final-two": return "final-two";
-    case "share-info": return undefined;
+    case "evict-vote": case "share-info": return undefined; // evict-vote is the player's only, and the engine never plans for the player
   }
 }
 
