@@ -283,6 +283,7 @@
     let data;
     try {
       data = await getJSON("/api/orwell/knowledge");
+      if (data && data.unavailable) throw new Error("knowledge unavailable"); // ORW-1417: not an empty memory
     } catch (_) {
       if (window.OrwellReport) window.OrwellReport.fail("memory", "knowledge-poll", _); // G11: fail open, never silent
       _failures += 1;

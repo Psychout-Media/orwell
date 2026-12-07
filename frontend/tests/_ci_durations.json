@@ -920,6 +920,7 @@
  "test_orw275_week_chapter.py": 0.23,
  "test_orw27_keyboard_focus_pass.py": 13.63,
  "test_orw1416_sheet_opens_at_top.py": 30.0,
+ "test_orw1417_read_errors_browser.py": 40.0,
  "test_orw1404_decision_card_fits.py": 45.0,
  "test_orw1410_type_floor.py": 15.0,
  "test_orw1411_keyboard.py": 25.0,

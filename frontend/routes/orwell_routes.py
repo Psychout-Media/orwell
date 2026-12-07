@@ -1498,7 +1498,10 @@ def setup_orwell_routes() -> APIRouter:
                 _warn_throttled("roster", f"[orwell] roster read failed — serving last-good roster: {_err_detail(e)}")
                 return _roster_payload(user, cached, stale=True, images_available=await _images_available(user))
             _warn_throttled("roster", f"[orwell] roster failed: {_err_detail(e)}")
-            return {"roster": [], "imagesAvailable": False}
+            if getattr(e, "no_game", False):
+                return {"roster": [], "imagesAvailable": False}
+            # ORW-1417: a failed read is marked, so the window never says "the cast hasn't moved in".
+            return {"roster": [], "imagesAvailable": False, "unavailable": True}
 
         _clear_warn("roster")
         if not isinstance(state, dict) or state.get("started") is False:
@@ -1548,7 +1551,8 @@ def setup_orwell_routes() -> APIRouter:
         drops every hidden-state field server-side, so the Wall holds at the data layer, not by
         rendering discipline. A distorted rumor surfaces AS the player's belief (its source named),
         never truth-flagged (the human forms their own reads). Fails OPEN: {started:false, items:[]}
-        pre-game or on any engine hiccup — the journal never blocks the page."""
+        pre-game or on any engine hiccup (a hiccup also says `unavailable`, ORW-1417) — the journal
+        never blocks the page."""
         user = _current_user(request)
         try:
             visible = await orwell_engine.get_visible_state(user=user)
@@ -1557,10 +1561,10 @@ def setup_orwell_routes() -> APIRouter:
             if e.no_game:
                 return {"started": False, "items": []}
             _warn_throttled("knowledge", f"[orwell] knowledge failed: {_err_detail(e)}")
-            return {"started": False, "items": []}
+            return {"started": False, "items": [], "unavailable": True}
         except Exception as e:
             _warn_throttled("knowledge", f"[orwell] knowledge failed: {_err_detail(e)}")
-            return {"started": False, "items": []}
+            return {"started": False, "items": [], "unavailable": True}
         # A successful visible-state read means a game is live. Fetch state ONLY for the public
         # roster name map (subject + teller resolution); its failure just drops names, never the
         # journal. Poll timeout (not the 3s framing default) — matches /roster, drops names less
@@ -1579,15 +1583,17 @@ def setup_orwell_routes() -> APIRouter:
     @router.get("/hall-of-fame")
     async def orwell_hall_of_fame(request: Request):
         """0208 B3 - the hall of fame: finished seasons filed per user, readable between games. Fails SOFT to an empty
-        hall: no game / no save for this user (the engine refuses an unknown user rather than minting a sandbox), the
-        tool absent, or any hiccup. Public facts only (`_sanitize_hall`)."""
+        hall: no game / no save for this user (the engine refuses an unknown user rather than minting a sandbox). A
+        failed read (the tool absent, any hiccup) is the same empty hall marked `unavailable` (ORW-1417), so the window
+        never says "No seasons yet." about a hall it could not read. Public facts only (`_sanitize_hall`)."""
         user = _current_user(request)
         try:
             view = await orwell_engine.hall_of_fame(user=user)
         except Exception as e:
-            if not getattr(e, "no_game", False):
-                _warn_throttled("hall-of-fame", f"[orwell] hall of fame failed: {_err_detail(e)}")
-            return {"seasons": []}
+            if getattr(e, "no_game", False):
+                return {"seasons": []}
+            _warn_throttled("hall-of-fame", f"[orwell] hall of fame failed: {_err_detail(e)}")
+            return {"seasons": [], "unavailable": True}
         _clear_warn("hall-of-fame")
         return _project_for_browser(_sanitize_hall(view), _BROWSER_HALL_SHAPE)  # ORW-965: the sanitizer's whitelist, held to a closed shape
 
@@ -1595,15 +1601,17 @@ def setup_orwell_routes() -> APIRouter:
     async def orwell_dossier(houseguest_id: str, request: Request):
         """M4-1 — the houseguest dossier: public persona + met/last-seen + WITNESSED history
         beats + public deals/alliances with the player. Fails OPEN to `{found: false}` (a
-        pre-game read, an unknown id, or an engine hiccup) — the FE renders an honest offline
-        empty state rather than a 502 wall. See the module-level comment above for the
+        pre-game read, an unknown id, or an engine hiccup, the last also marked `unavailable`,
+        ORW-1417) — the FE says which, rather than a 502 wall. See the module-level comment above for the
         Vault-freedom argument."""
         user = _current_user(request)
         try:
             state = await orwell_engine.get_game_state_polled(user=user, timeout=orwell_engine._POLL_TIMEOUT)
         except Exception as e:
             _warn_throttled("dossier", f"[orwell] dossier state read failed: {_err_detail(e)}")
-            return {"found": False}
+            if getattr(e, "no_game", False):
+                return {"found": False}
+            return {"found": False, "unavailable": True}
         if not isinstance(state, dict) or state.get("started") is False:
             return {"found": False}
 
