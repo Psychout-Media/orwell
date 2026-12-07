@@ -1533,7 +1533,6 @@ async def do_manage_settings(content: str, owner: Optional[str] = None) -> Dict:
             "default model": "default_model", "chat model": "default_model",
             "default endpoint": "default_endpoint_id",
             "task model": "task_model", "background model": "task_model",
-            "teacher model": "teacher_model", "teacher": "teacher_enabled",
             "utility model": "utility_model", "research model": "research_model",
             "research max tokens": "research_max_tokens",
             "vision model": "vision_model", "vision": "vision_enabled",

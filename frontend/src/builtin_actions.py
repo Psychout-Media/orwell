@@ -1224,7 +1224,7 @@ async def action_audit_skills(owner: str, **kwargs) -> Tuple[str, bool]:
     """Run the real skills audit pipeline for skills that have not been audited.
 
     Unlike test_skills, this uses the same audit logic as the UI Audit all flow:
-    metadata narrowing, self-edit/retry, optional teacher rewrite, necessity
+    metadata narrowing, self-edit/retry, necessity
     tagging, and publish/draft finalization from the user's confidence threshold.
     """
     try:
@@ -1251,7 +1251,7 @@ async def action_audit_skills(owner: str, **kwargs) -> Tuple[str, bool]:
         if not names:
             raise TaskNoop("no unaudited skills")
 
-        url, model, headers, teacher = _resolve_audit_models()
+        url, model, headers = _resolve_audit_models()
         try:
             from src.llm_core import seconds_since_model_activity
             recent = seconds_since_model_activity(url, model)
@@ -1266,15 +1266,11 @@ async def action_audit_skills(owner: str, **kwargs) -> Tuple[str, bool]:
         import time as _time
         _skill_audit_jobs[key] = {
             "status": "running", "scope": "scheduled-unchecked", "model": model,
-            "teacher": teacher[1] if teacher else None,
             "total": len(names), "done": 0, "current": None,
-            "results": [], "log": [
-                f"Scheduled audit of {len(names)} unaudited skill(s) with {model}"
-                + (f"; teacher {teacher[1]}" if teacher else "")
-            ],
+            "results": [], "log": [f"Scheduled audit of {len(names)} unaudited skill(s) with {model}"],
             "started": _time.time(), "cancel": False,
         }
-        await _run_audit_all_job(key, sm, names, url, model, headers, teacher, owner)
+        await _run_audit_all_job(key, sm, names, url, model, headers, owner)
         job = _skill_audit_jobs.get(key, {})
         counts = {}
         for r in job.get("results", []):
@@ -2237,6 +2233,6 @@ BUILTIN_ACTION_INFO = {
     "ssh_command": "Run a shell command on a local or remote host",
     "run_script": "Run a script locally or on ORWELL_SCRIPT_HOST",
     "test_skills": "Run the per-skill Test on every skill: agent run + LLM judge → records verdict on the skill (pass/needs_work/fail/inconclusive). Advisory only — never rewrites or demotes anything.",
-    "audit_skills": "Audit unaudited skills after enough new skills are added: test, narrow metadata, self-edit/retry, optional teacher rewrite, tag duplicates/trivial skills, and publish/draft using the auto-approve threshold.",
+    "audit_skills": "Audit unaudited skills after enough new skills are added: test, narrow metadata, self-edit/retry, tag duplicates/trivial skills, and publish/draft using the auto-approve threshold.",
     "check_email_urgency": "Scan unread emails hourly, tag urgent/reply-soon/newsletter/marketing/spam, and send a reminder when a new email needs a fast reply.",
 }

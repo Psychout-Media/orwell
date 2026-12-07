@@ -1231,7 +1231,7 @@ async def execute_tool_block(
     # keep-set / opted-in-optional set whenever the game build is on, REGARDLESS
     # of what the caller passed for `disabled_tools`. The selection-time filter in
     # agent_loop.py is the primary defense, but it is a "don't offer it" gate —
-    # a background entrypoint (task_scheduler, bg_monitor, teacher_escalation, the
+    # a background entrypoint (task_scheduler, bg_monitor, the
     # skills runner) can still construct a tool call some other way (a caller-
     # provided `relevant_tools`, a stale cached schema, a model that free-hands a
     # tool name outside its offered schema) and land here with `disabled_tools`
@@ -1428,7 +1428,7 @@ async def execute_tool_block(
     elif tool in ("chat_with_model", "create_session", "list_sessions",
                   "send_to_session", "pipeline",
                   "manage_session", "manage_memory", "list_models",
-                  "ui_control", "ask_teacher"):
+                  "ui_control"):
         from src.ai_interaction import dispatch_ai_tool
         desc, result = await dispatch_ai_tool(tool, content, session_id, owner=owner)
     elif tool == "manage_tasks":

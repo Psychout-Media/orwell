@@ -824,8 +824,7 @@ async function initUtilityModel() {
   } catch (e) { console.warn('Failed to load utility model settings', e); }
 
   // Persist whatever's currently selected. Empty endpoint or model → backend
-  // transparently falls back to the chat model (mirrors the teacher panel:
-  // no toggle, "—" means "unset, use chat").
+  // transparently falls back to the chat model (no toggle, "—" means "unset, use chat").
   async function saveUtility() {
     try {
       _savingHint(msg);
@@ -2997,7 +2996,6 @@ async function initReminderSettings() {
   const ntfyOpt = el('set-reminder-channel-ntfy-opt');
   const webhookOpt = el('set-reminder-channel-webhook-opt');
   const hint = el('set-reminder-channel-hint');
-  const llmToggle = el('set-reminder-llm-toggle');
   // "Integrations" link in the channel-hint copy. Jumps to the
   // Integrations tab so the user can configure the underlying accounts
   // (email, ntfy server) the channel dropdown depends on. Idempotent.
@@ -3210,7 +3208,6 @@ async function initReminderSettings() {
     if (savedChannel === 'ntfy' && !ntfyConfigured) savedChannel = 'browser';
     if (savedChannel === 'webhook' && !webhookConfigured) savedChannel = 'browser';
     channelSel.value = savedChannel;
-    llmToggle.checked = !!s.reminder_llm_synthesis;
     if (emailToIn) emailToIn.value = s.reminder_email_to || '';
     if (ntfyTopicIn) ntfyTopicIn.value = s.reminder_ntfy_topic || 'Reminders';
     populateWebhookIntegrations(s.reminder_webhook_integration_id || '');
@@ -3295,17 +3292,6 @@ async function initReminderSettings() {
       templateDebounce = setTimeout(() => save({ reminder_webhook_payload_template: webhookTemplateIn.value.trim() }), 600);
     });
   }
-  // Dim the whole AI Synthesis card when off (matches Vision/Utility/etc.).
-  function syncSynthesisDim() {
-    const card = llmToggle.closest('.admin-card');
-    if (card) card.style.opacity = llmToggle.checked ? '' : '0.45';
-  }
-  syncSynthesisDim();
-  llmToggle.addEventListener('change', () => {
-    syncSynthesisDim();
-    save({ reminder_llm_synthesis: llmToggle.checked });
-  });
-
   // Test button
   const testBtn = el('set-reminder-test-btn');
   const testMsg = el('set-reminder-test-msg');
@@ -3351,7 +3337,6 @@ async function initReminderSettings() {
           throw new Error((data.webhook_error || 'Webhook reminder was not sent') + activeChannel);
         }
         let status = 'Delivered via ' + channelSel.value;
-        if (data.synthesis) status += ' (AI: "' + data.synthesis.slice(0, 60) + '...")';
         if (data.email_sent) status += ' — email sent';
         if (data.ntfy_sent) status += ' — ntfy sent';
         if (data.webhook_sent) status += ' — webhook sent';
@@ -3360,7 +3345,7 @@ async function initReminderSettings() {
         if ('Notification' in window && Notification.permission === 'granted') {
           try {
             new Notification('Test Reminder', {
-              body: data.synthesis || 'This is a test reminder.',
+              body: 'This is a test reminder.',
               tag: 'reminder-test',
               icon: '/static/favicon.ico',
             });

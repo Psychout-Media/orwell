@@ -623,13 +623,6 @@ allow:
     reason: "inherited non-game workspace; stripped by ORWELL_GAME_BUILD; #1599 Class-A burn-down (not enforced)"
     approved_by: owner-ruling-2026-07-16 (strict, game-only)
     approved: 2026-07-16
-  - id: gf-inh-teacher-escalation
-    site: frontend/src/teacher_escalation.py
-    class: grandfathered-inherited
-    records: red-eligible
-    reason: "inherited non-game workspace; stripped by ORWELL_GAME_BUILD; #1599 Class-A burn-down (not enforced)"
-    approved_by: owner-ruling-2026-07-16 (strict, game-only)
-    approved: 2026-07-16
   - id: gf-inh-webhook-manager
     site: frontend/src/webhook_manager.py
     class: grandfathered-inherited

@@ -151,14 +151,13 @@ async def dispatch_reminder(
         owner: the user this reminder belongs to — scopes SMTP config to
                their account so we don't cross-leak credentials
 
-    Returns: {synthesis, email_sent, ntfy_sent}. Browser channel is wired via
+    Returns: {email_sent, ntfy_sent, webhook_sent, browser_sent, ...}. Browser channel is wired via
     the in-memory notification queue picked up by the frontend poller, so
     nothing is "sent" synchronously for it — the channel just routes there.
     """
     from src.settings import load_settings
     settings = {**load_settings(), **(settings_override or {})}
     channel = settings.get("reminder_channel", "browser")
-    llm_on = bool(settings.get("reminder_llm_synthesis", False))
     title = (title or "").strip()
     note_body = (note_body or "").strip()
     cache_key = str(note_id) if note_id else ""
@@ -191,7 +190,6 @@ async def dispatch_reminder(
                     should_skip = last_channel == channel
                 if should_skip:
                     return {
-                        "synthesis": None,
                         "email_sent": False,
                         "ntfy_sent": False,
                         "webhook_sent": False,
@@ -200,96 +198,6 @@ async def dispatch_reminder(
                     }
         except Exception as _e:
             logger.debug(f"dispatch_reminder: cache read failed: {_e}")
-
-    synthesis = None
-    _SYNTH_FAILED_TAG = "[utility model unavailable — no summary generated]"
-    if llm_on:
-        try:
-            from src.endpoint_resolver import resolve_endpoint
-            from src.llm_core import llm_call_async
-            url, model, headers = resolve_endpoint("utility", owner=owner or None)
-            if not url:
-                url, model, headers = resolve_endpoint("default", owner=owner or None)
-            if url and model:
-                raw = await llm_call_async(
-                    url=url, model=model,
-                    messages=[
-                        {"role": "system", "content": "You are a reminder assistant. Write a single short, warm, motivating sentence (max 25 words) reminding the user about the note below. Do not add greetings, preamble, or hashtags. Output only the sentence."},
-                        {"role": "user", "content": f"Title: {title}\n\n{note_body}".strip()},
-                    ],
-                    temperature=0.7, max_tokens=200, headers=headers, timeout=30,
-                )
-                from src.text_helpers import strip_think as _strip_think
-                # prose=True strips untagged "The user wants me to…" chain-of-thought.
-                # prompt_echo=True strips Qwen-style "Thinking Process:" / leaked
-                # prompt prefixes. Both are safe here because this is a
-                # one-sentence LLM-only output, not user-pasted content.
-                synthesis = _strip_think(raw or "", prose=True, prompt_echo=True)
-                # Reminder synthesis is supposed to be ONE sentence. Strip-think's
-                # paragraph-based heuristic misses cases where the model puts
-                # reasoning + answer on consecutive lines inside one paragraph
-                # (e.g. "I should write... [\n] You have one task waiting...").
-                # Walk lines, drop reasoning/prompt-echo lines, then keep the
-                # last surviving line — that's the actual warm sentence.
-                if synthesis:
-                    import re as _re
-                    # Tightened: target ACTUAL self-talk (model narrating what
-                    # it'll do) rather than any first-person sentence. The old
-                    # pattern killed legit warm sentences like "I'll see you
-                    # tomorrow" or "I should be done by then". New rules:
-                    #  • "I (need|should|have|'ll|will) (write|draft|reply|…)"
-                    #    only matches when followed by a TASK verb taking an
-                    #    OBJECT (so first-person + intransitive verb passes).
-                    #  • Self-instructional patterns the model emits verbatim:
-                    #    "I should write something that reminds them…",
-                    #    "I need to draft…", "Let me think…".
-                    #  • Explicit instructions echoed back from the prompt:
-                    #    "Keep it under 25 words", "No greetings".
-                    _reasoning = _re.compile(
-                        r"^\s*(?:"
-                        # "I should write/draft/compose…" with a task-object follow
-                        r"i (?:need|should|have|'ll|will|am going|am)\s+to\s+"
-                        r"(?:write|draft|compose|craft|generate|produce|create|"
-                        r"summarize|answer|provide|note|address|remind|output)"
-                        r"\s+(?:a |an |the |something|this|that|here|them|him|her|"
-                        r"you|user|reply|response|sentence|message|line|warm)|"
-                        # The model literally narrating about the user
-                        r"the user (?:wants|is asking|asks|needs|wrote|said|requested) (?:me )?(?:to|for|that|about|something)|"
-                        # "Let me [think/write/draft/…] (about/for/the …)"
-                        r"let me (?:think|write|draft|consider|note|see|check)\b\s+(?:about|for|the|this|that|if|whether)|"
-                        # "Looking at the/this/that …"
-                        r"looking at (?:the|this|that)\b|"
-                        # "Based on the/this/what …"
-                        r"based on (?:the|this|what|context|that)\b|"
-                        # Prompt-echo of length / style instructions
-                        r"keep it under \d+ words\b|"
-                        r"(?:no greetings|no preamble|no hashtags|just output the)\b"
-                        r").*",
-                        _re.IGNORECASE,
-                    )
-                    # Echo of the prompt's "Pending:" / "<N> pending" tail.
-                    _echo = _re.compile(
-                        r"^\s*(?:pending\s*[:.]|(?:\d+|one|two|three|four|five)\s+pending\b)",
-                        _re.IGNORECASE,
-                    )
-                    lines = [ln for ln in synthesis.splitlines() if ln.strip()]
-                    cleaned = [ln for ln in lines if not _reasoning.match(ln) and not _echo.match(ln)]
-                    if cleaned:
-                        # The model's actual answer is normally the LAST surviving
-                        # line — reasoning leads, answer trails.
-                        synthesis = cleaned[-1].strip()
-            else:
-                synthesis = _SYNTH_FAILED_TAG
-        except Exception as e:
-            logger.warning(f"Reminder LLM synthesis failed: {e}")
-            synthesis = _SYNTH_FAILED_TAG
-        if synthesis:
-            _s = synthesis.strip(); _low = _s.lower()
-            if (not _s or _low.startswith("error:") or _low.startswith("[error")
-                    or "operation failed" in _low
-                    or ("upstream" in _low and "failed" in _low)) and synthesis != _SYNTH_FAILED_TAG:
-                logger.warning(f"Reminder synthesis looked like an error, replacing: {_s[:120]!r}")
-                synthesis = _SYNTH_FAILED_TAG
 
     email_sent = False
     email_error = ""
@@ -363,13 +271,10 @@ async def dispatch_reminder(
                 msg["X-Orwell-Origin"] = "orwell-ui"
                 msg["X-Orwell-Kind"] = "reminder"
                 msg["X-Orwell-Ref"] = str(note_id)
-                # Body shape: synthesis (warm sentence) → blank line → bold
-                # title header → note details. The title was previously only
+                # Body shape: title header → note details. The title was previously only
                 # in the subject line, so the email read like a faceless
                 # to-do list with no anchor to which note triggered it.
                 _body_chunks = []
-                if synthesis:
-                    _body_chunks.append(synthesis)
                 if _t:
                     _body_chunks.append(_t)
                 if note_body:
@@ -424,7 +329,7 @@ async def dispatch_reminder(
                         # Render template: JSON-escape the values so the result
                         # is always valid JSON regardless of special characters.
                         # dumps() returns `"value"` — strip outer quotes.
-                        msg = (synthesis or note_body or title or "Reminder")[:4000]
+                        msg = (note_body or title or "Reminder")[:4000]
                         _t = _wjson.dumps(title or "Reminder")[1:-1]
                         _m = _wjson.dumps(msg)[1:-1]
                         rendered = template.replace("{{title}}", _t).replace("{{message}}", _m)
@@ -472,7 +377,7 @@ async def dispatch_reminder(
             if intg:
                 base = intg["base_url"].rstrip("/")
                 topic = settings.get("reminder_ntfy_topic") or "reminders"
-                ntfy_body = synthesis or note_body or title
+                ntfy_body = note_body or title
                 hdrs = {"Title": title or "Reminder", "Priority": "high", "Tags": "bell"}
                 api_key = intg.get("api_key", "")
                 if api_key:
@@ -502,7 +407,7 @@ async def dispatch_reminder(
                 status="success",
                 task_id=f"reminder-{note_id}",
                 owner=owner or None,
-                body=(synthesis or note_body or title or "").strip()[:500] or "Reminder",
+                body=(note_body or title or "").strip()[:500] or "Reminder",
             )
             browser_sent = True
         except Exception as _e:
@@ -540,7 +445,6 @@ async def dispatch_reminder(
 
     return {
         "channel": channel,
-        "synthesis": synthesis,
         "email_sent": email_sent,
         "email_error": email_error,
         "ntfy_sent": ntfy_sent,
@@ -798,11 +702,10 @@ def setup_note_routes(task_scheduler=None):
     async def fire_reminder(request: Request):
         """Dispatch a reminder according to user settings.
 
-        Called by the frontend when a reminder fires. Optionally generates an
-        LLM synthesis line and/or sends an email through configured SMTP.
-        Returns {synthesis, email_sent}.
+        Called by the frontend when a reminder fires. Sends through the
+        configured channel and returns the per-channel result.
         """
-        # Gate against anonymous callers — LLM synthesis can burn tokens.
+        # Gate against anonymous callers: this sends outbound messages.
         from src.auth_helpers import require_user as _ru
         user = _ru(request)
         body = await request.json()

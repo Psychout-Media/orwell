@@ -489,9 +489,6 @@ DEFAULT_SETTINGS = {
     # gate discipline: this is the Settings-UI DEFAULT; faithfulness.faithfulness_mode() honors it only
     # when explicitly saved (is_setting_overridden), else falls to the env / resolver active default.
     "faithfulness_mode": "active",
-    "teacher_model": "",
-    # ships-off: ORW-1529 inherited workspace feature, not part of the game; needs a teacher model.
-    "teacher_enabled": False,
     # Skills: minimum self-reported confidence for an auto-written (LLM-authored)
     # DRAFT skill to be injected into the agent prompt. Published skills always
     # qualify. Keeps low-confidence auto-skills out of context until they're
@@ -502,8 +499,6 @@ DEFAULT_SETTINGS = {
     "skill_max_injected": 3,
     # Reminders
     "reminder_channel": "browser",   # "browser" | "email" | "ntfy" | "webhook"
-    # ships-off: ORW-1529 inherited workspace reminders, not part of the game build.
-    "reminder_llm_synthesis": False,
     "reminder_ntfy_topic": "Reminders",
     "reminder_email_to": "",
     # Generic outbound webhook channel: pick any saved Integration as the

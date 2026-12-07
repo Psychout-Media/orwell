@@ -21,7 +21,6 @@ _COMMON_TOOL_NAMES = {
     "api_call",
     "app_api",
     "archive_email",
-    "ask_teacher",
     "ask_user",
     "bash",
     "bulk_email",
