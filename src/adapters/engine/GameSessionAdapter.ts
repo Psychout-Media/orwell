@@ -1,6 +1,6 @@
 import { liveHouseEvent, isCompOrCeremonyKind, eventStagingRoom } from "../../engine/houseEvent";
 import { pitchPatienceDays, PITCH_PATIENCE } from "../../engine/pitchPatience";
-import { FIRST_RETURN, firstImpressionOf, firstReturnOf, firstImpressionMoved, firstReturnImpact, firstReturnFavours, firstImpressionEnding, type FirstImpression, type FirstReturn } from "../../engine/firstImpressionReturn";
+import { FIRST_RETURN, firstImpressionOf, firstReturnOf, firstImpressionMoved, firstReturnImpact, firstReturnFavours, firstImpressionEnding, formPeerImpressions, peerTemperament, PEER_FIRST, type FirstImpression, type FirstReturn } from "../../engine/firstImpressionReturn";
 import { stallTimer } from "../stallTiming";
 import type {
   GameSession, CreateCharacterReq, GameStateView, PipelineCastView, HouseMeetingView, MomentPromptReq, MomentPromptView,
@@ -1467,6 +1467,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.live && firstPlayedMessage && this.houseCultureEnabled && !this.live.houseLeans) this.live.houseLeans = drawHouseLeans(`${this.gameSeed ?? 0}`);
     this.seedAgendas(); // ORW-312: every NPC's agenda forms the moment a person starts playing (cast + pre-show ties already exist)
     this.recordFirstImpressions(); // ORW-1080: each houseguest's first impression of the player, recorded once, the moment a person starts playing
+    this.recordPeerImpressions(); // ORW-1367: and of each other
     this.ensureBeds(); // ORW-466 slice 2: whoever walked in before the game was played claims now, still in entrance order
     if (this.live) this.live.clockInteractive = true; // ORW-116 (b): the player is really talking - from here the night is theirs (see nightHeld)
     this.hangOutSkipStepAt = undefined; // a hang-out's one-shot skip is for the legacy per-commit follow-up; every announced message bills its own step
@@ -6883,6 +6884,12 @@ export class GameSessionAdapter implements GameSession {
       const end = rec ? firstImpressionEnding(rec, this.rel.peek(id, PLAYER)) : undefined;
       const ending = end === "held" ? " — by the end, it held" : end === "wrong" ? " — by the end, they had you wrong" : end === "unsettled" ? " — by the end, still unsettled" : "";
       hiddenStory.push({ type: "Hidden side", content: `${nameOf(id)} — day-one read of you: ${read}${ending}` });
+    }
+    // ORW-1367: the first impressions between houseguests that came back, and how.
+    const TOOK = { warm: "someone to warm to", cool: "someone to keep at arm's length", threat: "a threat", overlooked: "no threat at all" } as const;
+    for (const [key, r] of Object.entries(this.live.peerReturns ?? {})) {
+      const [a, b] = key.split(">") as [EntityId, EntityId];
+      hiddenStory.push({ type: "Hidden side", content: `${nameOf(a)} — first impression of ${nameOf(b)}: ${TOOK[r.took]}; later ${r.held ? "it held" : "they had them wrong"}` });
     }
     // 0174 (Theme 3 slice 13): the swing votes that were courted and the ballots that decided a close eviction unseal HERE, behind the same terminal gate.
     for (const c of this.live.triads?.courted ?? []) {
@@ -15278,6 +15285,7 @@ export class GameSessionAdapter implements GameSession {
     this.foldGrudges(); // 0182: the wrongs the engine already recorded into the grudge book (no rng)
     this.triadsTick(); // 0174: balanced triads - a small, bounded, keyed drift on the edges (played games only)
     this.returnFirstImpression(); // ORW-1080: some nights one houseguest's first impression of the player comes back to them
+    this.returnPeerImpression(); // ORW-1367: and some nights one of their first impressions of each other does
     return steps;
   }
   /**
@@ -15327,6 +15335,58 @@ export class GameSessionAdapter implements GameSession {
     done[pick.id] = { day: day + 1, ...pick.r }; // brought up from the morning after the night it came back to them
     if (firstReturnFavours(pick.r) && this.grudgeOf(pick.id, PLAYER)) return; // ORW-957 / ORW-1080: a held grudge is not softened by it
     this.rel.applyImpactDirected(pick.id, PLAYER, firstReturnImpact(pick.r), new SeededRandom(hashSeed(`${seed}:first-return:${pick.id}:${day}`)));
+  }
+  /**
+   * ORW-1367: each houseguest's firm first impressions of the others (from their move-in reads; how many varies by houseguest), recorded ONCE while the season is young.
+   * Pre-show ties are skipped (they already know each other). Played games only; keyed, no shared randomness. Engine-only (Vault class).
+   */
+  private recordPeerImpressions(): void {
+    const s = this.live;
+    if (!s || s.playedGame !== true || s.peerImpressions || !this.house || (s.dayNumber ?? s.week) > PEER_FIRST.formByDay) return;
+    const { baseline, MOVE_IN } = RELATIONSHIP_CONSTANTS;
+    const tied = new Set(this.seededRels.ties.flatMap((t) => [`${t.a}>${t.b}`, `${t.b}>${t.a}`]));
+    const seed = this.gameSeed ?? 0;
+    const book: Record<string, Record<string, FirstImpression>> = {};
+    for (const a of this.house.npcs) {
+      const reads = this.house.npcs
+        .filter((b) => b.id !== a.id && !tied.has(`${a.id}>${b.id}`))
+        .map((b) => { const e = this.rel.peek(a.id, b.id); return { target: b.id, trust: e.trust, affinity: e.affinity, threat: e.threat }; });
+      const held = formPeerImpressions(seed, a.id, reads, baseline, MOVE_IN.spread);
+      if (Object.keys(held).length) book[a.id] = held;
+    }
+    s.peerImpressions = book;
+  }
+  /**
+   * ORW-1367: from day 10, on some nights (a keyed roll, one in the house at most, once per pair) a houseguest's first impression of another comes back to them: later
+   * behaviour has confirmed or overturned it. The same settle and the same grudge guard as the player's (ORW-1080); a view that has not moved at all is neither.
+   */
+  private returnPeerImpression(): void {
+    const s = this.live;
+    const book = s?.peerImpressions;
+    if (!s || !book || s.playedGame !== true || !this.house) return;
+    const day = s.dayNumber ?? s.week;
+    const seed = this.gameSeed ?? 0;
+    if (day < FIRST_RETURN.fromDay || agendaRoll(seed, "peer-return", `night:${day}`) >= FIRST_RETURN.chance) return;
+    const living = new Set(this.livingIds());
+    const done = (s.peerReturns ??= {});
+    const due: { a: EntityId; b: EntityId; r: FirstReturn; moved: number }[] = [];
+    for (const [a, held] of Object.entries(book) as [EntityId, Record<string, FirstImpression>][]) {
+      const temper = peerTemperament(seed, a);
+      if (!living.has(a) || agendaRoll(seed, a, `peer-recall:${day}`) >= temper.recall) continue;
+      for (const [b, rec] of Object.entries(held) as [EntityId, FirstImpression][]) {
+        if (!living.has(b) || done[`${a}>${b}`]) continue;
+        const now = this.rel.peek(a, b);
+        const moved = Math.abs(firstImpressionMoved(rec, now));
+        const r = moved > 0 ? firstReturnOf(rec, now, temper.wrongBy) : null;
+        if (r) due.push({ a, b, r, moved });
+      }
+    }
+    due.sort((x, y) => y.moved - x.moved || x.a.localeCompare(y.a) || x.b.localeCompare(y.b));
+    const pick = due[0];
+    if (!pick) return;
+    done[`${pick.a}>${pick.b}`] = { day, ...pick.r };
+    if (firstReturnFavours(pick.r) && this.grudgeOf(pick.a, pick.b)) return; // ORW-957: a held grudge is not softened by it
+    this.rel.applyImpactDirected(pick.a, pick.b, firstReturnImpact(pick.r), new SeededRandom(hashSeed(`${seed}:peer-return:${pick.a}:${pick.b}:${day}`)));
   }
   /** ORW-1080: the first impression this houseguest may bring up just now (two days from the morning after it came back), and whether they are close enough to tell the player straight. */
   private firstReturnFor(id: EntityId): { firstTook: FirstReturn["took"]; held: boolean; openly: boolean } | undefined {
