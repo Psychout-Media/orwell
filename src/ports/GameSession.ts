@@ -848,7 +848,7 @@ export interface GameStateView {
    * answered yet, or null. NOT a pending decision and never a pop-up: it never blocks the week. The
    * narrator voices the houseguest raising it in-scene; when the player answers in chat it records the
    * answer via `submitDecision({ kind: "deal-offer", vote: "accept" | "decline" })`. Unanswered, it lapses
-   * when the week rolls. Vault-free: public name, deal kind, a terms paraphrase — no numbers.
+   * when the week rolls (ORW-963, played games: when its offerer gives up on it or what it concerns has passed). Vault-free: public name, deal kind, a terms paraphrase — no numbers.
    */
   openDealOffer?: OpenDealOfferView | null;
   /** 0174: the vote pitch, shown here only while an ordinary offer also stands (it has its own slot; with no other offer it is `openDealOffer`). Answer with `submitDecision deal-offer` plus `offerId` = `id`. */
@@ -1683,7 +1683,7 @@ export interface PublicGameStatus {
    * answered yet, or null. NOT a pending decision and never a pop-up: it never blocks the week. The
    * narrator voices the houseguest raising it in-scene; when the player answers in chat it records the
    * answer via `submitDecision({ kind: "deal-offer", vote: "accept" | "decline" })`. Unanswered, it lapses
-   * when the week rolls. Vault-free: public name, deal kind, a terms paraphrase — no numbers.
+   * when the week rolls (ORW-963, played games: when its offerer gives up on it or what it concerns has passed). Vault-free: public name, deal kind, a terms paraphrase — no numbers.
    */
   openDealOffer?: OpenDealOfferView | null;
   /** 0174: the vote pitch, shown here only while an ordinary offer also stands (it has its own slot; with no other offer it is `openDealOffer`). Answer with `submitDecision deal-offer` plus `offerId` = `id`. */

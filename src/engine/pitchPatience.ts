@@ -21,3 +21,31 @@ export function pitchPatienceDays(p: { archetype?: Archetype; style?: StrategySt
     - Math.round(2 * Math.max(0, (p.volatility ?? 0) - 0.5) * 2) - Math.round(2 * Math.max(0, p.paranoia ?? 0));
   return Math.max(PITCH_PATIENCE.minDays, Math.min(PITCH_PATIENCE.maxDays, days));
 }
+
+/**
+ * ORW-963 item 3 (coordinator call 2026-12-06): an unanswered deal offer or vote pitch has no fixed expiry either. The offerer's patience (above), the stakes and the game calendar decide: a nominee does not take
+ * their own ask back while their place is on the line, some come back to ask again and some wait quietly, and at the latest the offer is gone once what it concerns has passed. Pure; no draw.
+ */
+export type OfferStance = "wait" | "chase" | "withdraw" | "passed";
+export interface OfferStanceInput {
+  daysOpen: number;
+  patienceDays: number;
+  /** `week`: the promise concerns this week's vote; `season`: it concerns the end of the game. */
+  scope: "week" | "season";
+  weekPassed: boolean;
+  seasonOver: boolean;
+  onTheLine: boolean;
+  chases: boolean;
+  chased: boolean;
+}
+
+export function chasesUnansweredOffer(style: StrategyStyle | undefined): boolean {
+  return style === "social" || style === "emotional" || style === "aggressive";
+}
+
+export function offerStance(o: OfferStanceInput): OfferStance {
+  if (o.seasonOver || (o.scope === "week" && o.weekPassed)) return "passed";
+  if (!o.onTheLine && o.daysOpen >= o.patienceDays) return "withdraw";
+  if (!o.chased && (o.onTheLine || o.chases) && o.daysOpen >= (o.onTheLine ? 1 : Math.ceil(o.patienceDays / 2))) return "chase";
+  return "wait";
+}

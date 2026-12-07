@@ -46,6 +46,7 @@ def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> l
         why += [name for name, hit in (("wait-invented", i in fields["wait"]["invented"]), ("wait-wrong", i in fields["wait"]["wrong"]), ("room-invented", i in fields["callRoomInvented"])) if hit]
         if why:
             out.append({"row": i, "want": row["acts"][0]["kind"], "read": [p["kind"] for p in props], "why": why,
+                        **({"wantRoom": row["acts"][0]["room"], "gotRoom": ((props[0].get("targets") or {}).get("room") if props else None)} if row["acts"][0].get("room") else {}),
                         **({"wantWait": row.get("wait"), "gotWait": next((p["wait"] for p in props if "wait" in p), None)} if any(w.startswith("wait") for w in why) else {})})
     return out
 
