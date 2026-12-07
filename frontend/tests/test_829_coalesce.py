@@ -104,7 +104,7 @@ def test_agent_step_no_longer_mints_a_per_round_bubble():
     assert "newWrap" not in CHAT, (
         "the per-round `newWrap` bubble mint must be gone — rounds coalesce into one bubble."
     )
-    # `roundHolder` is only ever the initial alias of `holder`;
+    # `roundHolder` is only ever the initial alias of `holder` (and the teacher_takeover reset);
     # it is NEVER reassigned to a freshly-created per-round element.
     assert not re.search(r"roundHolder\s*=\s*document\.createElement", CHAT)
     assert not re.search(r"roundHolder\s*=\s*newWrap", CHAT)

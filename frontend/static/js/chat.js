@@ -1830,7 +1830,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
       let roundText = '';             // Text accumulated for current round (MERGED reply+reasoning)
       // F8: per-round channel-split buffers. The BODY renders roundReplyText (reasoning-free by
       // construction); the live "Thinking" accordion renders roundReasoningText. These MUST be
-      // reset wherever roundText is reset (agent_step) — see those sites.
+      // reset wherever roundText is reset (agent_step / teacher_takeover) — see those sites.
       let roundReplyText = '';        // deltas with json.thinking falsy (the public reply)
       let roundReasoningText = '';    // deltas with json.thinking truthy (reasoning → accordion)
       // #829 turn-coalescing: has this turn spanned 2+ agent-loop rounds (i.e. did an
@@ -3692,6 +3692,52 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                 budgetDiv.textContent = `Tool budget reached (${json.used}/${json.limit} calls). Agent stopped.`;
                 const chatBox = document.getElementById('chat-history');
                 chatBox.appendChild(budgetDiv);
+
+              } else if (json.type === 'teacher_takeover') {
+                if (_isBg) continue;
+                _cancelThinkingTimer();
+                _removeThinkingSpinner();
+                // Finalize any in-flight bubble so the takeover banner
+                // separates student attempt from teacher attempt.
+                if (spinner && spinner.element) { try { spinner.destroy(); } catch(_){} spinner = null; }
+                const chatBox = document.getElementById('chat-history');
+                const banner = document.createElement('div');
+                banner.className = 'teacher-takeover-banner';
+                banner.style.cssText = 'margin:10px 0;padding:8px 12px;border-left:3px solid #c08a3e;background:rgba(192,138,62,0.08);font-size:12px;color:var(--fg);border-radius:4px;';
+                const teacherName = json.teacher_model || 'teacher';
+                const why = json.student_failure ? ` &mdash; <span style="opacity:0.7">${esc(json.student_failure)}</span>` : '';
+                banner.innerHTML = `<strong>Teacher takeover:</strong> escalating to <code>${esc(teacherName)}</code>${why}`;
+                chatBox.appendChild(banner);
+                // Reset round bubble state so the teacher's first text starts a new bubble
+                roundHolder = null;
+                currentHolder = null;       // keep in lockstep with roundHolder (see the agent_step fix)
+                roundText = '';
+                roundReplyText = '';        // F8: keep the split buffers in lockstep with roundText
+                roundReasoningText = '';
+                roundFinalized = false;
+                currentToolBubble = null;
+                uiModule.scrollHistory();
+
+              } else if (json.type === 'skill_saved') {
+                if (_isBg) continue;
+                const chatBox = document.getElementById('chat-history');
+                const note = document.createElement('div');
+                note.className = 'skill-saved-note';
+                note.style.cssText = 'margin:6px 0;padding:6px 10px;border-left:3px solid #4a8a4a;background:rgba(74,138,74,0.07);font-size:12px;color:var(--fg);border-radius:4px;';
+                note.innerHTML = `<strong>Skill learned:</strong> <code>${esc(json.name || '')}</code>${json.category ? ` <span style="opacity:0.6">[${esc(json.category)}]</span>` : ''}`;
+                chatBox.appendChild(note);
+                uiModule.scrollHistory();
+
+              } else if (json.type === 'escalation_failed' || json.type === 'skill_save_failed') {
+                if (_isBg) continue;
+                const chatBox = document.getElementById('chat-history');
+                const note = document.createElement('div');
+                note.className = 'escalation-failed-note';
+                note.style.cssText = 'margin:6px 0;padding:6px 10px;border-left:3px solid #8a4a4a;background:rgba(138,74,74,0.07);font-size:12px;color:var(--fg);border-radius:4px;';
+                const label = json.type === 'escalation_failed' ? 'Teacher could not solve it' : 'Skill not saved';
+                note.innerHTML = `<strong>${label}:</strong> <span style="opacity:0.75">${esc(json.reason || '')}</span>`;
+                chatBox.appendChild(note);
+                uiModule.scrollHistory();
 
               } else if (json.error) {
                 // --- Backend error (timeout, connection issue, etc.) ---

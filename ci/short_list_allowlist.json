@@ -1027,6 +1027,56 @@
    ]
   },
   {
+   "path": "frontend/src/teacher_escalation.py",
+   "kind": "example",
+   "name": "text",
+   "max": 4,
+   "owner": "ORW-511",
+   "reason": "non-game assistant/admin surface (tool schemas, settings hints, route help) by path: not creative text for the game player; ORW-511 sweeps these for copyable examples as they are touched",
+   "sites": [
+    {
+     "line": 174,
+     "anchor": "is skill teaches>\", \"when_to_use\": \"<the trigger pattern: e.",
+     "reason": "skill-authoring prompt for the assistant's skill library (non-game): samples of skill triggers, tags and test inputs"
+    },
+    {
+     "line": 192,
+     "anchor": "user-specific into the procedure: - NO hostnames or IPs (e.g",
+     "reason": "assistant tool schema: a model/host/session identifier format for a local-model admin tool; format sample, no prose to imitate"
+    },
+    {
+     "line": 193,
+     "anchor": "time. - NO absolute filesystem paths tied to one machine (e.",
+     "reason": "operator/error message: a sample command, path or host for an admin hint; developer-facing, not player text"
+    },
+    {
+     "line": 303,
+     "anchor": ". If the trace did NOT genuinely solve the user's problem (e",
+     "reason": "skill-teacher prompt for the assistant's skill library: a verification rule with a sample case; non-game"
+    }
+   ]
+  },
+  {
+   "path": "frontend/src/teacher_escalation.py",
+   "kind": "menu",
+   "name": "text",
+   "max": 2,
+   "owner": "ORW-511",
+   "reason": "non-game assistant/admin surface (tool schemas, settings hints, route help) by path: not creative text for the game player; ORW-511 sweeps these for copyable examples as they are touched",
+   "sites": [
+    {
+     "line": 542,
+     "anchor": "\"Step 1: <specific tool name and arg shape>\", \"Step 2: ...\",",
+     "reason": "general-assistant research or skill-teacher prompt: a JSON/format sample for a non-game output"
+    },
+    {
+     "line": 542,
+     "anchor": "\"Step 1: ...\", \"Step 2: ...\", \"Step 3: ...\" ], \"pitfalls\": [",
+     "reason": "general-assistant research or skill-teacher prompt: a JSON/format sample for a non-game output"
+    }
+   ]
+  },
+  {
    "path": "frontend/src/tool_execution.py",
    "kind": "example",
    "name": "text",
@@ -1151,7 +1201,7 @@
     },
     {
      "line": 492,
-     "anchor": "'search engine', 'default model', 'task model', 'image qu",
+     "anchor": "'search engine', 'default model', 'teacher model', 'image qu",
      "reason": "assistant tool description or error: a usage sample for a tool-calling model in the general assistant, not game prose"
     },
     {
@@ -1175,7 +1225,7 @@
    "path": "frontend/src/tool_schemas.py",
    "kind": "example",
    "name": "text",
-   "max": 51,
+   "max": 52,
    "owner": "ORW-511",
    "reason": "non-game assistant/admin surface (tool schemas, settings hints, route help) by path: not creative text for the game player; ORW-511 sweeps these for copyable examples as they are touched",
    "sites": [
@@ -1248,6 +1298,11 @@
      "line": 614,
      "anchor": "API endpoint path (e.g. '/v1/entries?status=unread&limit=20'",
      "reason": "assistant/admin text: a URL, host or account-name format hint for an integration form or tool; not game text"
+    },
+    {
+     "line": 629,
+     "anchor": "Teacher model name (e.g. 'claude-sonnet-4') or 'auto' for co",
+     "reason": "assistant tool description or error: a usage sample for a tool-calling model in the general assistant, not game prose"
     },
     {
      "line": 656,

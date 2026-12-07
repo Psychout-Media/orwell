@@ -185,6 +185,8 @@ _TOOL_NAME_MAP = {
     "api_call": "api_call",
     "api": "api_call",
     "integration": "api_call",
+    "ask_teacher": "ask_teacher",
+    "teacher": "ask_teacher",
     "manage_skills": "manage_skills",
     "skills": "manage_skills",
     "skill": "manage_skills",

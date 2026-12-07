@@ -486,7 +486,7 @@ async def _run_skill_test_job(key, name, md, task, url, model, headers, owner, s
     job["status"] = "done"
 
 
-# ── Autonomous skill audit: test → judge → self-edit → retry → flag ──
+# ── Autonomous skill audit: test → judge → self-edit → retry → teacher → flag ──
 _skill_audit_jobs: dict = {}
 
 
@@ -763,9 +763,10 @@ async def _improve_skill_md(skill_md: str, verdict: dict, transcript: str, url, 
 
 
 async def _audit_one_skill(skills_manager, skill, url, model, headers,
-                           owner, log) -> dict:
-    """Test → judge → self-edit+retry → flag. Never deletes; a skill that still
-    fails is demoted to draft for manual review. `log(msg)` records progress."""
+                           teacher, owner, log) -> dict:
+    """Test → judge → self-edit+retry → (teacher edit+retry) → flag. Never deletes;
+    a skill the teacher still can't fix is demoted to draft for manual review.
+    `teacher` is (url, model, headers) or None. `log(msg)` records progress."""
     name = skill.get("name")
 
     # Reflect the audit outcome in the skill's confidence so the main list
@@ -887,21 +888,48 @@ async def _audit_one_skill(skills_manager, skill, url, model, headers,
             log(f"{name}: {status} — confidence 85% after self-edit")
             return {"skill": name, "result": "pass_after_self_edit", "verdict": verdict, "confidence": 0.85, "status": status}
 
+    # Teacher escalation (if a distinct teacher model is configured). The
+    # teacher only REWRITES the skill — it does NOT run the test. The point is
+    # to verify the regular (student) model can now succeed with the teacher's
+    # improved procedure, so the retry runs on the worker model, not the teacher.
+    teacher_ran = False
+    if teacher and teacher[0] and teacher[1] and (teacher[1] != model or teacher[0] != url):
+        teacher_ran = True
+        t_url, t_model, t_headers = teacher
+        log(f"{name}: teacher {t_model} rewriting the skill…")
+        t_md = await _improve_skill_md(md, verdict, transcript, t_url, t_model, t_headers)
+        if t_md and t_md.strip() != md.strip() and _apply_skill_md(skills_manager, name, t_md, owner):
+            md = t_md
+        # Re-test with the STUDENT model (the model the skill runs under in use).
+        transcript, verdict = await _run_skill_test_once(md, task, url, model, headers, owner)
+        v = verdict.get("verdict")
+        log(f"{name}: retry on student after teacher rewrite = {v}")
+        if v == "pass":
+            _set_conf(0.8)
+            skills_manager.set_audit(
+                name, "pass", by_teacher=True, worker_model=model, teacher_model=t_model, owner=owner
+            )
+            refreshed = next((s for s in skills_manager.load(owner=owner) if s.get("name") == name), None)
+            status = _audit_finalize_status(skills_manager, name, owner, "pass", 0.8, (refreshed or {}).get("necessity"), verdict)
+            log(f"{name}: {status} — confidence 80% after teacher rewrite")
+            return {"skill": name, "result": "pass_after_teacher", "verdict": verdict, "confidence": 0.8, "status": status}
+
     # Still failing → demote to draft + low confidence + flag (do NOT delete).
     try:
         skills_manager.update_skill(name, {"status": "draft", "confidence": 0.35}, owner=owner)
     except Exception:
         pass
     skills_manager.set_audit(
-        name, v or "fail",
+        name, v or "fail", by_teacher=teacher_ran,
         worker_model=model,
+        teacher_model=(teacher[1] if teacher_ran and teacher else ""),
         owner=owner,
     )
     log(f"{name}: flagged — confidence lowered, kept as draft for manual review")
     return {"skill": name, "result": "flagged", "verdict": verdict, "confidence": 0.35}
 
 
-async def _run_audit_all_job(key, skills_manager, names, url, model, headers, owner):
+async def _run_audit_all_job(key, skills_manager, names, url, model, headers, teacher, owner):
     """Background: audit each named skill in sequence, recording progress."""
     import asyncio as _asyncio
     import time as _time
@@ -928,7 +956,7 @@ async def _run_audit_all_job(key, skills_manager, names, url, model, headers, ow
             if not sk:
                 continue
             try:
-                res = await _audit_one_skill(skills_manager, sk, url, model, headers, owner, log)
+                res = await _audit_one_skill(skills_manager, sk, url, model, headers, teacher, owner, log)
             except _asyncio.CancelledError:
                 cancelled = True
                 job["cancel"] = True
@@ -965,10 +993,10 @@ async def _run_audit_all_job(key, skills_manager, names, url, model, headers, ow
 
 
 def _resolve_audit_models(owner=None):
-    """Resolve (url, model, headers) for an audit run from Settings.
+    """Resolve (url, model, headers, teacher) for an audit run from Settings.
 
     Worker = Utility model (falling back to Default, normalized to a served
-    model id). Shared
+    model id); teacher = the optional Settings → Teacher Model config. Shared
     by the manual /audit-all route and scheduled/event audits. Raises
     ValueError if no worker model.
     """
@@ -986,7 +1014,19 @@ def _resolve_audit_models(owner=None):
     except Exception:
         pass
 
-    return url, model, headers
+    teacher = None
+    try:
+        from src.settings import get_setting, game_build_enabled
+        if not game_build_enabled() and get_setting("teacher_enabled", False):  # ORW-1529: not in the game build
+            spec = (get_setting("teacher_model", "") or "").strip()
+            if spec:
+                from src.ai_interaction import _resolve_model
+                t_url, t_model, t_headers = _resolve_model(spec)
+                if t_url and t_model:
+                    teacher = (t_url, t_model, t_headers)
+    except Exception as e:
+        logger.warning(f"Audit teacher resolve failed: {e}")
+    return url, model, headers, teacher
 
 
 async def run_scheduled_skill_audit(skills_manager: SkillsManager,
@@ -1005,7 +1045,7 @@ async def run_scheduled_skill_audit(skills_manager: SkillsManager,
         return {"status": "running", "skipped": True}
 
     try:
-        url, model, headers = _resolve_audit_models(owner=owner)
+        url, model, headers, teacher = _resolve_audit_models(owner=owner)
     except ValueError as e:
         logger.info(f"Scheduled skill audit skipped — {e}")
         return {"status": "skipped", "reason": str(e)}
@@ -1020,12 +1060,14 @@ async def run_scheduled_skill_audit(skills_manager: SkillsManager,
 
     _skill_audit_jobs[key] = {
         "status": "running", "scope": "scheduled", "model": model,
+        "teacher": teacher[1] if teacher else None,
         "total": len(names), "done": 0, "current": None,
-        "results": [], "log": [f"Nightly audit of {len(names)} least-recently-checked skill(s) with {model}"],
+        "results": [], "log": [f"Nightly audit of {len(names)} least-recently-checked skill(s) with {model}"
+                               + (f"; teacher {teacher[1]}" if teacher else "")],
         "started": _time.time(), "cancel": False,
     }
     logger.info(f"Scheduled skill audit starting: {len(names)} skill(s) (owner={owner or 'all'})")
-    await _run_audit_all_job(key, skills_manager, names, url, model, headers, owner)
+    await _run_audit_all_job(key, skills_manager, names, url, model, headers, teacher, owner)
     job = _skill_audit_jobs.get(key, {})
     return {"status": "done", "total": len(names), "results": job.get("results", [])}
 
@@ -1339,7 +1381,8 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
     @router.post("/audit-all")
     async def audit_all_skills(request: Request):
         """Kick off a background audit of skills: each is tested + judged; if it
-        needs work the model self-edits and retries; a skill that still fails is demoted to draft
+        needs work the model self-edits and retries; if a teacher model is
+        configured it escalates; a skill that still fails is demoted to draft
         (never deleted). Poll GET /audit-status. Body:
         {scope: 'drafts'|'unchecked'|'all', names?: [...], skip_audited?: bool}. Default 'all'
         means every visible skill, including already-published skills, so audit
@@ -1361,9 +1404,9 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
                 "done": existing.get("done", 0), "model": existing.get("model"),
             }
 
-        # Worker model (Default, normalized): shared resolver.
+        # Worker model (Default, normalized) + optional teacher — shared resolver.
         try:
-            url, model, headers = _resolve_audit_models(owner=user)
+            url, model, headers, teacher = _resolve_audit_models(owner=user)
         except ValueError as e:
             raise HTTPException(400, str(e))
 
@@ -1401,11 +1444,12 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
 
         _skill_audit_jobs[key] = {
             "status": "running", "scope": scope, "model": model,
-                "total": len(names), "done": 0, "current": None,
-            "results": [], "log": [f"Auditing {len(names)} skill(s) with {model}"],
+            "teacher": teacher[1] if teacher else None,
+            "total": len(names), "done": 0, "current": None,
+            "results": [], "log": [f"Auditing {len(names)} skill(s) with {model}" + (f"; teacher {teacher[1]}" if teacher else "")],
             "started": _time.time(), "cancel": False,
         }
-        task = _asyncio.create_task(_run_audit_all_job(key, skills_manager, names, url, model, headers, user))
+        task = _asyncio.create_task(_run_audit_all_job(key, skills_manager, names, url, model, headers, teacher, user))
         _skill_audit_jobs[key]["task"] = task
         return {"ok": True, "status": "running", "total": len(names), "model": model}
 
@@ -1418,7 +1462,7 @@ def setup_skills_routes(skills_manager: SkillsManager) -> APIRouter:
         return {
             "status": job["status"], "scope": job.get("scope"),
             "total": job.get("total", 0), "done": job.get("done", 0),
-            "current": job.get("current"), "model": job.get("model"),
+            "current": job.get("current"), "model": job.get("model"), "teacher": job.get("teacher"),
             "results": job.get("results", []), "log": job.get("log", []),
             "started": job.get("started"), "finished": job.get("finished"),
         }

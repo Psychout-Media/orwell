@@ -223,7 +223,7 @@ def test_primary_stream_has_a_reply_only_body_buffer():
     assert chat.count("stripToolBlocks(roundReplyText)") >= 2
     # the accordion sources the reasoning buffer
     assert "roundReasoningText.trim()" in chat
-    # the buffers reset in LOCKSTEP with roundText (every reset site)
+    # the buffers reset in LOCKSTEP with roundText (both reset sites: agent_step + teacher_takeover)
     assert chat.count("roundReplyText = '';") >= 2 and chat.count("roundReasoningText = '';") >= 2
 
 

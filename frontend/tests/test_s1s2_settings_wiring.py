@@ -1,8 +1,8 @@
 """Lane S1+S2 — the 2026-06-11 settings-wiring audit's dead-wiring repairs.
 
 Source-pins for the wave-S1/S2 findings (F1, F2, F3, F6). F4 (the teacher
-enable toggle; the setting is gone, ORW-1529) and F5 (keybind default-table
-drift) are deliberately NOT covered here.
+enable toggle) and F5 (keybind default-table drift) are deliberately NOT
+covered here — they are the foreman's product decision.
 
 F1 (MAJOR): the Shortcuts tab persists rebinds per-profile via
 PUT /api/prefs/keybinds (C30), but the runtime keymap booted from

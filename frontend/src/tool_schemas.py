@@ -645,6 +645,21 @@ FUNCTION_TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "ask_teacher",
+            "description": "Ask a more capable AI model for help when stuck on a difficult problem. The teacher provides guidance that can be saved as a learned skill.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "model": {"type": "string", "description": "Teacher model name (e.g. 'claude-sonnet-4') or 'auto' for configured default"},
+                    "problem": {"type": "string", "description": "Describe the problem or question you need help with"}
+                },
+                "required": ["problem"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "manage_skills",
             "description": (
                 "Read or modify the user's skill library. Skills are SKILL.md files "
@@ -2439,6 +2454,8 @@ def function_call_to_tool_block(name: str, arguments: str) -> Optional[ToolBlock
                         "manage_endpoints", "manage_mcp", "manage_webhooks",
                         "manage_tokens", "manage_documents", "manage_settings"):
         content = json.dumps(args)
+    elif tool_type == "ask_teacher":
+        content = args.get("model", "auto") + "\n" + args.get("problem", "")
     else:
         content = json.dumps(args)
 
