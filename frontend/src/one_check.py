@@ -20,7 +20,7 @@ MODE_FINDING, MODE_COUNT = "finding", "count"
 # the plain line (a reply that leaves an arrival out is still better than a bare engine line in its place).
 MODE_ONCE = "once"
 RESULT_PASS, RESULT_FINDINGS, RESULT_UNREADABLE, RESULT_INACTIVE = "pass", "findings", "state_unreadable", "inactive"
-FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice", "canon")
+FACT_KINDS = ("presence", "outcome", "part-of-day", "clock", "asleep", "bed", "count", "result", "schedule", "knowledge", "player-voice", "out-of-character", "must-voice", "canon", "speech-clock")
 MAX_HITS_PER_RULE = 20  # ORW-1383: the most hits one rule may contribute in one check
 MAX_REWRITE_FINDINGS = 6  # the rewrite note names at most this many sentences (the first ones, in text order)
 _MAX_VALUE_CHARS, _MAX_LIST_ITEMS = 80, 12
@@ -31,6 +31,7 @@ WHITELIST: "dict[str, tuple[str, ...]]" = {
     "presence": ("present",), "asleep": ("asleep_here",), "part-of-day": ("part_of_day",), "clock": ("part_of_day",), "bed": ("beds",), "count": ("present_count",),
     "schedule": ("next_event", "next_event_when"), "outcome": ("hoh", "nominees", "veto_decision", "evicted", "competition_result"), "result": ("tool_outcome",),
     "knowledge": (), "player-voice": (), "out-of-character": (),
+    "speech-clock": ("part_of_day",),  # ORW-1530: a houseguest's spoken time
     "canon": (),  # ORW-1315: the correction is an established line the player already heard or can see, passed as the subject and checked against the frame's own list
     "must-voice": ("arrived", "left", "hoh_room_opened", "hoh_letter", "hoh_room_open"),  # ORW-1286 (R2-3): the new HOH whose room opened this turn / whose photos and letter were shown / whose room is open to the house now. ORW-1285 (S10): the names the turn's world block told the narrator to voice as arriving or leaving (the block itself went to the narrator, so they are public)
 }
@@ -100,8 +101,8 @@ def registered_rules() -> "tuple[str, ...]":
         return tuple(_RULES)
 
 
-LOOP_RULES = frozenset({"fact-judge", "canon-judge"})  # rules whose coroutine waits on the network
-ONCE_RULES = frozenset({"must-voice"})  # ORW-1285: promoted, these ask for one rewrite and never by themselves become the plain line
+LOOP_RULES = frozenset({"fact-judge", "canon-judge", "speech-clock"})  # rules whose coroutine waits on the network
+ONCE_RULES = frozenset({"must-voice", "speech-clock"})  # ORW-1285 / ORW-1530: promoted, these ask for one rewrite and never by themselves become the plain line
 JUDGE_REDUNDANT = frozenset({"role-claim"})  # ORW-1249 C.2: the judge owns role and outcome claims; a name-plus-role pattern cannot read a quoted joke or a true negation
 
 
@@ -405,6 +406,9 @@ def build_correction(fact_kind: str, engine_fact: Optional[dict], sentence_no: i
         return f"{_join(f['asleep_here'])} {'is' if len(f['asleep_here']) == 1 else 'are'} asleep here and cannot speak or act."
     if fact_kind in ("part-of-day", "clock") and "part_of_day" in f:
         return f"it is {f['part_of_day']}; the house has no clocks, so name the part of the day, never an hour."
+    if fact_kind == "speech-clock" and "part_of_day" in f:
+        return (f"the house has no clocks, so nobody in it can know the time: the speaker says it loosely, in words that fit the {f['part_of_day'].replace('-', ' ')}, "
+                "never as an hour or a clock reading.")
     if fact_kind == "bed" and "beds" in f:
         return f"the beds in this room are: {_join(f['beds'])}."
     if fact_kind == "count" and "present_count" in f:
