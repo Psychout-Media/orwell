@@ -437,6 +437,8 @@ import type { CastGenesisProposal, SeasonBrief, GenesisContext } from "../../eng
 import { surfaceSeededTies } from "../../engine/seededTieSurfacing";
 import type { SurfacedTie } from "../../engine/seededTieSurfacing";
 import { overhearTieReveal } from "../../engine/tieReveal";
+import { HEARD_TONES, SOUND, TONE_BRIEF, isHeardTone, validSoundLine, type HeardScene, type SoundBank } from "../../engine/overheardSound";
+import { heardTone } from "../../engine/houseLife";
 import type { TieRevealEvent } from "../../engine/tieReveal";
 import { TIE_REVEAL } from "../../engine/tieRevealConstants";
 import { isMateriallyDistorted } from "../../engine/beliefReliability";
@@ -4292,6 +4294,8 @@ export class GameSessionAdapter implements GameSession {
    * Persisted (serialized to/from `SessionCore.textureOverrides`). Absent on pre-0070 saves.
    */
   private textureOverrides: Map<string, string> = new Map();
+  /** 0070 / ORW-1526: written overheard sound lines per tone (see `overheardSound`). Persisted. */
+  private soundBank: SoundBank = {};
   /**
    * Showrunner memory (K4 §2.5) — the canon ledger (the pure `src/engine/canonLedger.ts`): details the narration
    * established on screen, each with its provenance. Persisted in `SessionCore.canon`; empty, and absent from the
@@ -4304,12 +4308,6 @@ export class GameSessionAdapter implements GameSession {
    * set, nothing may write canon (the write-back must refuse), so the stored copy stays the complete one.
    */
   private canonAsLoaded: PersistedCanon | undefined;
-  /**
-   * 0070 — the event ids of the off-screen scenes recorded in the most recent tick, in order.
-   * Used by `getOffscreenSceneSkeletons` to return a Vault-free summary. TRANSIENT (not persisted —
-   * refreshed on each tick, empty between ticks). The event store remains the source of truth.
-   */
-  private lastTickOffscreenIds: string[] = [];
 
   // ─── PREMIERE meet-everyone tracker (feature #380 follow-on) — NEW BLOCK ─────────────────────────
   /**
@@ -5169,7 +5167,7 @@ export class GameSessionAdapter implements GameSession {
    */
   private playerKnowledgeReader?: () => ReadonlyArray<{
     id: string; content: string; subject?: EntityId; factId?: string; pathway?: string;
-    distortion?: number; confidence?: number; hops?: number;
+    distortion?: number; confidence?: number; hops?: number; sounded?: string;
   }>;
   /**
    * 0093/0099 — surface a fact INTO another houseguest's (or the house's) knowledge through the in-game
@@ -7498,6 +7496,7 @@ export class GameSessionAdapter implements GameSession {
       // byte-identical (0030). Absent when no texture has been written back (pre-0070 saves).
       ...(this.textureOverrides.size > 0
         ? { textureOverrides: Object.fromEntries(this.textureOverrides) } : {}),
+      ...(Object.keys(this.soundBank).length > 0 ? { soundBank: { ...this.soundBank } } : {}),
       // Showrunner memory (K4 §2.5) — the canon ledger. Absent while nothing is recorded (byte-identical saves); a
       // ledger that could not be fully read on load is saved back exactly as it was loaded (never thinned).
       ...(this.canonAsLoaded !== undefined
@@ -7925,6 +7924,7 @@ export class GameSessionAdapter implements GameSession {
     // 0070 — restore the prose texture layer (persisted so voiced scenes survive a restart byte-identical).
     // Absent on pre-0070 saves ⇒ empty (the deterministic template content simply stands, no regression).
     this.textureOverrides = core.textureOverrides ? new Map(Object.entries(core.textureOverrides)) : new Map();
+    this.soundBank = { ...(core.soundBank ?? {}) };
     // Showrunner memory (K4 §2.5) — restore the canon ledger (absent on a pre-ledger save ⇒ empty). A ledger that
     // fails the shape check keeps its readable entries live and is saved back exactly as loaded, and the problems
     // are reported (codes and ids only, never a recorded word).
@@ -7942,9 +7942,6 @@ export class GameSessionAdapter implements GameSession {
     if (ol.problems > 0) console.warn(`[orwell] open ledger loaded with ${ol.problems} problem(s), kept exactly as saved`); // counts only, never a recorded word
     // ORW-510: restore the narration-use record (absent on an older save => empty; a malformed one is bounded or emptied, never thrown on).
     this.narrationUse = restoreNarrationUse(core.narrationUse);
-    // lastTickOffscreenIds is TRANSIENT (never persisted) — starts empty on every restore; the FE
-    // re-fans-out on the next off-screen tick.
-    this.lastTickOffscreenIds = [];
     // ORW-247: the ceremony hold is memory-only. A save taken mid-ceremony has the player seated in the ceremony room on the player-facing map while the base still holds the room they really
     // had; rebuild the hold from that so a resumed tick keeps the base exactly as uninterrupted play would.
     this.ceremonyHeld = null; this.ceremonyBasePlayerRoom = null;
@@ -26772,65 +26769,28 @@ export class GameSessionAdapter implements GameSession {
     return { accepted: true };
   }
 
-  /**
-   * 0070 — called by the orchestrator after every off-screen tick to register the ids of the scenes
-   * that were just recorded. TRANSIENT: the registry is replaced on each tick so only the MOST RECENT
-   * batch is addressable via `getOffscreenSceneSkeletons`. The event store is the durable source of
-   * truth; this is a convenience index for the current-tick FE fan-out only.
-   */
-  notifyOffscreenTick(eventIds: string[]): void {
-    this.lastTickOffscreenIds = [...eventIds];
-  }
-
-  /**
-   * 0070 — the Vault-free skeletons of the off-screen scenes recorded in the most recent tick.
-   * Returns only public participant ids, interaction nature, and current prose content (either the
-   * deterministic template or the voiced texture if a write-back has already landed). Never returns
-   * hidden attributes, relationship numbers, or soul data. Returns [] before a game starts or when
-   * no off-screen tick has run yet.
-   */
+  /** 0070 / ORW-1526: the sound-line batches still unwritten. Fixed tones: nothing here depends on what happened off screen. */
   getOffscreenSceneSkeletons(): import("../../ports/GameSession").OffscreenSceneSkeleton[] {
-    if (!this.house || this.lastTickOffscreenIds.length === 0) return [];
-    // ORW-570 (Fable T1-1, the BDD Auditor's ruling): an NPC-to-NPC scene whose witness set excludes the player is Vault-class: its people, its nature
-    // and its text alike. This read is on the PLAYER channel, so it returns NO hidden scene at all (an empty list for the off-screen society); it
-    // keeps returning an event the player witnessed, should the tick registry ever hold one. Hidden-scene texture, if wanted later, is rebuilt on the
-    // sealed-prompt pattern (k-anonymous inputs, decoys, an opaque ticket, engine-side storage), never on this read.
-    const events = this.record?.events() ?? [];
-    const byId = new Map(events.map((e) => [e.id, e]));
-    const result: import("../../ports/GameSession").OffscreenSceneSkeleton[] = [];
-    for (const id of this.lastTickOffscreenIds) {
-      const ev = byId.get(id);
-      if (!ev || ev.hidden) continue;
-      result.push({
-        eventId: ev.id,
-        nature: ev.type,
-        participants: [...ev.witnessSet],
-        templateContent: this.textureOverrides.get(id) ?? ev.baseContent ?? ev.content,
-      });
-    }
-    return result;
+    if (!this.house) return [];
+    return HEARD_TONES.filter((t) => !this.soundBank[t]).map((tone) => ({ tone, brief: TONE_BRIEF[tone], wanted: SOUND.wanted }));
   }
 
-  /**
-   * FE-driven write-back (0070): enrich the prose `content` of an already-recorded hidden off-screen
-   * event with model-voiced texture. CONTENT ONLY — it cannot create an event, alter a witness set,
-   * flip the hidden flag, or carry a relationship number. Idempotent; a no-op for an unknown or
-   * non-hidden event (returns `{ ok: false }`). Fail-soft: a missing driver leaves the deterministic
-   * template content intact.
-   */
+  /** FE-driven write-back (0070 / ORW-1526): keep one tone's lines, screened by the engine. The first accepted batch stands for the season. */
   recordOffscreenSceneTexture(req: import("../../ports/GameSession").RecordOffscreenSceneTextureReq): import("../../ports/GameSession").RecordOffscreenSceneTextureResult {
-    const { eventId, content } = req;
-    if (typeof eventId !== "string" || !eventId.trim()) return { ok: false };
-    const sanitized = sanitizeFlavor(content, 1000);
-    if (!sanitized) return { ok: false };
-    // Verify the event exists, is hidden, and was not witnessed by the player — content-only guard.
-    // ORW-570 (the Auditor's follow-up): this is a PLAYER-channel write keyed by event id, so a well-formed request gets the SAME bare receipt whether the id is a hidden scene, a witnessed one or unknown: it cannot probe whether a hidden scene exists. Only a hidden scene's text is stored.
-    const events = this.record?.events() ?? [];
-    const ev = events.find((e) => e.id === eventId);
-    if (!ev || !ev.hidden) return { ok: true };
-    this.textureOverrides.set(eventId, sanitized);
-    this.backgroundPersist(); // R-BND (#628): durable, but NOT a board beat — no beatSeq bump
+    const { tone, lines } = req;
+    if (!this.house || !isHeardTone(tone) || this.soundBank[tone] || !Array.isArray(lines)) return { ok: false };
+    const names = [this.house.player.name, ...this.house.npcs.map((n) => n.name)];
+    const kept = [...new Set(lines.map((l) => sanitizeFlavor(l, SOUND.maxChars + 1)).filter((l) => validSoundLine(l, names)))].slice(0, SOUND.wanted);
+    if (kept.length < SOUND.minLines) return { ok: false };
+    this.soundBank = { ...this.soundBank, [tone]: kept };
+    this.backgroundPersist(); // R-BND (#628): durable, but NOT a board beat - no beatSeq bump
     return { ok: true };
+  }
+
+  /** ORW-1526: how one off-screen scene sounds to whoever overhears it. Keyed on the seed and the scene, so it draws from no game stream; undefined until the bank is written. */
+  overheardSound(e: HeardScene & { id: string }): string | undefined {
+    const lines = this.soundBank[heardTone(e)];
+    return lines?.[hashSeed(`${this.gameSeed ?? ""}:overheard-sound:${e.id}`) % lines.length];
   }
 
   /** How many recorded witnessed events ground a server-initiated lifecycle beat (B62). */
@@ -26887,8 +26847,8 @@ export class GameSessionAdapter implements GameSession {
       .filter((f) => f.pathway !== NO_NPC_PATHWAY)
       .slice(-GameSessionAdapter.SURFACED_FACTS_WINDOW)
       .map((f) => drift
-        ? { content: this.humanize(f.content), hops: f.hops }
-        : { content: this.humanize(f.content) });
+        ? { content: this.humanize(f.content), hops: f.hops, sounded: f.sounded }
+        : { content: this.humanize(f.content), sounded: f.sounded });
     return renderSurfacedFacts(facts);
   }
 

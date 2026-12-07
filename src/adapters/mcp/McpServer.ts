@@ -627,16 +627,10 @@ function requireShape(name: string, args: Record<string, unknown>): void {
       // 0070: read-only call with no required args — no shape guard needed.
       return;
     case "recordOffscreenSceneTexture":
-      // 0070: FE prose write-back. Requires `eventId` (a hidden event id) and `content` (non-empty voiced
-      // prose). Refuses any forbidden fields that would pierce the closed set: `witnessSet`, `hidden`,
-      // and any field starting with "relationship" are not permitted — they must never cross this boundary.
-      if (!isStr(args["eventId"])) refuse("eventId", "a non-empty string (hidden event id)");
-      if (!isStr(args["content"])) refuse("content", "a non-empty string (voiced prose)");
-      if (args["witnessSet"] !== undefined) refuse("witnessSet", "not accepted — texture write-back is content-only");
-      if (args["hidden"] !== undefined) refuse("hidden", "not accepted — texture write-back is content-only");
-      if (Object.keys(args).some((k) => k.startsWith("relationship"))) {
-        refuse("relationship*", "not accepted — texture write-back is content-only");
-      }
+      // 0070 / ORW-1526: one tone's sound lines. Nothing else may cross: no scene id, witness set, hidden flag or relationship number.
+      if (!isStr(args["tone"])) refuse("tone", "a non-empty string (one of the asked-for tones)");
+      if (!Array.isArray(args["lines"]) || !args["lines"].every((l) => typeof l === "string")) refuse("lines", "an array of strings");
+      for (const k of Object.keys(args)) if (k !== "tone" && k !== "lines") refuse(k, "not accepted - the write-back carries sound lines only");
       return;
     case "setBehavioralFlags": {
       // B2: every field is an OPTIONAL boolean (a malformed present value is the R6 class that would
@@ -798,10 +792,10 @@ export class McpServer {
         // a mismatch is rejected and the 0042 library floor stands. Presentation-only; no beatSeq bump.
         return this.deps.session.recordCompetitionFiction(args as unknown as RecordCompetitionFictionReq);
       case "getOffscreenSceneSkeletons":
-        // 0070: return the Vault-free skeletons of the most-recent tick's off-screen scenes (ids + nature; no hidden content).
+        // 0070 / ORW-1526: the fixed sound-line batches still unwritten (no scene, person, room or day).
         return this.deps.session.getOffscreenSceneSkeletons();
       case "recordOffscreenSceneTexture":
-        // 0070: enrich an already-recorded hidden off-screen scene with model-voiced prose. Content-only; closed set unchanged.
+        // 0070 / ORW-1526: keep one tone's screened sound lines; closed set unchanged.
         return this.deps.session.recordOffscreenSceneTexture(args as unknown as RecordOffscreenSceneTextureReq);
       case "getGameState":
         return this.deps.session.getGameState();

@@ -1,123 +1,90 @@
-"""Feature 0070 — off-screen society texture enrichment (FE lane).
+"""Feature 0070 / ORW-1526 — off-screen society texture: how an overheard scene SOUNDS (FE lane).
 
-The engine records off-screen NPC-to-NPC scenes with a deterministic id-slug template (e.g.
-``npc:3 gossiped about the house with npc:7``). This module is the FE-owned model-voiced
-prose layer: it fans out in parallel (the hermes subagent pattern), voices each scene's
-SKELETON (Vault-free — public participant ids + nature only) as a short, vivid in-character
-prose beat, and writes each voiced beat back to the engine (``recordOffscreenSceneTexture``).
+A model writes short, nameless sound lines for a fixed set of tones and writes each batch back
+(``recordOffscreenSceneTexture``). The ENGINE keeps them and attaches one to a real overhear of a hidden
+off-screen scene; it goes with that fact if the holder passes it on.
 
-Hard rules (0070 §§3-6):
-- CONTENT ONLY — the write-back cannot alter the witness set, flip the hidden flag, or carry
-  any relationship number. The engine enforces this at the MCP boundary.
-- FAIL-SOFT — no model OR no usable output ⇒ the deterministic template content simply stands;
-  the game advance is never blocked.
-- NOT a model lever — the GM-facing manifest does not list these tools; they are FE/infra only.
-- OFF by default (#1936, `offscreen_texture_enrichment`): the prose has no player-visible surface yet, so the
-  paid calls are not made until (a) lands.
-- Never surfaces enriched prose directly to the player — the existing overhear/gossip pathways
-  remain the only route from a hidden scene to the player's knowledge.
-- Budget-capped — at most ``MAX_SCENES_PER_TICK`` scenes voiced per tick; skeletons beyond
-  that budget retain their deterministic template.
-- Idempotent — writing the same texture twice is harmless; the last write wins.
+Hard rules:
+- SEALED REQUEST (the Vault Wall) — the engine asks for the same tones whatever happened off screen, so
+  neither this module nor the model ever learns of a scene, a person, a room or a day.
+- NEVER surfaces a line to the player from here: the engine's overhear/gossip pathways are the only route.
+- ONCE a season per tone — nothing is asked for after the bank is written, so no model is called again.
+- FAIL-SOFT — no model OR no usable output means an overhear carries no sound line; play is never blocked.
+- NOT a model lever — the narrator's manifest does not list these tools.
 
-0062 zeitgeist consumer (BE-103 close-out — the G5 gap): docs/features/0062-world-snapshot-zeitgeist.md
-§5 requires off-screen society/gossip prompts to also receive the frozen move-in zeitgeist, so two
-houseguests' off-screen scene reads from the SAME shared world the player does. ``run_enrich`` fetches
-``worldSnapshotView().offscreenPrompt`` ONCE per tick (fail-soft: any failure or ``None`` snapshot ⇒ ""),
-and every scene voiced that tick is handed the same block. Flavor only — never a game input, never
-persisted anywhere but the voiced prose itself (§6).
+0062 zeitgeist consumer (BE-103 close-out): the frozen move-in world block (``worldSnapshotView().offscreenPrompt``)
+is handed to each request as optional colour. Flavor only, fail-soft.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Awaitable, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
 def enrichment_enabled() -> bool:
-    """#1936 — the enrichment is OFF by default: its prose is never shown to the player, so the paid calls
-    buy nothing (option (b) of the audit). Flip `offscreen_texture_enrichment` on only once the voiced
-    prose is routed into a player-visible overhear/gossip surface. Fail-closed on any settings hiccup."""
+    """ON by default (ORW-1526: built means on). Only a real boolean True counts, and any settings hiccup
+    is off: ``bool("false")`` is True, so a malformed value must not switch paid calls on."""
     try:
         from src.settings import get_setting
-        # Only a real boolean True enables it: bool("false") is True, so a malformed admin value / a restored
-        # serialized "false" must NOT switch the paid calls on (fail-closed).
-        return get_setting("offscreen_texture_enrichment", False) is True
+        return get_setting("offscreen_texture_enrichment", True) is True
     except Exception:
         return False
 
 
-# Hard cap: voice at most this many scenes per off-screen tick. Each voicing is one LLM call;
-# the parallel fan-out keeps latency low but we bound the total call count per tick.
-MAX_SCENES_PER_TICK = 6
+# Lines asked for beyond what the engine keeps, so a screened-out line does not cost the whole batch.
+SPARE_LINES = 3
 
 LlmFn = Callable[[list], Awaitable[str]]           # messages -> completion text ("" on failure)
 GetSkeletonsFn = Callable[[], Awaitable[list]]      # () -> list[OffscreenSceneSkeleton]
-WriteFn = Callable[[str, str], Awaitable[dict]]     # (eventId, content) -> { ok: bool }
+WriteFn = Callable[[str, list], Awaitable[dict]]    # (tone, lines) -> { ok: bool }
 GetZeitgeistFn = Callable[[], Awaitable[str]]       # () -> the offscreen-channel zeitgeist block ("" if none)
 
 
 # ── Prompt helpers ────────────────────────────────────────────────────────────────────────────────
 
-def _voicing_messages(nature: str, participants: list[str], template: str, zeitgeist: str = "") -> list[dict]:
-    """Build a tight LLM prompt to voice one off-screen scene skeleton as vivid in-character prose.
-    The prompt is Vault-free: it only receives the PUBLIC nature + participant ids + the existing
-    template + the optional shared move-in zeitgeist block (0062 §5) — no relationship numbers, no
-    hidden attributes, no soul data. ``zeitgeist`` is the engine's already-rendered, already-Vault-free
-    off-screen-channel block; an empty string (no snapshot captured, or the fail-soft path) omits the
-    section entirely — byte-identical to the pre-0062-wiring prompt."""
-    part_str = " and ".join(f"houseguest {p}" for p in participants[:2])
+def _voicing_messages(brief: str, wanted: int, zeitgeist: str = "") -> list[dict]:
+    """The sealed request for one tone: a general brief and a count. Nothing about this game."""
     system = (
-        "You are voicing a short behind-the-scenes beat from a reality-TV social game. "
-        "You are given two houseguests, the nature of their off-screen interaction, and a bare "
-        "template phrase. Your job: expand it into ONE vivid, in-character prose sentence (30–70 words) "
-        "describing what this scene LOOKED and FELT like — the physical setting, tone, and subtext — "
-        "without revealing any hidden intent or relationship number. Stay ambiguous about who 'won' the "
-        "exchange. No names: refer to participants only as 'the two houseguests', 'one of them', 'the other'. "
-        "Output ONLY the one sentence, no preamble, no quotes."
+        "You write what can be heard through a wall in a shared house. Each line is one short sentence about "
+        "HOW it sounds: tone, pace, pauses, laughter, small noises. Never give any words that were said, what "
+        "it was about, or why. No names, no rooms, no numbers, no quotation marks, nothing about a game, votes "
+        "or plans. Output only the lines, one per line, no list markers."
     )
-    user = (
-        f"Scene nature: {nature}\n"
-        f"Participants: {part_str}\n"
-        f"Template: {template}\n"
-    )
+    user = f"Write {wanted} different lines for this: {brief}.\n"
     if zeitgeist:
         user += (
-            f"\nThe world they moved in with (optional color — reach for it only if it fits naturally, "
-            f"never force it):\n{zeitgeist}\n"
+            f"\nThe world they moved in with (optional color for a hummed tune or a laugh, never a topic):"
+            f"\n{zeitgeist}\n"
         )
-    user += "\nWrite one vivid prose sentence for this off-screen moment:"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def _sanitize_prose(text: str, max_chars: int = 400) -> str:
-    """Collapse whitespace and cap length — the same C8 pattern used throughout the engine seams."""
-    import re
-    return re.sub(r'\s+', ' ', (text or "")).strip()[:max_chars]
+def _lines_of(text: str, max_chars: int = 160) -> list[str]:
+    """One cleaned line per output line (list markers and wrapping quotes removed; over-long lines dropped)."""
+    out: list[str] = []
+    for raw in (text or "").splitlines():
+        line = re.sub(r"\s+", " ", re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s*", "", raw)).strip().strip('"\u201c\u201d').strip()
+        if line and len(line) <= max_chars:
+            out.append(line)
+    return out
 
 
 # ── Core orchestrator ─────────────────────────────────────────────────────────────────────────────
 
 async def voice_scene(sk: dict, llm_fn: LlmFn, write_fn: WriteFn, zeitgeist: str = "") -> bool:
-    """Voice one off-screen scene skeleton and write the result back. Returns True if the write-back
-    was accepted. Fail-soft: any error returns False (the template content stands). ``zeitgeist`` is
-    the shared move-in world block (0062 §5) — optional, empty when no snapshot was ever captured."""
+    """Write one tone's batch. Returns True if the engine kept it. Fail-soft: any error returns False."""
     try:
-        msgs = _voicing_messages(
-            nature=sk.get("nature", "conversation"),
-            participants=sk.get("participants", []),
-            template=sk.get("templateContent", ""),
-            zeitgeist=zeitgeist,
-        )
-        raw = await llm_fn(msgs)
-        prose = _sanitize_prose(raw or "")
-        if not prose:
+        wanted = int(sk.get("wanted") or 6) + SPARE_LINES
+        lines = _lines_of(await llm_fn(_voicing_messages(sk["brief"], wanted, zeitgeist=zeitgeist)) or "")
+        if not lines:
             return False
-        result = await write_fn(sk["eventId"], prose)
+        result = await write_fn(sk["tone"], lines)
         return bool(result.get("ok"))
-    except Exception as exc:  # failsoft-ok: handled-by-terminal (per-scene fault returned as False; run_enrich AGGREGATES the failed count and RED-records ONCE per tick when failed>0 — one record per tick, not per scene; the deterministic template stands)
-        logger.debug("[offscreen-texture] voice_scene failed for %s: %s", sk.get("eventId"), exc)
+    except Exception as exc:  # failsoft-ok: handled-by-terminal (a per-tone fault returns False; run_enrich AGGREGATES the failed count and RED-records ONCE per run; an overhear just carries no sound line)
+        logger.debug("[offscreen-texture] voice_scene failed for %s: %s", sk.get("tone"), exc)
         return False
 
 
@@ -139,7 +106,7 @@ async def enrich_tick(get_skeletons_fn: GetSkeletonsFn, llm_fn: LlmFn, write_fn:
         try:
             from src import log_rings
             log_rings.record_soft_failure("offscreen-texture:skeletons-read-failed", exc,
-                                          corrected="deterministic-templates")
+                                          corrected="no-sound-lines")
         except Exception:  # pragma: no cover — failsoft-ok: recorder-self
             pass
         return {"voiced": 0, "total": 0, "error": str(exc)}
@@ -147,8 +114,7 @@ async def enrich_tick(get_skeletons_fn: GetSkeletonsFn, llm_fn: LlmFn, write_fn:
     if not isinstance(skeletons, list) or not skeletons:
         return {"voiced": 0, "total": 0}
 
-    # Budget-cap: take the first MAX_SCENES_PER_TICK skeletons only.
-    batch = skeletons[:MAX_SCENES_PER_TICK]
+    batch = skeletons  # the engine's fixed tones (four), each asked once a season
     total = len(batch)
 
     zeitgeist = ""
@@ -170,18 +136,32 @@ async def enrich_tick(get_skeletons_fn: GetSkeletonsFn, llm_fn: LlmFn, write_fn:
 # ── Live wiring (best-effort; graceful no-op when no model) ──────────────────────────────────────
 
 async def run_enrich(owner: Optional[str] = None) -> dict:
-    """Resolve the live deps and enrich the current tick's off-screen scenes. Silent no-op (not
-    voiced) when no model resolves — the engine's deterministic template content stands.
+    """Resolve the live deps and write whatever sound lines the engine still asks for. A no-op (not
+    voiced) when no model resolves.
 
-    Called from the FE after each off-screen tick (via :func:`kickoff_enrich` from ``do_advance_game``).
+    Kicked at game start and after an advance (via :func:`kickoff_enrich`).
     Best-effort + background — never blocks the game advance. Uses the SAME proven plumbing as the
     other FE-driven write-backs: the shared utility-LLM resolver (``orwell_cast_authoring``) and the
     engine player-channel client (``orwell_engine``).
 
-    #1936: a no-op unless `offscreen_texture_enrichment` is on — checked FIRST, before any model resolve, so
-    no LLM call is made and the strict enrichment policy records no "unwired class" failure for it."""
+    A no-op when the setting is off, and when the engine asks for nothing (the bank is written), so no
+    model is resolved or called then."""
     if not enrichment_enabled():
         return {"voiced": 0, "total": 0, "reason": "disabled"}
+    from src import orwell_engine
+    try:
+        wanted = await orwell_engine.get_offscreen_scene_skeletons(user=owner)
+    except Exception as exc:
+        logger.warning("[offscreen-texture] getOffscreenSceneSkeletons failed: %s", exc)
+        try:
+            from src import log_rings
+            log_rings.record_soft_failure("offscreen-texture:skeletons-read-failed", exc,
+                                          corrected="no-sound-lines", user=owner)
+        except Exception:  # pragma: no cover — failsoft-ok: recorder-self
+            pass
+        return {"voiced": 0, "total": 0, "error": str(exc)}
+    if not wanted:
+        return {"voiced": 0, "total": 0}
     strict = False
     try:
         from src import enrichment_policy
@@ -200,18 +180,16 @@ async def run_enrich(owner: Optional[str] = None) -> dict:
         if strict:
             enrichment_policy.record_failure(
                 owner, "offscreen-texture", "no model resolved for the off-screen-texture call class",
-                detail="the deterministic templates must not stand silently under the strict policy")
+                detail="an overhear must not silently lose its sound under the strict policy")
         else:
-            logger.debug("[offscreen-texture] no utility model — keeping the deterministic templates")
+            logger.debug("[offscreen-texture] no utility model — overhears carry no sound line")
         return {"voiced": 0, "total": 0, "reason": "no-model"}
 
-    from src import orwell_engine
-
     async def get_skeletons() -> list:
-        return await orwell_engine.get_offscreen_scene_skeletons(user=owner)
+        return wanted
 
-    async def write_back(event_id: str, content: str) -> dict:
-        return await orwell_engine.record_offscreen_scene_texture(event_id, content, user=owner)
+    async def write_back(tone: str, lines: list) -> dict:
+        return await orwell_engine.record_offscreen_scene_texture(tone, lines, user=owner)
 
     # G5 close-out (BE-103): read the frozen move-in zeitgeist's off-screen-channel block (0062 §5) so
     # off-screen society/gossip prose is colored by the SAME shared world the player's own scenes are.
@@ -253,7 +231,7 @@ async def run_enrich(owner: Optional[str] = None) -> dict:
             try:
                 from src import log_rings
                 log_rings.record_soft_failure("offscreen-texture:enrich-run-failed", str(exc),
-                                              corrected="deterministic-templates", user=owner)
+                                              corrected="no-sound-lines", user=owner)
             except Exception:  # pragma: no cover — failsoft-ok: recorder-self
                 pass
         return {"voiced": 0, "total": 0, "error": str(exc)}
@@ -270,8 +248,8 @@ async def run_enrich(owner: Optional[str] = None) -> dict:
             from src import log_rings
             log_rings.record_soft_failure(
                 "offscreen-texture:enrich-run-failed",
-                f"{failed} of {result.get('total')} off-screen scene(s) failed to voice this tick",
-                corrected="deterministic-templates", user=owner)
+                f"{failed} of {result.get('total')} sound-line batch(es) were not kept",
+                corrected="no-sound-lines", user=owner)
         except Exception:  # pragma: no cover — failsoft-ok: recorder-self
             pass
     # #617: voiced texture landed on the live game — push a server-side "game-updated" so open
@@ -315,7 +293,7 @@ def kickoff_enrich(owner: Optional[str] = None) -> None:
             try:
                 from src import log_rings
                 log_rings.record_soft_failure("offscreen-texture:background-run-failed", e,
-                                              corrected="deterministic-templates", user=owner)
+                                              corrected="no-sound-lines", user=owner)
             except Exception:  # pragma: no cover — failsoft-ok: recorder-self
                 pass
         finally:

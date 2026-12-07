@@ -1149,21 +1149,16 @@ async def record_producer_profile(overlay: dict, user: str | None = None) -> dic
 
 
 async def get_offscreen_scene_skeletons(user: str | None = None) -> list:
-    """Feature 0070: read the Vault-free SKELETONS of off-screen scenes recorded this tick — public
-    participant ids + nature + the current template/voiced prose only (no hidden attributes, no
-    relationship numbers). The FE driver (``orwell_offscreen_texture``) voices each and writes prose
-    back via :func:`record_offscreen_scene_texture`. Returns ``[]`` on any non-list reply."""
+    """Feature 0070 / ORW-1526: the sound-line batches the engine still wants: ``{tone, brief, wanted}``.
+    A fixed set of tones; it says nothing about any off-screen scene. Returns ``[]`` on any non-list reply."""
     result = await _call("getOffscreenSceneSkeletons", {}, user=user)
     return result if isinstance(result, list) else []
 
 
-async def record_offscreen_scene_texture(event_id: str, content: str, user: str | None = None) -> dict:
-    """Feature 0070: write model-voiced prose BACK onto an already-recorded, already-HIDDEN off-screen
-    event (the FE-driven write-back keeps the ENGINE the source of truth). CONTENT ONLY — the engine
-    refuses any field that would pierce the closed set (witness set, hidden flag, relationship
-    numbers). Returns ``{ ok: bool }``."""
-    return await _call("recordOffscreenSceneTexture",
-                       {"eventId": event_id, "content": content}, user=user)
+async def record_offscreen_scene_texture(tone: str, lines: list, user: str | None = None) -> dict:
+    """Feature 0070 / ORW-1526: write one tone's sound lines BACK; the engine screens and keeps them.
+    Returns ``{ ok: bool }``."""
+    return await _call("recordOffscreenSceneTexture", {"tone": tone, "lines": lines}, user=user)
 
 
 async def competition_staging_view(user: str | None = None) -> dict | None:

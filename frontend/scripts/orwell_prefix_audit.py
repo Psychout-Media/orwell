@@ -275,7 +275,7 @@ def _site_simple() -> list:
     from src import orwell_zeitgeist as zg
     add("zeitgeist", lambda: [zg._synthesis_messages("June 2026", "research one " * 50), zg._synthesis_messages("June 2026", "research two " * 70)])
     from src import orwell_offscreen_texture as ot
-    add("offscreen-texture", lambda: [ot._voicing_messages("alliance-talk", ["npc:1", "npc:2"], "They talk quietly.", "zeit " * 30), ot._voicing_messages("rivalry", ["npc:3", "npc:4"], "They argue.", "zeit " * 30)])
+    add("offscreen-texture", lambda: [ot._voicing_messages("two people arguing", 9, "zeit " * 30), ot._voicing_messages("two people talking very low", 9, "zeit " * 30)])
     from src import orwell_npc_minds_words as nm
     card = lambda i: {"id": f"npc:{i}", "name": f"Name{i}", "age": 20 + i, "job": "barista", "hometown": "Town"}
     add("npc-minds (traits)", lambda: [nm.traits_messages(card(1)), nm.traits_messages(card(2))])

@@ -100,13 +100,9 @@ DEFAULT_SETTINGS = {
     "login_particles_speed": 0.25,     # 0.05..1.2
     "login_particles_color": "",       # blank ⇒ default neutral white (client floor)
     "image_gen_enabled": True,
-    # #1936 (0070) — the off-screen society TEXTURE enrichment pays for up to MAX_SCENES_PER_TICK LLM calls
-    # per advance to voice hidden NPC-to-NPC scenes as prose that NO surface ever shows (the existing
-    # overhear/gossip pathways carry the engine's deterministic templates). OFF until the prose is routed
-    # into a player-visible surface (audit 2026-10-25 Tier 1 #10, option (b)). Presentation-only: no balance
-    # or game-state effect either way.
-    # ships-off: ORW-1526 the voiced prose reaching a player-visible surface.
-    "offscreen_texture_enrichment": False,
+    # 0070 / ORW-1526 — how an overheard off-screen scene SOUNDED: a model writes short nameless sound lines (four
+    # calls a season) that the engine attaches to real overhears. Presentation only: no outcome changes either way.
+    "offscreen_texture_enrichment": True,
     # OOB default image model (ORW-362, Kevin 2026-11-14): OpenAI GPT Image 2.6 Sunburst via OpenRouter's
     # Image API (POST /api/v1/images; see orwell_portraits._generate_via_openrouter_images). If that call
     # fails, the one portrait falls back to google/gemini-3.1-flash-image on /chat/completions. Rollback:

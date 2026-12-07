@@ -84,10 +84,10 @@ def test_offscreen_texture_stores_nothing(failing_fn):
     from src import orwell_offscreen_texture as M
     wrote = []
 
-    async def write(eid, prose):
-        wrote.append(prose)
+    async def write(tone, lines):
+        wrote.append(lines)
         return {"ok": True}
-    assert _run(M.voice_scene({"eventId": "e1", "participants": []}, failing_fn, write)) is False and wrote == []
+    assert _run(M.voice_scene({"tone": "hushed", "brief": "b", "wanted": 3}, failing_fn, write)) is False and wrote == []
 
 
 def test_day_condense_stores_nothing(failing_fn, monkeypatch):
