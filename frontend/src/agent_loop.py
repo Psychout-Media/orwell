@@ -16505,7 +16505,8 @@ async def _stream_agent_loop_impl(
     # gets a turn (with its own tool calls forwarded to the user) and
     # a skill is saved ONLY if the teacher actually succeeds. Skipped
     # when we ARE the teacher to avoid recursion.
-    if not _is_teacher_run and not guide_only:
+    from src.settings import game_build_enabled as _game_build
+    if not _is_teacher_run and not guide_only and not _game_build():  # ORW-1529: no teacher takeover in the game build
         try:
             from src.teacher_escalation import run_teacher_inline
             async for evt in run_teacher_inline(

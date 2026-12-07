@@ -18,6 +18,7 @@ _HERE = os.path.dirname(__file__)
 _OFF_ON_PURPOSE = {
     "act_first_enabled": "ORW-1014 PR 2: the act-first round, off until measured",
     "offscreen_texture_enrichment": "off by default by ruling; its test asserts the default",
+    "teacher_enabled": "ORW-1529: inherited workspace only; its test checks it does nothing in the game build",
 }
 
 
