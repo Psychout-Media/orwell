@@ -201,3 +201,10 @@ def test_the_second_read_can_be_asked_only_about_deals_and_pledges():
     move = {"kind": "move", "targets": {"ids": [], "room": "kitchen"}, "words": "y", "wait": {"minutes": 5}}
     quiet = asyncio.run(cf.confirm("hi", [move], call=None, roster={}, changing=cf.RECORD_KINDS))
     assert quiet["asked"] is False and quiet["proposals"] == [move]
+
+
+def test_asking_for_privacy_is_in_the_set_and_a_wrong_one_counts_as_a_wrong_commit():
+    """ORW-1523: ten wordings of the intent; the engine acts on this reading, so a misread one is a wrong commit like any other."""
+    mine = [r for r in rcr.paraphrase_rows() if r["intent"] == "ask-privacy"]
+    assert len({r["text"] for r in mine}) == 10 and {r["acts"][0]["kind"] for r in mine} == {"ask-privacy"}
+    assert "ask-privacy" in rcr.DISPOSED_SOCIAL
