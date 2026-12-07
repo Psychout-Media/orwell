@@ -20,6 +20,8 @@ import json
 import os
 import time
 
+from src import ops_run_status
+
 _FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REQUEST_FLAG = "one-check-judge-requested"
 RESULT_FILE = "one-check-judge-result.json"
@@ -115,6 +117,7 @@ async def serve_ops_flag(ops_dir: str, *, call=None, endpoint=None) -> bool:
         os.remove(flag)
     except OSError:
         return False
+    ops_run_status.started(ops_dir, RESULT_FILE)
     mode = "verdict" if mode == "verdict" else "set1"
     marker = os.path.join(ops_dir, SET2_MARKER)
     if mode == "verdict" and os.path.exists(marker):
@@ -143,6 +146,7 @@ async def serve_ops_flag(ops_dir: str, *, call=None, endpoint=None) -> bool:
 
 async def watch_ops_flag(interval_s: float = 5.0) -> None:
     from routes.admin_update_routes import _ops_dir
+    ops_run_status.mark_interrupted(_ops_dir(), RESULT_FILE)
     while True:
         try:
             await serve_ops_flag(_ops_dir())
