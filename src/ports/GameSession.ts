@@ -1204,6 +1204,15 @@ export interface DisposePromiseReq { what: string; to: EntityId[]; subject?: Ent
 /** One person's outcome: `recorded` (a typed ledger entry now exists) or `refused` with the engine's reason. `heardBy` is who was in earshot (names, never a number). */
 export interface DisposePromiseResult { outcome: "recorded" | "refused"; reason?: "conditional" | "no-listener" | "malformed" | "not-in-play" | "duplicate"; what?: string; to: EntityId[]; heardBy: NamedRef[]; beatSeq?: number }
 
+/**
+ * ORW-1293 (TC-3.5): the player's QUESTION to a houseguest about something that matters, as the turn reading proposes it. The ENGINE decides the answer (honest, softened, cover or a lie) from what that houseguest
+ * saw or knows, and puts what they say into this message's world block. `npcId` is who is asked, `subject` who the question is about.
+ */
+export type AskTopic = "whereabouts" | "secret";
+export interface DisposeAskReq { npcId: EntityId; topic: AskTopic; subject: EntityId; expectedBeatSeq?: number; idempotencyKey?: string }
+/** A receipt only: what was said travels in the world block, never here, and nothing here says whether it was true. */
+export interface DisposeAskResult { outcome: "answered" | "refused"; reason?: "malformed" | "not-in-play" | "not-here" | "asleep" | "in-view" | "own-secret"; beatSeq?: number }
+
 /** 0142: the houseguests who owe the player a favor for a deal they kept (Vault-free; `n` is how many are banked). */
 export interface OwedFavorView { from: NamedRef; n: number }
 
@@ -3885,6 +3894,8 @@ export interface GameSession {
 
   /** ORW-1294 (TC-3.6): record the player's promise at once, with who heard it (see `DisposePromiseReq`). FE-driven from the turn reading, so it is an infra lever, not a model lever. */
   disposePromise(req: DisposePromiseReq): DisposePromiseResult | null;
+  /** ORW-1293 (TC-3.5) - the engine answers the player's question to a houseguest; null when there is no world-first message open. */
+  disposeAsk(req: DisposeAskReq): DisposeAskResult | null;
 
   /**
    * 0093 — OUT a learned secret to the house. The single engine authority (like `runCompetition` /

@@ -1872,6 +1872,17 @@ async def ask_for_privacy(npc_ids: list | None = None, expected_beat_seq: int | 
     return await _call("askForPrivacy", args, user=user)
 
 
+async def dispose_ask(npc_id: str, topic: str, subject: str, user: str | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None) -> dict:
+    """ORW-1293 (TC-3.5): the player's question to a houseguest, answered by the engine before the settle. What the houseguest says travels in the world block; this returns only a receipt
+    `{outcome: answered|refused, reason?}`, or None outside a world-first message."""
+    args: dict = {"npcId": str(npc_id), "topic": str(topic), "subject": str(subject)}
+    if expected_beat_seq is not None:
+        args["expectedBeatSeq"] = expected_beat_seq
+    if idempotency_key:
+        args["idempotencyKey"] = idempotency_key
+    return await _call("disposeAsk", args, user=user)
+
+
 async def dispose_promise(what: str, to: list, subject: str | None = None, text: str | None = None, conditional: bool = False,
                           expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None) -> dict:
     """ORW-1294 (TC-3.6): the player's promise, disposed by the engine at once. The engine takes who heard it from its own earshot read and refuses a conditional;
