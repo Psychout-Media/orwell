@@ -68,6 +68,24 @@ export function isNarrow() { return NARROW_QUERY.matches; }
 /** ≤1024px — below the medium boundary (--bp-medium). */
 export function isBelowMedium() { return BELOW_MEDIUM_QUERY.matches; }
 
+// ORW-1413: the safe area in px (the --safe-* tokens, env() by default: the sensor housing and the home indicator of a phone turned sideways).
+// Read through a hidden probe's padding, so the browser resolves the token. Classic scripts use window.orwellSafeInsets.
+let _safeProbe = null;
+export function safeInsets() {
+  try {
+    if (!_safeProbe || !_safeProbe.isConnected) {
+      _safeProbe = document.createElement('div');
+      _safeProbe.style.cssText = 'position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;'
+        + 'padding:var(--safe-top,0px) var(--safe-right,0px) var(--safe-bottom,0px) var(--safe-left,0px)';
+      document.documentElement.appendChild(_safeProbe);
+    }
+    const s = getComputedStyle(_safeProbe);
+    const px = (v) => parseFloat(v) || 0;
+    return { top: px(s.paddingTop), right: px(s.paddingRight), bottom: px(s.paddingBottom), left: px(s.paddingLeft) };
+  } catch (_) { return { top: 0, right: 0, bottom: 0, left: 0 }; }
+}
+if (typeof window !== 'undefined') window.orwellSafeInsets = safeInsets;
+
 /** Subscribe to narrow-mode flips (preferred over per-resize innerWidth reads). */
 export function onNarrowChange(fn) {
   NARROW_QUERY.addEventListener('change', fn);

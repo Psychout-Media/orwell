@@ -22,6 +22,8 @@
 //     onResizeEnd,  // ({rect}) => void
 //   })
 
+import { safeInsets } from './platform.js';
+
 const EDGE = 7;          // px proximity to a border that arms a resize grip
 const MIN_W = 320;       // smallest a window may be dragged to
 const MIN_H = 200;
@@ -190,7 +192,7 @@ export function makeWindowResizable(content, options = {}) {
     if (!resizing) return;
     const dx = cx - startX, dy = cy - startY;
     let { left, top, width, height } = startRect;
-    const vw = window.innerWidth, vh = window.innerHeight;
+    const vw = window.innerWidth, vh = window.innerHeight, safe = safeInsets();  // ORW-1413
     if (active.r) width = startRect.width + dx;
     if (active.b) height = startRect.height + dy;
     if (active.l) { width = startRect.width - dx; left = startRect.left + dx; }
@@ -206,13 +208,14 @@ export function makeWindowResizable(content, options = {}) {
     const maxW = widthCap(content, minW, startNaturalW);
     if (width > maxW) { if (active.l) left = startRect.left + (startRect.width - maxW); width = maxW; }
     // Keep the window on-screen and never larger than the viewport.
-    if (active.l && left < 0) { width += left; left = 0; }
-    if (active.t && top < 0) { height += top; top = 0; }
+    if (active.l && left < safe.left) { width += left - safe.left; left = safe.left; }
+    if (active.t && top < safe.top) { height += top - safe.top; top = safe.top; }
     // #896: the RIGHT edge stops MAX_MARGIN short of the viewport edge — never flush — so an
     // obvious gap always shows on the grow side, even when the window's left sits well inside
     // (e.g. reflow content whose content cap exceeds the viewport: the viewport gap governs).
-    if (left + width > vw - MAX_MARGIN) width = Math.max(minW, vw - MAX_MARGIN - left);
-    if (top + height > vh) height = Math.max(minH, vh - top);
+    const rightGap = Math.max(MAX_MARGIN, safe.right);
+    if (left + width > vw - rightGap) width = Math.max(minW, vw - rightGap - left);
+    if (top + height > vh - safe.bottom) height = Math.max(minH, vh - safe.bottom - top);
     content.style.left = left + 'px';
     content.style.top = top + 'px';
     content.style.width = width + 'px';
