@@ -80,3 +80,86 @@ def read_all(pattern):
         with open(f, encoding="utf-8") as fh:
             out[os.path.relpath(f, FRONTEND)] = fh.read()
     return out
+
+
+# --- ORW-1412: content revealed by :hover must also be reachable by keyboard and by finger ---
+
+_FOCUS = re.compile(r":focus(-within|-visible)?(?![\w-])")
+_TOUCH_MEDIA = re.compile(r"hover:\s*none|pointer:\s*coarse")
+
+
+def rules_with_media(css):
+    """Yield (line, selector, {prop: value}, media) for each style rule; media is the enclosing @-preludes."""
+    css = _strip_comments(css)
+    stack, start = [], 0
+    for m in re.finditer(r"[{};]", css):
+        chunk = css[start:m.start()]
+        if m.group(0) == "{":
+            lead = len(chunk) - len(chunk.lstrip())
+            stack.append((chunk.strip(), css.count("\n", 0, start + lead) + 1, m.end()))
+        elif m.group(0) == "}" and stack:
+            sel, line, body_start = stack.pop()
+            if not sel.startswith("@"):
+                decls = {}
+                for d in css[body_start:m.start()].split(";"):
+                    if ":" in d:
+                        p, v = d.split(":", 1)
+                        decls[p.strip().lower()] = v.replace("!important", "").strip().lower()
+                yield line, sel, decls, " ".join(s for s, _, _ in stack if s.startswith("@"))
+        start = m.end()
+
+
+def _target(selector):
+    """The element a selector styles: its last compound, without the interaction pseudo-classes."""
+    flat = re.sub(r":(hover|focus-within|focus-visible|focus|active)(?![\w-])", "", selector)
+    return re.split(r"\s*[>+~]\s*|\s+(?![^(]*\))", flat.strip())[-1]
+
+
+def _hides(decls):
+    out = set()
+    if re.fullmatch(r"0(\.0+)?", decls.get("opacity", "")):
+        out.add("opacity")
+    if decls.get("visibility") == "hidden":
+        out.add("visibility")
+    if decls.get("display") == "none":
+        out.add("display")
+    if decls.get("color") == "transparent":
+        out.add("color")
+    for p in ("width", "max-height"):
+        if decls.get(p) in ("0", "0px"):
+            out.add(p)
+    return out
+
+
+def _shows(decls):
+    return {p for p in ("opacity", "visibility", "display", "color", "width", "max-height")
+            if p in decls and p not in _hides(decls)}
+
+
+def hover_reveal_gaps(css):
+    """(line, selector, missing) for each :hover rule revealing something hidden at rest with no
+    focus twin ("keyboard") or no `(hover: none)` / coarse-pointer twin ("touch")."""
+    rules = [(line, [" ".join(s.split()) for s in sel.split(",")], decls, media)
+             for line, sel, decls, media in rules_with_media(css)]
+    hidden, keyboard, touch = {}, {}, {}
+    for _, sels, decls, media in rules:
+        for one in sels:
+            if _TOUCH_MEDIA.search(media):
+                touch.setdefault(_target(one), set()).update(_shows(decls))
+            if _FOCUS.search(one):
+                keyboard.setdefault(_target(one), set()).update(_shows(decls))
+            elif not media and ":hover" not in one:
+                hidden.setdefault(_target(one), set()).update(_hides(decls))
+    out = []
+    for line, sels, decls, _ in rules:
+        for one in sels:
+            if ":hover" not in one:
+                continue
+            t = _target(one)
+            kinds = _shows(decls) & hidden.get(t, set())
+            if not kinds:
+                continue
+            for name, twins in (("keyboard", keyboard), ("touch", touch)):
+                if not kinds & twins.get(t, set()):
+                    out.append((line, one, name))
+    return out

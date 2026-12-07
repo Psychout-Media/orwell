@@ -4,6 +4,7 @@
  * UI utilities for toasts, modals, scrolling, and user feedback
  */
 
+import { scrollBehavior, prefersReducedMotion } from './orwellMotion.js';
 import themeModule from './theme.js';
 import * as Modals from './modalManager.js';
 import spinnerModule from './spinner.js';
@@ -442,7 +443,8 @@ function _smoothScrollStep() {
   const now = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
   const frames = _lastStepAt > 0 ? Math.min(30, Math.max(1, (now - _lastStepAt) / 16.7)) : 1;
   _lastStepAt = now;
-  const factor = 1 - Math.pow(1 - base, frames);
+  // ORW-1414: with motion turned off the catch-up is one jump, not a glide.
+  const factor = prefersReducedMotion() ? 1 : 1 - Math.pow(1 - base, frames);
   box.scrollTop = current + diff * factor;
   _follow.noteSet(box.scrollTop);
   _scrollRafId = requestAnimationFrame(_smoothScrollStep);
@@ -1128,7 +1130,7 @@ if ('ontouchstart' in window || isNarrow()) {
         const margin = 24;
         const fullyVisible = r.top >= margin && r.bottom <= vh - margin;
         if (fullyVisible) return;
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
       } catch {
         try { el.scrollIntoView(); } catch {}
       }

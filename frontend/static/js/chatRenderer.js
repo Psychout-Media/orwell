@@ -1,6 +1,7 @@
 // static/js/chatRenderer.js
 // Extracted from chat.js — message rendering, sources, images, metrics
 
+import { scrollBehavior } from './orwellMotion.js';
 import uiModule from './ui.js';
 import markdownModule, { svgifyEmoji as _svgifyEmoji } from './markdown.js';
 import { addAITTSButton } from './tts-ai.js';
@@ -1936,7 +1937,7 @@ export function displayMetrics(messageElement, metrics) {
                 const msgs = document.querySelectorAll('#chat-history .msg');
                 for (const m of msgs) {
                   if (m.querySelector('.body')?.textContent.includes('Conversation compacted')) {
-                    m.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    m.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
                     break;
                   }
                 }

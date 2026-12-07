@@ -2,6 +2,7 @@
 // SSE event handlers extracted from chat.js handleChatSubmit
 // Handles: ui_control events, background stream management
 
+import { scrollBehavior } from './orwellMotion.js';
 import uiModule from './ui.js';
 import Storage from './storage.js';
 import themeModule from './theme.js';
@@ -129,7 +130,7 @@ export function handleUIControl(uiData) {
       var target = document.querySelector(uiData.selector);
       if (target) {
         target.classList.add('orwell-highlight');
-        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        target.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
         if (uiData.label) {
           var lbl = document.createElement('div');
           lbl.className = 'orwell-hl-label';

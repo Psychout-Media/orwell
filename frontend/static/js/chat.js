@@ -5,6 +5,7 @@
  */
 // ES6 module — IIFE removed
 
+import { scrollBehavior } from './orwellMotion.js';
 import Storage from './storage.js';
 import uiModule from './ui.js';
 import sessionModule from './sessions.js';
@@ -2779,7 +2780,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                   });
                   note.appendChild(contBtn);
                   _chatBox.appendChild(note);
-                  try { note.scrollIntoView({ block: 'end', behavior: 'smooth' }); } catch (_) { uiModule.scrollHistory && uiModule.scrollHistory(); }
+                  try { note.scrollIntoView({ block: 'end', behavior: scrollBehavior() }); } catch (_) { uiModule.scrollHistory && uiModule.scrollHistory(); }
                 }
               } else if (json.type === 'truncated') {
                 // F-S4-D: the reply was cut off by the model's OUTPUT token cap (finish_reason "length"),
@@ -2810,7 +2811,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                   });
                   note.appendChild(contBtn);
                   _chatBox.appendChild(note);
-                  try { note.scrollIntoView({ block: 'end', behavior: 'smooth' }); } catch (_) { uiModule.scrollHistory && uiModule.scrollHistory(); }
+                  try { note.scrollIntoView({ block: 'end', behavior: scrollBehavior() }); } catch (_) { uiModule.scrollHistory && uiModule.scrollHistory(); }
                 }
               } else if (json.type === 'model_actual') {
                 if (!_isBg && holder) {
@@ -3617,7 +3618,7 @@ const _RICH_RUN_EVENT_TYPES = new Set(['tool_start', 'tool_output', 'tool_progre
                   card.appendChild(other);
 
                   chatBox.appendChild(card);
-                  card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                  card.scrollIntoView({ behavior: scrollBehavior(), block: 'nearest' });
                   // Move focus to the card so keyboard/screen-reader users land on
                   // the question + choices when it appears.
                   try { card.focus(); } catch (_) {}

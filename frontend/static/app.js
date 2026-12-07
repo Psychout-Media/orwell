@@ -2,6 +2,7 @@
 // Orwell UI — Main Application Orchestrator
 // ES6 module — entry point, no exports (wires all modules together)
 // ============================================
+import { scrollBehavior } from './js/orwellMotion.js';
 import { installSessionGuard } from './js/sessionGuard.js';
 import Storage from './js/storage.js';
 import uiModule from './js/ui.js';
@@ -3595,7 +3596,7 @@ function startOrwellApp() {
       if (delta < -50) {
         const hist = document.getElementById('chat-history');
         if (hist) {
-          hist.style.scrollBehavior = 'smooth';
+          hist.style.scrollBehavior = scrollBehavior();
           hist.scrollTop = hist.scrollHeight;
           // Reset after animation
           setTimeout(() => { hist.style.scrollBehavior = ''; }, 300);
