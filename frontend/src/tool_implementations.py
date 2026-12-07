@@ -4631,6 +4631,7 @@ async def do_record_interaction(content: str, owner: Optional[str] = None) -> Di
             **({"assurance": _assurance} if _assurance else {}),
             **({"heard_about_me": _heard} if _heard else {}),
             **({"pact": _pact} if _pact else {}),
+            **({"own_secret": True} if args.get("ownSecret") is True and not _actor else {}),
         )
         # ORW-188: a recorded scene commits (bumps beatSeq) and the engine echoes the post-commit token. Adopt it (the belt path already does) so a later mutating
         # call this turn (advanceGame) does not carry a stale token and 409.

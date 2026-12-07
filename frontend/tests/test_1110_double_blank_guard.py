@@ -17,6 +17,10 @@ import asyncio
 import json
 import os
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("readable_board")
+
 FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 

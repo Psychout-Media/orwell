@@ -8,6 +8,8 @@ import pytest
 from src import agent_loop as al
 from test_orw310_bedtime_belt import _drive
 
+pytestmark = pytest.mark.usefixtures("readable_board")
+
 NAMES = {"bedroom-b": "Palmetto Quarters", "living-room": "The Lounge"}
 
 
