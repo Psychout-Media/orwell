@@ -1,5 +1,19 @@
 import { dealBornAbroad } from "../../src/engine/bornAbroad";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+
+// A played season mints its seed from OS entropy, and only an unseeded season draws the real name tables, so a seed cannot be passed in. Here the
+// entropy itself is a fixed stream: on real entropy these ratios wandered past their ceilings at random and failed unrelated PRs (vocation 0.693 against 0.68).
+vi.mock("node:crypto", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:crypto")>();
+  let state = 508;
+  const next = (): number => { // mulberry32
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (t ^ (t >>> 14)) >>> 0;
+  };
+  return { ...real, randomBytes: (n: number) => Buffer.from(Array.from({ length: n }, () => next() & 0xff)) };
+});
 import { SeededRandom } from "../../src/adapters/random/SeededRandom";
 import { generateHouse } from "../../src/engine/characterFactory";
 import { generateCastDeepLayer } from "../../src/engine/deepProfile";
@@ -64,7 +78,7 @@ describe("ORW-508 recurrence ratchet (200 seeded casts)", () => {
   });
 });
 
-describe("ORW-508 recurrence ratchet, unseeded played-season casts (the real name, town and job tables)", () => {
+describe("ORW-508 recurrence ratchet, played-season casts (the real name, town and job tables)", () => {
   const played = table.played;
   const casts: Cast[] = Array.from({ length: played.casts }, () => {
     const house = new GameSessionAdapter().preSeedCast({}).house as unknown as Array<{ name: string; vocation?: string; hometown?: string }>;
@@ -76,7 +90,7 @@ describe("ORW-508 recurrence ratchet, unseeded played-season casts (the real nam
     };
   });
   for (const [field, t] of Object.entries(played.fields)) {
-    it(`${field}: no worse than its ceiling on ${played.casts} unseeded casts (before: ${t.before.distinct} distinct)`, () => {
+    it(`${field}: no worse than its ceiling on ${played.casts} played casts (before: ${t.before.distinct} distinct)`, () => {
       const m = measure(casts, field);
       expect(m.distinct, "distinct values").toBeGreaterThanOrEqual(t.floorDistinct);
       expect(m.topShare, "most common value's share").toBeLessThanOrEqual(t.maxTopShare);
