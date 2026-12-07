@@ -175,20 +175,23 @@ export function initSlashAutocomplete(textarea) {
   let selectedIdx = 0;
 
   // ORW-1409: the composer tells assistive tech the list is open and which row the arrows are on.
+  // (A text box takes aria-activedescendant and aria-controls; aria-expanded is not allowed on it.)
   const announce = () => {
-    const open = visible && items.length > 0;
-    textarea.setAttribute('aria-expanded', String(open));
-    if (open) textarea.setAttribute('aria-activedescendant', `slash-ac-opt-${selectedIdx}`);
-    else textarea.removeAttribute('aria-activedescendant');
+    // aria-controls only while the list exists: an id that points at nothing is invalid.
+    if (visible && items.length > 0) {
+      textarea.setAttribute('aria-controls', POPUP_ID);
+      textarea.setAttribute('aria-activedescendant', `slash-ac-opt-${selectedIdx}`);
+    } else {
+      textarea.removeAttribute('aria-controls');
+      textarea.removeAttribute('aria-activedescendant');
+    }
   };
   textarea.setAttribute('aria-autocomplete', 'list');
-  textarea.setAttribute('aria-controls', POPUP_ID);
-  textarea.setAttribute('aria-expanded', 'false');
 
   const hide = () => {
     if (!visible) return;
     visible = false;
-    textarea.setAttribute('aria-expanded', 'false');
+    textarea.removeAttribute('aria-controls');
     textarea.removeAttribute('aria-activedescendant');
     if (popup) popup.style.display = 'none';
   };

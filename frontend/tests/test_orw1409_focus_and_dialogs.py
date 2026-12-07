@@ -99,13 +99,14 @@ def test_the_slash_list_tells_assistive_tech_which_row_is_active(_app):
         browser, page = _page(p, _app)
         page.focus("#message")
         page.keyboard.type("/")
-        page.wait_for_function("() => document.getElementById('message').getAttribute('aria-expanded') === 'true'", timeout=5000)
+        page.wait_for_function("() => document.getElementById('message').hasAttribute('aria-activedescendant')", timeout=5000)
+        assert page.get_attribute("#message", "aria-expanded") is None  # not an allowed attribute on a text box
         first = page.get_attribute("#message", "aria-activedescendant")
         page.keyboard.press("ArrowDown")
         second = page.get_attribute("#message", "aria-activedescendant")
         assert first != second and page.get_attribute("#" + second, "aria-selected") == "true"
         page.keyboard.press("Escape")
-        assert page.get_attribute("#message", "aria-expanded") == "false"
+        assert page.get_attribute("#message", "aria-activedescendant") is None
         browser.close()
 
 
