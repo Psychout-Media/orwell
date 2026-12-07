@@ -2282,6 +2282,8 @@ export interface PremiereIntrosView {
     playerInside: boolean;
     /** ORW-654 / 0206: the self-guided tour is open - the player has walked in and is free to explore until production calls the circle; `everyoneIn` once the last houseguest has arrived. Absent otherwise. */
     tour?: { open: true; everyoneIn: boolean };
+    /** ORW-1524: production releases the arrivals and calls the circle on the game clock (a played game); nothing the narrator or the player says brings them forward. */
+    productionPaced?: true;
     /** ORW-205: the engine's ready-made headcount sentence, e.g. "12 of 16 are inside (the player is one of them)". The narrator quotes it and never counts on its own. */
     headcount: string;
     arrivedNames: string[];
@@ -2452,7 +2454,7 @@ export interface WhereaboutsView {
   room: string;
   /** ORW-1064: present only on the answer to a move the engine REFUSED because the room named is ambiguous (`candidates`) or unknown: the player did not move, and the narrator must voice that they have to say which room. */
   /** `hoh-door` (ORW-1076): the HOH room did not open; `detail` says why in plain words. */
-  moveRefused?: { reason: "ambiguous-room" | "unknown-room" | "hoh-door"; asked: string; candidates?: string[]; detail?: string };
+  moveRefused?: { reason: "ambiguous-room" | "unknown-room" | "hoh-door" | "bedroom-locked"; asked: string; candidates?: string[]; detail?: string };
   /** ORW-466: this season's name for every room ("the Coral Reef Room"), when the season has a house theme. Absent: the plain labels stand. */
   roomNames?: Partial<Record<string, string>>;
   /** ORW-1150: the real beds in the player's room (a bedroom only): how many singles and how many doubles. Bed words in the narration come from this. */
