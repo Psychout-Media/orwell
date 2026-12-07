@@ -153,7 +153,10 @@ def test_j5_21_escape_dismiss_preserved():
     assert esc_handler, "card-scoped keydown handler not found"
     body = esc_handler.group(0)
     assert 'e.key !== "Escape"' in body, "the keydown handler must gate on the Escape key"
-    assert "removeCard()" in body, "Escape must dismiss the card (removeCard())"
+    # ORW-1409: both dismiss paths go through the one helper, which removes the card and leaves a way back.
+    assert "_dismissByPlayer(pending)" in body, "Escape must dismiss the card"
+    helper = re.search(r"function _dismissByPlayer\(pending\) \{.*?removeCard\(\);", js, re.S)
+    assert helper, "the dismiss helper must remove the card"
 
 
 def test_j5_21_focus_on_mount_unaffected():

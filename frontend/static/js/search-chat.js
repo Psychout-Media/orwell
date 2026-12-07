@@ -10,9 +10,12 @@ let results = [];
 
 function el(id) { return document.getElementById(id); }
 
+let _opener = null;
+
 export function openSearch() {
   const overlay = el('search-overlay');
   if (!overlay) return;
+  if (overlay.classList.contains('hidden')) _opener = document.activeElement;
   overlay.classList.remove('hidden');
   const input = el('search-input');
   if (input) {
@@ -27,6 +30,10 @@ export function openSearch() {
 export function closeSearch() {
   const overlay = el('search-overlay');
   if (!overlay) return;
+  const wasOpen = !overlay.classList.contains('hidden');
+  // ORW-1409: focus goes back where it came from, never to the page.
+  if (wasOpen && window._owReturnFocus) window._owReturnFocus(_opener, overlay);
+  _opener = null;
   overlay.classList.add('hidden');
   el('search-results').innerHTML = '';
   selectedIndex = -1;
