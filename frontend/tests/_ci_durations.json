@@ -800,6 +800,7 @@
  "test_orw139_hydrate_seq.py": 0.01,
  "test_orw139_no_empty_bubble.py": 27.31,
  "test_orw1405_touch_targets_browser.py": 53.0,
+ "test_orw1412_row_menu_tap_browser.py": 15.0,
  "test_orw1413_safe_areas_browser.py": 40.0,
  "test_orw1415_fit_guard_browser.py": 400.0,
  "test_orw1415_fit_guard_wide_browser.py": 270.0,
