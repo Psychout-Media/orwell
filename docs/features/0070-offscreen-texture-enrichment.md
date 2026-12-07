@@ -12,6 +12,7 @@ gossip diffusion (0038), the consequence fold (0023), and the FE-driven write-ba
 - A hidden scene is Vault-class (ORW-570), so no request to a writer may be about one. The engine asks for the same four TONES whatever happened off screen (`raised`, `everyday`, `tender`, `hushed`), no finer than what `overheardLine` already lets a listener take: a pitch, a betrayal and an alliance are all `hushed`.
 - `getOffscreenSceneSkeletons` lists the tones still unwritten; `recordOffscreenSceneTexture({ tone, lines })` writes one batch. The engine drops any line with a name, a number, quoted words, a room or game talk, and keeps the first accepted batch of a season (persisted as `soundBank`).
 - A real overhear of an off-screen scene takes one line (`sounded` on the overhearer's `KnowledgeFact`), picked by the seed and the scene id, drawing from no game stream. It goes with the fact when the holder passes it on, and the narrator reads it as "how it sounded".
+- The same overhear may also carry what was caught (`gist`, `overheardGist`): who the other voice was, and either a rough topic (other people, the game, votes) or one name, never both. The engine builds it from its record's people and action, never the line's text, keyed on the seed and the scene. Loud, rambling or blunt speakers give away more; a closed-door room gives away less. It goes with the fact when passed on, may drift from the second retelling, and the narrator reads it as "what carried". It needs no model.
 - Setting `offscreen_texture_enrichment`, on by default: four model calls a season.
 
 ## Why

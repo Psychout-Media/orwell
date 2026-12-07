@@ -2317,7 +2317,7 @@ export function renderStoryFacts(
  * the block stays tight (ADR 0003 §1 — prefer removing context to adding it). `undefined` when
  * there is nothing fresh to voice (the prompt is then byte-identical to before this fix).
  */
-export function renderSurfacedFacts(facts: ReadonlyArray<{ content: string; hops?: number; sounded?: string }>): string | undefined {
+export function renderSurfacedFacts(facts: ReadonlyArray<{ content: string; hops?: number; sounded?: string; gist?: string }>): string | undefined {
   if (facts.length === 0) return undefined;
   const lines: string[] = [
     "WHAT YOU'VE LEARNED (the player's own knowledge, reached through a real in-game pathway — told",
@@ -2330,7 +2330,7 @@ export function renderSurfacedFacts(facts: ReadonlyArray<{ content: string; hops
   }
   for (const f of facts) {
     const prefix = (f.hops ?? 0) >= 2 ? `(${provenanceWord(f.hops!)}) ` : "";
-    lines.push(`  - ${prefix}${f.content}${f.sounded ? ` (how it sounded: ${f.sounded})` : ""}`);
+    lines.push(`  - ${prefix}${f.content}${f.sounded ? ` (how it sounded: ${f.sounded})` : ""}${f.gist ? ` (what carried: ${f.gist})` : ""}`);
   }
   return lines.join("\n");
 }

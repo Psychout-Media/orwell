@@ -29,6 +29,8 @@ export interface KnowledgeFact {
   originalContent?: string;
   /** ORW-1526: how an overheard scene SOUNDED (a nameless sound line, never words or motive). Set at the overhear, and goes with the fact when its holder passes it on. */
   sounded?: string;
+  /** ORW-1526: WHAT carried from an overheard scene (the other voice, and a rough topic or one name; fixed clauses, ids in). Goes with the fact when passed on, and may drift. */
+  gist?: string;
 
   // --- OUTWARD-ONLY qualitative belief projection (#1239) ----------------------
   // Populated ONLY on the player-facing projection (`VisibleStateService.getVisibleStateFor`), never
