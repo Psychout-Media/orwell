@@ -6,7 +6,7 @@ ch = importlib.import_module("routes.chat_helpers")
 
 
 def test_each_desire_has_a_voiced_entrance():
-    for d in ("campaign", "plea", "probe", "check-in"):
+    for d in ("campaign", "plea", "probe", "check-in", "gossip"):
         s = ch._interruption_steer({"interruption": {"npc": "the Role", "desire": d}})
         assert "engine-decided" in s and "the Role steps into" in s and "invent no outcome" in s
 

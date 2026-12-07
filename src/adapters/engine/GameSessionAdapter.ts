@@ -454,7 +454,7 @@ import { parsePlayerMeetingCall } from "../../engine/meetingCall";
 import { buildRumorMill } from "../../engine/rumorMill";
 import { drawHouseLeans, describeHouseLeans, dialMult, type DialId } from "../../engine/houseLeans";
 import { MEETING, MEETING_CLAIM_KINDS, canCallMeeting, cunningOf, decideAnswer, heardMeeting, listenerOutcome, meetingClaimFor, meetingWeekSpent, npcWouldCall, strongestGrievance, type HeardMeeting, type HouseMeeting, type MeetingAnswer, type MeetingCaller, type MeetingRefusal } from "../../engine/houseMeeting";
-import { decideTellToPlayer, presentedBand, tellChance, toPlayerKey, type SayableBelief } from "../../engine/claimsToPlayer";
+import { decideTellToPlayer, newsWorthBringing, presentedBand, sayable, tellChance, toPlayerKey, type SayableBelief } from "../../engine/claimsToPlayer";
 import { COUPLE_TOLD, coupleContent, coupleFactId, couplePair, passableCouples, retold, writeCouple } from "../../engine/coupleTold"; // ORW-767
 import { HIDE, HIDDEN_TYPES, hideChance } from "../../engine/fakedDistance";
 import { TRAP, OVERHEAR_PLANT, canaryReturned, canarySubject, claimWords, doubtsDiscretionOf, overhearers, type Trap } from "../../engine/trap";
@@ -3528,6 +3528,8 @@ export class GameSessionAdapter implements GameSession {
     if (canary) { this.claimsToPlayerDecided.set(id, { epoch: this.disclosureEpoch, tells: canary }); return canary; }
     const aimed = !jury ? this.tellAimedSpeech(id) : undefined;
     if (aimed) { this.claimsToPlayerDecided.set(id, { epoch: this.disclosureEpoch, tells: aimed }); return aimed; }
+    const brought = !jury ? this.tellBroughtNews(id) : undefined;
+    if (brought) { this.claimsToPlayerDecided.set(id, { epoch: this.disclosureEpoch, tells: brought }); return brought; }
     const day = live.dayNumber ?? 0;
     const log = live.claims?.items ?? [];
     const told = log.filter((c) => c.speaker === id && c.listener === PLAYER);
@@ -15613,8 +15615,9 @@ export class GameSessionAdapter implements GameSession {
     }
     const until = m ? Math.max(0, m.targetHour - (live.nightDepth ?? WAKE_HOUR)) : null;
     let best = mostUrgent(cands, until);
-    // ORW-1319: the per-day reserve. When damping by this week's earlier presses leaves nobody over the threshold on a day that has had fewer than `dayReserve` approaches, the best candidate is judged without that damping (every other guard stands: the 3-hour rest, the once-a-week question, the streak cap, the room rate).
-    if (!best && played && cands.some((c) => (c.presses ?? 0) > 0) && (live.approachDay?.day === (live.dayNumber ?? 1) ? live.approachDay.n : 0) < DESIRE.dayReserve) {
+    // ORW-1319: the day's floor. When damping by this week's earlier presses leaves nobody over the threshold on a day that has had fewer than `perDay.min` approaches, the best candidate is judged without that damping (every other guard stands: the 3-hour rest, the once-a-week question, the streak cap, the room rate).
+    const today = live.approachDay?.day === (live.dayNumber ?? 1) ? live.approachDay.n : 0;
+    if (!best && played && cands.some((c) => (c.presses ?? 0) > 0) && today < DESIRE.perDay.min) {
       best = mostUrgent(cands.map((c) => ({ ...c, presses: 0 })), until);
     }
     // ORW-340: an NPC whose own goal brought them to the player (an hourly plan that named them, still fresh) approaches too, through this same path and its cooldown.
@@ -15625,14 +15628,57 @@ export class GameSessionAdapter implements GameSession {
       return [{ npc: id, desire: g.desire as Desire, drive: drive.get(id) ?? 0, hoursSinceApproach: since[id] === undefined ? undefined : this.absHour() - since[id]! , presses: pressesOf(id) }];
     });
     const byGoal = goalDriven(goalCands);
-    const pick = byGoal && (!best || DESIRE.goalUrgency > best.urgency) ? byGoal : best ? { npc: best.npc, desire: best.desire } : null;
+    const asking = byGoal && (!best || DESIRE.goalUrgency > best.urgency) ? byGoal : best ? { npc: best.npc, desire: best.desire } : null;
+    // ORW-1319: a houseguest with news worth bringing comes for that, unless somebody's own goal or a nearer event pulls harder. Rested like a goal-driven one; the question is that one piece of news, once a day.
+    const news = new Map<EntityId, string>();
+    for (const id of ids) {
+      const b = this.newsFor(id);
+      const q = b ? `news|${b.kind}|${b.subject}|${b.object ?? ""}|${live.dayNumber ?? 1}` : undefined;
+      if (q !== undefined && asked?.[id]?.q !== q) news.set(id, q);
+    }
+    const byNews = goalDriven([...news.keys()].map((id) => ({ npc: id, desire: "gossip" as Desire, drive: drive.get(id) ?? 0, hoursSinceApproach: since[id] === undefined ? undefined : this.absHour() - since[id]!, presses: pressesOf(id) })));
+    const brings = byNews !== null && !(byGoal && asking === byGoal) && (!best || DESIRE.newsUrgency > best.urgency);
+    const pick = brings ? byNews : asking;
     // ORW-709: the pick carries the question it asks (played games), so the caller can record it as asked.
-    const picked = pick && played ? (() => { const g = live.goalApproaches?.[pick.npc]; const viaGoal = !!byGoal && pick.npc === byGoal.npc && !!g; return { ...pick, q: viaGoal ? qOf(pick.npc, pick.desire, g!.goalId) : qOf(pick.npc, pick.desire) }; })() : pick;
+    const picked = pick && played ? (() => { if (brings) return { ...pick, q: news.get(pick.npc)! }; const g = live.goalApproaches?.[pick.npc]; const viaGoal = !!byGoal && pick.npc === byGoal.npc && !!g; return { ...pick, q: viaGoal ? qOf(pick.npc, pick.desire, g!.goalId) : qOf(pick.npc, pick.desire) }; })() : pick;
+    // ORW-1319: the day's most. Held like a same-purpose streak: the want is spent, the player is not interrupted.
+    if (picked && played && today >= DESIRE.perDay.max) return { ...picked, capped: true };
     // ORW-423: in a PLAYED game, after `streakCap` same-purpose approaches in one stretch the next one is marked `capped`: the caller spends the want exactly as before (cooldown, movement, orientation untouched, so the house-life mix is unchanged) but the player is not interrupted.
     if (picked && live.playedGame === true && streakHolds(live.approachStreak, picked.desire, this.absHour())) return { ...picked, capped: true };
     // S4 (world first, the owners' bound): when the player's room has already had its two entrances or exits of the last ten messages, a houseguest's approach is held back the way a same-purpose streak is (they decide from their own sheet whether to come straight back, wait or give up).
     if (picked && this.minuteMapOn() && live.playedGame === true && !this.playerRoomHasRoom()) return { ...picked, capped: true };
     return picked;
+  }
+
+  /** ORW-1319: the one thing `id` would come to the player with today (their OWN held beliefs only), or undefined. Their sheet, trust and stake decide; one draw per houseguest per day on its own side stream. */
+  private newsFor(id: EntityId): SayableBelief | undefined {
+    const live = this.live;
+    if (!live || !this.claimsToPlayerOn() || this.ceremonyBeat || id === PLAYER) return undefined;
+    const held = live.beliefs?.[id];
+    if (!held?.length) return undefined;
+    const log = (live.claims?.items ?? []).filter((c) => c.listener === PLAYER);
+    const day = live.dayNumber ?? 0;
+    if (toldTodayBy(log.filter((c) => c.speaker === id), live.week, day)) return undefined;
+    return newsWorthBringing(held, {
+      holder: id, player: PLAYER, trustInPlayer: this.rel.edge(id, PLAYER).trust, candor: this.candorOf(id),
+      allied: this.alliances.shared(id, PLAYER).length > 0 || this.deals.open().some((d) => d.parties.includes(id) && d.parties.includes(PLAYER)),
+      owes: this.favorsOn() && this.favors.openHeldBy(PLAYER).some((f) => f.owedBy === id),
+      against: new Set((live.agendas?.[id]?.goals ?? []).filter((g) => g.status === "active" && (g.kind === "get-them-out" || g.kind === "revenge" || g.kind === "long-con") && g.target !== undefined).map((g) => g.target as EntityId)),
+      known: new Set(log.map((c) => toPlayerKey(c.kind, c.subject, c.object))),
+      roll: new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:bring-news:${id}:${live.week}:${day}`)).next(),
+    });
+  }
+
+  /** ORW-1319: they came over with news; now that they are with the player it is told through the ordinary claim door (held until voiced, logged with them as its source). */
+  private tellBroughtNews(id: EntityId): NonNullable<import("../../ports/GameSession").PresentKnowledgeView["tellsYou"]> | undefined {
+    const live = this.live;
+    const ask = live?.approachAsked?.[id];
+    if (!live || !ask || ask.withdrawn === true || !ask.q.startsWith("news|") || this.absHour() - ask.shownAt > DESIRE.newsFreshHours) return undefined;
+    const [, kind, subject, object] = ask.q.split("|");
+    const b = (live.beliefs?.[id] ?? []).map((x) => sayable(x, id, PLAYER)).find((x) => x !== undefined && x.kind === kind && x.subject === subject && (x.object ?? "") === object);
+    if (!b) return undefined;
+    const told = this.tellToPlayer({ speaker: id, listener: PLAYER, kind: b.kind, subject: b.subject, ...(b.object !== undefined ? { object: b.object } : {}), ...(b.label !== undefined ? { label: b.label } : {}), isTrue: this.believedThingIsTrue(b), intent: "inform" });
+    return told ? { ...told.mark, kind: b.kind, subject: b.subject === PLAYER ? "the player" : this.nameOf(b.subject), ...(b.object !== undefined ? { object: this.nameOf(b.object) } : {}), ...(b.label !== undefined ? { label: b.label } : {}), certainty: presentedBand(b.confidence, 0) } : undefined;
   }
 
   /**
