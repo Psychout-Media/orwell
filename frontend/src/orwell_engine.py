@@ -2012,9 +2012,8 @@ def noted_message_id(user: str | None) -> str | None:
 
 
 async def record_texture(message_id: str, items: list, user: str | None = None) -> dict:
-    """ORW-1250 (step 5, R2): hand the open texture of ONE shown reply back to the engine in one call (``recordTexture``). Sends exactly ``{messageId, items}``, each item ``{type: "ledger"|"roomCanon", entry}``
-    (a ledger entry is the ``recordOpenLedger`` argument object, a room-canon entry is ``{roomId, feature}``). The engine re-validates each item, records at most once per message id, and answers
-    ``{accepted, reason?, repeated?, results?}``. Vault-free; played games only."""
+    """ORW-1250 / ORW-1317: hand a shown reply's items to the engine in one call (``recordTexture``). Sends exactly ``{messageId, items}``, each item ``{type, entry}``; the front end sends ``ownLife``
+    (``{npcId, category, text}``). The engine re-validates each item, records at most once per message id, and answers ``{accepted, reason?, repeated?, results?}``. Vault-free; played games only."""
     return await _call("recordTexture", {"messageId": str(message_id), "items": list(items)}, user=user)
 
 
