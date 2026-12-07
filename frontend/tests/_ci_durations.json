@@ -808,6 +808,7 @@
  "test_orw1415_fit_guard_browser.py": 330.0,
  "test_orw1415_fit_guard_wide_browser.py": 270.0,
  "test_orw1415_fit_list.py": 0.3,
+ "test_orw1418_glass_legibility_browser.py": 45.0,
  "test_orw141_speaker_line_browser.py": 0.42,
  "test_orw143_read_coalesce.py": 0.13,
  "test_orw146_static_cache_and_shell_gzip.py": 1.05,
