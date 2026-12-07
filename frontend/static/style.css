@@ -21117,6 +21117,15 @@ body.theme-frosted .dropdown,
 body.theme-frosted .ow-popover {
   overflow: hidden;
 }
+/* ORW-1418 — a kit WINDOW floats over other text (the sidebar, the phone drawer, the chat), and the 0.60 fill over a 3px blur
+   let that text be read through it. Its backing is near-solid, so its own ink keeps one contrast whatever is under it (HIG Materials:
+   legibility never rests on translucency). Docked windows sit in the rail over the wallpaper and keep the glass above. Inside the
+   no-preference query, so Reduce Transparency stays fully solid. Derived from --ow-glass-opacity so Tinted stays the more opaque of
+   the two (alpha clamps at 1). */
+body.theme-frosted .ow-window:not(.ow-docked) {
+  background-color: rgba(255,255,255,calc(var(--ow-glass-opacity) + 0.33)) !important;
+  background-image: none !important;
+}
 }
 /* Text on the LIGHT glass must be DARK to stay legible (Apple light sidebar reads dark
    ink on light glass). adaptiveGlass.js stands down under the glass theme now, so the
