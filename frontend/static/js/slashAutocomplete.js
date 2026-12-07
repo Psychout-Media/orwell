@@ -154,6 +154,7 @@ function _render(popup, items, selectedIdx, query) {
          + `</div>`;
   }
   popup.innerHTML = html;
+  popup.querySelectorAll('.slash-ac-row').forEach((row, i) => { row.id = `slash-ac-opt-${i}`; row.setAttribute('aria-selected', String(i === selectedIdx)); });
   // Scroll selected into view
   const selEl = popup.querySelector('.slash-ac-row-sel');
   if (selEl) selEl.scrollIntoView({ block: 'nearest' });
@@ -173,9 +174,22 @@ export function initSlashAutocomplete(textarea) {
   let items = [];
   let selectedIdx = 0;
 
+  // ORW-1409: the composer tells assistive tech the list is open and which row the arrows are on.
+  const announce = () => {
+    const open = visible && items.length > 0;
+    textarea.setAttribute('aria-expanded', String(open));
+    if (open) textarea.setAttribute('aria-activedescendant', `slash-ac-opt-${selectedIdx}`);
+    else textarea.removeAttribute('aria-activedescendant');
+  };
+  textarea.setAttribute('aria-autocomplete', 'list');
+  textarea.setAttribute('aria-controls', POPUP_ID);
+  textarea.setAttribute('aria-expanded', 'false');
+
   const hide = () => {
     if (!visible) return;
     visible = false;
+    textarea.setAttribute('aria-expanded', 'false');
+    textarea.removeAttribute('aria-activedescendant');
     if (popup) popup.style.display = 'none';
   };
 
@@ -208,6 +222,7 @@ export function initSlashAutocomplete(textarea) {
     selectedIdx = 0;
     show();
     _render(popup, items, selectedIdx, query);
+    announce();
   };
 
   const insert = (token) => {
@@ -229,10 +244,12 @@ export function initSlashAutocomplete(textarea) {
       e.preventDefault();
       selectedIdx = (selectedIdx + 1) % items.length;
       _render(popup, items, selectedIdx, textarea.value);
+      announce();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       selectedIdx = (selectedIdx - 1 + items.length) % items.length;
       _render(popup, items, selectedIdx, textarea.value);
+      announce();
     } else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
       // Tab always inserts. Enter inserts only when the user hasn't already
       // typed a full command + args — i.e. the popup is still in completion
