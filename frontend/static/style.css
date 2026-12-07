@@ -21117,6 +21117,15 @@ body.theme-frosted .dropdown,
 body.theme-frosted .ow-popover {
   overflow: hidden;
 }
+/* ORW-1418 — a kit WINDOW floats over other text (the sidebar, the phone drawer, the chat), and the 0.60 fill over a 3px blur
+   let that text be read through it. Its backing is near-solid, so its own ink keeps one contrast whatever is under it (HIG Materials:
+   legibility never rests on translucency). Docked windows sit in the rail over the wallpaper and keep the glass above. Inside the
+   no-preference query, so Reduce Transparency stays fully solid. Derived from --ow-glass-opacity so Tinted stays the more opaque of
+   the two (alpha clamps at 1). */
+body.theme-frosted .ow-window:not(.ow-docked) {
+  background-color: rgba(255,255,255,calc(var(--ow-glass-opacity) + 0.33)) !important;
+  background-image: none !important;
+}
 }
 /* Text on the LIGHT glass must be DARK to stay legible (Apple light sidebar reads dark
    ink on light glass). adaptiveGlass.js stands down under the glass theme now, so the
@@ -21909,7 +21918,7 @@ body.glass-full .chat-input-bar::before {
 /* the sheet panel — bottom-anchored, rising to its detent height. */
 .ow-sheet {
   position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
-  z-index: 1201; width: 100%; max-width: 720px;
+  z-index: 1201; width: 100%; max-width: min(720px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px)));
   display: flex; flex-direction: column;
   border-top-left-radius: var(--ow-glass-radius, 20px);
   border-top-right-radius: var(--ow-glass-radius, 20px);
@@ -21999,7 +22008,7 @@ body.glass-full .chat-input-bar::before {
 /* ANCHORED (non-modal action-sheet) — the decision card lives here. */
 .ow-sheet.ow-sheet-anchored {
   position: relative; left: auto; bottom: auto; transform: none;
-  width: 100%; max-width: 760px; margin: 0 auto var(--space-2, .45rem);
+  width: 100%; max-width: min(760px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px))); margin: 0 auto var(--space-2, .45rem);
   height: auto !important; z-index: auto; pointer-events: auto;
   /* #1245 (VIS-1): this sheet mounts as a flex ITEM of #on-notice-zone (orwellNotice.js), a
      max-height-capped flex column with its OWN overflow-y:auto scroll. A flex item's automatic

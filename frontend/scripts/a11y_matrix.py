@@ -645,6 +645,7 @@ def _keyboard_regression_test(page):
 
 
 def main():
+    global passes
     from playwright.sync_api import sync_playwright
 
     axe_src = _axe_js()
@@ -712,6 +713,17 @@ def main():
                         audit_state(page, vp_name + "+settings", axe_src, w, h)
                         page.evaluate("(document.querySelector('#settings-modal .ow-close')||{click(){}}).click()")
                         page.wait_for_timeout(200)
+                # ORW-1418 — What You Know and the cast card float over other text (the sidebar, the phone drawer): swept from pixels
+                # on every tier. A fresh page each time, without the mounted chat transcript the passes above already cover.
+                for win, opener in (("orwell-memory", "window._orwellMemoryOpen()"), ("orwell-dossier", "window.OrwellDossier.open('npc:1')")):
+                    page.goto(rm.FE, wait_until="domcontentloaded")
+                    page.wait_for_selector("#app-loader", state="detached", timeout=30000)
+                    page.evaluate("() => { %s; }" % opener)
+                    page.wait_for_selector("#" + win, timeout=15000)
+                    page.wait_for_timeout(900)
+                    audit_axe(page, vp_name + "+" + win, axe_src)
+                    audit_contrast(page, vp_name + "+" + win, w, h)
+                    passes += 1
                 ctx.close()
             browser.close()
     finally:
