@@ -114,6 +114,11 @@ _ROLE_EVICTED = [
 ]
 
 
+# ORW-1382 (ships on, so a false report rewrites a real reply): a sentence that looks back at another week, asks, or voices a guess or a hope is left alone.
+_LOOKS_BACK = re.compile(r"\b(?:last\s+week(?:['’]s)?|(?:in|during|from)\s+week\s+\w+|weeks?\s+ago|the\s+week\s+before|back\s+then|previously|earlier\s+this\s+(?:season|game))\b", re.IGNORECASE)
+_GUESS = re.compile(r"\b(?:i\s+(?:think|bet|guess|reckon|feel)|my\s+(?:money|bet|guess)|maybe|perhaps|probably|surely)\b|\?", re.IGNORECASE)
+
+
 def _clause_of(sent: str, start: int, end: int) -> str:
     """The claim's OWN clause: from the previous clause break (, ; : dash, or 'but/and/while/though') to the next one. Exclusions are scoped to it, not to the whole sentence."""
     breaks = [m for m in re.finditer(r"[,;:—–]|\s-\s|\b(?:but|and|while|though|although|because|so)\b", sent, re.IGNORECASE)]
@@ -346,6 +351,10 @@ def roster_claims(text: str, roster: "list[str]", live: Optional[dict] = None) -
             continue
         sent = _resolve_pronouns(raw, prev, names)
         prev = raw
+        if _GUESS.search(sent):
+            continue
+        # only the part that looks back is dropped: "She's put Ana and Bo on the block: Bo, who won veto last week." still states this week's block
+        sent = re.sub(r"[^:;]+", lambda mm: " " * len(mm.group(0)) if _LOOKS_BACK.search(mm.group(0)) else mm.group(0), sent)
         lead = len(raw) - len(raw.lstrip())
         span = (sm.start() + lead, sm.start() + len(raw.rstrip()))
         shown = text[span[0]:span[1]]

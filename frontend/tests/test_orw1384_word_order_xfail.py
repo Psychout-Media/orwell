@@ -16,7 +16,7 @@ def test_the_usual_word_order_is_a_finding_today():
 
 @pytest.mark.parametrize("text", OTHER_ORDER)
 def test_another_word_order_for_an_unannounced_eviction_is_a_finding(text, monkeypatch):
-    monkeypatch.setenv("ORWELL_SCENE_ROSTER_CLAIMS", "1")  # ORW-1382: the rebuilt predicate (roster + closed claim forms) catches every order; dark by default
+    monkeypatch.setenv("ORWELL_SCENE_ROSTER_CLAIMS", "1")  # ORW-1382: the rebuilt predicate (roster + closed claim forms) catches every order; on by default
     v = _verdict(text, _sig())
     assert [(c.fact_key, c.answered) for c in v] == [("evicted", True)]
 
@@ -27,6 +27,6 @@ def test_the_same_sentence_is_kept_when_the_board_agrees(text):
 
 
 @pytest.mark.parametrize("text", OTHER_ORDER)
-def test_the_other_word_orders_stay_dark_without_the_setting(text, monkeypatch):
-    monkeypatch.delenv("ORWELL_SCENE_ROSTER_CLAIMS", raising=False)
+def test_the_other_word_orders_stay_dark_with_the_setting_off(text, monkeypatch):
+    monkeypatch.setenv("ORWELL_SCENE_ROSTER_CLAIMS", "0")
     assert _verdict(text, _sig()) == []
