@@ -46,6 +46,9 @@ export interface WorldBlockArrival { name: string; cue: string; cueMany: string;
 export interface WorldBlockDeparture { name: string; cue: string; cueMany: string; to?: string; groupId?: string; wasPartner?: boolean; mustVoice: true }
 export type WorldBlockProductionKind = "arrival" | "toast" | "reveal-round" | "event-call" | "competition-premise" | "ceremony-step" | "hoh-room";
 
+/** The engine's answer to the player's call for one houseguest (ORW-1520: one each when several are called at once). */
+export interface WorldBlockSummon { name: string; outcome: "comes" | "on-the-way" | "not-coming"; cue: string; lead?: string }
+
 export interface WorldBlock {
   snapshotId: string;
   partOfDay?: { band: string; light?: string };
@@ -63,7 +66,7 @@ export interface WorldBlock {
   wakes: Array<{ name: string }>;
   beds?: string;
   production: Array<{ kind: WorldBlockProductionKind; text: string; mustVoice: boolean }>;
-  summon?: { name: string; outcome: "comes" | "on-the-way" | "not-coming"; cue: string; lead?: string };
+  summon?: WorldBlockSummon | WorldBlockSummon[];
   privateTalk?: { with: string; others?: string[]; asked?: Array<{ name: string; left: boolean }> };
   /** ORW-1421: story moves the record has not allowed yet; voiced as pending, never as done. */
   pending?: Array<{ name: string; dir: "coming" | "leaving" }>;
@@ -164,7 +167,7 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
     wakes: (input.wakes ?? []).filter((w) => w.id === undefined || !asleepIds.has(w.id)).map((w) => ({ name: clean(w.name, 60) })),
     ...(input.beds ? { beds: clean(input.beds, 4000) } : {}),
     production,
-    ...(input.summon ? { summon: { name: clean(input.summon.name, 60), outcome: input.summon.outcome, cue: clean(input.summon.cue, 80), ...(input.summon.lead ? { lead: clean(input.summon.lead, 80) } : {}) } } : {}),
+    ...(input.summon ? { summon: [input.summon].flat().map((s) => ({ name: clean(s.name, 60), outcome: s.outcome, cue: clean(s.cue, 80), ...(s.lead ? { lead: clean(s.lead, 80) } : {}) })) } : {}),
     ...(input.pending?.length ? { pending: input.pending.map((x) => ({ name: clean(x.name, 60), dir: x.dir })) } : {}),
     ...(input.held?.length ? { held: input.held.map((h) => ({ name: clean(h.name, 60), voicing: h.voicing, ...(h.called ? { called: true } : {}) })) } : {}),
     ...(input.answers?.length ? { answers: input.answers.map((a) => ({ ...a, name: clean(a.name, 60), about: clean(a.about, 60), ...(a.says === "room" ? { room: clean(a.room, 60), when: clean(a.when, 40) } : {}), ...(a.says === "tells" ? { content: clean(a.content, 300) } : {}) })) } : {}),
@@ -266,7 +269,7 @@ export function renderWorldBlock(b: WorldBlock): string {
     // ORW-1487: when two or more kinds of must-voice item stand, the narrator is told which to open with (production, then a departure, then an arrival): the order above is the rank.
     if ([b.production.some((p) => p.mustVoice), b.departures.length > 0, b.arrivals.length > 0].filter(Boolean).length >= 2) L.push("Lead with the first must-voice line above (production, then who left, then who arrived); the rest follow in a clause or a beat.");
     if (b.pairs?.length) L.push(`How two here get on (public record): ${b.pairs.map((p) => `${p.a} and ${p.b}: ${p.word}`).join("; ")}.`); // ORW-1492
-    if (b.summon) L.push(`Your call: ${b.summon.name} ${b.summon.outcome === "comes" ? "comes" : b.summon.outcome === "on-the-way" ? "is on the way" : "is not coming"}${b.summon.cue ? `, ${b.summon.cue}` : ""}${b.summon.lead ? ` (${b.summon.lead})` : ""}.`);
+    for (const s of [b.summon ?? []].flat()) L.push(`Your call: ${s.name} ${s.outcome === "comes" ? "comes" : s.outcome === "on-the-way" ? "is on the way" : "is not coming"}${s.cue ? `, ${s.cue}` : ""}${s.lead ? ` (${s.lead})` : ""}.`);
     if (b.pending?.length) L.push(`Not yet happened (pending; do NOT narrate as done, they may still arrive or be held up): ${b.pending.map((x) => `${x.name} ${x.dir === "coming" ? "on the way in" : "about to step out"}`).join("; ")}.`);
     for (const h of b.held ?? []) L.push(heldLine(h));
     for (const a of b.answers ?? []) L.push(answerLine(a));

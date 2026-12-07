@@ -6,7 +6,7 @@ dispatches from the stash). The engine decides legality and cost; a refusal come
 
 One path only: when the reading owns the message this returns True and the caller's old move slots (escort, follow, private talk, act-first, the engine's text parser) do not run for it. When the reading failed, found nothing the engine
 can commit, or holds an act this slice does not dispose (people asked to different places), it returns False and the old paths run exactly as they did. The gates stay until ORW-1300.
-ORW-1300 slices: an invitation along (one or several, and a private one: ORW-1520) is committed here; a call-over and a wait are kept in `reading_intents` for their own doors (the summon rule, the hang-out), whose word gates stand down for that message.
+ORW-1300 slices: an invitation along (one or several, and a private one: ORW-1520) and a walk after a houseguest with no place said (ORW-1520) are committed here; a call-over and a wait are kept in `reading_intents` for their own doors (the summon rule, the hang-out), whose word gates stand down for that message.
 Never raises.
 """
 from __future__ import annotations
@@ -167,7 +167,7 @@ def _plain_walk(p: dict, dest: str) -> bool:
 
 
 #: The acts that change where the player is / who they are with. One message commits at most one of them.
-MOVEMENT_ACTS = frozenset({"moveTo", "escort", "search", "turnIn"})
+MOVEMENT_ACTS = frozenset({"moveTo", "escort", "search", "follow", "turnIn"})
 
 
 def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional[list]:
@@ -194,7 +194,10 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
             continue
         if kind == "move":
             if not room:
-                return None  # no place: the old parser
+                if not ids or ids[0] not in roster or t.get("roomOptions"):
+                    return None  # no place and nobody to follow: the old parser
+                acts.append(("follow", {"id": ids[0], "name": roster[ids[0]]}))  # ORW-1520: after them, to wherever the engine has them going
+                continue
             if ids:
                 if any(i not in roster for i in ids) or any(q is not p and not (isinstance(q, dict) and room != here and q.get("kind") in _SPEECH) for q in proposals):
                     return None  # someone not in the house, or a walk mixed with more than speech to another room: the old paths
@@ -500,6 +503,12 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
             except Exception:  # failsoft-ok: telemetry only
                 pass
             return True
+        if any(a[0] == "follow" for a in acts):
+            if isinstance(pend, dict) and (pend.get("kind") or "").strip():
+                return False  # a card decision is open: the card owns the turn
+            asked_by = state.get("openTalkAsk")
+            if isinstance(asked_by, dict) and isinstance(asked_by.get("from"), dict):  # ORW-1520: following the one who asked for a word is saying yes: their ask says where
+                acts = [("followInvite", {"id": a[1]["id"], "room": asked_by.get("room"), "source": "ask"}) if a[0] == "follow" and a[1]["id"] == str(asked_by["from"].get("id")) else a for a in acts]
         from src.agent_loop import _bedtime_board_allows, _season_room_names
         if any(a[0] == "turnIn" for a in acts) and not _bedtime_board_allows(status):
             acts = [a for a in acts if a[0] != "turnIn"]  # the board does not allow a night's sleep just now: the engine's own rule, not a pattern

@@ -98,6 +98,7 @@ def tool_schema() -> dict:
                 "restOfPartOfDay": {"type": "boolean", "description": "true when they wait out the rest of the morning, afternoon or evening."},
                 "untilEvent": {"type": "boolean", "description": "true when they wait until production calls or the next scheduled thing happens."},
                 "event": {"type": "string", "enum": list(WAIT_EVENTS), "description": "The scheduled event they name as the end of the wait."}}, "required": ["passesTime"]},
+            "addressed": {"type": "string", "description": "The id of the one houseguest the player turns to and speaks to in this act. Leave it out when they only talk about someone, speak to the whole room, or tell that houseguest to stay where they are, wait or not come over."},
             "pressed": {"type": "array", "maxItems": MAX_PRESSED, "items": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "The addressed houseguest's id."},
                 "question": {"type": "string", "description": "The question they are naturally pressed to answer, in a few words, as the houseguest would hear it."}}, "required": ["id", "question"]}}},
@@ -174,6 +175,8 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
                     item["targets"]["roomOptions"] = opts[:4]
                 elif opts and len(t["roomOptions"]) == 1:
                     item["targets"]["room"] = opts[0]
+            if isinstance(p.get("addressed"), str) and p["addressed"] in roster:
+                item["addressed"] = p["addressed"]  # ORW-1520
             pr = p.get("promise") if isinstance(p.get("promise"), dict) else None
             if p["kind"] == "promise" and pr and pr.get("what") in PROMISE_WHATS:  # ORW-1294: the typed promise; anything else is dropped, never passed on
                 subj = pr.get("subject") if isinstance(pr.get("subject"), str) and pr.get("subject") in roster else None

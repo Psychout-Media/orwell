@@ -990,14 +990,11 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
     if (occupancy && room) {
       rollOverhears({
         eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet, heard: overheardLine(s.event), // ORW-579
+        sounded: sandbox.session.overheardSound(s.event), // ORW-1526
         occupancy, knowledge: sandbox.engine.knowledge, rng,
       });
     }
   }
-  // 0070 — register this tick's scene ids with the session so `getOffscreenSceneSkeletons` returns
-  // the CURRENT batch (transient; refreshed every tick; the event store is the durable source).
-  sandbox.session.notifyOffscreenTick(scenes.map((s) => s.event.id));
-
   // 0087: decay every directed arc NOT fed this tick toward steady (the neglect cadence, mirroring 0026's
   // edge decay) — an unfed arc reverts to flat. Pure + no rng; a no-op when the trajectory layer is off.
   sandbox.session.decayUntouchedTrajectories(touchedTrajectories);

@@ -1,5 +1,6 @@
-"""ORW-307 - the per-NPC scoped-call leak harness (ADR 0022 gates 3 and 5), applied first to the 0070 off-screen texture lane
-(``src/orwell_offscreen_texture.py``), the one per-houseguest-pair model call that exists today. Roles only; no model."""
+"""ORW-307 - the per-NPC scoped-call leak harness (ADR 0022 gates 3 and 5), applied to the 0070 texture lane
+(``src/orwell_offscreen_texture.py``). Since ORW-1526 that lane's calls are per TONE and carry nothing about any scene;
+the harness still proves each call holds only its own request. Roles only; no model."""
 import asyncio
 
 import pytest
@@ -8,23 +9,22 @@ from _npc_scope_harness import (Recorder, assert_call_inputs_scoped, assert_no_f
                                 assert_planted_tokens_reached_their_owner, input_text)
 from src import orwell_offscreen_texture as T
 
-# Three off-screen scenes, each witnessed by a DIFFERENT pair; every template carries a sentinel only that pair may know.
+# Three requests, each with a sentinel only that call may carry, and a producer-only field that no call may carry.
 SCENES = [
-    {"eventId": "e1", "nature": "gossip", "participants": ["npc:1", "npc:2"], "templateContent": "pair-A talked SENTINEL-A", "producerNote": "VAULT-ONLY-1"},
-    {"eventId": "e2", "nature": "scheme", "participants": ["npc:3", "npc:4"], "templateContent": "pair-B talked SENTINEL-B", "producerNote": "VAULT-ONLY-2"},
-    {"eventId": "e3", "nature": "comfort", "participants": ["npc:5", "npc:6"], "templateContent": "pair-C talked SENTINEL-C", "producerNote": "VAULT-ONLY-3"},
+    {"tone": "raised", "brief": "call-A SENTINEL-A", "wanted": 3, "producerNote": "VAULT-ONLY-1"},
+    {"tone": "tender", "brief": "call-B SENTINEL-B", "wanted": 3, "producerNote": "VAULT-ONLY-2"},
+    {"tone": "hushed", "brief": "call-C SENTINEL-C", "wanted": 3, "producerNote": "VAULT-ONLY-3"},
 ]
 TOKENS = {
-    "SENTINEL-A": {"npc:1|npc:2"}, "SENTINEL-B": {"npc:3|npc:4"}, "SENTINEL-C": {"npc:5|npc:6"},
+    "SENTINEL-A": {"A"}, "SENTINEL-B": {"B"}, "SENTINEL-C": {"C"},
     "VAULT-ONLY-1": None, "VAULT-ONLY-2": None, "VAULT-ONLY-3": None,   # producer-only: in NO call
 }
-TEXTURE_SCHEMA = {"eventId": ("id",), "content": ("text",)}   # the write-back payload: an id and ONE declared, bounded line of text
+TEXTURE_SCHEMA = {"tone": ("id",), "line": ("text",)}   # the write-back payload: a tone and declared, bounded lines of text
 
 
 def _pair_of(messages):
-    """The scene key a texture call was built for, read from the prompt's own public participant ids."""
-    ids = [w for w in input_text(messages).replace(",", " ").split() if w.startswith("npc:")]
-    return "|".join(sorted(set(ids)))
+    """The request a call was built for, read from its own brief."""
+    return "".join(sorted({c for c in "ABC" if f"call-{c}" in input_text(messages)}))
 
 
 async def _tick(llm, builder=None):
@@ -33,8 +33,8 @@ async def _tick(llm, builder=None):
     async def skeletons():
         return [dict(s) for s in SCENES]
 
-    async def write(event_id, content):
-        writes.append({"eventId": event_id, "content": content})
+    async def write(tone, lines):
+        writes.extend({"tone": tone, "line": line} for line in lines)
         return {"ok": True}
 
     if builder is not None:
@@ -73,9 +73,9 @@ def test_texture_write_back_payload_is_the_declared_data_shape():
 def test_mutation_a_builder_that_includes_another_scenes_content_goes_red():
     orig = T._voicing_messages
 
-    def leaky(nature, participants, template, zeitgeist=""):
-        msgs = orig(nature, participants, template, zeitgeist)
-        msgs[1]["content"] += "\nAlso: " + SCENES[1]["templateContent"]       # pair B's scene leaks into EVERY call
+    def leaky(brief, wanted, zeitgeist=""):
+        msgs = orig(brief, wanted, zeitgeist)
+        msgs[1]["content"] += "\nAlso: " + SCENES[1]["brief"][len("call-B "):]       # request B leaks into EVERY call
         return msgs
 
     rec = Recorder(npc_of=_pair_of)
@@ -87,8 +87,8 @@ def test_mutation_a_builder_that_includes_another_scenes_content_goes_red():
 def test_mutation_a_builder_that_carries_a_producer_only_field_goes_red():
     orig = T._voicing_messages
 
-    def leaky(nature, participants, template, zeitgeist=""):
-        msgs = orig(nature, participants, template, zeitgeist)
+    def leaky(brief, wanted, zeitgeist=""):
+        msgs = orig(brief, wanted, zeitgeist)
         msgs[0]["content"] += " VAULT-ONLY-2"
         return msgs
 
@@ -100,7 +100,7 @@ def test_mutation_a_builder_that_carries_a_producer_only_field_goes_red():
 
 def test_mutation_an_extra_prose_field_in_the_output_goes_red():
     with pytest.raises(AssertionError, match="undeclared fields"):
-        assert_output_is_data({"eventId": "e1", "content": "ok", "narration": "She said she would never vote him out."}, TEXTURE_SCHEMA)
+        assert_output_is_data({"tone": "hushed", "line": "ok", "narration": "She said she would never vote him out."}, TEXTURE_SCHEMA)
 
 
 def test_a_strict_cognition_call_may_emit_no_prose_at_all():

@@ -1,16 +1,19 @@
-"""ORW-1250 (turn-contract step 5, R2) - the FRONT-END half of the one recorder door.
+"""ORW-1317 (TC-5.8) - ONE recorder model call per shown reply writes the open texture.
 
-After a reply has been SHOWN, ONE small constrained extraction asks a utility model for both kinds of open texture the narration newly stated: open-ledger items (a promise, plan, offer, invitation, claim) and standing
-room details. The cleaned items are handed to the engine in ONE call, ``recordTexture({messageId, items})``, with the id the engine heard for the player's message (stashed by ``note_player_message``). The engine
-re-validates every item and records at most once per message id.
+After a reply has been SHOWN, the room-canon capture, the open-ledger capture, the houseguests' own habits (this module) and the scene record each still build their OWN request and apply
+their OWN fences, validators and engine writes. ``OneCall`` only joins those requests into one model call at temperature 0 with one JSON object, a key per section; each caller parses its
+section out of the whole reply with the parser it already had. A section the model leaves out records nothing, except the scene, whose belt then asks on its own (the 0055 consequence
+guarantee). Switch: ``settings.record_texture_enabled`` (ON by default).
 
-It REUSES the older belts' prompts, fences and validators (``orwell_open_ledger``: ``_system_prompt``, ``clean_entries``, ``grounding``; ``orwell_room_canon``: ``_SYSTEM``, ``clean_features``) and does not replace them:
-they keep running until a later slice removes them. Hard rules: OFF by default (``ORWELL_RECORD_TEXTURE``, and the Show Brief flag), strictly a no-op when off, on an out-of-character aside, with no message id, or with
-nothing extracted; best-effort and fail-soft (never an error to the player); invents nothing; the belt is counted (``record-texture``) only when the engine ACCEPTED at least one item.
+The habits section goes to the engine's ``recordTexture`` door (``{messageId, items}``, once per message id), which decides who was there to hear it. Best-effort and fail-soft; it invents
+nothing; the belt is counted (``record-texture``) only when the engine ACCEPTED at least one item.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+import re
 from typing import Awaitable, Callable, Optional
 
 logger = logging.getLogger(__name__)
@@ -18,61 +21,143 @@ logger = logging.getLogger(__name__)
 LlmFn = Callable[[list], Awaitable[str]]
 WriteFn = Callable[[str, list], Awaitable[dict]]
 
-_FEATURES_ADDENDUM = (
-    ' ALSO put in the SAME JSON object "features":["<a short noun phrase>"], the STANDING physical details of the room where the scene ENDS: '
-    "ONLY a decor item or a loose everyday object the narration newly placed there; never what a person does, says or feels, events, plans, secrets, places, devices or numbers; "
-    '[] when unsure.'
+SECTIONS = ("ledger", "room", "ownLife", "scene")
+RECORDER_MAX_TOKENS = 3200  # the four sections' own caps, added up (700 + 600 + 400 + 1500)
+OWN_LIFE_CATEGORIES = ("habit", "catchphrase", "nickname", "running-joke", "wardrobe-style", "food-preference")
+OWN_LIFE_MAX_PER_TURN = 2
+OWN_LIFE_MAX_CHARS = 120
+
+_OWN_LIFE_SYSTEM = (
+    "You record the lasting little things a Big Brother houseguest showed about THEMSELVES in this narration, so a later scene stays consistent. "
+    "Reply IMMEDIATELY with ONLY a JSON object, no prose, no code fence: "
+    '{"ownLife":[{"npcId":"<an id from PRESENT>","category":"habit|catchphrase|nickname|running-joke|wardrobe-style|food-preference","text":"<at most 15 words, in the narration\'s own words>"}]} . '
+    "ONLY something plainly lasting about that one houseguest. NEVER a feeling about anyone, a relationship, a plan, a vote, a deal, a secret, a number, or their job, age or hometown. "
+    "Most turns have none: reply {\"ownLife\":[]} when unsure."
 )
 
 
-def _system(player: bool) -> str:
+class OneCall:
+    """The turn's one recorder call. ``parts`` are the sections that will ask later through :meth:`llm`; ``fixed`` are ``{name: messages}`` known up front. The model is called once,
+    when every part has asked or said it is :meth:`done`; with no section at all it is not called."""
+
+    def __init__(self, parts, fixed: dict, url, model, headers, user, fence: str = "") -> None:
+        self._waiting = set(parts)
+        self._sections = dict(fixed)
+        self._url, self._model, self._headers, self._user, self._fence = url, model, headers, user, fence
+        self._future: "asyncio.Future" = asyncio.get_running_loop().create_future()
+        self._future.add_done_callback(lambda f: f.cancelled() or f.exception())  # a failure nobody awaits is already recorded by the parts that asked
+        self._task: "Optional[asyncio.Task]" = None
+        self._maybe_send()
+
+    def llm(self, name: str) -> LlmFn:
+        async def _ask(messages: list) -> str:
+            self._sections[name] = messages
+            self._waiting.discard(name)
+            self._maybe_send()
+            return await asyncio.shield(self._future)
+        return _ask
+
+    def done(self, name: str) -> None:
+        """The part finished (whether or not it asked)."""
+        self._waiting.discard(name)
+        self._maybe_send()
+
+    async def reply(self) -> Optional[str]:
+        """The whole reply, or None when there is none (nothing asked, or the call failed)."""
+        try:
+            return await asyncio.shield(self._future)
+        except Exception:  # failsoft-ok: reraised-to-the-parts (each asking part records it; the scene belt then makes its own call)
+            return None
+
+    def cancel(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+        self._future.cancel()
+
+    def _maybe_send(self) -> None:
+        if self._waiting or self._task is not None or self._future.done():
+            return
+        if not self._sections:
+            self._future.set_result("")
+            return
+        self._task = asyncio.ensure_future(self._send())
+
+    def messages(self) -> list:
+        names = [n for n in SECTIONS if n in self._sections]
+        shape = ",".join(f'"{n}":<the JSON object SECTION "{n}" describes>' for n in names)
+        system = [self._fence + f"You make {len(names)} independent records of ONE Big Brother turn. Reply IMMEDIATELY with ONLY ONE JSON object, no prose, no code fence: {{{shape}}} . "
+                  "Decide each section on its own, from its own instructions and its own input; an empty answer is still that section's object."]
+        user = []
+        for n in names:
+            msgs = self._sections[n]
+            instructions = msgs[0]["content"]
+            if self._fence and instructions.startswith(self._fence):
+                instructions = instructions[len(self._fence):]
+            system.append(f'=== SECTION "{n}" ===\n{instructions}')
+            user.append(f'=== INPUT FOR "{n}" ===\n' + re.sub(r"\n*JSON:\s*$", "", msgs[-1]["content"]))
+        return [{"role": "system", "content": "\n\n".join(system)}, {"role": "user", "content": "\n\n".join(user) + "\n\nJSON:"}]
+
+    async def _send(self) -> None:
+        try:
+            from src.llm_core import llm_call_async
+            out = await llm_call_async(url=self._url, model=self._model, messages=self.messages(), headers=self._headers,
+                                       temperature=0, max_tokens=RECORDER_MAX_TOKENS, timeout=60,
+                                       call_class="utility-extraction", user=self._user)
+        except Exception as e:
+            from src import log_rings
+            log_rings.record_soft_failure("record-texture:call-failed", e, corrected="the scene belt asks on its own; the side records skip this turn", user=self._user)
+            if not self._future.done():
+                self._future.set_exception(e)
+            return
+        if not self._future.done():
+            self._future.set_result(out or "")
+
+
+def clean_own_life(reply: str, present_ids: set, narration: str) -> list:
+    """The ``ownLife`` entries of a reply: a houseguest who is present, a known category, one short line whose words are the narration's own."""
     from src import orwell_open_ledger as _ol
-    return _ol._system_prompt(False, player) + _FEATURES_ADDENDUM
+    raw: object = None
+    dec = json.JSONDecoder()
+    for m in re.finditer(r'\{\s*"ownLife"\s*:\s*\[', reply or ""):
+        try:
+            raw = dec.raw_decode(reply, m.start())[0].get("ownLife")
+        except ValueError:
+            continue  # failsoft-ok: tolerant parse of model output; the next candidate is tried
+    out: list = []
+    for e in raw if isinstance(raw, list) else []:
+        if not isinstance(e, dict):
+            continue
+        npc, cat, text = e.get("npcId"), e.get("category"), e.get("text")
+        if not (isinstance(npc, str) and npc in present_ids and cat in OWN_LIFE_CATEGORIES and isinstance(text, str)):
+            continue
+        text = " ".join(text.split())
+        if not text or len(text) > OWN_LIFE_MAX_CHARS or _ol.grounding(text, narration) < _ol.GROUNDING_MIN:
+            continue
+        out.append({"npcId": npc, "category": cat, "text": text})
+        if len(out) >= OWN_LIFE_MAX_PER_TURN:
+            break
+    return out
 
 
-async def capture_texture(narration: str, message_id: str, present: list, elsewhere: list, room_id: Optional[str], llm: LlmFn, write: WriteFn,
-                          player_message: str = "") -> int:
-    """Extract, clean and hand over one shown reply's texture. Returns how many items the engine ACCEPTED. Never raises."""
+async def capture_own_life(narration: str, message_id: str, present: list, llm: LlmFn, write: WriteFn) -> int:
+    """Ask, clean and hand over one shown reply's houseguest habits. Returns how many items the engine ACCEPTED. Never raises."""
     try:
         from src import orwell_open_ledger as _ol
-        from src import orwell_room_canon as _rc
         people = [p for p in present if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"]]
-        away = [p for p in elsewhere if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"]]
-        if not message_id or len(narration or "") < _ol._MIN_NARRATION_CHARS:
+        if not message_id or not people or len(narration or "") < _ol._MIN_NARRATION_CHARS:
             return 0
-        roster = "\n".join(f"- {p['id']}: {str(p.get('name') or 'someone')[:60]}" for p in people) or "- (nobody is in the player's room)"
-        user = f"PRESENT:\n{roster}\n(the player is: player)\n"
-        if away:
-            user += "\nELSEWHERE:\n" + "\n".join(f"- {p['id']}: {str(p.get('name') or 'someone')[:60]}" for p in away[:15]) + "\n"
-        player_text = " ".join(str(player_message or "").split())[:_ol.PLAYER_MESSAGE_MAX_CHARS]
-        player_block = f"\nTHE PLAYER'S MESSAGE (the player speaking):\n{player_text}\n" if player_text else ""
-        body = (narration or "")[:_ol.NARRATION_MAX_CHARS]
+        body = narration[:_ol.NARRATION_MAX_CHARS]
+        roster = "\n".join(f"- {p['id']}: {str(p.get('name') or 'someone')[:60]}" for p in people)
         reply = await llm([
-            {"role": "system", "content": _system(bool(player_text))},
-            {"role": "user", "content": f"{user}\nTHE NARRATION:\n{body}\n{player_block}\nJSON:"},
+            {"role": "system", "content": _OWN_LIFE_SYSTEM},
+            {"role": "user", "content": f"PRESENT:\n{roster}\n\nTHE NARRATION:\n{body}\n\nJSON:"},
         ])
-        parsed_ledger = _ol._parse(reply or "")
-        parsed_canon = _rc._parse(reply or "")
-        items: list = []
-        known = {p["id"]: str(p.get("name") or "") for p in people + away}
-        entries = _ol.clean_entries(parsed_ledger, {p["id"] for p in people}, known, player_text) if people else []
-        mode = _ol.grounding_mode()
-        from src import orwell_engine as _oe
-        for entry in entries:
-            if mode != "off" and mode == "strict" and _ol.grounding(entry["text"], body + ("\n" + player_text if player_text else "")) < _ol.GROUNDING_MIN:
-                continue
-            items.append({"type": "ledger", "entry": _oe.open_ledger_args(entry)})
-        if isinstance(room_id, str) and room_id:
-            for feature in _rc.clean_features(parsed_canon):
-                items.append({"type": "roomCanon", "entry": {"roomId": room_id, "feature": feature}})
+        items = [{"type": "ownLife", "entry": e} for e in clean_own_life(reply or "", {p["id"] for p in people}, body)]
         if not items:
             return 0
         res = await write(message_id, items)
         rows = res.get("results") if isinstance(res, dict) else None
-        accepted = sum(1 for r in rows if isinstance(r, dict) and r.get("accepted") is True) if isinstance(rows, list) else 0
-        if accepted:
-            return accepted
-        return 0
+        return sum(1 for r in rows if isinstance(r, dict) and r.get("accepted") is True) if isinstance(rows, list) else 0
     except Exception as e:  # failsoft-ok: texture-capture (fail-soft: texture is enrichment, never the turn; the failure is recorded)
         logger.debug(f"[record-texture] skipped: {e}")
         try:
@@ -83,33 +168,20 @@ async def capture_texture(narration: str, message_id: str, present: list, elsewh
         return 0
 
 
-async def after_turn(narration: str, owner, endpoint_url, model, headers, player_message: str = "") -> int:
-    """The live hook (called from the agent loop's end-of-turn banking). A strict no-op unless ``ORWELL_RECORD_TEXTURE`` and the Show Brief are on and the engine named a message id for this turn."""
+async def after_turn(narration: str, owner, llm: LlmFn) -> int:
+    """The live hook (called from the agent loop's end-of-turn banking) with this turn's shared call. A no-op when the engine named no message id for this turn."""
     try:
-        from src.settings import record_texture_enabled
-        from src.orwell_show_brief import show_brief_enabled
-        if not (record_texture_enabled() and show_brief_enabled()):
-            return 0
         from src import orwell_engine as _oe
         message_id = _oe.noted_message_id(owner)
         if not message_id:
             return 0
-        from src.llm_core import llm_call_async
-
         wa = await _oe.whereabouts(user=owner)
         present = (wa.get("present") if isinstance(wa, dict) else None) or []
-        elsewhere = [p for r in ((wa.get("nearby") if isinstance(wa, dict) else None) or []) if isinstance(r, dict) for p in (r.get("present") or [])]
-        room_id = wa.get("room") if isinstance(wa, dict) else None
-
-        async def _llm(messages: list) -> str:
-            return await llm_call_async(url=endpoint_url, model=model, messages=messages, headers=headers,
-                                        temperature=0, max_tokens=900, timeout=30,
-                                        call_class="utility-extraction", user=(owner or "default"))
 
         async def _write(mid: str, items: list) -> dict:
             return await _oe.record_texture(mid, items, user=owner)
 
-        n = await capture_texture(narration, message_id, present, elsewhere, room_id, _llm, _write, player_message=player_message)
+        n = await capture_own_life(narration, message_id, present, llm, _write)
         if n:  # success-gated: a belt fire is an APPLIED record (the engine accepted at least one item), never an attempt
             from src import orwell_sync_ledger as _sl
             _sl.note_belt(owner, "record-texture")

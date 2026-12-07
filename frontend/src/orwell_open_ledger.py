@@ -560,7 +560,7 @@ async def capture_open_ledger(narration: str, present: list[dict], llm: LlmFn, w
         return 0
 
 
-async def after_turn(narration: str, owner, endpoint_url, model, headers, player_message: str = "") -> int:
+async def after_turn(narration: str, owner, endpoint_url, model, headers, player_message: str = "", llm: Optional[LlmFn] = None) -> int:
     """The live hook (called from the agent loop's end-of-turn banking). Off when the Show Brief is off."""
     try:
         from src.orwell_show_brief import show_brief_enabled
@@ -597,7 +597,7 @@ async def after_turn(narration: str, owner, endpoint_url, model, headers, player
         async def _resolve(payload: dict) -> dict:
             return await _oe.resolve_open_ledger(payload, user=owner)
 
-        return await capture_open_ledger(narration, present, _llm, _write, elsewhere, open_items, _resolve, owner=owner, player_message=player_message)
+        return await capture_open_ledger(narration, present, llm or _llm, _write, elsewhere, open_items, _resolve, owner=owner, player_message=player_message)
     except Exception as e:
         logger.debug(f"[open-ledger] hook skipped: {e}")
         try:

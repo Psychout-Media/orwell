@@ -251,7 +251,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     // 0070: the FE texture write-back addresses a planted HIDDEN off-screen event by id and writes
     // voiced prose — content-only. Point it at the real sentinel-bearing hidden event so the sweep
     // exercises the live write path; its result is a bare {ok} status that never echoes hidden content.
-    case "recordOffscreenSceneTexture": return { eventId: `b42:hidden:${seed}`, content: "voiced off-screen prose" };
+    case "recordOffscreenSceneTexture": return { tone: "hushed", lines: ["two low voices, quickly hushed.", "a long whisper and a tight reply.", "murmuring that never quite carries."] };
     // #1400: the FE competition-fiction write-back — presentation-only flavor over the fixed roll. Valid
     // shape so the arg-guard passes; an empty eliminations is rejected (no comp match), and the result is
     // a bare {accepted, reason} status that never echoes hidden content. `competitionStagingView` (the

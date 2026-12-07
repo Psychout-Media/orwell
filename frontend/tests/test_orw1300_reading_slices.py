@@ -38,6 +38,9 @@ class Eng:
         self.asked = []
         self.resolved = []
         self.joined = []
+        self.followed = []
+        self.zone_args = {}
+        self.open_ask = None
 
     async def game_status(self, user=None):
         return {"pending": {}, "timeOfDay": "afternoon", "started": True}
@@ -46,7 +49,7 @@ class Eng:
         return {"room": "living-room", "zone": "z", "present": [{"id": i, "name": ROSTER[i]} for i in self.present]}
 
     async def get_game_state(self, user=None, **k):
-        return {"started": True, "house": [{"id": i, "name": n, "status": "active"} for i, n in ROSTER.items()]}
+        return {"started": True, "openTalkAsk": self.open_ask, "house": [{"id": i, "name": n, "status": "active"} for i, n in ROSTER.items()]}
 
     async def resolve_player_move(self, text, key=None, user=None, previous_reply=None, skip=None, max_legs=None):
         self.resolved.append((text, skip))
@@ -56,12 +59,17 @@ class Eng:
         self.asked.append((hid, dest, private))
         return {"outcome": self.talk}
 
+    async def search_for_houseguest(self, name, max_legs=None, idempotency_key=None, user=None, follow=False):
+        self.followed.append((name, follow))
+        return {"search": {"outcome": "found", "reason": "found them", "from": "living-room", "to": "kitchen", "legs": [{"room": "kitchen"}]}}
+
     async def summon_houseguest(self, hid, mid, user=None):
         self.summoned.append(hid)
         return {"outcome": self.summon, "cue": "x"}
 
-    async def join_conversation(self, mid, user=None, text=None, call_over=None, addressed=None):
+    async def join_conversation(self, mid, user=None, text=None, call_over=None, addressed=None, approach=None):
         self.joined.append(call_over)
+        self.zone_args = {"text": text, "addressed": addressed, "approach": approach}
         return {"moved": False}
 
 
@@ -252,6 +260,60 @@ def test_the_plan_check_takes_the_readings_call_over():
     text = "Alpha Stone, I want you in the living room"
     assert "move-unrequested-arrival" in pc.validate(obj, text, {**view, "asked": set()})["codes"]
     assert "move-unrequested-arrival" not in pc.validate(obj, text, {**view, "asked": {"hg1"}})["codes"]
+
+
+def test_several_called_at_once_each_get_the_engines_answer():
+    """ORW-1520."""
+    eng = Eng(summon="not-coming")
+    dispose("you two", read(P("call-over", ids=["hg1", "hg2"])), eng)
+    _summon("you two", eng)
+    assert eng.summoned == ["hg1", "hg2"] and ri.asked("u", "you two") == set()
+
+
+# ── follow, address, approach (ORW-1520) ────────────────────────────────────────────────────────────────────────────────
+def test_a_follow_with_no_place_is_the_engines_walk_after_them(monkeypatch):
+    eng = Eng()
+    text = "right behind you"  # no form the word readers know
+    assert dispose(text, read(P("talk"), P("move", ids=["hg1"])), eng) is True
+    assert eng.followed == [("hg1", True)] and eng.asked == [] and pm.engine_decided_this_message("u")
+    stash = af.take_stash("u")
+    assert ("moveTo", {"room": "kitchen"}, True) in stash["done"] and any("went after" in n for n in stash["notes"])
+    assert ri.verdict("u", text)["invite_left"] is False and ri.asked("u", text) == set()
+
+
+def test_following_the_one_who_asked_for_a_word_accepts_their_ask(monkeypatch):
+    eng = Eng()
+    eng.open_ask = {"from": {"id": "hg1"}, "room": "kitchen"}
+    assert dispose("lead on", read(P("move", ids=["hg1"])), eng) is True
+    assert eng.followed == [] and eng.asked == [("hg1", "kitchen", True)]
+
+
+def test_a_follow_beside_another_walk_stays_with_the_old_paths():
+    eng = Eng()
+    assert dispose("t", read(P("move", ids=["hg1"]), P("bed")), eng) is False and eng.followed == []
+
+
+def test_the_zone_join_takes_the_readings_address_and_approach_never_the_words(monkeypatch):
+    monkeypatch.setenv("ORWELL_ZONE_FOLLOWS_PLAYER", "1")
+    join = lambda text, eng: asyncio.run(pm.join_conversation_before_narrator(text, "u", "m1", engine=eng))
+    eng = Eng(present=["hg1", "hg2"])
+    text = "Alpha, I go over to Bravo."  # the old address and approach rules both read this
+    dispose(text, read(P("talk")), eng)
+    join(text, eng)
+    assert eng.zone_args == {"text": None, "addressed": None, "approach": None}
+    dispose("so", read(P("ask", ids=["hg2"], addressed="hg2")), eng)
+    join("so", eng)
+    assert eng.zone_args == {"text": None, "addressed": "hg2", "approach": None}
+    dispose("there", read(P("move", ids=["hg1"])), eng)
+    join("there", eng)
+    assert eng.zone_args["approach"] == "hg1"
+
+
+def test_the_reading_keeps_an_address_only_for_someone_on_the_roster():
+    def v(who):
+        return rc.validate([{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "talk", "words": "x", "addressed": who}]}}], roster=ROSTER, rooms=["kitchen"])[0]
+
+    assert v("hg1")["addressed"] == "hg1" and "addressed" not in v("nobody")
 
 
 # ── wait ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
