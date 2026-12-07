@@ -13,10 +13,7 @@ import json
 import os
 import time
 
-try:  # ORW-1543: a run cut off by a restart reads "interrupted" (the module lands with that card; without it only the final result is written)
-    from src import ops_run_status
-except ImportError:  # failsoft-ok: see above
-    ops_run_status = None
+from src import ops_run_status
 
 _FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXTURE = os.path.join(_FRONTEND, "tests", "support_orw1530_speech_clock.json")
@@ -97,8 +94,7 @@ async def serve_ops_flag(ops_dir: str, *, call=None, endpoint=None) -> bool:
         os.remove(flag)
     except OSError:
         return False
-    if ops_run_status is not None:
-        ops_run_status.started(ops_dir, RESULT_FILE)
+    ops_run_status.started(ops_dir, RESULT_FILE)
     try:
         ev = await run(call=call, endpoint=endpoint)
     except Exception as e:  # failsoft-ok: the reason (class only) is the result
@@ -116,8 +112,7 @@ async def serve_ops_flag(ops_dir: str, *, call=None, endpoint=None) -> bool:
 
 async def watch_ops_flag(interval_s: float = 5.0) -> None:
     from routes.admin_update_routes import _ops_dir
-    if ops_run_status is not None:
-        ops_run_status.mark_interrupted(_ops_dir(), RESULT_FILE)
+    ops_run_status.mark_interrupted(_ops_dir(), RESULT_FILE)
     while True:
         try:
             await serve_ops_flag(_ops_dir())
