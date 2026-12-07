@@ -3809,6 +3809,19 @@ function precomputeVotes(s: LiveSeasonState, ctx: SeasonCtx, f: FinaleProgress, 
 }
 
 /**
+ * The order the jury votes are read in. #1790 AC4: with traitorsFury ON the reveal is regrouped for drama (by the finalist voted for);
+ * the script's own order is untouched and the tally/winner are order-independent. The ONE order for the beats, the chyron and the finale view.
+ */
+export function finaleRevealOrder(f: FinaleProgress, traitorsFury?: boolean): EntityId[] {
+  return traitorsFury && f.votes
+    ? [
+        ...f.jury.filter((j) => f.votes![j] === f.finalists[0]!),
+        ...f.jury.filter((j) => f.votes![j] === f.finalists[1]!),
+      ]
+    : f.script.revealOrder;
+}
+
+/**
  * Advance the live finale ONE step (0037). Statements → each juror questions both finalists → the
  * vote → a one-at-a-time reveal → the winner. Pauses (returns null with `s.pending` set) for the
  * player's own statement / answers / juror vote; everything else resolves deterministically.
@@ -3856,15 +3869,7 @@ function advanceFinale(s: LiveSeasonState, ctx: SeasonCtx, rng: RandomnessSource
       return { beat: "finale", content: `the jury casts their votes`, participants: [...f.finalists] };
     }
     case "reveal": {
-      // #1790 AC4 — regroup the reveal order for drama when traitorsFury is ON
-      // (groups jurors by which finalist they voted for). The original revealOrder is
-      // untouched; the tally/winner are order-independent. Pure presentation-only regrouping.
-      const revealOrder = ctx.traitorsFury && f.votes
-        ? [
-            ...f.jury.filter((j) => f.votes![j] === f.finalists[0]!),
-            ...f.jury.filter((j) => f.votes![j] === f.finalists[1]!),
-          ]
-        : f.script.revealOrder;
+      const revealOrder = finaleRevealOrder(f, ctx.traitorsFury);
       if (f.revealIx < revealOrder.length) {
         const juror = revealOrder[f.revealIx]!;
         const voted = f.votes![juror]!;

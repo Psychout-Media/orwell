@@ -100,11 +100,12 @@ describe("#1394 memory-callback LEAK boundary — recall can never surface Vault
       recallWitnessedMoments({
         events: visible.getVisibleStateFor(PLAYER).visibleEvents.map(asCandidate),
         npcIds, cue, embed,
-      }).moments,
+      }),
     );
 
     const view = session.recallSceneMemories({ withIds: [npc(2)], cue: CUE });
     expect(view.moments).toContain(PROMISE);
+    expect(view.present?.[view.moments.indexOf(PROMISE)]).toEqual([npc(2)]);   // ORW-1522: who of the scene was in it reaches the caller
     const blob = view.moments.join("\n");
     expect(blob).not.toContain(SECRET);
     for (const s of sb.sentinels) expect(blob).not.toContain(s);
@@ -113,7 +114,7 @@ describe("#1394 memory-callback LEAK boundary — recall can never surface Vault
   it("an unwired / empty-request session returns { moments: [] } (never throws, never leaks)", () => {
     const session = new GameSessionAdapter();
     expect(session.recallSceneMemories({ withIds: [npc(2)], cue: CUE }).moments).toEqual([]); // unwired
-    session.setSceneRecall(() => ["ignored — no npc/cue means we never get here"]);
+    session.setSceneRecall(() => ({ moments: ["ignored — no npc/cue means we never get here"] }));
     expect(session.recallSceneMemories({ withIds: [], cue: CUE }).moments).toEqual([]); // no npc
     expect(session.recallSceneMemories({ withIds: [npc(2)], cue: "  " }).moments).toEqual([]); // no cue
   });

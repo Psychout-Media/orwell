@@ -7275,8 +7275,8 @@ def _sentence_has_closed_set_claim(text: str) -> bool:
 # re-narration), so these 9 of the 11 `_CLAIM_*_RE` patterns flip from a VERIFY-then-correct detector
 # to a BLUNT hard-drop rail (see `_pre_emission_outcome_guard`'s caller in `src/agent_loop.py`): a
 # match here is dropped UNCONDITIONALLY, never board-verified, regardless of whether the claim would
-# have been correct. `_CLAIM_WINNER_RE` (the finale — an explicit T0-3 follow-up, not yet chyron-
-# covered) and `_CLAIM_PLAYER_EXPULSION_RE` (no ceremony-fact analogue — a player-status guard, not a
+# have been correct. `_CLAIM_WINNER_RE` (the finale winner has its own chyron since ORW-886, but stays
+# checked against the board, ADR 0023) and `_CLAIM_PLAYER_EXPULSION_RE` (no ceremony-fact analogue — a player-status guard, not a
 # ceremony outcome) are DELIBERATELY excluded here; they keep the existing verify-then-correct
 # behavior via `screen_streamed_outcome`/`_narration_claims_outcome` unchanged.
 def _sentence_has_chyron_covered_claim(text: str) -> bool:
@@ -9801,17 +9801,18 @@ def _render_presence_movement(prev: Optional[dict], cur: Optional[dict], briefin
     )
 
 
-# ── Feature #1394 — narrator memory callbacks (default OFF) ──────────────────────────────────── #
+# ── Feature #1394 — narrator memory callbacks (default ON) ────────────────────────────────────── #
 
 # How many recalled moments ride the framing at most (mirrors the engine's MEMORY_CALLBACK.k).
 _MEMORY_CALLBACK_MAX = 2
 
 
 def _memory_callbacks_enabled() -> bool:
-    """Feature #1394 — default OFF. Absent flag ⇒ the recall is NEVER fetched and the framing is
-    byte-identical (the floor contract). Read at call time (no restart), like the other runtime dials."""
-    raw = (os.getenv("ORWELL_MEMORY_CALLBACKS") or "").strip().lower()
-    return raw in ("1", "true", "yes", "on")
+    """Feature #1394 — ON by default (ORW-1522, built means on). ``ORWELL_MEMORY_CALLBACKS=0|false|no|off`` or the diagnostic ``ORWELL_FLAGS_OFF=1`` turns it off: then the recall
+    is NEVER fetched and the framing is byte-identical (the floor contract). Read at call time (no restart), like the other runtime dials."""
+    if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    return str(os.getenv("ORWELL_MEMORY_CALLBACKS", "")).strip().lower() not in ("0", "false", "no", "off")
 
 
 def _scene_npc_ids(whereabouts) -> list:
@@ -9829,21 +9830,28 @@ def _scene_npc_ids(whereabouts) -> list:
     return out
 
 
-def _render_memory_callbacks(moments) -> Optional[str]:
+def _render_memory_callbacks(moments, present=None, names=None) -> Optional[str]:
     """Feature #1394 — render the engine's recalled WITNESSED moments as "facts you MAY reference", or
     None when there are none (recall absence is NOT a failure → no block → byte-identical framing). The
     moments are Vault-free by construction (the engine reads only the player's visible projection)."""
     if not isinstance(moments, list):
         return None
-    clean = [str(m).strip() for m in moments if isinstance(m, str) and str(m).strip()][:_MEMORY_CALLBACK_MAX]
-    if not clean:
+    # ORW-1522: each moment names who of this room was in it; one whose houseguest cannot be named is left out (an unowned "you told me" could be claimed by anyone).
+    present, names = present if isinstance(present, list) else [], names or {}
+    rows = []
+    for i, m in enumerate(moments):
+        who = [names[w] for w in (present[i] if i < len(present) and isinstance(present[i], list) else []) if w in names]
+        if isinstance(m, str) and m.strip() and who:
+            rows.append(f"  • (with {', '.join(who)}) {m.strip()}")
+    rows = rows[:_MEMORY_CALLBACK_MAX]
+    if not rows:
         return None
-    lines = "\n".join(f"  • {m}" for m in clean)
+    lines = "\n".join(rows)
     return (
         "MEMORY — real earlier moments the player SHARED with a houseguest here (recalled from the "
         "record, never invented). A houseguest MAY reference one naturally if it fits the scene — "
         "\"you told me at the veto you'd never write my name\" — grounding the callback in what actually "
-        "happened. Never force it, never contradict it, and never invent a moment that is not listed:\n"
+        "happened. Only a houseguest named beside a moment was in it; nobody else may speak of it as theirs. Never force it, never contradict it, and never invent a moment that is not listed:\n"
         + lines
     )
 
@@ -11686,20 +11694,20 @@ async def apply_game_framing(
                 gm_prompt = gm_prompt + "\n\n" + _aired
         except Exception as e:
             logger.warning("[orwell] aired-fact steer framing skipped for user=%s: %s", _gkey, e)
-        # Feature #1394 — narrator memory callbacks (default OFF via ORWELL_MEMORY_CALLBACKS). When ON,
+        # Feature #1394 — narrator memory callbacks (default ON; ORWELL_MEMORY_CALLBACKS=0 turns it off). When on,
         # recall 1–2 WITNESSED past moments involving the houseguest(s) the player is in a scene with
         # (the presence seam), ranked against the player's message, and hand them to the narrator as
         # "facts you MAY reference" ("you told me on day 3 you'd never write my name down"). The engine
         # reads ONLY the player's Vault-free visible projection — never the Vault. Additive + fail-open;
-        # absent flag / no present NPC / no player message / no relevant history ⇒ NO block, so the
-        # framing is byte-identical to today (the floor contract). NOTE: enabling the flag adds this
-        # block to the moment-framing request digest ⇒ the golden fixture must be re-recorded (#1394).
+        # switched off / no present NPC / no player message / no relevant history ⇒ NO block (the floor
+        # contract).
         if _memory_callbacks_enabled():
             try:
                 _scene_ids = _scene_npc_ids(game_state.get("whereabouts"))
                 if _scene_ids and isinstance(player_msg, str) and player_msg.strip():
                     _recall = await orwell_engine.recall_scene_memories(_scene_ids, cue=player_msg, user=user)
-                    _cb = _render_memory_callbacks((_recall or {}).get("moments")) if isinstance(_recall, dict) else None
+                    _names = {str(h.get("id")): str(h.get("name")) for h in ((game_state.get("whereabouts") or {}).get("present") or []) if isinstance(h, dict) and h.get("id") and h.get("name")}
+                    _cb = _render_memory_callbacks(_recall.get("moments"), _recall.get("present"), _names) if isinstance(_recall, dict) else None
                     if _cb:
                         gm_prompt = gm_prompt + "\n\n" + _cb
             except Exception as e:

@@ -12,6 +12,9 @@ async function start(seed: number, user: string) {
   await mcp.callTool("createCharacter", { playerName: "The Player", seed, archetype: "floater" });
   const sess = reg.sandboxFor(user).session as any;
   sess.setMinuteMapEnabled(true);
+  // These cases count ONE move of their own: the off-screen tick's planned walks (ORW-1444 holds them through the same door; worldFirstPlanWalks1444 covers them) are kept out of the ledger here.
+  const door = sess.engineMoveNpc.bind(sess);
+  sess.engineMoveNpc = (id: string, room: string, cause: { source: string }, ...rest: unknown[]) => (cause.source === "plan-walk" ? false : door(id, room, cause, ...rest));
   await mcp.callTool("noteMessage", { messageId: "warm" });
   await mcp.callTool("noteMessage", { messageId: "m1", worldFirst: true });
   sess.live.premiereEntrance = undefined; sess.live.champagneCircle = undefined; sess.live.pending = undefined; sess.live.competition = undefined; sess.live.ceremony = undefined; sess.ceremonyBeat = null; sess.ceremonyHeld = null;
