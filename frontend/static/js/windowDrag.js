@@ -41,6 +41,7 @@
 
 import { clearRightDock } from './modalSnap.js';
 import { makeWindowResizable } from './windowResize.js';
+import { safeInsets } from './platform.js';
 
 // Registry of content elements that have been manually positioned (dragged).
 // On every viewport resize we clamp them back inside the visible area so
@@ -52,15 +53,16 @@ function _clampToViewport(el) {
   const r = el.getBoundingClientRect();
   const vw = window.innerWidth;
   const vh = window.innerHeight;
+  const safe = safeInsets();  // ORW-1413
   let changed = false;
   let left = parseFloat(el.style.left) || r.left;
   let top = parseFloat(el.style.top) || r.top;
   const w = r.width || 200;
   const h = r.height || 100;
-  if (left + w > vw) { left = Math.max(0, vw - w); changed = true; }
-  if (top + h > vh) { top = Math.max(0, vh - h); changed = true; }
-  if (left < 0) { left = 0; changed = true; }
-  if (top < 0) { top = 0; changed = true; }
+  if (left + w > vw - safe.right) { left = vw - safe.right - w; changed = true; }
+  if (top + h > vh - safe.bottom) { top = vh - safe.bottom - h; changed = true; }
+  if (left < safe.left) { left = safe.left; changed = true; }
+  if (top < safe.top) { top = safe.top; changed = true; }
   if (changed) { el.style.left = left + 'px'; el.style.top = top + 'px'; }
 }
 

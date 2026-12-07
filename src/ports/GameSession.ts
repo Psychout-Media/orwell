@@ -1183,6 +1183,10 @@ export interface ConfrontResult {
   landed: boolean;
 }
 
+/** ORW-1523: the player's ask for some privacy. `npcIds` names who is asked; absent, everyone here who is not in the talk. */
+export interface AskForPrivacyReq { npcIds?: EntityId[]; expectedBeatSeq?: number; idempotencyKey?: string }
+/** ORW-1523: `left` is what the player saw (one who only seemed to go looks the same as one who went). */
+export interface AskForPrivacyResult { outcome: "asked" | "nobody" | "gathered"; answers: Array<{ id: EntityId; name: string; left: boolean }>; beatSeq?: number }
 /** ORW-727b: the player's ask for a private word or for a houseguest to come over (see `GameSession.askToTalkAlone`). */
 export interface AskToTalkAloneReq { npcId: EntityId; room?: string; private?: boolean; /** ORW-1167: the player goes off ALONE (no houseguest; `npcId` is not read): the nearest empty private room (or the one named), held closed to everyone else. Set by the front end only. */ alone?: boolean; /** ORW-1174: the houseguest, standing in the player's own room, has just invited the player along: their invitation is their consent (no roll). Set by the front end only. */ invited?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
 /**
@@ -2421,7 +2425,7 @@ export interface SearchForHouseguestResult { search: HouseSearchWalk; whereabout
 export interface RoomCardView { room: string; name: string; look?: string; here: string[]; opensOnto: string[] }
 
 /** ORW-1357: the answer to `joinConversation`. */
-export interface JoinAnswer { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; who?: string; refused?: "asleep" | "private-talk" }
+export interface JoinAnswer { moved: "player" | "houseguest" | "none"; zone: string | null; with: string[]; who?: string; refused?: "asleep" }
 /**
  * World first (ORW-1247, slice S1): why an engine-initiated houseguest move happened. `category` is filled for real in slice S3 (until then every engine caller passes its closest category); `source` is a short code naming
  * the engine path ("ceremony-gather", "tour", "walk-in", "approach", "premiere-circle"), never free text from hidden state.
@@ -2484,7 +2488,7 @@ export interface WhereaboutsView {
   /** ORW-1357: present only when the live web tier opted this message into the zone-aware reading. */
   zoneAware?: true;
   /** ORW-1357: what this turn's zone join did, for the narrator's one fixed item (names only: no reason). Present only with `zoneAware`, only on a turn the join moved something or was refused. */
-  zoneJoin?: { moved: "player" | "houseguest" | "none"; zone: string; how?: "group" | "one" | "drift"; who?: string; refused?: "asleep" | "private-talk" };
+  zoneJoin?: { moved: "player" | "houseguest" | "none"; zone: string; how?: "group" | "one" | "drift"; who?: string; refused?: "asleep" };
   /** Who else is in the player's room (names only). A51: with the tells flag on, each may carry `tell` - the strongest closed-vocabulary tell kind (a word). */
   present: Array<NamedRef & { tell?: string; /** ORW-1167: in a zoned room (the yard), true for a houseguest in another zone than the player: seen, not heard. Absent for everyone who hears (every un-zoned room). */ outOfEarshot?: true; /** ORW-1357: the far houseguest's zone name (public flavor: "poolside"), present only with `outOfEarshot`. */ zone?: string }>;
   /**
@@ -2542,8 +2546,11 @@ export interface WhereaboutsView {
    * present only when someone changed - so the story can voice a short arrival/departure beat and story and widget move together. Absent when nothing changed or the player changed rooms.
    */
   sinceSend?: { arrived: string[]; departed: string[]; /** ORW-1160: each houseguest who left the player's room since the last send, with the room they went to (only when it is next door) and the engine's reason when it has one. */ left?: Array<{ id: string; name: string; to?: string; toName?: string; why?: string; /** ORW-1252: they were in an active talk with the player when the player sent the message (a mid-talk departure). */ midTalk?: true }> };
-  /** ORW-1169: the player is in a private talk with this houseguest (both are busy until it ends: no move, no plan, nobody walks in). Absent otherwise. */
-  privateTalk?: { with: NamedRef };
+  /**
+   * ORW-1169: the player is in a one-to-one talk with this houseguest. Not locked (ORW-1523): `others` are the houseguests who have walked in and can hear; `asked` is what the houseguest in the talk asked of one
+   * who walked in, and whether that one left. Absent otherwise.
+   */
+  privateTalk?: { with: NamedRef; others?: NamedRef[]; asked?: Array<{ name: string; left: boolean }> };
   /** ORW-1167: the player went off alone and the engine holds this room closed (nobody approaches, walks in or is placed here) until they leave. Absent otherwise. */
   alone?: true;
   /**
@@ -3870,9 +3877,11 @@ export interface GameSession {
    * ORW-727b - the player asks a houseguest for a private word, or to come over. ONE lever; the narrator maps the player's own words to it (no text is parsed here). `room` is the room the player named (or, for "come here",
    * their own); `private` defaults to true: the two go to a PRIVATE room (the named one when it is private and empty, else the nearest private one; never the diary room or the landing, the HOH room only for the HOH).
    * `private: false` is "come here" / "come find me": the houseguest goes to `room` (default: the player's own room) and the player does not move. The houseguest may DECLINE (their own read of the player, through the deal-consent
-   * machinery, one keyed roll per hour). An accepted houseguest waits in the room for a bounded time; in a private room nobody else can come in. Returns null pre-game / for an unknown or absent houseguest.
+   * machinery, one keyed roll per hour). An accepted houseguest waits in the room for a bounded time; the private room is not locked: others may walk in later (ORW-1523). Returns null pre-game / for an unknown or absent houseguest.
    */
   askToTalkAlone(req: AskToTalkAloneReq): AskToTalkAloneResult | null;
+  /** ORW-1523: the player asks whoever walked in on their talk (or anyone here not in it) for some privacy; each decides by who they are. Null outside a played game. */
+  askForPrivacy(req?: AskForPrivacyReq): AskForPrivacyResult | null;
 
   /** ORW-1294 (TC-3.6): record the player's promise at once, with who heard it (see `DisposePromiseReq`). FE-driven from the turn reading, so it is an infra lever, not a model lever. */
   disposePromise(req: DisposePromiseReq): DisposePromiseResult | null;

@@ -551,7 +551,7 @@ export const BASE_GAME_MASTER_PROMPT = [
   "    is a producer-style read about two houseguests holed up together too long — voice WHO/WHERE/HOW-LONG",
   "    as something the player NOTICED; never invent what they are saying in there (you do not know it).",
   "    `zone` is the player's corner of a big room; a `present` person marked `outOfEarshot` is seen, not heard,",
-  "    and never joins or answers. Never promise privacy in a shared room; only askToTalkAlone or a PRIVATE TALK line gives it.",
+  "    and never joins or answers. Never promise privacy in a shared room; askToTalkAlone gives it; askForPrivacy asks others out.",
   "    A `present` or `nearby` person MAY move between rooms during the scene — just NARRATE the move so",
   "    the game records it; only never SILENTLY teleport anyone (a move with no narration), never place a",
   "    houseguest from memory or a guess, and never call a room empty without checking.",
@@ -1485,7 +1485,6 @@ export function renderGameContext(view: GameStateView): string {
             // Rule F: ONE fixed item from the engine's answer to this turn's join (no free text, no reason).
             const joinItem = !j ? [] : [`    JUST NOW (engine truth, voice it in one short beat): ${
               j.refused === "asleep" ? `${j.who ?? "They"} is asleep and does not stir.`
-              : j.refused === "private-talk" ? `${j.who ?? "They"} is in a private talk and does not look up.`
               : j.moved === "houseguest" ? `${j.who ?? "They"} comes over to the player.`
               : j.how === "drift" ? `The player drifts over to where the others are, at the ${j.zone} end.`
               : j.how === "one" ? `The player walks over to ${j.who ?? "them"}.`
@@ -1495,15 +1494,13 @@ export function renderGameContext(view: GameStateView): string {
               ...(far.length && !wbOn ? [aware
                 ? `    OUT OF EARSHOT (engine truth, across this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: only those listed With you hear and answer; these do not join, answer or react to what is said at the player's end. The player can walk over to them.`
                 : `    OUT OF EARSHOT (engine truth, the far end of this big room): ${far.join(", ")}. They can be seen, they cannot hear the player: they do not join, answer or react to what is said at the player's end.`] : []),
-              // ORW-1169: a recorded one-to-one scene is a real private talk (the engine lock below); the plain-room line would contradict it.
+              // ORW-1169: a recorded one-to-one scene is a private talk (told below); the plain-room line would contradict it.
               ...(wa.privateTalk ? [] : ["    EARSHOT: everyone else With you HEARS every word said here, so this is NOT a private conversation. Never say, promise or narrate that it is, or that anyone is out of earshot unless listed above. Real privacy comes only from askToTalkAlone."]),
             ];
           })()
         : []),
-      // ORW-1169: a private talk is a lock the engine keeps: the two are busy until the scene ends.
-      ...(wa.privateTalk
-        ? [`    PRIVATE TALK (engine truth): you are talking privately with ${wa.privateTalk.with.name}, and only the two of you are in earshot. Neither of you leaves, and nobody else walks in, comes over, interrupts, overhears, calls out or joins, until the player or ${wa.privateTalk.with.name} ends the talk (a goodbye, or one of you walking off). The people In view stay where they are and hear nothing. Keep the scene with the two of them; do not move ${wa.privateTalk.with.name} elsewhere and do not write anyone else into the room.`]
-        : []),
+      // ORW-1169 / ORW-1523: a one-to-one talk, told as it stands: not locked, so anyone may walk in; either of the two may ask for privacy.
+      ...(wa.privateTalk ? privateTalkLines(wa.privateTalk) : []),
       // ORW-1167: the player went off alone; the engine holds the room closed.
       ...(wa.alone
         ? ["    ALONE (engine truth): the player went off on their own and the engine keeps this room closed. Nobody follows, comes over, walks in, calls out or speaks to the player until the player leaves or asks for someone. Voice only the player and the room."]
@@ -2020,6 +2017,15 @@ export function playerGenderRule(g: "man" | "woman" | "nonbinary" | undefined | 
     : `The player's gender is unstated: say "you", no gendered noun or pronoun for them; never guess it from the name.`;
 }
 
+/** ORW-1523: the lines of the player's one-to-one talk. */
+function privateTalkLines(t: NonNullable<NonNullable<GameStateView["whereabouts"]>["privateTalk"]>): string[] {
+  const who = t.with.name;
+  const asked = (t.asked ?? []).map((a) => `    JUST NOW (engine truth, voice it in one short beat): ${who} asked ${a.name} to give the two of you a moment, and ${a.name} ${a.left ? "stepped out" : "stayed"}.`);
+  if (!t.others?.length) return [...asked, `    PRIVATE TALK (engine truth): you are talking one to one with ${who} and nobody else is in earshot right now. Nothing locks the room: a houseguest may walk in. ${who} stays for the talk; write nobody else into the room unless the With-you list names them.`];
+  const names = t.others.map((o) => o.name).join(", ");
+  return [...asked, `    PRIVATE TALK, JOINED (engine truth): you were talking one to one with ${who}; ${names} is here too now and hears every word said. The player may ask for privacy in their own words: when they do, call askForPrivacy and voice only its answer. Nobody leaves on your say-so.`];
+}
+
 /**
  * ORW-1336 / ORW-1335: who the player's line this turn is aimed at, and who it asks about (the engine's read of their words against the room).
  * A line to ONE houseguest is answered by that houseguest, with at most one other voice; a group the player addressed may each answer; a
@@ -2082,7 +2088,7 @@ export function renderHardConstraints(view: GameStateView): string | undefined {
   lines.push(`- ${playerGenderRule(view.player.genderPresentation)}`);
   // ORW-725: the player is plugged in. Rule only (no example lines): the playtest showed first-person narration voicing the player and a houseguest reciting the player's own message as their speech.
   lines.push("- PLAYER'S VOICE: the player's words and choices are only what their own message this turn states. Show their typed action as it looks and sounds (second person, never first), then stop where the player would next have to speak or choose: write no line, answer, decision, promise or feeling for them (an earlier question to them stays theirs to answer). A houseguest who answers does so in their own voice, never the player's words as that houseguest's speech. ROOM-WIDE LINES: when the player speaks to the whole room, usually one or two houseguests answer aloud and the rest react in a line of narration; anyone the player's words name, ask or address may also answer.");
-  for (const l of playerAddressLines(view.playerAddress, wa.privateTalk !== undefined)) lines.push(`- ${l}`); // ORW-1336 / ORW-1335
+  for (const l of playerAddressLines(view.playerAddress, wa.privateTalk !== undefined && !wa.privateTalk.others?.length)) lines.push(`- ${l}`); // ORW-1336 / ORW-1335
   const houseById = new Map(view.house.map((h) => [h.id, h] as const));
   for (const p of wa.present) {
     const h = houseById.get(p.id);

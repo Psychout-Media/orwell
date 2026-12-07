@@ -1491,6 +1491,7 @@ const TOOL_META = {
   accuseTie:           { name: 'Accuse Tie',         desc: 'Accuse a pre-show connection',     cat: 'Game', ctx: '~100' },
   callInFavor:         { name: 'Call In Favor',      desc: 'Call in a favor a houseguest owes', cat: 'Game', ctx: '~100' },
   askToTalkAlone:      { name: 'Ask To Talk Alone',  desc: 'Ask a houseguest for a private word', cat: 'Game', ctx: '~150' },
+  askForPrivacy:       { name: 'Ask For Privacy',    desc: 'Ask whoever walked in for a moment', cat: 'Game', ctx: '~150' },
   diaryRoom:           { name: 'Diary Room',         desc: 'Record a private player confessional', cat: 'Game', ctx: '~100' },
   turnIn:              { name: 'Turn In',            desc: 'End the player\'s night',          cat: 'Game', ctx: '~150' },
   nap:                 { name: 'Nap',                desc: 'Sleep through part of the day', cat: 'Game', ctx: '~150' },

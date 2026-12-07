@@ -27,19 +27,31 @@ SIZES = {
     "keyboard": (390, 508, 3, True, 100),
     "zoom-200": (640, 360, 2, False, 100),
     "text-200": (390, 844, 3, True, 200),
+    "landscape": (844, 390, 3, True, 100),
 }
+
+#: ORW-1413: the phone turned sideways has a safe area (top, right, bottom, left). env() is 0 in a desktop browser, so the --safe-* tokens stand in.
+LANDSCAPE_INSETS = (0, 47, 21, 47)
+
+
+def emulate_insets(page):
+    page.add_style_tag(content=":root { %s }" % "".join(
+        "--safe-%s: %dpx !important;" % (side, px) for side, px in zip(("top", "right", "bottom", "left"), LANDSCAPE_INSETS)))
 
 _SHOWN = """(sel) => { const e = document.querySelector(sel); if (!e) return false; const s = getComputedStyle(e), r = e.getBoundingClientRect();
   return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity) > 0.05 && r.width > 1 && r.height > 1 && r.right > 1 && r.left < innerWidth - 1 && r.bottom > 1 && r.top < innerHeight - 1; }"""
 
-_MEASURE = r"""([sel, touch]) => {
+_MEASURE = r"""([sel, touch, [it, ir, ib, il]]) => {
   const root = document.querySelector(sel), out = {};
   const add = (k, v) => (out[k] = out[k] || []).push(v);
   const label = (e) => (e.id ? '#' + e.id : e.tagName.toLowerCase() + (typeof e.className === 'string' && e.className ? '.' + e.className.trim().split(/\s+/)[0] : ''));
   const vw = innerWidth, vh = innerHeight, rr = root.getBoundingClientRect();
   let scrolled = false;  // docked in a scrolling rail: the rail owns what is below its fold
   for (let p = root.parentElement; p && p !== document.body; p = p.parentElement) if (/(auto|scroll)/.test(getComputedStyle(p).overflowY)) scrolled = true;
-  if (rr.left < -1 || rr.right > vw + 1 || (!scrolled && (rr.top < -1 || rr.bottom > vh + 1))) add('inside', [rr.left, rr.top, rr.right, rr.bottom].map(Math.round).join(',') + ' in ' + vw + 'x' + vh);
+  // ORW-1413: inside the safe area. A box that spans a whole side is a backdrop or a drawer edge: only a floating box answers for the insets.
+  const wide = rr.width >= vw - 1, tall = rr.height >= vh - 1;
+  const unsafe = !wide && !tall && !scrolled && (rr.left < il - 1 || rr.right > vw - ir + 1 || rr.top < it - 1 || rr.bottom > vh - ib + 1);
+  if (unsafe || rr.left < -1 || rr.right > vw + 1 || (!scrolled && (rr.top < -1 || rr.bottom > vh + 1))) add('inside', [rr.left, rr.top, rr.right, rr.bottom].map(Math.round).join(',') + ' in ' + vw + 'x' + vh);
   if (document.scrollingElement.scrollWidth > vw + 1) add('sideways', 'page ' + document.scrollingElement.scrollWidth);
   const els = [root, ...root.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect(), c = getComputedStyle(e); return r.width > 2 && r.height > 2 && c.visibility !== 'hidden' && c.display !== 'none'; });
   const scrollsY = (e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1;
@@ -119,6 +131,9 @@ def _open_and_judge(ctx, base, ident, size):
         page.evaluate("() => { window.__fitOnboarding = window._orwellOnboardingMount; }")
         assert ready(page), "the page never came free of its boot overlays"
         page.add_style_tag(content="#orwell-engine-status { display: none !important; }")  # there is no engine here; its banner is not a surface under test
+        insets = LANDSCAPE_INSETS if size == "landscape" else (0, 0, 0, 0)
+        if any(insets):
+            emulate_insets(page)
         if font != 100:
             page.evaluate("(f) => { document.documentElement.style.fontSize = f + '%'; }", font)
         page.evaluate("() => { const m = document.getElementById('message'); if (m) m.focus(); }")
@@ -138,7 +153,7 @@ def _open_and_judge(ctx, base, ident, size):
             page.wait_for_timeout(300)
         if not page.evaluate(_SHOWN, root):
             return {"opens": ["shown, then gone"]}
-        got = page.evaluate(_MEASURE, [root, touch])
+        got = page.evaluate(_MEASURE, [root, touch, list(insets)])
         page.keyboard.press("Escape")
         page.wait_for_timeout(450)
         if page.evaluate(_SHOWN, root):
@@ -186,6 +201,6 @@ def judge_size(_browser, size):
     assert not gone, "fixed at %s; delete from tests/fit_guard_known.json (it only shrinks):\n  %s" % (size, "\n  ".join(gone))
 
 
-@pytest.mark.parametrize("size", ["phone-small", "phone", "tablet", "keyboard", "text-200"])
+@pytest.mark.parametrize("size", ["phone-small", "phone", "tablet", "keyboard", "text-200", "landscape"])
 def test_every_surface_fits(_browser, size):
     judge_size(_browser, size)

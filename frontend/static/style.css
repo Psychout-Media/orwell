@@ -21909,7 +21909,7 @@ body.glass-full .chat-input-bar::before {
 /* the sheet panel — bottom-anchored, rising to its detent height. */
 .ow-sheet {
   position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
-  z-index: 1201; width: 100%; max-width: 720px;
+  z-index: 1201; width: 100%; max-width: min(720px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px)));
   display: flex; flex-direction: column;
   border-top-left-radius: var(--ow-glass-radius, 20px);
   border-top-right-radius: var(--ow-glass-radius, 20px);
@@ -21999,7 +21999,7 @@ body.glass-full .chat-input-bar::before {
 /* ANCHORED (non-modal action-sheet) — the decision card lives here. */
 .ow-sheet.ow-sheet-anchored {
   position: relative; left: auto; bottom: auto; transform: none;
-  width: 100%; max-width: 760px; margin: 0 auto var(--space-2, .45rem);
+  width: 100%; max-width: min(760px, calc(100% - var(--safe-left, 0px) - var(--safe-right, 0px))); margin: 0 auto var(--space-2, .45rem);
   height: auto !important; z-index: auto; pointer-events: auto;
   /* #1245 (VIS-1): this sheet mounts as a flex ITEM of #on-notice-zone (orwellNotice.js), a
      max-height-capped flex column with its OWN overflow-y:auto scroll. A flex item's automatic

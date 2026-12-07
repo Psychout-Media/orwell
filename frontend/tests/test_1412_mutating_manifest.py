@@ -184,7 +184,7 @@ def test_the_current_mutator_set_is_pinned():
         "recordInteraction", "runCompetition", "surfaceInformationTo", "diaryRoom", "recordImageBeat",
         "moveTo", "moveHouseguest", "markHouseguestMet", "turnIn", "hangOut", "nap", "noteMessage", "settleWorld", "summonHouseguest", "resolvePlayerMove", "searchForHouseguest", "joinConversation",
         "makeDeal", "formAlliance", "joinAlliance", "askJuror",
-        "exposeSecret", "tradeSecret", "confront", "accuseTie", "callInFavor", "askToTalkAlone",
+        "exposeSecret", "tradeSecret", "confront", "accuseTie", "callInFavor", "askToTalkAlone", "askForPrivacy",
         "manageSandbox", "raiseSpectatorChoice",
     }
     assert set(_manifest_tools()) == expected

@@ -680,7 +680,7 @@ async def private_ask(hid: str, who: str, said_room: Optional[str], *, text: Any
 async def private_talk_before_narrator(text: Any, user: Optional[str], client_msg_id: Optional[str] = None, *, previous_reply: Optional[str] = None,
                                        recent_user=(), engine: Any = None) -> bool:
     """ORW-1201: the player's plain words ask ONE houseguest for a private talk. The engine picks the private room, asks the houseguest's own consent (an open ask from them is a yes with no roll) and, on yes, walks
-    both there and holds them (the private-talk lock, ORW-1169: nobody else is voiced in the room). The houseguest may DECLINE: the narrator voices that. True when this slot owned the message (the player's own move
+    both there and holds them (the partner is held, ORW-1169; others may walk in later, ORW-1523). The houseguest may DECLINE: the narrator voices that. True when this slot owned the message (the player's own move
     text parse is switched off), False when nothing was read or the engine could not place the ask (the ordinary path runs). Never raises."""
     try:
         from src import act_first as af
