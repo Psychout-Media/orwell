@@ -12,8 +12,8 @@ from types import SimpleNamespace
 
 from src import ops_run_status
 
-#: the engine disposes of these too (ORW-1291/1292/1294: deal pitches, joining an alliance, promises; ORW-1523: asking for privacy; ORW-1541: confrontations and accused ties), so they count as game-changing beside the corpus's own committing kinds
-DISPOSED_SOCIAL = {"promise", "pitch", "ask-privacy", "confront", "accuse-tie"}
+#: the engine disposes of these too (ORW-1291/1292/1294: deal pitches, joining an alliance, promises; ORW-1523: asking for privacy; ORW-1541: confrontations, accused ties, drawing someone out, outed and traded secrets), so they count as game-changing beside the corpus's own committing kinds
+DISPOSED_SOCIAL = {"promise", "pitch", "ask-privacy", "confront", "accuse-tie", "confide", "expose", "trade"}
 GREEK = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"]
 _FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -26,7 +26,7 @@ def _corpus():
 
 
 def paraphrase_rows() -> list:
-    """ORW-1300: ten wordings of each of eleven intents (test data), labelled like the corpus plus an `intent`."""
+    """ORW-1300: ten wordings of each of fourteen intents (test data), labelled like the corpus plus an `intent`."""
     with open(os.path.join(_FRONTEND, "tests", "fixtures", "orw1300_paraphrases.json"), encoding="utf-8") as fh:
         return json.load(fh)["rows"]
 
@@ -192,7 +192,7 @@ async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
 
 
 async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
-    """ORW-1300: one trigger, both answers (310 paid calls): the labelled corpus (the bar) and the 110 paraphrases (does wording matter). Writes `reading-paraphrase-result.json`."""
+    """ORW-1300: one trigger, both answers (340 paid calls): the labelled corpus (the bar) and the 140 paraphrases (does wording matter). Writes `reading-paraphrase-result.json`."""
     async def both(model, conf, base) -> dict:
         corpus_ev = await run(0, call=call, model_override=model, confirm=conf, baseline=base)
         return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows(), model_override=model, confirm=conf, baseline=base)}  # `pass` is the bar, read from the corpus alone

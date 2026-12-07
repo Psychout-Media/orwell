@@ -6346,6 +6346,10 @@ async def do_confide(content: str, owner: Optional[str] = None) -> Dict:
     npc_id = (args.get("npcId") or args.get("npc_id") or args.get("with") or "").strip()
     if not npc_id:
         return {"error": "npcId (the houseguest the player is pressing to open up) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "confide", [npc_id])  # ORW-1541: this message's press is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.confide(npc_id, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
@@ -6397,6 +6401,10 @@ async def do_form_alliance(content: str, owner: Optional[str] = None) -> Dict:
         return {"error": "members (a non-empty list of houseguest ids) is required", "exit_code": 1}
     if not name:
         return {"error": "name (the alliance's name as spoken in the scene) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "formAlliance", [])  # ORW-1541: this message's alliance is already answered
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.form_alliance(name, members, user=owner)
         return {"output": json.dumps(res, indent=2), "exit_code": 0}
@@ -6417,6 +6425,10 @@ async def do_join_alliance(content: str, owner: Optional[str] = None) -> Dict:
     inviter = str(args.get("inviter") or "").strip()  # ORW-1188: the houseguest who invited the player and heard the yes
     if not alliance_id and not inviter:
         return {"error": "allianceId (from gameStatus.alliancePitches) or inviter (the houseguest who invited the player) is required", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "joinAlliance", [])  # ORW-1541: this message's alliance is already answered
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         name = str(args.get("name") or "").strip()
         # ORW-509: the narrator may author the group's own name at the moment the player is let in; forwarded only when given (the engine reads it with its naming rules).
@@ -6449,6 +6461,10 @@ async def do_expose_secret(content: str, owner: Optional[str] = None) -> Dict:
             return {"error": "subject (the houseguest the invented secret is about) is required for a bluff", "exit_code": 1}
     elif not fact_id:
         return {"error": "factId (a secret the player has actually learned) is required, or set bluff:true with a subject", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "exposeSecret", [subject if bluff else fact_id])  # ORW-1541: this message's outing is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.expose_secret(fact_id=fact_id, bluff=bluff, subject=subject, user=owner)
         await _refresh_after_model_progression(owner, res)  # adopt the post-commit beatSeq the engine echoes (no stale-beat 409 on the next call this turn)
@@ -6479,6 +6495,10 @@ async def do_trade_secret(content: str, owner: Optional[str] = None) -> Dict:
             return {"error": "subject (the houseguest the invented secret is about) is required for a bluff", "exit_code": 1}
     elif not fact_id:
         return {"error": "factId (a secret the player has actually learned about a third party) is required, or set bluff:true with a subject", "exit_code": 1}
+    from src import reading_accusations
+    had = reading_accusations.decided(owner, "tradeSecret", [to_npc_id])  # ORW-1541: this message's offer is already in the game
+    if had is not None:
+        return {"output": json.dumps(had, indent=2), "exit_code": 0}
     try:
         res = await orwell_engine.trade_secret(to_npc_id, fact_id=fact_id, bluff=bluff, subject=subject,
                                                ask_kind=ask_kind, user=owner)
