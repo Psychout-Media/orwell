@@ -42,6 +42,34 @@ def strict_count(v: Any) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
 
 
+def move_shares_by_day(rows: list) -> list[dict]:
+    """ORW-1282 (TC-2.5): engine moves by reason category per finished game day, from the ``move-day:<day>:<category>`` counters. A finished day is noted on every later turn,
+    so each count is read once (the largest), never summed. ``held`` is the wanders the share bound kept back."""
+    days: dict[int, dict[str, int]] = {}
+    for e in rows:
+        for k, v in (e.get("counters") if isinstance(e.get("counters"), dict) else {}).items():
+            parts = str(k).split(":")
+            n = strict_count(v)
+            if len(parts) != 3 or parts[0] != "move-day" or not parts[1].isdigit() or n is None:
+                continue
+            d = days.setdefault(int(parts[1]), {})
+            d[parts[2]] = max(d.get(parts[2], 0), n)
+    out = []
+    for day, counts in sorted(days.items()):
+        moves = {c: n for c, n in sorted(counts.items()) if c != "held"}
+        total = sum(moves.values())
+        if total:
+            out.append({"day": day, "moves": total, "shares": {c: round(n / total, 3) for c, n in moves.items()}, "held": counts.get("held", 0)})
+    return out
+
+
+def _move_line(days: list) -> str:
+    if not days:
+        return "moves by reason: not measured"
+    # the doctor's line keeps the latest three days; the JSON report holds every day
+    return "moves by reason: " + "; ".join("day %d (%d) %s, held %d" % (d["day"], d["moves"], ", ".join("%s %s" % (c, _pct(v)) for c, v in d["shares"].items()), d["held"]) for d in days[-3:])
+
+
 def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str | None = None) -> dict:
     """The one implementation of every accuracy number. ``raw_rows`` is a user's stored list; ``session`` cuts it to one season. A row that is not a dict, or whose
     ``sentencesCut`` / ``cutsByGuard`` counts are not whole non-negative numbers, is an unreadable row: it is skipped and counted in ``unreadableRows``."""
@@ -109,6 +137,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
     rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
     med = median_ttfw_ms(ttfw_path) if ttfw_path else None
+    move_days = move_shares_by_day(rows)
     # ORW-1249 dev season: the one check's results by rule (from the turn rows' counters), the turns that had any, and samples by row id (the row's ts, never text)
     counted_by: dict[str, int] = {}
     found_by: dict[str, int] = {}
@@ -150,6 +179,7 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "readingCalls": rcalls, "readingFallbacks": rfb, "readingFallbackRate": round(rfb / rcalls, 3) if rcalls else None,
             "readingP95Ms": rms[min(len(rms) - 1, int(len(rms) * 0.95))] if rms else None,
             "ttfwMedianMs": med,
+            "moveSharesByDay": move_days,
             "ttfwSeasonP50Ms": win.get("p50"), "ttfwSeasonP95Ms": win.get("p95"), "ttfwSeasonN": win.get("n", 0),
             "wholeReplySeasonP50Ms": whole.get("p50"), "wholeReplySeasonP90Ms": whole.get("p90"), "wholeReplySeasonN": whole.get("n", 0),
             "oneCheckCountedByRule": dict(sorted(counted_by.items())), "oneCheckFoundByRule": dict(sorted(found_by.items())),
@@ -283,7 +313,7 @@ def format_line(user: str, season: str, r: dict) -> str:
     """The doctor's one line per season. ORW-1276 (TC-0.17) adds the message-to-whole-reply median and p90 (no threshold yet: it is set from the first measured week)."""
     whole = ("whole reply p50 %dms p90 %dms (%d turns)" % (r["wholeReplySeasonP50Ms"], r["wholeReplySeasonP90Ms"], r["wholeReplySeasonN"])
              if r.get("wholeReplySeasonP50Ms") is not None else "whole reply n/a")
-    return _format_base(user, season, r) + ", " + whole
+    return _format_base(user, season, r) + ", " + whole + ", " + _move_line(r.get("moveSharesByDay") or [])
 
 
 def rows_since(data: Any, since_ms: int = 0) -> list:

@@ -14,6 +14,23 @@ export type MoveCategory = MoveCause["category"];
 export const MOVE_CATEGORIES: readonly MoveCategory[] = ["routine-personality", "scheme", "scarcity", "show-pacing", "summoned", "narrator"];
 export const isMoveCategory = (c: unknown): c is MoveCategory => typeof c === "string" && (MOVE_CATEGORIES as readonly string[]).includes(c);
 
+/**
+ * ORW-1282 (TC-2.5): the most of a game day's wander moves each category may take. Only the two that can wait are bounded: routine and personality is the rest of the share, and production and the player's own call are never held.
+ * Measured over three played games, scheming took 48-57% of the wander moves and free-spot moves under 2%, so these bind only when a day runs away with one reason.
+ */
+export const MOVE_SHARE_BOUNDS: Readonly<Partial<Record<MoveCategory, number>>> = { scheme: 0.65, scarcity: 0.25 };
+/** The bound says nothing until the day has this many wander moves. */
+export const MOVE_SHARE_MIN_SAMPLE = 20;
+/** One game day's applied moves by category, and how many wanders the bound held. Counts only: no ids, no rooms, no times. */
+export interface MoveDayTally { day: number; byCategory: Partial<Record<MoveCategory, number>>; held: number }
+/** Would one more move of `category` carry it past its bound? The share is read over the wander categories alone, so a whole-house gather does not loosen it. */
+export function overShareBound(byCategory: Partial<Record<MoveCategory, number>>, category: MoveCategory): boolean {
+  const max = MOVE_SHARE_BOUNDS[category];
+  if (max === undefined) return false;
+  const total = (byCategory["routine-personality"] ?? 0) + (byCategory.scheme ?? 0) + (byCategory.scarcity ?? 0);
+  return total >= MOVE_SHARE_MIN_SAMPLE && ((byCategory[category] ?? 0) + 1) / (total + 1) > max;
+}
+
 /** A room this crowded or more, left for one holding at most half as many, with no pull at work, reads as a free-spot move (category only: the player is never told). */
 export const SCARCE_CROWD = 6;
 /** The log is bounded: a played game keeps only the latest moves. */
