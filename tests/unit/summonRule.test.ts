@@ -247,14 +247,15 @@ describe("review R fixes", () => {
     expect(JSON.stringify(sess.summonAnswerFor("m2"))).not.toMatch(anyRoom(sess));
   });
 
-  it("M2: promised and the player went to the diary room: retracted; and promised and still free: arrival, no retraction", async () => {
+  it("M2: promised and the player went to the diary room: held without a retraction (ORW-1519); and promised and still free: arrival, no retraction", async () => {
     const a = await turn(73, "s9-r4");
     a.sess.summonHouseguest({ id: a.far, messageId: "m1" });
     settle(a.sess, "m1");
     await a.mcp.callTool("noteMessage", open("m2"));
     a.sess.presence.set(a.me, "diary-room");
     settle(a.sess, "m2");
-    expect(a.sess.summonAnswerFor("m2")?.cue).toBe("does not come after all");
+    expect(a.sess.summonAnswerFor("m2")).toBeNull();
+    expect(a.sess.deferredMoveStats()).toMatchObject({ retried: 1, dropped: 0, pending: 1 });
     const b = await turn(73, "s9-r5");
     b.sess.summonHouseguest({ id: b.far, messageId: "m1" });
     settle(b.sess, "m1");

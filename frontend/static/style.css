@@ -18210,10 +18210,12 @@ body.theme-frosted .ow-controls button {
   opacity: .85;
   position: relative;
 }
-/* the >=44px hit region (invisible) — WCAG 2.5.5 without bloating the visible disc */
+/* The invisible hit region with a mouse: 20px, the discs' own pitch (12px disc + 8px gap), so neighbours abut.
+   ORW-1415: at 44px they overlapped, and a click on Close hit Minimize. Touch gets 44px at a 32px gap from
+   orwellWindow.js (ORW-1405). */
 body.theme-frosted .ow-controls button::after {
   content: ""; position: absolute; top: 50%; left: 50%;
-  width: 44px; height: 44px; transform: translate(-50%, -50%);
+  width: 20px; height: 20px; transform: translate(-50%, -50%);
 }
 body.theme-frosted .ow-controls button:hover,
 body.theme-frosted .ow-controls button:focus-visible {
