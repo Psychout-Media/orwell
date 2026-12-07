@@ -7,6 +7,7 @@
  * without zones `here` is the one list. The wording of that sentence is the same as the narrator prompt's OUT OF EARSHOT line (audit/zones), so the two agree when both are on main.
  */
 import { neutralizeForPrompt } from "./castingIntake";
+import type { HeldVoicing } from "./heldVoicing";
 import { worldBlockCue, pluralCue, type WorldBlockCueCause, type WorldBlockCueFn } from "./worldBlockCues";
 
 /** The block never renders more than this many characters (a 15-person room). */
@@ -24,6 +25,8 @@ export interface WorldBlockPerson { name: string; doingNow?: string }
 export interface WorldBlockZoneGroup { zone: string; people: WorldBlockPerson[] }
 /** `here`: the one list in a room without zones; two lists in a room with zones. */
 export type WorldBlockHere = WorldBlockPerson[] | { withYou: WorldBlockPerson[]; acrossRoom: WorldBlockZoneGroup[] };
+/** ORW-1519: `called` = the player called them. A silent entry is only ever a called one (an unasked approach that stays silent is simply not listed). */
+export interface WorldBlockHeld { name: string; voicing: HeldVoicing; called?: boolean }
 export type WorldBlockArrivalCause = "routine" | "production" | "summoned" | "approach" | "deferred";
 
 export interface WorldBlockArrival { name: string; cue: string; cueMany: string; from?: string; groupId?: string; mustVoice: true; cause: WorldBlockArrivalCause }
@@ -51,6 +54,8 @@ export interface WorldBlock {
   privateTalk?: { with: string; locked: true };
   /** ORW-1421: story moves the record has not allowed yet; voiced as pending, never as done. */
   pending?: Array<{ name: string; dir: "coming" | "leaving" }>;
+  /** ORW-1519: houseguests held up this turn, with the manner (their own) in which it shows. */
+  held?: WorldBlockHeld[];
   upcoming?: string;
   /** ORW-1492: how pairs here get on, from public records only (closed words, names). */
   pairs?: Array<{ a: string; b: string; word: string }>;
@@ -81,6 +86,7 @@ export interface WorldBlockInput {
   summon?: WorldBlock["summon"];
   privateTalk?: { with: string };
   pending?: Array<{ name: string; dir: "coming" | "leaving" }>;
+  held?: WorldBlockHeld[];
   upcoming?: string;
   /** ORW-1492: pairs among `here` with a public-record footing word (see pairFooting.ts), named. */
   pairs?: Array<{ a: string; b: string; word: string }>;
@@ -144,11 +150,23 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
     production,
     ...(input.summon ? { summon: { name: clean(input.summon.name, 60), outcome: input.summon.outcome, cue: clean(input.summon.cue, 80), ...(input.summon.lead ? { lead: clean(input.summon.lead, 80) } : {}) } } : {}),
     ...(input.pending?.length ? { pending: input.pending.map((x) => ({ name: clean(x.name, 60), dir: x.dir })) } : {}),
+    ...(input.held?.length ? { held: input.held.map((h) => ({ name: clean(h.name, 60), voicing: h.voicing, ...(h.called ? { called: true } : {}) })) } : {}),
     ...(input.privateTalk ? { privateTalk: { with: clean(input.privateTalk.with, 60), locked: true as const } } : {}),
     ...(input.upcoming ? { upcoming: clean(input.upcoming, 200) } : {}),
     ...(input.pairs?.length ? { pairs: input.pairs.map((p) => ({ a: clean(p.a, 60), b: clean(p.b, 60), word: clean(p.word, 20) })) } : {}),
     rule: WORLD_BLOCK_RULE,
   };
+}
+
+/** ORW-1519: the manner only, for the narrator to write in its own words; never a line to recite, a reason or a room. */
+function heldLine(h: WorldBlockHeld): string {
+  const who = `${h.name}${h.called ? ", whom you called," : ""}`;
+  const manner = h.voicing === "silent"
+    ? "sends no word: show nothing from them, and do not say whether they are coming"
+    : h.voicing === "hint"
+      ? "wants the player and cannot come yet: show it only as something the player can notice from here, in this person's own manner; they say nothing to the player"
+      : "cannot come yet and lets the player know it will have to be later: from where they are, in this person's own words";
+  return `Held up (not here; do not bring them in): ${who} ${manner}.`;
 }
 
 /** "A, B and C", at most `max` names, then "and N more". */
@@ -220,6 +238,7 @@ export function renderWorldBlock(b: WorldBlock): string {
     if (b.pairs?.length) L.push(`How two here get on (public record): ${b.pairs.map((p) => `${p.a} and ${p.b}: ${p.word}`).join("; ")}.`); // ORW-1492
     if (b.summon) L.push(`Your call: ${b.summon.name} ${b.summon.outcome === "comes" ? "comes" : b.summon.outcome === "on-the-way" ? "is on the way" : "is not coming"}${b.summon.cue ? `, ${b.summon.cue}` : ""}${b.summon.lead ? ` (${b.summon.lead})` : ""}.`);
     if (b.pending?.length) L.push(`Not yet happened (pending; do NOT narrate as done, they may still arrive or be held up): ${b.pending.map((x) => `${x.name} ${x.dir === "coming" ? "on the way in" : "about to step out"}`).join("; ")}.`);
+    for (const h of b.held ?? []) L.push(heldLine(h));
     if (b.privateTalk) L.push(`Private talk with ${b.privateTalk.with} is open: no one else comes in or overhears.`);
     if (b.wakes.length) L.push(`Woke this turn: ${nameList(b.wakes.map((w) => w.name), Infinity)}.`);
     if (opts.elsewhere && (b.asleepElsewhere.count > 0)) {
