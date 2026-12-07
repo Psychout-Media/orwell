@@ -70,6 +70,7 @@ async def judge_async(text: str, board: dict, baseline: Optional[str] = None) ->
     """The rules that flag this sentence on this board (sorted, unique)."""
     from routes import chat_helpers as ch
     from src import one_check
+    from src.one_check_rules import fact_judge as fj
     from src.one_check_rules.scene import live_signature
     snap = snapshot(board)
     if (baseline or BASELINE) == "same":
@@ -77,7 +78,11 @@ async def judge_async(text: str, board: dict, baseline: Optional[str] = None) ->
     else:
         ch._LAST_BEAT_SIG.pop(ch._desync_key(OWNER), None)
     ctx = one_check.CheckContext(OWNER, "game", reader=lambda o: snap)
-    res = await one_check.run_check(ctx, text)
+    token = fj.UNMETERED.set(True)  # the rewrite-rate limit is for player turns: a labelled set is mostly wrong sentences on purpose
+    try:
+        res = await one_check.run_check(ctx, text)
+    finally:
+        fj.UNMETERED.reset(token)
     return sorted({f.rule for f in tuple(res.findings) + tuple(res.counted)})
 
 
