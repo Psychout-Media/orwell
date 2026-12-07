@@ -60,6 +60,9 @@ DEFAULT_SETTINGS = {
     "game_one_check_judge": True,
     "game_one_check_judge_timeout_s": 2.0,
     "game_one_check_judge_max_rewrite_rate": 0.05,
+    # ORW-1315 (TC-5.5): the one check also asks whether the reply contradicts what is already established (room details, own-life lines, open promises, public cards): one rewrite, never
+    # by itself the plain line; past the share above its findings are only counted (module `one_check_rules.canon_judge`). ON; it runs only inside the one check. False is the rollback.
+    "game_one_check_canon_judge": True,
     # ORW-1249 go-live (the C.2 verdict passed 2026-12-06): the rules of the one check that ACT (a finding: one rewrite, else the plain line), and the only rules
     # the verdict scores (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule is count-only and the screen it would replace keeps running.
     # Naming a rule here promotes it; an empty list lets nothing act. `role-claim` is never promoted while the judge is on.
