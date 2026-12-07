@@ -3,7 +3,6 @@ import type { EntityId } from "../domain/ids";
 import type { Room } from "../domain/house";
 import type { PhysicalCharacteristics } from "../domain/physicalCharacteristics";
 import type { VoiceProfile } from "../domain/voiceProfile";
-import type { ExchangeAccounting } from "../engine/producerRead";
 import type { Receipt } from "../engine/receipts";
 import type { PullQuoteWeek } from "../engine/pullQuoteReel";
 import type { StructuralMilestone } from "../engine/daySchedule";
@@ -706,14 +705,6 @@ export interface GameStateView {
   blocPacts?: Array<{ target: NamedRef; with: NamedRef[] }>;
   /** ORW-930 (moment prompt only, the new week's HOH competition and nominations): the player's own deals whose week-long term ran out at the week roll, with a houseguest still in the house and nothing new between the two yet. */
   dealsClosed?: Array<{ with: NamedRef; kind: string }>;
-  /**
-   * #1792 — Producer Read: Vault-free post-scene exchange-accounting string,
-   * delivered ONCE in the moment prompt immediately following a substantive
-   * recordInteraction. Absent when no exchange is pending (flag OFF ⇒ byte-identical).
-   * Vault-free by construction — boolean accounting + open-set summary strings only,
-   * never numbers or hidden state.
-   */
-  producerRead?: string;
   /** Portrait prompts returned at season start (0051) — present only on the createCharacter response. The FE calls the image API with these and stores the results. */
   portraitPrompts?: PortraitPromptEntry[];
   /**

@@ -1,5 +1,7 @@
 # 0137 - The Producer Read
 
+> **Retired and removed (ORW-1330 / TC-7.6, 2026-12-07).** The per-turn THE EXCHANGE line, its code, its flag `ORWELL_PRODUCER_READ` and its tests are gone: no test showed the narrator using it. The text below is history.
+
 > **Retrospective note (written 2026-11-03, issue #1938).** This feature shipped flag-gated before any spec existed; this documents what was actually built from the merged code, not a forward design. Issue #1792; merged in PR #1905.
 
 ## Problem
