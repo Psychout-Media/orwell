@@ -102,7 +102,7 @@ const untilYes = async (hint: number, args: Record<string, unknown> = {}, opts: 
 };
 
 describe("ORW-727b: asking for a private word, in a played season", () => {
-  it("an accepting houseguest and the player end up alone in a private room; the scene and a deal there are witnessed by exactly the two; the others saw them leave together", async () => {
+  it("an accepting houseguest and the player end up together in a private room; the scene is witnessed by whoever is in it (someone may have walked in, ORW-1523) and the others saw the two leave together", async () => {
     // ORW-1198: BUILT, not hinted. The player asks only when every roommate is awake (so all of them can see the pair go), and a yes counts only when the houseguest then agrees to the
     // safety deal in private (11-28: on seeds 2 and 11 the first yes refused the deal on their own read and the test went red). A yes short of that and the player walks out and the same
     // season goes on. The deal's consent is the precondition; the claims are who witnessed the walk-out, the scene and the deal.
@@ -114,14 +114,16 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
     expect(roomOf(at, npc)).toBe(r.room);
     expect(isPrivateRoom(r.room as Room)).toBe(true);
     expect(["diary-room", "landing", "hoh-room"]).not.toContain(r.room);
-    expect(inRoom(at, r.room!)).toEqual([PLAYER, npc].sort());
+    // ORW-1523: nothing locks the room. The two are there; a houseguest who has walked in since is there too, and hears what is said from then on.
+    const there = inRoom(at, r.room!);
+    expect(there).toEqual(expect.arrayContaining([PLAYER, npc]));
     const left = at.engine.events.queryAll().slice(evBefore).filter((e) => /left the .* together for the/.test(String(e.content)));
     expect(left.length).toBe(1);
     expect([...left[0]!.witnessSet].sort()).toEqual([PLAYER, ...witnesses].sort()); // everyone who was in the room watched the two go
     expect(left[0]!.hidden).toBe(false);
     await at.call("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, ...witnesses], content: "a quiet word about the week" });
     const scene = at.engine.events.queryAll().filter((e) => e.content === "a quiet word about the week");
-    expect([...scene[0]!.witnessSet].sort()).toEqual([PLAYER, npc].sort());
+    expect([...scene[0]!.witnessSet].sort()).toEqual(there.filter((id) => id === PLAYER || id === npc || witnesses.includes(id)).sort()); // those named who are actually there, never one left behind
     expect(deal!.id, "the deal formed in private").toBeTruthy();
     const dealEvents = at.engine.events.queryAll().slice(evBefore).filter((e) => e.type === "deal" && e.witnessSet.includes(npc));
     expect(dealEvents.length).toBeGreaterThan(0);
@@ -174,7 +176,7 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
     expect(r.room).toBe("kitchen"); expect(roomOf(at, npc)).toBe("kitchen"); expect(roomOf(at, PLAYER)).toBe(from);
   }, 120_000);
 
-  it("in a private room nobody else comes in while the hold lasts, the held houseguest does not leave, a narrated move cannot break it, and nobody steps in on the private word", async () => {
+  it("while the hold lasts the held houseguest does not leave and a narrated move cannot take them, and no approach is raised on the private word (others may walk in, ORW-1523)", async () => {
     for (const seed of [11]) {
       const { yes: { at, npc, r } } = await untilYes(seed);
       let checked = 0;
@@ -183,19 +185,17 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
         await at.call("noteMessage", { messageId: `p-${i}` });
         if (!at.sess.live.talkHold) break;
         checked++;
-        expect(inRoom(at, r.room!), `seed ${seed}: only the two`).toEqual([PLAYER, npc].sort());
+        expect(roomOf(at, npc), `seed ${seed}: the partner stays`).toBe(r.room);
         expect(((await at.call("moveHouseguest", { id: npc, room: "kitchen" })) as { status: string }).status).toBe("illegal");
-        const other = (at.sess.livingIds() as string[]).find((x) => x !== PLAYER && x !== npc)!;
-        expect(((await at.call("moveHouseguest", { id: other, room: r.room! })) as { status: string }).status).toBe("illegal");
         expect(at.sess.desireApproach((at.sess.livingIds() as string[]).filter((x) => x !== PLAYER)), "nobody steps in on a private word (the engine's own approach read)").toBeNull();
       }
       expect(checked, `seed ${seed}: the hold lasted some messages`).toBeGreaterThan(0);
     }
   }, 300_000);
 
-  // ORW-836 (found under ORW-812): the picker chooses an EMPTY private room, and it is closed from the moment the two arrive, on every seed (the player's walk persists, and the movement tick that runs
+  // ORW-836 (found under ORW-812): the picker chooses an EMPTY private room, and only the two are there the moment they arrive, on every seed (the player's walk persists, and the movement tick that runs
   // inside that persist used to seat others in the room because the hold was written after the walk).
-  it("real path: the private room holds only the two from the moment they arrive, on seeds 3, 5 and 11", async () => {
+  it("real path: the private room holds only the two at the moment they arrive, on seeds 3, 5 and 11", async () => {
     for (const seed of [3, 5, 11]) {
       const { yes: { at, npc, r } } = await untilYes(seed);
       expect(inRoom(at, r.room!), `seed ${seed}: only the two, the moment they arrive`).toEqual([PLAYER, npc].sort());

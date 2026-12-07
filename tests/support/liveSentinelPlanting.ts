@@ -183,6 +183,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "confide": return { npcId: npc(1) };
     case "callInFavor": return { npcId: npc(1) };
     case "askToTalkAlone": return { npcId: npc(1) }; // ORW-727b: an outcome and a room only
+    case "askForPrivacy": return {}; // ORW-1523: who left and who stayed only
     case "disposePromise": return { what: "no-nominate", to: [npc(1)] }; // ORW-1294: a receipt (outcome code, kind, the names in earshot); the promise it records is the engine's own
     // 0129 slice 3: a juror id (the engine returns null while no jury exists; the per-beat sweep below asks every REAL juror).
     case "askJuror": return { jurorId: npc(1) };

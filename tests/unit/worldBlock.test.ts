@@ -140,7 +140,7 @@ describe("sleepers, wakes, production, summon, private talk", () => {
     expect(t).toContain("Woke this turn: Tal Moss.");
     expect(t).toContain("The host announces a competition: stay on the slick pole longest (must voice)");
     expect(t).toContain("Your call: Ida Vance is on the way, she waves and holds up a hand (two minutes).");
-    expect(t).toContain("Private talk with Bo Kestrel is open");
+    expect(t).toContain("Private talk with Bo Kestrel: nobody else is in earshot right now; anyone may walk in.");
   });
 
   it("the HOH-room events in view after a crown are items of the block (R2-3 data)", () => {

@@ -12,9 +12,9 @@ import {
   foldHiddenImpact, foldGenerativeConsequence, foldThirdPartyConsequence, foldPlayerReciprocal,
   NO_FATIGUE, type FatigueValence, type ValenceSource,
 } from "../../engine/consequence";
-import { rollOverhears } from "../../engine/presence";
+import { rollOverhears, surfaceOverheard } from "../../engine/presence";
 import { PRESENCE } from "../../engine/presenceConstants";
-import { isPrivateRoom, zonesSameEarshot, type Occupancy, type Room, type Zone } from "../../domain/house";
+import { areAdjacent, isPrivateRoom, zonesSameEarshot, type Occupancy, type Room, type Zone } from "../../domain/house";
 import { StaleBeatError, EngineRefusal } from "../../domain/errors";
 import { IMAGE_BUDGET } from "../../engine/imageConstants";
 import { computeExchangeAccounting, type ExchangeAccounting } from "../../engine/producerRead";
@@ -85,7 +85,7 @@ export class EngineCommandsAdapter implements EngineCommands {
    * build (back-compatible). Pure read-side; never a new rng draw, so calibration is untouched.
    */
   private zoneProvider?: (id: EntityId) => Zone | undefined;
-  private lockedRoomProvider?: () => Room | undefined;
+  private eavesdropperProvider?: () => readonly EntityId[];
   /** ORW-1167: true while a whole-house event gathers everyone as one room (whereabouts lists them all as present); a named listener is then never dropped for a far zone. */
   private gatheredProvider?: () => boolean;
   /**
@@ -249,9 +249,9 @@ export class EngineCommandsAdapter implements EngineCommands {
   setZoneProvider(fn: (id: EntityId) => Zone | undefined): void {
     this.zoneProvider = fn;
   }
-  /** World first S5 (TC-2.7): wire the reader of the room of a granted private talk (undefined unless the turn opted in), so nothing is overheard from it. */
-  setLockedRoomProvider(fn: () => Room | undefined): void {
-    this.lockedRoomProvider = fn;
+  /** ORW-1523: wire the reader of the houseguests listening from near a private talk (nobody unless one is going on). */
+  setEavesdropperProvider(fn: () => readonly EntityId[]): void {
+    this.eavesdropperProvider = fn;
   }
   /** ORW-1167: wire the whole-house-event reader (see `gatheredProvider`). */
   setGatheredProvider(fn: () => boolean): void {
@@ -466,7 +466,7 @@ export class EngineCommandsAdapter implements EngineCommands {
     // an NPC overhearing the player's conversation, exactly as the player overhears NPCs. Gated,
     // recorded, traceable (`overheard:<eventId>`), partial and lower-confidence.
     if (occupancy && room && !foldedOnto) {
-      rollOverhears({
+      const heardBy = rollOverhears({
         eventId, room, content: req.content, participants: witnessSet,
         occupancy: upOccupancy ?? occupancy, knowledge: this.knowledge, rng: this.rng,
         // 0077: a scene behind a closed door is harder to overhear. Player channel only — its own
@@ -478,8 +478,13 @@ export class EngineCommandsAdapter implements EngineCommands {
         // set above); far zone = nothing. Zone reads are the live zone provider; unwired ⇒ no zoned
         // listeners ⇒ byte-identical to the pre-ruling adjacent-room-only overhear path.
         sceneZone, zoneOf: this.zoneProvider,
-        ...(this.lockedRoomProvider?.() !== undefined ? { lockedRoom: this.lockedRoomProvider() } : {}), // S5 (TC-2.7): a private talk the game granted is heard by nobody
       });
+      // ORW-1523: the one who only seemed to give the talk some room hears a piece of every scene while still near (no draw: they are trying to).
+      for (const who of this.eavesdropperProvider?.() ?? []) {
+        const where = (upOccupancy ?? occupancy).get(who);
+        if (witnessSet.includes(who) || heardBy.includes(who) || where === undefined || (where !== room && !areAdjacent(where, room))) continue;
+        surfaceOverheard(who, { eventId, content: req.content, knowledge: this.knowledge });
+      }
     }
     // Consequence (0023): the initiator's action moves how the OTHERS feel about them — a real,
     // recorded, HIDDEN shift (the engine owns the magnitude; the player never sees the numbers).

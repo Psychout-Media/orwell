@@ -442,13 +442,7 @@ export function rollOverhears(deps: {
   /** ORW-579: what a listener could actually hear (built from the act, never from the engine's motive label). When given, it IS the fragment (a prefix of the line cut before the label); absent = the player's own words, sliced as before. */
   heard?: string;
   zoneOf?: (id: EntityId) => Zone | undefined;
-  /**
-   * World first S5 (TC-2.7, OPT-IN): the room of a private talk the game granted. A scene in it is heard by nobody - no listener, no gate draw, no overheard item. ABSENT => the listener set and every draw are
-   * BYTE-IDENTICAL to before (only an opted-in turn passes it).
-   */
-  lockedRoom?: Room;
 }): EntityId[] {
-  if (deps.lockedRoom !== undefined && deps.room === deps.lockedRoom) return [];
   const listeners: EntityId[] = [];
   for (const [id, where] of deps.occupancy) {
     if (deps.participants.includes(id)) continue; // you can't overhear your own scene
@@ -464,14 +458,19 @@ export function rollOverhears(deps: {
   // (a closed-door scene is quieter). `muffle ?? 1` ⇒ no caller ⇒ the original `overhearProb`.
   if (deps.rng.next() >= PRESENCE.overhearProb * (deps.muffle ?? 1)) return []; // gated per scene, never guaranteed
   const who = listeners.includes(PLAYER) ? PLAYER : listeners[deps.rng.int(listeners.length)]!;
-  // Partial by DESIGN and by construction: the overhearer catches a strict fragment (never the
-  // whole line), so a hidden scene's full content can never reach anyone verbatim through a wall —
-  // the orchestrator's vault-leak checkpoint (a full-content substring sweep) stays strict and green.
+  surfaceOverheard(who, deps);
+  return [who];
+}
+
+/**
+ * The one overheard item. Partial by DESIGN and by construction: the overhearer catches a strict fragment (never the whole line), so a hidden scene's full content can never reach anyone verbatim through a wall —
+ * the orchestrator's vault-leak checkpoint (a full-content substring sweep) stays strict and green. Draws nothing (ORW-1523: also used for the houseguest who stays by the door of a private talk).
+ */
+export function surfaceOverheard(who: EntityId, deps: { eventId: string; content: string; heard?: string; knowledge: KnowledgeService }): void {
   const caught = deps.heard ?? deps.content.slice(0, Math.max(1, Math.floor(deps.content.length * PRESENCE.overhearFraction)));
   deps.knowledge.surfaceInformationTo(
     who,
     { content: `(overheard, muffled) ${caught}…`, confidence: PRESENCE.overhearConfidence },
     `overheard:${deps.eventId}`,
   );
-  return [who];
 }

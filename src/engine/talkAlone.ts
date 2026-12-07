@@ -2,7 +2,7 @@ import { HOUSE_ADJACENCY, isPrivateRoom, type Room } from "../domain/house";
 import { dealWillingness, type DealConsentInputs } from "./dealConsent";
 import { DEAL_CONSENT } from "./dealConsentConstants";
 
-/** ORW-1262 (TC-0.3): the private-talk lock below is the rule of ADR 0023 amendment 3 (K2): nobody else enters or overhears a granted private talk until it ends; the partner may still leave with a visible exit on their own reason or a production call. Ryne's yes or no to K2 is still to be recorded on ORW-1169. */
+/** ORW-1262 (TC-0.3): ADR 0023 amendment 3 (a lock on a granted private talk) was REJECTED by Ryne (2026-12-06, "Rulings since acceptance"): there is no lock. The partner stays for the talk; anyone else may walk in and may be asked for privacy (`talkWalkIn.ts`, ORW-1523). */
 /**
  * ORW-727b: the player asks a houseguest for a private word ("let's talk alone", "meet me in the storage room"), or to come over ("come here", "come find me"). The model maps the player's words to ONE lever
  * (`askToTalkAlone`); nothing here parses text. Pure: room choice and the houseguest's answer; the adapter reads the bond, places both, holds the houseguest and records who saw them go.
@@ -16,7 +16,7 @@ export const TALK_ALONE = {
   askRarity: 0.12,
   /** A houseguest's own ask for a private word stands this many in-game hours before it lapses. */
   askHours: 4,
-  /** ORW-1169: a talk the player has with exactly one houseguest alone in a room (a recorded scene) locks the two for this many in-game hours; each recorded scene with the same partner renews it, the player leaving the room ends it. */
+  /** ORW-1169: a talk the player has with exactly one houseguest alone in a room (a recorded scene) holds that partner for this many in-game hours; each recorded scene with the same partner renews it, the player leaving the room ends it. */
   sceneHours: 1,
 } as const;
 

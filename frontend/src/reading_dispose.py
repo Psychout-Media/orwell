@@ -17,7 +17,7 @@ from typing import Any, Optional
 logger = logging.getLogger("orwell.reading_dispose")
 
 #: Kinds that carry no engine act: talk, ask, pitch, promise... never block ownership of a message that also holds a plain act, never commit anything here.
-_NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "listen-in", "interrupt", "advance", "other"})
+_NO_ACT = frozenset({"talk", "ask", "pitch", "promise", "ask-privacy", "listen-in", "interrupt", "advance", "other"})
 
 
 #: ORW-1294: owners whose CURRENT message had a promise the reading proposed and the engine disposed (recorded or refused). While set, the promise belts and the plan-commit pledge stand down for that message,
@@ -75,6 +75,28 @@ async def dispose_promises(proposals: Any, *, user: Optional[str], text: str, ro
         except Exception:  # failsoft-ok: the recorder itself is down
             logger.warning("[reading-dispose] promise failed (fail-soft): %s", type(exc).__name__)
     return n
+
+
+async def dispose_privacy(proposals: Any, *, user: Optional[str], text: Any, client_msg_id: Optional[str] = None, engine: Any = None) -> bool:
+    """ORW-1523: the player asked whoever walked in for some privacy. The engine asks them (each decides by who they are) and the narrator is told who left and who stayed. True when the engine answered."""
+    asks = [p for p in (proposals if isinstance(proposals, list) else []) if isinstance(p, dict) and p.get("kind") == "ask-privacy"]
+    if not asks:
+        return False
+    ids = list(dict.fromkeys(i for p in asks for i in ((p.get("targets") or {}).get("ids") or []) if isinstance(i, str)))
+    res = await engine.ask_for_privacy(ids or None, idempotency_key=(f"privacy:{client_msg_id}" if client_msg_id else None), user=user)
+    answers = [a for a in (res.get("answers") or []) if isinstance(a, dict)] if isinstance(res, dict) and res.get("outcome") == "asked" else []
+    if not answers:
+        return False
+    notes = [f"The player asked {a.get('name')} for some privacy and the game's answer is: {a.get('name')} " + ("STEPPED OUT. Voice them going, in their own manner." if a.get("left") else "STAYED. Voice them staying on, in their own manner; they can hear what is said.") for a in answers]
+    from src import act_first as af
+    af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [("askForPrivacy", {"npcIds": [a.get("id") for a in answers]}, True)], "pending": [], "blocked": [], "notes": notes})
+    af.put_commit_memo(user or "default", client_msg_id, notes)
+    try:
+        from src import orwell_sync_ledger as _led
+        _led.note_counter(user, "reading-disposed", 1)
+    except Exception:  # failsoft-ok: telemetry only
+        pass
+    return True
 
 
 #: ORW-1300: speech that may ride along with a walk with someone.
@@ -369,6 +391,8 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
             places = open_place(res.get("proposals"))
             if places:
                 return await _ask_which_place(places, proposals=res["proposals"], roster=roster, wa=wa, text=text, user=user, client_msg_id=client_msg_id, previous_reply=previous_reply, engine=engine)
+            if acts == [] and await dispose_privacy(res.get("proposals") or [], user=user, text=text, client_msg_id=client_msg_id, engine=engine):
+                return True  # ORW-1523: asking for privacy moves nobody of the player's; no old move slot reads these words
             pitch = pitch_from(res.get("proposals") or [], roster=roster)
             if pitch is not None:
                 pst = await engine.game_status(user=user)

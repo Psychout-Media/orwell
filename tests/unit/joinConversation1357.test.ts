@@ -19,9 +19,8 @@ describe("ORW-1357 the decision (pure)", () => {
     expect(d).toMatchObject({ moved: "player", zone: "workout", who: "x" });
     expect(d.seats).toEqual([{ id: "me", zone: "workout" }]);
   });
-  it("A: refused when X is asleep or in a locked private talk, nothing moves", () => {
+  it("A: refused when X is asleep, nothing moves", () => {
     expect(decideZoneJoin(base({ occupants: [oc("x", "workout", true)], approach: "x" }), "me")).toMatchObject({ moved: "none", refused: "asleep", who: "x", seats: [] });
-    expect(decideZoneJoin(base({ occupants: [oc("x", "workout"), oc("jo", "poolside")], approach: "x", privateWith: "jo" }), "me")).toMatchObject({ moved: "none", refused: "private-talk", seats: [] });
   });
   it("B: with an awake houseguest at the player's end, a called or addressed X comes (the review's H1 case: the player stays with Jo)", () => {
     const occ = [oc("jo", "poolside"), oc("wren", "workout"), oc("kai", "workout")];
@@ -36,9 +35,9 @@ describe("ORW-1357 the decision (pure)", () => {
     // a sleeper beside X does not make a group
     expect(decideZoneJoin(base({ occupants: [oc("x", "patio"), oc("z", "patio", true)], addressed: "x" }), "me").moved).toBe("houseguest");
   });
-  it("B: an asleep or locked X moves nothing; X already with the player moves nothing", () => {
+  it("B: an asleep X moves nothing; X already with the player moves nothing", () => {
     expect(decideZoneJoin(base({ occupants: [oc("x", "patio", true)], addressed: "x" }), "me")).toMatchObject({ moved: "none", refused: "asleep" });
-    expect(decideZoneJoin(base({ occupants: [oc("x", "patio"), oc("jo", "poolside")], callOver: ["x"], privateWith: "jo" }), "me")).toMatchObject({ moved: "none", refused: "private-talk" });
+    expect(decideZoneJoin(base({ occupants: [oc("x", "patio"), oc("jo", "poolside")], callOver: ["x"] }), "me"), "ORW-1523: a talk at the player's end refuses nobody").toMatchObject({ moved: "houseguest", who: "x" });
     expect(decideZoneJoin(base({ occupants: [oc("x", "poolside"), oc("y", "workout")], addressed: "x" }), "me").moved).toBe("none");
   });
   it("B: with several named, the first named decides; the address is evaluated first and a call-over applies to its own object (the review's second-pass case)", () => {
@@ -114,13 +113,13 @@ describe("ORW-1357 joinConversation on the engine", () => {
     }
   });
 
-  it("A refused: an approach to a houseguest in a locked private talk with someone else moves nothing", () => {
+  it("ORW-1523: a private talk with someone else locks nothing: the player's approach still takes them over", () => {
     const { s, h, p, names } = yard({ P: "poolside", H1: "poolside", H2: "workout" });
     p.live.playedGame = true;
     p.live.talkHold = { npc: h[0]!, room: "backyard", until: 1e9, private: true };
     const r = s.joinConversation({ messageId: "m3", text: `go to ${names[1]!.split(" ")[0]}` });
-    expect(r).toMatchObject({ moved: "none", zone: "poolside", refused: "private-talk" });
-    expect(p.presenceZone!.get(PLAYER)).toBe("poolside");
+    expect(r).toMatchObject({ moved: "player", zone: "workout" });
+    expect(p.presenceZone!.get(PLAYER)).toBe("workout");
   });
 
   it("D: no one at the player's end: last partners' zone, else the fullest; a partner who left the room is ignored", () => {
