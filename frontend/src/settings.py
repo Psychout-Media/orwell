@@ -75,13 +75,6 @@ DEFAULT_SETTINGS = {
     "act_first_enabled": True,
     # ORW-1011 C3: commit scene records and planned houseguest moves from a pre-reply plan (the belts stay as the fallback). ON by default (ORW-1242); the env flag ORWELL_COMMIT_FROM_PLAN=0 turns it off.
     "commit_from_plan_enabled": True,
-    # #1782 — the veto-ceremony DECIDE→COMMIT→VOICE micro-call pipeline.
-    # OFF by default; this is the runtime KILL-SWITCH so the pipeline can be disabled
-    # without a redeploy. OFF ⇒ the veto-ceremony handler runs exactly as today (no
-    # DECIDE micro-call dispatched), falling through to the existing NPC-veto-resolve
-    # or player-pending path, with zero behavior change.
-    # ships-off: ORW-1527 not built (#1782 placeholder: nothing reads this key); delete it or build the pipeline.
-    "act_commit_voice_veto_ceremony": False,
     # #764 - the animated background SOURCE behind the (pre-auth) login glass panel.
     # Cosmetic-only enum; the login page reads it via the PUBLIC GET
     # /api/auth/login-background. One of: gradient (default) | photo | particles | bundled.
