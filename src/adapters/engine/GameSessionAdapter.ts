@@ -437,7 +437,7 @@ import type { CastGenesisProposal, SeasonBrief, GenesisContext } from "../../eng
 import { surfaceSeededTies } from "../../engine/seededTieSurfacing";
 import type { SurfacedTie } from "../../engine/seededTieSurfacing";
 import { overhearTieReveal } from "../../engine/tieReveal";
-import { HEARD_TONES, SOUND, TONE_BRIEF, isHeardTone, validSoundLine, type HeardScene, type SoundBank } from "../../engine/overheardSound";
+import { HEARD_TONES, SOUND, TONE_BRIEF, isHeardTone, overheardGist, validSoundLine, type HeardScene, type SoundBank } from "../../engine/overheardSound";
 import { heardTone } from "../../engine/houseLife";
 import type { TieRevealEvent } from "../../engine/tieReveal";
 import { TIE_REVEAL } from "../../engine/tieRevealConstants";
@@ -5167,7 +5167,7 @@ export class GameSessionAdapter implements GameSession {
    */
   private playerKnowledgeReader?: () => ReadonlyArray<{
     id: string; content: string; subject?: EntityId; factId?: string; pathway?: string;
-    distortion?: number; confidence?: number; hops?: number; sounded?: string;
+    distortion?: number; confidence?: number; hops?: number; sounded?: string; gist?: string;
   }>;
   /**
    * 0093/0099 — surface a fact INTO another houseguest's (or the house's) knowledge through the in-game
@@ -26793,6 +26793,12 @@ export class GameSessionAdapter implements GameSession {
     return lines?.[hashSeed(`${this.gameSeed ?? ""}:overheard-sound:${e.id}`) % lines.length];
   }
 
+  /** ORW-1526: what carries from that scene (see `overheardGist`): the speaker's public voice and a closed-door room decide how much. */
+  overheardGist(e: HeardScene & { id: string }, room: Room): string | undefined {
+    const voice = this.house?.npcs.find((n) => n.id === e.initiator)?.character.voice;
+    return overheardGist(e, { seed: this.gameSeed ?? "", voice, muffled: isPrivateRoom(room) });
+  }
+
   /** How many recorded witnessed events ground a server-initiated lifecycle beat (B62). */
   private static readonly STORY_FACT_EVENTS = 8;
 
@@ -26847,8 +26853,8 @@ export class GameSessionAdapter implements GameSession {
       .filter((f) => f.pathway !== NO_NPC_PATHWAY)
       .slice(-GameSessionAdapter.SURFACED_FACTS_WINDOW)
       .map((f) => drift
-        ? { content: this.humanize(f.content), hops: f.hops, sounded: f.sounded }
-        : { content: this.humanize(f.content), sounded: f.sounded });
+        ? { content: this.humanize(f.content), hops: f.hops, sounded: f.sounded, gist: f.gist && this.humanize(f.gist) }
+        : { content: this.humanize(f.content), sounded: f.sounded, gist: f.gist && this.humanize(f.gist) });
     return renderSurfacedFacts(facts);
   }
 

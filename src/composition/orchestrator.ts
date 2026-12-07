@@ -991,6 +991,7 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
       rollOverhears({
         eventId: s.event.id, room, content: s.event.content, participants: s.event.witnessSet, heard: overheardLine(s.event), // ORW-579
         sounded: sandbox.session.overheardSound(s.event), // ORW-1526
+        gist: sandbox.session.overheardGist(s.event, room), // ORW-1526
         occupancy, knowledge: sandbox.engine.knowledge, rng,
       });
     }
