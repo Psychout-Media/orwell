@@ -213,3 +213,22 @@ def test_a_frame_the_board_denies_is_a_finding(text, kind):
 def test_a_cue_near_a_name_is_not_a_claim_about_that_name(text):
     live = dict(LIVE, hohName="Bo Lane", nomNames=["Cy Moss", "Dee Park"], vetoHolderName="Eli Stone")
     assert sc.contradictions(text, live) == []
+
+
+_HOH_RUNNING = {"week": 3, "phase": "hoh", "hohName": None, "nomNames": [], "vetoHolderName": None, "evictedNames": ["Cy Moss"], "activeNames": ["Ana Reed", "Bo Lane", "Eli Stone"], "playerName": "Wren Alder"}
+
+
+@pytest.mark.parametrize("text", [
+    "\"Bo Lane is winning this,\" Eli Stone guesses.", "Eli Stone hopes Bo Lane wins HOH.", "I think Bo Lane wins HOH.", "Maybe Bo Lane wins HOH, Eli Stone thinks.",  # a guess or a hope
+    "Has Bo Lane won HOH?", "Is Bo Lane the new Head of Household?", "Who wins HOH, Bo Lane or Ana Reed?",  # a question
+    "Bo Lane won HOH last week.", "Bo Lane was HOH last week.", "Back in week one, Ana Reed sat on the block and survived.", "Two weeks ago Ana Reed won the veto.", "Bo Lane, the outgoing HOH, cannot play.",  # looking back
+])
+def test_a_guess_a_question_or_a_look_back_during_a_running_competition_is_left_alone(text):
+    from routes import chat_helpers as ch
+    assert ch.scene_break_verdict(text, None, dict(_HOH_RUNNING)) == []
+
+
+def test_the_narrator_naming_a_winner_early_is_still_a_finding():
+    from routes import chat_helpers as ch
+    for text in ("Bo Lane wins HOH!", "Bo Lane is the new Head of Household."):
+        assert ch.scene_break_verdict(text, None, dict(_HOH_RUNNING)), text
