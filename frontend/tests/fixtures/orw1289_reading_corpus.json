@@ -76,7 +76,7 @@
    "roles": [],
    "acts": [
     {
-     "kind": "other"
+     "kind": "advance"
     }
    ]
   },
@@ -1562,7 +1562,7 @@
    "roles": [],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "advance"
     }
    ]
   },
@@ -1852,7 +1852,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "advance"
     }
    ]
   },
