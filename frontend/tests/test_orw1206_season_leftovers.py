@@ -218,7 +218,7 @@ def test_a_settle_that_names_a_former_houseguest_is_dropped_not_requeued(_ledger
 def test_every_guarded_write_has_a_text_reader():
     from src import orwell_roster_guard as rg
     for m in rg.GUARDED:
-        assert rg._texts(m, {"content": "x", "text": "x", "fact": {"content": "x"}}) == ["x"], m
+        assert rg._texts(m, {"content": "x", "text": "x", "fact": {"content": "x"}, "lines": ["x"]}) == ["x"], m
 
 
 # ── (c) portraits ───────────────────────────────────────────────────────────────────────────────

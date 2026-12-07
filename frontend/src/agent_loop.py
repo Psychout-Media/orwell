@@ -2283,6 +2283,12 @@ def _player_means_bed_now(text, user=None) -> bool:
     return bool(_BED_FOLLOWUP_RE.search(re.sub(r"\(\([^)]*\)\)", " ", text, flags=re.DOTALL)))
 
 
+def _woke_before_the_house(status) -> bool:
+    """ORW-1546 - up before the house's wake-up call: the clock's band reads morning, but going back to bed is open (the engine takes `turnIn` there and sleeps to the call)."""
+    return (isinstance(status, dict) and status.get("earlyMorning") is True
+            and str(status.get("timeOfDay") or "").strip().lower() == "morning")
+
+
 def _bedtime_board_allows(status) -> bool:
     """ORW-310 — the board lets the player turn in: a started game, the clock running and in a deep-night
     band, and NO open player pending. (After a turnIn the clock reads morning, so 'already asleep' is the
@@ -2290,7 +2296,7 @@ def _bedtime_board_allows(status) -> bool:
     if not isinstance(status, dict):
         return False
     tod = str(status.get("timeOfDay") or "").strip().lower()
-    if tod not in _BEDTIME_FORCE_TIMES:
+    if tod not in _BEDTIME_FORCE_TIMES and not _woke_before_the_house(status):
         return False
     if status.get("started") is False or status.get("finished") or status.get("seasonOver"):
         return False
@@ -2335,7 +2341,7 @@ def _bedtime_held_note(turn_tool_names, *, player_text, status, user=None):
     if not isinstance(status, dict):
         return None
     tod = str(status.get("timeOfDay") or "").strip().lower()
-    if tod not in _BEDTIME_HELD_TIMES:
+    if tod not in _BEDTIME_HELD_TIMES or _woke_before_the_house(status):
         return None
     if status.get("started") is False or status.get("finished") or status.get("seasonOver"):
         return None
@@ -2353,7 +2359,7 @@ def _bedtime_blocked_note(status) -> Optional[str]:
     if not isinstance(status, dict) or status.get("started") is False:
         return None
     tod = str(status.get("timeOfDay") or "").strip().lower()
-    if tod not in _BEDTIME_FORCE_TIMES or _bedtime_board_allows(status):
+    if (tod not in _BEDTIME_FORCE_TIMES and not _woke_before_the_house(status)) or _bedtime_board_allows(status):
         return None
     pend = status.get("pending")
     kind = (pend.get("kind") or "").strip() if isinstance(pend, dict) else ""
@@ -5354,6 +5360,16 @@ async def _scene_check_gate(owner, ids, kind, content, consequence, present_ids,
         return None
 
 
+def _scene_extract_messages(narration, last_user, roster: str) -> list:
+    """The scene belt's extraction request. The belt sends it itself, or the turn's one recorder call carries it as its "scene" section (ORW-1317)."""
+    return [
+        {"role": "system", "content": _EXTRACTION_UNTRUSTED_FENCE + _scene_extract_instructions()},
+        {"role": "user", "content":
+            f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S MOVE:\n{(last_user or '')[:800]}\n\n"
+            f"WHAT HAPPENED:\n{(narration or '')[:1500]}\n\nJSON:"},
+    ]
+
+
 async def _auto_record_scene(narration, last_user, house, endpoint_url, model, headers, owner,
                               session_id=None, raw=None, skip_ids=None) -> bool:
     """GUARANTEE the consequence loop fires (0055). When the model narrated a player↔houseguest
@@ -5428,13 +5444,7 @@ async def _auto_record_scene(narration, last_user, house, endpoint_url, model, h
                 _failsoft_note("agent_loop:_auto_record_scene:1", _fs_exc)
                 pass
             return False
-        msgs = [
-            {"role": "system", "content":
-                _EXTRACTION_UNTRUSTED_FENCE + _scene_extract_instructions()},
-            {"role": "user", "content":
-                f"ROSTER (id = name):\n{roster}\n\nTHE PLAYER'S MOVE:\n{(last_user or '')[:800]}\n\n"
-                f"WHAT HAPPENED:\n{(narration or '')[:1500]}\n\nJSON:"},
-        ]
+        msgs = _scene_extract_messages(narration, last_user, roster)
         # A heavy REASONING model (deepseek-v*, qwen3, …) spends tokens THINKING before it emits the
         # JSON answer. With a tiny cap it burns the whole budget on reasoning and gets truncated BEFORE
         # the object — so `raw` carried no parseable JSON (the `len=0` auto-record failure that left
@@ -6950,11 +6960,19 @@ def _secret_call_refusal(tool_type: str, result):
     return None
 
 
+def _reading_decided(owner, tool: str, ids) -> bool:
+    """ORW-1541: the reading already put this very act of the current message to the engine, so no back-fill folds it again. False with the reading off."""
+    from src import reading_accusations
+    return reading_accusations.decided(owner, tool, ids) is not None
+
+
 async def _auto_alliance(narration, last_user, house, endpoint_url, model, headers, owner, applied_out=None, refused=None, prior=None) -> bool:
     """Record an alliance the player agreed to aloud but the model never joined/formed (ORW-780). True only when the
     engine APPLIED a membership (success-gated telemetry); a refusal, an ambiguous scene or any hiccup is a no-op.
     `applied_out` receives one entry per applied membership. `refused` (ORW-793) is what the ENGINE already refused the model this turn
     ({"join": {pitch ids}, "form": [frozenset of ids]}): a refused pitch or a group that asks nothing the engine has not already declined is never re-proposed."""
+    if _reading_decided(owner, "formAlliance", []):
+        return False  # ORW-1541: the reading already put this message's alliance to the engine
     refused_join = set((refused or {}).get("join") or ())
     refused_forms = list((refused or {}).get("form") or ())
     try:
@@ -7308,6 +7326,8 @@ async def _auto_confide(narration, last_user, house, endpoint_url, model, header
         # `{disclosed:false}` is a perfectly good (and common) result — we only guarantee the lever FIRES.
         # A10 / #591 / R1c: one stable at-most-once key threads through every attempt (retry + deferred
         # queue reuse kwargs) — the engine dedups by it (#1305), so the bond fold can never double-apply.
+        if _reading_decided(owner, "confide", [npc_id]):
+            return False  # ORW-1541: already in the game from the reading
         from routes import chat_helpers as _ch_idem
         res = await _backfill_with_cas(owner, _oe.confide, npc_id, user=owner, defer_fold=True,
                                        idempotency_key=_ch_idem._mint_idempotency_key())
@@ -7479,6 +7499,8 @@ async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, 
         # bearing action (mandate #4). A10 / #591 / R1c: one stable at-most-once key threads through
         # every attempt (retry + deferred queue reuse kwargs) — the engine dedups by it (#1305), so the
         # standing fold / spent secret can never double-apply.
+        if _reading_decided(owner, "exposeSecret", [fact_id]):
+            return False  # ORW-1541: already in the game from the reading
         from routes import chat_helpers as _ch_idem
         res = await _backfill_with_cas(owner, _oe.expose_secret, fact_id=fact_id, user=owner,
                                        defer_fold=True,
@@ -7590,6 +7612,8 @@ async def _auto_trade_secret(narration, last_user, house, endpoint_url, model, h
         # consequence-bearing action (mandate #4). A10 / #591 / R1c: one stable at-most-once key threads
         # through every attempt (retry + deferred queue reuse kwargs) — the engine dedups by it (#1305),
         # so the recipient fold / trade cap can never double-apply.
+        if _reading_decided(owner, "tradeSecret", [to_npc_id]):
+            return False  # ORW-1541: already in the game from the reading
         from routes import chat_helpers as _ch_idem
         res = await _backfill_with_cas(owner, _oe.trade_secret, to_npc_id, fact_id=fact_id,
                                        ask_kind=ask_kind, user=owner, defer_fold=True,
@@ -8170,6 +8194,18 @@ def _oc_time_in_narration(part: str) -> bool:
         return False
 
 
+def _oc_speech_owns(part: str, states) -> bool:
+    """ORW-1530: the sentence's clock talk is inside quoted speech only, and the live `speech-clock` rule judges speech. False on any error: today's screen stands."""
+    try:
+        from src.one_check_rules.speech_clock import owns_speech
+        from src.predisplay_check import _outside_quotes
+        narration = _outside_quotes(part, False)
+        return narration != part and not states(narration) and owns_speech()
+    except Exception as _fs_exc:  # failsoft-ok: unsure means the cut stands
+        _failsoft_note("agent_loop:_oc_speech_owns", _fs_exc)
+        return False
+
+
 def _oc_owns_predisplay() -> bool:
     """ORW-1249: True only when EVERY pre-display fact class is promoted in the check; until then the streaming withhold, redo and drop act as before."""
     try:
@@ -8311,7 +8347,7 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
             _ANN_HELD.pop(owner, None)
         try:
             # ORW-377 (zero clocks in the house): a stated clock time ("6:15", "3am", "quarter past eight") is dropped as a SENTENCE - never the scene. Closed-set only; fail-open.
-            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner) and not (oc_defer and _oc_defers("zero-clock") and _oc_time_in_narration(part)):  # ORW-1208: the casting interview has no house clock to protect; ORW-1249 S6: a promoted rule judges the narrator's own stated time
+            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner) and not (oc_defer and _oc_defers("zero-clock") and _oc_time_in_narration(part)) and not (oc_defer and _oc_speech_owns(part, chat_helpers.sentence_states_zero_clock_time)):  # ORW-1208: the casting interview has no house clock to protect; ORW-1249 S6: a promoted rule judges the narrator's own stated time
                 # ORW-1303 (TC-4.3): the pattern only NOMINATES the sentence; the engine clock answers "does the stated time contradict it?" and only a yes cuts the whole SENTENCE
                 if not await chat_helpers.screen_streamed_zero_clock(owner, part):
                     _guard_cuts.record_cut("zero-clock", part, owner)  # ORW-1208: recorded and counted, never silent
@@ -8358,7 +8394,7 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
                     _guard_cuts.record_cut("house-awake", part, owner)  # ORW-1259
                     continue
             # ORW-355: "It's 8:15 in the morning" while the engine clock reads 4:15am - DROP the false clock before emission.
-            if chat_helpers._sentence_has_in_the_clock_claim(part) and not (oc_defer and _oc_defers("clock-time")):  # ORW-1249 S6
+            if chat_helpers._sentence_has_in_the_clock_claim(part) and not (oc_defer and (_oc_defers("clock-time") or _oc_speech_owns(part, chat_helpers._sentence_has_in_the_clock_claim))):  # ORW-1249 S6, ORW-1530
                 if not await chat_helpers.screen_streamed_clock_time(owner, part):
                     _guard_cuts.record_cut("clock-claim", part, owner)  # ORW-1259
                     continue
@@ -11717,6 +11753,7 @@ async def _stream_agent_loop_impl(
     _is_lull = False
     _progressed = False
     _phase = None
+    _recorder_box: dict = {}  # ORW-1317: this turn's one recorder call (orwell_texture.OneCall) and the reply text its scene section was asked about
     _merged_scene: dict = {}  # ORW-294: the merged extraction's scene section handed to the later scene-record belt
     _turn_deal_nudges = 0  # 0039 deal back-fill: at most one belt run per finishing turn
     _turn_model_deal_partners: set = set()  # ORW-732: partners the MODEL already called makeDeal for this turn (the belt skips them)
@@ -13991,11 +14028,15 @@ async def _stream_agent_loop_impl(
                         # ORW-223 (Showrunner memory, canon ledger v1): the room texture this narration newly stated is written
                         # back as canon (engine-validated; fail-soft; flag-gated on the Show Brief). It invents nothing and
                         # touches no game state.
+                        _one = _recorder_box.get("call")
                         try:
                             from src import orwell_room_canon as _rc
-                            await _rc.after_turn(_turn_narration_visible, owner, _belt_endpoint, _belt_model, _belt_headers)
+                            await _rc.after_turn(_turn_narration_visible, owner, _belt_endpoint, _belt_model, _belt_headers, **({"llm": _one.llm("room")} if _one else {}))
                         except Exception as _rc_e:  # failsoft-ok: room-canon-hook (after_turn records its own failures RED; this guards the import and the call itself)
                             logger.debug(f"[room-canon] skipped: {_rc_e}")
+                        finally:
+                            if _one:
+                                _one.done("room")
 
                     async def _narration_use_after_turn() -> None:
                         # ORW-510 (live season memory): the visible narration is handed back to the engine, which checks it against its
@@ -14015,20 +14056,28 @@ async def _stream_agent_loop_impl(
                     async def _open_ledger_after_turn() -> None:
                         # ORW-407 (open ledger): commitments/claims made to or by the player in this narration are kept as
                         # free text (engine-validated; fail-soft; same gating as the room canon above).
+                        _one = _recorder_box.get("call")
                         try:
                             from src import orwell_open_ledger as _ol
-                            await _ol.after_turn(_turn_narration_visible, owner, _belt_endpoint, _belt_model, _belt_headers, player_message=_extract_last_user_message(messages) or "")  # ORW-586: the player's own typed words reach the extractor (T2-11)
+                            await _ol.after_turn(_turn_narration_visible, owner, _belt_endpoint, _belt_model, _belt_headers, player_message=_extract_last_user_message(messages) or "", **({"llm": _one.llm("ledger")} if _one else {}))  # ORW-586: the player's own typed words reach the extractor (T2-11)
                         except Exception as _ol_e:  # failsoft-ok: open-ledger-hook (after_turn records its own failures RED; this guards the import and the call itself)
                             logger.debug(f"[open-ledger] skipped: {_ol_e}")
+                        finally:
+                            if _one:
+                                _one.done("ledger")
 
                     async def _record_texture_after_turn() -> None:
-                        # ORW-1250 (step 5, R2): ONE extraction for the shown reply (ledger items and room canon) handed to the engine's `recordTexture` door with the message id. OFF by default (ORWELL_RECORD_TEXTURE);
-                        # the older belts above and below keep running unchanged. Fail-soft; no id, no record.
+                        # ORW-1317: a houseguest's own habits, the fourth section of the turn's one recorder call, handed to the engine's `recordTexture` door with the message id. Fail-soft; no id, no record.
+                        _one = _recorder_box.get("call")
+                        if not _one:
+                            return
                         try:
                             from src import orwell_texture as _tx
-                            await _tx.after_turn(_turn_narration_visible, owner, _belt_endpoint, _belt_model, _belt_headers, player_message=_extract_last_user_message(messages) or "")
+                            await _tx.after_turn(_turn_narration_visible, owner, _one.llm("ownLife"))
                         except Exception as _tx_e:  # failsoft-ok: record-texture-hook (after_turn records its own failures; this guards the import and the call itself)
                             logger.debug(f"[record-texture] skipped: {_tx_e}")
+                        finally:
+                            _one.done("ownLife")
 
                     async def _group_identity_after_turn() -> None:
                         # ORW-566 part c (spec 0183): when a new alliance or a close pair's habit appeared, the group's words are written in the
@@ -14083,7 +14132,7 @@ async def _stream_agent_loop_impl(
                                 _pf_jobs.append((_auto_alliance, (_turn_narration, _last_user_for_confide, _house, _belt_endpoint, _belt_model, _belt_headers, owner),
                                                  {"applied_out": [], "refused": set(_turn_alliance_refused)}))
                             if (_want_record and _touched and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN
-                                    and _merged_scene.get("narration") != cleaned_round):
+                                    and _merged_scene.get("narration") != cleaned_round and _recorder_box.get("scene") != cleaned_round):
                                 _pf_jobs.append((_auto_record_scene, (cleaned_round, _pf_user, _house, _belt_endpoint, _belt_model, _belt_headers, owner),
                                                  {"session_id": session_id, "raw": None}))
                             _pf_jobs = [j for j in _pf_jobs if j[0] in _BELT_PREFETCHABLE]
@@ -14205,6 +14254,10 @@ async def _stream_agent_loop_impl(
                             if _merged_scene.get("narration") == cleaned_round:
                                 _scene_raw = _merged_scene.get("raw")
                             _merged_scene.clear()
+                            if _scene_raw is None and _recorder_box.get("scene") == cleaned_round:  # ORW-1317: the recorder asked it; a missing or unreadable section leaves None and the belt asks itself
+                                _raw_all = await _recorder_box["call"].reply()
+                                if _last_json_object_with_key(_raw_all or "", "withIds") is not None:
+                                    _scene_raw = _raw_all
                             if await _auto_record_scene(cleaned_round, _extract_last_user_message(messages),
                                                         _house, _belt_endpoint, _belt_model, _belt_headers, owner,
                                                         session_id=session_id, raw=_scene_raw, skip_ids=_deal_folded_ids or None):
@@ -14225,6 +14278,21 @@ async def _stream_agent_loop_impl(
                         _side: list = []
                         if not (_is_ooc_aside_text(_extract_last_user_message(messages)) or _is_ooc_aside_text(_turn_narration)
                                 or _is_nondiegetic_scene_text(_turn_narration)):
+                            _recorder_box.clear()
+                            from src.settings import record_texture_enabled
+                            from src.orwell_show_brief import show_brief_enabled
+                            if record_texture_enabled() and show_brief_enabled() and _post_turn_parallel_enabled():  # ORW-1317: one model call carries every section below
+                                from src import orwell_texture as _tx
+                                _fixed: dict = {}
+                                _roster = "\n".join(f'{h.get("id")} = {h.get("name")}' for h in _house if h.get("id") and h.get("name"))
+                                _last = _extract_last_user_message(messages)
+                                if (_want_record and _roster and _turn_record_nudges < _MAX_RECORD_NUDGES_PER_TURN and _merged_scene.get("narration") != cleaned_round
+                                        and not (_is_ooc_aside_text(cleaned_round) or _is_nondiegetic_scene_text(cleaned_round) or _is_nondiegetic_scene_text(_last))
+                                        and _scene_touched_houseguest(cleaned_round, messages, [h.get("name") for h in _house])):
+                                    _fixed["scene"] = _scene_extract_messages(cleaned_round, _last, _roster)
+                                    _recorder_box["scene"] = cleaned_round
+                                _recorder_box["call"] = _tx.OneCall(("ledger", "room", "ownLife"), _fixed, _belt_endpoint, _belt_model, _belt_headers,
+                                                                    _meter_user(owner), fence=_EXTRACTION_UNTRUSTED_FENCE)
                             if _post_turn_parallel_enabled():
                                 _side = [asyncio.ensure_future(_room_canon_after_turn()),
                                          asyncio.ensure_future(_open_ledger_after_turn()),
@@ -14242,10 +14310,13 @@ async def _stream_agent_loop_impl(
                         except asyncio.CancelledError:
                             for _t in _side:  # the turn was cancelled: do not keep its helper calls running
                                 _t.cancel()
+                            if _recorder_box.get("call"):
+                                _recorder_box["call"].cancel()
                             raise
                         finally:
                             if _side:  # a belt that raised still waits for the side records, exactly as when they ran first
                                 await asyncio.gather(*_side, return_exceptions=True)
+                            _recorder_box.clear()
 
                     if _want_advance and _premiere_held_now(owner):  # ORW-1281: a held premiere arrival is the schedule's pace, not a stall
                         _want_advance = False

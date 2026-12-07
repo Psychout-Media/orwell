@@ -1802,11 +1802,6 @@ export function renderGameContext(view: GameStateView): string {
     ...presentKnowledgeLines,
     ...discretionLines,
     ...premiereLines,
-    // #1792 — Producer Read: the Vault-free post-scene exchange-accounting beat,
-    // delivered ONCE in the moment prompt immediately after a substantive interaction.
-    // Second person, economical, needles the informational imbalance — never states
-    // a hidden number or asserts a trust/threat delta (ADR 0003: facts to voice).
-    // Absent when no exchange is pending (flag OFF ⇒ byte-identical).
     ...(view.napOpen ? ["- NAP (open now): if the player naps or lies down, call nap {hours} (0.5-3 from their words, else 1). An event wakes them; if refused, voice the `why`. On waking, voice only the WHILE YOU SLEPT line."] : []),
     ...(view.houseMeeting ? [`- HOUSE MEETING (engine truth; the player is in the room and heard it): ${houseMeetingLine(view.houseMeeting)}.${view.houseMeeting.answer === undefined ? "" : " Voice the accusation and the answer as the speakers' own words; do not say whether either is true, why the caller called it, or how anyone took it."}`] : []),
     // ORW-743 (0204 part 2): ONE bit - people are talking about the player. Never what, who or how many; the player may get ahead of it in their own words, never the narrator's.
@@ -1837,7 +1832,6 @@ export function renderGameContext(view: GameStateView): string {
     ...(view.juryNews?.approach ? [`- A JUROR COMES OVER (engine truth): ${view.juryNews.approach.name} comes to find the player to talk. Play the approach; when the player answers, call askJuror with ${view.juryNews.approach.id} for what they share.`] : []),
     ...(view.juryNews?.news?.length ? [`- JURY HOUSE NEWS (engine truth; voice it briefly, as a new juror walking in with what the broadcast showed; add nothing hidden): ${view.juryNews.news.join(" ")}`] : []),
     ...(view.juryNews?.catchUp?.length ? [`- THE HOUSE SINCE YOU LEFT (public results the jurors saw on the broadcast; voice them in a few short lines, invent nothing): ${view.juryNews.catchUp.join(" | ")}`] : []),
-    ...(view.producerRead ? [`- THE EXCHANGE (voice this in second person, do NOT state numbers or edges): ${view.producerRead}`] : []),
     // ⚠️ POTENTIAL WALL LEAK (0115) — START DEBUGGING HERE. This is the ONE prompt-guided (NOT
     // structural) Diary-Room surface: DR content is deliberately fed into the GM's context here. The
     // structural walls hold everywhere else (NPC knowledge via `deriveNpcKnowledge`, NPC behavior/voice
@@ -2305,6 +2299,9 @@ export function renderStoryFacts(
   return lines.join("\n");
 }
 
+/** ORW-1330: the size cap of the WHAT YOU'VE LEARNED block. */
+export const SURFACED_FACTS_MAX_CHARS = 1500;
+
 /**
  * SOC-1/4 — the player's OWN recently-surfaced knowledge: a houseguest confiding in them, a rumor
  * that diffused all the way to them, an overheard fragment — anything that reached them through a
@@ -2317,22 +2314,17 @@ export function renderStoryFacts(
  * the block stays tight (ADR 0003 §1 — prefer removing context to adding it). `undefined` when
  * there is nothing fresh to voice (the prompt is then byte-identical to before this fix).
  */
-export function renderSurfacedFacts(facts: ReadonlyArray<{ content: string; hops?: number }>): string | undefined {
+export function renderSurfacedFacts(facts: ReadonlyArray<{ content: string; hops?: number; sounded?: string; gist?: string }>): string | undefined {
   if (facts.length === 0) return undefined;
-  const lines: string[] = [
-    "WHAT YOU'VE LEARNED (the player's own knowledge, reached through a real in-game pathway — told",
-    "  by a houseguest, overheard, or word that made its way around the house). Voice these naturally",
-    "  when the scene calls for it — the player already holds them, so never contradict or un-know",
-    "  them — but never invent extra detail beyond what's stated here:",
-  ];
-  if (facts.some((f) => (f.hops ?? 0) >= 2)) {
-    lines.push("  (Some of what you've heard has passed through multiple mouths — the gist may have shifted; take it at face value.)");
-  }
-  for (const f of facts) {
-    const prefix = (f.hops ?? 0) >= 2 ? `(${provenanceWord(f.hops!)}) ` : "";
-    lines.push(`  - ${prefix}${f.content}`);
-  }
-  return lines.join("\n");
+  // ORW-1330 (TC-7.6): a data block, no instructions. Over the size cap the OLDEST facts drop first (they stay in the knowledge store); the newest always rides.
+  const block = (kept: typeof facts): string => [
+    "WHAT YOU'VE LEARNED (the player's own knowledge, from a real in-game pathway; nothing beyond what each line states):",
+    ...(kept.some((f) => (f.hops ?? 0) >= 2) ? ["  (some of this has passed through multiple mouths; the gist may have shifted)"] : []),
+    ...kept.map((f) => `  - ${(f.hops ?? 0) >= 2 ? `(${provenanceWord(f.hops!)}) ` : ""}${f.content}${f.sounded ? ` (how it sounded: ${f.sounded})` : ""}${f.gist ? ` (what carried: ${f.gist})` : ""}`),
+  ].join("\n");
+  let kept = facts;
+  while (kept.length > 1 && block(kept).length > SURFACED_FACTS_MAX_CHARS) kept = kept.slice(1);
+  return block(kept);
 }
 
 /**

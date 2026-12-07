@@ -66,9 +66,9 @@ def test_offscreen_texture_run_pushes_on_voiced(monkeypatch):
     eng = importlib.import_module("src.orwell_engine")
 
     async def fake_skeletons(user=None):
-        return [{"eventId": "e1"}]
+        return [{"tone": "hushed"}]
 
-    async def fake_write(event_id, content, user=None):
+    async def fake_write(tone, lines, user=None):
         return {"accepted": True}
 
     monkeypatch.setattr(eng, "get_offscreen_scene_skeletons", fake_skeletons)
@@ -102,7 +102,7 @@ def test_offscreen_texture_does_not_push_when_nothing_voiced(monkeypatch):
     monkeypatch.setattr(cast, "_resolve_llm_fn", fake_resolver)
     eng = importlib.import_module("src.orwell_engine")
     monkeypatch.setattr(eng, "get_offscreen_scene_skeletons",
-                        lambda user=None: _coro([]))
+                        lambda user=None: _coro([{"tone": "hushed"}]))
     monkeypatch.setattr(eng, "record_offscreen_scene_texture",
                         lambda *a, **k: _coro({"accepted": False}))
 

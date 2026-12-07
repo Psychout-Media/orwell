@@ -10,8 +10,10 @@ import re
 import time
 from types import SimpleNamespace
 
-#: the engine disposes of these too (ORW-1291/1292/1294: deal pitches, joining an alliance, promises), so they count as game-changing beside the corpus's own committing kinds
-DISPOSED_SOCIAL = {"promise", "pitch"}
+from src import ops_run_status
+
+#: the engine disposes of these too (ORW-1291/1292/1294: deal pitches, joining an alliance, promises; ORW-1523: asking for privacy; ORW-1541: confrontations, accused ties, drawing someone out, outed and traded secrets), so they count as game-changing beside the corpus's own committing kinds
+DISPOSED_SOCIAL = {"promise", "pitch", "ask-privacy", "confront", "accuse-tie", "confide", "expose", "trade"}
 GREEK = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"]
 _FRONTEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -24,7 +26,7 @@ def _corpus():
 
 
 def paraphrase_rows() -> list:
-    """ORW-1300: ten wordings of each of eight intents (test data), labelled like the corpus plus an `intent`."""
+    """ORW-1300: ten wordings of each of fourteen intents (test data), labelled like the corpus plus an `intent`."""
     with open(os.path.join(_FRONTEND, "tests", "fixtures", "orw1300_paraphrases.json"), encoding="utf-8") as fh:
         return json.load(fh)["rows"]
 
@@ -52,10 +54,10 @@ def _harm(read: list, why: list) -> str:
 
 
 def parse_flag(text: str) -> tuple:
-    """The trigger file's contents: an optional model id and/or the words `confirm` and `baseline`. Empty = the default model, the new reading, no second read."""
+    """The trigger file's contents: an optional model id and/or the words `confirm` (or `confirm-records`: only deals and pledges) and `baseline`. Empty = the default model, the new reading, no second read."""
     tokens = (text or "").split()
-    models = [t for t in tokens if t not in ("confirm", "baseline") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
-    return (models[0] if models else None), "confirm" in tokens, "baseline" in tokens
+    models = [t for t in tokens if t not in ("confirm", "confirm-records", "baseline") and re.fullmatch(r"[A-Za-z0-9._:/-]{1,100}", t)]
+    return (models[0] if models else None), "records" if "confirm-records" in tokens else "confirm" in tokens, "baseline" in tokens
 
 
 def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> list:
@@ -92,7 +94,7 @@ def gate_pass(changing: list, wrong_commits: int, p95_ms: float) -> bool:
     return bool(total and correct / total >= 0.98 and wrong_commits <= 1 and p95_ms <= 2000)
 
 
-async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool = False, baseline: bool = False) -> dict:
+async def run(limit: int = 0, *, call=None, rows: list | None = None, model_override: str | None = None, confirm: bool | str = False, baseline: bool = False) -> dict:
     from core.database import ModelEndpoint, SessionLocal
     from src import reading_call as rc
     from src import reading_baseline, reading_confirm
@@ -129,7 +131,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None, model_over
             else:
                 r = await rc.read(row["text"], call=call, roster=roster, rooms=list(_HOUSE_ROOMS), here=row.get("here") or corpus.HERE, url=url, model=model, headers=headers, timeout_s=20.0)
             if confirm and not baseline and r["outcome"] == "read":
-                c = await reading_confirm.confirm(row["text"], r["proposals"], call=call, roster=roster, changing=rc.GAME_CHANGING, url=url, model=model, headers=headers)
+                c = await reading_confirm.confirm(row["text"], r["proposals"], call=call, roster=roster, changing=reading_confirm.RECORD_KINDS if confirm == "records" else rc.GAME_CHANGING | {"wait"}, url=url, model=model, headers=headers)
                 r = {**r, "proposals": c["proposals"]}
                 confirms[0] += c["asked"]
                 confirms[1] += c["failed"]
@@ -190,7 +192,7 @@ async def serve_ops_flag(ops_dir: str, *, call=None) -> bool:
 
 
 async def serve_paraphrase_flag(ops_dir: str, *, call=None) -> bool:
-    """ORW-1300: one trigger, both answers (280 paid calls): the labelled corpus (the bar) and the 80 paraphrases (does wording matter). Writes `reading-paraphrase-result.json`."""
+    """ORW-1300: one trigger, both answers (340 paid calls): the labelled corpus (the bar) and the 140 paraphrases (does wording matter). Writes `reading-paraphrase-result.json`."""
     async def both(model, conf, base) -> dict:
         corpus_ev = await run(0, call=call, model_override=model, confirm=conf, baseline=base)
         return {"pass": bool(corpus_ev.get("gatePass")), "corpus": corpus_ev, "paraphrases": await run(0, call=call, rows=paraphrase_rows(), model_override=model, confirm=conf, baseline=base)}  # `pass` is the bar, read from the corpus alone
@@ -207,6 +209,7 @@ async def _serve(ops_dir: str, flag_name: str, result_name: str, work) -> bool:
         os.remove(flag)  # consumed first: one request, one run
     except OSError:
         return False
+    ops_run_status.started(ops_dir, result_name)
     try:
         ev = await work(model, conf, base)
     except Exception as e:  # failsoft-ok: the reason (class only) is the result
@@ -225,6 +228,8 @@ async def _serve(ops_dir: str, flag_name: str, result_name: str, work) -> bool:
 async def watch_ops_flag(interval_s: float = 5.0) -> None:
     """Startup task: poll for the request flag for the life of the app."""
     from routes.admin_update_routes import _ops_dir
+    for name in (RESULT_FILE, PARAPHRASE_RESULT):
+        ops_run_status.mark_interrupted(_ops_dir(), name)
     while True:
         try:
             await serve_ops_flag(_ops_dir())

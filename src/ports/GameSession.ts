@@ -3,7 +3,6 @@ import type { EntityId } from "../domain/ids";
 import type { Room } from "../domain/house";
 import type { PhysicalCharacteristics } from "../domain/physicalCharacteristics";
 import type { VoiceProfile } from "../domain/voiceProfile";
-import type { ExchangeAccounting } from "../engine/producerRead";
 import type { Receipt } from "../engine/receipts";
 import type { PullQuoteWeek } from "../engine/pullQuoteReel";
 import type { StructuralMilestone } from "../engine/daySchedule";
@@ -706,14 +705,6 @@ export interface GameStateView {
   blocPacts?: Array<{ target: NamedRef; with: NamedRef[] }>;
   /** ORW-930 (moment prompt only, the new week's HOH competition and nominations): the player's own deals whose week-long term ran out at the week roll, with a houseguest still in the house and nothing new between the two yet. */
   dealsClosed?: Array<{ with: NamedRef; kind: string }>;
-  /**
-   * #1792 — Producer Read: Vault-free post-scene exchange-accounting string,
-   * delivered ONCE in the moment prompt immediately following a substantive
-   * recordInteraction. Absent when no exchange is pending (flag OFF ⇒ byte-identical).
-   * Vault-free by construction — boolean accounting + open-set summary strings only,
-   * never numbers or hidden state.
-   */
-  producerRead?: string;
   /** Portrait prompts returned at season start (0051) — present only on the createCharacter response. The FE calls the image API with these and stores the results. */
   portraitPrompts?: PortraitPromptEntry[];
   /**
@@ -1204,6 +1195,17 @@ export interface DisposePromiseReq { what: string; to: EntityId[]; subject?: Ent
 /** One person's outcome: `recorded` (a typed ledger entry now exists) or `refused` with the engine's reason. `heardBy` is who was in earshot (names, never a number). */
 export interface DisposePromiseResult { outcome: "recorded" | "refused"; reason?: "conditional" | "no-listener" | "malformed" | "not-in-play" | "duplicate"; what?: string; to: EntityId[]; heardBy: NamedRef[]; beatSeq?: number }
 
+/**
+ * ORW-1293 (TC-3.5): the player's QUESTION to a houseguest about something that matters, as the turn reading proposes it. The ENGINE decides the answer (honest, softened, cover or a lie) from what that houseguest
+ * saw or knows, and puts what they say into this message's world block. `npcId` is who is asked, `subject` who the question is about.
+ */
+export const ASK_TOPICS = ["whereabouts", "secret", "vote", "feeling", "said"] as const;
+export type AskTopic = (typeof ASK_TOPICS)[number];
+/** `subject`: whose whereabouts or business, who the feeling is about (may be the player), or whose words. A `vote` question needs none. */
+export interface DisposeAskReq { npcId: EntityId; topic: AskTopic; subject?: EntityId; expectedBeatSeq?: number; idempotencyKey?: string }
+/** A receipt only: what was said travels in the world block, never here, and nothing here says whether it was true. */
+export interface DisposeAskResult { outcome: "answered" | "refused"; reason?: "malformed" | "not-in-play" | "not-here" | "asleep" | "in-view" | "own-secret" | "no-vote"; beatSeq?: number }
+
 /** 0142: the houseguests who owe the player a favor for a deal they kept (Vault-free; `n` is how many are banked). */
 export interface OwedFavorView { from: NamedRef; n: number }
 
@@ -1409,6 +1411,28 @@ export interface RecordRoomCanonReq {
 /** ORW-1311: the established details of one room, each with the id the extraction model can name in `contradicts`. Public canon only (the Show Brief already lists it). */
 export interface RoomCanonOfResult {
   entries: Array<{ id: string; text: string }>;
+  /** ORW-1312: only for the player's own room: what those here have said about their own lives (the player heard it). Absent when none. */
+  said?: Array<{ id: string; npcId: string; text: string }>;
+}
+
+/** ORW-1490: the public card text a dealt season's repair may touch. Never name, age, gender, job, hometown, voice or any hidden field. */
+export type CardRepairField = "biography" | "identityConcept" | "heightBuild" | "hair" | "style" | "wardrobe" | "onCamera" | "photoHair" | "lookSignature";
+
+export interface RecordCardRepairReq {
+  houseguestId: string;
+  /** Empty asks only for the trait codes. `clear` is honoured for `lookSignature` alone. */
+  repairs: Array<{ field: CardRepairField; rule: string; value?: string | string[]; clear?: boolean }>;
+}
+
+export interface RecordCardRepairResult {
+  accepted: boolean;
+  /** Field names changed; never a value. */
+  fields: string[];
+  /** Field names refused by a guard. */
+  refused: string[];
+  /** The card's trait contradictions as reason codes (`trait-voice`, `trait-casting-type`, `trait-height-build`). */
+  traitCodes: string[];
+  reason?: "no-game" | "unknown-houseguest" | "returner";
 }
 
 /** ORW-369: a look-only write-back for ONE existing houseguest: the clothing pieces and the on-camera line, nothing else. */
@@ -2415,7 +2439,7 @@ export interface HouseSearchWalk {
   msg?: string;
 }
 /** ORW-934 - `searchForHouseguest` request: the houseguest's name as the player said it; `maxLegs` lets the player stop early or redirect (the walk ends `stopped`). */
-export interface SearchForHouseguestReq { name: string; maxLegs?: number; expectedBeatSeq?: number; idempotencyKey?: string }
+export interface SearchForHouseguestReq { name: string; maxLegs?: number; /** ORW-1520: the player goes AFTER them: to where the engine has them heading (a step out the player was told is coming, or one they watched), else to where they are. */ follow?: boolean; expectedBeatSeq?: number; idempotencyKey?: string }
 export interface SearchForHouseguestResult { search: HouseSearchWalk; whereabouts: WhereaboutsView | null; beatSeq?: number }
 
 /**
@@ -3518,7 +3542,7 @@ export interface RecordCastGenesisReq {
   keepDealtSurname?: boolean;
   /**
    * ORW-509: the writer-authored HOUSE for the season (name, pitch, 13 rooms with a name and a look), authored by the setup call from the season's own facts with no menu.
-   * The engine reads it with `acceptHouseThemeDraft` (shape, length, unique, not-plain, fresh against the library and the last seasons); on refusal the plain room labels stand.
+   * The engine reads it with `acceptHouseThemeDraft` (shape, length, unique, fresh against the library and the last seasons); on refusal the plain room labels stand.
    * A request that carries only `house` (empty `npcs`) writes the house alone.
    */
   house?: unknown;
@@ -3547,37 +3571,24 @@ export interface RecordCastGenesisResult {
   house?: { accepted: boolean; rejected: Record<string, number>; id?: string };
 }
 
-/** The skeleton of one off-screen scene the player WITNESSED (0070; ORW-570: a hidden NPC-to-NPC scene is Vault-class and is never returned). */
+/** 0070 / ORW-1526: one batch of overheard sound lines still to be written. A fixed set of tones, the same whatever happened off screen: it names no scene, person, room or day. */
 export interface OffscreenSceneSkeleton {
-  /** The event id — used by the FE to address the texture write-back. */
-  eventId: string;
-  /** The interaction type (alliance/gossip/conflict/bonding/strategy/showmance/betrayal). */
-  nature: string;
-  /** Public participant entity ids (both participants — no Vault content). */
-  participants: string[];
-  /**
-   * The current prose content of the scene — either the voiced texture if the FE has written one back,
-   * or the base deterministic template (participants+nature ONLY, no hidden-element/player-subject/scheme-target
-   * enrichment). Never contains hidden attributes or relationship numbers.
-   */
-  templateContent: string;
+  tone: string;
+  /** What is being listened to, in general words ("two people arguing"). */
+  brief: string;
+  /** How many lines to write. */
+  wanted: number;
 }
 
-/** The write-back request to enrich an already-recorded hidden off-screen scene (0070). */
+/** The write-back of one tone's sound lines (0070 / ORW-1526). The engine screens every line and keeps the first accepted batch of a season. */
 export interface RecordOffscreenSceneTextureReq {
-  /** The id of an already-recorded, already-hidden off-screen event to enrich. */
-  eventId: string;
-  /**
-   * The model-voiced prose to set as the event's content. Must be non-empty.
-   * CONTENT ONLY — the tool cannot change the witness set, hidden flag, type, or any
-   * relationship number. Those stay engine-owned and closed-set.
-   */
-  content: string;
+  tone: string;
+  lines: string[];
 }
 
 /** The result of a texture write-back (0070). */
 export interface RecordOffscreenSceneTextureResult {
-  /** True iff the event exists, is hidden, and the content was updated. */
+  /** True iff this batch was kept. */
   ok: boolean;
 }
 
@@ -3738,7 +3749,7 @@ export interface GameSession {
    * `callOver` the houseguests the player calls over (rule B), `addressed` the one the message is addressed to at its very start (rule B); a plain mention sets none. Refused (`refused`) when the target is asleep or in a
    * locked private talk; `who` is who the move or refusal is about. Zone only: never a room, no game time, no random draw; idempotent per `messageId`. FE infra, not a model lever.
    */
-  joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string }): JoinAnswer;
+  joinConversation(req: { messageId: string; text?: string; callOver?: readonly string[]; addressed?: string; /** ORW-1520: who the reading call says the player walks over to; with it no text is needed. */ approach?: string }): JoinAnswer;
   /**
    * World first (ORW-1247, S1): settle the world for the message `noteMessage` opened with `worldFirst: true`. Applies last turn's deferred room moves, then freezes the snapshot (`turnFacts`); from here until the next
    * settle any ENGINE-initiated move into or out of the player's room is deferred. Idempotent per messageId (a retry returns the stored view). A message that did not opt in freezes nothing (`snapshotId: ""`, `reason`).
@@ -3749,7 +3760,7 @@ export interface GameSession {
   /**
    * World first (ORW-1247, S9 / TC-2.10): the player called houseguest `id` (who is in ANOTHER room) in the message `messageId` that opened with `worldFirst: true`. The engine decides: free and awake and not in a locked private
    * talk and not held by a ceremony and not refusing: "comes" (next door or in view: an arrival at this turn's `settleWorld`, cue "comes over when you call"; call it BEFORE `settleWorld`) or "on-the-way" (across the house: the
-   * arrival at the first later settle by which the walk, 2 game minutes per room, is done); otherwise "not-coming" with only what the player could perceive. A summons outranks the houseguest's idle move. One answer per message (a retry returns it; a second houseguest in the same message,
+   * arrival at the first later settle by which the walk, 2 game minutes per room, is done); otherwise "not-coming" with only what the player could perceive. A summons outranks the houseguest's idle move. One answer per houseguest per message (ORW-1520: several called at once each get their own; a retry returns the same one;
    * the same room, an unknown id, a message that did not opt in: null). The answer reaches the narrator through the world block's `summon` field.
    */
   summonHouseguest(req: { id: EntityId; messageId: string }): SummonOutcome | null;
@@ -3885,6 +3896,8 @@ export interface GameSession {
 
   /** ORW-1294 (TC-3.6): record the player's promise at once, with who heard it (see `DisposePromiseReq`). FE-driven from the turn reading, so it is an infra lever, not a model lever. */
   disposePromise(req: DisposePromiseReq): DisposePromiseResult | null;
+  /** ORW-1293 (TC-3.5) - the engine answers the player's question to a houseguest; null when there is no world-first message open. */
+  disposeAsk(req: DisposeAskReq): DisposeAskResult | null;
 
   /**
    * 0093 — OUT a learned secret to the house. The single engine authority (like `runCompetition` /
@@ -4166,6 +4179,13 @@ export interface GameSession {
    * and persists in the background without a beat. Vault-free: public fields only.
    */
   recordLookExtras(req: RecordLookExtrasReq): RecordLookExtrasResult;
+
+  /**
+   * ORW-1490 FE write-back: mend one houseguest's public card text in a season already dealt. The front end owns the
+   * rule (a value the narrator or the player has already been given is never removed); the engine owns the fence
+   * (public text fields only, no thinning) and keeps every replaced value in the save. No beat. Vault-free.
+   */
+  recordCardRepair(req: RecordCardRepairReq): RecordCardRepairResult;
 
   /**
    * The FE-driven producer-DEEPENING write-back (increment 3 of #1626) — fold an AUTHORED overlay onto

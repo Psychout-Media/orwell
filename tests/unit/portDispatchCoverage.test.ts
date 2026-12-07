@@ -27,13 +27,13 @@ import { INFRA_TOOL_NAMES } from "../../src/adapters/mcp/McpServer";
 // Every current GameSession port method, exhaustively — TS errors if this drifts from the interface.
 const GAME_SESSION_METHODS: Record<keyof GameSession, true> = {
   accuseTie: true, advanceGame: true, beatLog: true, cancelSelfEviction: true, raiseSpectatorChoice: true, competitionStagingView: true,
-  askJuror: true, confide: true, confront: true, callInFavor: true, askToTalkAlone: true, askForPrivacy: true, disposePromise: true,
+  askJuror: true, confide: true, confront: true, callInFavor: true, askToTalkAlone: true, askForPrivacy: true, disposePromise: true, disposeAsk: true,
   createCharacter: true, dailyRecap: true, dayLedger: true, recordDaySummary: true, recordEpisodeTitles: true,
   exposeSecret: true, finaleView: true, formAlliance: true, gameStatus: true, getGameState: true, pipelineCast: true,
   getMomentPrompt: true, hallOfFame: true, recallSceneMemories: true, getOffscreenSceneSkeletons: true, getPortraitPrompt: true, joinAlliance: true,
   makeDeal: true, markHouseguestMet: true, movePlayer: true, resolvePlayerMove: true, searchForHouseguest: true, npcVoice: true, playerTagline: true,
   preSeedCast: true, preSeedNextSeason: true, premiereIntros: true, producerVaultDump: true,
-  recordCastGenesis: true, recordCastIdentity: true, recordCastProfile: true, recordLookExtras: true, recordCompetitionFiction: true, recordHouseguestMove: true, noteReplyDelivered: true,
+  recordCastGenesis: true, recordCastIdentity: true, recordCastProfile: true, recordCardRepair: true, recordLookExtras: true, recordCompetitionFiction: true, recordHouseguestMove: true, noteReplyDelivered: true,
   voiceLookup: true, notorietySummary: true, noteMessage: true, markCompetitionVoiced: true, settleWorld: true, turnFacts: true, summonHouseguest: true, joinConversation: true,
   playerDossier: true,
   playerReceipts: true,

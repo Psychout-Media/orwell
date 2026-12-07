@@ -159,7 +159,7 @@ _TURN_SEQ = itertools.count(1)
 BUMPING_WRITES = frozenset({
     "noteMessage", "recordInteraction", "moveTo", "moveHouseguest", "markHouseguestMet", "recordImageBeat", "makeDeal", "diaryRoom",
     "confide", "exposeSecret", "tradeSecret", "surfaceInformationTo", "turnIn", "advanceGame", "updateCasting", "resolvePlayerMove", "searchForHouseguest",
-    "accuseTie", "callInFavor", "askToTalkAlone", "askForPrivacy", "confront", "askJuror", "submitDecision", "hangOut", "nap", "requestSelfEviction", "cancelSelfEviction",
+    "accuseTie", "callInFavor", "askToTalkAlone", "askForPrivacy", "disposeAsk", "confront", "askJuror", "submitDecision", "hangOut", "nap", "requestSelfEviction", "cancelSelfEviction",
     "raiseSpectatorChoice", "formAlliance", "joinAlliance", "createCharacter", "preSeedCast", "recordCastGenesis", "advanceToFinale",
     "runCompetition",
     "settleWorld",  # ORW-1247 (world first): applies the turn's moves and the freeze, persists
@@ -171,7 +171,7 @@ BUMPING_WRITES = frozenset({
 NON_BUMPING_WRITES = frozenset({
     # ORW-1294: `disposePromise` writes the player's typed promise into the open ledger (the same writer as recordOpenLedger / recordPromiseTerm); it commits nothing and bumps no beat
     "disposePromise",
-    "recordRoomCanon", "recordTexture", "recordNarrationUse", "recordOpenLedger", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordNpcTraits",
+    "recordRoomCanon", "recordTexture", "recordNarrationUse", "recordOpenLedger", "resolveOpenLedger", "recordDaySummary", "recordLookExtras", "recordCardRepair", "recordNpcTraits",
     "recordNpcReflections", "recordEpisodeTitles", "recordHouseCulture", "recordGroupIdentity", "recordAllianceName", "recordWorldSnapshot", "recordCastProfile", "recordCastIdentity",
     "recordProducerProfile", "recordCompetitionFiction", "recordOffscreenSceneTexture", "noteReplyDelivered",
     # ORW-1189: FE bookkeeping at the end of a turn; marks the told competition exits on the live competition, no commit and no beatSeq bump

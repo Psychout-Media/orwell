@@ -25,6 +25,7 @@ export const CANON_CATEGORIES = [
   "wardrobe-style",   // "always in the same faded cap"
   "food-preference",  // "hoards the lime seltzer"
   "house-detail",     // a minor detail of a room, backed by a prop category allowed in that room
+  "biography",        // ORW-1312: what a houseguest said aloud about their own life ("grew up over a bakery"), checked against their public card first
   "explained-hook",   // the mundane explanation of an engine-only hook that aired; written by the engine only
 ] as const;
 export type CanonCategory = typeof CANON_CATEGORIES[number];

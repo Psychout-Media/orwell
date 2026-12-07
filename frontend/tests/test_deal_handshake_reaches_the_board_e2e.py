@@ -51,6 +51,7 @@ def _turn(monkeypatch, *, round1_tools, narration, extraction, user_msg):
     import src.tool_index as ti
 
     monkeypatch.setenv("ORWELL_GAME_BUILD", "1")
+    monkeypatch.setenv("ORWELL_RECORD_TEXTURE", "0")  # these count the DEAL extractor's calls; the one recorder call (ORW-1317) is its own
     monkeypatch.setattr(al, "get_setting", lambda key, default=None: default)
     monkeypatch.setattr(ti, "get_tool_index", lambda: None)
     monkeypatch.setattr(al, "_loop_break_streak_update", lambda *a, **k: False)

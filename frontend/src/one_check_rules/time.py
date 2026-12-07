@@ -9,7 +9,7 @@ sentence, handing it the check's one snapshot (`status_in`, so nothing is read) 
 
 All five enter in COUNT mode. While a rule counts, the guard keeps cutting its sentence exactly as before; once a rule is promoted to a finding, the guard leaves that sentence to the check
 (`outcome.defers_to_check`). The pre-display clock, part-of-day and time-jump facts are findings already (S2); these rules overlap them on some sentences while both exist, and S13 retires the cuts.
-Owner question open (ORW-1249): may a houseguest name a clock time in speech? Built meanwhile: a stated time inside quoted speech is counted only, never a finding."""
+A stated time inside quoted speech is only counted here, never a finding: the `speech-clock` rule reads its meaning (ORW-1530)."""
 from __future__ import annotations
 
 from src import one_check
@@ -74,7 +74,7 @@ awake_hits = _screened("screen_streamed_house_awake", lambda ch: ch._sentence_ha
 
 def register() -> None:
     one_check.register_rule(ZERO, "clock", zero_hits, mode=one_check.MODE_COUNT)
-    one_check.register_rule(SPEECH, "clock", lambda t, s, c: zero_hits(t, s, c, speech=True), mode=one_check.MODE_COUNT)  # never promoted while the owner question is open
+    one_check.register_rule(SPEECH, "clock", lambda t, s, c: zero_hits(t, s, c, speech=True), mode=one_check.MODE_COUNT)  # a pattern counter only: `speech-clock` is the rule that may act (ORW-1530)
     one_check.register_rule(CLOCK, "clock", clock_hits, mode=one_check.MODE_COUNT)
     one_check.register_rule(MORNING, "part-of-day", morning_hits, mode=one_check.MODE_COUNT)
     one_check.register_rule(SLEEP, "part-of-day", sleep_hits, mode=one_check.MODE_COUNT)

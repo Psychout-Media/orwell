@@ -29,18 +29,9 @@ pytestmark = [
 def stack_wf():
     prior = os.environ.get("ORWELL_WORLD_FIRST")
     os.environ["ORWELL_WORLD_FIRST"] = "1"  # the FE subprocess inherits it
-    auth_json = pathlib.Path(m03.FRONTEND) / "data" / "auth.json"
-    aside = auth_json.with_name("auth.json.wf-s2-aside")
-    had = auth_json.exists()
-    if had:
-        auth_json.replace(aside)
     try:
         yield from m03._boot_stack(auth_user="wfs2")
     finally:
-        if auth_json.exists():
-            auth_json.unlink()
-        if had:
-            aside.replace(auth_json)
         if prior is None:
             os.environ.pop("ORWELL_WORLD_FIRST", None)
         else:

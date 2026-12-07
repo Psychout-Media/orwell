@@ -60,6 +60,9 @@ DEFAULT_SETTINGS = {
     "game_one_check_judge": True,
     "game_one_check_judge_timeout_s": 2.0,
     "game_one_check_judge_max_rewrite_rate": 0.05,
+    # ORW-1315 (TC-5.5): the one check also asks whether the reply contradicts what is already established (room details, own-life lines, open promises, public cards): one rewrite, never
+    # by itself the plain line; past the share above its findings are only counted (module `one_check_rules.canon_judge`). ON; it runs only inside the one check. False is the rollback.
+    "game_one_check_canon_judge": True,
     # ORW-1249 go-live (the C.2 verdict passed 2026-12-06): the rules of the one check that ACT (a finding: one rewrite, else the plain line), and the only rules
     # the verdict scores (`scripts/orw1249_c2_measure.py`, `one_check_judge_run`). Every other rule is count-only and the screen it would replace keeps running.
     # Naming a rule here promotes it; an empty list lets nothing act. `role-claim` is never promoted while the judge is on.
@@ -75,13 +78,6 @@ DEFAULT_SETTINGS = {
     "act_first_enabled": True,
     # ORW-1011 C3: commit scene records and planned houseguest moves from a pre-reply plan (the belts stay as the fallback). ON by default (ORW-1242); the env flag ORWELL_COMMIT_FROM_PLAN=0 turns it off.
     "commit_from_plan_enabled": True,
-    # #1782 — the veto-ceremony DECIDE→COMMIT→VOICE micro-call pipeline.
-    # OFF by default; this is the runtime KILL-SWITCH so the pipeline can be disabled
-    # without a redeploy. OFF ⇒ the veto-ceremony handler runs exactly as today (no
-    # DECIDE micro-call dispatched), falling through to the existing NPC-veto-resolve
-    # or player-pending path, with zero behavior change.
-    # ships-off: ORW-1527 not built (#1782 placeholder: nothing reads this key); delete it or build the pipeline.
-    "act_commit_voice_veto_ceremony": False,
     # #764 - the animated background SOURCE behind the (pre-auth) login glass panel.
     # Cosmetic-only enum; the login page reads it via the PUBLIC GET
     # /api/auth/login-background. One of: gradient (default) | photo | particles | bundled.
@@ -100,13 +96,9 @@ DEFAULT_SETTINGS = {
     "login_particles_speed": 0.25,     # 0.05..1.2
     "login_particles_color": "",       # blank ⇒ default neutral white (client floor)
     "image_gen_enabled": True,
-    # #1936 (0070) — the off-screen society TEXTURE enrichment pays for up to MAX_SCENES_PER_TICK LLM calls
-    # per advance to voice hidden NPC-to-NPC scenes as prose that NO surface ever shows (the existing
-    # overhear/gossip pathways carry the engine's deterministic templates). OFF until the prose is routed
-    # into a player-visible surface (audit 2026-10-25 Tier 1 #10, option (b)). Presentation-only: no balance
-    # or game-state effect either way.
-    # ships-off: ORW-1526 the voiced prose reaching a player-visible surface.
-    "offscreen_texture_enrichment": False,
+    # 0070 / ORW-1526 — how an overheard off-screen scene SOUNDED: a model writes short nameless sound lines (four
+    # calls a season) that the engine attaches to real overhears. Presentation only: no outcome changes either way.
+    "offscreen_texture_enrichment": True,
     # OOB default image model (ORW-362, Kevin 2026-11-14): OpenAI GPT Image 2.6 Sunburst via OpenRouter's
     # Image API (POST /api/v1/images; see orwell_portraits._generate_via_openrouter_images). If that call
     # fails, the one portrait falls back to google/gemini-3.1-flash-image on /chat/completions. Rollback:
@@ -710,11 +702,12 @@ def without_felt_minutes_text(text: str) -> str:
 
 
 def record_texture_enabled() -> bool:
-    """ORW-1250 (turn-contract step 5, R2): the end-of-turn recorder that hands a shown reply's open texture (ledger items and room canon) to the engine's `recordTexture` door in ONE call. OFF by default, so shipping it changes nothing (ships-off: ORW-1317 the one recorder that replaces the three extractors; on today it would record beside them);
-    ``ORWELL_RECORD_TEXTURE=1|true|yes|on`` turns it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read per call so an operator can flip it without a restart."""
+    """ORW-1317 (TC-5.8): ONE recorder model call per shown reply carries the open texture (room canon, open ledger, a houseguest's own habits, the scene record) instead of one call each.
+    ON by default. ``ORWELL_RECORD_TEXTURE=0|false|no|off`` restores the separate calls, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off (so does
+    ``ORWELL_POST_TURN_PARALLEL=0``: the sections must be gathered together). Read per call so an operator can flip it without a restart."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
-    return str(os.getenv("ORWELL_RECORD_TEXTURE", "")).strip().lower() in ("1", "true", "yes", "on")
+    return str(os.getenv("ORWELL_RECORD_TEXTURE", "")).strip().lower() not in ("0", "false", "no", "off")
 
 
 def game_build_enabled() -> bool:

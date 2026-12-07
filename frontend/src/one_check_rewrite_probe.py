@@ -16,6 +16,8 @@ import json
 import os
 import time
 
+from src import ops_run_status
+
 REQUEST_FLAG = "one-check-rewrite-requested"
 RESULT_FILE = "one-check-rewrite-result.json"
 DEFAULT_TURNS, MAX_TURNS = 20, 100
@@ -170,6 +172,7 @@ async def serve_ops_flag(ops_dir: str, **kwargs) -> bool:
         os.remove(flag)  # consumed first: one request, one run
     except (OSError, UnicodeDecodeError):
         return False
+    ops_run_status.started(ops_dir, RESULT_FILE)
     try:
         ev = await run(turns, **kwargs)
     except Exception as e:  # failsoft-ok: the reason (class only) is the result
@@ -188,6 +191,7 @@ async def serve_ops_flag(ops_dir: str, **kwargs) -> bool:
 async def watch_ops_flag(interval_s: float = 5.0) -> None:
     """Startup task: poll for the request flag for the life of the app."""
     from routes.admin_update_routes import _ops_dir
+    ops_run_status.mark_interrupted(_ops_dir(), RESULT_FILE)
     while True:
         try:
             await serve_ops_flag(_ops_dir())
