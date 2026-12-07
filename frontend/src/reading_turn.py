@@ -86,7 +86,9 @@ async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Op
             from src.endpoint_resolver import resolve_session_headers
             kw = {"url": url, "model": model, "headers": resolve_session_headers(sess, user)}
         history = [{"role": "assistant", "content": previous_reply}] if previous_reply else []
-        res = await rc.read(text, call=call, roster=roster, rooms=list(_HOUSE_ROOMS), history=history, here=str(here or ""), fence=_EXTRACTION_UNTRUSTED_FENCE, user=user, **kw)
+        from routes.chat_helpers import room_names_of
+        res = await rc.read(text, call=call, roster=roster, rooms=list(_HOUSE_ROOMS), history=history, here=str(here or ""), fence=_EXTRACTION_UNTRUSTED_FENCE, user=user,
+                            room_names=room_names_of(wa), own_bed_room=str((wa or {}).get("playerBedRoom") or "") if isinstance(wa, dict) else "", **kw)  # ORW-1347: what a person in the house would know
         logger.info("[reading] outcome=%s kinds=%s ms=%.0f user=%s", res["outcome"], [p["kind"] for p in res["proposals"]], res["latencyMs"], user)  # no content
         put(user, client_msg_id, res)
         return res

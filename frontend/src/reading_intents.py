@@ -45,7 +45,7 @@ def split_invites(proposals: Any, *, roster: dict, here: Optional[str]) -> dict:
     invites: list = []
     called: list = []
     for p in props:
-        if p.get("kind") != "call-over":
+        if p.get("kind") != "call-over" or (p.get("targets") or {}).get("roomOptions"):  # ORW-1347: to a room not yet settled: nobody is walked anywhere
             continue
         own = _room(p)
         dest = own if own and own != here else (walks[0] if len(walks) == 1 else None)
@@ -61,7 +61,7 @@ def put(user, text: Any, proposals: Any, *, roster: dict, here: Optional[str], r
     """Keep this message's verdict. `retried`: an earlier attempt at this message already changed the game, so no time is passed a second time."""
     props = [p for p in (proposals if isinstance(proposals, list) else []) if isinstance(p, dict)]
     s = split_invites(props, roster=roster, here=here)
-    along = [i for p in props if p.get("kind") == "move" for i in _ids(p, roster)]
+    along = [i for p in props if p.get("kind") == "move" and not (p.get("targets") or {}).get("roomOptions") for i in _ids(p, roster)]
     invited = [i for i, _ in s["invites"]] + along
     if len(_VERDICT) >= _MAX_OWNERS and _key(user) not in _VERDICT:
         _VERDICT.pop(next(iter(_VERDICT)), None)

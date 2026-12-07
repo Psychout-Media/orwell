@@ -2469,6 +2469,8 @@ export interface WhereaboutsView {
   bedLayout?: { singles: number; doubles: number };
   /** ORW-1190: true when the player holds a bed (the engine's bed owner row), so the claim check treats a reference to it as backed. Absent otherwise. */
   playerBed?: boolean;
+  /** ORW-1347: the room of the player's own bed, so "the bedroom" can be read by whose bed they hold. Present with `playerBed`. */
+  playerBedRoom?: string;
   /** ORW-466: one line of what the player's room looks like this season (the house theme), for the narrator. */
   roomLook?: string;
   /** ORW-654 / 0206: present only on the turn the player first steps into this room (a one-time card). */

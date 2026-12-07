@@ -5,8 +5,8 @@ already has, by the ONE commit routine act-first uses (`orwell_player_move.commi
 dispatches from the stash). The engine decides legality and cost; a refusal comes back as a note the narrator voices. No pattern decides anything here: the model's reading is the only reading.
 
 One path only: when the reading owns the message this returns True and the caller's old move slots (escort, follow, private talk, act-first, the engine's text parser) do not run for it. When the reading failed, found nothing the engine
-can commit, or holds an act this slice does not dispose (an invitation to several people or for a private talk), it returns False and the old paths run exactly as they did. The gates stay until ORW-1300.
-ORW-1300 slices: an invitation along is committed here; a call-over and a wait are kept in `reading_intents` for their own doors (the summon rule, the hang-out), whose word gates stand down for that message.
+can commit, or holds an act this slice does not dispose (people asked to different places), it returns False and the old paths run exactly as they did. The gates stay until ORW-1300.
+ORW-1300 slices: an invitation along (one or several, and a private one: ORW-1520) is committed here; a call-over and a wait are kept in `reading_intents` for their own doors (the summon rule, the hang-out), whose word gates stand down for that message.
 Never raises.
 """
 from __future__ import annotations
@@ -96,18 +96,19 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
     acts: list = []
     invites = ri.split_invites(proposals, roster=roster, here=here)["invites"]  # ORW-1300: a call-over that says another place is an invitation along
     if invites:
-        if len(invites) != 1 or any(isinstance(p, dict) and p.get("private") for p in proposals):
-            return None  # several people, or just the two of them: the old paths
-        hid, dest = invites[0]
+        dest = invites[0][1]
+        if any(room != dest for _h, room in invites):
+            return None  # people asked to different places: the old paths
         if any(isinstance(p, dict) and p.get("kind") not in _NO_ACT and p.get("kind") != "call-over" and not _plain_walk(p, dest) for p in proposals):
             return None  # an invitation mixed with another act that changes the game
-        return [("escort", {"id": hid, "name": roster[hid], "room": dest})]
+        return [("escort", {"id": hid, "name": roster[hid], "room": dest}) for hid, _room in invites]  # ORW-1520: each is asked and answers for themselves
     for p in proposals if isinstance(proposals, list) else []:
         if not isinstance(p, dict):
             continue
         kind = p.get("kind")
         t = p.get("targets") if isinstance(p.get("targets"), dict) else {}
         ids = [i for i in (t.get("ids") or []) if isinstance(i, str)]
+        ids = list(dict.fromkeys(ids))
         room = t.get("room") if isinstance(t.get("room"), str) else None
         if kind in _NO_ACT:
             continue
@@ -115,9 +116,9 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
             if not room:
                 return None  # no place: the old parser
             if ids:
-                if len(ids) != 1 or ids[0] not in roster or p.get("private") or any(q is not p and not (isinstance(q, dict) and room != here and q.get("kind") in _SPEECH) for q in proposals):
-                    return None  # several people, someone not in the house, just the two of them, or a walk mixed with more than speech to another room: the old paths
-                return [("escort", {"id": ids[0], "name": roster[ids[0]], "room": room})]  # a walk WITH one houseguest: the engine asks them (they come or decline) and walks the player
+                if any(i not in roster for i in ids) or any(q is not p and not (isinstance(q, dict) and room != here and q.get("kind") in _SPEECH) for q in proposals):
+                    return None  # someone not in the house, or a walk mixed with more than speech to another room: the old paths
+                return [("escort", {"id": i, "name": roster[i], "room": room}) for i in ids]  # a walk WITH houseguests: the engine asks each (they come or decline) and walks the player
             if room != here:
                 acts.append(("moveTo", {"room": room}))
         elif kind == "search":
@@ -133,6 +134,48 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
     if sum(1 for a in acts if a[0] in MOVEMENT_ACTS) > 1:
         return None  # one message commits at most ONE act that changes where the player is or who they are with (never two moves, never a move AND a search or a bed): the old paths own an ambiguous message
     return acts
+
+
+def open_place(proposals: Any) -> Optional[list]:
+    """ORW-1347: the rooms the player's going (or asking someone along) could mean when the reading could not settle it; None when there is no such act."""
+    for p in proposals if isinstance(proposals, list) else []:
+        if isinstance(p, dict) and p.get("kind") in ("move", "call-over"):
+            opts = (p.get("targets") or {}).get("roomOptions")
+            if opts:
+                return list(opts)
+    return None
+
+
+async def _ask_which_place(rooms: list, *, proposals: list, roster: dict, wa: Any, text: str, user: Optional[str], client_msg_id: Optional[str], previous_reply: Optional[str], engine: Any) -> bool:
+    """ORW-1347: nothing moves and the player is asked in the scene, as a person would. False when a card decision is open (it owns the turn)."""
+    status = await engine.game_status(user=user)
+    pend = ((status or {}).get("pending") or {}) if isinstance(status, dict) else {}
+    if isinstance(pend, dict) and (pend.get("kind") or "").strip():
+        return False
+    from routes import chat_helpers as _ch
+    from src import act_first as af, orwell_player_move as pm
+    names = _ch.room_names_of(wa)
+    note = (f"The player means to go somewhere (or to take someone there), but their words could mean {' or '.join(_ch.room_ref(r, names) for r in rooms)}: nobody moved and nothing changed. "
+            "Do not pick for them; have it asked in the scene, as a person would ask which one they mean.")
+    extra = {"previous_reply": previous_reply} if previous_reply else {}
+    await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)  # the other text resolvers still run; none may guess the room
+    pm._DECIDED.add(user or "")
+    pitch = pitch_from(proposals, roster=roster)
+    if pitch is not None and await _dispose_pitch(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine):
+        af.add_stash_notes(user or "default", [note])
+    else:
+        af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [], "pending": [], "blocked": [], "notes": [note]})
+    return True
+
+
+def private_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional[str]:
+    """ORW-1520: the ONE houseguest the player asks to be alone with, naming no other place; None when there is none, or when the message also does something else that changes the game."""
+    asked = [p for p in proposals if isinstance(p, dict) and p.get("private") and p.get("kind") in ("move", "call-over")] if isinstance(proposals, list) else []
+    if len(asked) != 1 or any(p is not asked[0] and not (isinstance(p, dict) and p.get("kind") in _NO_ACT) for p in proposals):
+        return None
+    t = asked[0].get("targets") if isinstance(asked[0].get("targets"), dict) else {}
+    ids = [i for i in (t.get("ids") or []) if isinstance(i, str)]
+    return ids[0] if len(ids) == 1 and ids[0] in roster and t.get("room") in (None, here) else None
 
 
 _PITCH_DISPOSED: set = set()  # users whose CURRENT message's pitch the engine already answered (the post-reply deal extraction stands down for it)
@@ -306,8 +349,26 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         pm._ESCORT_DECLINED.pop(user or "", None)
         seen = ri.put(user, text, res.get("proposals"), roster=roster, here=here)  # ORW-1300
         await dispose_promises(res.get("proposals") or [], user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1294: a promise needs no move; it never blocks one
+        alone_with = private_from(res.get("proposals") or [], roster=roster, here=here)
+        if alone_with and here:
+            ast = await engine.game_status(user=user)
+            apend = ((ast or {}).get("pending") or {}) if isinstance(ast, dict) else {}
+            if not (isinstance(apend, dict) and (apend.get("kind") or "").strip()) and await pm.private_ask(alone_with, roster[alone_with], None, text=text, here=here, user=user,
+                                                                                                         client_msg_id=client_msg_id, engine=engine, previous_reply=previous_reply):
+                ri.invite_disposed(user)
+                if alone_with in pm.escort_declined_ids(user):
+                    ri.refuse(user, alone_with)
+                try:
+                    from src import orwell_sync_ledger as _led
+                    _led.note_counter(user, "reading-disposed", 1)
+                except Exception:  # failsoft-ok: telemetry only
+                    pass
+                return True
         acts = acts_from(res.get("proposals") or [], roster=roster, here=here)
         if not acts:
+            places = open_place(res.get("proposals"))
+            if places:
+                return await _ask_which_place(places, proposals=res["proposals"], roster=roster, wa=wa, text=text, user=user, client_msg_id=client_msg_id, previous_reply=previous_reply, engine=engine)
             pitch = pitch_from(res.get("proposals") or [], roster=roster)
             if pitch is not None:
                 pst = await engine.game_status(user=user)
@@ -332,14 +393,19 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         if acts[0][0] == "escort":
             if (isinstance(pend, dict) and (pend.get("kind") or "").strip()) or not here:
                 return False  # a card decision is open (it owns the turn) or no place is known: the old paths
-            a = acts[0][1]
-            payload = await pm.escort_commit(a["id"], a["name"], a["room"], here=here, user=user, engine=engine)
-            if not payload:
-                return False
-            pm.apply_escort(user, payload, client_msg_id)
+            at = here
+            for _tool, a in acts:  # ORW-1520: several invitees are asked one after another; only the first ask walks the player
+                payload = await pm.escort_commit(a["id"], a["name"], a["room"], here=at, origin=here, user=user, engine=engine)
+                if not payload:
+                    if at == here and a is acts[0][1]:
+                        return False
+                    continue
+                pm.apply_escort(user, payload, client_msg_id)
+                if any(done[0] == "moveTo" for done in payload.get("done") or []):
+                    at = a["room"]
             ri.invite_disposed(user)
-            if a["id"] in pm.escort_declined_ids(user):
-                ri.refuse(user, a["id"])
+            for hid in pm.escort_declined_ids(user):
+                ri.refuse(user, hid)
             try:
                 from src import orwell_sync_ledger as _led
                 _led.note_counter(user, "reading-disposed", 1)

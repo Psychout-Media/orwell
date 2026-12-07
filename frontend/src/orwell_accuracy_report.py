@@ -24,7 +24,7 @@ UNVOICED_BELT_MARKER = "unvoiced"
 REMOVAL_SITES_COUNTED = (
     "screen_presence_wall", "_confession_guard", "_knowledge_wall_guard",
     "_player_voice_guard", "_screen_role_claims_core", "_emit_guarded_scene (comp-repeat)",
-    "every other guard that calls guard_cuts.record_cut (refusal, fourth-wall, recital, leak-scrub, inline-planning, orphan-continuation, replay-round, replay-prefix, predisplay-withhold, "
+    "every other guard that calls guard_cuts.record_cut (refusal, fourth-wall, recital, leak-scrub, inline-planning, repeated-voice, orphan-continuation, replay-round, replay-prefix, predisplay-withhold, "
     "predisplay-drop, speaker-turn-seam, aside-screen, headcount-wall, engine-count-wall, wrong-tally-sentence, early-claim-sentence, scene-breaker and the outcome guards)",
 )
 REMOVAL_SITES_NOT_COUNTED: tuple = ()  # ORW-1271: every removal site now feeds `sentencesCut` (the six above at their own site, the rest through `guard_cuts.record_cut`)

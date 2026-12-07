@@ -38,6 +38,18 @@ def _signature(props: list) -> str:
     return "|".join(parts).rstrip("|")
 
 
+def _wrong_commits(rows: list, readings: list, fields: dict, corpus, gated) -> list:
+    """Every row behind the wrong-commit count and why: the first act's kind, an invented or wrong wait, or an invented room. Row numbers and typed fields only, never text."""
+    out: list = []
+    for i, (row, props) in enumerate(zip(rows, readings)):
+        why = ["kind"] if not corpus.first_matches(props, row) and props and props[0]["kind"] in gated else []
+        why += [name for name, hit in (("wait-invented", i in fields["wait"]["invented"]), ("wait-wrong", i in fields["wait"]["wrong"]), ("room-invented", i in fields["callRoomInvented"])) if hit]
+        if why:
+            out.append({"row": i, "want": row["acts"][0]["kind"], "read": [p["kind"] for p in props], "why": why,
+                        **({"wantWait": row.get("wait"), "gotWait": next((p["wait"] for p in props if "wait" in p), None)} if any(w.startswith("wait") for w in why) else {})})
+    return out
+
+
 def _by_intent(rows: list, results: list, corpus) -> dict:
     """Per intent: how many matched the label, and how the ten wordings spread over outcomes (the same-outcome answer)."""
     out: dict = {}
@@ -98,6 +110,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
     first_error = None
     misses: list = []
     outcomes: dict = {}
+    fields = corpus.field_scores(rows, [r["proposals"] for r, _ms in results])  # ORW-1521: wait, private and the call-over room
     for i, (row, (r, _ms)) in enumerate(zip(rows, results)):
         props = r["proposals"]
         outcomes[r["outcome"]] = outcomes.get(r["outcome"], 0) + 1
@@ -109,8 +122,12 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
         correct += ok
         if not ok:
             misses.append({"row": i, "want": row["acts"][0]["kind"], "got": props[0]["kind"] if props else None, "outcome": r["outcome"],
-                           **({"unsure": props[0]["unsure"]} if props and props[0].get("unsure") else {})})  # what the model meant but would not vouch for
+                           **({"unsure": props[0]["unsure"]} if props and props[0].get("unsure") else {}),
+                           "read": [p["kind"] for p in props]})  # what the model meant but would not vouch for
             wrong += bool(props and props[0]["kind"] in gated)
+        if i in fields["commits"] and (ok or not (props and props[0]["kind"] in gated)):
+            wrong += 1  # ORW-1521: an invented or wrong-length wait, or an invented room, changes the game too (a row counts once)
+    wrong_commits = _wrong_commits(rows, [r["proposals"] for r, _ms in results], fields, corpus, gated)
     by_kind: dict = {}  # per labelled kind [correct, total]: the owner's bar reads the game-changing kinds on their own
     for row, (r, _ms) in zip(rows, results):
         k = by_kind.setdefault(row["acts"][0]["kind"], [0, 0])
@@ -122,7 +139,7 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
     p95 = lat[min(n - 1, int(n * 0.95))] if n else 0.0
     rate = correct / n if n else 0.0
     return {"model": model, "n": n, "correct": correct, "rate": round(rate, 4), "wrongCommits": wrong, "fallbacks": fb, "outcomes": outcomes, "firstError": first_error, "errors": dict(sorted(errors.items(), key=lambda kv: -kv[1])[:5]), "p50Ms": round(lat[n // 2]) if n else 0,
-            "p95Ms": round(p95), "byKind": by_kind, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95)}
+            "p95Ms": round(p95), "byKind": by_kind, "fields": fields, "byIntent": _by_intent(rows, results, corpus), "misses": misses, "wrongCommitRows": wrong_commits, "gameChanging": changing, "gatePass": gate_pass(changing, wrong, p95)}
 
 
 REQUEST_FLAG = "reading-corpus-requested"
