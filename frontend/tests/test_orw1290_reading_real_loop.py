@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import uuid
 
 import pytest
 
@@ -82,7 +83,17 @@ def test_a_wait_in_words_no_gate_knows_reaches_the_engines_hang_out_through_the_
     STUB.reading_script.append({"proposals": [{"kind": "other", "words": "let the day drift by", "wait": {"passesTime": True, "minutes": 60}}]})
     STUB.script.append({"deltas": ["The room carries on."], "delay": 0})
     req_before = len(STUB.requests)
-    res = ws_turn(stack_rd["fe"], sid, "I'll let the day drift by.", timeout=120, client_msg_id="rd1300-0", headers=stack_rd["auth"])
+    try:  # a fresh message id per attempt: with a fixed one a rerun is taken as a retry, which passes no second wait, so it could never go green
+        res = ws_turn(stack_rd["fe"], sid, "I'll let the day drift by.", timeout=120, client_msg_id=f"rd1300-{uuid.uuid4().hex[:8]}", headers=stack_rd["auth"])
+    except Exception as e:  # a stalled turn says where it stood, and leaves nothing scripted for the next test on this stack
+        STUB.script.clear()
+        STUB.reading_script.clear()
+        raise AssertionError("the wait turn did not finish: " + type(e).__name__ + "\n" + "\n".join(pathlib.Path(stack_rd["fe_log"]).read_text(errors="replace").splitlines()[-60:])) from e
     assert res["done"] and res["saved"], res
     narrator = [json.dumps(q) for q in STUB.requests[req_before:] if q.get("stream")]
-    assert narrator and any(("WAIT NOT TAKEN" in q) or ("HANG OUT (engine-decided" in q) for q in narrator), "the narrator was told nothing about the wait"
+    log = pathlib.Path(stack_rd["fe_log"]).read_text(errors="replace").splitlines()
+    why = [ln[:220] for ln in log if any(k in ln for k in ("[reading", "tool_choice", "forced", "WAIT", "hang"))][-30:]
+    status = _engine(stack_rd, "gameStatus")
+    assert narrator and any(("WAIT NOT TAKEN" in q) or ("HANG OUT (engine-decided" in q) for q in narrator), (
+        f"the narrator was told nothing about the wait; unread reading script={len(STUB.reading_script)} narrator requests={len(narrator)} "
+        f"pending={(status or {}).get('pending')} phase={(status or {}).get('phase')}\n" + "\n".join(why))

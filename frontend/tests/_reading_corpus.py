@@ -15,6 +15,12 @@ def rows() -> list:
 def first_matches(proposals: list, row: dict) -> bool:
     """Does the first proposal agree with the label's first act: the same kind, and the same room when the label names one?"""
     want = row["acts"][0]
+    if want["kind"] == "invite-along":  # the player moving with a companion: scored by who the reading says goes where, in whichever shape it says it
+        for p in proposals:
+            t = p.get("targets") or {}
+            if p.get("kind") in ("move", "call-over") and t.get("ids") and (want.get("room") is None or t.get("room") == want["room"] or any(q.get("kind") == "move" and (q.get("targets") or {}).get("room") == want["room"] for q in proposals)):
+                return True
+        return False
     got = proposals[0] if proposals else {"kind": "talk", "targets": {}}
     if got.get("kind") != want["kind"]:
         return False

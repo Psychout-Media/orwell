@@ -671,7 +671,7 @@ const CASTING_INTERVIEW_PROMPT = [
   "  • backstory — their life outside, as they told it;",
   "  • motivation — why they came / what they're playing for;",
   "  • personaArchetype / personaStrategyStyle — their persona in THEIR OWN words, verbatim spirit;",
-  "  • privateStrategy — how they ACTUALLY plan to play (private: no houseguest will ever know);",
+  "  • privateStrategy — how they ACTUALLY plan to play (private: no houseguest is ever told these words);",
   "  • interviewNotes — short get-to-know notes worth remembering (the feeds remember);",
   "  • archetype + strategyStyle — YOUR mapping of who they are onto the canonical casting sheet",
   "    below (pick the closest; the GAME derives their balanced aptitudes from it — every",

@@ -18,4 +18,4 @@ async def presence_hits(text: str, snap: dict, ctx):
 
 
 def register() -> None:
-    one_check.register_rule(RULE, "presence", presence_hits, mode=one_check.MODE_FINDING)
+    one_check.register_rule(RULE, "presence", presence_hits, mode=one_check.MODE_COUNT)  # count until promoted: the streaming presence wall keeps acting

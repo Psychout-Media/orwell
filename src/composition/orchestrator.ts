@@ -1045,6 +1045,8 @@ export function defaultApply(sandbox: UserSandbox, trigger: Trigger, rng: Seeded
   // relationship edge (only the hidden knowledge layer changes), so the seeded competition/vote/jury
   // spine is untouched even while ON. The player learns a bartered secret only if a later pathway
   // (overhear/gossip below, 0002/0094) terminates at them — never as a Vault read.
+  // ORW-988: the casting interview's private answer plants one vague rumour about the player (once a season; keyed roll; played games only).
+  sandbox.session.playerRumorTick(sandbox.engine.knowledge);
   sandbox.session.secretBarterTick(sandbox.engine.events, sandbox.engine.knowledge);
   // 0188 / ORW-619: the trap - once a day, watch the canaries set and maybe set a new one (own side stream; played games only; engine-only).
   sandbox.session.trapTick(sandbox.engine.knowledge);

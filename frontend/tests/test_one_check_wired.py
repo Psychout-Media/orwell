@@ -8,7 +8,7 @@ from test_a2_presence_wall import _house, _state
 from test_orw408_sentence_rewrite import CLEAN_A, TAIL, _drive, _rewrite_on  # noqa: F401
 from test_orw1235_whole_reply import _PHANTOM, _REDO, _frames, _prose_frames, _route_text
 
-pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off")]
+pytestmark = [pytest.mark.usefixtures("non_game_text_routing"), pytest.mark.usefixtures("zero_clocks_off"), pytest.mark.usefixtures("converted_rules_promoted")]
 
 BOARD = dict(_state("living-room", present=["Ana Reed"], house=_house(active=["Ana Reed", "Bo Lane"])), asleep=[{"name": "Sleeper Role"}], beatSeq=3)
 PLAIN = "Ana Reed is the only one here with you right now."
