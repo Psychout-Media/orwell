@@ -76,6 +76,7 @@ def test_the_rewrite_rate_limit_never_holds_back_a_measured_row(monkeypatch):
     async def judge(text, sheet, **kw):
         return [(1, 0, text, "hoh")]
     monkeypatch.setattr(fj, "judge", judge)
+    monkeypatch.setattr(fj, "enabled", lambda: True)
     fj.reset_stats()
     h = _harness()
     out = asyncio.run(h.measure_async(SET1, "none", score=(fj.RULE,)))

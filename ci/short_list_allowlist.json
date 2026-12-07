@@ -2966,6 +2966,24 @@
    "owner": "ORW-508",
    "reason": "part of a composed look field: the field is the base value with one short word from this list (100 to 407 distinct values per field, measured in src/domain/poolRecurrence.json), so it is a part, not the pool; the cast writer authors the look live where it runs",
    "decision": "composed part, not a menu: the dealt value is base x word; the writer authors the look line per person live and this is the offline floor"
+  },
+  {
+   "path": "frontend/src/one_check_rewrite_probe.py",
+   "kind": "list",
+   "name": "PLAYER_LINES",
+   "max": 1,
+   "owner": "ORW-1531",
+   "reason": "fixed inputs of an ops-triggered measurement probe on a placeholder board; never shown to a player and never dealt in a game",
+   "decision": "kept as a fixed list on purpose: a measurement needs the same inputs every run, and no writer should author them"
+  },
+  {
+   "path": "frontend/src/one_check_rewrite_probe.py",
+   "kind": "list",
+   "name": "WRONG_SENTENCES",
+   "max": 1,
+   "owner": "ORW-1531",
+   "reason": "fixed inputs of an ops-triggered measurement probe on a placeholder board; never shown to a player and never dealt in a game",
+   "decision": "kept as a fixed list on purpose: a measurement needs the same inputs every run, and no writer should author them"
   }
  ]
 }

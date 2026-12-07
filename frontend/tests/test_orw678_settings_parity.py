@@ -17,6 +17,7 @@ _HERE = os.path.dirname(__file__)
 #: settings that ship off ON PURPOSE and whose "on" behaviour is tested ahead of the switch
 _OFF_ON_PURPOSE = {
     "act_first_enabled": "ORW-1014 PR 2: the act-first round, off until measured",
+    "game_one_check": "ORW-1249: the one check before display (contract step 4), off until the later slices wire it and it is measured; its frame tests turn it on",
     "offscreen_texture_enrichment": "off by default by ruling; its test asserts the default",
 }
 

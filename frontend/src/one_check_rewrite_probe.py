@@ -96,7 +96,7 @@ async def run(turns: int = DEFAULT_TURNS, *, narrator=None, utility=None, draft_
     if judge_call is None:
         from src.llm_core import llm_tool_call_async as judge_call
     url, model, headers = narrator
-    out: dict = {"requested": turns, "narratorModel": model, "judgeModel": utility[1], "oneCheckOn": bool(get_setting("game_one_check", False)),
+    out: dict = {"requested": turns, "narratorModel": model, "judgeModel": utility[1], "oneCheckOn": bool(get_setting("game_one_check", False)), "forced": True,  # the probe runs the check and the judge itself, whatever the switches say
                  "judgeOn": bool(get_setting("game_one_check_judge", False)), "goLiveRules": list(go_live_rules()),
                  "planted": _bucket(), "asWritten": _bucket(), "foundByRule": {}, "errors": {}}
     draft_ms, check_ms, rewrite_ms = [], [], []
