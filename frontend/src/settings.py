@@ -889,16 +889,18 @@ def _migrate_legacy_hard_max(saved: dict) -> dict:
 
 def _migrate_one_check_golive(saved: dict) -> dict:
     """ORW-1249 one-time migration: drop the pre-go-live saved `false` of the one check and the fact judge (the old defaults, persisted by any save), so the shipped default applies.
-    Applied in memory always, written back once (best effort)."""
-    stale = [k for k in ("game_one_check", "game_one_check_judge") if saved.get(k) is False]
-    if "game_one_check_golive" in saved or not stale:
+    Applied in memory always, written back once (best effort). The marker is written on the first load even with nothing to drop, so a `false` set later (the rollback, by hand or by
+    the admin route) is never dropped."""
+    if "game_one_check_golive" in saved:
         return saved
+    stale = [k for k in ("game_one_check", "game_one_check_judge") if saved.get(k) is False]
     migrated = {k: v for k, v in saved.items() if k not in stale}
     migrated["game_one_check_golive"] = True
     try:
         from core.atomic_io import atomic_write_json
         atomic_write_json(SETTINGS_FILE, migrated, indent=2)
-        logger.warning("settings: the one check is live; dropped the saved pre-go-live values of %s", ", ".join(stale))
+        if stale:
+            logger.warning("settings: the one check is live; dropped the saved pre-go-live values of %s", ", ".join(stale))
     except Exception as e:  # noqa: BLE001 - read-only store etc.: the in-memory value is already migrated
         logger.debug("settings: could not persist the one-check go-live migration: %s", e)
     return migrated

@@ -67,3 +67,18 @@ def test_scored_rules_decide_the_counts_and_the_rest_are_reported_beside():
 def test_the_verdict_run_scores_the_go_live_set():
     src = (FE / "src" / "one_check_judge_run.py").read_text(encoding="utf-8")
     assert "h.measure_async(p, baseline, score=go_live)" in src and '"goLiveRules": list(go_live)' in src
+
+
+def test_the_rewrite_rate_limit_never_holds_back_a_measured_row(monkeypatch):
+    """ORW-1249: once the judge acts, more than 5 percent flagged turns suppresses it; a labelled set must be measured in full."""
+    from src.one_check_rules import fact_judge as fj
+
+    async def judge(text, sheet, **kw):
+        return [(1, 0, text, "hoh")]
+    monkeypatch.setattr(fj, "judge", judge)
+    fj.reset_stats()
+    h = _harness()
+    out = asyncio.run(h.measure_async(SET1, "none", score=(fj.RULE,)))
+    assert out["caught"] == out["must_catch"] and out["false_positives"] == out["keep"]
+    assert fj.stats()["turnsJudged"] == 0 and fj.stats()["suppressedByRate"] == 0
+    fj.reset_stats()

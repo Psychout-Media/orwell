@@ -72,6 +72,8 @@ _PRE: "dict[str, asyncio.Future]" = {}  # prejudge: (owner, sheet, batch) digest
 _PRE_MAX = 64
 # The measurement's override, per task (live turns never see it): (endpoint, call). Set => the judge runs whatever the setting says.
 OVERRIDE: "contextvars.ContextVar[Optional[tuple]]" = contextvars.ContextVar("fact_judge_override", default=None)
+# ORW-1249: True in a measurement or probe task: its rows are not player turns, so they neither enter the rewrite-rate window nor are held back by it.
+UNMETERED: "contextvars.ContextVar[bool]" = contextvars.ContextVar("fact_judge_unmetered", default=False)
 
 
 def _setting(name: str, default):
@@ -409,7 +411,7 @@ async def judge_hits(text: str, snap: dict, ctx):
     if got is None:
         return []
     hits = [one_check.Hit(n, (off, off + len(s)), s.strip() or s, key=FRAME_KEY.get(k, ""), source=("ceremony", "house", "phase")) for n, off, s, k in got]
-    if getattr(ctx, "attempt", 0):  # the re-check of the rewrite is not a new turn: never counted, and never let through by the rate limit
+    if getattr(ctx, "attempt", 0) or UNMETERED.get():  # the re-check of the rewrite is not a new turn: never counted, and never let through by the rate limit
         return hits
     acting = one_check.rule_mode(RULE) == one_check.MODE_FINDING
     if acting and got and over_rate():  # past the allowed rewrite share: the turn ships, the findings are only counted here
