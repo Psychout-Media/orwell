@@ -10,4 +10,8 @@ PO ask (Ryne, 2026-11-04): the player can tell the narrator "hang out here and s
 
 **FE:** `maybe_hang_out` (`routes/chat_helpers.py`) recognises a wait-verb + until/for-a-while phrase, calls the engine lever (FE-driven: `INFRA_LEVERS`, not in the narrator prompt), and arms a one-turn steer carrying the engine's stop reason for the narrator to voice. Fail-open.
 
-**Known gaps (follow-ups):** an `observed` stop is voiced from public presence but is not itself a hidden-impact-folding event (no `recordInteraction`); NPC "interruption mid-conversation" (B's clock work) is a separate seam; tune `HANGOUT_*_P` against B's 5-min pace. (ORW-889)
+**Watched scenes (ORW-889):** a whisper or a row the player watched moves the two watched, both ways (strategy / conflict fold), sized by each holder's temperament and the pair's likeness; the souls and the bond record take it too. One person crossing the house folds nothing.
+
+**Pace (ORW-889):** no fixed length, about 30 game minutes on average. In an open hang-out the awake company's temperament and likeness to the player stretch or cut each beat (`hangOutPace`, no rng draw); a stated wait keeps its own length. The `HANGOUT_*_P` chances were left alone: they end about 5% of calls.
+
+**Known gaps (follow-ups):** NPC "interruption mid-conversation" (B's clock work) is a separate seam (ORW-1535).

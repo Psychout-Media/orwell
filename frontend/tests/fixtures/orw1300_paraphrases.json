@@ -154,6 +154,7 @@
   {
    "intent": "invite-along",
    "text": "Alpha, you and me, kitchen.",
+   "private": "either",
    "acts": [
     {
      "kind": "invite-along",
@@ -193,6 +194,7 @@
   {
    "intent": "invite-along",
    "text": "Why don't you and I go sit in the kitchen?",
+   "private": "either",
    "acts": [
     {
      "kind": "invite-along",
@@ -653,6 +655,7 @@
   {
    "intent": "wait",
    "text": "I wait until dinner.",
+   "wait": {},
    "acts": [
     {
      "kind": "other"
@@ -662,6 +665,7 @@
   {
    "intent": "wait",
    "text": "I'll hang out here for a while.",
+   "wait": {},
    "acts": [
     {
      "kind": "other"
@@ -671,6 +675,7 @@
   {
    "intent": "wait",
    "text": "Let's chill for an hour.",
+   "wait": {"minutes": 60},
    "acts": [
     {
      "kind": "other"
@@ -680,6 +685,7 @@
   {
    "intent": "wait",
    "text": "I kill some time.",
+   "wait": {},
    "acts": [
     {
      "kind": "other"
@@ -689,6 +695,7 @@
   {
    "intent": "wait",
    "text": "I just sit around until something happens.",
+   "wait": {},
    "acts": [
     {
      "kind": "other"
@@ -698,6 +705,7 @@
   {
    "intent": "wait",
    "text": "I'm going to stay put for a bit.",
+   "wait": {},
    "acts": [
     {
      "kind": "other"
@@ -707,6 +715,7 @@
   {
    "intent": "wait",
    "text": "Skip ahead to the evening.",
+   "wait": {},
    "acts": [
     {
      "kind": "other"
@@ -716,6 +725,7 @@
   {
    "intent": "wait",
    "text": "I lounge on the couch and see who shows up.",
+   "wait": {},
    "acts": [
     {
      "kind": "other"
@@ -725,6 +735,7 @@
   {
    "intent": "wait",
    "text": "Give it twenty minutes.",
+   "wait": {"minutes": 20},
    "acts": [
     {
      "kind": "other"
@@ -734,6 +745,7 @@
   {
    "intent": "wait",
    "text": "I'll be right here until the ceremony.",
+   "wait": {"untilEvent": true},
    "acts": [
     {
      "kind": "other"
