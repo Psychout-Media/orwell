@@ -17,7 +17,7 @@ import type {
   RecordCastProfileReq, RecordCastProfileResult, FinaleFastForwardView, WeekDigestView, JuryHouseView, JuryHouseJurorView, JurorBearing,
   RecordCastIdentityReq, RecordCastIdentityResult, ProposedCastIdentityFacets,
   RecordCastGenesisReq, RecordCastGenesisResult, GenesisViolationDTO,
-  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordLookExtrasResult,
+  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RoomCanonOfResult, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordLookExtrasResult,
   RecordProducerProfileReq, RecordProducerProfileResult,
   PremiereIntrosView, FirstImpressionView, MarkHouseguestMetOpts,
   StateDeltaView, DeltaEventView, BeatLogView, BeatBumpEntry,
@@ -322,7 +322,7 @@ import { producerReadPrompt, type ExchangeAccounting } from "../../engine/produc
 import { buildShowBrief, upcomingLine } from "../../engine/showBrief";
 import { buildWorldBlock, renderWorldBlock } from "../../engine/worldBlock";
 import { doingNowSection, doingNowOf, DOING_NOW_MAX_LINES } from "../../engine/routineNow";
-import { isKnownRoom, roomCanonEntries, roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
+import { isKnownRoom, roomCanonEntries, roomCanonProposal, canonBriefSection, saidByThose } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
 import { brokenPromiseClaimId, isPromiseWhat, judgePromise, ledgerPlanRetroRows, PROMISE_VETO_LEAN, promiseNote, termAssuranceKind, termFoldsNobody, termIdsKnown, termPlanDealKind, termSubject, uncoveredPlayerAssurances,type PromiseBoardFact, type PromiseTerm, type PromiseWhat, type PromiseWindow } from "../../engine/promiseTerms";
 import { OPEN_LEDGER_BRIEF_MAX, OPEN_LEDGER_PLAYER, openLedgerCommitmentKind,emptyOpenLedger, flagOpenEntriesDue, openLedgerDueEntries, openLedgerLinkable, openLedgerProposal, openLedgerRelevant, openLedgerSameDayDealLine, openLedgerSection, partiesOf, closeOpenEntry, recordDealEntry, recordOpenEntry, resolveOpenEntry, restoreOpenLedger, settleOpenEntryDue, syncOpenLedger, type OpenLedger } from "../../engine/openLedger";
@@ -507,6 +507,7 @@ import type { CeremonyState, SessionCore, TrackedSighting } from "../../engine/s
 import { cloneSession, fastClone, retroArmedIntroductions } from "../../engine/sessionSnapshot";
 import { emptyCanonLedger, recordCanon, activeCanon, canonHash, normalizeCanonText, restoreCanon, serializeCanon, type CanonLedger } from "../../engine/canonLedger";
 import type { PersistedCanon, CanonCategory } from "../../domain/canon";
+import { checkCardClaim } from "../../engine/ownLifeCheck";
 import { diffuseGossip, makeSocialGraph, gossipEdgeAffinity, GOSSIP, GOSSIP_HEARD, legendFrom, legendSeedProbability } from "../../engine/gossip";
 import { notablePlayerActs } from "../../engine/legends";
 import { stripNonActs } from "../../engine/playerText";
@@ -25790,7 +25791,7 @@ export class GameSessionAdapter implements GameSession {
       // reads or prints game content; the output is otherwise byte-identical.
       const played = this.live?.playedGame === true;
       try {
-        showBrief = buildShowBrief(narrView, req.brief, this.roomCanonEnabled && played ? (room) => roomCanonSection(room, activeCanon(this.canonLedger)) : undefined, played ? this.openThreadLines() : undefined, this.openLedgerEnabled && played ? (here) => openLedgerSection(this.openLedger, here, (id) => this.nameOf(id as never), this.beatSeq, { day: this.ledgerDay() ?? 1, ...(this.live?.timeOfDay ? { part: this.live.timeOfDay } : {}) }) : undefined, this.narrationUsageEnabled && played ? (here) => narrationUsageSection(this.narrationUse, here as readonly string[], (id) => this.nameOf(id as never), narrationAnchor(this.gameSeed ?? 0, this.narrationUse.turns)) : undefined, played ? (here, rm) => doingNowSection((id) => this.routinePickNow(id), here, rm, this.live?.timeOfDay, (id) => this.nameOf(id as never)) : undefined, played ? new Map(Object.entries(this.live?.shownMoves ?? {}).map(([id, dir]) => [id as EntityId, { dir: dir as "in" | "out" }])) : undefined);
+        showBrief = buildShowBrief(narrView, req.brief, this.roomCanonEnabled && played ? (room, here) => canonBriefSection(room, here as readonly string[], activeCanon(this.canonLedger), (id) => this.nameOf(id as never)) : undefined, played ? this.openThreadLines() : undefined, this.openLedgerEnabled && played ? (here) => openLedgerSection(this.openLedger, here, (id) => this.nameOf(id as never), this.beatSeq, { day: this.ledgerDay() ?? 1, ...(this.live?.timeOfDay ? { part: this.live.timeOfDay } : {}) }) : undefined, this.narrationUsageEnabled && played ? (here) => narrationUsageSection(this.narrationUse, here as readonly string[], (id) => this.nameOf(id as never), narrationAnchor(this.gameSeed ?? 0, this.narrationUse.turns)) : undefined, played ? (here, rm) => doingNowSection((id) => this.routinePickNow(id), here, rm, this.live?.timeOfDay, (id) => this.nameOf(id as never)) : undefined, played ? new Map(Object.entries(this.live?.shownMoves ?? {}).map(([id, dir]) => [id as EntityId, { dir: dir as "in" | "out" }])) : undefined);
         this.pendingMoves.clear(); // a new narration begins: moves pending from an earlier attempt were never delivered
         if (!showBrief && played && view.started && view.player && view.whereabouts) this.noteBriefFailure("empty");
       } catch {
@@ -26255,11 +26256,14 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /** ORW-1311 - see the port doc: the room's established details (ids and text) for the extraction model; empty on any refusal. */
-  roomCanonOf(req: { roomId: string }): { entries: Array<{ id: string; text: string }> } {
+  roomCanonOf(req: { roomId: string }): RoomCanonOfResult {
     if (!this.roomCanonEnabled || !this.house || !this.live || this.live.playedGame !== true) return { entries: [] };
     const room = req && typeof req === "object" ? (req as { roomId?: unknown }).roomId : undefined;
     if (typeof room !== "string" || !isKnownRoom(room)) return { entries: [] };
-    return { entries: roomCanonEntries(room, this.canonLedger.entries) };
+    // ORW-1312: when it is the player's own room, also what those here said about their own lives (the player heard it), for the recorder to judge a new statement against.
+    const wa = this.whereabouts();
+    const said = wa && wa.room === room ? saidByThose(wa.present.map((p) => p.id as string), this.canonLedger.entries) : [];
+    return { entries: roomCanonEntries(room, this.canonLedger.entries), ...(said.length ? { said } : {}) };
   }
 
   /**
@@ -26371,6 +26375,8 @@ export class GameSessionAdapter implements GameSession {
    */
   /** ORW-1250 (step 5, R1): the message ids whose texture was recorded (memory only, bounded; a repeat after a restart is caught by each writer's own dedupe). */
   private textureMessageIds: string[] = [];
+  /** ORW-1312: the most life statements one beat records. */
+  static readonly BIOGRAPHY_PER_SCENE = 3;
   /** The most items one shown reply may carry. */
   static readonly TEXTURE_ITEMS_MAX = 12;
   /**
@@ -26398,24 +26404,32 @@ export class GameSessionAdapter implements GameSession {
     });
     return { accepted: results.some((r) => r.accepted), results };
   }
-  /** The houseguest-scoped canon door (ORW-1250 R3a, inert until the recorder sends it): a recorded habit, catchphrase, nickname, running joke, wardrobe style or food preference of a houseguest who is HERE and in earshot. The
-   *  engine decides who heard it (the same hearers as the open ledger); the canon ledger's own fence applies (Vault sweep, lexicon, no relationships/knowledge/numbers, dedupe, caps). It is NOT a card fact: a statement about the
-   *  houseguest's biography is checked against the card by the TC-5.5 check before it ever gets here. */
+  /** The houseguest-scoped canon door (ORW-1250 R3a): a recorded habit, catchphrase, nickname, running joke, wardrobe style, food preference or life statement (ORW-1312) of a houseguest who is HERE and in earshot. The
+   *  engine decides who heard it (the same hearers as the open ledger); the canon ledger's own fence applies (Vault sweep, lexicon, no relationships/knowledge/numbers, dedupe, caps). A life statement (`biography`) is first
+   *  checked against the PUBLIC card (`checkCardClaim`: the refusal names the field, never a value) and, when the proposer names a recorded statement of theirs it contradicts, refused. */
   private recordOwnLifeCanon(entry: object): { accepted: boolean; reason?: string } {
     if (!this.roomCanonEnabled) return { accepted: false, reason: "off" };
     if (this.canonAsLoaded !== undefined) return { accepted: false, reason: "locked" };
     const e = entry as { npcId?: unknown; category?: unknown; text?: unknown };
-    const keys = Object.keys(entry).sort().join(",");
-    if (keys !== "category,npcId,text" || typeof e.npcId !== "string" || typeof e.category !== "string" || typeof e.text !== "string") return { accepted: false, reason: "bad-shape" };
-    const OWN_LIFE: readonly string[] = ["habit", "catchphrase", "nickname", "running-joke", "wardrobe-style", "food-preference"];
+    const { contradicts } = entry as { contradicts?: unknown };
+    const keys = Object.keys(entry).filter((k) => k !== "contradicts").sort().join(",");
+    if (keys !== "category,npcId,text" || (contradicts !== undefined && typeof contradicts !== "string") || typeof e.npcId !== "string" || typeof e.category !== "string" || typeof e.text !== "string") return { accepted: false, reason: "bad-shape" };
+    const OWN_LIFE: readonly string[] = ["habit", "catchphrase", "nickname", "running-joke", "wardrobe-style", "food-preference", "biography"];
     if (!OWN_LIFE.includes(e.category)) return { accepted: false, reason: "bad-category" };
     const wa = this.whereabouts();
     if (!wa) return { accepted: false, reason: "no-game" };
     const hearers = this.hearersOf(wa);
     if (!hearers.includes(e.npcId)) return { accepted: false, reason: "not-present" }; // they must be here, awake and in earshot, or the player did not see it
     const text = normalizeCanonText(e.text);
+    const biography = e.category === "biography";
+    if (biography) {
+      const c = this.house!.npcs.find((n) => n.id === e.npcId)?.character; // public facets ONLY: never hiddenElements, never the Soul
+      const field = c && checkCardClaim(text, { hometown: c.hometown, vocation: c.vocation, age: c.age, biography: c.biography });
+      if (field) return { accepted: false, reason: `contradicts-card:${field}` };
+      if (saidByThose([e.npcId], this.canonLedger.entries).some((s) => s.id === contradicts)) return { accepted: false, reason: "contradicts-biography" };
+    }
     const out = recordCanon(this.canonLedger, {
-      turn: this.beatSeq, beatSeq: this.beatSeq, sceneKey: String(this.beatSeq),
+      turn: this.beatSeq, beatSeq: this.beatSeq, sceneKey: biography ? `bio:${this.beatSeq}` : String(this.beatSeq), // ORW-1312: life statements have their own per-scene budget
       idempotencyKey: `own:${e.npcId}:${canonHash(text)}`,
       proposals: [{ text, category: e.category as CanonCategory, scope: { kind: "houseguest", id: e.npcId as EntityId }, persistence: "permanent", speaker: "narrator", witnesses: [...hearers, "player"] as EntityId[], room: wa.room as Room, quote: text }],
     }, {
@@ -26423,6 +26437,7 @@ export class GameSessionAdapter implements GameSession {
       forbiddenTerm: forbiddenCanonTerm,
       propCategoriesFor: () => [],
       isHouseguest: (id) => /^npc:\d+$/.test(id),
+      ...(biography ? { budgetPerScene: GameSessionAdapter.BIOGRAPHY_PER_SCENE } : {}),
     });
     const r = out.result.results[0]!;
     if (r.outcome !== "recorded") return { accepted: false, reason: r.reason ?? "rejected" };

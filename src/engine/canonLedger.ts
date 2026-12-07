@@ -139,13 +139,13 @@ const NUMBER_RE = /\d/;
 
 const CATEGORY_RANK: Readonly<Record<CanonCategory, number>> = {
   "nickname": 0, "catchphrase": 0, "running-joke": 1, "habit": 1,
-  "personal-item": 2, "wardrobe-style": 2, "food-preference": 2, "house-detail": 3, "explained-hook": 4,
+  "personal-item": 2, "wardrobe-style": 2, "food-preference": 2, "house-detail": 3, "explained-hook": 4, "biography": 0,
 };
 
 const DEFAULT_PERSISTENCE: Readonly<Record<CanonCategory, CanonPersistence>> = {
   "nickname": "permanent", "catchphrase": "permanent", "habit": "permanent",
   "running-joke": "season", "personal-item": "season", "wardrobe-style": "season", "food-preference": "season",
-  "house-detail": "season", "explained-hook": "season",
+  "house-detail": "season", "explained-hook": "season", "biography": "permanent",
 };
 
 const isRoom = (r: unknown): r is Room => typeof r === "string" && (HOUSE_ROOMS as readonly string[]).includes(r);
@@ -177,7 +177,8 @@ function check(p: CanonProposal, policy: CanonPolicy, ledger: CanonLedger): Cand
   // The Vault sweep runs before every other content check, so an overlap is always reported (and counted) as one.
   if (policy.leaksVault(text) || policy.leaksVault(quote)) return "vault-overlap";
   if (policy.forbiddenTerm(text) !== undefined || policy.forbiddenTerm(quote) !== undefined) return "lexicon";
-  if (RELATIONSHIP_OR_KNOWLEDGE_RE.test(text) || NUMBER_RE.test(text)) return "forbidden-class";
+  // ORW-1312: a life story may carry numbers ("split the rent 4 ways"): they are the speaker's words, never an engine quantity.
+  if (RELATIONSHIP_OR_KNOWLEDGE_RE.test(text) || (category !== "biography" && NUMBER_RE.test(text))) return "forbidden-class";
   if (category === "house-detail" || category === "personal-item") {
     if (category === "house-detail" && scope.kind !== "room") return "bad-scope";
     if (typeof p.propCategory !== "string" || !policy.propCategoriesFor(scope).includes(p.propCategory)) return "prop-not-allowed";
@@ -200,7 +201,10 @@ export function recordCanon(ledger: CanonLedger, req: RecordCanonReq, policy: Ca
   const cap = Math.max(0, Math.floor(policy.seasonCap ?? CANON_SEASON_CAP));
   const sceneKey = String(req.sceneKey);
   const usedBefore = ledger.entries.filter((e) => e.provenance.sceneKey === sceneKey).length;
-  let active = ledger.entries.filter((e) => e.status === "active").length;
+  // ORW-1312: biography has its own season cap, so life stories never crowd out the other details (nor they it).
+  const active = { biography: 0, other: 0 };
+  const capClass = (c: CanonCategory): keyof typeof active => (c === "biography" ? "biography" : "other");
+  for (const e of ledger.entries) if (e.status === "active") active[capClass(e.category)] += 1;
 
   const outcomes = new Map<number, { reason?: CanonRejectReason; entryId?: `canon:${number}` }>();
   const valid: Candidate[] = [];
@@ -223,7 +227,7 @@ export function recordCanon(ledger: CanonLedger, req: RecordCanonReq, policy: Ca
     const quoteHash = canonHash(c.quote);
     const textKey = `${scopeKey(c.proposal.scope)}|${c.text.toLowerCase()}`;
     if (seenHashes.has(quoteHash) || seenTexts.has(textKey)) { outcomes.set(c.index, { reason: "duplicate" }); continue; }
-    if (active >= cap) { outcomes.set(c.index, { reason: "season-cap" }); continue; }
+    if (active[capClass(c.category)] >= cap) { outcomes.set(c.index, { reason: "season-cap" }); continue; }
     if (used >= max) { outcomes.set(c.index, { reason: "budget" }); continue; }
     const id = `canon:${nextId}` as const;
     nextId += 1;
@@ -250,7 +254,7 @@ export function recordCanon(ledger: CanonLedger, req: RecordCanonReq, policy: Ca
     seenHashes.add(quoteHash);
     seenTexts.add(textKey);
     used += 1;
-    active += 1;
+    active[capClass(c.category)] += 1;
     outcomes.set(c.index, { entryId: id });
   }
 

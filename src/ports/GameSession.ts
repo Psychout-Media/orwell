@@ -1409,6 +1409,8 @@ export interface RecordRoomCanonReq {
 /** ORW-1311: the established details of one room, each with the id the extraction model can name in `contradicts`. Public canon only (the Show Brief already lists it). */
 export interface RoomCanonOfResult {
   entries: Array<{ id: string; text: string }>;
+  /** ORW-1312: only for the player's own room: what those here have said about their own lives (the player heard it). Absent when none. */
+  said?: Array<{ id: string; npcId: string; text: string }>;
 }
 
 /** ORW-369: a look-only write-back for ONE existing houseguest: the clothing pieces and the on-camera line, nothing else. */
