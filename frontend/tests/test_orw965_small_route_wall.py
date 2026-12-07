@@ -126,6 +126,6 @@ def test_the_fail_open_answers_keep_their_shape(client, monkeypatch):
     async def boom(user=None):
         raise RuntimeError("engine down " + S)
     monkeypatch.setattr(orwell_engine, "get_visible_state", boom)
-    assert client.get("/api/orwell/knowledge").json() == {"started": False, "items": []}
+    assert client.get("/api/orwell/knowledge").json() == {"started": False, "items": [], "unavailable": True}
     monkeypatch.setattr(orwell_engine, "hall_of_fame", boom)
-    assert client.get("/api/orwell/hall-of-fame").json() == {"seasons": []}
+    assert client.get("/api/orwell/hall-of-fame").json() == {"seasons": [], "unavailable": True}

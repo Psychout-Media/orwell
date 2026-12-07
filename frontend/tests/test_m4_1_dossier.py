@@ -190,7 +190,7 @@ def test_dossier_route_fails_open_on_engine_error(monkeypatch):
     monkeypatch.setattr(orwell_engine, "get_game_state", boom)
     r = _client().get("/api/orwell/dossier/npc:1")
     assert r.status_code == 200
-    assert r.json() == {"found": False}
+    assert r.json() == {"found": False, "unavailable": True}  # ORW-1417: a failed read is not "no such houseguest"
 
 
 def test_dossier_route_history_read_failure_still_renders_persona(monkeypatch):
