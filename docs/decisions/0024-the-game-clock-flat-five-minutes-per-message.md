@@ -43,6 +43,11 @@ bills by conversation kind or by the narrator's proposed `feltMinutes`."
    (a competition about 3 hours, a ceremony about 1 hour, an eviction about 2 hours, per the product-owner
    log of 2026-11-01), and sleep (an 8 hour need against the 8am wake). The values live in
    `src/engine/sleepConstants.ts` and the engine modules that own each action.
+   **Walking (Ryne, 2026-12-06):** 2 game minutes per room walked through (`WALK_MINUTES_PER_ROOM` = 2),
+   on top of the message step; houseguests' walks cost the same. The player's own moves (a search leg
+   included) move the clock and count in the turn's `minutes`. A houseguest the player
+   calls from across the house arrives only once the walk's minutes have passed. A production gather and
+   the walk to bed (a nap or the night) are inside the event's and the sleep's own time.
 5. **The reason is interruption.** A clock that ticks continuously lets production and houseguests
    break into a conversation at the moment their own schedule says so. The turn contract
    (ADR 0023, proposed, awaiting the owners' confirmation) adds that houseguests' rooms and

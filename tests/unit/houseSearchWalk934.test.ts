@@ -91,7 +91,7 @@ describe("ORW-934 searching for a houseguest plays out leg by leg", () => {
     expect(r.playerMove).toMatchObject({ from: "living-room", to: "bedroom-a" });
     expect(t.s.whereabouts()!.room).toBe("bedroom-a");
     expect(t.p.live.nightDepth! - before!).toBeGreaterThan(0);
-    expect(r.search!.minutes).toBe(6);
+    expect(r.search!.minutes).toBe(4); // ORW-1280: 2 minutes per room
     expectNoTeleport("living-room", r.search!.legs, t.p.presence.get(t.p.house.player.id)!);
     const state = t.s.getGameState() as { playerSearch?: { legs: unknown[] } } | null;
     expect(state?.playerSearch?.legs).toHaveLength(2); // the narrator is handed the same legs, on this message only

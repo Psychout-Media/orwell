@@ -130,25 +130,29 @@ describe("B3-5 / the approach treadmill, over a played game", () => {
     for (const seed of [3, 11]) {
       let last: { npc: string; at: string } | undefined; let waiting: { npc: string; room: string | undefined } | undefined;
       let answerNext: string | undefined; let diaryNext = false; let backTo: string | undefined; let steps = 0;
+      // ORW-1280: an approach can land in the message whose next act is the player walking out; it was made in their room if the two were together when they left
+      let sess0: Sess | undefined; let leftOn: { key: string; room: string | undefined } | undefined;
+      const noteLeaving = (): void => { const i = sess0?.live.interruption; if (i && sess0!.presence.get(i.npc) === sess0!.presence.get(PLAYER)) leftOn = { key: `${i.npc}:${i.atHour}`, room: sess0!.presence.get(PLAYER) }; };
       await playMixGame(seed, 360, { user: `mixdrv-${seed}`,
         onMessage: async (call) => {
           if (answerNext) { await call("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, answerNext], content: "fair question, here is my answer", kind: "conversation" }); answerNext = undefined; }
-          if (backTo) { await call("moveTo", { room: backTo.replace(/-/g, " ") }); backTo = undefined; } // a short visit: back to where they were
-          else if (diaryNext) { diaryNext = false; await call("moveTo", { room: "diary room" }); }
+          if (backTo) { noteLeaving(); await call("moveTo", { room: backTo.replace(/-/g, " ") }); backTo = undefined; } // a short visit: back to where they were
+          else if (diaryNext) { diaryNext = false; noteLeaving(); await call("moveTo", { room: "diary room" }); }
         },
         onStep: (sess) => {
-          const s = sess as Sess;
+          const s = sess as Sess; sess0 = s;
           const it = s.live.interruption; const ask = it ? s.live.approachAsked?.[it.npc] : undefined;
           if (waiting && s.live.approachAsked?.[waiting.npc]?.answered === true) waiting = undefined;
           if (waiting && s.live.approachAsked?.[waiting.npc]?.answered !== true && s.presence.get(waiting.npc) !== s.presence.get(PLAYER) && s.presence.get(PLAYER) === waiting.room) waitedAndLeft++;
           const at = it ? `${s.live.dayNumber}:${it.atHour}` : "";
           if (it && (!last || last.npc !== it.npc || last.at !== at)) {
             last = { npc: it.npc, at }; asked++;
-            if (s.presence.get(it.npc) !== s.presence.get(PLAYER)) away++; // they step up in the player's room
+            const walkedOutOn = leftOn?.key === `${it.npc}:${it.atHour}` ? leftOn.room : undefined;
+            if (walkedOutOn === undefined && s.presence.get(it.npc) !== s.presence.get(PLAYER)) away++; // they step up in the player's room
             const key = `${seed}|${it.npc}|${ask?.q ?? `${it.desire}:${nextMilestone(s as never)?.beat}:${s.live.week}`}`;
             expect(seen).not.toContain(key); seen.push(key); // never the same question twice by the same houseguest
             perDay[seed * 100 + (s.live.dayNumber ?? 0)] = (perDay[seed * 100 + (s.live.dayNumber ?? 0)] ?? 0) + 1;
-            waiting = { npc: it.npc, room: s.presence.get(PLAYER) };
+            waiting = { npc: it.npc, room: walkedOutOn ?? s.presence.get(PLAYER) };
             if (asked % 2 === 0) answerNext = it.npc; // every other one the player answers (their own act, next message)
           } else if (!it && !waiting && ++steps % 25 === 0 && s.presence.get(PLAYER) !== "diary-room") diaryNext = true; // now and then, with nobody waiting on them, the player pops into the Diary Room
           if (s.presence.get(PLAYER) === "diary-room" && !backTo && !diaryNext) backTo = waiting?.room ?? "living-room";
