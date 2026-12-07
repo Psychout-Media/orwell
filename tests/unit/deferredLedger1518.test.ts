@@ -7,7 +7,7 @@ import { GameSessionRegistry } from "../../src/composition/registry";
 import { composeRuntime } from "../../src/composition/runtime";
 import { FakeClock } from "../../src/adapters/time/FakeClock";
 
-/** ORW-1518: the deferred-move ledger survives a restart; an approach is held as a plain late arrival (its question withdrawn); a promised summons is never retried. */
+/** ORW-1518: the deferred-move ledger survives a restart; an approach is held as a plain late arrival (its question withdrawn); a promised summons whose houseguest turned in is never retried (ORW-1519 holds the other conflicts). */
 async function start(seed: number, user: string, dir?: string) {
   const rt = composeRuntime({ clock: new FakeClock(), seed, ...(dir ? { saveStore: new FileSaveStore(dir) } : {}) });
   const reg = rt.registry as GameSessionRegistry;
@@ -113,7 +113,7 @@ describe("ORW-1518: approach and promised summons", () => {
     expect(snap.worldFirst.deferredRoomMoves[0]).toMatchObject({ late: true, age: 1 });
   });
 
-  it("a promised summons is never retried: the failure retracts it and it never arrives later", async () => {
+  it("a promised summons whose houseguest turned in is not retried: the failure retracts it and it never arrives later", async () => {
     const { mcp, sess, w, pr } = await start(32, "s1");
     const orig = sess.presence.get(w);
     sess.deferredRoomMoves = [];
