@@ -9,7 +9,6 @@ import secrets
 import threading
 import time
 import logging
-from pathlib import Path
 from typing import Optional, Dict, Any, List
 
 import bcrypt
@@ -19,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 from core.atomic_io import atomic_write_json as _atomic_write_json  # noqa: E402
+from src.constants import DATA_DIR  # noqa: E402
 
 DEFAULT_PRIVILEGES = {
     "can_use_agent": True,
@@ -44,9 +44,8 @@ ADMIN_PRIVILEGES["allowed_models_restricted"] = False
 # these two; a regular user holds none.
 ADMIN_ENTITLEMENTS = frozenset({"manage_llm_settings", "manage_users"})
 
-DEFAULT_AUTH_PATH = os.path.join(
-    Path(__file__).parent.parent, "data", "auth.json"
-)
+# ORW-414: DATA_DIR is <frontend>/data in every deployment; a browser test stack points it at its own folder, so two stacks never share one account file.
+DEFAULT_AUTH_PATH = os.path.join(DATA_DIR, "auth.json")
 def _token_ttl_seconds() -> int:
     """Session token lifetime in seconds.
 

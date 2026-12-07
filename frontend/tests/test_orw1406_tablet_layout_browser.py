@@ -69,6 +69,17 @@ def _j(o):
     return {"status": 200, "content_type": "application/json", "body": json.dumps(o)}
 
 
+_WHY_HIDDEN = """() => {
+  const chain = [];
+  for (let e = document.querySelector('#chat-history'); e; e = e.parentElement) {
+    const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    chain.push([e.id || e.tagName, Math.round(r.width), Math.round(r.height), cs.display, cs.visibility, String(e.className)]);
+  }
+  const sheets = [...document.querySelectorAll('link[rel=stylesheet]')].map((l) => { try { return [l.getAttribute('href'), l.sheet ? l.sheet.cssRules.length : 'not loaded']; } catch (_) { return [l.getAttribute('href'), 'unreadable']; } });
+  return JSON.stringify({ chain, sheets });
+}"""
+
+
 def _open(browser, url, width, height):
     from _no_engine_page import ready
     page = browser.new_context(viewport={"width": width, "height": height}, has_touch=True, reduced_motion="reduce").new_page()
@@ -77,7 +88,10 @@ def _open(browser, url, width, height):
     page.route("**/api/orwell/roster", lambda r: r.fulfill(**_j({"roster": []})))
     page.route("**/api/orwell/whereabouts", lambda r: r.fulfill(**_j({"whereabouts": {"room": "kitchen", "present": []}})))
     page.goto(url, wait_until="domcontentloaded")
-    page.wait_for_selector("#chat-history", timeout=15000)
+    try:
+        page.wait_for_selector("#chat-history", timeout=15000)
+    except Exception as exc:
+        raise AssertionError(f"#chat-history never showed: {page.evaluate(_WHY_HIDDEN)}") from exc
     ready(page)
     page.evaluate("""() => {
       const g = document.createElement('div');

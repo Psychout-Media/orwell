@@ -707,7 +707,8 @@ def _portrait_photo_check_off(monkeypatch) -> None:
 # failed first attempt and its rerun, so any state the first attempt consumed (the first-writer-wins canonical game chat, an ended season) is still there: the rerun failed BY CONSTRUCTION and
 # only that second failure was printed (CI showed `R.F`). Fix: when a test that uses one of these stack fixtures fails and a rerun is coming, finish the stack before the rerun so its setup boots a
 # new one; CI also prints the rerun tracebacks (`-rR --rerun-show-tracebacks`), so the first attempt's own failure is in the log whether or not the rerun passes.
-_RERUN_FRESH_FIXTURES = ("_stack", "_casting_stack")
+# ORW-414: every module fixture that boots a real stack belongs here (test_orw867_rerun_gets_a_fresh_stack checks it). `app_url` is the tablet-layout server, whose rerun failed on the same one.
+_RERUN_FRESH_FIXTURES = ("_stack", "_casting_stack", "stack_af", "stack_es", "stack_fl", "stack_rd", "stack_wf", "app_url")
 
 
 @pytest.hookimpl(hookwrapper=True)
