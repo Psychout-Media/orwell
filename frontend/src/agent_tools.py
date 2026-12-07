@@ -181,7 +181,7 @@ NARRATOR_STATE_CHANGING_TOOLS = frozenset({
     "turnIn", "nap", "diaryRoom", "askJuror", "requestSelfEviction",
 })
 
-#: ORW-1300: of those, the ones the reading call decides itself, so only these leave the prose request. The rest stay with the narrator until the reading covers them (confront and accuseTie have no other path).
+#: ORW-1300: of those, the ones the reading call decides itself, so only these leave the prose request. The rest stay with the narrator until the reading covers them (ORW-1541; confront and accuseTie have no other path).
 NARRATOR_READING_OWNED_TOOLS = frozenset({
     "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy", "makeDeal", "callInFavor",
 })
