@@ -709,11 +709,12 @@ def without_felt_minutes_text(text: str) -> str:
 
 
 def record_texture_enabled() -> bool:
-    """ORW-1250 (turn-contract step 5, R2): the end-of-turn recorder that hands a shown reply's open texture (ledger items and room canon) to the engine's `recordTexture` door in ONE call. OFF by default, so shipping it changes nothing (ships-off: ORW-1317 the one recorder that replaces the three extractors; on today it would record beside them);
-    ``ORWELL_RECORD_TEXTURE=1|true|yes|on`` turns it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read per call so an operator can flip it without a restart."""
+    """ORW-1317 (TC-5.8): ONE recorder model call per shown reply carries the open texture (room canon, open ledger, a houseguest's own habits, the scene record) instead of one call each.
+    ON by default. ``ORWELL_RECORD_TEXTURE=0|false|no|off`` restores the separate calls, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off (so does
+    ``ORWELL_POST_TURN_PARALLEL=0``: the sections must be gathered together). Read per call so an operator can flip it without a restart."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
-    return str(os.getenv("ORWELL_RECORD_TEXTURE", "")).strip().lower() in ("1", "true", "yes", "on")
+    return str(os.getenv("ORWELL_RECORD_TEXTURE", "")).strip().lower() not in ("0", "false", "no", "off")
 
 
 def game_build_enabled() -> bool:

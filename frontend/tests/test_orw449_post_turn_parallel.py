@@ -25,6 +25,7 @@ def _drive(monkeypatch, *, parallel=True, canon=None, ledger=None, belt=None):
 
     monkeypatch.setenv("ORWELL_GAME_BUILD", "1")
     monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
+    monkeypatch.setenv("ORWELL_RECORD_TEXTURE", "0")  # these pin the lanes' own scheduling; the one-recorder call (ORW-1317) has its own tests
     if parallel:
         monkeypatch.delenv("ORWELL_POST_TURN_PARALLEL", raising=False)
     else:

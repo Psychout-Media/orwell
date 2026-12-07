@@ -166,7 +166,7 @@ async def capture_room_canon(narration: str, room_id: Optional[str], llm: LlmFn,
         return 0
 
 
-async def after_turn(narration: str, owner, endpoint_url, model, headers) -> int:
+async def after_turn(narration: str, owner, endpoint_url, model, headers, llm: Optional[LlmFn] = None) -> int:
     """The live hook (called from the agent loop's end-of-turn banking). Off when the Show Brief is off."""
     try:
         from src.orwell_show_brief import show_brief_enabled
@@ -200,7 +200,7 @@ async def after_turn(narration: str, owner, endpoint_url, model, headers) -> int
                 est = got.get("entries") if isinstance(got, dict) and isinstance(got.get("entries"), list) else []
             except Exception as e:  # failsoft-ok: without the list the extraction judges nothing as a contradiction, as before
                 logger.debug(f"[room-canon] established list skipped: {e}")
-        return await capture_room_canon(narration, room_id, _llm, _write, est)
+        return await capture_room_canon(narration, room_id, llm or _llm, _write, est)
     except Exception as e:
         logger.debug(f"[room-canon] hook skipped: {e}")
         try:
