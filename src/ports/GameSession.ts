@@ -3549,7 +3549,7 @@ export interface RecordCastGenesisReq {
   keepDealtSurname?: boolean;
   /**
    * ORW-509: the writer-authored HOUSE for the season (name, pitch, 13 rooms with a name and a look), authored by the setup call from the season's own facts with no menu.
-   * The engine reads it with `acceptHouseThemeDraft` (shape, length, unique, not-plain, fresh against the library and the last seasons); on refusal the plain room labels stand.
+   * The engine reads it with `acceptHouseThemeDraft` (shape, length, unique, fresh against the library and the last seasons); on refusal the plain room labels stand.
    * A request that carries only `house` (empty `npcs`) writes the house alone.
    */
   house?: unknown;

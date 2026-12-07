@@ -53,8 +53,8 @@ const MAX_MODIFIER = 14;
  */
 export function plainRoomName(room: Room, name: string): string {
   const word = FUNCTION_WORD[room];
-  const raw = name.trim();
-  if (!word || !raw) return raw;
+  if (!word || !name.trim()) return name.trim();
+  const raw = name.trim().replace(new RegExp(`\\b${room}\\b`, "i"), word); // a writer may answer with the room's own key ("living-room", "bedroom-a")
   if (PLAIN_ONLY.has(room)) return `the ${word}`;
   let head = raw.replace(/^the\s+/i, "");
   head = head.replace(new RegExp(`(^|[^a-z0-9])${word.toLowerCase().replace(/\s+/g, "\\s+")}s?(?=$|[^a-z0-9])`, "ig"), " ");
@@ -95,7 +95,7 @@ const norm = (x: string): string => x.toLowerCase().replace(/^the\s+/, "").repla
 /**
  * ORW-509: wide generation, narrow acceptance, for the season house. The writer authors a whole house from the season's own facts (no menu); this reads it.
  * Rules, each counted when it fires: shape (an object with a name, a pitch and every one of the 13 rooms), length (room name 3-48 chars, look 20-280, pitch 20-300),
- * unique-in-house (no two rooms share a name, and no room is named like another), not-plain (a room is not just its plain label), fresh (no room name appears in the
+ * unique-in-house (no two rooms share a name, and no two bedrooms are both just "the bedroom"), fresh (no themed room name appears in the
  * library or in `avoidNames`, the last seasons' room names) - `freshShare` of the rooms (default 0.75) must pass it, so one reused "the Kitchen" does not sink a house.
  * Never throws. On refusal the caller keeps the engine floor: `drawHouseTheme(seed, recent)`, the library.
  */
@@ -116,9 +116,11 @@ export function acceptHouseThemeDraft(raw: unknown, opts: { avoidNames?: readonl
   }
   const names = HOUSE_ROOMS.map((r) => norm(rooms[r].name));
   if (new Set(names).size !== names.length) return no("unique-in-house");
-  if (HOUSE_ROOMS.some((r) => norm(rooms[r].name) === norm(roomDisplayName(r)))) return no("not-plain");
+  // ORW-1545: a plain name is a legal name (ORW-968, and the writer is told to use it); only the bedrooms need a word to tell them apart.
+  const bare = (r: Room): boolean => plainRoomName(r, rooms[r].name) === `the ${FUNCTION_WORD[r]}`;
+  if (HOUSE_ROOMS.filter((r) => FUNCTION_WORD[r] === "bedroom" && bare(r)).length > 1) return no("unique-in-house");
   const known = new Set<string>([...HOUSE_THEMES.flatMap((t) => HOUSE_ROOMS.map((r) => norm(t.rooms[r].name))), ...(opts.avoidNames ?? []).map(norm)]);
-  const stale = names.filter((n) => known.has(n)).length;
+  const stale = HOUSE_ROOMS.filter((r, i) => !bare(r) && !PLAIN_ONLY.has(r) && known.has(names[i]!)).length;
   if (stale > Math.floor(HOUSE_ROOMS.length * (1 - (opts.freshShare ?? 0.75)))) return no("fresh");
   const id = `authored-${hashSeed(`${d.name}|${names.join("|")}`).toString(36)}`;
   if ((opts.avoidIds ?? []).includes(id) || HOUSE_THEMES.some((t) => t.id === id)) return no("fresh");
