@@ -47,6 +47,7 @@ ADMIN_ENTITLEMENTS = frozenset({"manage_llm_settings", "manage_users"})
 
 # ORW-414: a browser test stack keeps its accounts in its own data folder, so two stacks never share one file. Test-only switch: an install that
 # moved its data folder keeps reading the account file where it always was (moving it would re-open first-run setup).
+# ships-off: ORW-414 never on outside the browser test stacks
 DEFAULT_AUTH_PATH = os.path.join(
     DATA_DIR if os.environ.get("ORWELL_TEST_AUTH_IN_DATA_DIR") == "1" else os.path.join(Path(__file__).parent.parent, "data"),
     "auth.json",
