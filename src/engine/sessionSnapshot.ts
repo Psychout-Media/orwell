@@ -541,6 +541,8 @@ export interface SessionCore {
    * pre-0070 saves (no texture; the deterministic template content simply stands).
    */
   textureOverrides?: Record<string, string>;
+  /** 0070 / ORW-1526: the season's written overheard sound lines, per tone. Kept byte for byte (a line an overhear already used must stay the season's). */
+  soundBank?: import("./overheardSound").SoundBank;
   /**
    * Showrunner memory (K4 §2.5) — the canon ledger: the small details the narration established on screen (a
    * nickname, a habit, a prop), each with where it came from. NEVER thinned: `sessionCoreIsSuperset` refuses a
@@ -987,6 +989,9 @@ export function sessionCoreSupersetViolation(later: SessionSnapshot, earlier: Se
   // textureOverrides (0070): once an off-screen event gets model-voiced prose, it is never un-textured.
   const laterTexture = later.textureOverrides ?? {};
   for (const id of Object.keys(earlier.textureOverrides ?? {})) if (!(id in laterTexture)) return "textureOverrides";
+  for (const [tone, lines] of Object.entries(earlier.soundBank ?? {})) {
+    if (JSON.stringify(later.soundBank?.[tone as keyof NonNullable<typeof later.soundBank>]) !== JSON.stringify(lines)) return "soundBank";
+  }
 
   // nominationWeeks (0060 §3): the distinct weeks a houseguest has been nominated only ever grow
   // (`GameSessionAdapter.recordNominationWeeks`: `??= []` then push-if-absent, never a removal).

@@ -3547,37 +3547,24 @@ export interface RecordCastGenesisResult {
   house?: { accepted: boolean; rejected: Record<string, number>; id?: string };
 }
 
-/** The skeleton of one off-screen scene the player WITNESSED (0070; ORW-570: a hidden NPC-to-NPC scene is Vault-class and is never returned). */
+/** 0070 / ORW-1526: one batch of overheard sound lines still to be written. A fixed set of tones, the same whatever happened off screen: it names no scene, person, room or day. */
 export interface OffscreenSceneSkeleton {
-  /** The event id — used by the FE to address the texture write-back. */
-  eventId: string;
-  /** The interaction type (alliance/gossip/conflict/bonding/strategy/showmance/betrayal). */
-  nature: string;
-  /** Public participant entity ids (both participants — no Vault content). */
-  participants: string[];
-  /**
-   * The current prose content of the scene — either the voiced texture if the FE has written one back,
-   * or the base deterministic template (participants+nature ONLY, no hidden-element/player-subject/scheme-target
-   * enrichment). Never contains hidden attributes or relationship numbers.
-   */
-  templateContent: string;
+  tone: string;
+  /** What is being listened to, in general words ("two people arguing"). */
+  brief: string;
+  /** How many lines to write. */
+  wanted: number;
 }
 
-/** The write-back request to enrich an already-recorded hidden off-screen scene (0070). */
+/** The write-back of one tone's sound lines (0070 / ORW-1526). The engine screens every line and keeps the first accepted batch of a season. */
 export interface RecordOffscreenSceneTextureReq {
-  /** The id of an already-recorded, already-hidden off-screen event to enrich. */
-  eventId: string;
-  /**
-   * The model-voiced prose to set as the event's content. Must be non-empty.
-   * CONTENT ONLY — the tool cannot change the witness set, hidden flag, type, or any
-   * relationship number. Those stay engine-owned and closed-set.
-   */
-  content: string;
+  tone: string;
+  lines: string[];
 }
 
 /** The result of a texture write-back (0070). */
 export interface RecordOffscreenSceneTextureResult {
-  /** True iff the event exists, is hidden, and the content was updated. */
+  /** True iff this batch was kept. */
   ok: boolean;
 }
 

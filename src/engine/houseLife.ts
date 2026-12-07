@@ -18,6 +18,7 @@
  * (witness set = the participants; the player only when present, which makes it a witnessed, non-secret scene), and folds it through the
  * existing interaction types.
  */
+import type { HeardScene, HeardTone } from "./overheardSound";
 import { TERRITORY } from "./territory";
 import { PLAYER } from "../domain/ids";
 import type { EntityId } from "../domain/ids";
@@ -750,6 +751,15 @@ export function overheardLine(e: { initiator: EntityId; type: string; content: s
   const act = spec ? (spec.fold === "conflict" || spec.family === "house-life" || spec.family === "romance" ? VERB[e.houseLife!.action as ActionKind] : undefined) : e.type === "conflict" ? "clashed with" : undefined;
   const lead = act ? `${e.initiator} ${act}` : e.initiator;
   return e.content.startsWith(lead) ? lead : e.initiator;
+}
+
+/** ORW-1526: how that same scene SOUNDS through the wall. No finer than `overheardLine`: a pitch, a frame, an alliance and a betrayal are all the same low voices. */
+export function heardTone(e: HeardScene): HeardTone {
+  const spec = e.houseLife ? ACTIONS[e.houseLife.action as ActionKind] : undefined;
+  if (spec ? spec.fold === "conflict" : e.type === "conflict") return "raised";
+  if (spec?.family === "romance") return "tender";
+  if (spec?.family === "house-life") return "everyday";
+  return "hushed";
 }
 
 /**
