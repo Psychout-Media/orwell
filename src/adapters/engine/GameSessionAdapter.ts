@@ -1,5 +1,5 @@
 import { liveHouseEvent, isCompOrCeremonyKind, eventStagingRoom } from "../../engine/houseEvent";
-import { pitchPatienceDays, PITCH_PATIENCE } from "../../engine/pitchPatience";
+import { pitchPatienceDays, PITCH_PATIENCE, offerStance, chasesUnansweredOffer, type OfferStance } from "../../engine/pitchPatience";
 import { FIRST_RETURN, firstImpressionOf, firstReturnOf, firstImpressionMoved, firstReturnImpact, firstReturnFavours, firstImpressionEnding, formPeerImpressions, peerTemperament, PEER_FIRST, type FirstImpression, type FirstReturn } from "../../engine/firstImpressionReturn";
 import { stallTimer } from "../stallTiming";
 import type {
@@ -20702,6 +20702,7 @@ export class GameSessionAdapter implements GameSession {
     this.reopenDealsOnTwist(); // 0186: a partner's HOH win or a double eviction reopens open deals on new terms (before the weighing, so a standing renegotiation holds the one-offer slot)
     this.weighDealBreaks(); // 0142 idea 4: a played game only; a houseguest may quietly walk back a deal, or ask to renegotiate it (before the offer pass, so a standing renegotiation holds the one-offer slot)
     this.maybeOfferPlayerDeal();
+    this.stampOfferDays(); // ORW-963: before the step, so a night crossed in it counts against the offer
     // PO ruling 2026-11-01: a floated offer NEVER blocks the week (no pop-up, no freeze). It stands as
     // open state the narrator voices in-scene; the player answers in chat, or it lapses at week's end.
     if ((!this.live!.pending || this.live!.pending.kind === "ceremony-step") && !this.live!.finished) {
@@ -24631,30 +24632,77 @@ export class GameSessionAdapter implements GameSession {
       return;
     }
     if (o.id !== standingOfferId) return;
-    // Lapse when the week rolls past it — or when the season reaches the finale/its end, which never rolls
-    // the week (a final-three offer must not dangle into the finale or survive a finished season).
+    // The season reaching the finale/its end never rolls the week (a final-three offer must not dangle into the
+    // finale or survive a finished season). ORW-963: a played game's offerer decides how long it stands; otherwise it lapses when the week rolls.
     const seasonOver = !!s.finished || s.beat === "finale" || s.beat === "complete";
-    if (s.week <= o.madeWeek && !seasonOver) return;
+    const stance: OfferStance = s.playedGame === true ? this.offerStanceOf(o, seasonOver) : s.week > o.madeWeek || seasonOver ? "passed" : "wait";
+    if (stance === "chase") this.chaseOffer(o);
+    if (stance !== "passed" && stance !== "withdraw") return;
     s.dealOffer = undefined;
     const calledLapsed = o.favor?.favorId ? this.favors.get(o.favor.favorId) : undefined;
     if (calledLapsed && calledLapsed.state === "owed" && this.favorsOn()) this.refuseFavor(calledLapsed, o.from, PLAYER); // a favor called in and left unanswered is a refusal
     this.onPlayerEvent?.(
-      `${this.nameOf(o.from)}'s ${o.kind} offer to ${this.nameOf(PLAYER)} lapsed unanswered`,
+      stance === "withdraw" ? this.offerWithdrawnLine(o) : `${this.nameOf(o.from)}'s ${o.kind} offer to ${this.nameOf(PLAYER)} lapsed unanswered`,
       [PLAYER, o.from], "conversation",
     );
+    this.coolOnIgnoredOffer(o);
+  }
+
+  /** 0123: the ignored offerer cools by an amount their own volatility sets (bounded, keyed side stream, hidden). */
+  private coolOnIgnoredOffer(o: NonNullable<LiveSeasonState["dealOffer"]>): void {
     const L = DECISION.playerOffer.lapse;
     const vol = Math.min(1, Math.max(0, this.soulObj(o.from)?.volatility ?? 0.5));
     const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? ""}:deal-lapse:${o.from}:${o.madeWeek}`));
     this.rel.applyDirected(o.from, PLAYER, "conflict", rng, L.scaleMin + (L.scaleMax - L.scaleMin) * vol);
   }
 
-  /** 0174: a vote pitch is moot once the week rolls past it (or its party left or the season ended). It lapses quietly: no cooling and no event, since the vote itself was the answer. */
+  /** ORW-963: the day each standing offer is counted from (played games only). */
+  private stampOfferDays(): void {
+    const s = this.live;
+    if (!s || s.playedGame !== true) return;
+    for (const o of [s.dealOffer, s.votePitch]) if (o) o.madeDay ??= s.dayNumber ?? s.week;
+  }
+
+  /** ORW-963: what this offerer does with their unanswered offer today. */
+  private offerStanceOf(o: NonNullable<LiveSeasonState["dealOffer"]>, seasonOver: boolean): OfferStance {
+    const s = this.live!;
+    const day = s.dayNumber ?? s.week;
+    const block = ((s.finalNominees ?? s.nominees) as readonly EntityId[] | undefined) ?? [];
+    return offerStance({
+      daysOpen: day - (o.madeDay ??= day),
+      patienceDays: this.pitchPatienceOf(o.from),
+      scope: horizonOf(o.kind),
+      weekPassed: s.week > o.madeWeek,
+      seasonOver,
+      onTheLine: block.includes(o.from),
+      chases: chasesUnansweredOffer(this.house?.npcs.find((n) => n.id === o.from)?.character.strategyStyle),
+      chased: o.chasedDay !== undefined,
+    });
+  }
+
+  private chaseOffer(o: NonNullable<LiveSeasonState["dealOffer"]>): void {
+    o.chasedDay = this.live!.dayNumber ?? this.live!.week;
+    this.onPlayerEvent?.(`${this.nameOf(o.from)} brings the ${o.kind} offer up with ${this.nameOf(PLAYER)} again`, [PLAYER, o.from], "conversation");
+  }
+
+  private offerWithdrawnLine(o: NonNullable<LiveSeasonState["dealOffer"]>): string {
+    return `${this.nameOf(o.from)} takes ${this.nameOf(PLAYER)}'s silence about the ${o.kind} offer as a no`;
+  }
+
+  /** 0174: a vote pitch is moot once the week rolls past it (or its party left or the season ended). It then lapses quietly: no cooling and no event, since the vote itself was the answer. ORW-963: before the vote, a played game's pitcher may ask again, or give up on the silence (said, and felt). */
   private maybeLapseVotePitch(): void {
     const s = this.live;
     const o = s?.votePitch;
     if (!s || !o) return;
     const seasonOver = !!s.finished || s.beat === "finale" || s.beat === "complete";
-    if (this.dealOfferPartyGone(o.from) || seasonOver || s.week > o.madeWeek) s.votePitch = undefined;
+    if (this.dealOfferPartyGone(o.from) || seasonOver || s.week > o.madeWeek) { s.votePitch = undefined; return; }
+    if (s.playedGame !== true) return;
+    const stance = this.offerStanceOf(o, seasonOver);
+    if (stance === "chase") this.chaseOffer(o);
+    if (stance !== "withdraw") return;
+    s.votePitch = undefined;
+    this.onPlayerEvent?.(this.offerWithdrawnLine(o), [PLAYER, o.from], "conversation");
+    this.coolOnIgnoredOffer(o);
   }
 
   /** 0123 — true when either party to a deal offer has left the game (offerer or player evicted). */

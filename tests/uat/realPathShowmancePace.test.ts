@@ -58,7 +58,9 @@ describe("ORW-736 REAL PATH: a showmance builds slowly in a played season", () =
         expect(step.from).toBe(i === 0 ? 0 : rec.steps[i - 1]!.to);
         expect(Math.abs(step.to - step.from)).toBe(1);
         if (step.to < step.from) return;
-        const entered = i === 0 ? romances[pk] : rec.steps[i - 1]!.day;
+        // a seeded couple's pace starts before the house record reads it as a romance, so only a house-started pair is timed from that day
+        const seededPair = seededPairs.includes(pk.split("|").sort().join("|"));
+        const entered = i === 0 ? (seededPair ? undefined : romances[pk]) : rec.steps[i - 1]!.day;
         if (entered !== undefined) expect(step.day - entered, "a step up waits that level's minimum").toBeGreaterThanOrEqual(min[step.from]! - 1);
         if (step.to === 2) expect(step.seenBy.length, "the noticing step names who caught it").toBeGreaterThan(0);
         if (step.to === 4) expect(step.day).toBeGreaterThanOrEqual(SHOWMANCE_PACE.publicNotBeforeDay);
