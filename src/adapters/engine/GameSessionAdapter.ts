@@ -136,7 +136,7 @@ import { buildReunion, buildYourStories, type ReunionView, type StoryGuest, type
 import { claimText } from "../../engine/rumorMill";
 import { buildYourEdit, sceneMoment, weekMoments, weeksOfLog, type YourEditView } from "../../engine/yourEdit";
 import { rankApproaches, applyApproachCooldown, APPROACH_OWED } from "../../engine/conversation";
-import { HANGOUT, runHangOut, hangOutBedtime, hangOutStopLine, minutesUntilClock, type HangOutResult } from "../../engine/hangOut";
+import { HANGOUT, runHangOut, hangOutBedtime, hangOutPace, hangOutStopLine, minutesUntilClock, type HangOutResult } from "../../engine/hangOut";
 import { CUNNING, LEAKY, SEEK, SPIN } from "../../engine/copresenceSpread";
 import { tieScenes, discretionCall, type PrivateTie, type DiscretionView } from "../../engine/discretion";
 import { desireFor, mostUrgent, urgency as desireUrgency, wantScale, desireForAction, goalDriven, streakHolds, nextStreak, DESIRE, type Candidate, type Desire } from "../../engine/desireClock";
@@ -376,7 +376,7 @@ import { rolesFromGraph, type NetworkRoles } from "../../engine/networkSpread";
 import { edgeBondReader, recordBondReader, type BondReader, type DebtSource } from "../../engine/bonds";
 import { CREDIBILITY } from "../../engine/credibilityConstants";
 import { REPUTATION, standing, composeWithCredibility, dealWillingnessShift, type HeardWrong } from "../../engine/reputation";
-import { SCENE_FOLDS, bondKey, bondOf, commitmentFor, emptyBond, foldBreak, foldBreakup, foldKept, foldRepair, foldSave, foldScene, foldShaken, kindOf, nightPasses, recordedSceneRoles, sceneRoles, sceneScale, strandsOf, type BookWrong, type SceneFold } from "../../engine/bondRecord";
+import { SCENE_FOLDS, bondKey, bondOf, commitmentFor, emptyBond, foldBreak, foldBreakup, foldKept, foldRepair, foldSave, foldScene, foldShaken, kindOf, nightPasses, recordedSceneRoles, sceneRoles, sceneScale, strandsOf, type BondStore, type BookWrong, type SceneFold } from "../../engine/bondRecord";
 import { TRIADS, SWING } from "../../engine/triadsConstants";
 import { commonFriendNudges, kingmakerOf, priceTier, sharedEnemyNudges, strainedTriads, swingRead, triadPairKey, type TriadView } from "../../engine/triads";
 import { deriveDailyHouseGraph, type DailyHouseGraph, type HouseGraph } from "../../engine/houseGraph";
@@ -8236,6 +8236,14 @@ export class GameSessionAdapter implements GameSession {
   /** 0175: the bond record (`ORWELL_BOND_RECORD`, default ON; `=0` = the edge-only reader and no record kept). Nothing decides from it yet, so it moves no outcome. */
   private bondRecordEnabled = flagDefaultOn("ORWELL_BOND_RECORD");
   setBondRecordEnabled(on: boolean): void { this.bondRecordEnabled = on; }
+  /** ORW-605 (played games only): one scene weighs differently for each holder: their own warmth-proneness, the pair's history, the house's bonding lean, a keyed seeded jitter per holder and other, a steady quirk not a per-scene roll (no shared rng). */
+  private bondSceneScale(store: BondStore): ((holder: EntityId, other: EntityId, kind: SceneFold) => number) | undefined {
+    if (this.live?.playedGame !== true || !this.bondRatesEnabled) return undefined;
+    const jitterSeed = hashSeed(`bond-scene:${this.gameSeed ?? ""}`);
+    return (holder, other, kind) => sceneScale(kind === "conflict" ? "souring" : "warming", {
+      lean: this.warmLeanOf(holder, other), pair: { history: bondOf(store, holder, other).history }, dial: this.cultureMult("bonding"), jitter: agendaRoll(jitterSeed, holder, `bond-scene:${other}`),
+    });
+  }
   /**
    * 0175: fold what happened since the last fold into the bond record. Deterministic, no rng, idempotent (an event cursor and a seen-list of deal / save
    * marks): scenes the pair shared (house-life and recorded interactions of a folding kind), deals kept and broken (`brokenBy`), a veto save, the commitment
@@ -8245,13 +8253,7 @@ export class GameSessionAdapter implements GameSession {
     const live = this.live;
     if (!this.bondRecordEnabled || !live || !this.house) return;
     const store = (live.bonds ??= {});
-    // ORW-605 (played games only): one scene weighs differently for each holder: their own warmth-proneness, the pair's history, the house's bonding lean, a keyed seeded jitter per holder and other, a steady quirk not a per-scene roll (no shared rng).
-    const jitterSeed = hashSeed(`bond-scene:${this.gameSeed ?? ""}`);
-    const scaled = (_eventId: string): ((holder: EntityId, other: EntityId, kind: SceneFold) => number) | undefined => live.playedGame === true && this.bondRatesEnabled
-      ? (holder, other, kind) => sceneScale(kind === "conflict" ? "souring" : "warming", {
-        lean: this.warmLeanOf(holder, other), pair: { history: bondOf(store, holder, other).history }, dial: this.cultureMult("bonding"), jitter: agendaRoll(jitterSeed, holder, `bond-scene:${other}`),
-      })
-      : undefined;
+    const scaled = (_eventId: string): ((holder: EntityId, other: EntityId, kind: SceneFold) => number) | undefined => this.bondSceneScale(store);
     const events = this.record?.events() ?? [];
     for (let i = live.bondsCursor ?? 0; i < events.length; i++) {
       const e = events[i]!;
@@ -21151,6 +21153,12 @@ export class GameSessionAdapter implements GameSession {
       const withPlayer = new Set(this.presence ? [...this.presence].filter(([, where]) => where === roomOfPlayer()).map(([id]) => id) : []);
       const result: HangOutResult = clockTargetPassed ? { stopReason: "max-beats", beats: 0, minutes: 0 } : runHangOut({
         advance: (h) => { advanceClockPerConversation(live, h); },
+        // ORW-889: the awake houseguests in the player's room set how long an open beat runs (their temperament, and how alike they and the player are).
+        pace: () => {
+          const room = roomOfPlayer();
+          const awake = new Set(awakeNpcs());
+          return hangOutPace([...(this.presence ?? [])].filter(([id, where]) => where === room && awake.has(id)).map(([id]) => ({ disposition: this.dispositionReadOf(id), alike: this.pairHomophilyMult(PLAYER, id) })));
+        },
         // ORW-392: the same clock `eventDue` reads - behind a pending night gate the event is tomorrow, so the probe must not read 0 at night (that returned a false "event-due" with 0 beats).
         hoursUntilEvent: () => hoursUntilDue(live), // exact hours: the minute-rounded value could overshoot the event by up to a minute
         eventDue: () => milestoneDueOf(live),
@@ -21215,7 +21223,9 @@ export class GameSessionAdapter implements GameSession {
           const seenRoom = this.presence.get(first)!;
           const seenZone = this.seatedZone(first, seenRoom);
           const bystanders = seen.filter((id) => !uniq.includes(id) && this.presence!.get(id) === seenRoom && (!isZonedRoom(seenRoom) || zonesSameEarshot(seenRoom, seenZone, this.seatedZone(id, seenRoom))));
-          this.onPlayerEvent?.(what, [PLAYER, ...uniq, ...bystanders], kind === "someone-moved" ? "house-event" : "conversation");
+          const recorded = this.onPlayerEvent?.(what, [PLAYER, ...uniq, ...bystanders], kind === "someone-moved" ? "house-event" : "conversation");
+          // ORW-889: what the player only watched still happened between the two. The pair is read here (never from the witness set); the recorded event stays content-free.
+          if (recorded !== undefined && uniq.length === 2) this.foldSighting(uniq[0]!, uniq[1]!, kind === "argument" ? "conflict" : "strategy", n);
           return { kind, who: uniq.map((id) => this.nameOf(id)) };
         },
       }, rng, {
@@ -21248,6 +21258,24 @@ export class GameSessionAdapter implements GameSession {
         beatSeq: this.beatSeq,
       };
     });
+  }
+
+  /**
+   * ORW-889: the hidden impact of a whisper or a row the player watched during a hang-out. Both directed edges move by the nature's ordinary fold, so each holder's own temperament (and the pair's
+   * likeness and rest) sizes it; both souls and the pair's bond record take it too. Its own keyed rng stream: neither the season spine nor the hang-out's stop rolls move.
+   */
+  private foldSighting(a: EntityId, b: EntityId, type: "strategy" | "conflict", call: number): void {
+    const impact = natureFoldImpact(type);
+    for (const [holder, other] of [[a, b], [b, a]] as const) {
+      const sway = this.socialFoldValence(other, holder, other);
+      const rng = new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:hangout-sighting:${call}:${holder}:${other}`));
+      this.rel.applyImpactDirected(holder, other, sway.warm === 1 && sway.sore === 1 ? impact : scaleImpactByValence(impact, sway.warm, sway.sore), rng);
+    }
+    this.recordOffscreenScene(a, b, type);
+    if (!this.bondRecordEnabled || !this.live) return;
+    const store = (this.live.bonds ??= {});
+    const scaleFor = this.bondSceneScale(store);
+    foldScene(store, type, [a, b], scaleFor ? { scaleFor } : {});
   }
 
   /**
