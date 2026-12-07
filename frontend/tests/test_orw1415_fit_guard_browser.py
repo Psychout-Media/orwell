@@ -129,6 +129,13 @@ def _open_and_judge(ctx, base, ident, size):
         except Exception:
             return {"opens": ["never shown"]}
         page.wait_for_timeout(700)  # late content and the slot restack
+        seen = None
+        for _ in range(20):  # then until it stops moving: on a loaded runner the restack can land later, and a window measured in flight reads as off screen
+            now = page.evaluate("(sel) => { const e = document.querySelector(sel); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(); }", root)
+            if now == seen:
+                break
+            seen = now
+            page.wait_for_timeout(300)
         if not page.evaluate(_SHOWN, root):
             return {"opens": ["shown, then gone"]}
         got = page.evaluate(_MEASURE, [root, touch])
