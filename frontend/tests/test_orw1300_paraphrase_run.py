@@ -16,8 +16,9 @@ def test_the_paraphrase_set_is_ten_wordings_of_eight_intents():
 def test_one_trigger_gives_both_answers_with_no_message_text(tmp_path, monkeypatch):
     seen = []
 
-    async def fake_run(limit=0, *, call=None, rows=None):
+    async def fake_run(limit=0, *, call=None, rows=None, model_override=None, confirm=False):
         seen.append(None if rows is None else len(rows))
+        assert model_override is None and confirm is False  # an empty trigger file changes nothing
         return {"n": len(rows or [])}
 
     monkeypatch.setattr(rcr, "run", fake_run)
