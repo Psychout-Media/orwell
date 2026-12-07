@@ -486,6 +486,11 @@
     }
     document.body.insertBefore(scrim, this.el);
     this.scrim = scrim;
+    // ORW-1408: draw from the dialogs' own ladder, so whichever opened later is on top (the CSS z is the fallback).
+    if (window._owNextModalZ) {
+      scrim.style.zIndex = String(window._owNextModalZ());
+      this.el.style.zIndex = String(window._owNextModalZ());
+    }
     this._inertBackground();
     this._trapFocus();
   };

@@ -55,7 +55,7 @@ describe("judgePromise: one verdict per term and board fact", () => {
     expect(JSON.stringify([t, f])).toBe(before);
   });
   it("every term kind is covered by a judge case (a new kind must get a row here)", () => {
-    expect(PROMISE_WHATS.length).toBe(6);
+    expect(PROMISE_WHATS.length).toBe(7);
   });
 });
 

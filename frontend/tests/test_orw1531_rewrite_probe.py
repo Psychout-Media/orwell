@@ -102,3 +102,40 @@ def test_the_app_starts_the_watcher():
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
     assert "one_check_rewrite_probe.watch_ops_flag()" in src
+
+
+def test_the_draft_the_judge_and_the_rewrite_really_reach_the_provider(monkeypatch):
+    """ORW-1531: only the HTTP client is stubbed. The first dev run made no call at all (`max_retries=0` counted as zero attempts), in the probe's draft and in the live rewrite alike."""
+    posts: list = []
+
+    class _Reply:
+        is_success, status_code = True, 200
+
+        def __init__(self, body):
+            self._body, self.text = body, json.dumps(body)
+
+        def json(self):
+            return self._body
+
+        def raise_for_status(self):
+            return None
+
+    class _Client:
+        async def post(self, url, headers=None, json=None, timeout=None):
+            if json.get("tools"):
+                posts.append("judge")
+                found = [{"sentence": int(n), "key": "hoh"} for n, line in re.findall(r"^\((\d+)\) (.*)$", json["messages"][-1]["content"], re.M) if WRONG.search(line)]
+                import json as _j
+                msg = {"content": "", "tool_calls": [{"function": {"name": fj.TOOL_NAME, "arguments": _j.dumps({"contradictions": found})}}]}
+            else:
+                posts.append("narrator")
+                msg = {"content": FIXED if len(json["messages"]) > 2 else DRAFT}
+            return _Reply({"choices": [{"message": msg, "finish_reason": "stop"}]})
+
+    monkeypatch.setattr(lc, "_get_http_client", lambda: _Client())
+    monkeypatch.setattr(lc, "_get_cached_response", lambda key: None)
+    fj.reset_stats()
+    out = asyncio.run(probe.run(2, narrator=NARRATOR, utility=UTILITY))
+    assert out["errors"] == {} and out["total"]["turns"] == 2, out
+    assert out["planted"]["rewrites"] == 1 and out["planted"]["rewritePass"] == 1, out
+    assert posts.count("narrator") == 3 and posts.count("judge") >= 2, posts

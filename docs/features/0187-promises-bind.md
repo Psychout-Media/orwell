@@ -3,7 +3,7 @@
 Status: slices 1 to 5 built (slice 3 the capture boundary, slice 4 the NPC binding reads, slice 5 the plan seam, below). Flag `ORWELL_PROMISE_TERMS` (default ON, `=0` opts out; needs `ORWELL_ASSURANCES`). Played games only.
 
 ## What it does
-The open ledger keeps what people said as free text and changed nothing. An entry may now also carry one closed, typed term: who promised (`by`), to whom (`to`), what (`no-nominate`, `no-evict-vote`, `use-veto-on`, `not-use-veto-on`, `final-two`, or open-text `share-info`), an optional `subject` (when it is not the one it was said to) and a `window` (`week`, the default, or `season`). The engine judges a termed promise from public board facts and nothing else: no model decides. A promise with no term, or `share-info`, is never judged.
+The open ledger keeps what people said as free text and changed nothing. An entry may now also carry one closed, typed term: who promised (`by`), to whom (`to`), what (`no-nominate`, `no-evict-vote`, `evict-vote`, `use-veto-on`, `not-use-veto-on`, `final-two`, or open-text `share-info`), an optional `subject` (when it is not the one it was said to) and a `window` (`week`, the default, or `season`). The engine judges a termed promise from public board facts and nothing else: no model decides. A promise with no term, or `share-info`, is never judged.
 
 ## Rules
 - `judgePromise(term, boardFact)` (`src/engine/promiseTerms.ts`) is pure and deterministic. A `season` window can only be broken (never kept ahead of the end); `final-two` is settled by the final-two fact alone.
@@ -44,3 +44,11 @@ The post-crown `dealPlans.yourPromises` list is now ONE record of what the playe
 - Casual assurances the player made (the engine-judged kept/broken ledger) are listed as `source: "assured"`, except the ones a typed promise already wrote (one resolver, one record).
 - Each row says who settled it (`judgedBy`: `engine` for a deal, a typed term and an assurance; `narrator` for a free-text line or an open-text `share-info`), carries the engine's typed key (`what`), who it concerned when that was not the one it was made to (`about`), the week (typed terms, deals, assurances) or day (said lines). Withdrawn, lapsed and still-open rows keep that status. Facts only, no number, no hidden plan; the narrator voices the rest.
 Gates: `tests/unit/promiseRecordRetro.test.ts` (the pure record, and the MCP `seasonRetrospective` boundary: null before the crown).
+
+## Amendment 2026-12-07 - the pledge to vote a houseguest out (ORW-1532)
+- `evict-vote`: the player says their eviction vote goes against a named houseguest (`subject`, required). It comes only from the turn reading (`disposePromise`), with no word gate. Only the player makes it: no rule makes a houseguest's ballot follow one, so a houseguest's is refused.
+- Judged at the ballot: kept when the player votes the subject out, broken when the player votes to evict the other nominee. A subject who is never on the ballot is not judged and the entry lapses like any open one.
+- The secret ballot is unchanged (ORW-15): at a sealed vote the favor or grudge is shared across every voter, no claim names anyone and the visible entry stays open. The player's HOH tie-break is public, so it settles in the open (before this it settled no promise at all).
+- Who holds it: whoever it was said to. A subject named beside them gets no entry of their own; said about a subject who is out of earshot and to nobody else by name, those in earshot hold it. Told to the subject alone it is judged for the record and folds on nobody. Said again to the same one about the same one that week, it is one pledge.
+- An out-of-character aside records no promise of any kind.
+Gates: `tests/unit/voteAgainstPromise.test.ts`, `tests/unit/tieBreak.test.ts`, the BDD scenario, `frontend/tests/test_orw1532_vote_against_pledge.py`.

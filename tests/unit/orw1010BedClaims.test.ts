@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -7,7 +8,7 @@ import { resolvePending } from "../../features/support/answerPending";
 /** ORW-1010: beds on move-in night. Roles only; no fixture names or player chat. */
 type Live = { premiereEntrance?: { stage: string }; beds?: { owner: Record<string, string>; claims: unknown[] }; bedRush?: { tick: number; done?: boolean } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 let n = 0;
 function circleClosed(seed: number): GameSessionAdapter {
   const s = new GameSessionRegistry().sandboxFor(`orw1010-${n++}`).session as GameSessionAdapter;

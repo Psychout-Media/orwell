@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { GameSessionRegistry } from "../../src/composition/registry";
@@ -23,7 +24,7 @@ function premiere(played = true) {
   if (played) liveOf(s).playedGame = true; // a person is playing
   return s;
 }
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 /** advance the staged entrances until the player is inside */
 const walkIn = (s: GameSessionAdapter) => { for (let i = 0; i < 20 && liveOf(s).premiereEntrance!.arrived <= liveOf(s).premiereEntrance!.playerPos; i++) step(s); };
 /** ORW-1134: beds open after the circle - run the entrances and the toast to the host's close (nobody holds a bed on the way). */

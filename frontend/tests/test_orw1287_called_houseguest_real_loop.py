@@ -32,10 +32,11 @@ def _narrator_lines(prompts, start):
 
 def _past_the_entrances(stack, sid, cmid):
     _send(stack, sid, "Hello house, settling in.", cmid)
-    for _ in range(80):  # the premiere's staged entrances and toast: until they end the whole house is one gathering and nobody is "in another room"
+    for i in range(400):  # the premiere's staged entrances and toast: until they end the whole house is one gathering and nobody is "in another room"
         entrance = (_engine(stack, "premiereIntros") or {}).get("entrance")
         if not entrance or entrance.get("stage") == "done":
             return
+        _engine(stack, "noteMessage", {"messageId": f"{cmid}-wait-{i}"})  # ORW-1524: arrivals come on game time, which messages spend
         _engine(stack, "advanceGame")
     raise AssertionError("the premiere entrances never ended")
 
@@ -95,9 +96,13 @@ def test_calling_a_houseguest_in_another_room_brings_a_walk_in_or_a_perceivable_
         if not absent:
             _turn(_stack, sid, f"I take a look around, line {i}.", f"orw1287-wait-{i}")
             continue
+        if i == 0:
+            _engine(_stack, "moveTo", {"room": "backyard"})
+            continue
         _call(_stack, sid, absent[i % len(absent)], f"orw1287-call-{i}", outcomes)
-        if sum(outcomes.values()) >= 8:
+        if outcomes.get("comes", 0) >= 1 and outcomes.get("on-the-way", 0) >= 1:  # both ways played (how many calls that takes follows where the house is standing)
             break
+        _engine(_stack, "moveTo", {"room": ("backyard", "bedroom-c", "lounge", "bathroom")[i % 4]})  # stand at the far ends, so some are across the house
     assert outcomes.get("comes", 0) >= 1 and outcomes.get("on-the-way", 0) >= 1, f"both ways of coming must have been played: {outcomes}"
     # late at night the house sleeps: the same sentence now gets a refusal
     for _ in range(60):

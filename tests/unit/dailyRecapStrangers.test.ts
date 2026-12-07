@@ -23,7 +23,9 @@ describe("ORW-707 - the bedtime recap never names a houseguest the player has no
       s.setPremiereEntrancesEnabled(true);
       s.createCharacter({ playerName: "P", seed });
       s.setPerConversationClockEnabled(true);
-      for (let i = 0; i < 400 && !["night", "late-night"].includes(s.gameStatus().timeOfDay); i++) s.noteMessage({ messageId: `m${i}` });
+      for (let i = 0; i < 3; i++) s.noteMessage({ messageId: `m${i}` });
+      // ORW-1524: production has everyone in within a few game hours, so a night with houseguests still to meet is set on the clock here
+      s.live.nightDepth = 23.5; s.live.timeOfDay = "late-night";
       const npcs = s.house.npcs as { id: string; name: string }[];
       const strangers = npcs.filter((n) => !s.introducedNames.has(n.id));
       const friends = npcs.filter((n) => s.introducedNames.has(n.id));
