@@ -1272,7 +1272,7 @@
    ],
    "acts": [
     {
-     "kind": "ask"
+     "kind": "pitch"
     }
    ]
   },
@@ -2458,7 +2458,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "bed"
