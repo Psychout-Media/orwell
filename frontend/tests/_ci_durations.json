@@ -917,6 +917,7 @@
  "test_orw1416_sheet_opens_at_top.py": 30.0,
  "test_orw1404_decision_card_fits.py": 45.0,
  "test_orw1411_keyboard.py": 25.0,
+ "test_orw1407_phone_sheets.py": 30.0,
  "test_orw281_ceremony_step_card_browser.py": 40.73,
  "test_orw281_ceremony_step_fe.py": 0.3,
  "test_orw281_event_pause.py": 0.01,

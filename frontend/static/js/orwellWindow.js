@@ -748,6 +748,14 @@ function saveDocked(id, on) {
 // (in the sync module) and by the `_applyingRemote` guard here (so applying a
 // remote change never re-emits it). Fail-open everywhere: with the sync module
 // absent, the kit behaves exactly as before (localStorage-only).
+function _closePhoneDrawer() {
+  const bar = document.getElementById('sidebar');
+  if (!bar || bar.classList.contains('hidden')) return;
+  bar.classList.add('hidden');
+  const back = document.getElementById('sidebar-backdrop');
+  if (back) back.classList.remove('visible');
+  try { if (window.syncRailSide) window.syncRailSide(); } catch (_) {}
+}
 const _byId = new Map();
 
 function emitWindowLayout(id, state) {
@@ -816,9 +824,8 @@ export class OrwellWindow {
    * windows only), safe-area insets, slide-up/-down motion, and scroll
    * containment on the body — while the window SEMANTICS are unchanged (the
    * same modal scrim/stack/focus-trap/aria-modal, Escape via the ui.js arbiter,
-   * focus-return, minimize-to-dock, onClose). 'auto' sheets exactly the
-   * modal:true dialogs; `sheet:true` opts a non-modal window in (the Cast
-   * roster); `sheet:false` forbids it. Sheet mode opts OUT of slot/drag/resize
+   * focus-return, minimize-to-dock, onClose). 'auto' and `sheet:true` sheet every
+   * window, modal or not (ORW-1407); `sheet:false` forbids it. Sheet mode opts OUT of slot/drag/resize
    * geometry entirely (F5: the detent classes own the height — no geometry key
    * is ever minted), and crossing the breakpoint re-homes the window through
    * the same teardown+rebuild hinge the dock toggle uses.
@@ -879,9 +886,8 @@ export class OrwellWindow {
   _resolveSheet() {
     if (this._docked) return false;
     if (!isNarrow()) return false;
-    if (this.o.sheet === true) return true;
-    if (this.o.sheet === false) return false;
-    return !!this.o.modal;
+    // ORW-1407 (Coordinator default): on a phone every window is a sheet. `sheet: false` names the exceptions (a text prompt, the photo viewer).
+    return this.o.sheet !== false;
   }
 
   _build() {
@@ -1473,6 +1479,8 @@ export class OrwellWindow {
     // #893: sheet-vs-floating is a per-OPEN resolution (like docked) — the viewport
     // tier may have changed since construction / the last open.
     this._sheet = this._resolveSheet();
+    // ORW-1407: a window opened from the phone's sidebar drawer closes the drawer, which otherwise shows through underneath.
+    if (!this._docked && isNarrow()) _closePhoneDrawer();
     const el = this._build();
     _byId.set(this.o.id, this);                                            // 0064: live registry for remote apply
     this._emit({ open: true }); // 0064/D1: capture open state (gated)
