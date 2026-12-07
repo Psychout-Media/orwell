@@ -391,7 +391,7 @@
      "room": "living-room"
     },
     {
-     "kind": "talk"
+     "kind": "promise"
     }
    ]
   },
@@ -1298,7 +1298,7 @@
    ],
    "acts": [
     {
-     "kind": "promise"
+     "kind": "pitch"
     }
    ]
   },
