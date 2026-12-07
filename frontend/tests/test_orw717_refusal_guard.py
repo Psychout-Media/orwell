@@ -17,6 +17,12 @@ OWNER = "orw717"
 
 
 @pytest.fixture(autouse=True)
+def _narrator_tools_path(monkeypatch):
+    """ORW-1300: these tests drive the narrator's own action tools, which is the reading-call-off (rollback) path."""
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
+
+
+@pytest.fixture(autouse=True)
 def _clean(monkeypatch):
     monkeypatch.setenv("ORWELL_PREDISPLAY_REWRITE", "0")
     monkeypatch.delenv("ORWELL_REFUSAL_GUARD", raising=False)

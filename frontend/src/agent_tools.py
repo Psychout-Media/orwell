@@ -181,6 +181,12 @@ NARRATOR_STATE_CHANGING_TOOLS = frozenset({
     "turnIn", "nap", "diaryRoom", "askJuror", "requestSelfEviction",
 })
 
+#: ORW-1300: of those, the ones the reading call decides itself, so only these leave the prose request. The rest stay with the narrator until the reading covers them (ORW-1541; confront and accuseTie have no other path).
+NARRATOR_READING_OWNED_TOOLS = frozenset({
+    "advanceGame", "moveTo", "searchForHouseguest", "turnIn", "nap", "askToTalkAlone", "askForPrivacy", "makeDeal", "callInFavor",
+    "confront", "accuseTie", "confide", "formAlliance", "joinAlliance",  # ORW-1541. exposeSecret and tradeSecret stay: the reading never proposes a bluff
+})
+
 GAME_TOOL_OPTIONAL = frozenset({
     # General "power" tools — still functional, but off by default for security.
     "bash", "python", "read_file", "write_file", "edit_file",

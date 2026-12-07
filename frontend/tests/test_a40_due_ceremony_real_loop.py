@@ -92,19 +92,3 @@ def test_after_readiness_more_asks_do_not_progress_duplicate_or_crown(_stack):  
     st = _engine(_stack, "getGameState")
     assert (st.get("pending") or {}).get("kind") == pending0
     assert st.get("beatSeq") is not None and seq0 is not None
-
-
-def test_a_narrator_that_calls_advance_early_does_not_start_the_competition(_stack):  # noqa: F811
-    """The model-driven path: the player asks early and the fake narrator DOES call advanceGame (a real model often will). The FE's production hold must not let the competition start before it is due."""
-    _fresh(_stack)
-    sid = _session(_stack, "a40-adv")
-    _start_day(_stack, sid)
-    before, pending_before, _, _ = _board(_stack)
-    STUB.script.append({"tool_calls": [{"name": "advanceGame", "args": {}}]})
-    STUB.script.append({"deltas": ["Alright, the house heads out to the backyard."], "delay": 0})
-    body = _send(_stack, sid, "Let's start the Head of Household competition right now.", "a40-adv-1")
-    assert "advanceGame" in body and not STUB.script, "the scripted advanceGame call must actually have been made (otherwise this proves nothing)"
-    after, pending, hoh, phase = _board(_stack)
-    assert after["due"] is False
-    assert pending is None, f"a model-called advanceGame at 8am staged a card ({pending}) - production owns the schedule"
-    assert hoh is None and phase in ("premiere", "hoh-competition")

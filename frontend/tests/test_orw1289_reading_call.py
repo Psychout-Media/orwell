@@ -90,19 +90,20 @@ def test_a_blank_message_makes_no_call():
     assert s.calls == [] and r["outcome"] == "fallback:blank"
 
 
-def test_only_under_world_first_and_its_own_setting(monkeypatch):
+def test_on_by_default_under_world_first_with_either_setting_as_rollback(monkeypatch):
     monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
     monkeypatch.delenv("ORWELL_WORLD_FIRST", raising=False)
     monkeypatch.delenv("ORWELL_READING_CALL", raising=False)
+    assert rc.enabled() is True, "ORW-1300: on by default"
+    monkeypatch.setenv("ORWELL_READING_CALL", "0")
     assert rc.enabled() is False
-    monkeypatch.setenv("ORWELL_WORLD_FIRST", "1")
-    assert rc.enabled() is False, "world first alone does not turn the reading call on"
     monkeypatch.setenv("ORWELL_READING_CALL", "1")
     assert rc.enabled() is True
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "0")
-    assert rc.enabled() is False, "its own setting alone needs world first too"
+    assert rc.enabled() is False, "it needs world first too"
     monkeypatch.delenv("ORWELL_WORLD_FIRST")
-    assert rc.enabled() is True, "ORW-1247: world first is on by default, so its own setting is enough"
+    monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
+    assert rc.enabled() is False
     monkeypatch.setenv("ORWELL_WORLD_FIRST", "1"); monkeypatch.setenv("ORWELL_FLAGS_OFF", "1")
     assert rc.enabled() is False
 

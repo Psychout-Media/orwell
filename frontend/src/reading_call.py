@@ -3,7 +3,7 @@
 Before any story is written, ONE call to the narrator model, its own request, with the tool choice forced to a single proposal tool and temperature 0, reads the player's message into structured
 proposals: what the player is doing (`kind`), to whom or where (`targets`), in which words (`words`), and for each houseguest addressed the question they are naturally pressed to answer (`pressed`).
 This module is the call and its schema, and nothing else: it commits nothing, moves nothing and is not yet wired into the turn (the engine's decisions are TC-3.2 to TC-3.9; the old paths stay until
-TC-3.10 to TC-3.12). Under ``ORWELL_WORLD_FIRST`` AND its own ``ORWELL_READING_CALL`` (both off unless set; ``enabled()``).
+TC-3.10 to TC-3.12). Under ``ORWELL_WORLD_FIRST`` AND its own ``ORWELL_READING_CALL`` (both on unless switched off; ``enabled()``).
 
 A call that fails, times out or returns nothing usable never stalls the turn and never invents an act: the turn proceeds with ONE proposal of kind "talk", and the failure is logged and counted.
 Everything the model proposes is checked against the roster and the room list: an id or a room it made up is dropped, never passed on. Pure apart from the injected `call`.
@@ -60,7 +60,7 @@ def _error_text(e: BaseException) -> str:
 
 
 def enabled() -> bool:
-    """On only under the world-first path (ORW-1247) AND its own setting (`ORWELL_READING_CALL`, off by default until the dev corpus run passes the gate); the old paths run unchanged otherwise."""
+    """On only under the world-first path (ORW-1247) AND its own setting (`ORWELL_READING_CALL`, on by default since ORW-1300); the old paths run unchanged when it is off or a read fails."""
     from src.settings import reading_call_enabled, world_first_enabled
     return world_first_enabled() and reading_call_enabled()
 

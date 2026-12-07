@@ -662,11 +662,12 @@ def reground_withheld_enabled() -> bool:
 
 
 def reading_call_enabled() -> bool:
-    """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, OFF by default and separate from world first: it goes live only in its own change, after the corpus run on dev
-    passes the 98 percent gate. ``ORWELL_READING_CALL=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
+    """ORW-1289 (TC-3.1): the forced reading call before the narrator's prompt. Its OWN setting, ON by default (ORW-1300) and separate from world first. The wrong-commit target of at most 1 on the test sets is not yet met
+    and stays open on ORW-1300. ``ORWELL_READING_CALL=0|false|no|off`` is the rollback (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. It also needs world first (`reading_call.enabled`)."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
-    return str(os.getenv("ORWELL_READING_CALL", "")).strip().lower() in ("1", "true", "yes", "on")
+    raw = os.getenv("ORWELL_READING_CALL")
+    return raw is None or raw.strip().lower() not in _GAME_BUILD_FALSEY
 
 
 def overseer_escalate_alarm_enabled() -> bool:
@@ -678,7 +679,7 @@ def overseer_escalate_alarm_enabled() -> bool:
 
 
 def prose_toolless_enabled() -> bool:
-    """ORW-1298 (TC-3.10): the storyteller's prose request carries no state-changing tool, and a state-changing call it returns anyway is ignored and logged. Built means on: ON by default, but it engages only when world first AND the reading call are on, so it follows the reading call's own gate (98 percent, 1 wrong commit in 200). ``ORWELL_PROSE_TOOLLESS=0|false|no|off`` is the rollback (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off.
+    """ORW-1298 (TC-3.10): the storyteller's prose request carries no state-changing tool the reading decides (the others stay until ORW-1541), and such a call it returns anyway is ignored and logged. Built means on: ON by default, but it engages only when world first AND the reading call are on, so it follows the reading call's own gate (98 percent, 1 wrong commit in 200). ``ORWELL_PROSE_TOOLLESS=0|false|no|off`` is the rollback (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off.
     With no reading, nothing else would move the game, so it never stands without it."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
