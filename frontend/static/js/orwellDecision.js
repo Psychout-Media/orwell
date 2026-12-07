@@ -748,6 +748,7 @@
     // via the confirm label. `pending.binding === false` ⇒ "false"; everything else binds ⇒ "true".
     card.dataset.binding = String(pending.binding !== false);
     card.dataset.brief = _briefSig(pending);
+    _dropRecall(null);
     card.dataset.sig = _sig(pending); // ORW-359: which decision this card is for (a repeat of the same one must not rebuild it)
 
     const head = document.createElement("div");
@@ -765,7 +766,7 @@
     // J4-03: aria-label must be as descriptive as the title so AT users hear the same
     // context as sighted users who hover. "Dismiss" alone gives no intent signal.
     x.setAttribute("aria-label", "Dismiss — decide in conversation instead");
-    x.addEventListener("click", () => { _userDismissed = true; _dismissedSig = _sig(pending); removeCard(); });
+    x.addEventListener("click", () => _dismissByPlayer(pending));
     card.appendChild(head);
     // F11 (DWE audit): Escape while the card holds focus = the × path — dismiss
     // only, NEVER a submit (the prose path stays open; #233's "Escape is the
@@ -775,9 +776,7 @@
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      _userDismissed = true;
-      _dismissedSig = _sig(pending);
-      removeCard();
+      _dismissByPlayer(pending);
     });
 
     // M1-4 (audit A4): the engine's comp prompt embeds the roster ("Still in with you: …") AND the
@@ -1346,6 +1345,31 @@
   // (or the status re-poll) re-arms a genuinely NEW decision but NEVER re-shoves the SAME card
   // the player just waved away to decide in conversation.
   let _dismissedSig = null;
+  // ORW-1409 (Coordinator default): a card the player waved away leaves a button that brings it back, so a binding choice is never lost.
+  const RECALL_ID = "odec-recall";
+  function _dismissByPlayer(pending) {
+    _userDismissed = true;
+    _dismissedSig = _sig(pending);
+    removeCard();
+    _dropRecall(null);
+    const form = document.getElementById("chat-form");
+    if (!form || !form.parentNode) return;
+    const b = document.createElement("button");
+    b.id = RECALL_ID; b.type = "button"; b.className = "ow-btn"; b.textContent = "Show the card again";
+    b.style.cssText = "align-self:center;display:block;margin:0 auto 6px;min-height:44px;";
+    b.dataset.sig = _dismissedSig;
+    b.addEventListener("click", () => {
+      _dropRecall(null);
+      _userDismissed = false; _dismissedSig = null;
+      window.dispatchEvent(new CustomEvent("orwell:pending", { detail: { pending } }));
+    });
+    form.parentNode.insertBefore(b, form);
+  }
+  // Removes the button; given the engine's current pending, only when that decision is no longer the one dismissed.
+  function _dropRecall(current) {
+    const b = document.getElementById(RECALL_ID);
+    if (b && !(current && _sig(current) === b.dataset.sig)) b.remove();
+  }
   // ORW-293: a ceremony WATCH step has no options and often no prompt, so every step used to share ONE signature; it now carries its ceremony kind and step
   // number, so "this step is done" never hides the NEXT step.
   // ORW-507: the rendered juror brief of a jury-vote card, as a string. Kept OUT of _sig (that is the decision's identity: idempotency key, dismissal, step-done).
@@ -1374,6 +1398,7 @@
       // #2636 review (P1): a stale read of a step the player already continued past changes nothing (checked BEFORE the stale-card drop, which would otherwise remove the live next step).
       if (pending && pending.kind === "ceremony-step" && _stepRecentlyDone(_sig(pending))) return;
       _dropStaleWatchCard(pending);
+      _dropRecall(pending);
       if (!pending) return;
       // F2: don't re-nag the EXACT card the player dismissed — a `gamechanged` / re-poll of the
       // SAME pending must stay dismissed; only a genuinely DIFFERENT pending re-arms.
@@ -1434,6 +1459,7 @@
       const pending = st && st.pending && st.pending.kind ? st.pending : null;
       if (pending && pending.kind === "ceremony-step" && _stepRecentlyDone(_sig(pending))) return; // #2636 review: a stale read of a continued step changes nothing
       _dropStaleWatchCard(pending);                     // ORW-298: a watch card follows the engine pending
+      _dropRecall(pending);
       // F-NEW-4: respect a dismissal PER SIGNATURE, not as a blanket flag — the old
       // unconditional `if (_userDismissed) return` let a dismissed low-stakes pending
       // suppress a genuinely DIFFERENT, later card (e.g. nominations) on this backstop.

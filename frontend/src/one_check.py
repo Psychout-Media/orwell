@@ -115,8 +115,9 @@ def rule_mode(name: str) -> str:
 
 def _judge_on() -> bool:
     try:
+        from src.one_check_rules import fact_judge as _fj
         from src.settings import get_setting
-        return bool(get_setting("game_one_check_judge", False))
+        return _fj.OVERRIDE.get() is not None or bool(get_setting("game_one_check_judge", False))  # a measurement run forces the judge on for itself
     except Exception:  # failsoft-ok: no settings, the table decides
         return False
 

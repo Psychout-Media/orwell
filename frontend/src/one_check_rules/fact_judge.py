@@ -72,7 +72,7 @@ _PRE: "dict[str, asyncio.Future]" = {}  # prejudge: (owner, sheet, batch) digest
 _PRE_MAX = 64
 # The measurement's override, per task (live turns never see it): (endpoint, call). Set => the judge runs whatever the setting says.
 OVERRIDE: "contextvars.ContextVar[Optional[tuple]]" = contextvars.ContextVar("fact_judge_override", default=None)
-# ORW-1249: True in a measurement or probe task: its rows are not player turns, so they neither enter the rewrite-rate window nor are held back by it.
+# ORW-1249 / ORW-1531: True in a measurement or probe task: its rows are not player turns, so they neither enter the rewrite-rate window nor are held back by it.
 UNMETERED: "contextvars.ContextVar[bool]" = contextvars.ContextVar("fact_judge_unmetered", default=False)
 
 
