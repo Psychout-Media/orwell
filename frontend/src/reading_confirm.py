@@ -31,9 +31,13 @@ def _listed(proposals: list, changing, roster: dict) -> list:
         detail = (f" with or toward {who}" if who else "") + (f" (place: {t['room']})" if t.get("room") else "")
         if p.get("kind") in changing:
             out.append((i, "act", f"{p['kind']}{detail}: {str(p.get('words') or '')[:200]}"))
-        if isinstance(p.get("wait"), dict):
+        if "wait" in changing and isinstance(p.get("wait"), dict):
             out.append((i, "wait", f"wait{detail}: {str(p.get('words') or '')[:200]}"))
     return out
+
+
+#: the two modes the test-set run can ask for: every game-changing act and wait, or only the ones that write a record (a deal or a pledge)
+RECORD_KINDS = frozenset({"pitch", "promise"})
 
 
 async def confirm(text: str, proposals: list, *, call: Callable[..., Awaitable[list]], roster: dict, changing, timeout_s: float = 20.0, **call_kwargs) -> dict:

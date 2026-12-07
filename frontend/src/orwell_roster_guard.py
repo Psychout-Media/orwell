@@ -45,8 +45,10 @@ def _texts(method: str, args) -> list:
     """The people-bearing free text of one engine write, or [] when the method carries none."""
     if not isinstance(args, dict):
         return []
-    if method in ("recordInteraction", "recordOffscreenSceneTexture"):
+    if method == "recordInteraction":
         vals = [args.get("content")]
+    elif method == "recordOffscreenSceneTexture":
+        vals = args.get("lines") if isinstance(args.get("lines"), list) else []
     elif method == "surfaceInformationTo":
         fact = args.get("fact")
         vals = [fact.get("content") if isinstance(fact, dict) else None]

@@ -1149,21 +1149,16 @@ async def record_producer_profile(overlay: dict, user: str | None = None) -> dic
 
 
 async def get_offscreen_scene_skeletons(user: str | None = None) -> list:
-    """Feature 0070: read the Vault-free SKELETONS of off-screen scenes recorded this tick — public
-    participant ids + nature + the current template/voiced prose only (no hidden attributes, no
-    relationship numbers). The FE driver (``orwell_offscreen_texture``) voices each and writes prose
-    back via :func:`record_offscreen_scene_texture`. Returns ``[]`` on any non-list reply."""
+    """Feature 0070 / ORW-1526: the sound-line batches the engine still wants: ``{tone, brief, wanted}``.
+    A fixed set of tones; it says nothing about any off-screen scene. Returns ``[]`` on any non-list reply."""
     result = await _call("getOffscreenSceneSkeletons", {}, user=user)
     return result if isinstance(result, list) else []
 
 
-async def record_offscreen_scene_texture(event_id: str, content: str, user: str | None = None) -> dict:
-    """Feature 0070: write model-voiced prose BACK onto an already-recorded, already-HIDDEN off-screen
-    event (the FE-driven write-back keeps the ENGINE the source of truth). CONTENT ONLY — the engine
-    refuses any field that would pierce the closed set (witness set, hidden flag, relationship
-    numbers). Returns ``{ ok: bool }``."""
-    return await _call("recordOffscreenSceneTexture",
-                       {"eventId": event_id, "content": content}, user=user)
+async def record_offscreen_scene_texture(tone: str, lines: list, user: str | None = None) -> dict:
+    """Feature 0070 / ORW-1526: write one tone's sound lines BACK; the engine screens and keeps them.
+    Returns ``{ ok: bool }``."""
+    return await _call("recordOffscreenSceneTexture", {"tone": tone, "lines": lines}, user=user)
 
 
 async def competition_staging_view(user: str | None = None) -> dict | None:
@@ -2089,7 +2084,7 @@ async def move_to(room: str, expected_beat_seq: int | None = None, user: str | N
     return await _call("moveTo", args, user=user)
 
 
-async def search_for_houseguest(name: str, max_legs: int | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None):
+async def search_for_houseguest(name: str, max_legs: int | None = None, expected_beat_seq: int | None = None, idempotency_key: str | None = None, user: str | None = None, follow: bool = False):
     """ORW-934: the player is looking for a named houseguest. The engine walks the search leg by leg (one real step into a neighbouring room each, billing the clock, the house moving meanwhile) and returns
     ``{search: {target, outcome, reason, legs, minutes}, whereabouts, beatSeq}``. Nobody is teleported. Optional args are sent only when given."""
     args: dict = {"name": str(name)}
@@ -2099,6 +2094,8 @@ async def search_for_houseguest(name: str, max_legs: int | None = None, expected
         args["expectedBeatSeq"] = expected_beat_seq
     if idempotency_key:
         args["idempotencyKey"] = str(idempotency_key)
+    if follow:
+        args["follow"] = True  # ORW-1520: the player goes after them
     return await _call("searchForHouseguest", args, user=user)
 
 
@@ -2182,7 +2179,7 @@ async def note_message(message_id: str, user: str | None = None, with_ids: list 
     return await _call("noteMessage", {"messageId": str(message_id), **({"withIds": ids} if ids else {}), **({"bedTrades": True} if _bed_trades else {}), **({"worldFirst": True} if world_first is True else {}), **({"zoneAware": True} if zone else {})}, user=user)
 
 
-async def join_conversation(message_id: str, user: str | None = None, text: str | None = None, call_over: list | None = None, addressed: str | None = None) -> dict:
+async def join_conversation(message_id: str, user: str | None = None, text: str | None = None, call_over: list | None = None, addressed: str | None = None, approach: str | None = None) -> dict:
     """ORW-1357: make the player's own zone follow what the player DID inside a zoned room, once per live player message, before the briefing is built. ``text`` is read only by the engine's own "walk over to X" parser;
     ``call_over`` are the houseguests the player calls over, ``addressed`` the one the message is addressed to (a name merely mentioned sets none). Zone only: never a room, no game time, no random draw.
     Returns ``{moved, zone, with, who?, refused?}``; idempotent per ``message_id``. Calling it also opts this message into the engine's zone-aware reading."""
@@ -2194,6 +2191,8 @@ async def join_conversation(message_id: str, user: str | None = None, text: str 
         args["callOver"] = ids
     if addressed:
         args["addressed"] = str(addressed)
+    if approach:
+        args["approach"] = str(approach)  # ORW-1520
     return await _call("joinConversation", args, user=user)
 
 

@@ -164,7 +164,7 @@ def test_only_a_confirmed_act_or_wait_stands():
             if answer is None:
                 raise RuntimeError("down")
             return [{"name": cf.TOOL_NAME, "arguments": {"verdicts": answer}}]
-        return asyncio.run(cf.confirm("a message", props, call=call, roster={}, changing=rc.GAME_CHANGING))
+        return asyncio.run(cf.confirm("a message", props, call=call, roster={}, changing=rc.GAME_CHANGING | {"wait"}))
 
     got = run([{"number": 1, "does": False}, {"number": 2, "does": True}, {"number": 3, "does": False}])["proposals"]
     assert [p["kind"] for p in got] == ["talk", "move", "ask"] and got[0]["unsure"] == "promise" and "wait" not in got[1]
@@ -172,7 +172,7 @@ def test_only_a_confirmed_act_or_wait_stands():
     down = run(None)
     assert down["failed"] and [p["kind"] for p in down["proposals"]] == ["talk", "talk", "ask"]
     assert props[1]["wait"] == {"minutes": 5}  # the first reading is not changed in place
-    quiet = asyncio.run(cf.confirm("hi", [props[2]], call=None, roster={}, changing=rc.GAME_CHANGING))
+    quiet = asyncio.run(cf.confirm("hi", [props[2]], call=None, roster={}, changing=rc.GAME_CHANGING | {"wait"}))
     assert quiet["asked"] is False
 
 
@@ -189,3 +189,15 @@ def test_todays_gates_are_scored_like_a_reading_and_wrong_commits_are_split_by_h
     assert got["outcome"] == "read" and [p["kind"] for p in got["proposals"]] == ["move"] and got["proposals"][0]["targets"]["room"] == "kitchen"
     assert run_mod.parse_flag("baseline") == (None, False, True)
     assert run_mod._harm(["call-over"], ["kind"]) == "low" and run_mod._harm(["move"], ["kind"]) == "high" and run_mod._harm(["call-over"], ["wait-invented"]) == "high"
+
+
+def test_the_second_read_can_be_asked_only_about_deals_and_pledges():
+    import asyncio
+
+    from src import reading_confirm as cf
+    from src import reading_corpus_run as run_mod
+
+    assert run_mod.parse_flag("confirm-records") == (None, "records", False)
+    move = {"kind": "move", "targets": {"ids": [], "room": "kitchen"}, "words": "y", "wait": {"minutes": 5}}
+    quiet = asyncio.run(cf.confirm("hi", [move], call=None, roster={}, changing=cf.RECORD_KINDS))
+    assert quiet["asked"] is False and quiet["proposals"] == [move]

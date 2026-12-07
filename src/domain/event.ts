@@ -30,7 +30,7 @@ export interface GameEvent {
   interactionKind?: string;
   /** ORW-833: who TOOK PART in a recorded player scene (the player, the initiator and the named partners), as against the room's bystanders who also heard it. ENGINE-ONLY; never projected. Absent on every other event. */
   sceneParties?: readonly EntityId[];
-  /** Content before any hidden-element / player-subject / scheme-target enrichment. Used by getOffscreenSceneSkeletons to return only the Vault-free public projection. */
+  /** Content before any hidden-element / player-subject / scheme-target enrichment. Nothing player-facing reads it. */
   baseContent?: string;
   /**
    * A houseguest's hidden element surfaced in this scene (B50's rare-reveal loop). STRUCTURAL —

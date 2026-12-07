@@ -966,21 +966,6 @@
    "reason": "front-end facet ledger menu (ORW-508 audit C27)"
   },
   {
-   "path": "frontend/src/orwell_offscreen_texture.py",
-   "kind": "menu",
-   "name": "text",
-   "max": 1,
-   "owner": "ORW-511",
-   "reason": "reviewed ORW-511: closed vocabulary by design (neutral referring phrases that replace ids), not a sample line the writer copies as content",
-   "sites": [
-    {
-     "line": 330,
-     "anchor": "'the two houseguests', 'one of them', 'the other'. Output ON",
-     "reason": "off-screen texture prompt (off by default, #1936): the neutral referring phrases the writer may use in place of ids; a closed vocabulary by design, not a sample line"
-    }
-   ]
-  },
-  {
    "path": "frontend/src/orwell_portrait_check.py",
    "kind": "example",
    "name": "text",

@@ -715,20 +715,15 @@ export class BbWorld extends World {
   txSandbox?: import("../../src/composition/registry").UserSandbox;
   txOrch?: import("../../src/composition/orchestrator").Orchestrator;
   txServer?: import("../../src/adapters/mcp/McpServer").McpServer;
-  txSkeletons?: import("../../src/ports/GameSession").OffscreenSceneSkeleton[];
   txPlayerRead?: import("../../src/ports/GameSession").OffscreenSceneSkeleton[];
   txWriteOk?: boolean;
-  txRefusedReason?: string;
   // ORW-286 item 9 (0070 scenarios 2 to 5): real two-game comparison and per-attempt refusal records.
   txGameA?: { sb: import("../../src/composition/registry").UserSandbox; orch: import("../../src/composition/orchestrator").Orchestrator; user: string };
   txGameB?: { sb: import("../../src/composition/registry").UserSandbox; orch: import("../../src/composition/orchestrator").Orchestrator; user: string };
   txRefusals?: string[];
   txBefore?: string;
-  txSourceNpc?: string;
-  txTemplates?: string[];
   txFailedWrites?: boolean[];
-  txSeedA?: string;
-  txSeedB?: string;
+  txSound?: string;
 
   // Feature 0078 — motivated off-screen society & intentional movement scratch state. One bag (the
   // scenario's "house lives" action is a closure so the shared When stays faithful across its rules).

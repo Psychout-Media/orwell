@@ -61,13 +61,16 @@ def put(user, text: Any, proposals: Any, *, roster: dict, here: Optional[str], r
     """Keep this message's verdict. `retried`: an earlier attempt at this message already changed the game, so no time is passed a second time."""
     props = [p for p in (proposals if isinstance(proposals, list) else []) if isinstance(p, dict)]
     s = split_invites(props, roster=roster, here=here)
-    along = [i for p in props if p.get("kind") == "move" and not (p.get("targets") or {}).get("roomOptions") for i in _ids(p, roster)]
+    moves = [p for p in props if p.get("kind") == "move" and not (p.get("targets") or {}).get("roomOptions")]
+    along = [i for p in moves if _room(p) or p.get("private") for i in _ids(p, roster)]  # ORW-1520: a walk after someone, with no place said, invites nobody
     invited = [i for i, _ in s["invites"]] + along
     if len(_VERDICT) >= _MAX_OWNERS and _key(user) not in _VERDICT:
         _VERDICT.pop(next(iter(_VERDICT)), None)
     v = {
         "msg": _msg(text),
         "called": s["called"],
+        "approach": next((i for p in moves if _room(p) in (None, here) for i in _ids(p, roster)), None),  # ORW-1520: who the player walks over to
+        "addressed": next((p["addressed"] for p in props if p.get("addressed") in roster), None),  # ORW-1520: who the player turns to and speaks to
         "asked": set(s["called"]) | set(invited),
         "invite_left": bool(invited),  # True until the reading's own escort commit takes it: an invitation it cannot dispose stays with the old paths
         "refused": set(),
