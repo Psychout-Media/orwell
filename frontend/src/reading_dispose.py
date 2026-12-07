@@ -135,6 +135,38 @@ def acts_from(proposals: list, *, roster: dict, here: Optional[str]) -> Optional
     return acts
 
 
+def open_place(proposals: Any) -> Optional[list]:
+    """ORW-1347: the rooms the player's going (or asking someone along) could mean when the reading could not settle it; None when there is no such act."""
+    for p in proposals if isinstance(proposals, list) else []:
+        if isinstance(p, dict) and p.get("kind") in ("move", "call-over"):
+            opts = (p.get("targets") or {}).get("roomOptions")
+            if opts:
+                return list(opts)
+    return None
+
+
+async def _ask_which_place(rooms: list, *, proposals: list, roster: dict, wa: Any, text: str, user: Optional[str], client_msg_id: Optional[str], previous_reply: Optional[str], engine: Any) -> bool:
+    """ORW-1347: nothing moves and the player is asked in the scene, as a person would. False when a card decision is open (it owns the turn)."""
+    status = await engine.game_status(user=user)
+    pend = ((status or {}).get("pending") or {}) if isinstance(status, dict) else {}
+    if isinstance(pend, dict) and (pend.get("kind") or "").strip():
+        return False
+    from routes import chat_helpers as _ch
+    from src import act_first as af, orwell_player_move as pm
+    names = _ch.room_names_of(wa)
+    note = (f"The player means to go somewhere (or to take someone there), but their words could mean {' or '.join(_ch.room_ref(r, names) for r in rooms)}: nobody moved and nothing changed. "
+            "Do not pick for them; have it asked in the scene, as a person would ask which one they mean.")
+    extra = {"previous_reply": previous_reply} if previous_reply else {}
+    await engine.resolve_player_move(text, f"move:{client_msg_id}" if client_msg_id else None, user=user, skip=["move", "bed"], **extra)  # the other text resolvers still run; none may guess the room
+    pm._DECIDED.add(user or "")
+    pitch = pitch_from(proposals, roster=roster)
+    if pitch is not None and await _dispose_pitch(pitch, text=text, user=user, client_msg_id=client_msg_id, engine=engine):
+        af.add_stash_notes(user or "default", [note])
+    else:
+        af.put_stash(user or "default", {"outcome": "reading", "text": text, "done": [], "pending": [], "blocked": [], "notes": [note]})
+    return True
+
+
 _PITCH_DISPOSED: set = set()  # users whose CURRENT message's pitch the engine already answered (the post-reply deal extraction stands down for it)
 
 
@@ -308,6 +340,9 @@ async def dispose_before_narrator(text: Any, user: Optional[str], client_msg_id:
         await dispose_promises(res.get("proposals") or [], user=user, text=text, roster=roster, client_msg_id=client_msg_id, engine=engine)  # ORW-1294: a promise needs no move; it never blocks one
         acts = acts_from(res.get("proposals") or [], roster=roster, here=here)
         if not acts:
+            places = open_place(res.get("proposals"))
+            if places:
+                return await _ask_which_place(places, proposals=res["proposals"], roster=roster, wa=wa, text=text, user=user, client_msg_id=client_msg_id, previous_reply=previous_reply, engine=engine)
             pitch = pitch_from(res.get("proposals") or [], roster=roster)
             if pitch is not None:
                 pst = await engine.game_status(user=user)

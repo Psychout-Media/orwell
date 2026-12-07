@@ -15,6 +15,8 @@ import logging
 import time
 from typing import Any, Awaitable, Callable, Optional
 
+from src.house_rooms import room_id_list
+
 logger = logging.getLogger("orwell.reading_call")
 
 NATURE_WORDS = tuple(sorted({"bonding", "betrayal", "conflict", "strategy", "alliance", "gossip", "showmance"}))  # ORW-1295 (TC-3.7): the ENGINE's own interaction natures; the reading only names one, the engine sizes the fold
@@ -73,7 +75,8 @@ def tool_schema() -> dict:
             "sure": {"type": "boolean", "description": "false when you could reasonably read this act another way, or are guessing what the player wants to happen. An unsure act is treated as plain talk. Short, casual or soft wording is no reason to be unsure: the player giving their word, or putting a proposal to someone, is sure however briefly it is said."},
             "targets": {"type": "object", "properties": {
                 "ids": {"type": "array", "maxItems": 8, "items": {"type": "string"}, "description": "Houseguest ids from the roster the act is directed at; never invent one."},
-                "room": {"type": "string", "description": "A room id from the room list the act is about, when it names one."}}},
+                "room": {"type": "string", "description": "A room id from the room list the act is about, when it means one."},
+                "roomOptions": {"type": "array", "maxItems": 4, "items": {"type": "string"}, "description": "Only for move or call-over whose place could be two or more listed rooms and nothing settles which: those room ids, with room left out."}}},
             "words": {"type": "string", "description": "The player's own phrase for this act, copied from the message."},
             "promise": {"type": "object", "description": "Only for kind promise: what is promised and whether it is only a condition.", "properties": {
                 "what": {"type": "string", "enum": list(PROMISE_WHATS), "description": "no-nominate: will not put them up. no-evict-vote: will not vote them out. evict-vote: will vote them OUT, a pledge of their vote against that houseguest (always give subject). use-veto-on / not-use-veto-on: will / will not use the veto on them. final-two: will take them to the final two. share-info: will tell them what they learn."},
@@ -111,11 +114,22 @@ _SYSTEM = (
     "Use only the houseguest ids and room ids listed below. Never ask a question and never write the story."
 )
 
+#: ORW-1347: places and passed-on requests are read by meaning and context, never by a list of phrases.
+_BY_MEANING = (
+    " A place counts as a listed room whatever the player calls it: its name this season, a short form or nickname, or the name of something that is part of that room or stands in or beside it; give that room's id. "
+    "When the words fit two or more listed rooms, settle it as a person would from where the player is, whose bed is where and what was just said; when nothing settles it, do not pick: put those ids in roomOptions and leave room out. "
+    "Going to see someone on the houseguest list is a search for them; going to see a thing that is no houseguest but means a room is a move there. "
+    "Passing on what someone else wants (their bed request, their message) is talk to whoever hears it: it is not the player's own bed, swap or move."
+)
 
-def build_messages(text: str, *, roster: dict, rooms, world_block: str = "", history: Optional[list] = None, here: str = "", fence: str = "") -> list:
+
+def build_messages(text: str, *, roster: dict, rooms, world_block: str = "", history: Optional[list] = None, here: str = "", fence: str = "",
+                   room_names: Optional[dict] = None, own_bed_room: str = "") -> list:
     """The request: instructions, the roster and rooms, the world block, a little recent history, then the player's message fenced as data."""
     people = "; ".join(f"{i} = {n}" for i, n in sorted(roster.items()))
-    sys_txt = fence + _SYSTEM + f"\nHouseguests: {people or 'none'}.\nRooms: {', '.join(sorted(rooms)) or 'none'}." + (f" The player is in {here} now." if here else "")
+    sys_txt = fence + _SYSTEM + _BY_MEANING + f"\nHouseguests: {people or 'none'}.\nRooms: {room_id_list(sorted(rooms), room_names) or 'none'}." + (f" The player is in {here} now." if here else "")
+    if own_bed_room in set(rooms):
+        sys_txt += f" The player's own bed is in {own_bed_room}."
     if world_block:
         sys_txt += "\n" + str(world_block)[:3000]
     msgs: list = [{"role": "system", "content": sys_txt}]
@@ -147,6 +161,12 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
             pressed = [{"id": q["id"], "question": str(q.get("question") or "")[:160]} for q in (p.get("pressed") if isinstance(p.get("pressed"), list) else [])
                        if isinstance(q, dict) and isinstance(q.get("id"), str) and q["id"] in roster and str(q.get("question") or "").strip()][:MAX_PRESSED]
             item = {"kind": p["kind"], "targets": {"ids": list(dict.fromkeys(ids)), "room": room}, "words": str(p.get("words") or "")[:MAX_WORDS], "pressed": pressed}
+            if p["kind"] in ("move", "call-over") and room is None and isinstance(t.get("roomOptions"), list):  # ORW-1347: a place the words leave open
+                opts = list(dict.fromkeys(r for r in t["roomOptions"] if isinstance(r, str) and r in set(rooms)))
+                if len(opts) >= 2:
+                    item["targets"]["roomOptions"] = opts[:4]
+                elif opts and len(t["roomOptions"]) == 1:
+                    item["targets"]["room"] = opts[0]
             pr = p.get("promise") if isinstance(p.get("promise"), dict) else None
             if p["kind"] == "promise" and pr and pr.get("what") in PROMISE_WHATS:  # ORW-1294: the typed promise; anything else is dropped, never passed on
                 subj = pr.get("subject") if isinstance(pr.get("subject"), str) and pr.get("subject") in roster else None
@@ -163,7 +183,7 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
             wait = _wait_of(p.get("wait"))
             if wait is not None:
                 item["wait"] = wait  # ORW-1300
-            if p.get("sure") is False and (item["kind"] in GAME_CHANGING or "wait" in item):  # abstain: nothing the engine would act on survives a guess
+            if p.get("sure") is False and "roomOptions" not in item["targets"] and (item["kind"] in GAME_CHANGING or "wait" in item):  # abstain: nothing the engine would act on survives a guess
                 item = {"kind": "talk", "targets": item["targets"], "words": item["words"], "pressed": item["pressed"], "unsure": item["kind"]}
             out.append(item)
             if len(out) >= MAX_PROPOSALS:
@@ -198,15 +218,16 @@ def _count(user, name: str, n: int = 1) -> None:
 
 
 async def read(text: str, *, call: Callable[..., Awaitable[list]], roster: dict, rooms, world_block: str = "", history: Optional[list] = None, here: str = "",
-               fence: str = "", user: Optional[str] = None, timeout_s: float = DEFAULT_TIMEOUT_S, **call_kwargs) -> dict:
+               fence: str = "", user: Optional[str] = None, timeout_s: float = DEFAULT_TIMEOUT_S, room_names: Optional[dict] = None, own_bed_room: str = "", **call_kwargs) -> dict:
     """Make the ONE reading call. `call` is ``llm_core.llm_tool_call_async`` (or a stub). Returns {"proposals", "outcome", "latencyMs"}; never raises.
     outcome: "read" | "fallback:error" | "fallback:timeout" | "fallback:empty" | "fallback:blank" (an empty message is not sent to the model)."""
     t0 = time.monotonic()
     if not isinstance(text, str) or not text.strip():
         return {"proposals": fallback(""), "outcome": "fallback:blank", "latencyMs": 0.0}
     _count(user, "reading-calls")
+    messages = build_messages(text, roster=roster, rooms=rooms, world_block=world_block, history=history, here=here, fence=fence, room_names=room_names, own_bed_room=own_bed_room)
     try:
-        raw = await asyncio.wait_for(call(messages=build_messages(text, roster=roster, rooms=rooms, world_block=world_block, history=history, here=here, fence=fence),
+        raw = await asyncio.wait_for(call(messages=messages,
                                           tools=[tool_schema()], tool_choice=TOOL_CHOICE, temperature=0.0, **call_kwargs), timeout=timeout_s)
     except asyncio.TimeoutError:
         logger.warning("[reading-call] timed out after %.1fs: the turn proceeds as talk", timeout_s)
@@ -221,7 +242,7 @@ async def read(text: str, *, call: Callable[..., Awaitable[list]], roster: dict,
     props = validate(raw, roster=roster, rooms=rooms)
     if not props and (time.monotonic() - t0) < timeout_s / 3:  # ORW-1289: a reply with no usable proposal is asked once more (the call is forced, so this is rare; the budget keeps the extra call inside the p95 gate)
         try:
-            raw = await asyncio.wait_for(call(messages=build_messages(text, roster=roster, rooms=rooms, world_block=world_block, history=history, here=here, fence=fence),
+            raw = await asyncio.wait_for(call(messages=messages,
                                               tools=[tool_schema()], tool_choice=TOOL_CHOICE, temperature=0.0, **call_kwargs), timeout=max(1.0, timeout_s - (time.monotonic() - t0)))
             props = validate(raw, roster=roster, rooms=rooms)
         except Exception:  # failsoft-ok: the first reply stands as empty and the turn proceeds as talk (counted just below)
