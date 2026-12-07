@@ -34,7 +34,7 @@ import { humanizeIds, humanizeForRetrospective, tidyPathwaySlugs } from "./human
 import { singlePickId } from "./decisionFields";
 import { sceneKindOf, sceneOnlookers, scenePeople, type GameEvent } from "../../domain/event";
 import { assignRooms, zoneFor, type MovementIntent, type MovementPull } from "../../engine/presence";
-import { ROOM_EVENTS_MAX, classifyPlan, DIARY_RETURN_CUE, cueFor, isMoveCategory, kindForSource, type MoveCategory, type PublicKind, type RoomEvent } from "../../engine/roomEvents";
+import { ROOM_EVENTS_MAX, classifyPlan, DIARY_RETURN_CUE, cueFor, isMoveCategory, kindForSource, overShareBound, type MoveCategory, type MoveDayTally, type PublicKind, type RoomEvent } from "../../engine/roomEvents";
 import { moodWord, voiceFingerprint, repairVoiceConflicts } from "../../engine/voice";
 import { tellsOf, narratedTellsOf, refreshTells, tellChannel } from "../../engine/tells";
 import { MOOD_CONTAGION, catchScales, shockOf } from "../../engine/moodContagion";
@@ -1580,6 +1580,25 @@ export class GameSessionAdapter implements GameSession {
   /** S3 (TC-2.5): the latest engine moves with their reason category and public cue (memory-only, bounded; recorded only while a world-first message is open, so a game without the setting keeps no log). */
   private roomEvents: RoomEvent[] = [];
   private roomEventsRefused = 0;
+  /** ORW-1282: this game day's move counts and the last finished day's (saved with the world-first counters). */
+  private moveDay: MoveDayTally | null = null;
+  private closedMoveDay: MoveDayTally | null = null;
+  /** The tally of the current game day; a day that is over becomes the finished one. */
+  private moveTally(): MoveDayTally {
+    const day = this.live?.dayNumber ?? 1;
+    if (this.moveDay?.day !== day) {
+      if (this.moveDay) this.closedMoveDay = this.moveDay;
+      this.moveDay = { day, byCategory: {}, held: 0 };
+    }
+    return this.moveDay;
+  }
+  /** ORW-1282: true when this wander must wait because its category has had its share of the day (counted). */
+  private holdsForShare(category: MoveCategory): boolean {
+    const tally = this.moveTally();
+    if (!overShareBound(tally.byCategory, category)) return false;
+    tally.held++;
+    return true;
+  }
   /** The recorded moves, oldest first. Every `cue` is a render of the fixed cue table; the hidden reason is never in here. */
   roomEventLog(): readonly RoomEvent[] { return this.roomEvents.map((e) => ({ ...e })); }
   /** Counters for the `[world-first]` log: moves by category and moves refused for lacking a category. */
@@ -1608,6 +1627,8 @@ export class GameSessionAdapter implements GameSession {
     const msg = this.seenMessageIds.length > 0 ? this.seenMessageIds[this.seenMessageIds.length - 1]! : "";
     if (mine !== undefined && from === mine && to !== mine && (HOUSE_ADJACENCY.get(mine) ?? []).includes(to)) this.watchedLeaves.set(id, { to, from: mine, turn: this.playerTurnNo }); // S9: the player saw them step next door
     const at = this.inGameAbsHour();
+    const tally = this.moveTally();
+    tally.byCategory[category] = (tally.byCategory[category] ?? 0) + 1; // ORW-1282
     if (mine !== undefined && (from === mine || to === mine) && this.countsAgainstRoomRate(category, kind)) this.playerRoomTouches = [...this.playerRoomTouches, this.worldFirstMsgNo].slice(-WORLD_FIRST_ROOM_RATE.max.moves * 8); // S4: an entrance or exit of the player's room that the engine started and the player perceives, by opted-in message number
     this.roomEvents = [...this.roomEvents, { id, from, to, category, kind, cue: cueOverride ?? cueFor(kind, inView ? to : undefined, (r) => this.roomRefOf(r)), atMinute: at === undefined ? 0 : Math.round(at * 60), msg }].slice(-ROOM_EVENTS_MAX);
   }
@@ -1623,6 +1644,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.worldFirstTurn !== null && this.summonHeld(id) && kindForSource(cause.source) !== "production") { console.warn(`[world-first] idle move refused: a summons stands (${cause.source})`); return false; } // S9: a summons outranks an idle move; production's call outranks the summons
     if (this.worldFirstTurn !== null && cause.category !== "show-pacing") { const locked = this.privateTalkRoom(); if (locked !== undefined && to === locked && presence.get(id) !== locked && id !== this.talkHoldNow()?.npc) return false; } // S5 (TC-2.7): nobody else is placed in a private talk's room by the engine; only production (a gather, which ends the talk) is let in
     const wf = this.worldFirstTurn !== null && (this.frozen !== null || this.settling);
+    if (this.worldFirstTurn !== null && cause.source === "minute-step" && this.holdsForShare(cause.category)) return false; // ORW-1282 (TC-2.5): a wander waits when its reason has had its share of the day
     if (this.minuteMapOn() && !opts.atOnce && this.holdsForRoomRate(id, to, cause)) { // S4 (the owners' bound): an optional entrance or exit of the player's room waits when the room has had its two in ten messages
       if (!this.settling) { this.supersedeQueued(id, cause.source); this.pushDeferred({ id, to, cause, queuedAt: this.frozen?.snapshotId ?? "unfrozen", from: presence.get(id) as Room | undefined, ...(opts.bare ? { bare: true } : {}) }); if (opts.base) this.presenceBase?.set(id, to); }
       return false;
@@ -1982,7 +2004,8 @@ export class GameSessionAdapter implements GameSession {
     this.shownHere = new Set(snap.here);
     this.shownRoom = snap.room as Room;
     this.facts = [...this.facts, snap].slice(-2);
-    const view: SettleWorldView = { snapshotId: snap.snapshotId, minutes: this.worldFirstMinutes, deferredApplied: moved.length };
+    this.moveTally(); // ORW-1282: a day that ended since the last message is finished now, moves or not
+    const view: SettleWorldView = { snapshotId: snap.snapshotId, minutes: this.worldFirstMinutes, deferredApplied: moved.length, ...(this.closedMoveDay ? { moveDay: structuredClone(this.closedMoveDay) } : {}) };
     this.settledViews = [...this.settledViews, { messageId: id, view }].slice(-2);
     if (moved.length > 0) this.persist(); else this.sideSave(); // S4 (review H1): every opted-in settle is saved - the step's game minute and the room-rate memory move on every message, and a reload must find them where the game left them; S4: S1's waiting moves keep their commit even when the step moved someone too; the minute step's own moves are saved with a plain save (a full commit is a beat commit to the orchestrator: it earns an off-screen tick, and the society would tick more often with the setting on)
     const rs = this.roomEventStats(); console.warn(`[world-first] moves byCategory=${JSON.stringify(rs.byCategory)} refused=${rs.refused}`); // S3: measured for S4/S11 (counts of the latest 64 moves)
@@ -7262,6 +7285,7 @@ export class GameSessionAdapter implements GameSession {
       // ORW-1247 S4: the step's own counters are saved once the session has EVER opted in; the per-turn memory (marker, frozen picture, shown set, facts, settled views, waiting moves, production items, move log) only while an opted-in turn is in progress. A session that never opted in has no key.
       ...(this.worldFirstMsgNo > 0 ? { worldFirst: {
         lastStepAbsMinute: this.lastStepAbsMinute, msgNo: this.worldFirstMsgNo, touches: [...this.playerRoomTouches],
+        ...(this.moveDay ? { moveDay: structuredClone(this.moveDay) } : {}), ...(this.closedMoveDay ? { closedMoveDay: structuredClone(this.closedMoveDay) } : {}),
         ...(this.deferredStats.queued > 0 || this.deferredStats.presenceMismatches > 0 ? { deferredLedger: { ...this.deferredStats, droppedByReason: { ...this.deferredStats.droppedByReason } } } : {}), // ORW-1518: the health ledger survives a restart; absent until a move was ever held
         ...(this.hohRoomShow ? { hohRoom: { hoh: this.hohRoomShow.hoh, pending: this.hohRoomShow.pending.map((l) => ({ ...l })), until: this.hohRoomShow.until } } : {}),
         ...(this.worldFirstTurn !== null ? {
@@ -7846,6 +7870,8 @@ export class GameSessionAdapter implements GameSession {
       const num = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
       const list = <T>(x: unknown): T[] => (Array.isArray(x) ? (JSON.parse(JSON.stringify(x)) as T[]) : []);
       this.lastStepAbsMinute = num(wf?.lastStepAbsMinute); this.worldFirstMsgNo = num(wf?.msgNo) ?? 0; this.playerRoomTouches = list<number>(wf?.touches).filter((n) => typeof n === "number");
+      const tallyOf = (t: MoveDayTally | undefined): MoveDayTally | null => (t && num(t.day) !== null && t.byCategory && typeof t.byCategory === "object" ? { day: t.day, byCategory: { ...t.byCategory }, held: num(t.held) ?? 0 } : null);
+      this.moveDay = tallyOf(wf?.moveDay); this.closedMoveDay = tallyOf(wf?.closedMoveDay); // ORW-1282
       { // ORW-1518: the deferred-move ledger; tolerant, an absent or malformed key is the zero ledger
         const dl = wf?.deferredLedger as Partial<DeferredMoveLedger> | undefined; const n = (x: unknown): number => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : 0);
         const by: Record<string, number> = {}; for (const [k, v] of Object.entries(dl?.droppedByReason && typeof dl.droppedByReason === "object" ? dl.droppedByReason : {})) if (typeof v === "number" && Number.isFinite(v) && v >= 0) by[k] = v;
