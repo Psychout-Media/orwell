@@ -1424,6 +1424,26 @@ export interface RoomCanonOfResult {
   said?: Array<{ id: string; npcId: string; text: string }>;
 }
 
+/** ORW-1490: the public card text a dealt season's repair may touch. Never name, age, gender, job, hometown, voice or any hidden field. */
+export type CardRepairField = "biography" | "identityConcept" | "heightBuild" | "hair" | "style" | "wardrobe" | "onCamera" | "photoHair" | "lookSignature";
+
+export interface RecordCardRepairReq {
+  houseguestId: string;
+  /** Empty asks only for the trait codes. `clear` is honoured for `lookSignature` alone. */
+  repairs: Array<{ field: CardRepairField; rule: string; value?: string | string[]; clear?: boolean }>;
+}
+
+export interface RecordCardRepairResult {
+  accepted: boolean;
+  /** Field names changed; never a value. */
+  fields: string[];
+  /** Field names refused by a guard. */
+  refused: string[];
+  /** The card's trait contradictions as reason codes (`trait-voice`, `trait-casting-type`, `trait-height-build`). */
+  traitCodes: string[];
+  reason?: "no-game" | "unknown-houseguest" | "returner";
+}
+
 /** ORW-369: a look-only write-back for ONE existing houseguest: the clothing pieces and the on-camera line, nothing else. */
 export interface RecordLookExtrasReq {
   houseguestId: string;
@@ -3531,7 +3551,7 @@ export interface RecordCastGenesisReq {
   keepDealtSurname?: boolean;
   /**
    * ORW-509: the writer-authored HOUSE for the season (name, pitch, 13 rooms with a name and a look), authored by the setup call from the season's own facts with no menu.
-   * The engine reads it with `acceptHouseThemeDraft` (shape, length, unique, not-plain, fresh against the library and the last seasons); on refusal the plain room labels stand.
+   * The engine reads it with `acceptHouseThemeDraft` (shape, length, unique, fresh against the library and the last seasons); on refusal the plain room labels stand.
    * A request that carries only `house` (empty `npcs`) writes the house alone.
    */
   house?: unknown;
@@ -4168,6 +4188,13 @@ export interface GameSession {
    * and persists in the background without a beat. Vault-free: public fields only.
    */
   recordLookExtras(req: RecordLookExtrasReq): RecordLookExtrasResult;
+
+  /**
+   * ORW-1490 FE write-back: mend one houseguest's public card text in a season already dealt. The front end owns the
+   * rule (a value the narrator or the player has already been given is never removed); the engine owns the fence
+   * (public text fields only, no thinning) and keeps every replaced value in the save. No beat. Vault-free.
+   */
+  recordCardRepair(req: RecordCardRepairReq): RecordCardRepairResult;
 
   /**
    * The FE-driven producer-DEEPENING write-back (increment 3 of #1626) — fold an AUTHORED overlay onto

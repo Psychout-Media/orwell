@@ -524,6 +524,8 @@ export interface SessionCore {
    * forward exactly as a fresh season does).
    */
   introducedNames?: EntityId[];
+  /** ORW-1490: every public card value a dealt season's repair replaced (append-only, so nothing persisted is lost). */
+  cardRepairs?: Array<{ houseguestId: EntityId; field: string; rule: string; before: string | string[] }>;
   /**
    * #1318 — PREMIERE, the player-formed HOT-READ set: the subset of `premiereIntros` reached through
    * GENUINE engagement (a model-driven introduction the player was part of, or a recorded player↔NPC

@@ -10,6 +10,8 @@ import re
 import time
 from types import SimpleNamespace
 
+from src import ops_run_status
+
 #: the engine disposes of these too (ORW-1291/1292/1294: deal pitches, joining an alliance, promises; ORW-1523: asking for privacy), so they count as game-changing beside the corpus's own committing kinds
 DISPOSED_SOCIAL = {"promise", "pitch", "ask-privacy"}
 GREEK = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel"]
@@ -207,6 +209,7 @@ async def _serve(ops_dir: str, flag_name: str, result_name: str, work) -> bool:
         os.remove(flag)  # consumed first: one request, one run
     except OSError:
         return False
+    ops_run_status.started(ops_dir, result_name)
     try:
         ev = await work(model, conf, base)
     except Exception as e:  # failsoft-ok: the reason (class only) is the result
@@ -225,6 +228,8 @@ async def _serve(ops_dir: str, flag_name: str, result_name: str, work) -> bool:
 async def watch_ops_flag(interval_s: float = 5.0) -> None:
     """Startup task: poll for the request flag for the life of the app."""
     from routes.admin_update_routes import _ops_dir
+    for name in (RESULT_FILE, PARAPHRASE_RESULT):
+        ops_run_status.mark_interrupted(_ops_dir(), name)
     while True:
         try:
             await serve_ops_flag(_ops_dir())

@@ -17,7 +17,7 @@ import type {
   RecordCastProfileReq, RecordCastProfileResult, FinaleFastForwardView, WeekDigestView, JuryHouseView, JuryHouseJurorView, JurorBearing,
   RecordCastIdentityReq, RecordCastIdentityResult, ProposedCastIdentityFacets,
   RecordCastGenesisReq, RecordCastGenesisResult, GenesisViolationDTO,
-  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RoomCanonOfResult, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordLookExtrasResult,
+  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RoomCanonOfResult, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordCardRepairReq, RecordCardRepairResult, RecordLookExtrasResult,
   RecordProducerProfileReq, RecordProducerProfileResult,
   PremiereIntrosView, FirstImpressionView, MarkHouseguestMetOpts,
   StateDeltaView, DeltaEventView, BeatLogView, BeatBumpEntry,
@@ -4342,6 +4342,8 @@ export class GameSessionAdapter implements GameSession {
   private introducedNames: Set<EntityId> = new Set();
   /** ORW-463 (memory only, never saved): the full names a houseguest carried BEFORE a rename, kept until the writer's first biography lands, so a profile written around an old given name that arrives in a LATER call still follows the rename. */
   private priorNames: Map<EntityId, string[]> = new Map();
+  /** ORW-1490: the values `recordCardRepair` replaced this season (saved; never trimmed). */
+  private cardRepairs: NonNullable<SessionCore["cardRepairs"]> = [];
   /**
    * #1318 — the PLAYER-FORMED HOT-READ set: the subset of `premiereMet` reached through GENUINE
    * engagement (a model-driven `markHouseguestMet` the player was part of, or a recorded player↔NPC
@@ -7414,6 +7416,7 @@ export class GameSessionAdapter implements GameSession {
       // A1: the DURABLE name-lock companion to `premiereIntros` above — never cleared once the premiere
       // ends, so `recordCastProfile`'s name-race guard survives a restart. Public ids only.
       ...(this.introducedNames.size > 0 ? { introducedNames: [...this.introducedNames] } : {}),
+      ...(this.cardRepairs.length > 0 ? { cardRepairs: fastClone(this.cardRepairs) } : {}), // ORW-1490
       // 0062 — the FROZEN move-in zeitgeist snapshot persists so it is RECALLED (never re-searched) all
       // season and survives a restart byte-identical (§3/§9). Outward-safe public flavor (§6).
       ...(this.worldSnapshot ? { worldSnapshot: fastClone(this.worldSnapshot) } : {}),
@@ -7815,6 +7818,7 @@ export class GameSessionAdapter implements GameSession {
     // before this fix simply has no locked names yet; any houseguest introduced from here on locks
     // going forward exactly as a fresh season does — no regression, no false lock on old saves).
     this.introducedNames = new Set(core.introducedNames ?? []);
+    this.cardRepairs = cloneSession(core.cardRepairs ?? []); // ORW-1490
     this.priorNames = new Map(); // ORW-463: memory only, never restored
     // 0062 — restore the FROZEN move-in zeitgeist snapshot (recalled, never re-searched, §9). Persisted on
     // 0062+ saves; on a pre-0062 save WITH a seed, re-derive the deterministic `model-framed` snapshot off
@@ -13281,6 +13285,7 @@ export class GameSessionAdapter implements GameSession {
     // A1: reset the durable name-lock — the champagne circle re-locks each houseguest's name as it introduces them.
     this.introducedNames = new Set();
     this.priorNames = new Map(); // ORW-463: the rename memory belongs to ONE season; a new one starts with none
+    this.cardRepairs = []; // ORW-1490: the replaced values belong to the season that dealt them
     // #1322: a fresh season starts with no approach-rotation cooldown either — a reused adapter
     // instance (the one sanctioned restart door) must not carry a prior season's rotation forward.
     this.approachCooldown = new Map();
@@ -26475,6 +26480,62 @@ export class GameSessionAdapter implements GameSession {
     if (ctx.prewarm) this.persist();
     else this.backgroundPersist();
     return { accepted: true, fields, ...(cleared.length > 0 ? { cleared } : {}) };
+  }
+
+  /** ORW-1490: mend a dealt season's public card text; see the port. */
+  recordCardRepair(req: RecordCardRepairReq): RecordCardRepairResult {
+    const none = (reason: "no-game" | "unknown-houseguest" | "returner"): RecordCardRepairResult => ({ accepted: false, fields: [], refused: [], traitCodes: [], reason });
+    if (!this.house) return none("no-game");
+    const target = this.house.npcs.find((n) => n.id === req.houseguestId);
+    if (!target) return none("unknown-houseguest");
+    if (this.live?.returners?.[target.id] !== undefined) return none("returner"); // spec 0208: a returner's persona is never re-authored
+    const c = target.character;
+    const playerName = (this.house.player.name ?? "").trim().toLowerCase();
+    const line = (v: unknown, max: number): string | undefined => {
+      if (typeof v !== "string") return undefined;
+      return clipCodePoints(v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim(), max) || undefined;
+    };
+    const LOOK = { heightBuild: (v: unknown) => line(v, 200), hair: (v: unknown) => line(v, 200), style: cleanStyleLine, wardrobe: cleanWardrobe, onCamera: cleanOnCamera, photoHair: cleanPhotoHair, lookSignature: cleanLookSignature };
+    const fields: string[] = [];
+    const refused: string[] = [];
+    let look = false;
+    for (const r of req.repairs) {
+      const field = r.field;
+      const story = field === "biography" || field === "identityConcept";
+      const facet = c.physicalCharacteristics as Record<string, string | string[] | undefined> | undefined;
+      if (!story && !(Object.hasOwn(LOOK, field) && facet)) { refused.push(field); continue; }
+      const before = story ? c[field] : facet![field];
+      const clear = r.clear === true && field === "lookSignature"; // the one line a card can do without
+      const next = clear ? undefined : story ? line(r.value, field === "biography" ? 4000 : 300) : LOOK[field as keyof typeof LOOK](r.value as never);
+      if (!clear && next === undefined) { refused.push(field); continue; }
+      if (JSON.stringify(next) === JSON.stringify(before)) continue;
+      // a repair mends a text the card already holds: it never creates one, and never cuts a biography to less than half
+      if (before === undefined || (field === "biography" && (next as string).length * 2 < (before as string).length)) { refused.push(field); continue; }
+      if (next !== undefined) {
+        const text = Array.isArray(next) ? next.join(" ") : next;
+        if (playerName.length >= 3 && text.toLowerCase().includes(playerName)) { refused.push(field); continue; }
+        const guard = applyClosedFacetGuard(c.physicalCharacteristics,
+          story ? undefined : { ...c.physicalCharacteristics!, [field]: next }, story ? text : undefined);
+        if (story ? guard.dropBiography : JSON.stringify((guard.physicalCharacteristics as unknown as Record<string, unknown>)[field]) !== JSON.stringify(next)) { refused.push(field); continue; }
+      }
+      this.cardRepairs.push({ houseguestId: target.id, field, rule: r.rule.slice(0, 60), before: Array.isArray(before) ? [...before] : before });
+      if (story) c[field] = next as string;
+      else {
+        const physical = { ...facet };
+        if (next === undefined) delete physical[field]; else physical[field] = next;
+        c.physicalCharacteristics = physical as unknown as NonNullable<typeof c.physicalCharacteristics>;
+        look = true;
+      }
+      fields.push(field);
+    }
+    if (look) this.reconcileAppearance(c);
+    if (fields.length > 0) this.backgroundPersist(); // durable, no beat (as recordLookExtras)
+    const traitCodes = traitContradictions({
+      archetype: c.archetype, strategyStyle: c.strategyStyle, demeanor: c.demeanor, castingType: c.castingType,
+      physicalCharacteristics: c.physicalCharacteristics ? { heightBuild: c.physicalCharacteristics.heightBuild } : undefined,
+      ...(c.voice ? { voice: voiceFingerprint(c.voice) } : {}),
+    });
+    return { accepted: true, fields, refused, traitCodes };
   }
 
   /**

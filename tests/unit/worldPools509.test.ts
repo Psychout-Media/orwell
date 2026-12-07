@@ -144,6 +144,20 @@ describe("ORW-509 writer-authored house acceptance", () => {
     expect(res.fallback).toBe("library");
     expect(HOUSE_THEMES.map((t) => t.id)).toContain(drawHouseTheme(7));
   });
+  it("ORW-1545: takes the plain names the writer is told to use, last seasons' plain names included", () => {
+    const names: Record<string, string> = { "bedroom-a": "bunk bedroom", "bedroom-b": "raft bedroom", "bedroom-c": "barn bedroom", "kitchen": "nutmeg kitchen", "hoh-room": "HOH room", "diary-room": "Diary Room" };
+    const plain = draft({ rooms: Object.fromEntries(HOUSE_ROOMS.map((r) => [r, { name: names[r] ?? r, look: "Low beams, a single hanging lantern, and a smell of woodsmoke and old paper." }])) });
+    const r = acceptHouseThemeDraft(plain, { avoidNames: HOUSE_ROOMS.map((x) => x.replace(/-/g, " ")) });
+    expect(r.rejected).toEqual({});
+    registerHouseTheme(r.theme!);
+    expect(roomLabel("living-room", r.theme!.id)).toBe("the living room");
+    expect(roomLabel("kitchen", r.theme!.id)).toBe("the nutmeg kitchen");
+    expect(roomLabel("hoh-room", r.theme!.id)).toBe("the HOH room");
+  });
+  it("ORW-1545: refuses bedrooms nobody could tell apart", () => {
+    const keys = draft({ rooms: Object.fromEntries(HOUSE_ROOMS.map((r) => [r, { name: r, look: "Low beams, a single hanging lantern, and a smell of woodsmoke and old paper." }])) });
+    expect(acceptHouseThemeDraft(keys).rejected["unique-in-house"]).toBe(1);
+  });
   it("refuses room names the last seasons used", () => {
     const ok = acceptHouseThemeDraft(draft());
     const avoidNames = HOUSE_ROOMS.map((r) => ok.theme!.rooms[r].name);
