@@ -310,9 +310,9 @@ def test_one_check_active(monkeypatch, mode, hold, on, want):
     assert agent_loop.one_check_active(mode) is want
 
 
-def test_setting_defaults_off():
+def test_setting_defaults_on():
     from src import settings as st
-    assert st.DEFAULT_SETTINGS["game_one_check"] is False
+    assert st.DEFAULT_SETTINGS["game_one_check"] is True
 
 
 def test_hold_off_note_logged_once(monkeypatch, caplog):

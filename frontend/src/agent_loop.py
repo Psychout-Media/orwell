@@ -10169,7 +10169,7 @@ async def _one_check_rewrite_text(msgs, endpoint_url, model, headers, max_tokens
     Returns the reply text, "" when it is empty."""
     from src.llm_core import llm_call_async
     from src.settings import narration_temperature
-    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=0, user=_meter_user(owner))
+    raw = await llm_call_async(url=endpoint_url, model=model, messages=msgs, headers=headers, temperature=narration_temperature(), max_tokens=max(64, int(max_tokens or 4096)), timeout=12, max_retries=1, user=_meter_user(owner))
     return _MOVE_THINK_RE.sub("", raw or "").strip()
 
 
@@ -13465,6 +13465,8 @@ async def _stream_agent_loop_impl(
                                 _is_lull, _stale = False, False
                             else:
                                 _TOAST_VOICE_HOLDS.pop(_bk, None)
+                    if _ch.premiere_production_paced(owner):  # ORW-1524: production owns the arrivals and the call to the circle; no lull, cue or staleness advances them
+                        _is_lull, _stale = False, False
                     # ORW-704: the arrivals twin of the toast hold: do not release the NEXT arrival until the narrator has named the one the game just showed (bounded: the hold runs out after two turns).
                     if _ch.premiere_entrance_active(owner) and (_is_lull or _stale) and _ch._PREMIERE_ENTRANCE_STAGE.get(_ch._runway_key(owner)) == "entrances" and _ch.arrival_voice_hold(owner, full_response):
                         _is_lull, _stale = False, False

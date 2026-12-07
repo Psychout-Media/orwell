@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -8,7 +9,7 @@ import { resolvePending } from "../../features/support/answerPending";
 type Live = { premiereEntrance?: { stage: string }; beds: { owner: Record<string, string>; claims: unknown[] }; bedRush?: { tick: number; done?: boolean } };
 type Priv = { live: Live; livingIds(): string[]; roomName(r: string): string; resolvePlayerBed(t: string): boolean; bedsLine(): string | undefined; playerBedNote: string | null };
 const priv = (s: GameSessionAdapter) => s as unknown as Priv;
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 let n = 0;
 function circleClosed(seed: number): GameSessionAdapter {
   const s = new GameSessionRegistry().sandboxFor(`orw1153-${n++}`).session as GameSessionAdapter;
