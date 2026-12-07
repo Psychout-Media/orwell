@@ -1,3 +1,4 @@
+import { scrollBehavior } from './orwellMotion.js';
 import { isNarrow } from './platform.js';
 // ============================================
 // Sidebar Layout — icon rail, hamburger cycling, mobile backdrop & swipe
@@ -284,7 +285,7 @@ export function initSidebarLayout(Storage, opts) {
       syncRailSide();
       const section = document.getElementById(sectionId);
       if (section) {
-        section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        section.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
         section.classList.remove('collapsed');
       }
     });
