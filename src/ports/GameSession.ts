@@ -1208,10 +1208,12 @@ export interface DisposePromiseResult { outcome: "recorded" | "refused"; reason?
  * ORW-1293 (TC-3.5): the player's QUESTION to a houseguest about something that matters, as the turn reading proposes it. The ENGINE decides the answer (honest, softened, cover or a lie) from what that houseguest
  * saw or knows, and puts what they say into this message's world block. `npcId` is who is asked, `subject` who the question is about.
  */
-export type AskTopic = "whereabouts" | "secret";
-export interface DisposeAskReq { npcId: EntityId; topic: AskTopic; subject: EntityId; expectedBeatSeq?: number; idempotencyKey?: string }
+export const ASK_TOPICS = ["whereabouts", "secret", "vote", "feeling", "said"] as const;
+export type AskTopic = (typeof ASK_TOPICS)[number];
+/** `subject`: whose whereabouts or business, who the feeling is about (may be the player), or whose words. A `vote` question needs none. */
+export interface DisposeAskReq { npcId: EntityId; topic: AskTopic; subject?: EntityId; expectedBeatSeq?: number; idempotencyKey?: string }
 /** A receipt only: what was said travels in the world block, never here, and nothing here says whether it was true. */
-export interface DisposeAskResult { outcome: "answered" | "refused"; reason?: "malformed" | "not-in-play" | "not-here" | "asleep" | "in-view" | "own-secret"; beatSeq?: number }
+export interface DisposeAskResult { outcome: "answered" | "refused"; reason?: "malformed" | "not-in-play" | "not-here" | "asleep" | "in-view" | "own-secret" | "no-vote"; beatSeq?: number }
 
 /** 0142: the houseguests who owe the player a favor for a deal they kept (Vault-free; `n` is how many are banked). */
 export interface OwedFavorView { from: NamedRef; n: number }
