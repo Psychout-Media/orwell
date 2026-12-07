@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { PLAYER } from "../../src/domain/ids";
 import { isPrivateRoom, type Room } from "../../src/domain/house";
 import { talkAloneRoom } from "../../src/engine/talkAlone";
-import type { AskToTalkAloneResult } from "../../src/ports/GameSession";
+import type { AskForPrivacyResult, AskToTalkAloneResult } from "../../src/ports/GameSession";
 import { playUntil, wfScan, type Stop } from "../realpath/playedSeason";
 import { NotReached, firstSeedWhere, firstSeedsWhere } from "../support/firstSeedWhere";
 
@@ -10,7 +10,7 @@ import { NotReached, firstSeedWhere, firstSeedsWhere } from "../support/firstSee
  * ORW-727b. The player asks a houseguest for a private word, or to come over - in a PLAYED season (ORW-812: before, every test staged the house by hand: the premiere skipped, the
  * whole house moved into the yard, every bond set high or low). The season is played by the scripted talking player; each test stops at a free moment of a played day (the premiere
  * over, nothing open, nothing due, daytime) with the player in a room among houseguests, then acts only through the player's MCP channel (askToTalkAlone, recordInteraction,
- * makeDeal, moveTo, moveHouseguest, noteMessage). Who says yes is the engine's call from the real bonds. The pure room picker and the old-save load stay in
+ * makeDeal, moveTo, moveHouseguest, noteMessage, askForPrivacy). Who says yes is the engine's call from the real bonds. The pure room picker and the old-save load stay in
  * tests/unit/talkAlone727b.test.ts. HEAVY LANE (tests/uat/**, the `real-path` leg): about a minute of play on the runner. Roles only.
  */
 const presence = (s: Stop): Map<string, string> => s.sess.presence as Map<string, string>;
@@ -225,6 +225,69 @@ describe("ORW-727b: asking for a private word, in a played season", () => {
     expect(await ask(at, { npcId: "npc:nobody" })).toBeNull();
     expect(await ask(at, { npcId: PLAYER })).toBeNull();
   }, 120_000);
+});
+
+/**
+ * ORW-1523: asking whoever walked in for some privacy. One played season: the player gets a private word, keeps talking (a recorded scene and noteMessage), and when a houseguest
+ * walks in asks them for privacy; then walks out and goes on to the next free moment, until the game has given both answers. Whether anyone walks in, and what they answer, is the engine's.
+ * Walk-ins are not common, so the two answers may come from different seasons (seed 5, the hint, gave both in about 16 s on the runner).
+ */
+type Ask = { walker: string; partner: string; r: AskForPrivacyResult; stillThere: boolean; told: Array<{ content: string; witnesses: string[] }>; heardNext: string[] };
+type Seen = { honoured?: Ask; refused?: Ask };
+async function privacySeason(seed: number, seen: Seen): Promise<Required<Seen>> {
+  let n = 0;
+  const talkAndAsk = async ({ at, npc }: Yes): Promise<boolean> => {
+    const say = async (): Promise<string[]> => {
+      const content = `a quiet word, part ${++n}`;
+      await at.call("recordInteraction", { initiator: PLAYER, witnessSet: [PLAYER, npc], content });
+      return [...(at.engine.events.queryAll().find((e) => e.content === content)?.witnessSet ?? [])];
+    };
+    for (let i = 0; i < 16; i++) {
+      await say();
+      await at.call("noteMessage", { messageId: `privacy-${++n}` });
+      if (!at.sess.live.talkHold || at.sess.getGameState().pending) return false;
+      const walker = company(at).find((id) => id !== npc);
+      if (!walker) continue;
+      const evBefore = at.engine.events.queryAll().length;
+      const r = (await at.call("askForPrivacy", { npcIds: [walker] })) as AskForPrivacyResult;
+      if (r.outcome !== "asked") return false;
+      const stillThere = roomOf(at, walker) === roomOf(at, PLAYER);
+      const told = at.engine.events.queryAll().slice(evBefore).filter((e) => /for some privacy/.test(String(e.content))).map((e) => ({ content: String(e.content), witnesses: [...e.witnessSet] as string[] }));
+      const ask: Ask = { walker, partner: npc, r, stillThere, told, heardNext: await say() };
+      if (r.answers[0]!.left) seen.honoured ??= ask; else seen.refused ??= ask;
+      return !!seen.honoured && !!seen.refused;
+    }
+    return false;
+  };
+  await playOne(seed, {}, { accept: talkAndAsk }); // a season that ends with an answer still owed is NotReached; what it did give stays in `seen` for the next seed
+  return seen as Required<Seen>;
+}
+let privacyOnce: Promise<Required<Seen>> | undefined;
+const seen: Seen = {};
+const privacy = (): Promise<Required<Seen>> => (privacyOnce ??= firstSeedWhere((seed) => privacySeason(seed, seen), { ...wfScan([5, 6, 2], "walk-ins on a private word asked for privacy, one who leaves and one who stays"), wide: { maxSeasons: 12, budgetMs: 900_000, reason: "ORW-1523: a walk-in during a private word is uncommon in play" } }).then((f) => f.at));
+
+describe("ORW-1523: asking a walk-in for privacy, in a played season", () => {
+  const checkAnswer = (a: Ask, left: boolean) => {
+    expect(a.r.answers).toEqual([{ id: a.walker, name: expect.any(String), left }]); // who left or stayed: no reason, no number
+    expect(a.told.length).toBe(1);
+    expect(a.told[0]!.content).toMatch(left ? /stepped out$/ : /stayed$/);
+    expect([...a.told[0]!.witnesses].sort()).toEqual([PLAYER, a.partner, a.walker].sort());
+    expect(a.heardNext).toEqual(expect.arrayContaining([PLAYER, a.partner]));
+  };
+
+  it("honoured: the one who walked in leaves, it is recorded, and they do not witness what is said next", async () => {
+    const { honoured } = await privacy();
+    checkAnswer(honoured, true);
+    expect(honoured.stillThere).toBe(false);
+    expect(honoured.heardNext).not.toContain(honoured.walker);
+  }, 600_000);
+
+  it("refused: the one who walked in stays, it is recorded, and they witness what is said next", async () => {
+    const { refused } = await privacy();
+    checkAnswer(refused, false);
+    expect(refused.stillThere).toBe(true);
+    expect(refused.heardNext).toContain(refused.walker);
+  }, 600_000);
 });
 
 /** ORW-920: a houseguest's own ask is standing and shown to the player. The seed is picked (hint 3), not pinned: a gameplay change moves which season gets there. */
