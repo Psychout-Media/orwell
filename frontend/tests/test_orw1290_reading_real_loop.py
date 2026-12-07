@@ -91,4 +91,9 @@ def test_a_wait_in_words_no_gate_knows_reaches_the_engines_hang_out_through_the_
         raise AssertionError("the wait turn did not finish: " + type(e).__name__ + "\n" + "\n".join(pathlib.Path(stack_rd["fe_log"]).read_text(errors="replace").splitlines()[-60:])) from e
     assert res["done"] and res["saved"], res
     narrator = [json.dumps(q) for q in STUB.requests[req_before:] if q.get("stream")]
-    assert narrator and any(("WAIT NOT TAKEN" in q) or ("HANG OUT (engine-decided" in q) for q in narrator), "the narrator was told nothing about the wait"
+    log = pathlib.Path(stack_rd["fe_log"]).read_text(errors="replace").splitlines()
+    why = [ln[:220] for ln in log if any(k in ln for k in ("[reading", "tool_choice", "forced", "WAIT", "hang"))][-30:]
+    status = _engine(stack_rd, "gameStatus")
+    assert narrator and any(("WAIT NOT TAKEN" in q) or ("HANG OUT (engine-decided" in q) for q in narrator), (
+        f"the narrator was told nothing about the wait; unread reading script={len(STUB.reading_script)} narrator requests={len(narrator)} "
+        f"pending={(status or {}).get('pending')} phase={(status or {}).get('phase')}\n" + "\n".join(why))
