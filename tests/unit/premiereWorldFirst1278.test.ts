@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -10,26 +11,26 @@ import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter
 type Live = { premiereEntrance: { order: string[]; arrived: number; playerPos: number } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
 let n = 0;
-function start(seed: number): GameSessionAdapter {
+function start(seed: number, spoken = true): GameSessionAdapter {
   const s = new GameSessionRegistry().sandboxFor(`t1278-${n++}`).session as GameSessionAdapter;
   s.setPremiereEntrancesEnabled(true);
   s.setBedRushEnabled(true);
   s.setHouseTourEnabled(true);
   s.createCharacter({ playerName: "P", seed });
-  s.noteMessage({ messageId: "m0" });
+  if (spoken) s.noteMessage({ messageId: "m0" });
   return s;
 }
 const seedWithLateArrivals = (): number => [3, 5, 7, 9, 11, 13, 17, 19, 23].find((x) => { const t = start(x); const pe = liveOf(t).premiereEntrance; return pe.playerPos >= 3 && pe.playerPos < pe.order.length - 3; })!;
 
 /** One world-first turn: announce the message, settle, read the prompt with the block and the brief. */
-function worldFirstTurn(s: GameSessionAdapter, id: string, advanceInTurn = false): { systemPrompt: string; hardConstraints?: string; showBrief?: { text: string }; worldBlock?: string } {
+function worldFirstTurn(s: GameSessionAdapter, id: string): { systemPrompt: string; hardConstraints?: string; showBrief?: { text: string }; worldBlock?: string } {
   const a = s as unknown as { noteMessage: (r: object) => unknown; settleWorld: (r: object) => { snapshotId?: string }; getMomentPrompt: (r: object) => never };
   a.noteMessage({ messageId: id, worldFirst: true });
-  if (advanceInTurn) s.advanceGame(); // the entrance lands inside this player turn (the engine's playerJustEntered is per turn)
   const v = a.settleWorld({ messageId: id, worldFirst: true });
   return a.getMomentPrompt({ worldFirst: true, snapshotId: v.snapshotId, brief: {} });
 }
-const blockList = (block: string): string => block.split("\n").filter((l) => /^(Here with you|With you|Already inside the house[^:]*):/.test(l)).join("\n");
+// ORW-1524: the crowd is in pockets over the open rooms, so a person who has walked in is either with the player or listed in view next door.
+const blockList = (block: string): string => block.split("\n").filter((l) => /^(Here with you|With you|Already inside the house[^:]*|In view[^:]*):/.test(l)).join("\n");
 const HERE_LIST = /^\s*(?:With you|Here with you|HERE with you):/m;
 
 describe("TC-1.12 crit 2 (engine level): every arrived houseguest is in the one list at each arrival", () => {
@@ -43,7 +44,7 @@ describe("TC-1.12 crit 2 (engine level): every arrived houseguest is in the one 
       const listed = blockList(mp.worldBlock!);
       const inside = pe.order.slice(0, pe.arrived).filter((id) => id !== "player");
       for (const id of inside) expect(listed, `arrived ${pe.arrived} of ${pe.order.length}`).toContain((s as unknown as { nameOf: (x: string) => string }).nameOf(id));
-      s.advanceGame();
+      advancePremiere(s);
     }
     expect(pe.arrived).toBe(pe.order.length);
   });
@@ -51,15 +52,11 @@ describe("TC-1.12 crit 2 (engine level): every arrived houseguest is in the one 
 
 describe("TC-1.12 crit 3 (prompt level): the player's entrance comes before any list of who is with them", () => {
   it("before the walk-in nobody is with the player; on the walk-in the beat is in the game context and the only who-is-here list is the block, which comes last", () => {
-    const s = start(seedWithLateArrivals());
+    const s = start(seedWithLateArrivals(), false);
     const pe = liveOf(s).premiereEntrance;
-    let steps = 0;
-    while (pe.arrived < pe.playerPos && steps++ < 40) {
-      const mp = worldFirstTurn(s, `b${steps}`);
-      for (const t of [mp.systemPrompt, mp.hardConstraints ?? "", mp.showBrief?.text ?? "", mp.worldBlock ?? ""]) expect(t, `before the walk-in (arrived ${pe.arrived})`).not.toMatch(HERE_LIST);
-      s.advanceGame();
-    }
-    const mp = worldFirstTurn(s, "entrance", true); // the player walks in
+    const outside = (s as unknown as { getMomentPrompt: (r: object) => { systemPrompt: string; hardConstraints?: string } }).getMomentPrompt({});
+    expect(`${outside.systemPrompt}\n${outside.hardConstraints ?? ""}`, "before the walk-in").not.toMatch(HERE_LIST);
+    const mp = worldFirstTurn(s, "entrance"); // ORW-1524: the player's first message walks them in
     expect(pe.arrived).toBe(pe.playerPos + 1);
     expect(mp.systemPrompt).toContain("THIS ARRIVAL IS THE PLAYER");
     expect(mp.systemPrompt).not.toMatch(HERE_LIST);

@@ -11,14 +11,15 @@ Fail-open: off, no utility model, a timeout, an error or an unusable answer all 
 Failures are counted by class. Nothing of the reply or the fact sheet is logged.
 
 The sheet is built from the check's one snapshot (no new read) and holds only the public closed-set board the House Status gadget
-shows, plus a THIS TURN line: what moved on the board since the turn started (from the turn's starting beat signature), so a true
-sentence about a standing fact is not flagged as a fresh claim.
+shows, plus a THIS TURN line: what moved on the board since the turn started (from the turn's starting beat signature) and the turn's
+tool outcomes. On a quiet turn (nothing moved, no outcome) it says "not known", exactly the sheet the passing C.2 run sent: saying
+"nothing changed" failed the precision bar (ORW-1525).
 
 Latency: the reply is split into its paragraphs and each batch is judged in its own call, all at once, so the check waits on the
 slowest short call, not one long one (`MAX_CALLS`). The agent loop may start a paragraph's call while the rest of the reply is still
 being written (`prejudge`); the check then reuses that answer. The critical-path wait is `game_one_check_judge_timeout_s`.
 
-Settings (read per turn): `game_one_check_judge` (off by default), `game_one_check_judge_timeout_s` (2.0),
+Settings (read per turn): `game_one_check_judge` (on), `game_one_check_judge_timeout_s` (2.0),
 `game_one_check_judge_max_rewrite_rate` (0.05: the share of turns on which the judge may ask for a rewrite; past it, over the last
 `RATE_WINDOW` turns, its findings are counted instead of acted on, an open question for Ryne on ORW-1249).
 """
@@ -71,6 +72,8 @@ _PRE: "dict[str, asyncio.Future]" = {}  # prejudge: (owner, sheet, batch) digest
 _PRE_MAX = 64
 # The measurement's override, per task (live turns never see it): (endpoint, call). Set => the judge runs whatever the setting says.
 OVERRIDE: "contextvars.ContextVar[Optional[tuple]]" = contextvars.ContextVar("fact_judge_override", default=None)
+# ORW-1249 / ORW-1531: True in a measurement or probe task: its rows are not player turns, so they neither enter the rewrite-rate window nor are held back by it.
+UNMETERED: "contextvars.ContextVar[bool]" = contextvars.ContextVar("fact_judge_unmetered", default=False)
 
 
 def _setting(name: str, default):
@@ -83,7 +86,7 @@ def _setting(name: str, default):
 
 
 def enabled() -> bool:
-    return OVERRIDE.get() is not None or bool(_setting("game_one_check_judge", False))
+    return OVERRIDE.get() is not None or bool(_setting("game_one_check_judge", True))
 
 
 def timeout_s() -> float:
@@ -165,10 +168,8 @@ def fact_sheet(snap: dict, *, before: Optional[dict] = None, live: Optional[dict
         lines.append(f"LAST VOTE: {lv['evicted']} evicted" + (f", {lv['tally']}" if lv.get("tally") else ""))
     mv = moved(before, live)
     told = [str(o) for o in outcomes if str(o).strip()]
-    if mv is None and not told:
+    if not mv and not told:  # ORW-1525: a quiet turn reads like an unknown start (the measured, passing sheet)
         lines.append("THIS TURN: not known")
-    elif not mv and not told:
-        lines.append("THIS TURN: nothing on the board changed")
     else:
         lines.append("THIS TURN: " + "; ".join((mv or []) + told))
     return "\n".join(lines)
@@ -409,6 +410,9 @@ async def judge_hits(text: str, snap: dict, ctx):
     got = await judge(text, sheet, owner=getattr(ctx, "owner", None))
     if got is None:
         return []
+    hits = [one_check.Hit(n, (off, off + len(s)), s.strip() or s, key=FRAME_KEY.get(k, ""), source=("ceremony", "house", "phase")) for n, off, s, k in got]
+    if getattr(ctx, "attempt", 0) or UNMETERED.get():  # the re-check of the rewrite is not a new turn: never counted, and never let through by the rate limit
+        return hits
     acting = one_check.rule_mode(RULE) == one_check.MODE_FINDING
     if acting and got and over_rate():  # past the allowed rewrite share: the turn ships, the findings are only counted here
         with _lock:
@@ -417,7 +421,7 @@ async def judge_hits(text: str, snap: dict, ctx):
         return []
     with _lock:
         _TURNS.append(bool(got))
-    return [one_check.Hit(n, (off, off + len(s)), s.strip() or s, key=FRAME_KEY.get(k, ""), source=("ceremony", "house", "phase")) for n, off, s, k in got]
+    return hits
 
 
 def stats() -> dict:
@@ -441,4 +445,4 @@ def reset_stats() -> None:
 
 
 def register() -> None:
-    one_check.register_rule(RULE, "outcome", judge_hits, mode=one_check.MODE_COUNT)  # count mode until the C.2 measurement passes
+    one_check.register_rule(RULE, "outcome", judge_hits, mode=one_check.MODE_COUNT)  # acts when named in `game_one_check_go_live_rules` (the default)

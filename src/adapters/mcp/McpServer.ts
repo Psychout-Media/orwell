@@ -130,6 +130,7 @@ function requireShape(name: string, args: Record<string, unknown>): void {
         if (ss["object"] !== undefined && !isEntityId(ss["object"])) refuse("statement", "a houseguest id for `object` when present");
         if (ss["label"] !== undefined && (typeof ss["label"] !== "string" || ss["label"] === "" || ss["label"].length > 32)) refuse("statement", "a short role word for `label` when present"); // 0184 part 2a
       }
+      if (args["ownSecret"] !== undefined && args["ownSecret"] !== true) refuse("ownSecret", "true when present"); // ORW-988
       if (args["heardAboutMe"] !== undefined) {
         const h = args["heardAboutMe"];
         if (typeof h !== "object" || h === null || Array.isArray(h)) refuse("heardAboutMe", "an object when present");

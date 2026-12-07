@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -11,7 +12,7 @@ import { resolvePending } from "../../features/support/answerPending";
  */
 type Pe = { stage: string; order: string[]; arrived: number; spoke: string[]; introduced?: string[] };
 const peOf = (s: GameSessionAdapter) => (s as unknown as { live: { premiereEntrance?: Pe } }).live.premiereEntrance!;
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); return v; };
 
 function oldSave(seed: number, toastBatches: number) {
   const reg = new GameSessionRegistry();

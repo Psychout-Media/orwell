@@ -1,4 +1,5 @@
 import { Given, Then } from "@cucumber/cucumber";
+import { advancePremiere } from "../../tests/support/premiereAdvance";
 import assert from "node:assert/strict";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import type { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -18,7 +19,7 @@ const open = (seed: number, on: boolean): GameSessionAdapter => {
   x.noteMessage({ messageId: "m1" });
   return x;
 };
-const step = (x: GameSessionAdapter): void => { const v = x.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void x.submitDecision(req)); };
+const step = (x: GameSessionAdapter): void => { const v = advancePremiere(x); if (v.pending) resolvePending(v.pending, (req) => void x.submitDecision(req)); };
 const closeCircle = (x: GameSessionAdapter, watch?: () => void): void => { for (let i = 0; i < 60 && liveOf(x).premiereEntrance!.stage !== "done"; i++) { step(x); watch?.(); } };
 
 Given("bed rush: a played premiere with the rush on", function () { s = open(7, true); });

@@ -7,6 +7,8 @@
  * The record never moves. The verdict (held / wrong) is read from how their view of the player has moved SINCE THE MEETING, so it changes only when real events move
  * that view: no roll, no drift, no noise band can flip it. Pure; no draw of its own; engine-only (Vault class); never a number to the player.
  */
+import { agendaRoll } from "./agenda";
+
 export const FIRST_RETURN = {
   /** Not before this in-game day: a first impression cannot "come back" in the first week and a half. */
   fromDay: 10,
@@ -57,10 +59,10 @@ export function firstImpressionMoved(rec: FirstImpression, now: { trust: number;
  * Whether the first impression held, read from the movement of their view since the meeting: it HELD while their view stands at least as far the first impression's way
  * as it did then; they had the player WRONG once real events have moved it back against the impression by `wrongBy`. In between it is unsettled: nothing comes back.
  */
-export function firstReturnOf(rec: FirstImpression, now: { trust: number; affinity: number; threat: number }): FirstReturn | null {
+export function firstReturnOf(rec: FirstImpression, now: { trust: number; affinity: number; threat: number }, wrongBy: number = FIRST_RETURN.wrongBy): FirstReturn | null {
   const moved = firstImpressionMoved(rec, now);
   if (moved >= 0) return { took: rec.took, held: true };
-  if (moved <= -FIRST_RETURN.wrongBy) return { took: rec.took, held: false };
+  if (moved <= -wrongBy) return { took: rec.took, held: false };
   return null;
 }
 
@@ -81,4 +83,43 @@ export function firstReturnFavours(r: FirstReturn): boolean {
 export function firstImpressionEnding(rec: FirstImpression, now: { trust: number; affinity: number; threat: number }): "held" | "wrong" | "unsettled" {
   const r = firstReturnOf(rec, now);
   return r === null ? "unsettled" : r.held ? "held" : "wrong";
+}
+
+/**
+ * ORW-1367 (Ryne 2026-12-06): houseguests form first impressions of EACH OTHER too, from their move-in read, and later behaviour confirms or overturns them. Behaviour
+ * varies by houseguest: how many people they size up, how much movement it takes before they admit they were wrong, and how readily it comes back to them. All keyed
+ * (no shared stream draws). Engine-only (Vault class): it moves what they think of each other and is never handed to the narrator during play.
+ */
+export const PEER_FIRST = {
+  /** The most people one houseguest walks in with a firm view of (some take none). */
+  maxKept: 4,
+  /** Recorded only while the season is this young: a season already under way has no day-one reads left to record. */
+  formByDay: 2,
+} as const;
+
+export interface PeerTemperament { keeps: number; wrongBy: number; recall: number }
+
+export function peerTemperament(seed: number, holder: string): PeerTemperament {
+  const roll = (salt: string): number => agendaRoll(seed, holder, `peer-temperament:${salt}`);
+  return {
+    keeps: Math.floor(roll("keeps") * (PEER_FIRST.maxKept + 1)),
+    wrongBy: FIRST_RETURN.wrongBy * (0.5 + 1.5 * roll("stubborn")),
+    recall: 0.15 + 0.7 * roll("recall"),
+  };
+}
+
+type Signals = { trust: number; affinity: number; threat: number };
+
+/** One houseguest's firm views at the meeting: the people who struck them hardest (their own keyed taste breaks the sameness), as many as their temperament keeps. `spread` is the move-in scatter, the unit of a lean. */
+export function formPeerImpressions(seed: number, holder: string, reads: ({ target: string } & Signals)[], baseline: Signals, spread: number): Record<string, FirstImpression> {
+  const struck: { target: string; strength: number; rec: FirstImpression }[] = [];
+  for (const r of reads) {
+    const lean = { trustLean: (r.trust - baseline.trust) / spread, affinityLean: (r.affinity - baseline.affinity) / spread, threatLean: (r.threat - baseline.threat) / spread };
+    const took = firstImpressionOf(lean);
+    if (!took) continue;
+    const size = Math.abs(axisOf(took) === "warmth" ? lean.trustLean + lean.affinityLean : lean.threatLean);
+    struck.push({ target: r.target, strength: size * (0.5 + agendaRoll(seed, holder, `peer-struck:${r.target}`)), rec: { took, warmth: r.trust + r.affinity, threat: r.threat } });
+  }
+  struck.sort((a, b) => b.strength - a.strength || a.target.localeCompare(b.target));
+  return Object.fromEntries(struck.slice(0, peerTemperament(seed, holder).keeps).map((x) => [x.target, x.rec]));
 }

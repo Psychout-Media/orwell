@@ -87,7 +87,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "move",
@@ -471,7 +471,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "move",
@@ -718,7 +718,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "bed"
@@ -1381,7 +1381,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "ask"
@@ -1587,7 +1587,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     }
    ]
   },
@@ -2353,7 +2353,7 @@
    ],
    "acts": [
     {
-     "kind": "talk"
+     "kind": "promise"
     },
     {
      "kind": "other"

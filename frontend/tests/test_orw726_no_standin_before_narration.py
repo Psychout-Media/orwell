@@ -28,6 +28,7 @@ def _run(monkeypatch, scripts):
     return t408._drive(monkeypatch, rounds_scripts=scripts, state={"asleep": []}, owner=OWNER)
 
 
+@pytest.mark.usefixtures("readable_board", "no_rule_promoted")
 def test_a_cut_first_draft_then_a_real_scene_never_shows_the_stand_in(monkeypatch):
     emitted, _c, stored, _n = _run(monkeypatch, [{"deltas": [PHANTOM]}, {"deltas": [SCENE]}])
     assert SCENE in emitted
@@ -35,6 +36,7 @@ def test_a_cut_first_draft_then_a_real_scene_never_shows_the_stand_in(monkeypatc
     assert all("live feeds cut away" not in s for s in stored), stored
 
 
+@pytest.mark.usefixtures("readable_board", "no_rule_promoted")
 def test_every_draft_cut_still_leaves_the_player_something_that_is_not_the_stand_in(monkeypatch):
     emitted, _c, _s, _n = _run(monkeypatch, [{"deltas": [PHANTOM]}, {"deltas": [PHANTOM]}, {"deltas": [PHANTOM]}])
     assert emitted.strip(), "the existing blank-turn fallback speaks"

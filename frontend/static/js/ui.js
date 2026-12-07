@@ -1171,19 +1171,27 @@ if (!window._odyEscExpandGuard) {
     const WINDOW_FLOOR = 500;   // kit non-modal band floor (was orwellWindow.js Z_BASE)
     const WINDOW_CEIL = 980;    // kit band ceiling before renormalize (was Z_CEIL)
     const MODAL_FLOOR = 1000;   // .modal family + kit modal tier floor
-    let _tick = MODAL_FLOOR;    // the one monotonic counter; modal z == _tick
+    const MODAL_CEIL = 10900;   // under the banner and toast tier (11000)
+    let _tick = MODAL_FLOOR;    // the modal ladder; sheets draw from it too (ORW-1408), so the later surface is on top
     let _winTick = WINDOW_FLOOR; // kit-band sub-cursor, saturated below MODAL_FLOOR
     return {
       // Allocate the next modal z. Monotonic, unbounded upward — the .modal
       // ladder and the kit's modal:true windows both call this, so they share
       // one ladder and can never out-climb each other.
-      nextModalZ() { return ++_tick; },
-      // Allocate the next kit-window z. Advances the SAME global tick (so focus
-      // order is one truth) but maps into the kit band, renormalizing the open
+      // Window raises do not advance it, and it renormalizes before it can reach the banners: either let the order depend on how long the session had run.
+      nextModalZ() {
+        if (_tick >= MODAL_CEIL) {
+          const up = [...document.body.children].map((el) => ({ el, z: parseInt(el.style.zIndex, 10) || 0 }))
+            .filter((o) => o.z >= MODAL_FLOOR && o.z <= MODAL_CEIL).sort((a, b) => a.z - b.z);
+          _tick = MODAL_FLOOR;
+          up.forEach((o) => { o.el.style.zIndex = String(++_tick); });
+        }
+        return ++_tick;
+      },
+      // Allocate the next kit-window z in the kit band, renormalizing the open
       // kit stack when it would touch the modal floor. `restack(els)` re-lays the
       // currently-open kit windows bottom→top so a renormalize keeps their order.
       nextWindowZ(restack) {
-        _tick++;
         if (_winTick >= WINDOW_CEIL) {
           _winTick = WINDOW_FLOOR;
           if (typeof restack === 'function') {

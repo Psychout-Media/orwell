@@ -9,8 +9,8 @@ deletes it, runs, and writes `<ops_dir>/one-check-judge-result.json`. The flag's
 
 The verdict (C.2, the Coordinator 2026-12-04): on each set, the whole one check (every rule) catches at least 17 of 18 must-catch
 rows and flags at most 1 of 18 keep rows, overall precision at least 0.9, and the judge's call p95 at most 1.2 s. It is judged with
-the turn's start unknown (`none`: the sets label sentences against a board, not a turn); `same` (nothing moved this turn) is reported
-beside it.
+the turn's start unknown (`none`: the sets label sentences against a board, not a turn). `same` (a quiet turn: the start is the row's
+board) is reported beside it; since ORW-1525 a quiet turn sends what `none` sends, so the two must agree.
 """
 from __future__ import annotations
 

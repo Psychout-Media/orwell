@@ -671,7 +671,7 @@ const CASTING_INTERVIEW_PROMPT = [
   "  • backstory — their life outside, as they told it;",
   "  • motivation — why they came / what they're playing for;",
   "  • personaArchetype / personaStrategyStyle — their persona in THEIR OWN words, verbatim spirit;",
-  "  • privateStrategy — how they ACTUALLY plan to play (private: no houseguest will ever know);",
+  "  • privateStrategy — how they ACTUALLY plan to play (private: no houseguest is ever told these words);",
   "  • interviewNotes — short get-to-know notes worth remembering (the feeds remember);",
   "  • archetype + strategyStyle — YOUR mapping of who they are onto the canonical casting sheet",
   "    below (pick the closest; the GAME derives their balanced aptitudes from it — every",
@@ -2459,6 +2459,8 @@ export interface PremiereEntranceShape {
   /** ORW-654 / 0206: the self-guided tour is open (the player has walked in and may explore); `everyoneIn` once the last houseguest has arrived. */
   tour?: { open: true; everyoneIn: boolean };
   headcount?: string;
+  /** ORW-1524: production releases the arrivals and calls the circle on the game clock. */
+  productionPaced?: boolean;
   arrivedNames: string[];
   justArrived?: { id: string; name: string };
   /** ORW-1140: arrivals no reply has shown yet (the circle waits for them). */
@@ -2500,6 +2502,11 @@ export function playerOutsideNow(view: { premiere?: unknown }): boolean {
   return !!e && e.stage === "entrances" && e.playerInside === false;
 }
 
+// ORW-1524 (Ryne 2026-12-06): production timing, locked bedrooms, first impressions. Rules, never sample lines.
+const PRODUCTION_TIMING_RULE = `Production brings each houseguest in on its own timing and calls the champagne circle itself, whatever anyone says or does: never call advanceGame for an arrival or for the circle, never bring anyone in or announce the circle before the game shows it, and if the player asks for the next one, nothing hurries.`;
+const LOCKED_BEDROOMS_RULE = `The bedroom doors are LOCKED until the host opens them after the champagne circle: nobody is in a bedroom, nobody can get into one (the player included: a try meets a locked door), and nobody claims a bed.`;
+const FIRST_IMPRESSION_RULE = ` Make it a first-impression moment: the snapshot of this person as they come through the door, what the room sees and hears in that instant.`;
+
 function premiereEntranceOf(pr: unknown): PremiereEntranceShape | null {
   const e = (pr as { entrance?: PremiereEntranceShape } | null | undefined)?.entrance;
   return e && typeof e === "object" && typeof e.stage === "string" ? e : null;
@@ -2526,7 +2533,7 @@ function premiereEntrancesFragment(): string {
     "in the GAME CONTEXT. Quote it exactly if a number matters; otherwise use no number at all. " +
     "Never gate on the player talking to anyone: small-group chat is ordinary play, and the player may chat " +
     "or just watch. When the player lulls (a message or two) or asks for the next / says they are just " +
-    "watching, call advanceGame to bring in the next arrival \u2014 not before. If the game marks the " +
+    "watching, call advanceGame to bring in the next arrival \u2014 not before (unless the GAME CONTEXT says production times the arrivals: then never call it for one). If the game marks the " +
     "player's OWN entrance, narrate it from the player's point of view: the room turns to look. " +
     "(2) THE TOAST \u2014 production's HOST opens it first, in a generic production voice (never a real or " +
     "famous name), then EVERY houseguest speaker the game lists this turn (none skipped; the player's own slot is an invitation, never voiced for them) gives a one-to-two sentence toast built from their " +
@@ -2574,9 +2581,14 @@ function premiereEntranceLines(
         : []),
       `- PREMIERE \u2014 THE SELF-GUIDED TOUR (engine truth): the player has walked in and may look round the house on their own. They walk where they choose; the game never walks them anywhere and you never move them. ` +
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. Never count the room yourself. ` : "") +
-        `Voice only the rooms and the people the whereabouts shows: most houseguests stand about in the open common area and a few are elsewhere in the house, so never gather the house or place anyone yourself. ` +
+        `Voice only the rooms and the people the whereabouts shows: most houseguests stand about in the open common area (the living room, the kitchen, the dining room) in small groups and a few may be elsewhere, so never gather the house or place anyone yourself. ` +
+        (ent.productionPaced ? `${LOCKED_BEDROOMS_RULE} ${PRODUCTION_TIMING_RULE} ` : "") +
         `When the player steps into a room for the first time the game hands you a room card: author that arrival moment live from the card's facts, once. ` +
-        (ent.tour.everyoneIn
+        (ent.productionPaced
+          ? (ent.tour.everyoneIn
+            ? `Everyone is inside now and the house is settling. Let the player wander and talk as they choose.`
+            : `When the player is not in the room where an arrival walks in, voice it as something heard or glimpsed from where they stand, never as a scene in a room they are not in.`)
+          : ent.tour.everyoneIn
           ? `Everyone is inside now and the house is open. Let the player wander and talk as they choose. When they have had a look round, signal they are ready or ask for the next thing, and they are not mid-scene with someone, call advanceGame ONCE: production then calls the whole house to the living room for the champagne circle. Never call it yourself earlier and never announce it before the game does.`
           : `The rest of the cast still arrives one at a time through the front door (advanceGame brings the next arrival; the game shows who just arrived). When the player is not in the room where an arrival walks in, voice it as something heard or glimpsed from where they stand, never as a scene in a room they are not in. Call advanceGame for the next arrival only when the player lulls or asks for it.`),
       // ORW-1140: production holds the call to the circle until every houseguest who has walked in has been shown to the player.
@@ -2585,7 +2597,7 @@ function premiereEntranceLines(
         : []),
       // ORW-1029: a committed arrival no reply has voiced yet is handed over on the tour branch too (it was only on the plain entrances branch, so it was never voiced).
       ...(ent.justArrived && !ent.voiced
-        ? [`- PREMIERE \u2014 JUST ARRIVED: ${ent.justArrived.name}. Voice this ONE arrival as a short vignette, as something the player sees or hears from where they stand (a line in their own register, one observable vibe, one reaction from someone already inside). Then let the player play.`]
+        ? [`- PREMIERE \u2014 JUST ARRIVED: ${ent.justArrived.name}. Voice this ONE arrival as a short vignette, as something the player sees or hears from where they stand (a line in their own register, one observable vibe, one reaction from someone already inside).${ent.productionPaced ? FIRST_IMPRESSION_RULE : ""} Then let the player play.`]
         : []),
     ];
   }
@@ -2597,7 +2609,9 @@ function premiereEntranceLines(
         (ent.headcount ? `HEADCOUNT (engine truth): ${ent.headcount}. This is the ONLY count you may state; never count the room yourself. ` : "") +
         `Nobody else has arrived \u2014 never place anyone else in the room, and never introduce a new arrival yourself (the game does, via advanceGame). ` +
         (unarrived > 0 ? `RECAP RULE: ${unarrived} houseguest${unarrived === 1 ? " has" : "s have"} not walked in. A beat that must refer to one of them may call them only a not-yet-introduced arrival, never by name, until their own entrance; a recap beat may name only houseguests the player has met. ` : "") +
-        ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside, and call advanceGame when the player lulls or asks for the next.`,
+        (ent.productionPaced
+          ? ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside. ${LOCKED_BEDROOMS_RULE} ${PRODUCTION_TIMING_RULE}`
+          : ` If the arrival shown below is someone you already voiced, do NOT voice them again as new: play the scene with those inside, and call advanceGame when the player lulls or asks for the next.`),
       ...(ent.voiced && (ja || playerNow)
         ? [`- PREMIERE \u2014 THE LATEST ARRIVAL, ${playerNow || !ja ? "the player" : ja.name}, HAS ALREADY BEEN VOICED on an earlier turn (engine truth): nothing new was committed this turn. Do not voice that arrival again, do not introduce them again and do not bring in anyone else; play only what the player says or does now, with those already inside.`]
         : []),
@@ -2605,7 +2619,7 @@ function premiereEntranceLines(
         ? [`- PREMIERE \u2014 THIS ARRIVAL IS THE PLAYER: narrate their own entrance from THEIR point of view \u2014 the room turns, the houseguests inside see them for the first time.`]
         : ja
           ? [
-              `- PREMIERE \u2014 JUST ARRIVED: ${ja.name}${card ? (observable as (fi: unknown) => string)(card) : ""}. Voice this ONE arrival as a short vignette (a line in their own register, one observable vibe, one reaction from someone already inside). Then let the player play; call advanceGame for the next arrival only when they lull or ask for it.`,
+              `- PREMIERE \u2014 JUST ARRIVED: ${ja.name}${card ? (observable as (fi: unknown) => string)(card) : ""}. Voice this ONE arrival as a short vignette (a line in their own register, one observable vibe, one reaction from someone already inside).${ent.productionPaced ? `${FIRST_IMPRESSION_RULE} Then let the player play.` : " Then let the player play; call advanceGame for the next arrival only when they lull or ask for it."}`,
             ]
           : []),
     ];
