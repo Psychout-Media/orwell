@@ -1005,7 +1005,8 @@ def conflict_details(text: str, state: Any, *, zero_clocks: bool, in_quote: bool
             out.append(Conflict(FACT_ASLEEP, n))
         if zero_clocks:
             from src.zero_clocks import sentence_states_zero_clock_time_raw
-            if sentence_states_zero_clock_time_raw(text):
+            from src.one_check_rules.speech_clock import owns_speech
+            if sentence_states_zero_clock_time_raw(_outside_quotes(text, in_quote) if owns_speech() else text):  # ORW-1530: a live speech rule judges quoted time talk
                 out.append(Conflict(FACT_CLOCK, ""))
         if part_of_day_conflict(text, state.get("timeOfDay"), state.get("earlyMorning"), in_quote=in_quote):
             out.append(Conflict(FACT_PART_OF_DAY, str(state.get("timeOfDay") or "").replace("-", " ")))

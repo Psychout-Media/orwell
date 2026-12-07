@@ -8174,6 +8174,18 @@ def _oc_time_in_narration(part: str) -> bool:
         return False
 
 
+def _oc_speech_owns(part: str, states) -> bool:
+    """ORW-1530: the sentence's clock talk is inside quoted speech only, and the live `speech-clock` rule judges speech. False on any error: today's screen stands."""
+    try:
+        from src.one_check_rules.speech_clock import owns_speech
+        from src.predisplay_check import _outside_quotes
+        narration = _outside_quotes(part, False)
+        return narration != part and not states(narration) and owns_speech()
+    except Exception as _fs_exc:  # failsoft-ok: unsure means the cut stands
+        _failsoft_note("agent_loop:_oc_speech_owns", _fs_exc)
+        return False
+
+
 def _oc_owns_predisplay() -> bool:
     """ORW-1249: True only when EVERY pre-display fact class is promoted in the check; until then the streaming withhold, redo and drop act as before."""
     try:
@@ -8315,7 +8327,7 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
             _ANN_HELD.pop(owner, None)
         try:
             # ORW-377 (zero clocks in the house): a stated clock time ("6:15", "3am", "quarter past eight") is dropped as a SENTENCE - never the scene. Closed-set only; fail-open.
-            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner) and not (oc_defer and _oc_defers("zero-clock") and _oc_time_in_narration(part)):  # ORW-1208: the casting interview has no house clock to protect; ORW-1249 S6: a promoted rule judges the narrator's own stated time
+            if chat_helpers.sentence_states_zero_clock_time(part) and not _game_known_not_started(owner) and not (oc_defer and _oc_defers("zero-clock") and _oc_time_in_narration(part)) and not (oc_defer and _oc_speech_owns(part, chat_helpers.sentence_states_zero_clock_time)):  # ORW-1208: the casting interview has no house clock to protect; ORW-1249 S6: a promoted rule judges the narrator's own stated time
                 # ORW-1303 (TC-4.3): the pattern only NOMINATES the sentence; the engine clock answers "does the stated time contradict it?" and only a yes cuts the whole SENTENCE
                 if not await chat_helpers.screen_streamed_zero_clock(owner, part):
                     _guard_cuts.record_cut("zero-clock", part, owner)  # ORW-1208: recorded and counted, never silent
@@ -8362,7 +8374,7 @@ async def _pre_emission_outcome_guard(text: str, owner, oc_defer: bool = False) 
                     _guard_cuts.record_cut("house-awake", part, owner)  # ORW-1259
                     continue
             # ORW-355: "It's 8:15 in the morning" while the engine clock reads 4:15am - DROP the false clock before emission.
-            if chat_helpers._sentence_has_in_the_clock_claim(part) and not (oc_defer and _oc_defers("clock-time")):  # ORW-1249 S6
+            if chat_helpers._sentence_has_in_the_clock_claim(part) and not (oc_defer and (_oc_defers("clock-time") or _oc_speech_owns(part, chat_helpers._sentence_has_in_the_clock_claim))):  # ORW-1249 S6, ORW-1530
                 if not await chat_helpers.screen_streamed_clock_time(owner, part):
                     _guard_cuts.record_cut("clock-claim", part, owner)  # ORW-1259
                     continue

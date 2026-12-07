@@ -1293,6 +1293,11 @@ async def _startup_event():
         _startup_tasks.append(asyncio.create_task(one_check_judge_run.watch_ops_flag()))
     except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
         logger.warning("Failed to start the fact-judge ops watcher: %s", _e)
+    try:  # ORW-1530: the ops-file trigger for the speech-clock rule's measurement
+        from src import one_check_speech_run
+        _startup_tasks.append(asyncio.create_task(one_check_speech_run.watch_ops_flag()))
+    except Exception as _e:  # failsoft-ok: a diagnostic watcher never blocks startup
+        logger.warning("Failed to start the speech-clock ops watcher: %s", _e)
     try:  # ORW-1531: the ops-file trigger for the one check's rewrite probe (real narrator calls, counts only)
         from src import one_check_rewrite_probe
         _startup_tasks.append(asyncio.create_task(one_check_rewrite_probe.watch_ops_flag()))
