@@ -82,7 +82,7 @@ def test_acts_from_table():
     assert f(P("bed")) == [("turnIn", {})]
     assert f(P("talk"), P("ask", ids=["hg1"])) == []                   # speech commits nothing here
     assert f(P("talk"), P("move", room="kitchen")) == [("moveTo", {"room": "kitchen"})]
-    assert f(P("call-over", ids=["hg1"])) is None
+    assert f(P("call-over", ids=["hg1"])) == []                        # ORW-1300: the summon rule's, not an act of the player's
 
 
 def test_a_plain_move_is_committed_once_and_the_old_parser_runs_with_move_and_bed_off(monkeypatch):
@@ -121,7 +121,6 @@ def test_what_the_slice_does_not_dispose_is_left_to_the_old_paths(monkeypatch):
     moved = _moves(monkeypatch)
     assert run("walk with Alpha to the kitchen", read(P("move", ids=["hg1"], room="kitchen")))[0] is False
     assert run("pitch Alpha a deal", read(P("pitch", ids=["hg1"])))[0] is False
-    assert run("come here Alpha", read(P("call-over", ids=["hg1"])))[0] is False
     assert moved == []
 
 

@@ -160,6 +160,8 @@
   // operator mid-configuration is never re-blocked by the poller.
   function mountHolding(title, sub, readyAgain, actions) {
     if (document.getElementById("orwell-onboarding")) return;
+    // ORW-1409: never open over an alert the player is answering (it would take the focus); wait for it to close.
+    if (document.querySelector("#styled-confirm-overlay, #styled-prompt-overlay")) { setTimeout(() => mountHolding(title, sub, readyAgain, actions), 300); return; }
     let timer = null;
     let _down = false;
     // Single dismiss path: stop the poller, belt-clean inert, and close the kit window. Routed

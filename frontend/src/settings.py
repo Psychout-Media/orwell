@@ -50,10 +50,12 @@ DEFAULT_SETTINGS = {
     # whole (nothing the player reads is later cut or swapped). ON by default; OFF streams prose as it is generated (the fallback, one step, read per turn).
     "game_hold_until_checked": True,
     # ORW-1249 (contract step 4): ONE check of the whole held reply before display, with a rewrite and the plain line (module `one_check`). OFF by default; it means something only for a game turn with `game_hold_until_checked` on (`one_check_active` in agent_loop).
+    # ships-off: ORW-1249 the owner's go-live call.
     "game_one_check": False,
     # ORW-1249 C.2: the fact judge, one rule of the one check that asks the utility model which sentences the turn's facts contradict
     # (module `one_check_rules.fact_judge`). OFF by default; it runs only inside the one check. Its critical-path wait in seconds, and
     # the share of judged turns on which it may ask for a rewrite (past it, its findings are only counted; an open question for Ryne).
+    # ships-off: ORW-1249 the owner's go-live call.
     "game_one_check_judge": False,
     "game_one_check_judge_timeout_s": 2.0,
     "game_one_check_judge_max_rewrite_rate": 0.05,
@@ -65,6 +67,7 @@ DEFAULT_SETTINGS = {
     # ORW-1306 (TC-4.7, one check S13, DARK): with the one check active, switch OFF the stitching and continuation machinery (orphan-continuation cut, replay guard, announcement tail, the
     # scene-cut re-voice, the quiet notools continuation) so the check's rewrite and plain line are the only remedy. OFF by default; meaningful only when
     # `one_check_active` is true. The removal gate: one dev season with it on shows no stitched reply (TC-0.12 = 0) and rewrites under 5% (TC-0.16), then the paths are deleted.
+    # ships-off: ORW-1306 one dev season with it on shows no stitched reply and rewrites under 5%.
     "game_one_check_no_stitch": False,
     # ORW-1014 PR 2 - the ACT-FIRST round: before the prose round one small forced call over a closed toolset commits the player's plain acts (move, advance, sleep,
     # answer an open step). ON by default (ORW-1242: the repo default is what production runs); read per turn, so the coordinator flips it at runtime (admin settings, no restart). The env flag ORWELL_ACT_FIRST=0 turns it off.
@@ -76,6 +79,7 @@ DEFAULT_SETTINGS = {
     # without a redeploy. OFF ⇒ the veto-ceremony handler runs exactly as today (no
     # DECIDE micro-call dispatched), falling through to the existing NPC-veto-resolve
     # or player-pending path, with zero behavior change.
+    # ships-off: ORW-1527 not built (#1782 placeholder: nothing reads this key); delete it or build the pipeline.
     "act_commit_voice_veto_ceremony": False,
     # #764 - the animated background SOURCE behind the (pre-auth) login glass panel.
     # Cosmetic-only enum; the login page reads it via the PUBLIC GET
@@ -100,6 +104,7 @@ DEFAULT_SETTINGS = {
     # overhear/gossip pathways carry the engine's deterministic templates). OFF until the prose is routed
     # into a player-visible surface (audit 2026-10-25 Tier 1 #10, option (b)). Presentation-only: no balance
     # or game-state effect either way.
+    # ships-off: ORW-1526 the voiced prose reaching a player-visible surface.
     "offscreen_texture_enrichment": False,
     # OOB default image model (ORW-362, Kevin 2026-11-14): OpenAI GPT Image 2.6 Sunburst via OpenRouter's
     # Image API (POST /api/v1/images; see orwell_portraits._generate_via_openrouter_images). If that call
@@ -126,7 +131,7 @@ DEFAULT_SETTINGS = {
     "cast_author_concurrency": 4,
     # ORW-1205: the most cast photos one season may generate (all paths; the player's own photo is outside it).
     "portrait_season_image_budget": 20,
-    "portrait_gemini_fallback": False,  # ORW-480: allow the Gemini chat route when GPT Image fails (off: a fallback image can carry a visible watermark)
+    "portrait_gemini_fallback": False,  # ships-off: ORW-480 allow the Gemini chat route when GPT Image fails (off: a fallback image can carry a visible watermark)
     "portrait_brief_enabled": True,  # ORW-480: per-person authored shot briefs for cast photos (on: the shot cards alone gave the 11-17 cast its costumes and look-alikes)
     "portrait_check_model": "deepseek-flash",
     "vision_model": "",
@@ -141,6 +146,7 @@ DEFAULT_SETTINGS = {
     "tts_model": "tts-1",
     "tts_voice": "alloy",
     "tts_speed": "1",
+    # ships-off: ORW-1528 voice is opt-in (0032 4.5) and needs a speech provider chosen.
     "stt_enabled": False,
     "stt_provider": "disabled",
     "stt_model": "base",
@@ -483,6 +489,7 @@ DEFAULT_SETTINGS = {
     # when explicitly saved (is_setting_overridden), else falls to the env / resolver active default.
     "faithfulness_mode": "active",
     "teacher_model": "",
+    # ships-off: ORW-1529 inherited workspace feature, not part of the game; needs a teacher model.
     "teacher_enabled": False,
     # Skills: minimum self-reported confidence for an auto-written (LLM-authored)
     # DRAFT skill to be injected into the agent prompt. Published skills always
@@ -494,6 +501,7 @@ DEFAULT_SETTINGS = {
     "skill_max_injected": 3,
     # Reminders
     "reminder_channel": "browser",   # "browser" | "email" | "ntfy" | "webhook"
+    # ships-off: ORW-1529 inherited workspace reminders, not part of the game build.
     "reminder_llm_synthesis": False,
     "reminder_ntfy_topic": "Reminders",
     "reminder_email_to": "",
@@ -646,7 +654,7 @@ def world_first_startup_line() -> str:
 def reground_withheld_enabled() -> bool:
     """ORW-1308 (TC-4.8): the storyteller is never told in the next turn that it got the last one wrong. When on, the queued next-turn correction notes (the RE-GROUND family) are still queued and logged, and drained as always, but
     NOT added to the prompt: the belt `desync-reground-withheld` counts them instead of `desync-reground-voiced`. Its OWN setting, OFF by default: it is the card's removal gate (one dev season with notes logged but not sent shows no rise in
-    the wrong-fact rate, TC-0.11, against the season before), and the code that queues the notes goes only after that gate passes. ``ORWELL_REGROUND_WITHHELD=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
+    the wrong-fact rate, TC-0.11, against the season before), and the code that queues the notes goes only after that gate passes. ships-off: ORW-1308 that measurement. ``ORWELL_REGROUND_WITHHELD=1|true|yes|on`` turns it on (read per call); the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False
     return str(os.getenv("ORWELL_REGROUND_WITHHELD", "")).strip().lower() in ("1", "true", "yes", "on")
@@ -692,7 +700,7 @@ def without_felt_minutes_text(text: str) -> str:
 
 
 def record_texture_enabled() -> bool:
-    """ORW-1250 (turn-contract step 5, R2): the end-of-turn recorder that hands a shown reply's open texture (ledger items and room canon) to the engine's `recordTexture` door in ONE call. OFF by default, so shipping it changes nothing;
+    """ORW-1250 (turn-contract step 5, R2): the end-of-turn recorder that hands a shown reply's open texture (ledger items and room canon) to the engine's `recordTexture` door in ONE call. OFF by default, so shipping it changes nothing (ships-off: ORW-1317 the one recorder that replaces the three extractors; on today it would record beside them);
     ``ORWELL_RECORD_TEXTURE=1|true|yes|on`` turns it on, and the diagnostic ``ORWELL_FLAGS_OFF=1`` profile forces it off. Read per call so an operator can flip it without a restart."""
     if str(os.getenv("ORWELL_FLAGS_OFF", "")).strip().lower() in ("1", "true", "yes", "on"):
         return False

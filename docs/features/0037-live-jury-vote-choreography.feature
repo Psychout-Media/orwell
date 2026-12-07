@@ -18,6 +18,14 @@ Feature: Live jury-vote choreography — the interactive finale
     And each of the nine jurors questions both finalists
     And the votes are revealed one juror at a time before the winner is named
 
+  # Added ORW-886 (Ryne 2026-12-06): the game announces the vote reveal and the winner, the way it announces evictions.
+  Scenario: The game announces each jury vote and then the crowned winner
+    Given a live game advanced to Final 2 with the player as a finalist
+    When the finale is advanced beat by beat
+    Then each revealed jury vote is announced once with its juror and finalist
+    And the crowned winner is announced once, after the last vote
+    And no statement or question beat is announced
+
   Scenario: A finalist answers every juror question through the validated seam
     Given a live game at Final 2 with the player as a finalist
     When the finale is advanced to each player answer

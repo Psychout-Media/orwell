@@ -325,7 +325,7 @@ export function showToast(msg, durationOrOpts) {
     if (actionHint && !isNarrow()) {
       const hint = document.createElement('span');
       hint.textContent = actionHint;
-      hint.style.cssText = 'font-size:9px;opacity:0.55;letter-spacing:0.4px;text-transform:uppercase;font-family:var(--mono, monospace);margin-top:1px;pointer-events:none;';
+      hint.style.cssText = 'font-size:11px;opacity:0.55;letter-spacing:0.4px;text-transform:uppercase;font-family:var(--mono, monospace);margin-top:1px;pointer-events:none;';
       stack.appendChild(hint);
     }
     body.appendChild(stack);
@@ -1235,6 +1235,14 @@ if (!window._odyEscExpandGuard) {
       // focus is still inside the closing surface → safe to return it
     } else if (active && active !== document.body) {
       return;  // the user moved focus elsewhere — don't yank it back
+    }
+    // ORW-1409: an opener inside the phone drawer that has since closed is off screen and focus would drop to the page, so it goes to the drawer's own visible button.
+    const r = opener.closest && opener.closest('#sidebar') ? opener.getBoundingClientRect() : null;
+    if (r && (!r.width || r.right <= 0 || r.left >= window.innerWidth || getComputedStyle(opener).visibility === 'hidden')) {
+      for (const id of ['hamburger-btn', 'mobile-menu-btn']) {
+        const b = document.getElementById(id);
+        if (b && b.getClientRects().length) { try { b.focus(); } catch {} if (document.activeElement === b) return; }
+      }
     }
     try { opener.focus(); } catch {}
   };
