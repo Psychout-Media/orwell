@@ -217,8 +217,7 @@ import { onNarrowChange } from './platform.js';
     try {
       const input = document.getElementById("message");
       if (!input) return;
-      const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      input.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+      input.scrollIntoView({ block: "center", behavior: window.orwellScrollBehavior ? window.orwellScrollBehavior() : "auto" });
       input.focus();
     } catch (_) {}
   }

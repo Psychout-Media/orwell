@@ -88,7 +88,7 @@
       } catch (_) {}
       box.appendChild(el);
       // Keep it in view without yanking the player away from earlier transcript.
-      try { el.scrollIntoView({ block: "end", behavior: "smooth" }); } catch (_) {}
+      try { el.scrollIntoView({ block: "end", behavior: window.orwellScrollBehavior ? window.orwellScrollBehavior() : "auto" }); } catch (_) {}
     } catch (_) { /* fail open — the chat is unaffected */ }
   }
 
