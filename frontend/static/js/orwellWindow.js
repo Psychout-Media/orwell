@@ -498,7 +498,7 @@ function ensureCss() {
     /* Scroll containment: the body scrolls INSIDE the sheet; overscroll never
        chains into (or rubber-bands) the page behind it. */
     .ow-window.ow-sheet-mode > .ow-body {
-      flex: 1 1 auto; max-height: none; overflow: auto;
+      flex: 1 1 auto; max-height: none; overflow-x: hidden; overflow-y: auto;
       overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
     }
     /* The grabber — the iOS pill. A small visible pill inside a 44px invisible
