@@ -167,7 +167,7 @@ def test_the_narrators_and_the_belts_repeat_of_an_act_folds_nothing(monkeypatch)
     from src import agent_loop, orwell_engine, plan_commit
     from src import tool_implementations as ti
     engine = _Engine()
-    _run([_prop("confide", "npc:1"), _prop("expose", "npc:1"), _prop("trade", "npc:2"), _pitch("npc:1")], engine, "n1", call=_picker(1), monkeypatch=monkeypatch)
+    _run([_prop("confide", "npc:1"), _prop("expose", "npc:1"), _prop("trade", "npc:2"), _pitch("npc:1")], engine, "n-secrets", call=_picker(1), monkeypatch=monkeypatch)
     assert [c[0] for c in engine.calls] == ["confide", "exposeSecret", "tradeSecret", "formAlliance"]
 
     async def boom(*a, **k):
@@ -176,10 +176,10 @@ def test_the_narrators_and_the_belts_repeat_of_an_act_folds_nothing(monkeypatch)
         monkeypatch.setattr(orwell_engine, lever, boom)
     for do, args in ((ti.do_confide, '{"npcId":"npc:1"}'), (ti.do_expose_secret, '{"factId":"line:2"}'), (ti.do_trade_secret, '{"toNpcId":"npc:2","factId":"k1"}'),
                      (ti.do_form_alliance, '{"name":"x","members":["npc:1"]}'), (ti.do_join_alliance, '{"inviter":"npc:1"}')):
-        assert asyncio.run(do(args, owner="n1"))["exit_code"] == 0
-    assert asyncio.run(plan_commit.commit_confide(engine, "n1", "npc:1", "the words")) is None
-    assert asyncio.run(agent_loop._auto_alliance("", "", [{"id": "npc:1", "name": "Role One"}], "", "", {}, "n1")) is False
-    assert agent_loop._reading_decided("n1", "exposeSecret", ["k1"]) and not agent_loop._reading_decided("n1", "confide", ["npc:2"])
+        assert asyncio.run(do(args, owner="n-secrets"))["exit_code"] == 0
+    assert asyncio.run(plan_commit.commit_confide(engine, "n-secrets", "npc:1", "the words")) is None
+    assert asyncio.run(agent_loop._auto_alliance("", "", [{"id": "npc:1", "name": "Role One"}], "", "", {}, "n-secrets")) is False
+    assert agent_loop._reading_decided("n-secrets", "exposeSecret", ["k1"]) and not agent_loop._reading_decided("n-secrets", "confide", ["npc:2"])
     assert len(engine.calls) == 4
-    _run([_prop("talk")], engine, "n1", msg="m2", monkeypatch=monkeypatch)
-    assert not agent_loop._reading_decided("n1", "confide", ["npc:1"])  # a new message starts clean
+    _run([_prop("talk")], engine, "n-secrets", msg="m2", monkeypatch=monkeypatch)
+    assert not agent_loop._reading_decided("n-secrets", "confide", ["npc:1"])  # a new message starts clean
