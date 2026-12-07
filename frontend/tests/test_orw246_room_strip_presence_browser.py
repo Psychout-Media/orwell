@@ -55,6 +55,10 @@ def test_orw246_strip_stays_present_accurate_and_live(fe, name, w, h):
             page.wait_for_selector("#orwell-room-strip .ors-chip", timeout=15000)
             s = _strip(page)
             assert s["shown"] and s["names"] >= 2 and s["right"] <= w and not s["overlapsInput"], s  # same people as the engine, in view
+            # ORW-1542: a name sits UNDER its face, never on it (at phone width the names are hidden)
+            assert page.evaluate("""() => [...document.querySelectorAll('#orwell-room-strip .ors-chip')].every(c => {
+                const n = c.querySelector('.ors-name').getBoundingClientRect(), f = c.querySelector('.ors-face-wrap').getBoundingClientRect();
+                return !n.height || n.top >= f.bottom - 0.5; })"""), "a name overlaps its face"
             state["present"] = [{"id": "b", "name": "Bo"}]  # Ann walks out: the strip follows on the live signal
             page.evaluate("window.dispatchEvent(new CustomEvent('orwell:gamechanged'))")
             for _ in range(40):  # (wait_for_function evals a string, which the page CSP refuses - poll with evaluate)
