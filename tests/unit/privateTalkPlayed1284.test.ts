@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
 import { GameSessionRegistry } from "../../src/composition/registry";
@@ -10,7 +11,7 @@ import { WALKABLE_ROOMS, isPrivateRoom, type Room } from "../../src/domain/house
  */
 type Live = { playedGame?: boolean; talkHold?: { npc: string; room: string; private: boolean; until: number }; premiereEntrance: { stage: string } };
 const liveOf = (s: GameSessionAdapter) => (s as unknown as { live: Live }).live;
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 let n = 0;
 
 function granted(seedFrom: number): { s: GameSessionAdapter; partner: string; room: Room; seed: number } {

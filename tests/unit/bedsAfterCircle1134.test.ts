@@ -1,3 +1,4 @@
+import { advancePremiere } from "../support/premiereAdvance";
 import { describe, it, expect } from "vitest";
 import { GameSessionRegistry } from "../../src/composition/registry";
 import { GameSessionAdapter } from "../../src/adapters/engine/GameSessionAdapter";
@@ -17,7 +18,7 @@ function start(seed: number, rush: boolean): GameSessionAdapter {
   s.noteMessage({ messageId: "m1" });
   return s;
 }
-const step = (s: GameSessionAdapter) => { const v = s.advanceGame(); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
+const step = (s: GameSessionAdapter) => { const v = advancePremiere(s); if (v.pending) resolvePending(v.pending, (req) => void s.submitDecision(req)); };
 const held = (s: GameSessionAdapter) => Object.keys(liveOf(s).beds?.owner ?? {}).length;
 function toClose(s: GameSessionAdapter): void {
   expect(held(s), "no bed on the first message").toBe(0);
