@@ -109,7 +109,7 @@ describe("the deferred room", () => {
     const v2 = sess.settleWorld({ messageId: "m2", worldFirst: true });
     expect(v2.deferredApplied).toBe(1);
     expect(roomOf(sess, w)).toBe(pr);
-    expect(sess.deferredRoomMoves.length).toBe(0);
+    expect(sess.deferredRoomMoves.filter((d: any) => d.cause.source !== "plan-walk").length).toBe(0); // ORW-1444: the settle's own tick may hold planned walks for the next one
     const facts = sess.turnFacts({ snapshotId: v2.snapshotId });
     expect(facts.mustVoice).toContainEqual({ id: w, kind: "arrival" });
     expect(view.snapshotId).not.toBe(v2.snapshotId);

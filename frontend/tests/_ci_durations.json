@@ -799,6 +799,7 @@
  "test_orw1378_no_repo_data_growth.py": 0.01,
  "test_orw139_hydrate_seq.py": 0.01,
  "test_orw139_no_empty_bubble.py": 27.31,
+ "test_orw1405_touch_targets_browser.py": 53.0,
  "test_orw141_speaker_line_browser.py": 0.42,
  "test_orw143_read_coalesce.py": 0.13,
  "test_orw146_static_cache_and_shell_gzip.py": 1.05,
@@ -913,6 +914,9 @@
  "test_orw275_chapters.py": 80.02,
  "test_orw275_week_chapter.py": 0.23,
  "test_orw27_keyboard_focus_pass.py": 13.63,
+ "test_orw1416_sheet_opens_at_top.py": 30.0,
+ "test_orw1404_decision_card_fits.py": 45.0,
+ "test_orw1411_keyboard.py": 25.0,
  "test_orw281_ceremony_step_card_browser.py": 40.73,
  "test_orw281_ceremony_step_fe.py": 0.3,
  "test_orw281_event_pause.py": 0.01,
@@ -1356,5 +1360,6 @@
  "test_ws_turn_driver.py": 0.07,
  "test_ws_turn_producer.py": 0.05,
  "test_ws_turnon_plumbing.py": 0.36,
- "test_xml_invoke_camelcase_game_tools.py": 0.09
+ "test_xml_invoke_camelcase_game_tools.py": 0.09,
+ "test_orw1406_tablet_layout_browser.py": 54.0
 }
