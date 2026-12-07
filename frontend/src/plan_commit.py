@@ -742,6 +742,9 @@ def _player_confide_result(npc: str, res: Any) -> Optional[dict]:
 async def commit_confide(engine: Any, user: Optional[str], npc: str, text: Any) -> Optional[dict]:
     """Run the engine's `confide` for the player's press (the engine decides everything). The same message re-sent within the memo window reuses the first result and never
     confides twice. Returns the player-channel result, or None (nothing landed: the auto-confide belt stays armed). Never raises."""
+    from src import reading_accusations
+    if reading_accusations.decided(user, "confide", [npc]) is not None:  # ORW-1541: the reading already put this press to the engine
+        return None
     sig = _confide_sig(text, npc)
     now = time.monotonic()
     with _LOCK:

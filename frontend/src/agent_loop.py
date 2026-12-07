@@ -6960,11 +6960,19 @@ def _secret_call_refusal(tool_type: str, result):
     return None
 
 
+def _reading_decided(owner, tool: str, ids) -> bool:
+    """ORW-1541: the reading already put this very act of the current message to the engine, so no back-fill folds it again. False with the reading off."""
+    from src import reading_accusations
+    return reading_accusations.decided(owner, tool, ids) is not None
+
+
 async def _auto_alliance(narration, last_user, house, endpoint_url, model, headers, owner, applied_out=None, refused=None, prior=None) -> bool:
     """Record an alliance the player agreed to aloud but the model never joined/formed (ORW-780). True only when the
     engine APPLIED a membership (success-gated telemetry); a refusal, an ambiguous scene or any hiccup is a no-op.
     `applied_out` receives one entry per applied membership. `refused` (ORW-793) is what the ENGINE already refused the model this turn
     ({"join": {pitch ids}, "form": [frozenset of ids]}): a refused pitch or a group that asks nothing the engine has not already declined is never re-proposed."""
+    if _reading_decided(owner, "formAlliance", []):
+        return False  # ORW-1541: the reading already put this message's alliance to the engine
     refused_join = set((refused or {}).get("join") or ())
     refused_forms = list((refused or {}).get("form") or ())
     try:
@@ -7318,6 +7326,8 @@ async def _auto_confide(narration, last_user, house, endpoint_url, model, header
         # `{disclosed:false}` is a perfectly good (and common) result — we only guarantee the lever FIRES.
         # A10 / #591 / R1c: one stable at-most-once key threads through every attempt (retry + deferred
         # queue reuse kwargs) — the engine dedups by it (#1305), so the bond fold can never double-apply.
+        if _reading_decided(owner, "confide", [npc_id]):
+            return False  # ORW-1541: already in the game from the reading
         from routes import chat_helpers as _ch_idem
         res = await _backfill_with_cas(owner, _oe.confide, npc_id, user=owner, defer_fold=True,
                                        idempotency_key=_ch_idem._mint_idempotency_key())
@@ -7489,6 +7499,8 @@ async def _auto_expose_secret(narration, last_user, house, endpoint_url, model, 
         # bearing action (mandate #4). A10 / #591 / R1c: one stable at-most-once key threads through
         # every attempt (retry + deferred queue reuse kwargs) — the engine dedups by it (#1305), so the
         # standing fold / spent secret can never double-apply.
+        if _reading_decided(owner, "exposeSecret", [fact_id]):
+            return False  # ORW-1541: already in the game from the reading
         from routes import chat_helpers as _ch_idem
         res = await _backfill_with_cas(owner, _oe.expose_secret, fact_id=fact_id, user=owner,
                                        defer_fold=True,
@@ -7600,6 +7612,8 @@ async def _auto_trade_secret(narration, last_user, house, endpoint_url, model, h
         # consequence-bearing action (mandate #4). A10 / #591 / R1c: one stable at-most-once key threads
         # through every attempt (retry + deferred queue reuse kwargs) — the engine dedups by it (#1305),
         # so the recipient fold / trade cap can never double-apply.
+        if _reading_decided(owner, "tradeSecret", [to_npc_id]):
+            return False  # ORW-1541: already in the game from the reading
         from routes import chat_helpers as _ch_idem
         res = await _backfill_with_cas(owner, _oe.trade_secret, to_npc_id, fact_id=fact_id,
                                        ask_kind=ask_kind, user=owner, defer_fold=True,
