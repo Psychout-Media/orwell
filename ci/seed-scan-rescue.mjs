@@ -42,8 +42,9 @@ for (const line of readFileSync(missFile, "utf8").split("\n").filter(Boolean)) {
 }
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// vitest's -t matches the full name joined by spaces; expect.getState().currentTestName joins it with " > ".
-const namePattern = (test) => `^${test.split(" > ").map(escape).join(" ")}$`;
+// expect.getState().currentTestName joins the names with " > ". vitest 5's -t matches against that same form; vitest 4's matched them joined by spaces. Accept both (ORW-1540: the
+// space-only pattern selected no test on CI's vitest 5, so every probe ran nothing and each named scan was reported as a moment gone).
+const namePattern = (test) => `^${test.split(" > ").map(escape).join("(?: > | )")}$`;
 // A scan in a beforeAll hook logs no test name (it runs outside any test): `-t ^$` matched no test, vitest ran nothing and the probe "found" no seed in seconds, so the leg
 // reported the moment as gone (realPathFavors, ORW-480). Run the whole file instead: its hook plays the probe and stops the suite (the probe ends the test either way).
 const nameArgs = (test) => (test ? ["-t", namePattern(test)] : []);
@@ -54,20 +55,27 @@ function probe(m, seeds) {
   delete env.ORWELL_SEED_MISS_LOG;
   delete env.GITHUB_ACTIONS; // the probe's own (expected) test failure is not a flake to list
   return new Promise((resolve) => {
-    const child = spawn("npx", ["vitest", "run", m.file, ...nameArgs(m.test), "--testTimeout=3600000", "--maxWorkers=1", "--reporter=dot"], { env, stdio: ["ignore", "ignore", "ignore"] });
-    child.on("close", () => {
+    const child = spawn("npx", ["vitest", "run", m.file, ...nameArgs(m.test), "--testTimeout=3600000", "--maxWorkers=1", "--reporter=dot"], { env, stdio: ["ignore", "pipe", "pipe"] });
+    // ORW-1540: keep the child's last output. A probe that played its seeds always writes a record (an empty one when none qualifies); one that wrote none never ran the scan or died.
+    let tail = "";
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (d) => { tail = (tail + d).slice(-4000); });
+    child.on("close", (code) => {
       const found = [];
+      let reported = false;
       for (const f of readdirSync(rec)) for (const l of readFileSync(join(rec, f), "utf8").split("\n").filter(Boolean)) {
         let rec; try { rec = JSON.parse(l); } catch { continue; } // ORW-1445: a torn line is skipped, not fatal
         const { key, seeds: got } = rec;
-        if (key === m.key) for (const s of got) if (!found.includes(s)) found.push(s);
+        if (key !== m.key) continue;
+        reported = true;
+        for (const s of got) if (!found.includes(s)) found.push(s);
       }
-      resolve(found);
+      resolve({ found, silent: reported ? undefined : { seeds, code, tail } });
     });
   });
 }
 
 const found = new Map([...misses.keys()].map((k) => [k, []]));
+const silent = new Map(); // key -> how many probes reported nothing
 const started = Date.now();
 for (const m of misses.values()) {
   const to = m.to ?? 60, from = m.from ?? 1;
@@ -76,7 +84,13 @@ for (const m of misses.values()) {
   // fixed waves of `parallel` chunks, in seed order: stop after the first wave that brings the count to n (the same code always finds the same seeds)
   for (let w = 0; w < chunks.length && found.get(m.key).length < m.n; w += parallel) {
     const wave = chunks.slice(w, w + parallel);
-    const hits = (await Promise.all(wave.map((c) => probe(m, c)))).flat();
+    const results = await Promise.all(wave.map((c) => probe(m, c)));
+    const hits = results.flatMap((r) => r.found);
+    for (const { silent: s } of results) {
+      if (!s) continue;
+      if (!silent.has(m.key)) console.log(`seed-scan-rescue: the probe of seeds ${s.seeds.join(", ")} reported nothing (exit ${s.code}); its last lines:\n${s.tail.trimEnd().split("\n").slice(-30).join("\n") || "(no output)"}`);
+      silent.set(m.key, (silent.get(m.key) ?? 0) + 1);
+    }
     const have = found.get(m.key);
     for (const s of hits) if (!have.includes(s)) have.push(s);
     have.sort((a, b) => a - b);
@@ -88,7 +102,10 @@ const secs = Math.round((Date.now() - started) / 1000);
 const lost = [...misses.values()].filter((m) => found.get(m.key).length < m.n);
 if (lost.length) {
   for (const m of lost) {
-    const msg = `${m.file} > ${m.test}: no${m.n > 1 ? `t enough` : ""} seed in ${m.from ?? 1}..${m.to ?? 60} reaches "${m.what}" on this code (${found.get(m.key).length} of ${m.n}). This is not a seed hint problem: the moment is gone, so a behaviour change removed it.`;
+    const verdict = silent.has(m.key)
+      ? `${silent.get(m.key)} probe(s) reported nothing (the scan never ran, or crashed; see the last lines above), so this does not show whether the moment is reachable.`
+      : "This is not a seed hint problem: the moment is gone, so a behaviour change removed it.";
+    const msg = `${m.file} > ${m.test}: no${m.n > 1 ? `t enough` : ""} seed in ${m.from ?? 1}..${m.to ?? 60} reaches "${m.what}" on this code (${found.get(m.key).length} of ${m.n}). ${verdict}`;
     console.log(`::error file=${m.file}::${msg}`);
     summary(`- ORW-1198 seed index: ${msg}`);
   }
