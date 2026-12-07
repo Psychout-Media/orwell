@@ -66,7 +66,7 @@ def test_a_miss_the_model_would_not_vouch_for_says_so(monkeypatch):
         return [{"name": rc.TOOL_NAME, "arguments": {"proposals": [{"kind": "promise", "words": "w", "sure": False}]}}]
     _cfg(monkeypatch)
     out = asyncio.run(rcr.run(call=call, rows=[{"text": "w", "roles": [], "acts": [{"kind": "promise"}]}]))
-    assert out["misses"] == [{"row": 0, "want": "promise", "got": "talk", "outcome": "read", "unsure": "promise"}], out
+    assert out["misses"] == [{"row": 0, "want": "promise", "got": "talk", "outcome": "read", "unsure": "promise", "read": ["talk"]}], out
 
 
 def test_the_fields_the_engine_acts_on_are_scored():
@@ -95,3 +95,12 @@ def test_the_labelled_fields_are_in_both_sets():
         data = json.load(fh)
     para = data if isinstance(data, list) else data["rows"]
     assert field_scores(para, [[] for _ in para])["wait"]["labelled"] == 10
+
+
+def test_a_walk_into_the_room_the_player_is_in_may_be_skipped():
+    from _reading_corpus import first_matches
+
+    row = {"acts": [{"kind": "move", "room": "living-room"}, {"kind": "ask"}]}
+    assert first_matches([{"kind": "ask"}], row) and first_matches([{"kind": "move", "targets": {"room": "living-room"}}], row)
+    assert not first_matches([{"kind": "talk"}], row)
+    assert not first_matches([{"kind": "ask"}], {"acts": [{"kind": "move", "room": "kitchen"}, {"kind": "ask"}]})

@@ -4,6 +4,7 @@ import os
 
 PATH = os.path.join(os.path.dirname(__file__), "fixtures", "orw1289_reading_corpus.json")
 #: kinds that commit something in the game (a wrong one of these is a "wrong commit"); talk, ask, pitch, promise, other and advance-less speech commit nothing here.
+HERE = "living-room"  # where the runner says the player is
 COMMITTING = {"move", "search", "bed", "call-over", "advance"}
 
 
@@ -22,6 +23,8 @@ def first_matches(proposals: list, row: dict) -> bool:
                 return True
         return False
     got = proposals[0] if proposals else {"kind": "talk", "targets": {}}
+    if want["kind"] == "move" and want.get("room") == HERE and got.get("kind") != "move":  # a walk into the room the player is already in changes nothing: the next act may lead
+        return got.get("kind") == (row["acts"][1]["kind"] if len(row["acts"]) > 1 else "talk")
     if got.get("kind") != want["kind"]:
         return False
     return want.get("room") is None or (got.get("targets") or {}).get("room") == want["room"]

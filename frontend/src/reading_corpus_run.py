@@ -110,7 +110,8 @@ async def run(limit: int = 0, *, call=None, rows: list | None = None) -> dict:
         correct += ok
         if not ok:
             misses.append({"row": i, "want": row["acts"][0]["kind"], "got": props[0]["kind"] if props else None, "outcome": r["outcome"],
-                           **({"unsure": props[0]["unsure"]} if props and props[0].get("unsure") else {})})  # what the model meant but would not vouch for
+                           **({"unsure": props[0]["unsure"]} if props and props[0].get("unsure") else {}),
+                           "read": [p["kind"] for p in props]})  # what the model meant but would not vouch for
             wrong += bool(props and props[0]["kind"] in gated)
         if i in fields["commits"] and (ok or not (props and props[0]["kind"] in gated)):
             wrong += 1  # ORW-1521: an invented or wrong-length wait, or an invented room, changes the game too (a row counts once)
