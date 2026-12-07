@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { playMixGame } from "../support/houseMixDriver";
+import { DESIRE } from "../../src/engine/desireClock";
 
 /**
  * ORW-1319 (TC-6.2; ADR 0023 step 6, "feed the living world: approaches"): houseguests come to the player on their own, for their own reasons, several times a game day. An approach is the engine's own record
@@ -7,14 +8,14 @@ import { playMixGame } from "../support/houseMixDriver";
  * Two counts per full game day over several seeds of the house-mix driver (a quiet player, one message a turn): `approaches` (all of them: in the talk or as the stop of a stated wait) and `shown` (the ones that cut
  * into the talk as the `interruption`, the count realPathApproachBrake bounds at 8 a day). Roles only. HEAVY LANE (tests/uat/**): about a minute.
  *
- * Before the per-day reserve (2026-12-04, seeds 3, 11, 12, 13; 45 full days; approaches/shown): 2 to 12 on the days of the nominations, the veto and the veto ceremony; 0 on the eviction day and the next Head of
- * Household's day (the per-week press damping of ORW-709 had used the urge up). The owner's ruling: no day at 0, none over 8. Now `desireApproach` owes a day with fewer than `DESIRE.dayReserve` approaches the
- * best candidate judged without the press damping (every other guard stands), so every full day has at least one.
+ * Before any per-day rule (2026-12-04, these seeds): 2 to 12 on the days of the nominations, the veto and the veto ceremony; 0 on the eviction day and the next Head of Household's day (the per-week press damping of
+ * ORW-709 had used the urge up). Now `DESIRE.perDay` is 3 to 5: under 3 the damping does not apply, at 5 the next one is held back. Measured 2026-12-07: no day over 5 or under 2; the days left at 2 are nomination
+ * days early in a stretch, where everyone wants the same thing and the ORW-423 same-purpose cap (two in a row) wins over the floor.
  */
 type Sess = { live: { dayNumber?: number; interruption?: { npc: string; desire: string; atHour: number } } };
 const SEEDS = [3, 11, 12, 13];
 const MIN_STEPS = 40; // a day the player barely played (the premiere day, the day the run stops) is not a full game day
-const DESIRES = ["campaign", "plea", "probe", "check-in"];
+const DESIRES = ["campaign", "plea", "probe", "check-in", "gossip"];
 
 type Day = { seed: number; day: number; approaches: number; shown: number; desires: string[] };
 let played: Promise<Day[]> | undefined;
@@ -56,10 +57,13 @@ describe("how often houseguests approach the player, per game day (played)", () 
     expect(days.filter((d) => d.approaches >= 2).length / days.length, "most full days have several").toBeGreaterThan(0.5);
   }, 900_000);
 
-  it("every full game day has at least one approach, including the eviction day and the new Head of Household's day (days 5, 6, 10 and 11)", async () => {
+  it("a full game day has 3 to 5 approaches, the eviction day and the new Head of Household's day included; never over 5, never under 2", async () => {
     const days = await measure();
     console.log("APPROACH-PER-DAY " + JSON.stringify(days.map((d) => `${d.seed}/${d.day}:${d.approaches}/${d.shown}`)));
-    expect(days.filter((d) => d.approaches < 1).map((d) => `${d.seed}/${d.day}:${d.approaches}`), "full days with no approach").toEqual([]);
-    for (const d of days.filter((x) => [5, 6, 10, 11].includes(x.day))) expect(d.approaches, `seed ${d.seed} day ${d.day}`).toBeGreaterThanOrEqual(1);
+    console.log("APPROACH-DESIRES " + JSON.stringify(days.flatMap((d) => d.desires).reduce<Record<string, number>>((m, x) => ({ ...m, [x]: (m[x] ?? 0) + 1 }), {})));
+    const outside = days.filter((d) => d.approaches < 2 || d.approaches > DESIRE.perDay.max);
+    expect(outside.map((d) => `${d.seed}/${d.day}:${d.approaches}`)).toEqual([]);
+    expect(days.filter((d) => d.approaches >= DESIRE.perDay.min).length / days.length, "the share of days inside the band").toBeGreaterThan(0.85);
+    expect(days.some((d) => d.desires.includes("gossip")), "some houseguest came with something they had heard").toBe(true);
   }, 900_000);
 });
