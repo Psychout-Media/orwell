@@ -32,7 +32,8 @@ def test_acts_from_never_returns_two_movement_acts():
         acts = rd.acts_from(props, roster=ROSTER, here="living-room")
         if acts is None:
             continue
-        assert sum(1 for a in acts if a[0] in rd.MOVEMENT_ACTS) <= 1, props
+        # ORW-1520: asking several houseguests to ONE room is one walk of the player's
+        assert len({("walk", a[1]["room"]) if a[0] == "escort" else (a[0], str(a[1])) for a in acts if a[0] in rd.MOVEMENT_ACTS}) <= 1, props
 
 
 class Eng:
@@ -82,8 +83,11 @@ def test_one_message_commits_at_most_one_movement_through_the_whole_dispose(monk
         got = asyncio.run(rd.dispose_before_narrator("t", "u", f"m{i}", engine=eng, reading=res))
         af.take_stash("u")
         pm._DECIDED.discard("u")
-        n = len(moved) + len([c for c in eng.commits if c[0] == "ask"]) + len([c for c in eng.commits if c[0] == "resolve"])
-        assert n <= 2, (props, moved, eng.commits)  # an escort is ONE act (houseguest ask + the player's walk); nothing else rides with it
+        asks = [c[1] for c in eng.commits if c[0] == "ask"]
+        resolves = len([c for c in eng.commits if c[0] == "resolve"])
+        assert len(moved) <= 1 and len(set(asks)) == len(asks), (props, moved, eng.commits)  # one walk of the player's; nobody is asked twice
+        assert resolves == 0 or not (asks or moved), (props, moved, eng.commits)  # an escort is ONE act; nothing else rides with it
+        assert resolves + len(moved) <= 1, (props, moved, eng.commits)
         if not got:
             assert not moved and not eng.commits, ("the old paths own a message the reading did not dispose", props)
         else:

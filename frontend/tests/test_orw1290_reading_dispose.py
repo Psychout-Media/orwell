@@ -174,10 +174,10 @@ def test_a_move_with_one_houseguest_becomes_an_escort():
     assert acts == [("escort", {"id": "npc:1", "name": "Role1", "room": "kitchen"})]
 
 
-def test_a_move_with_two_people_or_mixed_with_other_acts_stays_with_the_old_paths():
+def test_a_move_with_someone_not_in_the_house_or_mixed_with_other_acts_stays_with_the_old_paths():
     from src import reading_dispose as rd
     r = {"npc:1": "Role1", "npc:2": "Role2"}
-    assert rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:1", "npc:2"], "room": "kitchen"}}], roster=r, here="lounge") is None
+    assert [a[1]["id"] for a in rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:1", "npc:2"], "room": "kitchen"}}], roster=r, here="lounge")] == ["npc:1", "npc:2"]  # ORW-1520
     assert rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:1"], "room": "kitchen"}}, {"kind": "bed", "targets": {}}], roster=r, here="lounge") is None
     assert rd.acts_from([{"kind": "move", "targets": {"ids": ["npc:9"], "room": "kitchen"}}], roster=r, here="lounge") is None
 
