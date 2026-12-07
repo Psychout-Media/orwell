@@ -115,7 +115,7 @@ def _walk_week_one(stack, sid, want=None, stop_at_eviction_ceremony=False):
             # ORW-281: ids come from a running counter, NOT `n` - `n` only moves on a chat line, so two idle stretches in a row (the veto draw, then the 3 h wait for the competition) reused the same ids,
             # the engine dedupes a repeated messageId, and the second stretch advanced NOTHING (the walk then spun on "minutesUntil=180" until its budget ran out).
             # ORW-414: the engine serialises these (each bills one step; ids are unique and the count is fixed), so the HTTP round trips run on 8 threads instead of one after another
-            ids = [f"a64-ff-{ff + k + 1}" for k in range(mu // 5 - 12)]
+            ids = [f"a64-ff-{ff + k + 1}" for k in range(max(1, mu // 5 - 12))]  # ORW-1280: the clock can be off the five-minute grid, and 61-64 minutes still has to move
             ff += len(ids)
             with ThreadPoolExecutor(max_workers=8) as ex:
                 list(ex.map(lambda mid: _engine(stack, "noteMessage", {"messageId": mid}), ids))
