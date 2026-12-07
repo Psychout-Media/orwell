@@ -30,6 +30,12 @@ Feature: A promise with a term is kept or broken by what happens on the board, n
     And no lied-to-me claim names anyone
     And the visible promise stays open
 
+  Scenario: The player's pledge to vote a houseguest out is judged at the sealed ballot
+    Given promise terms: a house where the player pledged to a houseguest to vote a third houseguest out
+    When promise terms: the player votes the other nominee out in the sealed ballot
+    Then promise terms: the one pledged to blames every possible voter by the same share
+    And promise terms: the pledge stays visibly open and no claim names anyone
+
   Scenario: A save and load keeps the term and the outcome
     Given a house where a promiser has promised a promisee not to nominate them
     When the promiser nominates the promisee

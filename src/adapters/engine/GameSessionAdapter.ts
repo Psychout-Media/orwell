@@ -322,7 +322,7 @@ import { buildWorldBlock, renderWorldBlock } from "../../engine/worldBlock";
 import { doingNowSection, doingNowOf, DOING_NOW_MAX_LINES } from "../../engine/routineNow";
 import { isKnownRoom, roomCanonEntries, roomCanonProposal, roomCanonSection } from "../../engine/roomCanon";
 import { emptyNarrationUse, narrationAnchor, narrationSeasonLine, narrationUsageSection, recordNarration, restoreNarrationUse, type NarrationUse } from "../../engine/narrationUsage";
-import { brokenPromiseClaimId, isPromiseWhat, judgePromise, ledgerPlanRetroRows, PROMISE_VETO_LEAN, promiseNote, termAssuranceKind, termIdsKnown, termPlanDealKind, termSubject, uncoveredPlayerAssurances,type PromiseBoardFact, type PromiseTerm, type PromiseWhat, type PromiseWindow } from "../../engine/promiseTerms";
+import { brokenPromiseClaimId, isPromiseWhat, judgePromise, ledgerPlanRetroRows, PROMISE_VETO_LEAN, promiseNote, termAssuranceKind, termFoldsNobody, termIdsKnown, termPlanDealKind, termSubject, uncoveredPlayerAssurances,type PromiseBoardFact, type PromiseTerm, type PromiseWhat, type PromiseWindow } from "../../engine/promiseTerms";
 import { OPEN_LEDGER_BRIEF_MAX, OPEN_LEDGER_PLAYER, openLedgerCommitmentKind,emptyOpenLedger, flagOpenEntriesDue, openLedgerDueEntries, openLedgerLinkable, openLedgerProposal, openLedgerRelevant, openLedgerSameDayDealLine, openLedgerSection, partiesOf, closeOpenEntry, recordDealEntry, recordOpenEntry, resolveOpenEntry, restoreOpenLedger, settleOpenEntryDue, syncOpenLedger, type OpenLedger } from "../../engine/openLedger";
 import { forbiddenCanonTerm, roomMapEntry } from "../../domain/houseFixtures";
 import { notorietyBias, recognitionFor } from "../../engine/notoriety";
@@ -26029,8 +26029,9 @@ export class GameSessionAdapter implements GameSession {
       if (!verdict) continue;
       const sealed = fact.kind === "eviction-vote" && fact.sealed;
       const covered = termAssuranceKind(e.term) !== undefined;
-      if (!covered) {
-        const witnesses = e.witnesses.filter((w) => w !== OPEN_LEDGER_PLAYER && w !== e.term!.by && w !== e.term!.to) as EntityId[];
+      if (!covered && !termFoldsNobody(e.term)) {
+        const against = e.term.what === "evict-vote" ? termSubject(e.term) : undefined; // ORW-1532: the one voted against owes no one a favour for having overheard it
+        const witnesses = e.witnesses.filter((w) => w !== OPEN_LEDGER_PLAYER && w !== e.term!.by && w !== e.term!.to && w !== against) as EntityId[];
         const among = sealed && fact.kind === "eviction-vote" ? (fact.sealedAmong ?? [e.term.by]) as EntityId[] : undefined;
         if (verdict === "broken") this.foldBrokenPromise({ promiser: e.term.by as EntityId, assured: e.term.to as EntityId, witnesses, ...(among ? { sealedAmong: among } : {}), ...(sealed ? {} : { claimId: brokenPromiseClaimId(e.term.to, e.term.by, e.id) }) });
         else this.foldKeptPromise({ promiser: e.term.by as EntityId, assured: e.term.to as EntityId, witnesses, ...(among ? { sealedAmong: among } : {}) });
@@ -26056,6 +26057,12 @@ export class GameSessionAdapter implements GameSession {
     if (req.window !== undefined && window === undefined) return { accepted: false, reason: "bad-shape" };
     const term: PromiseTerm = { by: req.by, to: req.to, what: req.what as PromiseWhat, ...(req.subject ? { subject: req.subject } : {}), ...(window ? { window } : {}), week: this.live.week };
     if (typeof req.by !== "string" || typeof req.to !== "string" || req.by === req.to || !termIdsKnown(term, isKnown)) return { accepted: false, reason: "bad-speaker" };
+    // ORW-1532: a vote-out pledge is the player's, names who is to go, and said again (to the same one, about the same one, the same week) is the same pledge: never a second fold at the ballot.
+    if (term.what === "evict-vote") {
+      if (term.by !== OPEN_LEDGER_PLAYER || !term.subject || term.subject === OPEN_LEDGER_PLAYER) return { accepted: false, reason: "bad-shape" };
+      const standing = this.openLedger.entries.find((e) => e.status === "open" && e.term?.what === "evict-vote" && e.term.by === term.by && e.term.to === term.to && e.term.subject === term.subject && e.term.week === term.week);
+      if (standing) return { accepted: true, duplicate: true, entryId: standing.id };
+    }
     const phrase = `${this.nameOf(term.by as EntityId)} promised ${this.nameOf(term.to as EntityId)}: ${term.what.replace(/-/g, " ")}${term.subject ? ` ${this.nameOf(term.subject as EntityId)}` : ""}`;
     const text = typeof req.text === "string" && req.text.trim() ? req.text : phrase;
     const p = openLedgerProposal({ text, speaker: term.by, addressedTo: [term.to], kind: "promise", ...(term.subject && term.subject !== term.to ? { about: term.subject } : {}) }, known);
@@ -26097,7 +26104,17 @@ export class GameSessionAdapter implements GameSession {
     if (!wa) return null;
     const hearers = this.hearersOf(wa);
     const named = this.house.npcs.map((n) => n.id as string);
-    const listeners = req.to.filter((t) => t !== PLAYER && named.includes(t) && !this.live!.evictionOrder.includes(t) && hearers.includes(t));
+    const inPlay = (t: string): boolean => t !== PLAYER && named.includes(t) && !this.live!.evictionOrder.includes(t);
+    let listeners: string[] = req.to.filter((t) => inPlay(t) && hearers.includes(t));
+    if (req.what === "evict-vote") {
+      const against = req.subject as string | undefined;
+      if (typeof against !== "string" || against === PLAYER || !named.includes(against)) return refuse("malformed");
+      if (!inPlay(against)) return refuse("not-in-play");
+      // ORW-1532: whoever it was said to holds it, never the target beside them; said about a target who is out of earshot, to nobody else by name, those who are in earshot heard it.
+      const others = listeners.filter((t) => t !== against);
+      if (others.length > 0) listeners = others;
+      else if (listeners.length === 0 && req.to.every((t) => t === against)) listeners = hearers.filter((t) => inPlay(t) && t !== against);
+    }
     if (listeners.length === 0) return refuse("no-listener");
     const heardBy: NamedRef[] = hearers.filter((h) => h !== PLAYER).map((h) => ({ id: h as EntityId, name: this.nameOf(h as EntityId) }));
     let wrote = 0;
