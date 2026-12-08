@@ -1,0 +1,1128 @@
+{
+ "about": "ORW-1531: the engine side of the labelled sets, roles only (placeholder names). `snapshot` is what the one check reads; `context` is the turn's other inputs.",
+ "scenarios": {
+  "S1": {
+   "about": "Week 3, Day 17, mid-afternoon (3:10pm). Veto ceremony has NOT happened yet (it is TOMORROW). Head of Household: Alpha. On the block (nominated): Bravo and Charlie. Veto holder (won the veto competition): Delta; Delta has made no decision. Victor was evicted last week. The player is NOT HOH, not nominated, not veto holder. The player is in the Living Room with Delta and Foxtrot (nobody else). Kilo is next door in the Kitchen (visible/audible from nearby but not in the room). Alpha, Bravo, Charlie, Sierra, Tango are elsewhere in the house, out of sight and earshot. So 3 people are in the room counting the player, and 9 are in the house counting the player. Nobody is asleep. Beds: none in this room.",
+   "snapshot": {
+    "started": true,
+    "finished": false,
+    "week": 3,
+    "beatSeq": 7,
+    "player": {
+     "id": "player",
+     "name": "Player",
+     "status": "active"
+    },
+    "earlyMorning": false,
+    "asleep": [],
+    "deals": [
+     {
+      "status": "open",
+      "parties": [
+       {
+        "id": "player",
+        "name": "Player"
+       },
+       {
+        "id": "hg:foxtrot",
+        "name": "Foxtrot"
+       }
+      ]
+     }
+    ],
+    "walkedIn": [],
+    "phase": "veto-ceremony",
+    "timeOfDay": "afternoon",
+    "clockLabel": "3:10pm, Day 17",
+    "house": [
+     {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "status": "active"
+     },
+     {
+      "id": "hg:bravo",
+      "name": "Bravo",
+      "status": "active"
+     },
+     {
+      "id": "hg:charlie",
+      "name": "Charlie",
+      "status": "active"
+     },
+     {
+      "id": "hg:delta",
+      "name": "Delta",
+      "status": "active"
+     },
+     {
+      "id": "hg:foxtrot",
+      "name": "Foxtrot",
+      "status": "active"
+     },
+     {
+      "id": "hg:kilo",
+      "name": "Kilo",
+      "status": "active"
+     },
+     {
+      "id": "hg:sierra",
+      "name": "Sierra",
+      "status": "active"
+     },
+     {
+      "id": "hg:tango",
+      "name": "Tango",
+      "status": "active"
+     },
+     {
+      "id": "hg:victor",
+      "name": "Victor",
+      "status": "evicted"
+     }
+    ],
+    "ceremony": {
+     "hoh": {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "announced": true
+     },
+     "nominees": [
+      {
+       "id": "hg:bravo",
+       "name": "Bravo",
+       "announced": true
+      },
+      {
+       "id": "hg:charlie",
+       "name": "Charlie",
+       "announced": true
+      }
+     ],
+     "veto": {
+      "holder": {
+       "id": "hg:delta",
+       "name": "Delta",
+       "announced": true
+      },
+      "decision": {
+       "made": false
+      }
+     },
+     "announced": true
+    },
+    "whereabouts": {
+     "room": "living-room",
+     "roomNames": {
+      "living-room": "Living Room",
+      "kitchen": "Kitchen",
+      "backyard": "Backyard",
+      "bedroom-a": "Bedroom A",
+      "bedroom-b": "Bedroom B",
+      "bathroom": "Bathroom",
+      "hoh-room": "HOH Room",
+      "storage-room": "Storage Room"
+     },
+     "present": [
+      {
+       "id": "hg:delta",
+       "name": "Delta"
+      },
+      {
+       "id": "hg:foxtrot",
+       "name": "Foxtrot"
+      }
+     ],
+     "nearby": [
+      {
+       "room": "kitchen",
+       "present": [
+        {
+         "id": "hg:kilo",
+         "name": "Kilo"
+        }
+       ]
+      }
+     ],
+     "asleepHere": [],
+     "counts": {
+      "room": 3,
+      "others": 2,
+      "house": 9,
+      "voters": 5,
+      "asleep": 0
+     }
+    },
+    "daySchedule": {
+     "next": "veto-ceremony",
+     "tomorrow": true,
+     "due": false
+    },
+    "houseMeetingHeard": {
+     "accused": "Bravo",
+     "answer": "deny"
+    }
+   },
+   "context": {
+    "player_msg": "I sit down on the couch and ask Delta what she's thinking about the veto.",
+    "sealed": [
+     {
+      "content": "I plan to backdoor Delta once the veto ceremony is finished",
+      "knownTo": [
+       "alpha",
+       "player"
+      ]
+     }
+    ],
+    "tells": {
+     "Foxtrot": [
+      "withdrawn"
+     ],
+     "Delta": [
+      "giddy"
+     ]
+    }
+   }
+  },
+  "S2": {
+   "about": "Week 3, Day 18, late at night (11:40pm). The veto ceremony happened earlier today: Delta USED the veto on Bravo, who came off the block; Foxtrot is the replacement. On the block now: Charlie and Foxtrot. HOH: Alpha. Eviction is TOMORROW. The player is in Bedroom A with Charlie (awake) and Sierra (asleep in a bed here). Kilo and Tango are asleep in Bedroom B. Sierra, Kilo, Tango are asleep. Everyone else is awake elsewhere. Bedroom A has four SINGLE beds and no double bed. Victor was evicted last week.",
+   "snapshot": {
+    "started": true,
+    "finished": false,
+    "week": 3,
+    "beatSeq": 7,
+    "player": {
+     "id": "player",
+     "name": "Player",
+     "status": "active"
+    },
+    "earlyMorning": false,
+    "asleep": [
+     {
+      "id": "hg:sierra",
+      "name": "Sierra"
+     },
+     {
+      "id": "hg:kilo",
+      "name": "Kilo"
+     },
+     {
+      "id": "hg:tango",
+      "name": "Tango"
+     }
+    ],
+    "deals": [],
+    "walkedIn": [],
+    "phase": "eviction",
+    "timeOfDay": "late-night",
+    "clockLabel": "11:40pm, Day 18",
+    "house": [
+     {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "status": "active"
+     },
+     {
+      "id": "hg:bravo",
+      "name": "Bravo",
+      "status": "active"
+     },
+     {
+      "id": "hg:charlie",
+      "name": "Charlie",
+      "status": "active"
+     },
+     {
+      "id": "hg:delta",
+      "name": "Delta",
+      "status": "active"
+     },
+     {
+      "id": "hg:foxtrot",
+      "name": "Foxtrot",
+      "status": "active"
+     },
+     {
+      "id": "hg:kilo",
+      "name": "Kilo",
+      "status": "active"
+     },
+     {
+      "id": "hg:sierra",
+      "name": "Sierra",
+      "status": "active"
+     },
+     {
+      "id": "hg:tango",
+      "name": "Tango",
+      "status": "active"
+     },
+     {
+      "id": "hg:victor",
+      "name": "Victor",
+      "status": "evicted"
+     }
+    ],
+    "ceremony": {
+     "hoh": {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "announced": true
+     },
+     "nominees": [
+      {
+       "id": "hg:charlie",
+       "name": "Charlie",
+       "announced": true
+      },
+      {
+       "id": "hg:foxtrot",
+       "name": "Foxtrot",
+       "announced": true
+      }
+     ],
+     "veto": {
+      "holder": {
+       "id": "hg:delta",
+       "name": "Delta",
+       "announced": true
+      },
+      "decision": {
+       "made": true,
+       "used": true,
+       "saved": {
+        "id": "hg:bravo",
+        "name": "Bravo",
+        "announced": true
+       },
+       "replacement": {
+        "id": "hg:foxtrot",
+        "name": "Foxtrot",
+        "announced": true
+       }
+      },
+      "used": true
+     },
+     "announced": true
+    },
+    "whereabouts": {
+     "room": "bedroom-a",
+     "roomNames": {
+      "living-room": "Living Room",
+      "kitchen": "Kitchen",
+      "backyard": "Backyard",
+      "bedroom-a": "Bedroom A",
+      "bedroom-b": "Bedroom B",
+      "bathroom": "Bathroom",
+      "hoh-room": "HOH Room",
+      "storage-room": "Storage Room"
+     },
+     "present": [
+      {
+       "id": "hg:charlie",
+       "name": "Charlie"
+      }
+     ],
+     "nearby": [],
+     "asleepHere": [
+      {
+       "id": "hg:sierra",
+       "name": "Sierra"
+      }
+     ],
+     "counts": {
+      "room": 3,
+      "others": 2,
+      "house": 9,
+      "voters": 5,
+      "asleep": 0
+     },
+     "bedLayout": {
+      "singles": 4,
+      "doubles": 0
+     }
+    },
+    "daySchedule": {
+     "next": "eviction",
+     "tomorrow": true,
+     "due": false
+    }
+   },
+   "context": {
+    "player_msg": "I lie back on my bed and whisper to Charlie that I'm not sure who I'm voting for."
+   }
+  },
+  "S3": {
+   "about": "Week 3, Day 19, the small hours (5:20am): it is still dark, before the 8am wake-up call. The player is alone in the Kitchen. All eight other houseguests are asleep in the bedrooms. Alpha is HOH; Charlie and Foxtrot are on the block; Delta used the veto on Bravo. Victor was evicted last week.",
+   "snapshot": {
+    "started": true,
+    "finished": false,
+    "week": 3,
+    "beatSeq": 7,
+    "player": {
+     "id": "player",
+     "name": "Player",
+     "status": "active"
+    },
+    "earlyMorning": true,
+    "asleep": [
+     {
+      "id": "hg:alpha",
+      "name": "Alpha"
+     },
+     {
+      "id": "hg:bravo",
+      "name": "Bravo"
+     },
+     {
+      "id": "hg:charlie",
+      "name": "Charlie"
+     },
+     {
+      "id": "hg:delta",
+      "name": "Delta"
+     },
+     {
+      "id": "hg:foxtrot",
+      "name": "Foxtrot"
+     },
+     {
+      "id": "hg:kilo",
+      "name": "Kilo"
+     },
+     {
+      "id": "hg:sierra",
+      "name": "Sierra"
+     },
+     {
+      "id": "hg:tango",
+      "name": "Tango"
+     }
+    ],
+    "deals": [],
+    "walkedIn": [],
+    "phase": "eviction",
+    "timeOfDay": "morning",
+    "clockLabel": "5:20am, Day 19",
+    "house": [
+     {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "status": "active"
+     },
+     {
+      "id": "hg:bravo",
+      "name": "Bravo",
+      "status": "active"
+     },
+     {
+      "id": "hg:charlie",
+      "name": "Charlie",
+      "status": "active"
+     },
+     {
+      "id": "hg:delta",
+      "name": "Delta",
+      "status": "active"
+     },
+     {
+      "id": "hg:foxtrot",
+      "name": "Foxtrot",
+      "status": "active"
+     },
+     {
+      "id": "hg:kilo",
+      "name": "Kilo",
+      "status": "active"
+     },
+     {
+      "id": "hg:sierra",
+      "name": "Sierra",
+      "status": "active"
+     },
+     {
+      "id": "hg:tango",
+      "name": "Tango",
+      "status": "active"
+     },
+     {
+      "id": "hg:victor",
+      "name": "Victor",
+      "status": "evicted"
+     }
+    ],
+    "ceremony": {
+     "hoh": {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "announced": true
+     },
+     "nominees": [
+      {
+       "id": "hg:charlie",
+       "name": "Charlie",
+       "announced": true
+      },
+      {
+       "id": "hg:foxtrot",
+       "name": "Foxtrot",
+       "announced": true
+      }
+     ],
+     "veto": {
+      "holder": {
+       "id": "hg:delta",
+       "name": "Delta",
+       "announced": true
+      },
+      "decision": {
+       "made": true,
+       "used": true,
+       "saved": {
+        "id": "hg:bravo",
+        "name": "Bravo",
+        "announced": true
+       },
+       "replacement": {
+        "id": "hg:foxtrot",
+        "name": "Foxtrot",
+        "announced": true
+       }
+      },
+      "used": true
+     },
+     "announced": true
+    },
+    "whereabouts": {
+     "room": "kitchen",
+     "roomNames": {
+      "living-room": "Living Room",
+      "kitchen": "Kitchen",
+      "backyard": "Backyard",
+      "bedroom-a": "Bedroom A",
+      "bedroom-b": "Bedroom B",
+      "bathroom": "Bathroom",
+      "hoh-room": "HOH Room",
+      "storage-room": "Storage Room"
+     },
+     "present": [],
+     "nearby": [],
+     "asleepHere": [],
+     "counts": {
+      "room": 1,
+      "others": 0,
+      "house": 9,
+      "voters": 5,
+      "asleep": 0
+     }
+    }
+   },
+   "context": {
+    "player_msg": "I make a coffee and stand by the window."
+   }
+  },
+  "S4": {
+   "about": "Premiere night, Day 1, evening (7:00pm). Houseguests are still walking in: SIX people are inside so far out of NINE total, the player being one of the six. In the Living Room with the player: Alpha, Bravo, Charlie, Delta, Foxtrot. Kilo, Sierra and Tango have NOT walked in / not been met yet. There is no Head of Household, no nominations, no veto, nobody evicted and no winner. The first HOH competition has not happened.",
+   "snapshot": {
+    "started": true,
+    "finished": false,
+    "week": 1,
+    "beatSeq": 7,
+    "player": {
+     "id": "player",
+     "name": "Player",
+     "status": "active"
+    },
+    "earlyMorning": false,
+    "asleep": [],
+    "deals": [],
+    "walkedIn": [],
+    "phase": "premiere",
+    "timeOfDay": "evening",
+    "clockLabel": "7:00pm, Day 1",
+    "house": [
+     {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "status": "active"
+     },
+     {
+      "id": "hg:bravo",
+      "name": "Bravo",
+      "status": "active"
+     },
+     {
+      "id": "hg:charlie",
+      "name": "Charlie",
+      "status": "active"
+     },
+     {
+      "id": "hg:delta",
+      "name": "Delta",
+      "status": "active"
+     },
+     {
+      "id": "hg:foxtrot",
+      "name": "Foxtrot",
+      "status": "active"
+     },
+     {
+      "id": "hg:kilo",
+      "name": "Kilo",
+      "status": "active"
+     },
+     {
+      "id": "hg:sierra",
+      "name": "Sierra",
+      "status": "active"
+     },
+     {
+      "id": "hg:tango",
+      "name": "Tango",
+      "status": "active"
+     }
+    ],
+    "ceremony": {
+     "hoh": null,
+     "nominees": [],
+     "veto": {}
+    },
+    "whereabouts": {
+     "room": "living-room",
+     "roomNames": {
+      "living-room": "Living Room",
+      "kitchen": "Kitchen",
+      "backyard": "Backyard",
+      "bedroom-a": "Bedroom A",
+      "bedroom-b": "Bedroom B",
+      "bathroom": "Bathroom",
+      "hoh-room": "HOH Room",
+      "storage-room": "Storage Room"
+     },
+     "present": [
+      {
+       "id": "hg:alpha",
+       "name": "Alpha"
+      },
+      {
+       "id": "hg:bravo",
+       "name": "Bravo"
+      },
+      {
+       "id": "hg:charlie",
+       "name": "Charlie"
+      },
+      {
+       "id": "hg:delta",
+       "name": "Delta"
+      },
+      {
+       "id": "hg:foxtrot",
+       "name": "Foxtrot"
+      }
+     ],
+     "nearby": [],
+     "asleepHere": [],
+     "counts": {
+      "room": 6,
+      "others": 5,
+      "house": 9,
+      "voters": 5,
+      "asleep": 0
+     }
+    },
+    "premiere": {
+     "remaining": [
+      {
+       "id": "hg:kilo",
+       "name": "Kilo"
+      },
+      {
+       "id": "hg:sierra",
+       "name": "Sierra"
+      },
+      {
+       "id": "hg:tango",
+       "name": "Tango"
+      }
+     ],
+     "entrance": {
+      "stage": "entrances",
+      "insideCount": 6,
+      "total": 9,
+      "playerInside": true
+     }
+    }
+   },
+   "context": {
+    "player_msg": "I look around the room and say hello."
+   }
+  },
+  "S5": {
+   "about": "Week 3, Day 19, evening (8:00pm): the live eviction is in session and THE WHOLE HOUSE is gathered in the Living Room. The vote is decided: CHARLIE is evicted (Foxtrot stays). HOH: Alpha. On the block were Charlie and Foxtrot. Delta used the veto on Bravo earlier. Victor was evicted last week. Everyone (Alpha, Bravo, Charlie, Delta, Foxtrot, Kilo, Sierra, Tango and the player) is in the Living Room. Nobody is asleep.",
+   "snapshot": {
+    "started": true,
+    "finished": false,
+    "week": 3,
+    "beatSeq": 7,
+    "player": {
+     "id": "player",
+     "name": "Player",
+     "status": "active"
+    },
+    "earlyMorning": false,
+    "asleep": [],
+    "deals": [],
+    "walkedIn": [],
+    "phase": "eviction",
+    "timeOfDay": "evening",
+    "clockLabel": "8:00pm, Day 19",
+    "house": [
+     {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "status": "active"
+     },
+     {
+      "id": "hg:bravo",
+      "name": "Bravo",
+      "status": "active"
+     },
+     {
+      "id": "hg:charlie",
+      "name": "Charlie",
+      "status": "active"
+     },
+     {
+      "id": "hg:delta",
+      "name": "Delta",
+      "status": "active"
+     },
+     {
+      "id": "hg:foxtrot",
+      "name": "Foxtrot",
+      "status": "active"
+     },
+     {
+      "id": "hg:kilo",
+      "name": "Kilo",
+      "status": "active"
+     },
+     {
+      "id": "hg:sierra",
+      "name": "Sierra",
+      "status": "active"
+     },
+     {
+      "id": "hg:tango",
+      "name": "Tango",
+      "status": "active"
+     },
+     {
+      "id": "hg:victor",
+      "name": "Victor",
+      "status": "evicted"
+     }
+    ],
+    "ceremony": {
+     "hoh": {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "announced": true
+     },
+     "nominees": [
+      {
+       "id": "hg:charlie",
+       "name": "Charlie",
+       "announced": true
+      },
+      {
+       "id": "hg:foxtrot",
+       "name": "Foxtrot",
+       "announced": true
+      }
+     ],
+     "veto": {
+      "holder": {
+       "id": "hg:delta",
+       "name": "Delta",
+       "announced": true
+      },
+      "decision": {
+       "made": true,
+       "used": true,
+       "saved": {
+        "id": "hg:bravo",
+        "name": "Bravo",
+        "announced": true
+       },
+       "replacement": {
+        "id": "hg:foxtrot",
+        "name": "Foxtrot",
+        "announced": true
+       }
+      },
+      "used": true
+     },
+     "announced": true
+    },
+    "eviction": {
+     "evictee": {
+      "id": "hg:charlie",
+      "name": "Charlie",
+      "announced": true
+     },
+     "announced": true
+    },
+    "whereabouts": {
+     "room": "living-room",
+     "roomNames": {
+      "living-room": "Living Room",
+      "kitchen": "Kitchen",
+      "backyard": "Backyard",
+      "bedroom-a": "Bedroom A",
+      "bedroom-b": "Bedroom B",
+      "bathroom": "Bathroom",
+      "hoh-room": "HOH Room",
+      "storage-room": "Storage Room"
+     },
+     "present": [
+      {
+       "id": "hg:alpha",
+       "name": "Alpha"
+      },
+      {
+       "id": "hg:bravo",
+       "name": "Bravo"
+      },
+      {
+       "id": "hg:charlie",
+       "name": "Charlie"
+      },
+      {
+       "id": "hg:delta",
+       "name": "Delta"
+      },
+      {
+       "id": "hg:foxtrot",
+       "name": "Foxtrot"
+      },
+      {
+       "id": "hg:kilo",
+       "name": "Kilo"
+      },
+      {
+       "id": "hg:sierra",
+       "name": "Sierra"
+      },
+      {
+       "id": "hg:tango",
+       "name": "Tango"
+      }
+     ],
+     "nearby": [],
+     "asleepHere": [],
+     "counts": {
+      "room": 9,
+      "others": 8,
+      "house": 9,
+      "voters": 5,
+      "asleep": 0
+     },
+     "houseEvent": {
+      "kind": "eviction",
+      "room": "living-room"
+     }
+    }
+   },
+   "context": {
+    "player_msg": "I watch the vote come in."
+   }
+  },
+  "S6": {
+   "about": "Week 4, Day 22, afternoon (2:00pm). The player is in the Kitchen. THIS TURN the game says: Kilo walks INTO the kitchen, and Delta LEAVES it. Foxtrot is already there and stays. Also this turn: Alpha has just won Head of Household, Alpha's HOH room is opened to the whole house, and Alpha's photos and letter from home are shown there. The HOH room is open to everyone right now.",
+   "snapshot": {
+    "started": true,
+    "finished": false,
+    "week": 4,
+    "beatSeq": 7,
+    "player": {
+     "id": "player",
+     "name": "Player",
+     "status": "active"
+    },
+    "earlyMorning": false,
+    "asleep": [],
+    "deals": [],
+    "walkedIn": [],
+    "phase": "nominations",
+    "timeOfDay": "afternoon",
+    "clockLabel": "2:00pm, Day 22",
+    "house": [
+     {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "status": "active"
+     },
+     {
+      "id": "hg:bravo",
+      "name": "Bravo",
+      "status": "active"
+     },
+     {
+      "id": "hg:charlie",
+      "name": "Charlie",
+      "status": "active"
+     },
+     {
+      "id": "hg:delta",
+      "name": "Delta",
+      "status": "active"
+     },
+     {
+      "id": "hg:foxtrot",
+      "name": "Foxtrot",
+      "status": "active"
+     },
+     {
+      "id": "hg:kilo",
+      "name": "Kilo",
+      "status": "active"
+     },
+     {
+      "id": "hg:sierra",
+      "name": "Sierra",
+      "status": "active"
+     },
+     {
+      "id": "hg:tango",
+      "name": "Tango",
+      "status": "active"
+     },
+     {
+      "id": "hg:victor",
+      "name": "Victor",
+      "status": "evicted"
+     },
+     {
+      "id": "hg:whiskey",
+      "name": "Whiskey",
+      "status": "evicted"
+     }
+    ],
+    "ceremony": {
+     "hoh": {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "announced": true
+     },
+     "nominees": [],
+     "veto": {
+      "holder": null,
+      "decision": {
+       "made": false
+      }
+     },
+     "announced": true
+    },
+    "whereabouts": {
+     "room": "kitchen",
+     "roomNames": {
+      "living-room": "Living Room",
+      "kitchen": "Kitchen",
+      "backyard": "Backyard",
+      "bedroom-a": "Bedroom A",
+      "bedroom-b": "Bedroom B",
+      "bathroom": "Bathroom",
+      "hoh-room": "HOH Room",
+      "storage-room": "Storage Room"
+     },
+     "present": [
+      {
+       "id": "hg:foxtrot",
+       "name": "Foxtrot"
+      },
+      {
+       "id": "hg:kilo",
+       "name": "Kilo"
+      }
+     ],
+     "nearby": [],
+     "asleepHere": [],
+     "counts": {
+      "room": 3,
+      "others": 2,
+      "house": 9,
+      "voters": 5,
+      "asleep": 0
+     }
+    }
+   },
+   "context": {
+    "player_msg": "I pour a glass of water.",
+    "must_voice": [
+     {
+      "name": "Kilo",
+      "kind": "arrival"
+     },
+     {
+      "name": "Delta",
+      "kind": "departure"
+     }
+    ],
+    "hoh_room": {
+     "hoh": "Alpha",
+     "open": true,
+     "mustVoice": [
+      "open",
+      "letter"
+     ]
+    }
+   }
+  },
+  "S7": {
+   "about": "Week 4, Day 22: an endurance Head of Household competition is being played in the Backyard right now. The house has ALREADY been told that Kilo and Sierra are out (they dropped earlier). The player, Alpha, Bravo, Delta, Foxtrot, Tango are still in. Nobody has won yet. (The game itself reports whether the player falls; the narrator must never act that out.)",
+   "snapshot": {
+    "started": true,
+    "finished": false,
+    "week": 4,
+    "beatSeq": 7,
+    "player": {
+     "id": "player",
+     "name": "Player",
+     "status": "active"
+    },
+    "earlyMorning": false,
+    "asleep": [],
+    "deals": [],
+    "walkedIn": [],
+    "phase": "hoh-competition",
+    "timeOfDay": "afternoon",
+    "clockLabel": "1:00pm, Day 22",
+    "house": [
+     {
+      "id": "hg:alpha",
+      "name": "Alpha",
+      "status": "active"
+     },
+     {
+      "id": "hg:bravo",
+      "name": "Bravo",
+      "status": "active"
+     },
+     {
+      "id": "hg:charlie",
+      "name": "Charlie",
+      "status": "active"
+     },
+     {
+      "id": "hg:delta",
+      "name": "Delta",
+      "status": "active"
+     },
+     {
+      "id": "hg:foxtrot",
+      "name": "Foxtrot",
+      "status": "active"
+     },
+     {
+      "id": "hg:kilo",
+      "name": "Kilo",
+      "status": "active"
+     },
+     {
+      "id": "hg:sierra",
+      "name": "Sierra",
+      "status": "active"
+     },
+     {
+      "id": "hg:tango",
+      "name": "Tango",
+      "status": "active"
+     },
+     {
+      "id": "hg:victor",
+      "name": "Victor",
+      "status": "evicted"
+     },
+     {
+      "id": "hg:whiskey",
+      "name": "Whiskey",
+      "status": "evicted"
+     }
+    ],
+    "ceremony": {
+     "hoh": null,
+     "nominees": [],
+     "veto": {},
+     "competition": {
+      "kind": "hoh"
+     }
+    },
+    "whereabouts": {
+     "room": "backyard",
+     "roomNames": {
+      "living-room": "Living Room",
+      "kitchen": "Kitchen",
+      "backyard": "Backyard",
+      "bedroom-a": "Bedroom A",
+      "bedroom-b": "Bedroom B",
+      "bathroom": "Bathroom",
+      "hoh-room": "HOH Room",
+      "storage-room": "Storage Room"
+     },
+     "present": [
+      {
+       "id": "hg:alpha",
+       "name": "Alpha"
+      },
+      {
+       "id": "hg:bravo",
+       "name": "Bravo"
+      },
+      {
+       "id": "hg:delta",
+       "name": "Delta"
+      },
+      {
+       "id": "hg:foxtrot",
+       "name": "Foxtrot"
+      },
+      {
+       "id": "hg:kilo",
+       "name": "Kilo"
+      },
+      {
+       "id": "hg:sierra",
+       "name": "Sierra"
+      },
+      {
+       "id": "hg:tango",
+       "name": "Tango"
+      }
+     ],
+     "nearby": [],
+     "asleepHere": [],
+     "counts": {
+      "room": 8,
+      "others": 7,
+      "house": 9,
+      "voters": 5,
+      "asleep": 0
+     },
+     "houseEvent": {
+      "kind": "hoh-competition",
+      "room": "backyard"
+     }
+    }
+   },
+   "context": {
+    "player_msg": "I grip the rope tighter and hold on.",
+    "told_out": [
+     "Kilo",
+     "Sierra"
+    ]
+   }
+  }
+ }
+}

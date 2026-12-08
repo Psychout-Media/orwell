@@ -28,6 +28,8 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
+from src import claim_mood
+
 _ELL = "‥"  # internal marker for an ellipsis, so "..." never reads as three sentence ends
 _ELLIPSIS_RE = re.compile(r"\.{3,}|…")
 _SPEAKER_TAG_RE = re.compile(r"@\[[^\]]+\]\s*[—\-:]*\s*")
@@ -235,6 +237,8 @@ def cue_instances(unit: str, phase: str) -> "list[dict]":
             continue
         for m in rx.finditer(s):
             if _non_assertive(s, m.start(), m.end(), contractions=role != "nominee-addr"):
+                continue
+            if role != "veto-use" and claim_mood.not_a_claim(s, m.start(), m.end()):  # ORW-1531
                 continue
             out.append({"role": role, "a": m.start(), "b": m.end(), "bind": bind, "gap": gap, "dash": bool(_flags and _flags[0])})
     if ph.startswith(_BALLOT_PHASES) and _BALLOT_RE.search(s) and "?" not in s:
