@@ -8,7 +8,18 @@ at = importlib.import_module("src.agent_tools")
 al = importlib.import_module("src.agent_loop")
 
 
+rt = importlib.import_module("src.reading_turn")
+
+
+@pytest.fixture(autouse=True)
+def _a_fresh_turn():
+    rt.clear()
+    yield
+    rt.clear()
+
+
 def _on(monkeypatch):
+    rt.put(None, "m", {"outcome": "read"})  # this turn's message was read (ORW-1553)
     for k in ("ORWELL_WORLD_FIRST", "ORWELL_READING_CALL", "ORWELL_PROSE_TOOLLESS"):
         monkeypatch.setenv(k, "1")
     monkeypatch.delenv("ORWELL_FLAGS_OFF", raising=False)
@@ -68,3 +79,22 @@ def test_a_fenced_block_is_ignored_too_and_off_it_is_untouched(monkeypatch):
 def test_the_set_is_inside_the_keep_set_and_leaves_casting_alone():
     assert at.NARRATOR_STATE_CHANGING_TOOLS <= at.GAME_TOOL_KEEP
     assert not ({"createCharacter", "updateCasting"} & at.NARRATOR_STATE_CHANGING_TOOLS)
+
+
+@pytest.mark.parametrize("outcome", ["fallback:timeout", "fallback:error", "fallback:unsupported", None])
+def test_a_turn_that_was_not_read_keeps_the_tools(monkeypatch, outcome):
+    """ORW-1553: a fallback, or no reading at all (a card open), leaves the storyteller able to act."""
+    _on(monkeypatch)
+    rt.start_turn(None)
+    if outcome:
+        rt.put(None, "m2", {"outcome": outcome})
+    assert "moveTo" in al._narrator_game_allowed(at.GAME_TOOL_KEEP)
+    calls = [{"name": "confront", "arguments": {}}]
+    assert al._ignore_state_changing_calls(calls)[0] == calls
+
+
+def test_one_owners_reading_never_stands_for_another(monkeypatch):
+    _on(monkeypatch)
+    rt.put("a", "m", {"outcome": "read"})
+    assert "moveTo" not in al._narrator_game_allowed(at.GAME_TOOL_KEEP, "a")
+    assert "moveTo" in al._narrator_game_allowed(at.GAME_TOOL_KEEP, "b")

@@ -125,8 +125,10 @@ def test_what_the_slice_does_not_dispose_is_left_to_the_old_paths(monkeypatch):
 
 
 def test_a_bed_the_board_does_not_allow_is_not_committed_and_one_that_does_rides_the_stash(monkeypatch):
-    ok, _ = run("I'm going to bed", read(P("bed")), Eng("afternoon"))
+    ok, _ = run("I'm going to bed", read(P("bed")), Eng("evening"))
     assert ok is False
+    ok, _ = run("I take a nap for a couple of hours", read(P("bed")), Eng("afternoon"))  # ORW-1552: a daytime lie-down is a nap, for the length they said
+    assert ok is True and af.take_stash("u")["pending"] == [("nap", {"hours": 2.0})]
     ok, _ = run("I'm going to bed", read(P("bed")), Eng("night"))
     if ok:  # the board allows a night's sleep at night: turnIn goes to the agent loop through the stash
         assert af.take_stash("u")["pending"] == [("turnIn", {})]

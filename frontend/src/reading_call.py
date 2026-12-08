@@ -25,6 +25,7 @@ SOCIAL_KINDS = ("join-alliance", "favour", "form-alliance")  # ORW-1292 / ORW-15
 KINDS = ("move", "talk", "pitch", "promise", "confront", "accuse-tie", "confide", "expose", "trade", "ask", "search", "call-over", "ask-privacy", "listen-in", "interrupt", "bed", "advance", "other")
 #: ORW-1294: the closed set of what a player can promise (the engine's own list, `promiseTerms.ts`); the engine re-checks every one.
 PROMISE_WHATS = ("no-nominate", "no-evict-vote", "evict-vote", "use-veto-on", "not-use-veto-on", "final-two", "share-info")
+KEEP_QUIET = "keep-quiet"  # ORW-1300: offered so a reassurance is never forced into a promise type; read as confide
 #: ORW-1300: the scheduled events a wait may name (the engine's schedule decides when each one is).
 WAIT_EVENTS = ("hoh-competition", "nominations", "veto-draw", "veto-competition", "veto-ceremony", "eviction")
 #: ORW-1300: how a promise is voiced; only the player's own pledge is recorded.
@@ -86,8 +87,8 @@ def tool_schema() -> dict:
             "words": {"type": "string", "description": "The player's own phrase for this act, copied from the message."},
             "promise": {"type": "object", "description": "Only for kind promise: what is promised, how it is voiced and whether it is only a condition.", "properties": {
                 "voiced": {"type": "string", "enum": list(PROMISE_VOICES), "description": "pledge: the player now gives their own word on what they themselves will or will not do, or says an earlier word of theirs still stands (hanging on how the game goes does not change this). "
-                           "in-return: they offer it only if the other agrees to or does something for them. view: how they see things or expect them to go, a plan in their head, a hope, an opinion or a joke. not-own: someone else's words quoted or reported, or a past word only recalled."},
-                "what": {"type": "string", "enum": list(PROMISE_WHATS), "description": "no-nominate: will not put them up. no-evict-vote: will not vote them out. evict-vote: will vote them OUT, a pledge of their vote against that houseguest (always give subject). use-veto-on / not-use-veto-on: will / will not use the veto on them. final-two: will take them to the final two. share-info: will tell them what they learn. Keeping to themselves what someone tells them is none of these and no promise: it is the reassurance of confide."},
+                           "in-return: they offer it only if the other agrees to or does something for them, each doing the same for the other included. view: how they see things or expect them to go, a plan in their head, a hope, an opinion or a joke. not-own: someone else's words quoted or reported, or a past word only recalled."},
+                "what": {"type": "string", "enum": [*PROMISE_WHATS, KEEP_QUIET], "description": "no-nominate: will not put them up. no-evict-vote: will not vote them out. evict-vote: will vote them OUT, a pledge of their vote against that houseguest (always give subject). use-veto-on / not-use-veto-on: will / will not use the veto on them. final-two: will take them to the final two. share-info: will tell them what they learn. keep-quiet: they will keep to themselves what the other tells them; the game reads it as the reassurance of confide, not as a promise."},
                 "conditional": {"type": "boolean", "description": "true when the player only says what they would do IF something happens (\"if I win, I'd keep you\"), not a commitment."},
                 "subject": {"type": "string", "description": "The houseguest it concerns when that is not who it was said to. For evict-vote ALWAYS the one to be voted out, even when it is said to that very houseguest."}}, "required": ["what", "voiced"]},
             "about": {"type": "object", "description": "Only for kind ask, when the player asks the one(s) in targets.ids something whose answer matters to the game. Leave it out for small talk (how someone is, their day, their life outside, what they enjoy) or when unsure.", "properties": {
@@ -196,6 +197,8 @@ def validate(raw: Any, *, roster: dict, rooms) -> list:
             if isinstance(p.get("addressed"), str) and p["addressed"] in roster:
                 item["addressed"] = p["addressed"]  # ORW-1520
             pr = p.get("promise") if isinstance(p.get("promise"), dict) else None
+            if p["kind"] == "promise" and pr and pr.get("what") == KEEP_QUIET:
+                item["kind"], pr = "confide", None
             if p["kind"] == "promise" and pr and pr.get("what") in PROMISE_WHATS:  # ORW-1294: the typed promise; anything else is dropped, never passed on
                 subj = pr.get("subject") if isinstance(pr.get("subject"), str) and pr.get("subject") in roster else None
                 if subj or pr["what"] != "evict-vote":  # ORW-1532: who is to be voted out is never guessed from who was spoken to

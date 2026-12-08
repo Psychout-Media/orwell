@@ -1741,18 +1741,26 @@ def _pitch_disposed(owner) -> bool:
         return False
 
 
-def _narrator_game_allowed(allowed):
+def _prose_toolless_this_turn(owner) -> bool:
+    """ORW-1553: the storyteller goes without the reading's tools only on a turn the reading actually read."""
+    if not prose_toolless_enabled():
+        return False
+    from src.reading_turn import turn_was_read
+    return turn_was_read(owner)
+
+
+def _narrator_game_allowed(allowed, owner=None):
     """ORW-1297 slice 3 (TC-3.9 acceptance 1): under world first the game's schedule and the player's own cards advance the game, so the narrator is not offered `advanceGame` (the FE and the pre-resolve still call the engine's advance themselves). Otherwise the set is returned as it was."""
     out = frozenset(set(allowed) - {"advanceGame"}) if _schedule_owns_advance() else allowed
-    if prose_toolless_enabled():  # ORW-1298 (TC-3.10): the prose request carries nothing the reading decides
+    if _prose_toolless_this_turn(owner):  # ORW-1298 (TC-3.10): the prose request carries nothing the reading decides
         from src.agent_tools import NARRATOR_READING_OWNED_TOOLS
         out = frozenset(set(out) - NARRATOR_READING_OWNED_TOOLS)
     return out
 
 
-def _ignore_state_changing_calls(native_tool_calls, tool_blocks=None):
+def _ignore_state_changing_calls(native_tool_calls, tool_blocks=None, owner=None):
     """ORW-1298 (TC-3.10 acceptance 2): with the prose-toolless setting on, a state-changing tool call the prose call returns anyway is ignored and logged (name only). Returns the lists with those removed; with the setting off, the lists as they were."""
-    if not prose_toolless_enabled():
+    if not _prose_toolless_this_turn(owner):
         return native_tool_calls, tool_blocks
     from src.agent_tools import NARRATOR_READING_OWNED_TOOLS as _SC
     ignored = [c.get("name") for c in (native_tool_calls or []) if c.get("name") in _SC] + [b.tool_type for b in (tool_blocks or []) if b.tool_type in _SC]
@@ -2558,6 +2566,18 @@ def _nap_applied(result) -> bool:
         return isinstance(data, dict) and data.get("ok") is True and float(data.get("slept") or 0) > 0
     except Exception:
         return False
+
+
+async def _while_you_slept(user) -> str:
+    """ORW-417 / ORW-1552: the one-shot WHILE YOU SLEPT line rides the post-nap moment prompt; the turn's context was built before the nap, so fetch it. "" when there is none."""
+    try:
+        from src import orwell_engine
+        mp = await orwell_engine.get_moment_prompt(user=user)
+        m = re.search(r"- WHILE YOU SLEPT[^\n]*", (mp or {}).get("systemPrompt") or "") if isinstance(mp, dict) else None
+        return "\n" + m.group(0) if m else ""
+    except Exception as exc:
+        _failsoft_note("agent_loop:_while_you_slept", exc)
+        return ""
 
 
 _NAP_DIRECT_NOTE = (
@@ -11095,7 +11115,7 @@ async def _stream_agent_loop_impl(
             except Exception:
                 _opted_in = set()
             _game_allowed = GAME_TOOL_KEEP | _opted_in
-            _game_allowed = _narrator_game_allowed(_game_allowed)
+            _game_allowed = _narrator_game_allowed(_game_allowed, owner)
             if _relevant_tools is None:
                 _relevant_tools = set(_game_allowed)
                 logger.info(
@@ -12376,15 +12396,7 @@ async def _stream_agent_loop_impl(
                     messages.append({"role": "tool", "tool_call_id": _np_call_id, "content": f"### nap\n```\n{_np_out[:4000]}\n```"})
                     _np_note = _NAP_DIRECT_NOTE if _np_applied else "(Production note, not for the player.) The game refused the nap: voice the `why` above in the fiction; the player did NOT sleep and no time passed."
                     if _np_applied:
-                        try:  # the one-shot WHILE YOU SLEPT read rides the post-nap moment prompt: hand it to the narrator now (the per-turn context was built before the nap)
-                            from src import orwell_engine as _oe_np
-                            _np_mp = await _oe_np.get_moment_prompt(user=_force_owner)
-                            _np_m = re.search(r"- WHILE YOU SLEPT[^\n]*", (_np_mp or {}).get("systemPrompt") or "") if isinstance(_np_mp, dict) else None
-                            if _np_m:
-                                _np_note += "\n" + _np_m.group(0)
-                        except Exception as _fs_exc:
-                            _failsoft_note("agent_loop:_stream_agent_loop_impl:7", _fs_exc)
-                            pass
+                        _np_note += await _while_you_slept(_force_owner)
                         _note_belt(owner, "nap-direct")
                     messages.append({"role": "system", "content": _np_note})
             except Exception as _np_err:
@@ -12442,6 +12454,8 @@ async def _stream_agent_loop_impl(
                         tool_events.append(_af_ev)
                         if _af_tool == "turnIn":
                             _af_ok = _turn_in_applied(_af_result)
+                        elif _af_tool == "nap":
+                            _af_ok = _nap_applied(_af_result)  # ORW-1552: a refusal (`ok:false`) is not a nap
                         else:
                             _af_ok = (isinstance(_af_result, dict) and not _af_result.get("error") and _af_result.get("exit_code") in (0, None)
                                       and not re.search(r'"(?:refused|illegal|held|error)"\s*:\s*(?!false|null)', _af_out))
@@ -12452,6 +12466,8 @@ async def _stream_agent_loop_impl(
                         messages.append({"role": "tool", "tool_call_id": _af_id, "content": f"### {_af_tool}\n```\n{_af_out[:4000]}\n```"})
                         if _af_ok:
                             _note_belt(owner, "act-first:" + _af_tool)
+                            if _af_tool == "nap":
+                                _af_notes.append(_NAP_DIRECT_NOTE + await _while_you_slept(_force_owner))
                             if _af_tool == "turnIn":
                                 _turn_slept = True
                                 _mark_recap_voiced(owner, session_id, _af_out)  # ORW-1155
@@ -12589,7 +12605,7 @@ async def _stream_agent_loop_impl(
                                     _doc_last_len = len(decoded)
                                     yield f'data: {json.dumps({"type": "doc_stream_delta", "content": decoded})}\n\n'
                     elif data.get("type") == "tool_calls":
-                        native_tool_calls = _ignore_state_changing_calls(data.get("calls", []))[0]
+                        native_tool_calls = _ignore_state_changing_calls(data.get("calls", []), owner=owner)[0]
                         logger.info(f"Agent round {round_num}: received {len(native_tool_calls)} native tool call(s)")
                     elif data.get("type") == "finish":
                         # F-S4-D: the round's terminal finish_reason (from llm_core). Recorded, not
@@ -13194,7 +13210,7 @@ async def _stream_agent_loop_impl(
                 yield f'data: {json.dumps({"delta": _halt_close})}\n\n'
 
         tool_blocks, used_native = _resolve_tool_blocks(round_response, native_tool_calls, round_num)
-        tool_blocks = _ignore_state_changing_calls(None, tool_blocks)[1]  # ORW-1298: a fenced state-changing block is ignored too
+        tool_blocks = _ignore_state_changing_calls(None, tool_blocks, owner=owner)[1]  # ORW-1298: a fenced state-changing block is ignored too
 
         # CodeRabbit MAJOR (PR #1821): resolve a forced-tool_choice attempt's outcome HERE,
         # immediately after the round's tool_blocks are parsed — the exact F2 case this

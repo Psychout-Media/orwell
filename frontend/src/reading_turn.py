@@ -15,6 +15,24 @@ logger = logging.getLogger("orwell.reading_turn")
 _LOCK = threading.Lock()
 _STASH: dict = {}   # user -> {"msg": client message id, "result": reading_call.read result, "at": monotonic}
 _MAX_USERS = 256
+_READ_THIS_TURN: set = set()  # ORW-1553: owners whose CURRENT turn's message was really read (outcome "read")
+
+
+def start_turn(user) -> None:
+    """A new turn: nothing has been read for it yet (a card open or a vote beat makes no reading at all)."""
+    _READ_THIS_TURN.discard(user or "default")
+
+
+def turn_was_read(user) -> bool:
+    """ORW-1553: did this turn's reading run? Only then does the storyteller go without the tools the reading owns; on a fallback or with no reading it keeps them, or the act is told and never done."""
+    return (user or "default") in _READ_THIS_TURN
+
+
+def _mark(user, result) -> None:
+    if isinstance(result, dict) and result.get("outcome") == "read":
+        _READ_THIS_TURN.add(user or "default")
+    else:
+        _READ_THIS_TURN.discard(user or "default")
 
 
 def put(user, msg_id, result: dict) -> None:
@@ -22,6 +40,7 @@ def put(user, msg_id, result: dict) -> None:
         if len(_STASH) >= _MAX_USERS and (user or "default") not in _STASH:
             _STASH.pop(min(_STASH, key=lambda k: _STASH[k]["at"]), None)
         _STASH[user or "default"] = {"msg": msg_id, "result": result, "at": time.monotonic()}
+        _mark(user, result)
 
 
 def take(user, msg_id=None) -> Optional[dict]:
@@ -36,6 +55,7 @@ def take(user, msg_id=None) -> Optional[dict]:
 def clear(user=None) -> None:
     with _LOCK:
         if user is None:
+            _READ_THIS_TURN.clear()
             _STASH.clear()
         else:
             _STASH.pop(user or "default", None)
@@ -71,6 +91,7 @@ async def read_before_narrator(text: Any, user: Optional[str], client_msg_id: Op
         if client_msg_id:
             have = take(user, client_msg_id)
             if have is not None:
+                _mark(user, have)
                 return have  # a retry or a second window of the same message: one reading per message
         if engine is None:
             from src import orwell_engine as engine  # type: ignore[no-redef]

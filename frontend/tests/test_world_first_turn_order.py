@@ -31,6 +31,7 @@ def _env(monkeypatch):
     ch._GAME_WAS_ACTIVE.clear()
     ch._SESSION_GAME_FRAMED.clear()
     monkeypatch.setattr(importlib.import_module("src.zero_clocks"), "zero_clocks_on", lambda: False)  # the fixture must not depend on the machine's own setting
+    importlib.import_module("src.reading_turn").put(OWNER, "m", {"outcome": "read"})  # ORW-1553: toolless follows this turn's reading; these frames are of a read turn
     oe._DEAL_PITCH.clear()  # ORW-1291: another file's reading turn for the same user must not leave `dealPitch` on the fixed request fixture
     wft.clear(SID, OWNER)
     yield
