@@ -19,7 +19,7 @@ on:
     inputs:
       seeds:
         description: "played seasons (seed numbers, comma separated)"
-        default: "1,2,3,4,5,6"
+        default: "1,2,3,4,5,6,12,30"
       ablate_max:
         description: "limit the flags ablated per shard (blank = all)"
         default: ""
@@ -44,7 +44,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        seed: [1, 2, 3, 4, 5, 6]
+        # 12 and 30 are played by the social player (ACTIVE_SEEDS in tests/support/whatFired/player.ts), which reaches the late weeks in them (ORW-1575)
+        seed: [1, 2, 3, 4, 5, 6, 12, 30]
     steps:
       - uses: actions/checkout@v4
         with:
