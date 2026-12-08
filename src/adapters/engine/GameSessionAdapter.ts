@@ -10296,6 +10296,7 @@ export class GameSessionAdapter implements GameSession {
 
   /** ORW-1160: see the port. A reply was delivered: each pending narrated move whose houseguest the reply names becomes shown (saved); the rest are dropped (never shown). */
   noteReplyDelivered(req: { text: string }): { shown: number } {
+    this.confirmVoicedLeans(req?.text);
     const pending = this.pendingMoves;
     this.pendingMoves = new Map();
     const text = typeof req?.text === "string" ? req.text.toLowerCase() : "";
@@ -10574,8 +10575,9 @@ export class GameSessionAdapter implements GameSession {
     }
   }
   /** ORW-610: the player's own recorded talk with these houseguests (called by the recorded-interaction path). Counts when the sitting HOH was in it and it was pitch-like. Played games only; flag-gated. */
-  notePlayerTalk(withIds: readonly EntityId[], kind: string | undefined, named: EntityId | undefined): void {
+  notePlayerTalk(withIds: readonly EntityId[], kind: string | undefined, named: EntityId | undefined, parties: readonly EntityId[] = withIds): void {
     const s = this.live;
+    if (this.leveragePlaysEnabled) for (const id of parties) this.answerHeardLeverageFrom(id); // ORW-959: who took part, never a bystander who only overheard
     for (const id of withIds) this.answerAimedFrom(id); // ORW-611: talking to a houseguest who stepped up to the player answers it
     if (!this.hohCourtOn() || !s?.hoh || s.hoh === PLAYER || !withIds.includes(s.hoh) || !isPitchLikeTalk(kind, named)) return;
     s.playerPitch = foldPlayerTalk(s.playerPitch, s.week, s.hoh, named);
@@ -18206,7 +18208,8 @@ export class GameSessionAdapter implements GameSession {
    * (a fact in their knowledge, never the secret's text) may lean on that person - blunt (an explicit demand) or sneaky (quiet pressure) - decided by their own wants, bond, nerve and the
    * target's read; most holders on most days simply keep what they hold. Each play is recorded append-only (engine-only; fact ids never leave). Against an NPC it resolves at once through
    * the 0093 strength / refusal floor / squeeze backlash (a refused blunt demand costs more; a sneaky play can be noticed and backfires, or works and leaves a quiet debt). Against the PLAYER
-   * it is an open approach the player answers (a deal with that houseguest) or ignores; the engine never acts or speaks for the player. Own keyed side streams, never the shared rng.
+   * it is an open approach the player answers (a deal with that houseguest, or their own words to them once they have heard it) or ignores; the engine never acts or speaks for the player.
+   * ORW-959: the ignore clock starts when the approach was VOICED (`voicedDay`), never when it was decided; one the player never heard fades at no cost. Own keyed side streams, never the shared rng.
    */
   /** 0172 / ORW-611: a goal step aimed at the player is recorded, answerable, and a hostile one ignored costs. ON unless `ORWELL_PLAYER_AIMED=0`. Played games only; OFF => nothing recorded => byte-identical. */
   private playerAimedEnabled = flagDefaultOn("ORWELL_PLAYER_AIMED");
@@ -18278,8 +18281,13 @@ export class GameSessionAdapter implements GameSession {
     s.leveragePlaysDay = day;
     const plays = (s.leveragePlays ??= []);
     // Close what the player left unanswered: a blunt demand ignored costs them the holder's goodwill; a hint ignored just fades.
+    // ORW-959: only one the player HEARD can be ignored. One never voiced lapses at no cost once the holder's cooldown is over, as does one whose holder or target has left the house.
+    const gone = new Set(s.evictionOrder);
     for (const p of plays) {
-      if (p.status !== "open" || day - p.day < LEVERAGE_PLAY.answerDays) continue;
+      if (p.status !== "open") continue;
+      if (gone.has(p.holder) || gone.has(p.target)) { p.status = "lapsed"; continue; }
+      if (p.voicedDay === undefined) { if (day - p.day >= LEVERAGE_PLAY.cooldownDays) p.status = "lapsed"; continue; }
+      if (day - p.voicedDay < LEVERAGE_PLAY.answerDays) continue;
       if (p.manner === "blunt") {
         p.status = "refused";
         this.rel.applyImpactDirected(p.holder, PLAYER, scaleImpact(LEVERAGE.squeezeBacklash, LEVERAGE_PLAY.ignoredMult), new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:leverage-play:ignored:${p.id}`)));
@@ -18355,6 +18363,35 @@ export class GameSessionAdapter implements GameSession {
     if (!this.leveragePlaysEnabled) return undefined;
     const p = this.live?.leveragePlays?.find((x) => x.status === "open" && x.holder === id && x.target === PLAYER);
     return p ? { manner: p.manner } : undefined;
+  }
+  /** ORW-959: the open approaches handed to the narrator this player message (play id -> turn), and the turn each was voiced on. Memory only: a restart drops what was handed (handed again) and the turn guard. */
+  private handedLeans = new Map<string, number>();
+  private voicedLeanTurn = new Map<string, number>();
+  private noteLeanHanded(holder: EntityId): void {
+    const p = this.live?.leveragePlays?.find((x) => x.status === "open" && x.holder === holder && x.target === PLAYER);
+    if (p && p.voicedDay === undefined) this.handedLeans.set(p.id, this.playerTurnNo);
+  }
+  /** ORW-959: the delivered reply names a houseguest whose approach the narrator was handed for this message: the player has heard it, and the answer clock starts today. */
+  private confirmVoicedLeans(text: unknown): void {
+    const s = this.live;
+    if (!s || typeof text !== "string") return;
+    for (const p of s.leveragePlays ?? []) {
+      if (p.status !== "open" || p.voicedDay !== undefined || this.handedLeans.get(p.id) !== this.playerTurnNo || !this.narrationNames(text, p.holder)) continue;
+      p.voicedDay = s.dayNumber ?? s.week;
+      this.voicedLeanTurn.set(p.id, this.playerTurnNo);
+    }
+    this.handedLeans.clear();
+  }
+  /**
+   * ORW-959: the player's own recorded words to a houseguest whose approach they have heard are an answer (a refusal included), never silence. What those words did between the two is the scene's own
+   * recorded fold; nothing is added here. The message that first heard it was written before it was heard, so its own record does not count.
+   */
+  private answerHeardLeverageFrom(holder: EntityId): void {
+    for (const p of this.live?.leveragePlays ?? []) {
+      if (p.status !== "open" || p.holder !== holder || p.target !== PLAYER || p.voicedDay === undefined) continue;
+      if (this.playerTurnNo > 0 && this.voicedLeanTurn.get(p.id) === this.playerTurnNo) continue;
+      p.status = "answered";
+    }
   }
   /** 0202: a deal made with a houseguest who was leaning on the player answers that approach (the player chose to meet it). */
   private answerLeverageFrom(holder: EntityId): void {
@@ -25847,7 +25884,7 @@ export class GameSessionAdapter implements GameSession {
           ...(v.moodCause ? { moodCause: v.moodCause } : {}),
           ...(v.rememberedAboutOthers?.length ? { rememberedAboutOthers: v.rememberedAboutOthers } : {}),
           ...(() => { const t = this.claimsToPlayerFor(p.id, juryMode); return t ? { tellsYou: t } : {}; })(),
-          ...(() => { const l = this.leansOnYouFor(p.id); return l ? { leansOnYou: l } : {}; })(),
+          ...(() => { const l = this.leansOnYouFor(p.id); if (!l) return {}; this.noteLeanHanded(p.id); return { leansOnYou: l }; })(),
         };
         return e;
       })
