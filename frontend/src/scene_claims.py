@@ -77,7 +77,7 @@ def _forms_cached(aliases):
     pre = r"(?<![\w'’])"
     # the object of the verb must be the GAME ("voted out of the house", "evicted from the game"): "voted out of a card game" or "evicted from the kitchen" is not a result of the vote
     # the claim must END where a result ends: "...house." / "...house and never looked back" / "...house in the opening hour"; "game of cards", "house band", "house of cards", "as the cook" do not
-    end = (r"(?=\s*(?:[.,;:!?\u2014\u2013]|$|\s(?:and|but|by|with|tonight|today|then|that|after|before|while|so|yet|last|never|without|in|on|at|during|within|an|a|this|yesterday|earlier|just)\b))")
+    end = (r"(?=\s*(?:[.,;:!?\u2014\u2013]|$|\s(?:and|but|by|with|tonight|today|then|that|after|before|while|so|yet|last|never|without|in|on|at|during|within|an|a|this|yesterday|earlier|just|\w+ly)\b|\s\d))")
     tail = r"(?!\s+(?:of|from)\s+(?!the\s+(?:big\s+brother\s+)?(?:house|game|show)\b" + end + r"))(?!\s+(?:as|into|for|to)\b)"
     evict_verb = r"(?:voted\s+out|evicted)" + tail
     house = r"(?:the\s+house|the\s+houseguests|everyone|everybody|the\s+others|they|the\s+vote|america|the\s+jury)"
@@ -85,10 +85,20 @@ def _forms_cached(aliases):
     adv = r"(?:(?:\w+ly|just|now|also)\s+)*"
     hoh_w = r"(?:head\s+of\s+household|hoh)\b(?!-)"
     I = re.IGNORECASE
+    # ORW-1384, "the house voted <name> out": the word AFTER the name is the result. "voted <name>" alone is any other vote ("voted Ana the best cook"), so "out" or "off" is required, and
+    # what follows it must still be the game ("out of the kitchen", "off the couch" are not). "for good" / "as the first evictee" / "to the jury" still are.
+    past = r"(?:has\s+|have\s+|had\s+)?(?:(?:already|just|finally)\s+)?"
+    second = r"(?:\s+and\s+(?-i:[A-Z])[\w'’-]*(?:\s+(?-i:[A-Z])[\w'’-]*)?)?"  # "voted <name> and <name> out"
+    out_tail = (r"(?!\s+(?:of|from)\s+(?!the\s+(?:big\s+brother\s+)?(?:house|game|show)\b" + end + r"))"
+                r"(?!\s+(?:as(?!\s+the\s+\w+\s+(?:evictee|houseguest)\b)|into|for(?!\s+good\b)|to(?!\s+the\s+jury\b))\b)")
+    off_end = r"(?=\s*(?:[.,;:!?—–]|$)|\s+the\s+(?:big\s+brother\s+)?(?:house|game|show)\b)"
+    not_owner = r"(?!(?:\s+(?-i:[A-Z])[\w-]*)?['’]s\b)"  # "<First> <Last>'s pizza" is the pizza, also when only the first name matched
+    whole = r"(?=(" + n + r"))\1"  # the longest way of naming them, never given back: a refused ending after the full name is not retried after the first name alone
     return [
         ("evicted", re.compile(pre + n + appos + r"\s+" + be + r"\s+" + adv + evict_verb, I)),
-        ("evicted", re.compile(pre + house + r"\s+(?:has\s+|have\s+|had\s+)?(?:(?:already|just|finally)\s+)?(?:voted\s+|evicted\s+)" + n + r"(?:\s+out)?" + tail, I)),
-        ("evicted", re.compile(pre + house + r"\s+(?:has\s+|have\s+|had\s+)?voted\s+out\s+" + n, I)),
+        ("evicted", re.compile(pre + house + r"\s+" + past + r"voted\s+" + n + second + r"\s+(?:out\b" + out_tail + r"|off\b" + off_end + r")", I)),
+        ("evicted", re.compile(pre + house + r"\s+" + past + r"evicted\s+" + whole + not_owner + tail, I)),
+        ("evicted", re.compile(pre + house + r"\s+" + past + r"voted\s+out\s+" + whole + not_owner + out_tail, I)),
         ("evicted", re.compile(pre + n + r"\s+(?:is|was)\s+out\s+of\s+the\s+(?:big\s+brother\s+)?(?:house|game|show)\b", I)),
         ("nominated", re.compile(pre + n + appos + r"\s+" + be.replace("is|", "is|") + r"\s+" + adv + r"(?:nominated|put\s+(?:up|on\s+the\s+block))(?!\s+(?:for|to|as)\s+(?!eviction\b))(?!\s+of\b)", I)),
         ("nominated", re.compile(pre + n + r"\s+is\s+on\s+the\s+block(?!\s+of\b)", I)),
