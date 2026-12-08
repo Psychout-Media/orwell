@@ -182,3 +182,26 @@ describe("the circle's hold wins over the conversation tether and a private talk
     expect(w.present.map((p) => p.id)).toEqual(expect.arrayContaining([x, y]));
   });
 });
+
+describe("ORW-1560: walking to a bedroom once every toast is done", () => {
+  type Pe = { stage: string; order: string[]; spoke: unknown[] };
+  const live = (s: Internals) => s.live as unknown as { champagneCircle?: string; premiereEntrance: Pe };
+  it("closes the spent circle and walks the player in", () => {
+    const { sb, s } = circleSession();
+    runToCircle(sb, s);
+    const pe = live(s).premiereEntrance;
+    for (let i = 0; i < 40 && pe.spoke.length < 1 + pe.order.length; i++) sb.session.advanceGame();
+    expect(live(s).champagneCircle).toBe("gathered");
+    const w = sb.session.movePlayer("bedroom-a");
+    expect(w?.moveRefused).toBeUndefined();
+    expect(w?.room).toBe("bedroom-a");
+    expect(live(s).champagneCircle).toBe("done");
+  });
+  it("keeps the doors locked while toasts are still to come", () => {
+    const { sb, s } = circleSession();
+    runToCircle(sb, s);
+    const w = sb.session.movePlayer("bedroom-a");
+    expect(w?.moveRefused?.reason).toBe("bedroom-locked");
+    expect(live(s).champagneCircle).toBe("gathered");
+  });
+});

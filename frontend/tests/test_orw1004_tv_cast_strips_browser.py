@@ -1,0 +1,62 @@
+"""ORW-1004 - on a TV (1920x1080 at 100% and at 150% zoom) both cast strips show every face: the premiere strip in the House panel and the
+who-is-here strip over the composer with a full room. Before the fix each was one sideways row (9 of 16 and 4 of 15 past the edge), which a
+mouse wheel cannot move. Real app + real scripts in headless Chromium, routes stubbed; no model. Roles only. Auto-marked ``browser``."""
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+
+# 150% browser zoom on a 1920x1080 screen = a 1280x720 CSS viewport at device scale factor 1.5
+CASES = [(1920, 1080, 1), (1280, 720, 1.5)]
+_HOUSE = [{"id": "npc:%d" % i, "name": "Houseguest Number %d" % i, "status": "active"} for i in range(1, 16)]
+_ME = {"id": "player", "name": "The Player", "status": "active"}
+
+
+@pytest.fixture(scope="module")
+def fe():
+    import responsive_matrix as rm
+    proc = rm.boot_fe()
+    yield rm.FE
+    rm.stop_fe(proc)
+
+
+def _stub(page, path, body):
+    page.route("**" + path, lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps(body)))
+
+
+_OUTSIDE = """([box, items]) => { const b = document.querySelector(box).getBoundingClientRect();
+  return [...document.querySelectorAll(items)].filter(e => { const r = e.getBoundingClientRect();
+    return r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1; }).length; }"""
+
+
+@pytest.mark.parametrize("vw,vh,dsf", CASES)
+def test_both_cast_strips_show_every_face(fe, vw, vh, dsf):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_context(viewport={"width": vw, "height": vh}, device_scale_factor=dsf).new_page()
+            _stub(page, "/api/orwell/state", {"started": True, "phase": "premiere", "moment": "premiere", "week": 1, "asleep": [], "player": _ME,
+                                              "house": _HOUSE, "premiere": {"met": [h["id"] for h in _HOUSE], "remaining": []}})
+            _stub(page, "/api/orwell/status", {"started": True, "phase": "premiere", "week": 1, "nominees": []})
+            _stub(page, "/api/orwell/whereabouts", {"whereabouts": {"room": "living-room", "present": _HOUSE}})
+            _stub(page, "/api/orwell/roster", {"roster": [_ME] + _HOUSE})
+            page.goto(fe, wait_until="domcontentloaded")
+            for _ in range(200):  # evaluate, not wait_for_function: the app's CSP refuses the latter's string eval
+                if page.evaluate("document.querySelectorAll('#os-prem-strip .os-tile').length === 16"
+                                 " && document.querySelectorAll('#orwell-room-strip .ors-chip').length === 15"):
+                    break
+                page.wait_for_timeout(150)
+            else:
+                raise AssertionError("the two strips never filled")
+            page.add_style_tag(content="*{animation:none!important;transition:none!important}")
+            for box, items in (("#os-prem-strip", "#os-prem-strip .os-tile"), ("#orwell-room-strip .ors-row", "#orwell-room-strip .ors-chip")):
+                assert page.evaluate(_OUTSIDE, [box, items]) == 0, f"{vw}x{vh}@{dsf}: faces past the edge of {box}"
+            # the strips sit inside their panels, and the panel adds no sideways scroll
+            assert page.evaluate(_OUTSIDE, ["#gadget-rail", "#os-prem-strip .os-tile"]) == 0
+            assert page.evaluate("(() => { const b = document.getElementById('gadget-rail-body'); return b.scrollWidth - b.clientWidth; })()") <= 0
+        finally:
+            browser.close()

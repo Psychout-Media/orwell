@@ -17,7 +17,7 @@ import type {
   RecordCastProfileReq, RecordCastProfileResult, FinaleFastForwardView, WeekDigestView, JuryHouseView, JuryHouseJurorView, JurorBearing,
   RecordCastIdentityReq, RecordCastIdentityResult, ProposedCastIdentityFacets,
   RecordCastGenesisReq, RecordCastGenesisResult, GenesisViolationDTO,
-  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RoomCanonOfResult, RecordRoomCanonResult, RecordNarrationUseReq, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordCardRepairReq, RecordCardRepairResult, RecordLookExtrasResult,
+  RecordTextureReq, RecordTextureResult, WorldSnapshotView, RecordWorldSnapshotReq, RecordWorldSnapshotResult, RecordNpcTraitsReq, RecordNpcTraitsResult, RecordNpcReflectionsReq, RecordNpcReflectionsResult, HouseStory, RecordHouseCultureReq, RecordHouseCultureResult, RecordGroupIdentityReq, RecordGroupIdentityResult, GroupAwaitingWordsView, AllianceNameTicketView, RecordAllianceNameReq, RecordAllianceNameResult, RecordRoomCanonReq, RoomCanonOfResult, RecordRoomCanonResult, RecordNarrationUseReq, RecordToastsShownReq, RecordToastsShownResult, RecordNarrationUseResult, RecordOpenLedgerReq, RecordOpenLedgerResult, ResolveOpenLedgerReq, RecordOpenLedgerResolutionResult, OpenLedgerItemView, RecordLookExtrasReq, RecordCardRepairReq, RecordCardRepairResult, RecordLookExtrasResult,
   RecordProducerProfileReq, RecordProducerProfileResult,
   PremiereIntrosView, FirstImpressionView, MarkHouseguestMetOpts,
   StateDeltaView, DeltaEventView, BeatLogView, BeatBumpEntry,
@@ -299,7 +299,7 @@ import type { PhysicalCharacteristics } from "../../domain/physicalCharacteristi
 import { cleanWardrobe, cleanOnCamera, cleanPhotoHair, cleanLookSignature, cleanStyleLine, clipCodePoints } from "../../domain/physicalCharacteristics";
 import { buildPortraitPrompt, buildCastPortraitPrompts, physicalFacetToAppearance } from "../../engine/portraitPrompts";
 import { STYLE_ANCHOR_VARIANTS } from "../../engine/imageConstants";
-import { planEntrances, toastSpeakers, nextToastRelease, TOAST_BATCH, PREMIERE_FIRST_READ, PREMIERE_ARRIVAL_EVERY_MINUTES, PREMIERE_CIRCLE_AFTER_LAST_MINUTES, MEET_FIRST_IMPRESSION, firstImpressionLean, meetMannerOf } from "../../engine/premiereEntrances";
+import { planEntrances, toastSpeakers, toastDone, nextToastRelease, TOAST_BATCH, PREMIERE_FIRST_READ, PREMIERE_ARRIVAL_EVERY_MINUTES, PREMIERE_CIRCLE_AFTER_LAST_MINUTES, MEET_FIRST_IMPRESSION, firstImpressionLean, meetMannerOf } from "../../engine/premiereEntrances";
 import type { Houseguest } from "../../engine/characterFactory";
 import { dealBornAbroad } from "../../engine/bornAbroad";
 import { drawBirthCountryName } from "../../engine/data/birthCountryNames";
@@ -9751,6 +9751,7 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1524: a locked bedroom door answers as a door, whatever else is going on.
     const tried = resolveRoom(room, here, this.themedAliases());
     const triedRooms = tried.kind === "ok" ? [tried.room] : tried.kind === "ambiguous" ? tried.candidates : [];
+    if (triedRooms.some((r) => this.bedroomLocked(r))) this.closeSpentCircle(); // ORW-1560
     if (triedRooms.length > 0 && triedRooms.every((r) => this.bedroomLocked(r) && r !== here)) {
       const w = this.whereabouts();
       return w ? { ...w, moveRefused: { reason: "bedroom-locked", asked: String(room).slice(0, 80), detail: BEDROOM_LOCKED_DETAIL } } : w;
@@ -10877,7 +10878,13 @@ export class GameSessionAdapter implements GameSession {
     for (const [id] of due) {
       const playerBedded = beds.owner[PLAYER] !== undefined;
       const bed = this.claimNpcBed(beds, id, living, (b) => playerBedded || claimKeepsFloor(this.freeByRoom(beds, living), roomOfBed(b)));
-      if (bed) br.log.push({ tick, who: id, room: roomOfBed(bed) });
+      if (bed) {
+        br.log.push({ tick, who: id, room: roomOfBed(bed) });
+        // ORW-1565: they reached the bed to claim it, so they are in that room (a game a person is playing; never the player, never into a locked door).
+        // ORW-1194: whoever is in a talk with the player stays in it (the bed is theirs; they walk later), and nobody is walked into a room the player kept to themselves.
+        const room = roomOfBed(bed);
+        if (s.playedGame === true && this.talkHoldNow()?.npc !== id && !this.roomKeptFrom(id, room)) this.engineMoveNpc(id, room, { category: "show-pacing", source: "bed-rush" }, { atOnce: true });
+      }
     }
     // Anyone living with no plan (a late arrival to the house) just takes what is left once the player has a bed.
     this.settleBedRush();
@@ -11642,17 +11649,31 @@ export class GameSessionAdapter implements GameSession {
    * `ceil(speakers / TOAST_BATCH) + 1` messages is the longest a narrator that follows the flow can need; +2 more is slack for a message that is only talk. With no staged toast (the legacy circle, or the tour's
    * call) the circle is one scene: 4 messages. The release is the same close advanceGame makes (stage done where staged, `champagneCircle = "done"`), so the bedrooms open and the house moves again.
    */
+  /** ORW-1560: every toast is done and the player is heading for a bedroom: the circle is over, so it closes now (the same close advanceGame makes) instead of refusing the walk until the next message. */
+  private closeSpentCircle(): void {
+    const s = this.live;
+    const pe = s?.premiereEntrance;
+    if (!s || s.champagneCircle !== "gathered" || !pe || pe.stage !== "toast") return;
+    const speakers = toastSpeakers(pe.order);
+    if (!speakers.every((x) => pe.spoke.includes(x))) return;
+    pe.stage = "done";
+    s.champagneCircle = "done";
+    this.circleWalkIns = null;
+    this.circleMessages = 0; this.circleToastsDoneSeen = false; this.circleSpokeSeen = 0;
+    this.persist();
+  }
+
   private releaseStuckCircle(): void {
     const s = this.live;
     if (!s || s.champagneCircle !== "gathered") { this.circleMessages = 0; this.circleToastsDoneSeen = false; this.circleSpokeSeen = 0; return; }
     const pe = s.premiereEntrance;
     const speakers = pe && pe.stage === "toast" ? toastSpeakers(pe.order).length : 0;
-    const spoke = speakers > 0 ? pe!.spoke.length : 0;
+    const spoke = speakers > 0 ? toastDone(pe!).length : 0;
     if (spoke !== this.circleSpokeSeen) { this.circleSpokeSeen = spoke; this.circleMessages = 0; } // the toast is moving (a batch was released since the last message): the hold is not stuck, the count starts over
     this.circleMessages++;
     const bound = speakers > 0 ? Math.ceil(speakers / TOAST_BATCH) + 3 : 4;
     // every toast done is the release only once a whole message has passed with it true: the narrator's own closing advance follows the last batch within the same turn, and the engine does not pre-empt it
-    const done = speakers > 0 && pe!.spoke.length >= speakers;
+    const done = speakers > 0 && toastDone(pe!).length >= speakers;
     const toastsDone = done && this.circleToastsDoneSeen;
     this.circleToastsDoneSeen = done;
     if (!toastsDone && this.circleMessages < bound) return;
@@ -12628,7 +12649,7 @@ export class GameSessionAdapter implements GameSession {
       ...(pe.introduced && pe.stage === "toast" ? { meetTheCast: true as const } : {}), // ORW-653 / 0205
       // ORW-368: `toastRemaining` ("N more after this batch") exists only once a batch has been released; before the first one there is no "this batch" to count from.
       // ORW-368: the player's own slot, from the engine's done list: not yet, in the latest batch, or passed.
-      ...(pe.stage === "toast" && speakers ? { toastRemaining: Math.max(0, toastSpeakers(pe.order).length - pe.spoke.length) } : {}),
+      ...(pe.stage === "toast" && speakers ? { toastRemaining: Math.max(0, toastSpeakers(pe.order).length - toastDone(pe).length) } : {}),
       ...(pe.stage === "toast" ? { playerToast: !pe.spoke.includes(me) ? "later" as const : (speakers ?? []).some((x) => x.isPlayer) ? "now" as const : "done" as const } : {}),
       // ORW-1129: the latest release comes straight after the player's own slot, so the player's last message was their toast (or their pass): the room answers it before the next speaker.
       ...(pe.stage === "toast" && speakers && !speakers.some((x) => x.isPlayer) && pe.spoke.indexOf(me) >= 0 && pe.spoke.indexOf(me) === pe.spoke.length - (pe.lastRelease ?? speakers.length) - 1 ? { playerJustToasted: true as const } : {}),
@@ -12807,30 +12828,30 @@ export class GameSessionAdapter implements GameSession {
     // ORW-1130: who toasted is the engine's own record (`pe.spoke`, persisted): a speaker is recorded at the release below and nothing a reply says can add anyone to it.
     // ORW-368: the circle closes on its OWN advance, after the last speakers have had a turn as the narrator's toast batch (it used to flip to done in the same advance that released the last batch, so the last speaker(s) were
     // never in a toast prompt and the narrator wrapped the circle up on its own). Only a full done list closes it.
-    if (all.every((x) => pe.spoke.includes(x))) {
+    if (all.every((x) => toastDone(pe).includes(x))) { // ORW-1573: released or already shown
       if (clockStep) tickPremiereClock(s, PREMIERE_STEP_HOURS); // the close is one step, as before
       pe.stage = "done";
       s.champagneCircle = "done"; // the existing release
       this.persist();
-      return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "The champagne toast ends", detail: { speakers: [], index: pe.spoke.length, of: all.length, closed: true } } };
+      return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "The champagne toast ends", detail: { speakers: [], index: toastDone(pe).length, of: all.length, closed: true } } };
     }
     // ORW-997: a watch-only circle may flow several batches in one advance (1 to 4); the default is the one batch it always released.
     const batches = Math.min(4, Math.max(1, Math.floor(typeof toastBatches === "number" && Number.isFinite(toastBatches) ? toastBatches : 1)));
     // ORW-1364: a houseguest who is asleep or called away is not in the room, so no toast is released to them: their slot passes (recorded as done, never introduced here) and the next speaker in the room is released.
     const absent = new Set<EntityId>([...(this.diaryAwayIds() ?? [])]);
     const awakeSet = this.awakeNow();
-    let batch = nextToastRelease(all, pe.spoke, me, TOAST_BATCH * batches); // ORW-1130/1129/1131: never a done speaker again, never past the player's slot (released alone), one toast a turn by default
+    let batch = nextToastRelease(all, toastDone(pe), me, TOAST_BATCH * batches); // ORW-1130/1129/1131: never a done speaker again, never past the player's slot (released alone), one toast a turn by default
     for (let guard = 0; guard < all.length; guard++) {
       const gone = batch.filter((x) => x !== "host" && x !== me && (absent.has(x) || (awakeSet !== null && !awakeSet.has(x))));
       if (gone.length === 0) break;
       for (const g of gone) pe.spoke.push(g);
-      batch = nextToastRelease(all, pe.spoke, me, TOAST_BATCH * batches);
+      batch = nextToastRelease(all, toastDone(pe), me, TOAST_BATCH * batches);
       if (batch.length === 0) { // nobody left in the room to release: the circle closes now
         if (clockStep) tickPremiereClock(s, PREMIERE_STEP_HOURS);
         pe.stage = "done";
         s.champagneCircle = "done";
         this.persist();
-        return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "The champagne toast ends", detail: { speakers: [], index: pe.spoke.length, of: all.length, closed: true } } };
+        return { ...this.advanceView(null), event: { beat: "premiere-toast", content: "The champagne toast ends", detail: { speakers: [], index: toastDone(pe).length, of: all.length, closed: true } } };
       }
     }
     pe.lastRelease = batch.length;
@@ -12851,7 +12872,7 @@ export class GameSessionAdapter implements GameSession {
         content: "The champagne toast",
         detail: {
           speakers: batch.map((sp) => (sp === "host" ? "host" : sp === me ? { id: sp, name: this.nameOf(sp), isPlayer: true } : { id: sp, name: this.nameOf(sp) })),
-          index: pe.spoke.length,
+          index: toastDone(pe).length,
           of: all.length,
         },
       },
@@ -21433,10 +21454,10 @@ export class GameSessionAdapter implements GameSession {
 
   /**
    * ORW-1165 - the day's digest: one line per moment the player witnessed, by event KIND (structure only, never prose meaning), in order. Lines are built from public names and the record's own event text;
-   * a talk is described by who it was with and how it went (its `interactionKind`), never by what was said. Hidden events never ride. Repeats fold into one line with a count; each kind is capped.
+   * a talk is described only by who took part and who started it, never by what was said and never by how it went (ORW-1559: the record's `interactionKind` is the hidden-layer reading, and the player is never told how anyone feels). A record that names nobody but the player (`sceneParties`: the others only heard it) is not a talk the player had and is left out. Hidden events never ride. Repeats fold into one line; arrivals and talks are never cut.
    */
   private buildDayDigest(
-    events: ReadonlyArray<{ id: string; type?: string; hidden: boolean; initiator: EntityId; witnessSet: readonly EntityId[]; content: string; interactionKind?: string }>,
+    events: ReadonlyArray<{ id: string; type?: string; hidden: boolean; initiator: EntityId; witnessSet: readonly EntityId[]; content: string; sceneParties?: readonly EntityId[] }>,
     isHighlight: (e: any) => boolean,
     namesStranger: (c: string) => boolean,
     withBed = true,
@@ -21444,9 +21465,9 @@ export class GameSessionAdapter implements GameSession {
     const me = this.nameOf(PLAYER);
     const you = (t: string): string => (t.startsWith(`${me} `) ? `You ${t.slice(me.length + 1)}` : t);
     const out: Array<{ kind: string; text: string; eventCursor: string[] }> = [];
-    const talks = new Map<string, { idx: number; n: number; kind: string; base: string }>();
+    const talks = new Map<string, number>();
     const toast = { idx: -1, host: false, names: [] as string[] };
-    const CAP: Record<string, number> = { arrival: 8, talk: 6, clash: 4, bond: 4, strategy: 4, gossip: 3, bed: 2, alliance: 4, overheard: 3, house: 3 };
+    const CAP: Record<string, number> = { bed: 2, alliance: 4, overheard: 3, house: 3 };
     const seen: Record<string, number> = {};
     const push = (kind: string, text: string, ids: string[]): number => {
       if (seen[kind] !== undefined && CAP[kind] !== undefined && seen[kind]! >= CAP[kind]!) return -1;
@@ -21472,23 +21493,20 @@ export class GameSessionAdapter implements GameSession {
       if (t === "overheard") { push("overheard", e.content, [e.id]); continue; }
       if (t === "house-event") { push("house", you(e.content), [e.id]); continue; }
       if (t === "conversation") {
-        const others = e.witnessSet.filter((w) => w !== PLAYER).map((w) => this.nameOf(w));
+        const people = scenePeople(e);
+        const others = people.filter((w) => w !== PLAYER).map((w) => this.nameOf(w));
         if (others.length === 0) continue;
-        const who = others.length <= 3 ? (others.length === 3 ? `${others[0]}, ${others[1]} and ${others[2]}` : others.join(" and ")) : `the room (${others.length} houseguests in earshot)`;
-        const ik = e.interactionKind ?? "";
-        const kind = /conflict|betray/.test(ik) ? "clash" : /alliance|strateg/.test(ik) ? "strategy" : /bond|showmance|flirt/.test(ik) ? "bond" : /gossip/.test(ik) ? "gossip" : "talk";
-        const base = e.initiator === PLAYER
-          ? (kind === "clash" ? `You clashed with ${who}` : kind === "strategy" ? `You talked game with ${who}` : kind === "bond" ? `You grew closer to ${who}` : kind === "gossip" ? `You traded whispers with ${who}` : `You talked with ${who}`)
+        const who = others.length <= 3 ? (others.length === 3 ? `${others[0]}, ${others[1]} and ${others[2]}` : others.join(" and ")) : `a group of ${others.length} houseguests`;
+        const base = !people.includes(PLAYER) ? `You were there when ${who} talked`
+          : e.initiator === PLAYER ? `You talked with ${who}`
           : others.length === 1 ? `${who} came to talk with you` : `You were there when ${who} talked`;
-        const key = `${kind}|${base}`;
-        const have = talks.get(key);
-        if (have) { have.n++; out[have.idx]!.text = `${have.base} (${have.n} times)`; out[have.idx]!.eventCursor.push(e.id); continue; }
-        const idx = push(kind, base, [e.id]);
-        if (idx >= 0) talks.set(key, { idx, n: 1, kind, base });
+        const have = talks.get(base);
+        if (have !== undefined) { out[have]!.eventCursor.push(e.id); continue; }
+        talks.set(base, push("talk", base, [e.id]));
       }
     }
     if (toast.idx >= 0) {
-      const names = [...new Set(toast.names)].slice(0, 10);
+      const names = [...new Set(toast.names)];
       out[toast.idx]!.text = `The champagne toast: ${toast.host ? "the host opened it, " : ""}${names.length ? `toasts from ${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0]}` : "the house raised a glass"}`;
     }
     // The player's own bed at close (structural: the engine's bed table), when no claim line already says it.
@@ -21554,7 +21572,7 @@ export class GameSessionAdapter implements GameSession {
       if (!ledger.some((d) => d.tier === "day" && d.day === day)) {
         ledger.push({
           day, tier: "day",
-          events: [...highlights, ...surfaced].slice(0, DAY_LEDGER_MAX_EVENTS).map((t) => t.slice(0, DAY_LEDGER_EVENT_CHARS)),
+          events: [...digest.filter((d) => d.kind !== "arrival").map((d) => d.text), ...surfaced, ...digest.filter((d) => d.kind === "arrival").map((d) => d.text)].slice(0, DAY_LEDGER_MAX_EVENTS).map((t) => t.slice(0, DAY_LEDGER_EVENT_CHARS)),
           themes: [...kinds].sort(),
         });
       }
@@ -21874,6 +21892,7 @@ export class GameSessionAdapter implements GameSession {
     if (this.live.finished || playerHasLeft(this.live, PLAYER)) return refuse("no-game");
     if (!this.perConversationClockLive()) return refuse("clock-off");
     if (this.live.pending) return refuse("pending-decision");
+    if (!this.scheduleGateBypass && this.live.playedGame === true && this.live.premiereEntrance?.stage === "toast") return refuse("clock-off"); // ORW-1557: the champagne circle is under way; no time is skipped past it
     return this.inOneCommit(() => {
       const live = this.live!;
       const n = (live.hangOutCount ?? 0) + 1;
@@ -21912,6 +21931,12 @@ export class GameSessionAdapter implements GameSession {
           statedMinutes = statedMinutes === null ? m : Math.min(statedMinutes, m);
           untilEventCap = HANGOUT.maxUntilEventMinutes;
         }
+      }
+      // ORW-1557: during the premiere's entrances the next thing that happens is the next arrival, so no wait runs past it (without this, "until everyone is in" ran to tomorrow's competition).
+      if (this.productionPaced()) {
+        const toArrival = Math.max(1, (live.premiereEntrance!.nextAt ?? this.productionMinute() + PREMIERE_ARRIVAL_EVERY_MINUTES) - this.productionMinute());
+        statedMinutes = statedMinutes === null ? toArrival : Math.min(statedMinutes, toArrival);
+        untilEventCap = undefined;
       }
       // ORW-920 (Ryne's ruling): a STATED wait ("until 9am", "for an hour", "the rest of the afternoon") is interrupted ONLY by something actually due - a ceremony/comp call (event-due), bedtime, or a houseguest whose own
       // desire clock has crossed its threshold (a real reason to approach). No per-beat dice (a random production pull, a random sighting, the flat approach roll) and no rate knob. An open-ended hang-out keeps them.
@@ -22002,6 +22027,11 @@ export class GameSessionAdapter implements GameSession {
         ...(untilEventCap !== undefined ? { capMinutes: untilEventCap } : {}),
       });
       const hour = live.nightDepth ?? WAKE_HOUR;
+      this.hangOutSkipStepAt = hour;
+      this.hangOutPendingHours = result.minutes / 60;
+      const walkedIn = this.releaseProductionDue().map((e) => e.detail as { arriver?: { id: EntityId; name: string }; playerEntrance?: boolean } | undefined) // ORW-1524: a wait spends game minutes, so whoever fell due in them walks in
+        .flatMap((d) => (d?.arriver && !d.playerEntrance && this.presence?.get(d.arriver.id) === this.presence?.get(PLAYER) ? [d.arriver.name] : [])); // only someone placed in the player's room "comes into the room"
+      if (walkedIn.length) { result.stopReason = "observed"; result.detail = { kind: "someone-entered", who: walkedIn }; } // ORW-1557: that arrival IS the stop; never "nobody came over"
       const stopLine = hangOutStopLine(result);
       // ORW-22: the stops that had no witnessed record (approach / pulled / bedtime) get one - public and content-free, so the player-visible record shows EVERY stop (observed records itself in its probe; event-due is the ceremony's own record).
       if (result.stopReason === "npc-approach" || result.stopReason === "pulled" || result.stopReason === "bedtime") this.onPlayerEvent?.(stopLine, [PLAYER], "house-event");
@@ -22009,9 +22039,6 @@ export class GameSessionAdapter implements GameSession {
         n, day, hour, beats: result.beats, minutes: result.minutes, stopReason: result.stopReason,
         ...(result.detail ? { detail: result.detail as Record<string, unknown> } : {}),
       });
-      this.hangOutSkipStepAt = hour;
-      this.hangOutPendingHours = result.minutes / 60;
-      this.releaseProductionDue(); // ORW-1524: a wait spends game minutes, so whoever fell due in them walks in
       this.persist();
       // ORW-1067: a maxBeats the engine changed (floored, raised to 1, capped at the maximum, or not a number) is REPORTED with the value applied, never silently clamped.
       let clamp: { clamped: true; maxBeatsAsked?: number; maxBeatsApplied: number } | null = null;
@@ -26642,6 +26669,27 @@ export class GameSessionAdapter implements GameSession {
     this.narrationUse = out.record;
     this.backgroundPersist();
     return { recorded: true, sentences: out.check.sentences, repeated: out.check.repeated, seasonLine: narrationSeasonLine(this.narrationUse) };
+  }
+
+  /**
+   * ORW-1573 - see the port doc. A reply the player was shown had these houseguests give their toast before the engine released them: that is a fact of what the player saw, so it is recorded (the same
+   * witnessed event and introduction a release records) and they are never released again. Only while the toast runs; only houseguests of the circle not already released or recorded; never the player
+   * or the host. No rng on the season spine, no clock, no beatSeq bump.
+   */
+  recordToastsShown(req: RecordToastsShownReq): RecordToastsShownResult {
+    const pe = this.live?.premiereEntrance;
+    if (!this.house || !pe || pe.stage !== "toast" || !Array.isArray(req?.names)) return { recorded: 0 };
+    const me = this.house.player.id;
+    const named = new Set(req.names.map((n) => String(n).trim().toLowerCase()));
+    const done = new Set(toastDone(pe));
+    const ids = pe.order.filter((id) => id !== me && !done.has(id) && named.has(this.nameOf(id).trim().toLowerCase()));
+    for (const id of ids) {
+      this.onPlayerEvent?.(`${this.nameOf(id)} gives a toast`, [...pe.order], "toast-speech");
+      (pe.toastShown ?? (pe.toastShown = [])).push(id);
+      if (pe.introduced) this.recordIntroduction(id);
+    }
+    if (ids.length) this.backgroundPersist();
+    return { recorded: ids.length };
   }
 
   /** ORW-448: the beat each deal with the player was made at (memory only; used to link an open-ledger entry to a deal made moments before it). */

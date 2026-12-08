@@ -238,6 +238,7 @@ export const args = (name: string, seed: number): Record<string, unknown> => {
     case "recordCardRepair": return { houseguestId: npc(1), repairs: [] };
     case "recordLookExtras": return { houseguestId: npc(1), wardrobe: ["a plain grey cardigan", "dark jeans"], onCamera: "Laughs easily in the kitchen." };
     case "noteReplyDelivered": return { text: "You walk to the kitchen. Maya tucks her hair behind an ear." }; // ORW-1160: FE infra; a bare { shown } count out
+    case "recordToastsShown": return { names: ["Maya"] };
     case "recordNarrationUse": return { text: "You walk to the kitchen. Maya tucks her hair behind an ear." };
     case "recordRoomCanon": return { roomId: "kitchen", feature: "a worn butcher-block counter" };
     case "roomCanonOf": return { roomId: "kitchen" };

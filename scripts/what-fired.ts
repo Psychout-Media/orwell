@@ -36,7 +36,7 @@ const readJson = <T>(p: string): T => JSON.parse(readFileSync(p, "utf8")) as T;
 const shardOf = <T>(xs: T[], spec: string | undefined): T[] => { if (!spec) return xs; const [i, n] = spec.split("/").map(Number) as [number, number]; return xs.filter((_, k) => k % n === i); };
 
 async function baseline(out: string): Promise<void> {
-  const { playSeason } = await import("../tests/support/whatFired/player");
+  const { playSeason, ACTIVE_SEEDS } = await import("../tests/support/whatFired/player");
   const { firstDifference, restartPoints, restartVerdict } = await import("../tests/support/whatFired/compare");
   const seeds = nums(arg("seeds"), [1, 2, 3]);
   const maxMessages = Number(arg("max-messages", "40000"));
@@ -44,16 +44,17 @@ async function baseline(out: string): Promise<void> {
   const restarts: unknown[] = [], determinism: unknown[] = [];
   for (const [n, seed] of seeds.entries()) {
     const t0 = Date.now();
-    const r = await playSeason({ seed, maxMessages, survive: true });
+    const active = ACTIVE_SEEDS.includes(seed); // ORW-1575: these seeds are played by the social player
+    const r = await playSeason({ seed, maxMessages, survive: true, active, probeLevers: !active });
     const { trace, ...rest } = r;
     writeJson(join(out, `season-${seed}.json`), rest); writeJson(join(out, `trace-${seed}.json`), trace);
     console.log(`[what-fired] seed ${seed}: ${r.stopped} at message ${r.messages}, week ${r.week}, player out ${r.playerOutWeek ?? "never"}, ${r.scenes.filter((x) => x.week >= 9 && !x.playerOut).length} late-phase (week 9+) player-in scenes of ${r.scenes.filter((x) => x.week >= 9).length} (${((Date.now() - t0) / 1000).toFixed(0)}s)`);
-    if (n === 0 && argv.includes("--determinism")) { const again = await playSeason({ seed, maxMessages, survive: true }); determinism.push({ seed, difference: firstDifference(trace, again.trace) }); }
+    if (n === 0 && argv.includes("--determinism")) { const again = await playSeason({ seed, maxMessages, survive: true, active, probeLevers: !active }); determinism.push({ seed, difference: firstDifference(trace, again.trace) }); }
     const restartSeeds = nums(arg("restart-seeds"), seeds);
     for (const point of restartSeeds.includes(seed) ? restartPoints(seed, restartsPer, r.messages) : []) {
       mkdirSync(scratch, { recursive: true }); // a runner that sweeps its temp folder between jobs must not take the scratch folder from under a run
       const dir = mkdtempSync(join(scratch, "save-"));
-      const run = await playSeason({ seed, maxMessages, survive: true, restartAt: point, saveDir: dir, narratorView: false });
+      const run = await playSeason({ seed, maxMessages, survive: true, active, probeLevers: !active, restartAt: point, saveDir: dir, narratorView: false });
       const difference = firstDifference(trace, run.trace, { narratorView: false }); // ORW-1196: a restart is judged on events and saved state
       restarts.push({ seed, point, difference, verdict: restartVerdict(point, difference, run.trace), finished: run.finished });
       rmSync(dir, { recursive: true, force: true });
@@ -64,10 +65,10 @@ async function baseline(out: string): Promise<void> {
 }
 
 async function ablateOne(): Promise<void> {
-  const { playSeason } = await import("../tests/support/whatFired/player");
+  const { playSeason, ACTIVE_SEEDS } = await import("../tests/support/whatFired/player");
   const seed = Number(arg("seed"));
   const against = readJson<import("../tests/support/whatFired/player").TraceRow[]>(join(arg("trace-dir")!, `trace-${seed}.json`));
-  const r = await playSeason({ seed, maxMessages: Number(arg("max-messages", "40000")), survive: true, against });
+  const r = await playSeason({ seed, maxMessages: Number(arg("max-messages", "40000")), survive: true, active: ACTIVE_SEEDS.includes(seed), probeLevers: !ACTIVE_SEEDS.includes(seed), against });
   writeJson(arg("result")!, { envKey: arg("flag"), seed, fired: r.stopped === "diverged", divergedAt: r.divergedAt ?? null, stopped: r.stopped, messages: r.messages });
 }
 

@@ -8,7 +8,7 @@ import { type Stop, firstStop, wfScan, withinEarshot } from "./playedSeason";
  * by hand and the season marked played). Seed 3, the scripted talking player: the player makes deals as they talk, and at the first eviction they vote against the houseguest
  * they hold a deal with (their own choice through the `decide` hook), which breaks it through the real binding-action reconcile. Then, in a room with that houseguest and two
  * others, a houseguest tells the room what they believe about the player (the narrator's `recordInteraction` with `heardAboutMe`). A rumor names WHO WAS BETRAYED only when the
- * betrayal is on the public record; a secret-ballot break, and a rumor with no betrayal behind it, name no victim. The public-break case was not reached in play (the todo). Roles only.
+ * betrayal is on the public record; a secret-ballot break, and a rumor with no betrayal behind it, name no victim. The public-break case was not reached in play (it is in the unit file). Roles only.
  */
 // ORW-1159: the conversation tether moved the played trajectories again: seed 4 reaches the secret-ballot precondition first now.
 const HINT = 3; // ORW-880: a seed tried early; each test scans from here (wfScan). ORW-999: the bed rush now resolves on player messages, which moved the played trajectories: seed 8 reaches the precondition first, then 5 and 3.
@@ -32,9 +32,8 @@ async function tellTheRoom(s: Stop, v: string): Promise<{ o: string; t: string }
 describe("a betrayal rumor records its victim from the real betrayal event (played)", () => {
   // ORW-686 / ORW-1401: the secret-ballot case (a deal the player broke at the secret ballot names no victim; the told rumor still costs a bystander a bounded distrust) is rebuilt on a constructed state: tests/unit/orw686SecretBallotConstructed.test.ts.
 
-  // ORW-813: not reached in play. A victim is named only for a PUBLIC break (a nomination or a replacement by the player as HOH; a ballot break stays sealed). In 18 played seasons
-  // (seeds 1-18, the scripted talking player nominating any houseguest it holds a safety deal with) the player was never HOH before week 8 or their eviction, so no public break happened.
-  it.todo("real path: a deal the player broke in public names the betrayed on a later betrayal rumor; the betrayed folds 'targets me', a bystander a bounded distrust; it survives a save - not reached: the player never held HOH in 18 played seasons (ORW-686)");
+  // ORW-813 / ORW-1572: the PUBLIC-break case (the player's nomination as HOH names the betrayed on a later rumor) was not reached in play (18 seasons without an early player HOH), so it
+  // is built on a constructed state with the player's real nomination decision: tests/unit/orw686VictimRecorded.test.ts.
 
   it("a rumor with no recorded betrayal behind it stays victim-less", async () => {
     const at = await firstStop((s) => quiet(s) && s.sess.getGameState().phase !== "premiere" && dealsOf(s).every((d) => d.status !== "broken") && room(s).length >= 3, wfScan(HINT));

@@ -96,6 +96,25 @@ if [r[0] for r in res] != ["ok"]:
   # sqlite3.connect() creates the copy with the caller's umask (0644 at 022) and tar records that mode: make it owner-only before archiving.
   chmod 600 "$SNAP"
 fi
+# ORW-1269 (TC-0.10 criterion 4): write the season accuracy report files into frontend/data/accuracy BEFORE the archive, so the nightly run keeps one file per user and season and
+# the backup includes them. As the doctor's accuracy_report_check runs it: the report module BY FILE PATH with an isolated interpreter (`-I`), dropping to the ledger file's owner
+# when root, bounded by timeout. Best-effort: a failure is printed and the backup carries on. The ledger keeps only each user's latest rows, so a file reports what it holds then.
+accuracy_report_save() {
+  local f="${ORWELL_SYNC_LEDGER:-${APP_DIR}/frontend/data/orwell_sync_ledger.json}" py="${ORWELL_PYTHON:-${APP_DIR}/venv/bin/python}"
+  local mod="${APP_DIR}/frontend/src/orwell_accuracy_report.py" tf owner rc=0
+  tf="${ORWELL_TTFW_FILE:-$(dirname "$f")/ttfw.jsonl}"
+  [[ -r "$f" && -r "$mod" ]] || return 0
+  [[ -x "$py" ]] || py="$(command -v python3 || true)"
+  [[ -n "$py" ]] || return 0
+  local -a drop=()
+  if [[ "$(id -u)" -eq 0 ]] && command -v runuser >/dev/null 2>&1; then
+    owner="$(stat -c %U "$f" 2>/dev/null || true)"
+    [[ -n "$owner" && "$owner" != "root" ]] && drop=(runuser -u "$owner" --)
+  fi
+  (umask 077; timeout -k 5 "${ORWELL_ACCURACY_TIMEOUT_S:-20}" ${drop[@]+"${drop[@]}"} "$py" -I "$mod" "$f" "$tf" --save "${APP_DIR}/frontend/data/accuracy") || rc=$?
+  [[ "$rc" -eq 0 ]] || echo "WARNING: accuracy report files not written (exit ${rc}); the backup continues" >&2
+}
+accuracy_report_save || true
 TAR_ARGS=(-czf "$OUT" -C "$APP_DIR" --exclude='data/models'
   --exclude='frontend/data/app.db' --exclude='frontend/data/app.db-journal' --exclude='frontend/data/app.db-wal' --exclude='frontend/data/app.db-shm')
 [[ -d "${APP_DIR}/data" ]] && TAR_ARGS+=(data)
