@@ -40,6 +40,15 @@ def _read(house, tool):
     return _engine_u(house["stack"], tool) or {}
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _leave_the_shared_stub_empty():
+    """The stub model is shared by every real-stack test in the process: replies this file scripted and never used would be spoken to the next file's players."""
+    yield
+    STUB.script.clear()
+    STUB.forced_script.clear()
+    STUB.requests.clear()
+
+
 @pytest.fixture(scope="module")
 def house(stack_af):  # noqa: F811
     """A season played from the front door to the closed champagne circle by talking only, under a narrator that voices the whole circle in every reply."""
