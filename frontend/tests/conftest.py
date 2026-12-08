@@ -788,3 +788,18 @@ def no_rule_promoted(monkeypatch):
     """ORW-1249: nothing in the one check acts, so the streaming screens it would replace (the scene breaker among them) do."""
     from src import one_check
     monkeypatch.setattr(one_check, "go_live_rules", lambda: ())
+
+
+@pytest.fixture(autouse=True)
+def _orw1574_own_premiere_record(tmp_path_factory, monkeypatch):
+    """ORW-1574: the saved premiere record is per test, so one test's shown arrivals never answer for another's."""
+    try:
+        from src import premiere_shown
+    except Exception:  # failsoft-ok: a test run without the app modules has nothing to isolate
+        yield
+        return
+    monkeypatch.setattr(premiere_shown, "PATH", tmp_path_factory.mktemp("premiere") / "shown.json")
+    ch = sys.modules.get("routes.chat_helpers")
+    if ch is not None:
+        ch._PREMIERE_RESTORED.clear()
+    yield
