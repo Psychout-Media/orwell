@@ -180,6 +180,11 @@ def test_cast_card_fits_beside_a_docked_cast_panel(fe, vw, vh, dsf):
                     break
                 prev = cur
                 page.wait_for_timeout(150)
+            # ORW-1551: the re-clamp runs on a later frame, so a still box can be one not yet clamped. A window that stays off-screen still fails in _check.
+            try:
+                _until(page, "(() => { const r = document.getElementById('orwell-dossier').getBoundingClientRect(); return r.top >= -1 && r.bottom <= window.innerHeight + 1; })()", 8000)
+            except Exception:
+                pass
             m = page.evaluate(_MEASURE)
             if SHOTS:
                 os.makedirs(SHOTS, exist_ok=True)

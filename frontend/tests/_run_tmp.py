@@ -17,6 +17,11 @@ def keep_requested(env=None) -> bool:
     return (env or os.environ).get(KEEP_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def base_for(tmp: str) -> str:
+    """Where a new run folder goes (ORW-1551): beside the parent's, never inside it. An xdist worker inherits the controller's TMPDIR, and the nested path was too long for Chromium's socket."""
+    return os.path.dirname(tmp) if os.path.basename(tmp).startswith(PREFIX) else tmp
+
+
 def _in_use(path: str, proc: str = "/proc") -> bool:
     """True when a live process of ANY user we can inspect has `path` as its TMPDIR or sits inside it (cwd). Unreadable entries are skipped (they are other users' processes)."""
     real = os.path.realpath(path)
