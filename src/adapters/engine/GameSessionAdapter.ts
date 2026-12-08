@@ -344,7 +344,7 @@ import type { CompetitionType, Intent } from "../../domain/competitionOutcome";
 import { strain as triggerStrain, shouldFire, eruptionEvent } from "../../engine/triggers";
 import { TRIGGER, type EruptionKind } from "../../engine/triggerConstants";
 import { SeededRandom } from "../random/SeededRandom";
-import { decideVoteTalk, keepCredit, voteTalkCunning } from "../../engine/voteTalk";
+import { VOTE_TALK, decideVoteTalk, keepCredit, voteTalkCunning } from "../../engine/voteTalk";
 import { bedTable, freeInRoomWords, claimBed, freeBeds, sleepRoomOf, roomOfBed, roommatesIn, bedPartner, bedOfSpot, isDoubleSpot, pickSpot, type BedId, type BedsState } from "../../engine/beds";
 import { roomLabel, roomRef, roomLook, roomNamesFor, themedRoomAliases, drawHouseTheme, registerHouseTheme, acceptHouseThemeDraft, houseTheme as houseThemeById } from "../../engine/roomLabels";
 /** ORW-466: how many of a player's recent seasons' house themes the next draw avoids (a quarter of the library). */
@@ -3246,6 +3246,22 @@ export class GameSessionAdapter implements GameSession {
           belief.impact = { trust: e.trust - before.trust, affinity: e.affinity - before.affinity };
         }
       }
+    }
+    // ORW-46 ("the numbers don't add up"): the evictee's closest friend still in the house asks each voter how they voted. Each answers by the same rules (cunning and need lie), so the count can expose them.
+    const friend = living.filter((id) => rec.voteOf[id] !== rec.evictee && this.rel.edge(id, rec.evictee).affinity >= VOTE_TALK.askAroundLiking)
+      .sort((x, y) => this.rel.edge(y, rec.evictee).affinity - this.rel.edge(x, rec.evictee).affinity || x.localeCompare(y))[0];
+    for (const speaker of friend ? Object.keys(rec.voteOf).sort() : []) {
+      if (speaker === PLAYER || speaker === friend || !living.includes(speaker) || out.some((c) => c.speaker === speaker && c.listener === friend)) continue;
+      const character = this.agendaCharacterOf(speaker);
+      const said = decideVoteTalk({
+        speaker, candidates: [friend!], real: rec.voteOf[speaker]!, nominees,
+        cunning: voteTalkCunning(character?.archetype),
+        candor: Math.max(0, Math.min(1, (REASONS.candorByArchetype[character?.archetype ?? ""] ?? 0.5) + (REASONS.candorByStyle[character?.strategyStyle ?? ""] ?? 0))),
+        likes: (listener, of) => Math.max(0, Math.min(1, this.rel.edge(listener, of).affinity)),
+        rolls: { tell: 0, pick: 0, lie: new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:vote-ask:${rec.week}:${rec.evictee}:${speaker}`)).next() },
+      });
+      const told = said && this.tellClaimIn(said.claim, [...listeners, ...nominees.filter((n) => !listeners.includes(n))], rec.week);
+      if (told) out.push(told);
     }
     // The count was public before anyone spoke: a vote claim it rules out (a unanimous count, "I voted to keep" the evictee) is caught the moment it is told (0154 trigger 1; the PUBLIC tally only, never a ballot).
     if (out.length > 0) this.evictionCountPublic({ evictee: rec.evictee, evictVotes: Object.values(rec.voteOf).filter((t) => t === rec.evictee).length, voters: Object.keys(rec.voteOf) }, rec.week);
