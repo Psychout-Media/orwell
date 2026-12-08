@@ -57,8 +57,8 @@ import shutil as _shutil
 
 import _run_tmp  # test temp footprint
 
-_REAL_TMP = tempfile.gettempdir()
-_RUN_TMP = tempfile.mkdtemp(prefix="orwell-run-")
+_REAL_TMP = _run_tmp.base_for(tempfile.gettempdir())
+_RUN_TMP = tempfile.mkdtemp(prefix="orwell-run-", dir=_REAL_TMP)
 os.environ["TMPDIR"] = _RUN_TMP
 tempfile.tempdir = _RUN_TMP
 # Every process (the controller and each xdist worker) removes ITS OWN folder when it ends, on a normal exit and on SIGTERM (a killed run skipped atexit and stranded 2-5 GB); ORWELL_KEEP_TEST_TMP=1 keeps it.
