@@ -89,11 +89,14 @@ Then("a lie the public count rules out is caught, and one it does not is believe
   for (const { x, c, rec } of told) {
     const b = planted(x, c);
     if (!b) continue;
+    // ORW-594 / ORW-46: a listener told by more voters that they kept the evictee than the count has keep votes may catch some of them (a deduction)
+    const heardKeeps = new Set(told.filter((t) => t.x === x && t.rec === rec && t.c.listener === c.listener && t.c.object === rec.evictee).map((t) => t.c.speaker)).size;
+    const overCount = c.object === rec.evictee && heardKeeps > Object.values(rec.voteOf).filter((t) => t !== rec.evictee).length;
     if (unanimous(rec) && c.object === rec.evictee) assert.ok(b.refuted, "a keep-claim the unanimous public count rules out was believed");
-    else assert.ok(!b.refuted, `a claim the public count does not rule out was refuted (seed ${x.seed}, week ${c.week}, speaker kind ${b.kind})`);
+    else if (!overCount) assert.ok(!b.refuted, `a claim the public count does not rule out was refuted (seed ${x.seed}, week ${c.week}, speaker kind ${b.kind})`);
   }
   // a controlled case: the same claim under a unanimous PUBLIC tally is caught; under a split tally it is believed
-  const pick = told.find(({ x, c, rec }) => c.object === rec.evictee && planted(x, c) && !planted(x, c)!.refuted);
+  const pick = told.find(({ x, c, rec }) => c.object === rec.evictee && planted(x, c) && !planted(x, c)!.refuted && told.filter((t) => t.x === x && t.rec === rec && t.c.listener === c.listener && t.c.object === rec.evictee).length === 1);
   assert.ok(pick, "no vote claim about an evictee to check the catch on");
   const { x, c, rec } = pick!;
   const voters = Object.keys(rec.voteOf);

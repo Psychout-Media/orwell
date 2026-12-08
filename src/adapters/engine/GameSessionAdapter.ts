@@ -3235,23 +3235,13 @@ export class GameSessionAdapter implements GameSession {
       if (told.listener === PLAYER) {
         // the player was told: a scene they were in (their own knowledge), the words only - never whether it is true
         this.onPlayerEvent?.(`${this.nameOf(speaker)} tells ${this.nameOf(PLAYER)} they voted to keep ${this.nameOf(told.object!)}`, [speaker, PLAYER], "conversation");
-      } else if (told.object !== undefined) {
-        // ORW-594 (Fable T2-13): a believed keep of someone the listener liked earns the speaker a little trust; recorded on the belief, so a caught lie takes it back
-        const credit = keepCredit(this.rel.edge(told.listener, told.object).affinity);
-        const belief = (live.beliefs?.[told.listener] ?? []).find((b) => plantedBy(b, told.id) && !b.refuted);
-        if (credit > 0 && belief && !belief.impact) {
-          const e = this.rel.edge(told.listener, speaker);
-          const before = { trust: e.trust, affinity: e.affinity };
-          e.trust = clamp01(e.trust + credit); e.affinity = clamp01(e.affinity + credit);
-          belief.impact = { trust: e.trust - before.trust, affinity: e.affinity - before.affinity };
-        }
-      }
+      } else this.creditBelievedKeep(told);
     }
     // ORW-46 ("the numbers don't add up"): the evictee's closest friend still in the house asks each voter how they voted. Each answers by the same rules (cunning and need lie), so the count can expose them.
     const friend = living.filter((id) => rec.voteOf[id] !== rec.evictee && this.rel.edge(id, rec.evictee).affinity >= VOTE_TALK.askAroundLiking)
       .sort((x, y) => this.rel.edge(y, rec.evictee).affinity - this.rel.edge(x, rec.evictee).affinity || x.localeCompare(y))[0];
     for (const speaker of friend ? Object.keys(rec.voteOf).sort() : []) {
-      if (speaker === PLAYER || speaker === friend || !living.includes(speaker) || out.some((c) => c.speaker === speaker && c.listener === friend)) continue;
+      if (speaker === PLAYER || speaker === friend || !living.includes(speaker) || out.some((c) => c.speaker === speaker)) continue; // one telling per speaker per eviction
       const character = this.agendaCharacterOf(speaker);
       const said = decideVoteTalk({
         speaker, candidates: [friend!], real: rec.voteOf[speaker]!, nominees,
@@ -3261,12 +3251,23 @@ export class GameSessionAdapter implements GameSession {
         rolls: { tell: 0, pick: 0, lie: new SeededRandom(hashSeed(`${this.gameSeed ?? 0}:vote-ask:${rec.week}:${rec.evictee}:${speaker}`)).next() },
       });
       const told = said && this.tellClaimIn(said.claim, [...listeners, ...nominees.filter((n) => !listeners.includes(n))], rec.week);
-      if (told) out.push(told);
+      if (told) { out.push(told); this.creditBelievedKeep(told); }
     }
     // The count was public before anyone spoke: a vote claim it rules out (a unanimous count, "I voted to keep" the evictee) is caught the moment it is told (0154 trigger 1; the PUBLIC tally only, never a ballot).
     if (out.length > 0) this.evictionCountPublic({ evictee: rec.evictee, evictVotes: Object.values(rec.voteOf).filter((t) => t === rec.evictee).length, voters: Object.keys(rec.voteOf) }, rec.week);
     if (log.items.length === 0) delete live.claims;
     return out;
+  }
+  /** ORW-594 (Fable T2-13): a believed keep of someone the listener liked earns the speaker a little trust; recorded on the belief, so a caught lie takes it back. */
+  private creditBelievedKeep(told: SpokenClaim): void {
+    if (told.object === undefined) return;
+    const credit = keepCredit(this.rel.edge(told.listener, told.object).affinity);
+    const belief = (this.live?.beliefs?.[told.listener] ?? []).find((b) => plantedBy(b, told.id) && !b.refuted);
+    if (credit <= 0 || !belief || belief.impact) return;
+    const e = this.rel.edge(told.listener, told.speaker);
+    const before = { trust: e.trust, affinity: e.affinity };
+    e.trust = clamp01(e.trust + credit); e.affinity = clamp01(e.affinity + credit);
+    belief.impact = { trust: e.trust - before.trust, affinity: e.affinity - before.affinity };
   }
   /** `tellClaim` against an explicit house (vote talk names the evictee, who has already left `livingIds()`). */
   private tellClaimIn(input: ClaimInput, living: readonly EntityId[], voteWeek?: number): SpokenClaim | undefined {
