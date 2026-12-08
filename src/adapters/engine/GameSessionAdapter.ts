@@ -10074,7 +10074,7 @@ export class GameSessionAdapter implements GameSession {
     const live = this.live;
     const h = live?.talkHold;
     if (!live || !h) return null;
-    if (live.playedGame !== true || this.absHour() >= h.until || !this.presence?.has(h.npc as EntityId) || (h.private && this.presence.get(PLAYER) !== h.room)) { delete live.talkHold; return null; }
+    if (live.playedGame !== true || this.absHour() >= h.until || !this.presence?.has(h.npc as EntityId) || (h.private && (this.presence.get(PLAYER) !== h.room || this.presence.get(h.npc as EntityId) !== h.room))) { delete live.talkHold; return null; } // ORW-1194: a partner who has left the room ends it too
     return { npc: h.npc as EntityId, room: h.room as Room, until: h.until, private: h.private };
   }
   /** ORW-727b: keep a held houseguest where they agreed to be on the player-facing map `next` the movement tick just drew; keep out only whom `roomKeptFrom` says, and keep a listener near. A no-op with no hold. */

@@ -72,6 +72,19 @@ describe("ORW-1169: a one-to-one talk holds the partner", () => {
   });
 });
 
+describe("ORW-1194: a private talk ends when the partner has left the room", () => {
+  it("whoever moved them, the player is not told they are still talking privately, and the partner is not pulled back", () => {
+    const { s, val, here, dest } = oneToOne();
+    s.noteConversationPartners([val as never]);
+    expect(s.whereabouts()!.privateTalk).toBeDefined();
+    (s.occupancy() as unknown as Map<string, Room>).set(val, dest);
+    expect(s.whereabouts()!.privateTalk).toBeUndefined();
+    step(s);
+    expect(s.whereabouts()!.room).toBe(here);
+    expect(s.whereabouts()!.privateTalk).toBeUndefined();
+  });
+});
+
 describe("ORW-1169: a named invite takes the invited along, who may decline", () => {
   it("'want to come?' with a destination moves the partner with the player, and the talk goes with them", () => {
     const { s, val, valName, dest, here } = oneToOne();
