@@ -63,8 +63,8 @@ describe("the standing instructions of a storyteller that holds no reading-owned
     expect([...set.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort()).toEqual([...READING_OWNED_LEVERS].sort());
   });
 
-  it("without the flag the text is unchanged", () => {
-    expect(standing({})).toBe(BASE_GAME_MASTER_PROMPT);
+  it("without the flag the text is unchanged, apart from the two casting levers a started season drops (ORW-1244)", () => {
+    expect(standing({})).toBe(BASE_GAME_MASTER_PROMPT.replace(/  • updateCasting —[\s\S]*?(?=  • getGameState)/, ""));
   });
 
   it("crosses the tool boundary, and a non-boolean is refused", async () => {
