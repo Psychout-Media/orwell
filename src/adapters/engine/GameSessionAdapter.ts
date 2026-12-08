@@ -40,6 +40,7 @@ import { tellsOf, narratedTellsOf, refreshTells, tellChannel } from "../../engin
 import { MOOD_CONTAGION, catchScales, shockOf } from "../../engine/moodContagion";
 import { MOOD_CAUSES, causeLine, isBadNight, isCloseFriend, carryFactor, mayShareEventCause, strongestLiveCause, type MoodCauseSource } from "../../engine/moodCauses";
 import { adjustedKeep, BOND_JEALOUSY, jealousy, jealousyKey, jealousyMoodKey, loyaltySplitOver, nextJealousy, sceneSeenBy, sharedScenes, type SeenScene } from "../../engine/bondJealousy";
+import { ABSENCE, commonRoom, scarceBar } from "../../engine/absence";
 import { polarityAt } from "../../engine/dealTermPolarity";
 import { SECRET_BREAK, breakDecision, breakLine, keptOutGrudge, pickSpoken, standingMove } from "../../engine/secretBreak";
 import { CASTING_RUMOR_ID, PLAYER_FACT, PLAYER_FACT_PREFIX, castingRumor, pickConfidant, pickRumorHolder, pickupChance, sceneFact, spreadChance, type PlayerFactChannel, type PlayerFactSheet } from "../../engine/playerFacts";
@@ -15811,9 +15812,13 @@ export class GameSessionAdapter implements GameSession {
     }
     const byNews = goalDriven([...news.keys()].map((id) => ({ npc: id, desire: "gossip" as Desire, drive: drive.get(id) ?? 0, hoursSinceApproach: since[id] === undefined ? undefined : this.absHour() - since[id]!, presses: pressesOf(id) })));
     const brings = byNews !== null && !(byGoal && asking === byGoal) && (!best || DESIRE.newsUrgency > best.urgency);
-    const pick = brings ? byNews : asking;
+    // ORW-47: somebody who has missed the player comes for that, when nothing else pulls harder (same rest, same day's most).
+    const scarceQ = `scarce|${live.week}|${live.dayNumber ?? 1}`;
+    const bySearch = brings || (byGoal && asking === byGoal) ? null : goalDriven(ids.filter((id) => this.scarceNow(id) && asked?.[id]?.q !== scarceQ).map((id) => ({ npc: id, desire: "check-in" as Desire, drive: drive.get(id) ?? 0, hoursSinceApproach: since[id] === undefined ? undefined : this.absHour() - since[id]!, presses: pressesOf(id) })));
+    const missed = bySearch !== null && (!best || DESIRE.newsUrgency > best.urgency);
+    const pick = missed ? { npc: bySearch!.npc, desire: "scarce" } : brings ? byNews : asking;
     // ORW-709: the pick carries the question it asks (played games), so the caller can record it as asked.
-    const picked = pick && played ? (() => { if (brings) return { ...pick, q: news.get(pick.npc)! }; const g = live.goalApproaches?.[pick.npc]; const viaGoal = !!byGoal && pick.npc === byGoal.npc && !!g; return { ...pick, q: viaGoal ? qOf(pick.npc, pick.desire, g!.goalId) : qOf(pick.npc, pick.desire) }; })() : pick;
+    const picked = pick && played ? (() => { if (missed) return { ...pick, q: scarceQ }; if (brings) return { ...pick, q: news.get(pick.npc)! }; const g = live.goalApproaches?.[pick.npc]; const viaGoal = !!byGoal && pick.npc === byGoal.npc && !!g; return { ...pick, q: viaGoal ? qOf(pick.npc, pick.desire, g!.goalId) : qOf(pick.npc, pick.desire) }; })() : pick;
     // ORW-1319: the day's most. Held like a same-purpose streak: the want is spent, the player is not interrupted.
     if (picked && played && today >= DESIRE.perDay.max) return { ...picked, capped: true };
     // ORW-423: in a PLAYED game, after `streakCap` same-purpose approaches in one stretch the next one is marked `capped`: the caller spends the want exactly as before (cooldown, movement, orientation untouched, so the house-life mix is unchanged) but the player is not interrupted.
@@ -15892,7 +15897,42 @@ export class GameSessionAdapter implements GameSession {
   }
 
   /** A8 - record that `npc` approached now (the hours-based cooldown). */
+  /** ORW-47: does `id` care whether the player is around? */
+  private hasStakeInPlayer(id: EntityId): boolean {
+    return this.rel.edge(id, PLAYER).affinity >= ABSENCE.closeAffinity || this.showmancePartnerOf(id) === PLAYER || this.deals.open().some((d) => d.parties.includes(id) && d.parties.includes(PLAYER));
+  }
+
+  /** ORW-47: once an in-game hour. The player asleep, in the Diary Room or at a house event is not "scarce"; being in the same room ends it. */
+  private countAbsences(awake: readonly EntityId[], playerRoom: string | undefined): void {
+    const live = this.live;
+    const at = this.inGameAbsHour();
+    if (!live || live.playedGame !== true || at === undefined || live.scarce?.at === at || playerRoom === undefined || playerRoom === "diary-room") return;
+    if (this.napAsleep || !(this.awakeNow()?.has(PLAYER) ?? true) || this.houseEventInSession()) return;
+    const elapsed = live.scarce ? Math.max(0, Math.min(ABSENCE.maxStep, at - live.scarce.at)) : 1; // the clock is fractional // the house is not looked at every hour: count the waking hours that passed, never a whole night
+    const rec = (live.scarce ??= { at, hours: {} });
+    rec.at = at;
+    for (const id of awake) {
+      if (id === PLAYER) continue;
+      const room = this.presence?.get(id);
+      if (room === playerRoom) delete rec.hours[id];
+      else if (commonRoom(room) && this.hasStakeInPlayer(id)) rec.hours[id] = (rec.hours[id] ?? 0) + elapsed;
+    }
+  }
+
+  private scarceNow(id: EntityId): boolean {
+    const h = this.live?.scarce?.hours[id];
+    return h !== undefined && h >= scarceBar(this.agendaCharacterOf(id)?.archetype) && this.hasStakeInPlayer(id);
+  }
+
+  /** ORW-47: still missing the player at night: a small, bounded cooling (no draw). */
+  private scarceNight(): void {
+    for (const id of Object.keys(this.live?.scarce?.hours ?? {}) as EntityId[]) {
+      if (this.scarceNow(id)) this.rel.applyImpactDirected(id, PLAYER, { affinity: ABSENCE.overnightAffinity }, { next: () => 0.5 } as RandomnessSource);
+    }
+  }
+
   private noteApproach(npc: EntityId, desire?: string, capped?: boolean, q?: string): void {
+    if (q?.startsWith("scarce|") && this.live?.scarce) delete this.live.scarce.hours[npc]; // ORW-47: said, or held back: either way the count starts again
     const live = this.live!;
     // ORW-452 point 2 (Kevin with Ryne: "dynamic based on character sheets"): a houseguest the same-purpose cap HELD BACK decides what to do next from THEIR OWN sheet: come straight back (the want is kept: no cooldown is stamped, so they are
     // eligible again as soon as the cap allows), wait (the normal spent want and 3-hour cooldown), or give up (a second cooldown on top). Played games only: the cap exists nowhere else, so headless output is unchanged.
@@ -15938,6 +15978,7 @@ export class GameSessionAdapter implements GameSession {
     this.foldNormsOvernight(); // 0180: the house shuns a known promise-breaker (what each houseguest holds, never the truth)
     this.foldDissentOvernight(); // 0180 part 2: a majority voter cools on a dissenter they heard of (vote talk)
     this.issueNameTickets(); // ORW-566 part c2: tonight's fixed-size batch of sealed naming prompts (keyed hashing, no rng)
+    this.scarceNight(); // ORW-47
     this.feelingsTick(); // ORW-568 / 0181 part 2: jealousy follows the night's favour (no rng, no text)
     this.foldGrudges(); // 0182: the wrongs the engine already recorded into the grudge book (no rng)
     this.triadsTick(); // 0174: balanced triads - a small, bounded, keyed drift on the edges (played games only)
@@ -19113,6 +19154,7 @@ export class GameSessionAdapter implements GameSession {
     const awayNow = this.diaryAwayIds();
     const awakeIds = awayNow ? awakeAll.filter((id) => !awayNow.has(id)) : awakeAll;
     const playerRoom = presence.get(house.player.id);
+    this.countAbsences(awakeIds, playerRoom);
     const actors = awakeIds.filter((id) => presence.has(id) && presence.get(id) !== playerRoom);
     // ORW-621 (0198): the people in the player's room live too. Played games with the flag on only; off => empty => every line below is byte-identical.
     const roomIds = this.roomLifeOn() && playerRoom !== undefined && playerRoom !== "diary-room" && (this.awakeNow()?.has(house.player.id) ?? true) // a player who is asleep (a nap) sees nothing: no room steps

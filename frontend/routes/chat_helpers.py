@@ -10466,6 +10466,7 @@ _DESIRE_LINES = {
     "plea": "wants to plead their case before it is decided",
     "probe": "wants to sound out where the player stands before the next event",
     "check-in": "just wants a word with the player",
+    "scarce": "have noticed the player has not been around lately and want to know they are still with them (voice it in their own way; never name hours or keep score)",
     "gossip": "heard something they want to pass on to the player: voice only what the engine lists them as telling the player (if it lists nothing, they only want a word)",
 }
 
