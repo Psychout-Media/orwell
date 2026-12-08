@@ -135,7 +135,8 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
     # ORW-963: open pitches and offers (a standing deal offer, a vote pitch, an alliance pitch), each followed from when it first appears for a few replies; resolved = voiced or timed out
     ofo, ofv, ofu = _sum("offers-opened"), _sum("offers-voiced"), _sum("offers-unvoiced")
     ofk = {kind: _sum("offers-unvoiced:" + kind) for kind in ("deal-offer", "vote-pitch", "alliance-pitch")}
-    evh, evu = ex + arr + ofv + ofu, exu + aru + ofu
+    slp, slu = _sum("sleep-events-handed"), _sum("sleep-events-unvoiced")  # ORW-1273: waking and falling asleep in the player's room
+    evh, evu = ex + arr + slp + ofv + ofu, exu + aru + slu + ofu
     # ORW-1289 (TC-3.1 criterion 4): the reading call's turns, its fallbacks, and the p95 of its latency over the turns that made one (`reading-ms` is that turn's call time)
     rcalls, rfb = _sum("reading-calls"), _sum("reading-fallback")
     rms = sorted(v for v in ((e.get("counters") or {}).get("reading-ms") for e in rows if isinstance(e.get("counters"), dict)) if strict_count(v) is not None)
@@ -175,8 +176,8 @@ def report_from_rows(raw_rows: list, session: str | None = None, ttfw_path: str 
             "desyncTurns": sum(1 for e in rows if e.get("desyncDetected") is True),
             "redoTurns": redo, "redoRate": round(redo / n, 3) if n else None, "playerRewriteTurns": asked,
             "fallbackLineTurns": fb, "unvoicedEngineEventTurns": unv, "voicedRate": round((evh - evu) / evh, 3) if evh else "not measured", "voicedGoal": VOICED_TARGET, "voicedUnderGoal": bool(evh and (evh - evu) / evh < VOICED_TARGET),
-            "voicedEventsHanded": evh, "voicedNote": "arrivals and exits (same turn) and open pitches and offers (within a few replies); falling asleep, waking and production releases are not yet counted",
-            "arrivalsHanded": arr, "arrivalsUnvoiced": aru,
+            "voicedEventsHanded": evh, "voicedNote": "arrivals, exits, waking and falling asleep (same turn) and open pitches and offers (within a few replies)",
+            "arrivalsHanded": arr, "arrivalsUnvoiced": aru, "sleepEventsHanded": slp, "sleepEventsUnvoiced": slu,
             "offersOpened": ofo, "offersVoiced": ofv, "offersUnvoiced": ofu, "offersUnvoicedByKind": ofk, "offersVoicedRate": round(ofv / (ofv + ofu), 3) if (ofv + ofu) else None,
             "exitsHanded": ex, "exitsUnvoiced": exu, "exitsVoicedRate": round((ex - exu) / ex, 3) if ex else None,
             "midTalkDepartures": mt, "midTalkUnvoiced": mtu, "midTalkVoicedRate": round((mt - mtu) / mt, 3) if mt else None,

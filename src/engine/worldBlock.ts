@@ -69,6 +69,8 @@ export interface WorldBlock {
   /** Asleep elsewhere: named only when in view, otherwise a count. */
   asleepElsewhere: { names: string[]; count: number };
   wakes: Array<{ name: string }>;
+  /** ORW-1273 (TC-0.14): who in the player's room went from awake to asleep since the last message. Left out when nobody did. */
+  fellAsleep?: Array<{ name: string }>;
   beds?: string;
   production: Array<{ kind: WorldBlockProductionKind; text: string; mustVoice: boolean }>;
   summon?: WorldBlockSummon | WorldBlockSummon[];
@@ -104,6 +106,7 @@ export interface WorldBlockInput {
   moves: Array<{ id: string; name: string; kind: "arrival" | "departure" | "production"; groupId?: string; cause?: WorldBlockCueCause; /** The recorded public cue phrase for this move (slice S3's fixed table); replaces the injectable function's output. */ cueText?: string; arrivalCause?: WorldBlockArrivalCause; from?: string; to?: string; wasPartner?: boolean }>;
   inView?: WorldBlock["inView"];
   wakes?: Array<{ id?: string; name: string }>;
+  fellAsleep?: Array<{ id?: string; name: string }>;
   beds?: string;
   production?: WorldBlock["production"];
   summon?: WorldBlock["summon"];
@@ -170,6 +173,7 @@ export function buildWorldBlock(input: WorldBlockInput): WorldBlock {
     asleepHere: input.asleep.filter((a) => a.here).map((a) => ({ name: clean(a.name, 60), ...(arrivedAsleep.has(a.id) ? { arrivedAsleep: true as const } : {}) })),
     asleepElsewhere: { names: input.asleep.filter((a) => !a.here && a.inView).map((a) => clean(a.name, 60)), count: input.asleep.filter((a) => !a.here).length },
     wakes: (input.wakes ?? []).filter((w) => w.id === undefined || !asleepIds.has(w.id)).map((w) => ({ name: clean(w.name, 60) })),
+    ...(input.fellAsleep?.length ? { fellAsleep: input.fellAsleep.map((x) => ({ name: clean(x.name, 60) })) } : {}),
     ...(input.beds ? { beds: clean(input.beds, 4000) } : {}),
     production,
     ...(input.summon ? { summon: [input.summon].flat().map((s) => ({ name: clean(s.name, 60), outcome: s.outcome, cue: clean(s.cue, 80), ...(s.lead ? { lead: clean(s.lead, 80) } : {}) })) } : {}),
@@ -290,7 +294,8 @@ export function renderWorldBlock(b: WorldBlock): string {
       L.push(`Private talk with ${t.with}: ${t.others?.length ? `${t.others.join(", ")} walked in and can hear` : "nobody else is in earshot right now; anyone may walk in"}.`);
       for (const a of t.asked ?? []) L.push(`${t.with} asked ${a.name} for a moment with you (must voice): ${a.name} ${a.left ? "stepped out" : "stayed"}.`);
     }
-    if (b.wakes.length) L.push(`Woke this turn: ${nameList(b.wakes.map((w) => w.name), Infinity)}.`);
+    if (b.wakes.length) L.push(`Woke this turn (must voice): ${nameList(b.wakes.map((w) => w.name), Infinity)}.`);
+    if (b.fellAsleep?.length) L.push(`Fell asleep here this turn (must voice): ${nameList(b.fellAsleep.map((x) => x.name), Infinity)}.`);
     if (opts.elsewhere && (b.asleepElsewhere.count > 0)) {
       const named = b.asleepElsewhere.names;
       const rest = b.asleepElsewhere.count - named.length;

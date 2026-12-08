@@ -77,6 +77,15 @@ def must_voice_items(owner: Any) -> "list[dict]":
             if isinstance(it, dict) and it.get("kind") in ("arrival", "departure") and isinstance(it.get("name"), str) and it["name"].strip()]
 
 
+def sleep_items(owner: Any) -> "tuple[list, list]":
+    """ORW-1273 (TC-0.14): (woke, fell asleep) in the player's room, as this turn's block listed them."""
+    items = _ITEMS.get(_okey(owner)) or {}
+    def names(key):
+        v = items.get(key) if isinstance(items, dict) else None
+        return [n.strip() for n in v if isinstance(n, str) and n.strip()] if isinstance(v, list) else []
+    return names("wakes"), names("fellAsleep")
+
+
 def hoh_room_items(owner: Any) -> "Optional[dict]":
     """ORW-1286 (R2-3): this turn's HOH-room item from the block, or None: {hoh: the new HOH's name, open: the room is open to the house now, mustVoice: the lines to voice ("open", "letter")}."""
     items = _ITEMS.get(_okey(owner)) or {}

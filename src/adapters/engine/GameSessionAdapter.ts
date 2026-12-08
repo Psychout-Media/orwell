@@ -1593,6 +1593,8 @@ export class GameSessionAdapter implements GameSession {
   private watchedLeaves = new Map<EntityId, { to: Room; from: Room; turn: number }>();
   /** S3 (TC-2.5): the latest engine moves with their reason category and public cue (memory-only, bounded; recorded only while a world-first message is open, so a game without the setting keeps no log). */
   private roomEvents: RoomEvent[] = [];
+  /** ORW-1273 (TC-0.14): who was awake and who asleep in the player's room at the last world block, and what changed since the one before. Narration only, never saved: after a restart one change goes unsaid. */
+  private roomSleep?: { msg: string; room: Room; awake: string[]; asleep: string[]; woke: string[]; fell: string[] };
   private roomEventsRefused = 0;
   /** ORW-1282: this game day's move counts and the last finished day's (saved with the world-first counters). */
   private moveDay: MoveDayTally | null = null;
@@ -26051,6 +26053,17 @@ export class GameSessionAdapter implements GameSession {
    * ORW-1247 (world first, slice S6): the world block, built ONLY from the snapshot `settleWorld` froze (`turnFacts`) plus the public, player-visible parts of the narration view (sightline rooms, the public bed line,
    * the part of the day) and the zone each person sits in. Read-only: no rng, no write, no persist. Undefined for an unknown snapshot (after a restart): the prompt then goes out without it.
    */
+  /** ORW-1273 (TC-0.14): the same message asked twice keeps the same baseline; a different room has none. */
+  private roomSleepChanges(msg: string, room: Room, awake: readonly string[], asleep: readonly string[]): { woke: string[]; fell: string[] } {
+    const last = this.roomSleep;
+    const same = last?.msg === msg && last.room === room;
+    const before = last?.room === room ? last : undefined;
+    const woke = same ? last.woke.filter((id) => awake.includes(id)) : awake.filter((id) => before?.asleep.includes(id));
+    const fell = same ? last.fell.filter((id) => asleep.includes(id)) : asleep.filter((id) => before?.awake.includes(id));
+    this.roomSleep = { msg, room, awake: [...awake], asleep: [...asleep], woke: [...woke], fell: [...fell] };
+    return { woke: [...woke], fell: [...fell] };
+  }
+
   private worldBlockFor(snapshotId: string, view: GameStateView): Pick<MomentPromptView, "worldBlock" | "worldBlockItems"> | undefined {
     const facts = this.turnFacts({ snapshotId });
     const wa = view.whereabouts;
@@ -26059,6 +26072,7 @@ export class GameSessionAdapter implements GameSession {
     const zoned = isZonedRoom(room);
     const named = (id: string): string => this.nameOf(id as EntityId);
     const inViewIds = new Set<string>((wa?.nearby ?? []).flatMap((n) => n.present.map((p) => p.id as string)));
+    const slept = this.roomSleepChanges(snapshotId.slice(snapshotId.indexOf(":") + 1), room, facts.here as readonly string[], (facts.asleep as readonly string[]).filter((id) => this.presence?.get(id as EntityId) === room));
     const block = buildWorldBlock({
       snapshotId: facts.snapshotId,
       band: facts.partOfDay || undefined,
@@ -26073,6 +26087,8 @@ export class GameSessionAdapter implements GameSession {
         return { id, name: named(id), ...(zoned ? { zone: this.seatedZone(id as EntityId, room) } : {}), ...(doing ? { doingNow: doing } : {}) };
       }),
       asleep: facts.asleep.map((id) => ({ id, name: named(id), here: this.presence?.get(id as EntityId) === room, inView: inViewIds.has(id) })),
+      ...(slept.woke.length ? { wakes: slept.woke.map((id) => ({ id, name: named(id) })) } : {}),
+      ...(slept.fell.length ? { fellAsleep: slept.fell.map((id) => ({ id, name: named(id) })) } : {}),
       moves: facts.mustVoice.map((m) => {
         // S3's room event log: the cue (a render of the fixed table) and, for an arrival, where from when the player could see that room, for the SAME move.
         const ev = m.kind === "production" ? undefined : [...this.roomEvents].reverse().find((e) => e.id === m.id && (m.kind === "arrival" ? e.to === room : e.from === room));
@@ -26123,7 +26139,7 @@ export class GameSessionAdapter implements GameSession {
     });
     return {
       worldBlock: renderWorldBlock(block),
-      worldBlockItems: { mustVoice: [...block.asleepHere.filter((a) => a.arrivedAsleep).map((a) => ({ name: a.name, kind: "arrival" as const, asleep: true as const })), ...block.arrivals.map((a) => ({ name: a.name, kind: "arrival" as const, ...(a.groupId ? { groupId: a.groupId } : {}) })), ...block.departures.map((d) => ({ name: d.name, kind: "departure" as const, ...(d.groupId ? { groupId: d.groupId } : {}) })), ...facts.mustVoice.filter((m) => m.kind === "production").map((m) => ({ name: named(m.id), kind: "production" as const, ...(m.groupId ? { groupId: m.groupId } : {}) }))], wakes: block.wakes.map((w) => w.name),
+      worldBlockItems: { mustVoice: [...block.asleepHere.filter((a) => a.arrivedAsleep).map((a) => ({ name: a.name, kind: "arrival" as const, asleep: true as const })), ...block.arrivals.map((a) => ({ name: a.name, kind: "arrival" as const, ...(a.groupId ? { groupId: a.groupId } : {}) })), ...block.departures.map((d) => ({ name: d.name, kind: "departure" as const, ...(d.groupId ? { groupId: d.groupId } : {}) })), ...facts.mustVoice.filter((m) => m.kind === "production").map((m) => ({ name: named(m.id), kind: "production" as const, ...(m.groupId ? { groupId: m.groupId } : {}) }))], ...(block.fellAsleep ? { fellAsleep: block.fellAsleep.map((x) => x.name) } : {}), wakes: block.wakes.map((w) => w.name),
         ...(facts.hohRoom ? { hohRoom: { hoh: named(facts.hohRoom.hoh), open: facts.hohRoom.open, mustVoice: facts.hohRoom.lines.filter((l) => l.tag !== "detail").map((l) => l.tag as "open" | "letter") } } : {}) },
     };
   }

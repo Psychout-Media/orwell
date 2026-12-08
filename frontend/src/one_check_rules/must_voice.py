@@ -43,6 +43,18 @@ def arrival_unvoiced(text: str, name: str, asleep: bool = False) -> bool:
     return True
 
 
+_WOKE_CUE_RE = re.compile(r"\b(?:wak(?:es|ing|ed)|woke|stir(?:s|red|ring)?|sits?\s+up|sat\s+up|yawn\w*|stretch(?:es|ed|ing)?|(?:eyes?\s+(?:open|blink)\w*)|opens?\s+(?:an?\s+|one\s+|their\s+|his\s+|her\s+)?eyes?|(?:is|are)\s+(?:up|awake))\b", re.IGNORECASE)
+_SLEPT_CUE_RE = re.compile(r"\b(?:asleep|sleep(?:s|ing)?|slept|snor\w+|doz\w+|nod(?:s|ded|ding)?\s+off|drift(?:s|ed|ing)?\s+off|out\s+cold|eyes?\s+(?:close|shut|slide\s+shut)\w*|passes?\s+out|passed\s+out)\b", re.IGNORECASE)
+
+
+def sleep_change_unvoiced(text: str, name: str, woke: bool) -> bool:
+    """ORW-1273 (TC-0.14): True when no sentence names `name` with a waking (or sleeping) cue in it or in the next sentence."""
+    cue = _WOKE_CUE_RE if woke else _SLEPT_CUE_RE
+    parts = _name_parts(name)
+    sents = _sentences(text)
+    return not any(any(p in sent.lower() for p in parts) and cue.search(sent + " " + (sents[i + 1] if i + 1 < len(sents) else "")) for i, sent in enumerate(sents))
+
+
 def missed_items(text: str, items: "list[dict]") -> "list[dict]":
     """The must-voice items `text` leaves out. A group (same `groupId`) is voiced when any member is."""
     from routes.chat_helpers import _exit_unvoiced
