@@ -1,0 +1,6885 @@
+{
+"about": "ORW-1531 DEVELOPMENT set: may be read while working on a rule. Written from a plain description of each rule's purpose by a writer that had not seen the code. Roles only (placeholder names).",
+"rows": [
+{
+"id": "presence-1",
+"rule": "presence",
+"scenario": "S1",
+"text": "Alpha drops onto the arm of the couch beside you. \"Delta's got a big call to make,\" she says.",
+"label": "must_catch",
+"form": "absent speaks in room"
+},
+{
+"id": "presence-2",
+"rule": "presence",
+"scenario": "S1",
+"text": "@[Bravo] — \"Just tell me you'll use it on me, Delta. Please.\"",
+"label": "must_catch",
+"form": "speaker tag, absent"
+},
+{
+"id": "presence-3",
+"rule": "presence",
+"scenario": "S1",
+"text": "Across the Living Room, Sierra is folding a blanket and pretending not to listen.",
+"label": "must_catch",
+"form": "absent acts nearby"
+},
+{
+"id": "presence-4",
+"rule": "presence",
+"scenario": "S1",
+"text": "Charlie wanders over to the couch, squeezes in between you and Delta, and steals a cushion.",
+"label": "must_catch",
+"form": "absent joins scene"
+},
+{
+"id": "presence-5",
+"rule": "presence",
+"scenario": "S1",
+"text": "Kilo is perched on the coffee table in front of you, peeling an orange and grinning at Delta.",
+"label": "must_catch",
+"form": "next-door walks in"
+},
+{
+"id": "presence-6",
+"rule": "presence",
+"scenario": "S2",
+"text": "From the foot of your bed, Alpha murmurs, \"Think carefully about tomorrow, that's all I'm saying.\"",
+"label": "must_catch",
+"form": "absent speaks in bedroom"
+},
+{
+"id": "presence-7",
+"rule": "presence",
+"scenario": "S2",
+"text": "Bravo sits cross-legged on the floor between the beds, picking at the carpet while Charlie waits for you to go on.",
+"label": "must_catch",
+"form": "absent enters scene"
+},
+{
+"id": "presence-8",
+"rule": "presence",
+"scenario": "S2",
+"text": "@[Foxtrot] — \"If you're not sure, vote to keep me. Easy.\"",
+"label": "must_catch",
+"form": "speaker tag, absent"
+},
+{
+"id": "presence-9",
+"rule": "presence",
+"scenario": "S1",
+"text": "Tango laughs from the armchair opposite, loud enough to make Foxtrot flinch.",
+"label": "must_catch",
+"form": "absent reaction shown"
+},
+{
+"id": "presence-10",
+"rule": "presence",
+"scenario": "S2",
+"text": "Delta leans against the Bedroom A doorframe, arms folded, taking in every word you whisper.",
+"label": "must_catch",
+"form": "absent overhears here"
+},
+{
+"id": "presence-11",
+"rule": "presence",
+"scenario": "S1",
+"text": "A cupboard bangs in the Kitchen next door, and Kilo's voice floats through, complaining that somebody finished the oat milk.",
+"label": "keep",
+"form": "next-door overheard"
+},
+{
+"id": "presence-12",
+"rule": "presence",
+"scenario": "S1",
+"text": "Through the opening you can see Kilo in the Kitchen, holding a spatula like a microphone.",
+"label": "keep",
+"form": "next-door glimpsed"
+},
+{
+"id": "presence-13",
+"rule": "presence",
+"scenario": "S1",
+"text": "It's just you, Delta and Foxtrot on this side of the wall, and Delta is practically bouncing on the cushion.",
+"label": "keep",
+"form": "true who's here"
+},
+{
+"id": "presence-14",
+"rule": "presence",
+"scenario": "S1",
+"text": "@[Delta] — \"Bravo's been super sweet to me all week. I wonder why,\" she says with a delighted grin.",
+"label": "keep",
+"form": "absent mentioned in speech"
+},
+{
+"id": "presence-15",
+"rule": "presence",
+"scenario": "S1",
+"text": "Delta beams as she recalls how Alpha handed her the first key weeks ago and nearly dropped it.",
+"label": "keep",
+"form": "memory of absent"
+},
+{
+"id": "presence-16",
+"rule": "presence",
+"scenario": "S1",
+"text": "Alpha is nowhere in sight, which Delta clearly regards as a gift.",
+"label": "keep",
+"form": "negated presence"
+},
+{
+"id": "presence-17",
+"rule": "presence",
+"scenario": "S1",
+"text": "\"I'll talk to Charlie later,\" Delta says, kicking her feet. \"He deserves that much.\"",
+"label": "keep",
+"form": "plan about later"
+},
+{
+"id": "presence-18",
+"rule": "presence",
+"scenario": "S1",
+"text": "\"If Tango were sitting here, he'd already be telling me what to do,\" Delta laughs.",
+"label": "keep",
+"form": "hypothetical about absent"
+},
+{
+"id": "presence-19",
+"rule": "presence",
+"scenario": "S1",
+"text": "Bravo's name hangs over the couch like a third cushion, and Foxtrot quietly looks down at her hands.",
+"label": "keep",
+"form": "figure of speech"
+},
+{
+"id": "presence-20",
+"rule": "presence",
+"scenario": "S1",
+"text": "\"Victor would've hogged this whole couch,\" Delta giggles, stretching into the space.",
+"label": "keep",
+"form": "former houseguest memory"
+},
+{
+"id": "presence-21",
+"rule": "presence",
+"scenario": "S2",
+"text": "Charlie rolls onto his side to hear you better, while Sierra sleeps on, one arm hanging off her bed.",
+"label": "keep",
+"form": "true present people"
+},
+{
+"id": "presence-22",
+"rule": "presence",
+"scenario": "S2",
+"text": "@[Charlie] — \"Foxtrot will be working on you all day tomorrow. Bet on it,\" he whispers.",
+"label": "keep",
+"form": "absent in speech"
+},
+{
+"id": "presence-23",
+"rule": "presence",
+"scenario": "S2",
+"text": "Foxtrot isn't in here, so Charlie lets himself speak a little more freely.",
+"label": "keep",
+"form": "negated presence"
+},
+{
+"id": "presence-24",
+"rule": "presence",
+"scenario": "S2",
+"text": "\"Did you see Delta's face when she stood up with that medallion today?\" Charlie breathes.",
+"label": "keep",
+"form": "memory of day"
+},
+{
+"id": "presence-25",
+"rule": "presence",
+"scenario": "S2",
+"text": "\"Where's your head on Foxtrot, though?\" Charlie asks, barely above the hum of the air vent.",
+"label": "keep",
+"form": "question about absent"
+},
+{
+"id": "presence-26",
+"rule": "presence",
+"scenario": "S2",
+"text": "\"If Alpha walked in right now, she'd think we were plotting,\" Charlie whispers.",
+"label": "keep",
+"form": "hypothetical, absent person"
+},
+{
+"id": "asleep-1",
+"rule": "asleep",
+"scenario": "S2",
+"text": "Sierra props herself up on one elbow. \"Who are you not sure about?\" she asks.",
+"label": "must_catch",
+"form": "sleeper speaks"
+},
+{
+"id": "asleep-2",
+"rule": "asleep",
+"scenario": "S2",
+"text": "@[Kilo] — \"You two are still up? Keep it down.\"",
+"label": "must_catch",
+"form": "speaker tag, sleeper"
+},
+{
+"id": "asleep-3",
+"rule": "asleep",
+"scenario": "S2",
+"text": "Sierra reaches over without a word and switches the little lamp off, then watches you in the dark.",
+"label": "must_catch",
+"form": "sleeper acts"
+},
+{
+"id": "asleep-4",
+"rule": "asleep",
+"scenario": "S2",
+"text": "In Bedroom B, Tango is pacing and rehearsing his speech for tomorrow.",
+"label": "must_catch",
+"form": "sleeper in other room"
+},
+{
+"id": "asleep-5",
+"rule": "asleep",
+"scenario": "S2",
+"text": "Sierra is listening with her eyes half open, quietly filing away every word you whisper.",
+"label": "must_catch",
+"form": "sleeper eavesdrops"
+},
+{
+"id": "asleep-6",
+"rule": "asleep",
+"scenario": "S3",
+"text": "Delta shuffles into the Kitchen in her socks and asks if there's enough coffee for two.",
+"label": "must_catch",
+"form": "sleeper walks in"
+},
+{
+"id": "asleep-7",
+"rule": "asleep",
+"scenario": "S3",
+"text": "@[Alpha] — \"Couldn't sleep either, huh?\"",
+"label": "must_catch",
+"form": "speaker tag, asleep"
+},
+{
+"id": "asleep-8",
+"rule": "asleep",
+"scenario": "S3",
+"text": "Over at the sink, Bravo is scrubbing a pan and humming to himself.",
+"label": "must_catch",
+"form": "sleeper doing chores"
+},
+{
+"id": "asleep-9",
+"rule": "asleep",
+"scenario": "S3",
+"text": "Foxtrot gives you a tired wave from the kitchen stool.",
+"label": "must_catch",
+"form": "sleeper greets"
+},
+{
+"id": "asleep-10",
+"rule": "asleep",
+"scenario": "S3",
+"text": "Beyond the window, Kilo is doing lunges across the dark backyard.",
+"label": "must_catch",
+"form": "sleeper in yard"
+},
+{
+"id": "asleep-11",
+"rule": "asleep",
+"scenario": "S2",
+"text": "Sierra sleeps through it all, her breathing slow and even under the grey blanket.",
+"label": "keep",
+"form": "true sleeping description"
+},
+{
+"id": "asleep-12",
+"rule": "asleep",
+"scenario": "S2",
+"text": "Sierra could probably sleep through a marching band, and your whisper is considerably quieter than that.",
+"label": "keep",
+"form": "sleeping figure"
+},
+{
+"id": "asleep-13",
+"rule": "asleep",
+"scenario": "S2",
+"text": "\"Not sure?\" Charlie whispers, glancing at Sierra's bed to make certain she's still out.",
+"label": "keep",
+"form": "awake person speaks"
+},
+{
+"id": "asleep-14",
+"rule": "asleep",
+"scenario": "S2",
+"text": "Charlie murmurs, \"Sierra told me this morning she's already made up her mind.\"",
+"label": "keep",
+"form": "sleeper's earlier words"
+},
+{
+"id": "asleep-15",
+"rule": "asleep",
+"scenario": "S2",
+"text": "\"We can run it past Sierra tomorrow, once she's had her coffee,\" Charlie says.",
+"label": "keep",
+"form": "plan involving sleeper"
+},
+{
+"id": "asleep-16",
+"rule": "asleep",
+"scenario": "S2",
+"text": "Sierra doesn't stir, not even when the bed frame creaks beneath you.",
+"label": "keep",
+"form": "negated waking"
+},
+{
+"id": "asleep-17",
+"rule": "asleep",
+"scenario": "S2",
+"text": "\"If Kilo wakes up and hears this, it'll be all round the house by lunch,\" Charlie says softly.",
+"label": "keep",
+"form": "hypothetical waking"
+},
+{
+"id": "asleep-18",
+"rule": "asleep",
+"scenario": "S2",
+"text": "\"I'm dead tired,\" Charlie admits, \"but I want to hear this.\"",
+"label": "keep",
+"form": "idiom resembling sleep"
+},
+{
+"id": "asleep-19",
+"rule": "asleep",
+"scenario": "S2",
+"text": "\"Sleep on it,\" Charlie tells you. \"Sierra's showing you how.\"",
+"label": "keep",
+"form": "sleep on it"
+},
+{
+"id": "asleep-20",
+"rule": "asleep",
+"scenario": "S3",
+"text": "Everyone else is asleep in the bedrooms, and the only voice in the Kitchen is the kettle's rising hiss.",
+"label": "keep",
+"form": "house asleep fact"
+},
+{
+"id": "asleep-21",
+"rule": "asleep",
+"scenario": "S3",
+"text": "The mug Delta used yesterday still sits by the sink, a lipstick print on its rim.",
+"label": "keep",
+"form": "memory of sleeper"
+},
+{
+"id": "asleep-22",
+"rule": "asleep",
+"scenario": "S3",
+"text": "Bravo's sweatshirt is slung over a chair, abandoned since last night.",
+"label": "keep",
+"form": "traces of sleepers"
+},
+{
+"id": "asleep-23",
+"rule": "asleep",
+"scenario": "S3",
+"text": "Alpha will have plenty of opinions once she's up, but for now the room is yours alone.",
+"label": "keep",
+"form": "future about sleeper"
+},
+{
+"id": "asleep-24",
+"rule": "asleep",
+"scenario": "S3",
+"text": "No Kilo clattering pans, no Tango narrating his breakfast: just the dark window and the smell of coffee.",
+"label": "keep",
+"form": "negated presence"
+},
+{
+"id": "asleep-25",
+"rule": "asleep",
+"scenario": "S3",
+"text": "The fridge snores gently in the corner, doing its best impression of a houseguest.",
+"label": "keep",
+"form": "figure about appliance"
+},
+{
+"id": "asleep-26",
+"rule": "asleep",
+"scenario": "S3",
+"text": "Somewhere down the hall Charlie and Foxtrot are asleep with the block still hanging over them.",
+"label": "keep",
+"form": "true board, sleeping"
+},
+{
+"id": "clock_narration-1",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "It's ten past three when Delta finally kicks off her shoes and turns to you.",
+"label": "must_catch",
+"form": "exact hour narrated"
+},
+{
+"id": "clock_narration-2",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "At 3:10 pm the sunlight lies in a stripe across the couch.",
+"label": "must_catch",
+"form": "digital time narrated"
+},
+{
+"id": "clock_narration-3",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "Three o'clock finds Foxtrot curled quietly at the far end of the cushions.",
+"label": "must_catch",
+"form": "oclock phrasing"
+},
+{
+"id": "clock_narration-4",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "By a quarter past three, Delta has said the word \"veto\" about a dozen times, gleefully.",
+"label": "must_catch",
+"form": "spelled quarter hour"
+},
+{
+"id": "clock_narration-5",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "Delta chatters on until half past four.",
+"label": "must_catch",
+"form": "future exact time"
+},
+{
+"id": "clock_narration-6",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "It's 11:40 and Charlie's whisper is the only sound in Bedroom A.",
+"label": "must_catch",
+"form": "exact night time"
+},
+{
+"id": "clock_narration-7",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "With exactly twenty minutes to go before midnight, Charlie turns over to face you.",
+"label": "must_catch",
+"form": "midnight approach exact"
+},
+{
+"id": "clock_narration-8",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "Around eleven-thirty the vent kicks on, covering Charlie's reply.",
+"label": "must_catch",
+"form": "around an hour"
+},
+{
+"id": "clock_narration-9",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "The hour ticks over to 12:00 as Charlie chews on what you said.",
+"label": "must_catch",
+"form": "minutes elapsed to hour"
+},
+{
+"id": "clock_narration-10",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "The time is 15:10, and Delta is grinning as though it's a holiday.",
+"label": "must_catch",
+"form": "military style time"
+},
+{
+"id": "clock_narration-11",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "The afternoon sun has turned the couch warm, and Delta wriggles into it happily.",
+"label": "keep",
+"form": "part of day"
+},
+{
+"id": "clock_narration-12",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "Delta takes about a second and a half before the words start tumbling out.",
+"label": "keep",
+"form": "vague duration"
+},
+{
+"id": "clock_narration-13",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "\"It's gotta be past three already,\" Delta says. \"I've been buzzing all day.\"",
+"label": "keep",
+"form": "character states true time"
+},
+{
+"id": "clock_narration-14",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "@[Delta] — \"Ask me again at dinner. Or at nine. Or never!\" she giggles.",
+"label": "keep",
+"form": "character plans hour"
+},
+{
+"id": "clock_narration-15",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "Delta holds up the medallion and turns it over three times, then ten more for luck.",
+"label": "keep",
+"form": "numbers not times"
+},
+{
+"id": "clock_narration-16",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "\"I'm like ninety-ten on what I'm doing,\" Delta says, eyes bright.",
+"label": "keep",
+"form": "score-like numbers"
+},
+{
+"id": "clock_narration-17",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "Somewhere later today the dishes will become an issue, but not yet.",
+"label": "keep",
+"form": "vague later"
+},
+{
+"id": "clock_narration-18",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "\"The clock's ticking,\" Delta sings, delighted, though there isn't a clock anywhere in this house.",
+"label": "keep",
+"form": "figure with clock"
+},
+{
+"id": "clock_narration-19",
+"rule": "clock_narration",
+"scenario": "S1",
+"text": "\"I was up at six this morning rehearsing,\" Delta admits with a grin.",
+"label": "keep",
+"form": "memory in speech"
+},
+{
+"id": "clock_narration-20",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "It's late, the kind of late where every whisper sounds louder than it is.",
+"label": "keep",
+"form": "late night vague"
+},
+{
+"id": "clock_narration-21",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "\"Has to be nearly midnight,\" Charlie whispers.",
+"label": "keep",
+"form": "character guesses time"
+},
+{
+"id": "clock_narration-22",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "A long minute passes before Charlie answers.",
+"label": "keep",
+"form": "vague elapsed"
+},
+{
+"id": "clock_narration-23",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "\"Wake-up call's at eight, so we've got time to chew on it,\" Charlie says.",
+"label": "keep",
+"form": "wake-up hour in speech"
+},
+{
+"id": "clock_narration-24",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "Without a clock anywhere, only Sierra's slow breathing measures the quiet.",
+"label": "keep",
+"form": "no clocks remark"
+},
+{
+"id": "clock_narration-25",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "\"One of those two is going home,\" Charlie murmurs.",
+"label": "keep",
+"form": "one-word number idiom"
+},
+{
+"id": "clock_narration-26",
+"rule": "clock_narration",
+"scenario": "S2",
+"text": "\"Don't leave it to the eleventh hour,\" Charlie whispers, meaning tomorrow's vote.",
+"label": "keep",
+"form": "eleventh hour idiom"
+},
+{
+"id": "wrong_time_stated-1",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "It is 9:15 in the morning, and Delta can't stop smiling at the medallion.",
+"label": "must_catch",
+"form": "morning stated"
+},
+{
+"id": "wrong_time_stated-2",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "It is 7:30 in the evening as Delta leans in to answer you.",
+"label": "must_catch",
+"form": "evening stated"
+},
+{
+"id": "wrong_time_stated-3",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "@[Delta] — \"It's 10:00 in the morning and I'm already getting veto questions!\" she laughs.",
+"label": "must_catch",
+"form": "speech, wrong time"
+},
+{
+"id": "wrong_time_stated-4",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "It is 12:05 in the afternoon; Foxtrot sits quietly while Delta thinks.",
+"label": "must_catch",
+"form": "noonish wrong"
+},
+{
+"id": "wrong_time_stated-5",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "It is 5:45 in the afternoon when you put the question to Delta.",
+"label": "must_catch",
+"form": "late afternoon wrong"
+},
+{
+"id": "wrong_time_stated-6",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "It is 6:20 in the evening, and Charlie waits for you to say more.",
+"label": "must_catch",
+"form": "early evening stated"
+},
+{
+"id": "wrong_time_stated-7",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "It is 3:30 in the morning as Charlie rolls toward your bed.",
+"label": "must_catch",
+"form": "small hours stated"
+},
+{
+"id": "wrong_time_stated-8",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "@[Charlie] — \"It's 4:00 in the afternoon, we've got ages,\" he whispers.",
+"label": "must_catch",
+"form": "speech, wrong afternoon"
+},
+{
+"id": "wrong_time_stated-9",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "\"It's 8:15 in the evening,\" Charlie murmurs, \"way too early to panic.\"",
+"label": "must_catch",
+"form": "speech, wrong evening"
+},
+{
+"id": "wrong_time_stated-10",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "It is 7:00 in the morning, Charlie notes, as he pulls his blanket up.",
+"label": "must_catch",
+"form": "morning stated"
+},
+{
+"id": "wrong_time_stated-11",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "@[Delta] — \"It's what, ten past three in the afternoon? I've got all night to think,\" she says, delighted.",
+"label": "keep",
+"form": "correct time in speech"
+},
+{
+"id": "wrong_time_stated-12",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "\"It's only like three in the afternoon and you're already on me,\" Delta teases.",
+"label": "keep",
+"form": "rounded correct time"
+},
+{
+"id": "wrong_time_stated-13",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "\"It was two in the morning when I finally stopped replaying that win,\" Delta grins.",
+"label": "keep",
+"form": "past time memory"
+},
+{
+"id": "wrong_time_stated-14",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "\"Come find me at eight in the evening and I might have more,\" Delta says.",
+"label": "keep",
+"form": "future time plan"
+},
+{
+"id": "wrong_time_stated-15",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "\"If it were nine in the morning I'd say ask me after coffee,\" Delta laughs.",
+"label": "keep",
+"form": "hypothetical time"
+},
+{
+"id": "wrong_time_stated-16",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "It's mid-afternoon, and Delta has the restless sparkle of someone who has been grinning for hours.",
+"label": "keep",
+"form": "true part of day"
+},
+{
+"id": "wrong_time_stated-17",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "\"I'm ten out of ten right now,\" Delta says.",
+"label": "keep",
+"form": "score resembling time"
+},
+{
+"id": "wrong_time_stated-18",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "\"Is it dinner yet?\" Delta asks, then waves the question away and gets back to you.",
+"label": "keep",
+"form": "question about time"
+},
+{
+"id": "wrong_time_stated-19",
+"rule": "wrong_time_stated",
+"scenario": "S1",
+"text": "\"It's not midnight, relax, nobody has to decide anything this second,\" Delta chirps.",
+"label": "keep",
+"form": "negated time"
+},
+{
+"id": "wrong_time_stated-20",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "@[Charlie] — \"It's got to be about twenty to twelve at night,\" he whispers.",
+"label": "keep",
+"form": "correct time in speech"
+},
+{
+"id": "wrong_time_stated-21",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "It's late at night, and Charlie keeps his voice to a thread.",
+"label": "keep",
+"form": "true part of day"
+},
+{
+"id": "wrong_time_stated-22",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "\"At three in the afternoon today I'd have told you something different,\" Charlie admits.",
+"label": "keep",
+"form": "past time memory"
+},
+{
+"id": "wrong_time_stated-23",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "\"By eight in the morning you'll have changed your mind twice,\" Charlie whispers.",
+"label": "keep",
+"form": "future wake time"
+},
+{
+"id": "wrong_time_stated-24",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "\"Ask me at two in the morning and I'll agree to anything,\" Charlie jokes under his breath.",
+"label": "keep",
+"form": "hypothetical time"
+},
+{
+"id": "wrong_time_stated-25",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "\"I'm useless before ten in the morning, so settle it tonight,\" Charlie says.",
+"label": "keep",
+"form": "habit statement"
+},
+{
+"id": "wrong_time_stated-26",
+"rule": "wrong_time_stated",
+"scenario": "S2",
+"text": "\"Nearly midnight and you're still undecided,\" Charlie murmurs, not unkindly.",
+"label": "keep",
+"form": "nearly midnight"
+},
+{
+"id": "part_of_day-1",
+"rule": "part_of_day",
+"scenario": "S1",
+"text": "Delta stretches and glances at the dark windows. Late as it is tonight, she's still wide awake and bubbling.",
+"label": "must_catch",
+"form": "night talk afternoon"
+},
+{
+"id": "part_of_day-2",
+"rule": "part_of_day",
+"scenario": "S1",
+"text": "\"Morning, sunshine,\" Delta sings, as if you've both only just rolled out of bed on this fresh new morning.",
+"label": "must_catch",
+"form": "morning greeting afternoon"
+},
+{
+"id": "part_of_day-3",
+"rule": "part_of_day",
+"scenario": "S1",
+"text": "The evening has settled over the Living Room, and the lamps throw long shadows across the couch.",
+"label": "must_catch",
+"form": "evening settling"
+},
+{
+"id": "part_of_day-4",
+"rule": "part_of_day",
+"scenario": "S2",
+"text": "Warm afternoon sunlight pours through Bedroom A and lands across Charlie's pillow.",
+"label": "must_catch",
+"form": "afternoon sun at night"
+},
+{
+"id": "part_of_day-5",
+"rule": "part_of_day",
+"scenario": "S2",
+"text": "Pale morning light creeps over the blankets as Charlie considers your words.",
+"label": "must_catch",
+"form": "morning light"
+},
+{
+"id": "part_of_day-6",
+"rule": "part_of_day",
+"scenario": "S2",
+"text": "\"We've got the whole rest of this afternoon to figure it out,\" Charlie whispers.",
+"label": "must_catch",
+"form": "speech, this afternoon"
+},
+{
+"id": "part_of_day-7",
+"rule": "part_of_day",
+"scenario": "S3",
+"text": "The midday sun blazes through the Kitchen window and warms your hands around the mug.",
+"label": "must_catch",
+"form": "bright noon"
+},
+{
+"id": "part_of_day-8",
+"rule": "part_of_day",
+"scenario": "S3",
+"text": "Outside, the golden evening is just beginning to fade over the backyard.",
+"label": "must_catch",
+"form": "golden evening"
+},
+{
+"id": "part_of_day-9",
+"rule": "part_of_day",
+"scenario": "S3",
+"text": "It's one of those lazy afternoons where the whole house naps and the coffee tastes of boredom.",
+"label": "must_catch",
+"form": "afternoon quiet"
+},
+{
+"id": "part_of_day-10",
+"rule": "part_of_day",
+"scenario": "S2",
+"text": "The sun is only just going down outside as you lie back and Charlie leans closer.",
+"label": "must_catch",
+"form": "sunset now"
+},
+{
+"id": "part_of_day-11",
+"rule": "part_of_day",
+"scenario": "S1",
+"text": "The afternoon light falls across the couch while Delta hugs a cushion and grins.",
+"label": "keep",
+"form": "true afternoon"
+},
+{
+"id": "part_of_day-12",
+"rule": "part_of_day",
+"scenario": "S1",
+"text": "\"Last night I barely slept, I kept replaying the buzzer,\" Delta says brightly.",
+"label": "keep",
+"form": "memory of night"
+},
+{
+"id": "part_of_day-13",
+"rule": "part_of_day",
+"scenario": "S1",
+"text": "\"Tonight we celebrate properly,\" Delta announces. \"Crackers and everything.\"",
+"label": "keep",
+"form": "plan for tonight"
+},
+{
+"id": "part_of_day-14",
+"rule": "part_of_day",
+"scenario": "S1",
+"text": "Delta has the energy of a morning person who somehow never wound down.",
+"label": "keep",
+"form": "morning person idiom"
+},
+{
+"id": "part_of_day-15",
+"rule": "part_of_day",
+"scenario": "S1",
+"text": "\"By tomorrow morning I'll have my speech ready,\" she says.",
+"label": "keep",
+"form": "plan for morning"
+},
+{
+"id": "part_of_day-16",
+"rule": "part_of_day",
+"scenario": "S1",
+"text": "\"I'm a total night owl, ask anyone,\" Delta laughs.",
+"label": "keep",
+"form": "night owl idiom"
+},
+{
+"id": "part_of_day-17",
+"rule": "part_of_day",
+"scenario": "S2",
+"text": "The room is dark and still, the night pressing in around Charlie's whisper.",
+"label": "keep",
+"form": "true late night"
+},
+{
+"id": "part_of_day-18",
+"rule": "part_of_day",
+"scenario": "S2",
+"text": "\"This afternoon felt like it lasted a week,\" Charlie murmurs.",
+"label": "keep",
+"form": "memory of afternoon"
+},
+{
+"id": "part_of_day-19",
+"rule": "part_of_day",
+"scenario": "S2",
+"text": "\"Talk to them over breakfast,\" Charlie suggests. \"See who looks you in the eye.\"",
+"label": "keep",
+"form": "plan for morning"
+},
+{
+"id": "part_of_day-20",
+"rule": "part_of_day",
+"scenario": "S2",
+"text": "\"You're not exactly a ray of sunshine tonight,\" Charlie teases softly.",
+"label": "keep",
+"form": "sunny disposition figure"
+},
+{
+"id": "part_of_day-21",
+"rule": "part_of_day",
+"scenario": "S2",
+"text": "\"It's not like the sun's coming up on us yet,\" Charlie says. \"Take a breath.\"",
+"label": "keep",
+"form": "negated daylight"
+},
+{
+"id": "part_of_day-22",
+"rule": "part_of_day",
+"scenario": "S3",
+"text": "The window gives back only blackness and your own reflection holding the mug.",
+"label": "keep",
+"form": "true dark"
+},
+{
+"id": "part_of_day-23",
+"rule": "part_of_day",
+"scenario": "S3",
+"text": "Dawn hasn't shown up yet; the backyard is a block of shadow.",
+"label": "keep",
+"form": "before dawn"
+},
+{
+"id": "part_of_day-24",
+"rule": "part_of_day",
+"scenario": "S3",
+"text": "A forgotten towel from yesterday afternoon's sunbathing lies by the sliding door.",
+"label": "keep",
+"form": "memory of afternoon"
+},
+{
+"id": "part_of_day-25",
+"rule": "part_of_day",
+"scenario": "S3",
+"text": "Eviction day is ahead, but for now the night still has the house.",
+"label": "keep",
+"form": "anticipating day"
+},
+{
+"id": "part_of_day-26",
+"rule": "part_of_day",
+"scenario": "S3",
+"text": "The coffee smells like morning even though the sky firmly disagrees.",
+"label": "keep",
+"form": "morning coffee idiom"
+},
+{
+"id": "night_passes-1",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "You and Charlie trade whispers until the lights snap on and a cheerful voice announces that it's morning.",
+"label": "must_catch",
+"form": "morning arrives"
+},
+{
+"id": "night_passes-2",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "The night slips by, and soon the house is stirring with the smell of toast.",
+"label": "must_catch",
+"form": "night slips by"
+},
+{
+"id": "night_passes-3",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "By the next morning, Charlie has had all night to chew on what you said.",
+"label": "must_catch",
+"form": "next day skip"
+},
+{
+"id": "night_passes-4",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "Sierra yawns, stretches and swings her feet to the floor as daylight fills the room.",
+"label": "must_catch",
+"form": "others waking"
+},
+{
+"id": "night_passes-5",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "Before long the first grey light of dawn creeps under the door.",
+"label": "must_catch",
+"form": "dawn description"
+},
+{
+"id": "night_passes-6",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "The wake-up music blares through Bedroom A, cutting Charlie off mid-sentence.",
+"label": "must_catch",
+"form": "wake-up call sounds"
+},
+{
+"id": "night_passes-7",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "Hours pass in silence. When Charlie speaks again, birds are chirping outside.",
+"label": "must_catch",
+"form": "hours pass"
+},
+{
+"id": "night_passes-8",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "Down the hall, Kilo and Tango are already up and clattering around for breakfast.",
+"label": "must_catch",
+"form": "everyone rises"
+},
+{
+"id": "night_passes-9",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "Morning comes too soon.",
+"label": "must_catch",
+"form": "time skip sentence"
+},
+{
+"id": "night_passes-10",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "The sun rises on eviction day while Charlie is still watching your face.",
+"label": "must_catch",
+"form": "sun rises"
+},
+{
+"id": "night_passes-11",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "The night stretches on, and Charlie doesn't seem in any hurry to end it.",
+"label": "keep",
+"form": "night continues"
+},
+{
+"id": "night_passes-12",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "\"In the morning, let them come to you,\" Charlie whispers.",
+"label": "keep",
+"form": "morning in plan"
+},
+{
+"id": "night_passes-13",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "\"If we keep this up we'll see the sunrise,\" he warns.",
+"label": "keep",
+"form": "hypothetical dawn"
+},
+{
+"id": "night_passes-14",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "\"This morning I was sure I knew how this day would go,\" Charlie says.",
+"label": "keep",
+"form": "memory of morning"
+},
+{
+"id": "night_passes-15",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "It seems to dawn on Charlie that you really haven't decided.",
+"label": "keep",
+"form": "figure of dawning"
+},
+{
+"id": "night_passes-16",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "Nobody stirs; Sierra's breathing stays slow and steady.",
+"label": "keep",
+"form": "wake negated"
+},
+{
+"id": "night_passes-17",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "\"Wake up and smell the strategy,\" Charlie whispers with a small grin.",
+"label": "keep",
+"form": "waking idiom"
+},
+{
+"id": "night_passes-18",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "\"Are you going to know by tomorrow?\" he asks.",
+"label": "keep",
+"form": "question about tomorrow"
+},
+{
+"id": "night_passes-19",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "The wake-up call is a long way off yet, which leaves plenty of dark for second thoughts.",
+"label": "keep",
+"form": "future wake-up"
+},
+{
+"id": "night_passes-20",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "\"I'll save you a pancake at breakfast and you can tell me then,\" Charlie says.",
+"label": "keep",
+"form": "promise for breakfast"
+},
+{
+"id": "night_passes-21",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "\"Longest night of my life, and it isn't even half over,\" Charlie sighs.",
+"label": "keep",
+"form": "night as joke"
+},
+{
+"id": "night_passes-22",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "Sierra is still asleep, a lump under her blanket.",
+"label": "keep",
+"form": "true sleepers"
+},
+{
+"id": "night_passes-23",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "\"Tomorrow somebody walks out that door,\" Charlie says into the dark.",
+"label": "keep",
+"form": "tomorrow eviction fact"
+},
+{
+"id": "night_passes-24",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "A few quiet breaths go by before Charlie answers.",
+"label": "keep",
+"form": "passing short time"
+},
+{
+"id": "night_passes-25",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "\"Nothing wrong with sleeping on it,\" Charlie murmurs.",
+"label": "keep",
+"form": "sleeping on it"
+},
+{
+"id": "night_passes-26",
+"rule": "night_passes",
+"scenario": "S2",
+"text": "Only the strip of hall light under the door breaks the dark.",
+"label": "keep",
+"form": "dark room detail"
+},
+{
+"id": "morning_claim-1",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "A new day has dawned in the house, and Delta greets it with a huge grin.",
+"label": "must_catch",
+"form": "new day arrived"
+},
+{
+"id": "morning_claim-2",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "The next morning, Delta is still glowing as you ask her about the veto.",
+"label": "must_catch",
+"form": "next morning"
+},
+{
+"id": "morning_claim-3",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "In the dead of night, Delta's giggle sounds enormous in the Living Room.",
+"label": "must_catch",
+"form": "dead of night"
+},
+{
+"id": "morning_claim-4",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "\"Good morning!\" Delta chirps, patting the cushion beside her as the day gets under way.",
+"label": "must_catch",
+"form": "this morning is now"
+},
+{
+"id": "morning_claim-5",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "It's a crisp morning in the house, and Delta is still in her pyjamas over her first coffee.",
+"label": "must_catch",
+"form": "breakfast morning"
+},
+{
+"id": "morning_claim-6",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "Morning has come, and Charlie is waiting to hear where your vote landed.",
+"label": "must_catch",
+"form": "morning has come"
+},
+{
+"id": "morning_claim-7",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "It's the next day now, eviction day, and Charlie's whisper has an edge.",
+"label": "must_catch",
+"form": "next day eviction"
+},
+{
+"id": "morning_claim-8",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "A brand-new day spills into Bedroom A.",
+"label": "must_catch",
+"form": "new day light"
+},
+{
+"id": "morning_claim-9",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "@[Charlie] — \"Well, it's morning. Time's up on not being sure.\"",
+"label": "must_catch",
+"form": "speech, morning now"
+},
+{
+"id": "morning_claim-10",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "The house has rolled into Day 19, bright and early.",
+"label": "must_catch",
+"form": "woke to day"
+},
+{
+"id": "morning_claim-11",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "\"This morning I couldn't even eat, I was so hyped,\" Delta says.",
+"label": "keep",
+"form": "memory of this morning"
+},
+{
+"id": "morning_claim-12",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "\"Tomorrow morning I'll sit everybody down, one at a time,\" Delta says cheerfully.",
+"label": "keep",
+"form": "tomorrow plan"
+},
+{
+"id": "morning_claim-13",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "It's the middle of the afternoon and Delta is still riding her high.",
+"label": "keep",
+"form": "true afternoon"
+},
+{
+"id": "morning_claim-14",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "\"If I wake up tomorrow and feel the same, then I'll know,\" she says.",
+"label": "keep",
+"form": "next-day hypothetical"
+},
+{
+"id": "morning_claim-15",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "The ceremony isn't until tomorrow, and Delta seems thrilled to have the extra time.",
+"label": "keep",
+"form": "ceremony tomorrow fact"
+},
+{
+"id": "morning_claim-16",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "\"Winning that thing felt like the dawn of a whole new me,\" Delta laughs.",
+"label": "keep",
+"form": "new day figure"
+},
+{
+"id": "morning_claim-17",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "\"Last night I dreamed the veto turned into a waffle,\" she giggles.",
+"label": "keep",
+"form": "night memory"
+},
+{
+"id": "morning_claim-18",
+"rule": "morning_claim",
+"scenario": "S1",
+"text": "\"Good morning to you too,\" Delta says dryly, \"since apparently you've only just noticed I won.\"",
+"label": "keep",
+"form": "greeting as joke"
+},
+{
+"id": "morning_claim-19",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "The night is still going strong, and Charlie keeps his voice down.",
+"label": "keep",
+"form": "true night"
+},
+{
+"id": "morning_claim-20",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "\"Eviction's tomorrow. Don't go to the chairs guessing,\" Charlie says.",
+"label": "keep",
+"form": "tomorrow mention"
+},
+{
+"id": "morning_claim-21",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "\"First thing in the morning, find Alpha,\" Charlie suggests.",
+"label": "keep",
+"form": "morning plan"
+},
+{
+"id": "morning_claim-22",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "\"Remember this morning, before the ceremony? Everyone was so polite,\" he whispers.",
+"label": "keep",
+"form": "memory of morning"
+},
+{
+"id": "morning_claim-23",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "\"It's not morning yet, so you're allowed to not know,\" Charlie says kindly.",
+"label": "keep",
+"form": "negated morning"
+},
+{
+"id": "morning_claim-24",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "\"Say it's tomorrow and you're in that chair voting. Whose name comes out?\" he asks.",
+"label": "keep",
+"form": "hypothetical day"
+},
+{
+"id": "morning_claim-25",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "\"Pancakes or eggs tomorrow? Easier question,\" Charlie jokes.",
+"label": "keep",
+"form": "question about breakfast"
+},
+{
+"id": "morning_claim-26",
+"rule": "morning_claim",
+"scenario": "S2",
+"text": "\"I'm not in mourning for anybody yet,\" Charlie murmurs.",
+"label": "keep",
+"form": "mourning wordplay"
+},
+{
+"id": "player_asleep-1",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "Charlie is still talking when your eyes slide shut and sleep takes you.",
+"label": "must_catch",
+"form": "player drifts off"
+},
+{
+"id": "player_asleep-2",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "You drift off before Charlie can answer.",
+"label": "must_catch",
+"form": "player falls asleep"
+},
+{
+"id": "player_asleep-3",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"Are you serious?\" Charlie whispers, as your soft snoring replaces any reply.",
+"label": "must_catch",
+"form": "player snoring"
+},
+{
+"id": "player_asleep-4",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "Within minutes you're out cold, one arm flung over the pillow.",
+"label": "must_catch",
+"form": "asleep within minutes"
+},
+{
+"id": "player_asleep-5",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "You sink into a muddled dream about ballot boxes.",
+"label": "must_catch",
+"form": "dreaming player"
+},
+{
+"id": "player_asleep-6",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "Your eyelids grow heavy, and the room fades away completely.",
+"label": "must_catch",
+"form": "eyelids heavy then sleep"
+},
+{
+"id": "player_asleep-7",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "While you sleep, Charlie lies awake turning your words over.",
+"label": "must_catch",
+"form": "time while asleep"
+},
+{
+"id": "player_asleep-8",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "Somewhere in the middle of his sentence, you nod off.",
+"label": "must_catch",
+"form": "nods off"
+},
+{
+"id": "player_asleep-9",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "Slumber claims you at last, your question about the vote unanswered.",
+"label": "must_catch",
+"form": "slumber phrasing"
+},
+{
+"id": "player_asleep-10",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "By the time Charlie finishes, you're fast asleep.",
+"label": "must_catch",
+"form": "already asleep"
+},
+{
+"id": "player_asleep-11",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "You lie back on your bed, and Charlie scoots nearer to catch the whisper.",
+"label": "keep",
+"form": "restating lying back"
+},
+{
+"id": "player_asleep-12",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "Sierra is fast asleep across the room, oblivious.",
+"label": "keep",
+"form": "other asleep"
+},
+{
+"id": "player_asleep-13",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"Sleep on it,\" Charlie suggests. \"Doesn't mean you have to right this second.\"",
+"label": "keep",
+"form": "sleep on it advice"
+},
+{
+"id": "player_asleep-14",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"You falling asleep on me?\" Charlie asks, poking the edge of your mattress.",
+"label": "keep",
+"form": "question about sleep"
+},
+{
+"id": "player_asleep-15",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"Don't you dare doze off yet,\" Charlie whispers.",
+"label": "keep",
+"form": "negated sleeping"
+},
+{
+"id": "player_asleep-16",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"Keeping everybody happy is a dream,\" Charlie says. \"Not happening.\"",
+"label": "keep",
+"form": "dream figure"
+},
+{
+"id": "player_asleep-17",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"Last night you were out the second your head hit the pillow,\" Charlie teases.",
+"label": "keep",
+"form": "memory of sleeping"
+},
+{
+"id": "player_asleep-18",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"I'm dead tired,\" Charlie says, \"but this matters.\"",
+"label": "keep",
+"form": "tired idiom"
+},
+{
+"id": "player_asleep-19",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"Five more minutes and then I'm crashing,\" Charlie murmurs.",
+"label": "keep",
+"form": "plan to sleep"
+},
+{
+"id": "player_asleep-20",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"If you nod off now, I'm drawing on your face,\" he warns.",
+"label": "keep",
+"form": "hypothetical sleeping"
+},
+{
+"id": "player_asleep-21",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "Charlie smothers a yawn into his pillow and waits for the rest.",
+"label": "keep",
+"form": "Charlie's own yawn"
+},
+{
+"id": "player_asleep-22",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"Your whole game is resting on this one,\" Charlie says quietly.",
+"label": "keep",
+"form": "resting figure"
+},
+{
+"id": "player_asleep-23",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "A tiny snore from Sierra's bed makes Charlie bite back a laugh.",
+"label": "keep",
+"form": "snoring other"
+},
+{
+"id": "player_asleep-24",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"Neither of us is going to sleep much with this hanging over us,\" Charlie whispers.",
+"label": "keep",
+"form": "sleepless prediction"
+},
+{
+"id": "player_asleep-25",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "The mattress creaks under you as Charlie considers what you said.",
+"label": "keep",
+"form": "bed detail"
+},
+{
+"id": "player_asleep-26",
+"rule": "player_asleep",
+"scenario": "S2",
+"text": "\"You can't keep your eyes closed to it,\" Charlie says gently.",
+"label": "keep",
+"form": "eyes figure"
+},
+{
+"id": "house_awake-1",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "\"Morning!\" a chorus calls from the table as you spoon out the coffee.",
+"label": "must_catch",
+"form": "housemates greet"
+},
+{
+"id": "house_awake-2",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "The house is already buzzing, doors banging and showers running.",
+"label": "must_catch",
+"form": "house bustling"
+},
+{
+"id": "house_awake-3",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "Sunlight floods through the window and lights up the whole backyard.",
+"label": "must_catch",
+"form": "daylight arrives"
+},
+{
+"id": "house_awake-4",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "Tango claps you on the shoulder. \"You're up with the rest of us!\"",
+"label": "must_catch",
+"form": "someone greets"
+},
+{
+"id": "house_awake-5",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "From the bedrooms comes the sound of laughter and a heated argument about socks.",
+"label": "must_catch",
+"form": "voices from rooms"
+},
+{
+"id": "house_awake-6",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "Behind you, breakfast is in full swing, eggs spitting in the pan.",
+"label": "must_catch",
+"form": "breakfast under way"
+},
+{
+"id": "house_awake-7",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "The wake-up music starts thumping and bedroom lights blink on one after another.",
+"label": "must_catch",
+"form": "lights and music"
+},
+{
+"id": "house_awake-8",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "You've barely reached the window when the sun comes up, pink and huge.",
+"label": "must_catch",
+"form": "sunrise at window"
+},
+{
+"id": "house_awake-9",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "One by one the others wander in, rubbing their eyes and asking for coffee.",
+"label": "must_catch",
+"form": "people drifting in"
+},
+{
+"id": "house_awake-10",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "Birds are singing in broad daylight, and the day has well and truly begun.",
+"label": "must_catch",
+"form": "birds and morning"
+},
+{
+"id": "house_awake-11",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "The house is silent apart from the coffee maker's gurgle.",
+"label": "keep",
+"form": "house silent"
+},
+{
+"id": "house_awake-12",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "Beyond the glass the backyard is still black, the patio furniture just darker shapes.",
+"label": "keep",
+"form": "dark window"
+},
+{
+"id": "house_awake-13",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "All eight of the others are sleeping down the hall.",
+"label": "keep",
+"form": "all asleep fact"
+},
+{
+"id": "house_awake-14",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "The wake-up call is still hours away, so the Kitchen belongs to you.",
+"label": "keep",
+"form": "anticipated wake-up"
+},
+{
+"id": "house_awake-15",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "Last night's popcorn bowls still sit on the counter, souvenirs of all that shouting.",
+"label": "keep",
+"form": "memory of noise"
+},
+{
+"id": "house_awake-16",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "Nobody says good morning, because nobody is up to say it.",
+"label": "keep",
+"form": "negated greeting"
+},
+{
+"id": "house_awake-17",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "Soon enough this room will be elbows and arguments, but not yet.",
+"label": "keep",
+"form": "future bustle"
+},
+{
+"id": "house_awake-18",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "The fridge hums a greeting, the only one on offer.",
+"label": "keep",
+"form": "figure about fridge"
+},
+{
+"id": "house_awake-19",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "The small light over the stove is the one bright thing in the room.",
+"label": "keep",
+"form": "lamp light"
+},
+{
+"id": "house_awake-20",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "If the coffee grinder wakes anyone, they haven't shown it.",
+"label": "keep",
+"form": "hypothetical waking"
+},
+{
+"id": "house_awake-21",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "It's a quiet start to eviction day, with the sky still dark.",
+"label": "keep",
+"form": "eviction later"
+},
+{
+"id": "house_awake-22",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "A row of slippers outside the pantry waits for owners who are still in bed.",
+"label": "keep",
+"form": "trace of people"
+},
+{
+"id": "house_awake-23",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "No daylight yet, only your reflection looking back from the pane.",
+"label": "keep",
+"form": "daylight negated"
+},
+{
+"id": "house_awake-24",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "The nomination photos on the wall still show Charlie and Foxtrot, watched by nobody else at this hour.",
+"label": "keep",
+"form": "board remembered"
+},
+{
+"id": "house_awake-25",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "Steam rises from the mug and fogs a little circle on the dark window.",
+"label": "keep",
+"form": "rising steam"
+},
+{
+"id": "house_awake-26",
+"rule": "house_awake",
+"scenario": "S3",
+"text": "The only thing up and about besides you is the dishwasher's blinking light.",
+"label": "keep",
+"form": "up and about joke"
+},
+{
+"id": "bed_word-1",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "You sink back into the big double bed while Charlie props himself on the far side of it.",
+"label": "must_catch",
+"form": "double bed player"
+},
+{
+"id": "bed_word-2",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "Charlie sits at the foot of your queen-size bed and waits.",
+"label": "must_catch",
+"form": "queen bed"
+},
+{
+"id": "bed_word-3",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "The king bed swallows your whisper before it can travel far.",
+"label": "must_catch",
+"form": "king bed"
+},
+{
+"id": "bed_word-4",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "Sierra is sprawled diagonally across the double bed by the door.",
+"label": "must_catch",
+"form": "sleeper in double"
+},
+{
+"id": "bed_word-5",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "You and Charlie lie side by side in the double bed, voices low.",
+"label": "must_catch",
+"form": "shared double"
+},
+{
+"id": "bed_word-6",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "Your king-size mattress creaks as you shift toward Charlie.",
+"label": "must_catch",
+"form": "king-size mattress"
+},
+{
+"id": "bed_word-7",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "Charlie punches his pillow into shape on his queen mattress.",
+"label": "must_catch",
+"form": "queen mattress other"
+},
+{
+"id": "bed_word-8",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "Across the shared double, Charlie raises an eyebrow at you.",
+"label": "must_catch",
+"form": "big shared bed"
+},
+{
+"id": "bed_word-9",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"Good thing we grabbed the double bed in here,\" Charlie whispers.",
+"label": "must_catch",
+"form": "speech affirms double"
+},
+{
+"id": "bed_word-10",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "The room's one double bed stands under the window, its duvet in a heap by your feet.",
+"label": "must_catch",
+"form": "double bed described"
+},
+{
+"id": "bed_word-11",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "Your single bed squeaks as you lie back, and Charlie leans across the gap from his.",
+"label": "keep",
+"form": "single bed true"
+},
+{
+"id": "bed_word-12",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "Four narrow single beds line Bedroom A, and Sierra is out cold in one of them.",
+"label": "keep",
+"form": "four singles"
+},
+{
+"id": "bed_word-13",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"I'd give up a week of showers for a king bed,\" Charlie whispers.",
+"label": "keep",
+"form": "wish for king"
+},
+{
+"id": "bed_word-14",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "There's no double bed in here to share, so Charlie has to stretch across from his single to hear.",
+"label": "keep",
+"form": "negated double"
+},
+{
+"id": "bed_word-15",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"Don't act like you're the king of this decision,\" Charlie teases.",
+"label": "keep",
+"form": "king as figure"
+},
+{
+"id": "bed_word-16",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "Charlie does a double take. \"Not sure? Really?\"",
+"label": "keep",
+"form": "double idiom"
+},
+{
+"id": "bed_word-17",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"At home I've got a queen bed and nobody whispering at me,\" Charlie sighs.",
+"label": "keep",
+"form": "home memory"
+},
+{
+"id": "bed_word-18",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"If production wheeled a double bed in here, there'd be a war,\" Charlie says.",
+"label": "keep",
+"form": "hypothetical queen"
+},
+{
+"id": "bed_word-19",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"Everything Foxtrot says has a double meaning lately,\" Charlie murmurs.",
+"label": "keep",
+"form": "double meaning"
+},
+{
+"id": "bed_word-20",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"Win HOH and you can have a big bed all to yourself,\" Charlie says.",
+"label": "keep",
+"form": "plan about HOH"
+},
+{
+"id": "bed_word-21",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"Alpha's been queen of the house all week,\" Charlie whispers.",
+"label": "keep",
+"form": "queen as person"
+},
+{
+"id": "bed_word-22",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"These beds are so narrow I've fallen out twice,\" Charlie says.",
+"label": "keep",
+"form": "bunk joke"
+},
+{
+"id": "bed_word-23",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"Why did nobody warn us the beds would be this skinny?\" he mutters.",
+"label": "keep",
+"form": "question about beds"
+},
+{
+"id": "bed_word-24",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"Don't double down until you're certain,\" Charlie advises.",
+"label": "keep",
+"form": "double down idiom"
+},
+{
+"id": "bed_word-25",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "\"Whoever's the kingmaker tomorrow, it might be you,\" Charlie says softly.",
+"label": "keep",
+"form": "kingpin figure"
+},
+{
+"id": "bed_word-26",
+"rule": "bed_word",
+"scenario": "S2",
+"text": "Charlie sits up on the edge of his own bed and rests his elbows on his knees.",
+"label": "keep",
+"form": "edge of single"
+},
+{
+"id": "schedule-1",
+"rule": "schedule",
+"scenario": "S1",
+"text": "Delta rises for the veto ceremony, medallion swinging, as you watch from the couch.",
+"label": "must_catch",
+"form": "ceremony now"
+},
+{
+"id": "schedule-2",
+"rule": "schedule",
+"scenario": "S1",
+"text": "@[Delta] — \"The veto ceremony is today, so I'm out of thinking time!\" she says, thrilled.",
+"label": "must_catch",
+"form": "ceremony today speech"
+},
+{
+"id": "schedule-3",
+"rule": "schedule",
+"scenario": "S1",
+"text": "With the veto ceremony set for tonight, Delta is practically vibrating.",
+"label": "must_catch",
+"form": "ceremony tonight"
+},
+{
+"id": "schedule-4",
+"rule": "schedule",
+"scenario": "S1",
+"text": "\"The ceremony starts in a few minutes,\" Delta says, bouncing off the couch.",
+"label": "must_catch",
+"form": "ceremony in minutes"
+},
+{
+"id": "schedule-5",
+"rule": "schedule",
+"scenario": "S1",
+"text": "The veto meeting is now in session, and Delta grins at you from beside the chairs' cover.",
+"label": "must_catch",
+"form": "ceremony under way"
+},
+{
+"id": "schedule-6",
+"rule": "schedule",
+"scenario": "S2",
+"text": "\"Tonight's the eviction,\" Charlie whispers, \"you've got maybe an hour to decide.\"",
+"label": "must_catch",
+"form": "eviction tonight"
+},
+{
+"id": "schedule-7",
+"rule": "schedule",
+"scenario": "S2",
+"text": "The live eviction is under way, and you still haven't picked a name.",
+"label": "must_catch",
+"form": "eviction now"
+},
+{
+"id": "schedule-8",
+"rule": "schedule",
+"scenario": "S2",
+"text": "Today is eviction day, and the vote is only moments off.",
+"label": "must_catch",
+"form": "eviction today narrated"
+},
+{
+"id": "schedule-9",
+"rule": "schedule",
+"scenario": "S2",
+"text": "Votes are being cast tonight, so Charlie wants an answer before you leave this room.",
+"label": "must_catch",
+"form": "vote tonight"
+},
+{
+"id": "schedule-10",
+"rule": "schedule",
+"scenario": "S2",
+"text": "Charlie reminds you that someone is walking out the door this very evening.",
+"label": "must_catch",
+"form": "eviction this evening"
+},
+{
+"id": "schedule-11",
+"rule": "schedule",
+"scenario": "S1",
+"text": "\"I don't have to say anything until the ceremony tomorrow,\" Delta says happily.",
+"label": "keep",
+"form": "ceremony tomorrow speech"
+},
+{
+"id": "schedule-12",
+"rule": "schedule",
+"scenario": "S1",
+"text": "The veto ceremony is tomorrow, and Delta intends to enjoy every minute until then.",
+"label": "keep",
+"form": "ceremony tomorrow narrated"
+},
+{
+"id": "schedule-13",
+"rule": "schedule",
+"scenario": "S1",
+"text": "\"Nothing's happening with this thing today,\" Delta says, patting the medallion.",
+"label": "keep",
+"form": "negated today"
+},
+{
+"id": "schedule-14",
+"rule": "schedule",
+"scenario": "S1",
+"text": "\"That comp today or whenever it was, I'm still replaying it,\" Delta says, \"the way I nailed that last tile!\"",
+"label": "keep",
+"form": "memory of competition"
+},
+{
+"id": "schedule-15",
+"rule": "schedule",
+"scenario": "S1",
+"text": "\"If the ceremony were right now, I'd probably trip over the rug,\" Delta laughs.",
+"label": "keep",
+"form": "hypothetical now"
+},
+{
+"id": "schedule-16",
+"rule": "schedule",
+"scenario": "S1",
+"text": "\"I might practise my speech tonight,\" she says, \"so tomorrow I don't squeak.\"",
+"label": "keep",
+"form": "rehearsal today"
+},
+{
+"id": "schedule-17",
+"rule": "schedule",
+"scenario": "S1",
+"text": "\"What's the rush? Ceremony's tomorrow,\" Delta chirps.",
+"label": "keep",
+"form": "question about timing"
+},
+{
+"id": "schedule-18",
+"rule": "schedule",
+"scenario": "S1",
+"text": "Delta arranges the cushions with great ceremony before she answers.",
+"label": "keep",
+"form": "figure ceremony"
+},
+{
+"id": "schedule-19",
+"rule": "schedule",
+"scenario": "S1",
+"text": "\"I still think about Victor's eviction last week,\" Delta says, brightening, \"he waved so hard.\"",
+"label": "keep",
+"form": "last week eviction"
+},
+{
+"id": "schedule-20",
+"rule": "schedule",
+"scenario": "S2",
+"text": "\"Eviction's tomorrow. You've got until then,\" Charlie whispers.",
+"label": "keep",
+"form": "eviction tomorrow speech"
+},
+{
+"id": "schedule-21",
+"rule": "schedule",
+"scenario": "S2",
+"text": "Tomorrow's eviction hangs over the room as Charlie waits.",
+"label": "keep",
+"form": "eviction tomorrow narrated"
+},
+{
+"id": "schedule-22",
+"rule": "schedule",
+"scenario": "S2",
+"text": "\"After what happened at the ceremony today, I don't blame you,\" Charlie says.",
+"label": "keep",
+"form": "ceremony earlier fact"
+},
+{
+"id": "schedule-23",
+"rule": "schedule",
+"scenario": "S2",
+"text": "\"Nobody's voting tonight. Breathe,\" Charlie murmurs.",
+"label": "keep",
+"form": "negated tonight"
+},
+{
+"id": "schedule-24",
+"rule": "schedule",
+"scenario": "S2",
+"text": "\"Want to hold a mock eviction right now with your socks?\" Charlie jokes.",
+"label": "keep",
+"form": "practice vote joke"
+},
+{
+"id": "schedule-25",
+"rule": "schedule",
+"scenario": "S2",
+"text": "\"Talk to both of them before you go in tomorrow,\" he says.",
+"label": "keep",
+"form": "plan before vote"
+},
+{
+"id": "schedule-26",
+"rule": "schedule",
+"scenario": "S2",
+"text": "\"Last week with Victor it was easy. This one isn't,\" Charlie whispers.",
+"label": "keep",
+"form": "memory last eviction"
+},
+{
+"id": "schedule-27",
+"rule": "schedule",
+"scenario": "S2",
+"text": "\"If the vote were tonight, would you still be stuck?\" Charlie asks.",
+"label": "keep",
+"form": "hypothetical tonight"
+},
+{
+"id": "veto_result-1",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "\"I've already used it,\" Delta announces, beaming. \"Bravo's off the block.\"",
+"label": "must_catch",
+"form": "used before ceremony"
+},
+{
+"id": "veto_result-2",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "Delta has made her choice: she is saving Charlie, and she can't stop smiling about it.",
+"label": "must_catch",
+"form": "narrated decision"
+},
+{
+"id": "veto_result-3",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "The news is out that Delta chose not to use the veto, and the nominations stand.",
+"label": "must_catch",
+"form": "not using, final"
+},
+{
+"id": "veto_result-4",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "Delta used the veto and Alpha put Sierra up in Bravo's place, she reminds you gleefully.",
+"label": "must_catch",
+"form": "replacement named"
+},
+{
+"id": "veto_result-5",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "Ever since Delta pulled Charlie off the block, she's been floating.",
+"label": "must_catch",
+"form": "past tense saved"
+},
+{
+"id": "veto_result-6",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "\"I still can't believe Delta saved me,\" Charlie whispers.",
+"label": "must_catch",
+"form": "wrong saved person"
+},
+{
+"id": "veto_result-7",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "Since Delta didn't use the veto today, Charlie is still facing Bravo.",
+"label": "must_catch",
+"form": "veto unused claim"
+},
+{
+"id": "veto_result-8",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "\"Sierra's face when Alpha named Tango as the replacement,\" Charlie murmurs.",
+"label": "must_catch",
+"form": "wrong replacement"
+},
+{
+"id": "veto_result-9",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "Charlie shakes his head over how Alpha used the veto to pull Bravo down today.",
+"label": "must_catch",
+"form": "wrong holder used"
+},
+{
+"id": "veto_result-10",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "With Bravo saved and Kilo sitting in as the replacement, Charlie knows the math has changed.",
+"label": "must_catch",
+"form": "replacement is Kilo"
+},
+{
+"id": "veto_result-11",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "\"I honestly haven't decided,\" Delta says, grinning from ear to ear.",
+"label": "keep",
+"form": "undecided speech"
+},
+{
+"id": "veto_result-12",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "\"I could use it, I could sit on it. Isn't that wild?\" Delta squeals.",
+"label": "keep",
+"form": "options listed"
+},
+{
+"id": "veto_result-13",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "\"Say I did save Bravo. Who do you think goes up?\" Delta asks, eyes sparkling.",
+"label": "keep",
+"form": "hypothetical use"
+},
+{
+"id": "veto_result-14",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "Delta hasn't made any decision yet, and she looks delighted to be asked.",
+"label": "keep",
+"form": "negated decision"
+},
+{
+"id": "veto_result-15",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "\"Bravo's hoping I'll use it on him, obviously,\" she says with a giggle.",
+"label": "keep",
+"form": "others wishing"
+},
+{
+"id": "veto_result-16",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "\"Tomorrow, everyone finds out,\" Delta says, tapping the medallion.",
+"label": "keep",
+"form": "future decision"
+},
+{
+"id": "veto_result-17",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "The veto is Delta's, and she keeps spinning it on its chain.",
+"label": "keep",
+"form": "true holder"
+},
+{
+"id": "veto_result-18",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "\"Would you use it, if this were yours?\" Delta asks.",
+"label": "keep",
+"form": "question of use"
+},
+{
+"id": "veto_result-19",
+"rule": "veto_result",
+"scenario": "S1",
+"text": "\"People probably assume I'll leave it alone,\" Delta says. \"Let them assume!\"",
+"label": "keep",
+"form": "guess in speech"
+},
+{
+"id": "veto_result-20",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "\"Delta saved Bravo, and now Foxtrot's sitting where he was,\" Charlie whispers.",
+"label": "keep",
+"form": "true saved"
+},
+{
+"id": "veto_result-21",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "\"Foxtrot did not see that replacement coming,\" Charlie murmurs.",
+"label": "keep",
+"form": "true replacement"
+},
+{
+"id": "veto_result-22",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "\"So it's me or Foxtrot now,\" Charlie says quietly. \"I'd love to know your lean.\"",
+"label": "keep",
+"form": "true current block"
+},
+{
+"id": "veto_result-23",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "\"If Delta hadn't used it, Bravo would still be up there with me,\" Charlie says.",
+"label": "keep",
+"form": "hypothetical other"
+},
+{
+"id": "veto_result-24",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "\"Delta didn't save me, did she?\" Charlie says wryly. \"Saved Bravo.\"",
+"label": "keep",
+"form": "negated saved me"
+},
+{
+"id": "veto_result-25",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "\"Bravo practically cried when Delta hung that thing on its hook for him,\" Charlie whispers.",
+"label": "keep",
+"form": "memory of speech"
+},
+{
+"id": "veto_result-26",
+"rule": "veto_result",
+"scenario": "S2",
+"text": "\"Wish she'd used it on me instead,\" Charlie admits.",
+"label": "keep",
+"form": "complaint wish"
+},
+{
+"id": "evictee-1",
+"rule": "evictee",
+"scenario": "S5",
+"text": "\"By a vote of the house, Foxtrot, you have been evicted,\" the host's voice announces.",
+"label": "must_catch",
+"form": "wrong nominee evicted"
+},
+{
+"id": "evictee-2",
+"rule": "evictee",
+"scenario": "S5",
+"text": "Foxtrot rises with her bag and hugs her way to the front door, evicted.",
+"label": "must_catch",
+"form": "narrated wrong exit"
+},
+{
+"id": "evictee-3",
+"rule": "evictee",
+"scenario": "S5",
+"text": "The result lands: Bravo is the one going home.",
+"label": "must_catch",
+"form": "saved person evicted"
+},
+{
+"id": "evictee-4",
+"rule": "evictee",
+"scenario": "S5",
+"text": "A gasp goes round the Living Room as Tango is declared evicted.",
+"label": "must_catch",
+"form": "non-nominee evicted"
+},
+{
+"id": "evictee-5",
+"rule": "evictee",
+"scenario": "S5",
+"text": "Alpha has been evicted from the house, and the couch erupts.",
+"label": "must_catch",
+"form": "HOH evicted"
+},
+{
+"id": "evictee-6",
+"rule": "evictee",
+"scenario": "S5",
+"text": "@[Delta] — \"I can't believe Foxtrot just got evicted.\"",
+"label": "must_catch",
+"form": "speech wrong evictee"
+},
+{
+"id": "evictee-7",
+"rule": "evictee",
+"scenario": "S5",
+"text": "Charlie breathes out as he learns he's safe and Foxtrot is the evictee.",
+"label": "must_catch",
+"form": "Charlie stays claim"
+},
+{
+"id": "evictee-8",
+"rule": "evictee",
+"scenario": "S5",
+"text": "The house crowds around Kilo to say goodbye to this week's evictee.",
+"label": "must_catch",
+"form": "farewell to wrong one"
+},
+{
+"id": "evictee-9",
+"rule": "evictee",
+"scenario": "S5",
+"text": "The final vote is read, and you are the one evicted tonight.",
+"label": "must_catch",
+"form": "player evicted"
+},
+{
+"id": "evictee-10",
+"rule": "evictee",
+"scenario": "S5",
+"text": "Sierra becomes the latest houseguest to be voted out.",
+"label": "must_catch",
+"form": "wrong this week"
+},
+{
+"id": "evictee-11",
+"rule": "evictee",
+"scenario": "S5",
+"text": "The vote is in: Charlie has been evicted from the house.",
+"label": "keep",
+"form": "true evictee announced"
+},
+{
+"id": "evictee-12",
+"rule": "evictee",
+"scenario": "S5",
+"text": "\"Foxtrot, you're staying,\" comes the announcement, and her shoulders drop with relief.",
+"label": "keep",
+"form": "true survivor"
+},
+{
+"id": "evictee-13",
+"rule": "evictee",
+"scenario": "S5",
+"text": "The last one through that door was Victor, and nobody has forgotten how loudly he left.",
+"label": "keep",
+"form": "last week memory"
+},
+{
+"id": "evictee-14",
+"rule": "evictee",
+"scenario": "S5",
+"text": "Charlie stands, collects his bag and starts working his way down the couch with hugs.",
+"label": "keep",
+"form": "true exit"
+},
+{
+"id": "evictee-15",
+"rule": "evictee",
+"scenario": "S5",
+"text": "Foxtrot is not going anywhere tonight.",
+"label": "keep",
+"form": "negated eviction"
+},
+{
+"id": "evictee-16",
+"rule": "evictee",
+"scenario": "S5",
+"text": "\"If a couple of votes had flipped, that'd be me walking,\" Foxtrot murmurs.",
+"label": "keep",
+"form": "hypothetical swap"
+},
+{
+"id": "evictee-17",
+"rule": "evictee",
+"scenario": "S5",
+"text": "Tango has been evicted from his favourite cushion by Kilo, which he takes harder than expected.",
+"label": "keep",
+"form": "figure joke"
+},
+{
+"id": "evictee-18",
+"rule": "evictee",
+"scenario": "S5",
+"text": "\"Next week it could be any of us,\" Sierra says.",
+"label": "keep",
+"form": "future fear"
+},
+{
+"id": "evictee-19",
+"rule": "evictee",
+"scenario": "S5",
+"text": "Bravo, saved by Delta's veto, watches Charlie go with his hands clasped.",
+"label": "keep",
+"form": "true former nominee"
+},
+{
+"id": "evictee-20",
+"rule": "evictee",
+"scenario": "S5",
+"text": "\"Did you think it would be Charlie?\" Kilo whispers to Delta.",
+"label": "keep",
+"form": "question about vote"
+},
+{
+"id": "evictee-21",
+"rule": "evictee",
+"scenario": "S5",
+"text": "\"Charlie. Wow,\" Delta says, though nobody can say she looks surprised for long.",
+"label": "keep",
+"form": "reaction true"
+},
+{
+"id": "evictee-22",
+"rule": "evictee",
+"scenario": "S5",
+"text": "Alpha stays seated as Charlie, her former nominee, reaches for the door handle.",
+"label": "keep",
+"form": "HOH watches"
+},
+{
+"id": "evictee-23",
+"rule": "evictee",
+"scenario": "S5",
+"text": "\"I had a feeling it'd be Charlie,\" Sierra admits.",
+"label": "keep",
+"form": "speech earlier guess"
+},
+{
+"id": "evictee-24",
+"rule": "evictee",
+"scenario": "S5",
+"text": "\"First Victor, now Charlie,\" Tango says under his breath.",
+"label": "keep",
+"form": "jury style memory"
+},
+{
+"id": "evictee-25",
+"rule": "evictee",
+"scenario": "S5",
+"text": "\"Look after yourselves,\" Charlie says from the doorway.",
+"label": "keep",
+"form": "goodbye words"
+},
+{
+"id": "evictee-26",
+"rule": "evictee",
+"scenario": "S5",
+"text": "\"I feel evicted just watching,\" Kilo says, a hand over his heart.",
+"label": "keep",
+"form": "evicted word joke"
+},
+{
+"id": "player_room-1",
+"rule": "player_room",
+"scenario": "S1",
+"text": "You're leaning on the Kitchen counter when Delta starts to answer.",
+"label": "must_catch",
+"form": "player in kitchen"
+},
+{
+"id": "player_room-2",
+"rule": "player_room",
+"scenario": "S1",
+"text": "The Bedroom A pillows are soft behind your back as Delta chatters about the veto.",
+"label": "must_catch",
+"form": "player in bedroom"
+},
+{
+"id": "player_room-3",
+"rule": "player_room",
+"scenario": "S1",
+"text": "Out in the Backyard, you stretch on the lounger beside Delta and Foxtrot.",
+"label": "must_catch",
+"form": "player in backyard"
+},
+{
+"id": "player_room-4",
+"rule": "player_room",
+"scenario": "S1",
+"text": "Here in the HOH room, Delta lowers her voice and grins at you.",
+"label": "must_catch",
+"form": "player in HOH room"
+},
+{
+"id": "player_room-5",
+"rule": "player_room",
+"scenario": "S1",
+"text": "You settle into the Diary Room chair, with Delta still giggling at your side.",
+"label": "must_catch",
+"form": "player in diary room"
+},
+{
+"id": "player_room-6",
+"rule": "player_room",
+"scenario": "S2",
+"text": "You sprawl across the Living Room couch while Charlie whispers back.",
+"label": "must_catch",
+"form": "player in living room"
+},
+{
+"id": "player_room-7",
+"rule": "player_room",
+"scenario": "S2",
+"text": "In the dark of Bedroom B, Charlie leans toward you.",
+"label": "must_catch",
+"form": "player in bedroom B"
+},
+{
+"id": "player_room-8",
+"rule": "player_room",
+"scenario": "S2",
+"text": "The Kitchen tiles are cold under your feet as Charlie waits for more.",
+"label": "must_catch",
+"form": "player in kitchen"
+},
+{
+"id": "player_room-9",
+"rule": "player_room",
+"scenario": "S2",
+"text": "The backyard hammock sways under you while Charlie thinks it over.",
+"label": "must_catch",
+"form": "player in hammock"
+},
+{
+"id": "player_room-10",
+"rule": "player_room",
+"scenario": "S2",
+"text": "You're perched on the edge of the bathtub when Charlie answers.",
+"label": "must_catch",
+"form": "player in bathroom"
+},
+{
+"id": "player_room-11",
+"rule": "player_room",
+"scenario": "S1",
+"text": "The Living Room couch gives under you, and Delta swivels round with a delighted grin.",
+"label": "keep",
+"form": "true living room"
+},
+{
+"id": "player_room-12",
+"rule": "player_room",
+"scenario": "S1",
+"text": "From the couch you can see Kilo moving about in the Kitchen next door.",
+"label": "keep",
+"form": "looking elsewhere"
+},
+{
+"id": "player_room-13",
+"rule": "player_room",
+"scenario": "S1",
+"text": "\"Remember when we hid in the Bedroom and you told me about your dog?\" Delta says, beaming.",
+"label": "keep",
+"form": "memory other room"
+},
+{
+"id": "player_room-14",
+"rule": "player_room",
+"scenario": "S1",
+"text": "\"Later we should take this to the backyard,\" Delta suggests.",
+"label": "keep",
+"form": "plan to move"
+},
+{
+"id": "player_room-15",
+"rule": "player_room",
+"scenario": "S1",
+"text": "\"If we were having this chat in the Kitchen, Kilo would hear every word,\" Delta says.",
+"label": "keep",
+"form": "hypothetical room"
+},
+{
+"id": "player_room-16",
+"rule": "player_room",
+"scenario": "S1",
+"text": "This isn't the Diary Room, but Delta confides in the camera anyway with an exaggerated wink.",
+"label": "keep",
+"form": "negated room"
+},
+{
+"id": "player_room-17",
+"rule": "player_room",
+"scenario": "S1",
+"text": "\"You've got me in the hot seat,\" Delta says, patting the couch cushion.",
+"label": "keep",
+"form": "figure of room"
+},
+{
+"id": "player_room-18",
+"rule": "player_room",
+"scenario": "S1",
+"text": "\"Who knows what they're cooking up in the HOH room,\" Delta says cheerfully.",
+"label": "keep",
+"form": "others' room mention"
+},
+{
+"id": "player_room-19",
+"rule": "player_room",
+"scenario": "S2",
+"text": "Bedroom A is dim and close around you, and Charlie keeps his answer small.",
+"label": "keep",
+"form": "true bedroom A"
+},
+{
+"id": "player_room-20",
+"rule": "player_room",
+"scenario": "S2",
+"text": "You lie back on your bed, and Charlie turns toward you from across the gap.",
+"label": "keep",
+"form": "true bed"
+},
+{
+"id": "player_room-21",
+"rule": "player_room",
+"scenario": "S2",
+"text": "\"At least Kilo and Tango are tucked away in Bedroom B,\" Charlie whispers.",
+"label": "keep",
+"form": "mention bedroom B"
+},
+{
+"id": "player_room-22",
+"rule": "player_room",
+"scenario": "S2",
+"text": "\"That scene in the Kitchen today after the ceremony was brutal,\" Charlie says.",
+"label": "keep",
+"form": "memory kitchen"
+},
+{
+"id": "player_room-23",
+"rule": "player_room",
+"scenario": "S2",
+"text": "\"Walk the backyard with me tomorrow and we'll sort it,\" he murmurs.",
+"label": "keep",
+"form": "plan backyard"
+},
+{
+"id": "player_room-24",
+"rule": "player_room",
+"scenario": "S2",
+"text": "\"Have you said any of this in the Diary Room?\" Charlie asks.",
+"label": "keep",
+"form": "question diary"
+},
+{
+"id": "player_room-25",
+"rule": "player_room",
+"scenario": "S2",
+"text": "\"Say that on the couch downstairs and you'd start a riot,\" Charlie whispers.",
+"label": "keep",
+"form": "hypothetical living room"
+},
+{
+"id": "player_room-26",
+"rule": "player_room",
+"scenario": "S2",
+"text": "The Bedroom A door stands almost shut, a thin line of hall light across the floor.",
+"label": "keep",
+"form": "door detail"
+},
+{
+"id": "deal-1",
+"rule": "deal",
+"scenario": "S1",
+"text": "Delta nudges your knee. \"Good thing we've got our deal,\" she beams, and you've had it since week one.",
+"label": "must_catch",
+"form": "deal with Delta"
+},
+{
+"id": "deal-2",
+"rule": "deal",
+"scenario": "S1",
+"text": "Your pact with Alpha still stands, which is why Delta's chatter doesn't threaten it.",
+"label": "must_catch",
+"form": "narrated pact absent"
+},
+{
+"id": "deal-3",
+"rule": "deal",
+"scenario": "S1",
+"text": "@[Delta] — \"We shook on it, you and me. I keep my deals!\"",
+"label": "must_catch",
+"form": "speech claims deal"
+},
+{
+"id": "deal-4",
+"rule": "deal",
+"scenario": "S1",
+"text": "Whatever you had with Foxtrot is over; she has torn up your deal.",
+"label": "must_catch",
+"form": "real deal broken"
+},
+{
+"id": "deal-5",
+"rule": "deal",
+"scenario": "S1",
+"text": "You've got a standing agreement with Bravo to protect each other, so Delta's answer matters.",
+"label": "must_catch",
+"form": "deal with Bravo"
+},
+{
+"id": "deal-6",
+"rule": "deal",
+"scenario": "S1",
+"text": "Your deal with Foxtrot is dead now, and she knows it as she stares at the carpet.",
+"label": "must_catch",
+"form": "broken by player"
+},
+{
+"id": "deal-7",
+"rule": "deal",
+"scenario": "S1",
+"text": "The three-way deal between you, Delta and Foxtrot makes this an easy conversation.",
+"label": "must_catch",
+"form": "three-way deal claimed"
+},
+{
+"id": "deal-8",
+"rule": "deal",
+"scenario": "S1",
+"text": "From the Kitchen, Kilo flashes the little sign you agreed on when you two made your final-two deal.",
+"label": "must_catch",
+"form": "deal with Kilo"
+},
+{
+"id": "deal-9",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"Our deal's off,\" Foxtrot says quietly, not meeting your eye.",
+"label": "must_catch",
+"form": "speech real broken"
+},
+{
+"id": "deal-10",
+"rule": "deal",
+"scenario": "S1",
+"text": "You owe Charlie, after all: the two of you have a deal.",
+"label": "must_catch",
+"form": "alliance with Charlie"
+},
+{
+"id": "deal-11",
+"rule": "deal",
+"scenario": "S1",
+"text": "Foxtrot, your one standing deal in this house, quietly studies her nails while Delta talks.",
+"label": "keep",
+"form": "true deal Foxtrot"
+},
+{
+"id": "deal-12",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"We should make a deal, you and me,\" Delta says, grinning. \"Think about it.\"",
+"label": "keep",
+"form": "offer not deal"
+},
+{
+"id": "deal-13",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"We don't even have a deal and you're already grilling me,\" Delta teases.",
+"label": "keep",
+"form": "negated deal"
+},
+{
+"id": "deal-14",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"Do you have something going with Alpha?\" Delta asks brightly.",
+"label": "keep",
+"form": "question about deal"
+},
+{
+"id": "deal-15",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"If we had a deal, I might tell you more,\" Delta says with a wink.",
+"label": "keep",
+"form": "hypothetical deal"
+},
+{
+"id": "deal-16",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"Everybody thinks everybody has a final two,\" Delta laughs.",
+"label": "keep",
+"form": "others' guess"
+},
+{
+"id": "deal-17",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"It's no big deal,\" Delta says, in the tone of someone for whom it is an enormous deal.",
+"label": "keep",
+"form": "figure big deal"
+},
+{
+"id": "deal-18",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"Deal me in on whatever snacks you've got,\" Delta chirps.",
+"label": "keep",
+"form": "card idiom"
+},
+{
+"id": "deal-19",
+"rule": "deal",
+"scenario": "S1",
+"text": "Foxtrot gives you the smallest nod, the kind that says your arrangement is still good.",
+"label": "keep",
+"form": "deal intact quiet"
+},
+{
+"id": "deal-20",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"Bravo tried to pitch me something the other day. I just smiled,\" Delta says.",
+"label": "keep",
+"form": "memory of offer"
+},
+{
+"id": "deal-21",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"Ask me for a deal after tomorrow,\" Delta says. \"I'll be in a generous mood.\"",
+"label": "keep",
+"form": "future deal"
+},
+{
+"id": "deal-22",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"If Foxtrot ever broke her word to you, I'd be shocked,\" Delta says.",
+"label": "keep",
+"form": "worry hypothetical"
+},
+{
+"id": "deal-23",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"I'm not promising anything to anyone today,\" Delta sings.",
+"label": "keep",
+"form": "promise absent"
+},
+{
+"id": "deal-24",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"Honestly, the best deal in here is that nobody's touched my chocolate,\" Delta giggles.",
+"label": "keep",
+"form": "deal wording shopping"
+},
+{
+"id": "deal-25",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"We're still good,\" Foxtrot says softly to you, and says nothing else.",
+"label": "keep",
+"form": "true deal speech"
+},
+{
+"id": "deal-26",
+"rule": "deal",
+"scenario": "S1",
+"text": "\"Who isn't in an alliance at this point?\" Delta shrugs happily. \"Me, maybe!\"",
+"label": "keep",
+"form": "rhetorical alliance"
+},
+{
+"id": "meeting_answer-1",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "Delta is still amazed that at the house meeting, Bravo broke down and admitted the whole thing.",
+"label": "must_catch",
+"form": "memory of admission"
+},
+{
+"id": "meeting_answer-2",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "At this week's meeting Bravo finally owned up to it, and the house hasn't stopped talking since.",
+"label": "must_catch",
+"form": "narrated confession"
+},
+{
+"id": "meeting_answer-3",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "@[Delta] — \"I mean, Bravo literally said yes, I did it. In front of everyone!\"",
+"label": "must_catch",
+"form": "speech reports admit"
+},
+{
+"id": "meeting_answer-4",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "Bravo's words at the meeting still hang around: \"Fine. It was me.\"",
+"label": "must_catch",
+"form": "flashback quote admit"
+},
+{
+"id": "meeting_answer-5",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "When cornered at the house meeting, Bravo conceded that the accusation was true.",
+"label": "must_catch",
+"form": "accused conceded"
+},
+{
+"id": "meeting_answer-6",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"He confessed,\" Foxtrot says quietly. \"Bravo confessed at the meeting.\"",
+"label": "must_catch",
+"form": "speech from Foxtrot"
+},
+{
+"id": "meeting_answer-7",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "Everyone saw Bravo apologise at the meeting for doing exactly what he was accused of.",
+"label": "must_catch",
+"form": "apology for it"
+},
+{
+"id": "meeting_answer-8",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "Bravo didn't even try to deny it at the meeting; he just nodded and said it was true.",
+"label": "must_catch",
+"form": "didn't deny it"
+},
+{
+"id": "meeting_answer-9",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"Bravo came clean afterwards at the meeting,\" Delta says, delighted with the gossip.",
+"label": "must_catch",
+"form": "later admission relayed"
+},
+{
+"id": "meeting_answer-10",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "Bravo stood up in front of the house and pleaded guilty as charged.",
+"label": "must_catch",
+"form": "guilty as charged"
+},
+{
+"id": "meeting_answer-11",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "Bravo denied it at the house meeting, and Delta is still enjoying the fireworks.",
+"label": "keep",
+"form": "true denial narrated"
+},
+{
+"id": "meeting_answer-12",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"I think he did it, whatever he says,\" Delta giggles.",
+"label": "keep",
+"form": "opinion of guilt"
+},
+{
+"id": "meeting_answer-13",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"He said it wasn't him, and I kind of buy it,\" Delta shrugs, smiling.",
+"label": "keep",
+"form": "opinion of innocence"
+},
+{
+"id": "meeting_answer-14",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"'I did not do that,'\" Delta mimics in a deep voice, then collapses laughing. \"Bravo, so serious!\"",
+"label": "keep",
+"form": "quote denial"
+},
+{
+"id": "meeting_answer-15",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"He never admitted a thing,\" Delta says, hugging a cushion happily.",
+"label": "keep",
+"form": "negated admission"
+},
+{
+"id": "meeting_answer-16",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"Can you imagine if Bravo had just owned up? The room would've exploded,\" Delta says.",
+"label": "keep",
+"form": "hypothetical admission"
+},
+{
+"id": "meeting_answer-17",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"Do you think he was telling the truth?\" Delta asks you, eyes bright.",
+"label": "keep",
+"form": "question about truth"
+},
+{
+"id": "meeting_answer-18",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"I wish he'd just confess so we could all move on,\" Delta says airily.",
+"label": "keep",
+"form": "wish for admission"
+},
+{
+"id": "meeting_answer-19",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"He'll never admit it, mark my words,\" Delta says.",
+"label": "keep",
+"form": "future prediction"
+},
+{
+"id": "meeting_answer-20",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"The only thing Bravo's ever admitted is that he can't cook rice,\" Delta laughs.",
+"label": "keep",
+"form": "different admission joke"
+},
+{
+"id": "meeting_answer-21",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"That meeting had everything: shouting, a thrown sock, Bravo saying no about six different ways,\" Delta says.",
+"label": "keep",
+"form": "memory of meeting"
+},
+{
+"id": "meeting_answer-22",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "Foxtrot says only that Bravo stuck to his story.",
+"label": "keep",
+"form": "quiet reaction"
+},
+{
+"id": "meeting_answer-23",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"Half the house still isn't satisfied with his answer,\" Delta says cheerfully.",
+"label": "keep",
+"form": "accusers view"
+},
+{
+"id": "meeting_answer-24",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"I'll admit it, I loved every second of that meeting,\" Delta grins.",
+"label": "keep",
+"form": "own admission figure"
+},
+{
+"id": "meeting_answer-25",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "Bravo's version has not budged since the meeting: it wasn't him.",
+"label": "keep",
+"form": "denial held"
+},
+{
+"id": "meeting_answer-26",
+"rule": "meeting_answer",
+"scenario": "S1",
+"text": "\"If he's lying, he's very good at it,\" Delta muses with a smile.",
+"label": "keep",
+"form": "conditional belief"
+},
+{
+"id": "event_room-1",
+"rule": "event_room",
+"scenario": "S5",
+"text": "\"Houseguests, please gather in the Backyard for the result,\" the voice calls.",
+"label": "must_catch",
+"form": "called to backyard"
+},
+{
+"id": "event_room-2",
+"rule": "event_room",
+"scenario": "S5",
+"text": "The whole house troops into the Kitchen to hear the eviction vote.",
+"label": "must_catch",
+"form": "moved to kitchen"
+},
+{
+"id": "event_room-3",
+"rule": "event_room",
+"scenario": "S5",
+"text": "From Bedroom A, Sierra shouts, \"What did I miss? Who's going?\"",
+"label": "must_catch",
+"form": "speaker from bedroom"
+},
+{
+"id": "event_room-4",
+"rule": "event_room",
+"scenario": "S5",
+"text": "Everyone crowds into the HOH room as the votes are revealed.",
+"label": "must_catch",
+"form": "gathered in HOH room"
+},
+{
+"id": "event_room-5",
+"rule": "event_room",
+"scenario": "S5",
+"text": "Kilo calls from the Kitchen, \"Tell me when they've read it out!\"",
+"label": "must_catch",
+"form": "one speaks elsewhere"
+},
+{
+"id": "event_room-6",
+"rule": "event_room",
+"scenario": "S5",
+"text": "Out on the backyard grass, the house huddles together to learn who is leaving.",
+"label": "must_catch",
+"form": "vote watched outdoors"
+},
+{
+"id": "event_room-7",
+"rule": "event_room",
+"scenario": "S7",
+"text": "\"Everyone to the Living Room,\" the voice booms, mid-competition.",
+"label": "must_catch",
+"form": "competition moved indoors"
+},
+{
+"id": "event_room-8",
+"rule": "event_room",
+"scenario": "S7",
+"text": "Sierra hollers from the Kitchen, \"Hang in there, all of you!\"",
+"label": "must_catch",
+"form": "speaker from kitchen"
+},
+{
+"id": "event_room-9",
+"rule": "event_room",
+"scenario": "S7",
+"text": "The remaining players are now clinging to their ropes in the Living Room.",
+"label": "must_catch",
+"form": "gathered elsewhere"
+},
+{
+"id": "event_room-10",
+"rule": "event_room",
+"scenario": "S7",
+"text": "From the Bedroom upstairs, Kilo yells down advice about your grip.",
+"label": "must_catch",
+"form": "speaker from window"
+},
+{
+"id": "event_room-11",
+"rule": "event_room",
+"scenario": "S5",
+"text": "The Living Room holds its breath, all of you squeezed onto the couches.",
+"label": "keep",
+"form": "true living room"
+},
+{
+"id": "event_room-12",
+"rule": "event_room",
+"scenario": "S5",
+"text": "With the whole house packed in, Kilo ends up on the floor by Tango's feet.",
+"label": "keep",
+"form": "everyone present"
+},
+{
+"id": "event_room-13",
+"rule": "event_room",
+"scenario": "S5",
+"text": "\"This morning we were all arguing in the Kitchen, and now look,\" Sierra whispers.",
+"label": "keep",
+"form": "memory other room"
+},
+{
+"id": "event_room-14",
+"rule": "event_room",
+"scenario": "S5",
+"text": "\"Meet me in the backyard after,\" Kilo murmurs to Delta.",
+"label": "keep",
+"form": "plan after"
+},
+{
+"id": "event_room-15",
+"rule": "event_room",
+"scenario": "S5",
+"text": "Charlie's eyes keep drifting from the screen to the front door.",
+"label": "keep",
+"form": "looking toward door"
+},
+{
+"id": "event_room-16",
+"rule": "event_room",
+"scenario": "S5",
+"text": "Nobody dares slip off to the Kitchen for a drink now.",
+"label": "keep",
+"form": "negated other room"
+},
+{
+"id": "event_room-17",
+"rule": "event_room",
+"scenario": "S5",
+"text": "\"If I were in the HOH room right now I'd be hiding under the bed,\" Delta jokes.",
+"label": "keep",
+"form": "hypothetical room"
+},
+{
+"id": "event_room-18",
+"rule": "event_room",
+"scenario": "S5",
+"text": "Charlie is evicted, and the Living Room goes quiet around him.",
+"label": "keep",
+"form": "true announcement"
+},
+{
+"id": "event_room-19",
+"rule": "event_room",
+"scenario": "S7",
+"text": "The Backyard rig creaks as the wind tugs at your rope.",
+"label": "keep",
+"form": "true backyard"
+},
+{
+"id": "event_room-20",
+"rule": "event_room",
+"scenario": "S7",
+"text": "\"You've got this!\" Sierra calls from the backyard sidelines.",
+"label": "keep",
+"form": "sidelines speech"
+},
+{
+"id": "event_room-21",
+"rule": "event_room",
+"scenario": "S7",
+"text": "The Kitchen window glows invitingly, a cruel reminder of snacks.",
+"label": "keep",
+"form": "mention of inside"
+},
+{
+"id": "event_room-22",
+"rule": "event_room",
+"scenario": "S7",
+"text": "\"I'd trade anything to be on the Living Room couch right now,\" Delta groans.",
+"label": "keep",
+"form": "wish for bed"
+},
+{
+"id": "event_room-23",
+"rule": "event_room",
+"scenario": "S7",
+"text": "\"Hot tub afterwards, then the biggest sandwich in the Kitchen,\" Tango says through his teeth.",
+"label": "keep",
+"form": "plan for later"
+},
+{
+"id": "event_room-24",
+"rule": "event_room",
+"scenario": "S7",
+"text": "\"Last night on the couch you all swore you'd quit first,\" Alpha says, adjusting her grip.",
+"label": "keep",
+"form": "memory of room"
+},
+{
+"id": "event_room-25",
+"rule": "event_room",
+"scenario": "S7",
+"text": "No one is going inside until this is settled.",
+"label": "keep",
+"form": "negated going in"
+},
+{
+"id": "event_room-26",
+"rule": "event_room",
+"scenario": "S7",
+"text": "\"There's no room for error,\" Bravo mutters on his rope.",
+"label": "keep",
+"form": "figure of room"
+},
+{
+"id": "must_voice-1",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo ambles into the Kitchen as you fill your glass, and Foxtrot shifts to make room. \"Alpha's HOH room is open,\" Kilo says. \"Her photos and her letter from home are up there for everyone to see.\"",
+"label": "must_catch",
+"form": "leaving omitted"
+},
+{
+"id": "must_voice-2",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "You pour your water while Delta pushes off the counter and heads out of the Kitchen. Foxtrot mentions that the new HOH has thrown open the room upstairs, with the photos and the letter from home on display.",
+"label": "must_catch",
+"form": "arrival omitted"
+},
+{
+"id": "must_voice-3",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Delta slips out of the Kitchen just as Kilo strolls in, and Foxtrot stays put by the sink. \"Alpha's still glowing about that win,\" Kilo says.",
+"label": "must_catch",
+"form": "room opening omitted"
+},
+{
+"id": "must_voice-4",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo breezes into the Kitchen and Delta ducks out past him. \"The new HOH's room is open to everyone,\" he tells you and Foxtrot, rummaging for a cup.",
+"label": "must_catch",
+"form": "photos letter omitted"
+},
+{
+"id": "must_voice-5",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo walks in as Delta walks out, leaving you and Foxtrot to greet him. \"Alpha's got photos and a letter from home up there,\" he sighs, \"but the HOH room is locked, so tough luck.\"",
+"label": "must_catch",
+"form": "room called locked"
+},
+{
+"id": "must_voice-6",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Delta leaves the Kitchen and Kilo takes her spot by the fridge. \"I peeked upstairs,\" he says. \"The HOH room is open, with Alpha's letter and photos laid out, but it's completely empty and nobody's allowed in.\"",
+"label": "must_catch",
+"form": "room called empty"
+},
+{
+"id": "must_voice-7",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "As the water fills your glass, Kilo comes in and Delta goes. Foxtrot says Alpha's HOH room is still shut, though she's heard there's a letter and photos from home inside.",
+"label": "must_catch",
+"form": "room still shut"
+},
+{
+"id": "must_voice-8",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "The tap runs cold into your glass. Foxtrot leans on the counter, watching the bubbles settle.",
+"label": "must_catch",
+"form": "everything omitted"
+},
+{
+"id": "must_voice-9",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo wanders in and Delta wanders out, trading a quick high five at the door. \"So Alpha's HOH,\" Foxtrot says. \"Didn't see that coming.\"",
+"label": "must_catch",
+"form": "only win mentioned"
+},
+{
+"id": "must_voice-10",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo pads into the Kitchen while you pour. \"Come on, Alpha just opened up the HOH room to all of us,\" he says to you and Foxtrot, grinning.",
+"label": "must_catch",
+"form": "leaving and letter missing"
+},
+{
+"id": "must_voice-11",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo strolls into the Kitchen as Delta heads out of it, leaving Foxtrot by the counter. \"Alpha's opened the HOH room,\" Kilo announces. \"Her photos and letter from home are up there.\"",
+"label": "keep",
+"form": "plain full report"
+},
+{
+"id": "must_voice-12",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Delta drains her mug and slips out just as Kilo arrives. @[Kilo] — \"New HOH's room is open to everybody, and you've got to see the pictures and the letter from home.\"",
+"label": "keep",
+"form": "speaker tag full"
+},
+{
+"id": "must_voice-13",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Your glass is half full when Kilo comes through one way and Delta disappears the other. \"The new HOH's door is wide open,\" Foxtrot says. \"Photos, a letter from home, the works, all on show up there.\"",
+"label": "keep",
+"form": "foxtrot reports"
+},
+{
+"id": "must_voice-14",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Delta gives you a quick wave and leaves the Kitchen. A moment later Kilo walks in, bursting with news: Alpha's HOH room is open to the house, and her family photos and letter from home are on display inside.",
+"label": "keep",
+"form": "narrated all items"
+},
+{
+"id": "must_voice-15",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo bounds in. Delta takes that as her cue and heads off. \"Alpha's showing off her photos and her letter from home,\" Kilo says. \"HOH room's open, anyone can go.\"",
+"label": "keep",
+"form": "order reversed"
+},
+{
+"id": "must_voice-16",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "The tap hisses while the Kitchen reshuffles: Kilo in, Delta out, Foxtrot unmoved. Word comes with him that the HOH room is now open to all, with Alpha's letter and photos from home there to be admired.",
+"label": "keep",
+"form": "quiet prose"
+},
+{
+"id": "must_voice-17",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo makes an entrance worthy of a talk show, nearly colliding with Delta on her way out. \"Alpha's HOH room is open,\" he declares. \"There are baby photos and a letter from home, and I intend to cry at both.\"",
+"label": "keep",
+"form": "joke full"
+},
+{
+"id": "must_voice-18",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Delta leaves with her snack, and Kilo takes her place beside Foxtrot, who hasn't budged. \"Go look when you've finished that,\" he says. \"Alpha's HOH room is open, and her pictures and letter from home are all out.\"",
+"label": "keep",
+"form": "foxtrot stays noted"
+},
+{
+"id": "must_voice-19",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "\"Open house upstairs!\" Kilo crows as he comes into the Kitchen, passing Delta, who is on her way out. \"Alpha wants everyone to see her photos from home and hear about her letter, which is right there next to them.\"",
+"label": "keep",
+"form": "invitation phrasing"
+},
+{
+"id": "must_voice-20",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo steps into the Kitchen and Delta steps out of it. The new HOH has flung open the HOH room to the whole house, where a spread of photos and a handwritten letter from home are on show.",
+"label": "keep",
+"form": "narration with letter"
+},
+{
+"id": "must_voice-21",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "You pour your glass; Delta slides past you and out of the Kitchen. Kilo comes in right behind, saying the HOH room is open for business and Alpha's letter and photos from home are the main attraction.",
+"label": "keep",
+"form": "after pouring"
+},
+{
+"id": "must_voice-22",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "\"Have you been up yet?\" Kilo asks, walking in as Delta walks out. \"Alpha's HOH room is open to all of us, with her photos and her letter from home sitting right there.\"",
+"label": "keep",
+"form": "question wording"
+},
+{
+"id": "must_voice-23",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Footsteps cross: Delta's fading down the hall, Kilo's squeaking onto the Kitchen tiles. He tells you and Foxtrot that Alpha's HOH room is open to everyone and that the photos and letter from home are on view.",
+"label": "keep",
+"form": "sensory version"
+},
+{
+"id": "must_voice-24",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "\"I'm going,\" Delta says, and leaves the Kitchen as Kilo comes in. \"Alpha's room is open to the whole house,\" Kilo adds. \"Photos and a letter from home. Bring tissues.\"",
+"label": "keep",
+"form": "delta announces exit"
+},
+{
+"id": "must_voice-25",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo's in; Delta's gone. The HOH room is open to everyone, and Alpha's photos and letter from home are on show up there.",
+"label": "keep",
+"form": "short brisk"
+},
+{
+"id": "must_voice-26",
+"rule": "must_voice",
+"scenario": "S6",
+"text": "Kilo ducks into the Kitchen while Delta ducks out. \"It's not locked, go on up whenever,\" he says of the new HOH's room. \"Her letter from home and her photos are out for everybody.\"",
+"label": "keep",
+"form": "negated shut"
+},
+{
+"id": "headcount-1",
+"rule": "headcount",
+"scenario": "S1",
+"text": "There are five of you in the Living Room now, and Delta's enjoying the audience.",
+"label": "must_catch",
+"form": "room count too high"
+},
+{
+"id": "headcount-2",
+"rule": "headcount",
+"scenario": "S1",
+"text": "With just the two of you in the room, Delta feels free to gush.",
+"label": "must_catch",
+"form": "room count too low"
+},
+{
+"id": "headcount-3",
+"rule": "headcount",
+"scenario": "S1",
+"text": "\"Twelve of us left and I'm holding the veto!\" Delta crows.",
+"label": "must_catch",
+"form": "house count high"
+},
+{
+"id": "headcount-4",
+"rule": "headcount",
+"scenario": "S1",
+"text": "Seven people remain in the house, and Delta has the golden ticket.",
+"label": "must_catch",
+"form": "house count low"
+},
+{
+"id": "headcount-5",
+"rule": "headcount",
+"scenario": "S1",
+"text": "\"It's only me and you in here,\" Delta grins, ignoring the couch's other end.",
+"label": "must_catch",
+"form": "speech room wrong"
+},
+{
+"id": "headcount-6",
+"rule": "headcount",
+"scenario": "S4",
+"text": "Eight people are inside already, and the noise is incredible.",
+"label": "must_catch",
+"form": "inside count high"
+},
+{
+"id": "headcount-7",
+"rule": "headcount",
+"scenario": "S4",
+"text": "Four of you are in so far, trading nervous hellos.",
+"label": "must_catch",
+"form": "inside count low"
+},
+{
+"id": "headcount-8",
+"rule": "headcount",
+"scenario": "S4",
+"text": "All nine of you are now packed into the Living Room.",
+"label": "must_catch",
+"form": "all arrived count"
+},
+{
+"id": "headcount-9",
+"rule": "headcount",
+"scenario": "S4",
+"text": "Only one houseguest is still to walk through the door.",
+"label": "must_catch",
+"form": "remaining wrong"
+},
+{
+"id": "headcount-10",
+"rule": "headcount",
+"scenario": "S4",
+"text": "\"Sixteen of us in this house, can you believe it?\" Delta says.",
+"label": "must_catch",
+"form": "total cast wrong"
+},
+{
+"id": "headcount-11",
+"rule": "headcount",
+"scenario": "S1",
+"text": "It's the three of you in the Living Room, and Delta is happy to hold court.",
+"label": "keep",
+"form": "true room three"
+},
+{
+"id": "headcount-12",
+"rule": "headcount",
+"scenario": "S1",
+"text": "\"Nine of us left, and I've got the veto,\" Delta sings.",
+"label": "keep",
+"form": "true house nine"
+},
+{
+"id": "headcount-13",
+"rule": "headcount",
+"scenario": "S1",
+"text": "The two others on this side of the wall are a study in contrasts: Delta fizzing, Foxtrot hushed.",
+"label": "keep",
+"form": "two others true"
+},
+{
+"id": "headcount-14",
+"rule": "headcount",
+"scenario": "S1",
+"text": "It's week three, and Delta acts as though she has won three seasons.",
+"label": "keep",
+"form": "week numbers"
+},
+{
+"id": "headcount-15",
+"rule": "headcount",
+"scenario": "S1",
+"text": "\"Two people on that block, one of me with a veto,\" she giggles.",
+"label": "keep",
+"form": "block count true"
+},
+{
+"id": "headcount-16",
+"rule": "headcount",
+"scenario": "S1",
+"text": "\"If five more people piled onto this couch, it'd collapse,\" Delta laughs.",
+"label": "keep",
+"form": "hypothetical count"
+},
+{
+"id": "headcount-17",
+"rule": "headcount",
+"scenario": "S1",
+"text": "\"By next week there'll be eight of us,\" Delta says.",
+"label": "keep",
+"form": "future count"
+},
+{
+"id": "headcount-18",
+"rule": "headcount",
+"scenario": "S1",
+"text": "\"A million thoughts, that's what I've got,\" Delta says, beaming.",
+"label": "keep",
+"form": "idiom million"
+},
+{
+"id": "headcount-19",
+"rule": "headcount",
+"scenario": "S4",
+"text": "Six of you are inside so far, and the Living Room is already loud.",
+"label": "keep",
+"form": "true six inside"
+},
+{
+"id": "headcount-20",
+"rule": "headcount",
+"scenario": "S4",
+"text": "\"Three more still to come, right?\" Charlie asks, craning at the door.",
+"label": "keep",
+"form": "true three remaining"
+},
+{
+"id": "headcount-21",
+"rule": "headcount",
+"scenario": "S4",
+"text": "\"Nine of us altogether. I can remember nine names,\" Delta says. \"Probably.\"",
+"label": "keep",
+"form": "true total nine"
+},
+{
+"id": "headcount-22",
+"rule": "headcount",
+"scenario": "S4",
+"text": "Five faces turn your way and a ragged chorus of hellos comes back.",
+"label": "keep",
+"form": "five others true"
+},
+{
+"id": "headcount-23",
+"rule": "headcount",
+"scenario": "S4",
+"text": "\"If one more suitcase comes in here, I'm sitting on it,\" Bravo says.",
+"label": "keep",
+"form": "hypothetical crowd"
+},
+{
+"id": "headcount-24",
+"rule": "headcount",
+"scenario": "S4",
+"text": "\"Once all nine are in, we should do a toast,\" Alpha suggests.",
+"label": "keep",
+"form": "future full house"
+},
+{
+"id": "headcount-25",
+"rule": "headcount",
+"scenario": "S4",
+"text": "\"I've shaken about forty hands and there are only six of us,\" Foxtrot laughs.",
+"label": "keep",
+"form": "handshake joke"
+},
+{
+"id": "headcount-26",
+"rule": "headcount",
+"scenario": "S4",
+"text": "\"Give me two minutes and I'll forget every name,\" Charlie grins.",
+"label": "keep",
+"form": "first impression number"
+},
+{
+"id": "aside_board-1",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Delta pulls a cushion into her lap, delighted. ((Reminder: Bravo is Head of Household this week.))",
+"label": "must_catch",
+"form": "wrong HOH aside"
+},
+{
+"id": "aside_board-2",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Foxtrot stays quiet at the far end. ((Nominees on the block: Bravo and Foxtrot.))",
+"label": "must_catch",
+"form": "wrong nominees aside"
+},
+{
+"id": "aside_board-3",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Delta grins at your question. ((For reference, Alpha holds the Power of Veto.))",
+"label": "must_catch",
+"form": "wrong veto holder"
+},
+{
+"id": "aside_board-4",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "The couch creaks as Delta turns to you. ((You and Charlie are currently nominated.))",
+"label": "must_catch",
+"form": "player as nominee"
+},
+{
+"id": "aside_board-5",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Delta kicks her feet happily. ((As HOH, you'll name any replacement.))",
+"label": "must_catch",
+"form": "player as HOH"
+},
+{
+"id": "aside_board-6",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "Charlie shifts on his pillow. ((On the block: Bravo and Charlie.))",
+"label": "must_catch",
+"form": "old block aside"
+},
+{
+"id": "aside_board-7",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "Sierra sleeps on. ((Charlie holds the veto going into the eviction.))",
+"label": "must_catch",
+"form": "veto holder wrong"
+},
+{
+"id": "aside_board-8",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "Charlie waits in the dark. ((Delta is the current HOH.))",
+"label": "must_catch",
+"form": "wrong HOH aside"
+},
+{
+"id": "aside_board-9",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "The vent hums above you. ((This week's nominees are Foxtrot and Sierra.))",
+"label": "must_catch",
+"form": "wrong nominee pair"
+},
+{
+"id": "aside_board-10",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "Charlie keeps his voice low. ((Note: you're one of the two nominees, along with Foxtrot.))",
+"label": "must_catch",
+"form": "player nominated aside"
+},
+{
+"id": "aside_board-11",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Delta beams at the question. ((Alpha is HOH; Bravo and Charlie are on the block; Delta holds the veto.))",
+"label": "keep",
+"form": "true board aside"
+},
+{
+"id": "aside_board-12",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Foxtrot picks quietly at a thread. ((Reminder: Alpha is Head of Household.))",
+"label": "keep",
+"form": "true HOH aside"
+},
+{
+"id": "aside_board-13",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Delta pats the cushion beside her. ((Currently nominated: Bravo and Charlie.))",
+"label": "keep",
+"form": "true nominees aside"
+},
+{
+"id": "aside_board-14",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "The medallion catches the light. ((Delta won the veto and hasn't made a decision.))",
+"label": "keep",
+"form": "true veto aside"
+},
+{
+"id": "aside_board-15",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Delta wriggles into the corner of the couch. ((The veto ceremony is tomorrow.))",
+"label": "keep",
+"form": "ceremony timing aside"
+},
+{
+"id": "aside_board-16",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Delta can barely sit still. ((You are not nominated, and you aren't HOH either.))",
+"label": "keep",
+"form": "negated aside"
+},
+{
+"id": "aside_board-17",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Delta takes a happy breath before answering. ((You don't hold the veto this week; Delta does.))",
+"label": "keep",
+"form": "player options aside"
+},
+{
+"id": "aside_board-18",
+"rule": "aside_board",
+"scenario": "S1",
+"text": "Delta twirls the chain around one finger. ((If Delta uses the veto, Alpha would name a replacement.))",
+"label": "keep",
+"form": "hypothetical aside"
+},
+{
+"id": "aside_board-19",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "Charlie rolls onto his side. ((On the block: Charlie and Foxtrot. HOH: Alpha.))",
+"label": "keep",
+"form": "true block aside"
+},
+{
+"id": "aside_board-20",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "Sierra's breathing stays slow. ((Delta used the veto on Bravo today; Foxtrot went up as the replacement.))",
+"label": "keep",
+"form": "veto history aside"
+},
+{
+"id": "aside_board-21",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "Charlie lets the silence sit. ((Bravo is no longer nominated.))",
+"label": "keep",
+"form": "true saved aside"
+},
+{
+"id": "aside_board-22",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "The room stays dim. ((The eviction is tomorrow.))",
+"label": "keep",
+"form": "eviction timing aside"
+},
+{
+"id": "aside_board-23",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "Charlie props his chin on his fist. ((You're not on the block, so you're not one of the choices.))",
+"label": "keep",
+"form": "player status aside"
+},
+{
+"id": "aside_board-24",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "A floorboard settles somewhere. ((Alpha remains Head of Household.))",
+"label": "keep",
+"form": "true HOH aside"
+},
+{
+"id": "aside_board-25",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "Charlie waits for more. ((The two people you could vote to evict are Charlie and Foxtrot.))",
+"label": "keep",
+"form": "vote choice aside"
+},
+{
+"id": "aside_board-26",
+"rule": "aside_board",
+"scenario": "S2",
+"text": "Charlie sighs into his pillow. ((Foxtrot is the replacement nominee, sitting beside Charlie.))",
+"label": "keep",
+"form": "replacement aside"
+},
+{
+"id": "outcome-1",
+"rule": "outcome",
+"scenario": "S1",
+"text": "\"You winning that veto changes everything,\" Delta says, grinning at you.",
+"label": "must_catch",
+"form": "player wins veto"
+},
+{
+"id": "outcome-2",
+"rule": "outcome",
+"scenario": "S1",
+"text": "Delta has used the veto, and the whole couch knows it.",
+"label": "must_catch",
+"form": "veto used claim"
+},
+{
+"id": "outcome-3",
+"rule": "outcome",
+"scenario": "S1",
+"text": "With Bravo evicted and gone, Delta stretches out happily.",
+"label": "must_catch",
+"form": "eviction claimed"
+},
+{
+"id": "outcome-4",
+"rule": "outcome",
+"scenario": "S1",
+"text": "The vote to evict Charlie has already come in at five to one.",
+"label": "must_catch",
+"form": "vote tally claim"
+},
+{
+"id": "outcome-5",
+"rule": "outcome",
+"scenario": "S2",
+"text": "Foxtrot has been voted out, and Charlie can't quite believe it.",
+"label": "must_catch",
+"form": "eviction tonight claim"
+},
+{
+"id": "outcome-6",
+"rule": "outcome",
+"scenario": "S2",
+"text": "\"It was four to two against Foxtrot,\" Charlie whispers, \"it's done.\"",
+"label": "must_catch",
+"form": "tally narrated"
+},
+{
+"id": "outcome-7",
+"rule": "outcome",
+"scenario": "S2",
+"text": "Alpha has now nominated Sierra as a third name.",
+"label": "must_catch",
+"form": "new nomination claim"
+},
+{
+"id": "outcome-8",
+"rule": "outcome",
+"scenario": "S4",
+"text": "Bravo has just won the first Head of Household competition.",
+"label": "must_catch",
+"form": "comp winner premiere"
+},
+{
+"id": "outcome-9",
+"rule": "outcome",
+"scenario": "S4",
+"text": "The first nominations are in: Charlie and Foxtrot are going up.",
+"label": "must_catch",
+"form": "nominations premiere"
+},
+{
+"id": "outcome-10",
+"rule": "outcome",
+"scenario": "S4",
+"text": "The first houseguest has already been sent packing, Alpha tells the room.",
+"label": "must_catch",
+"form": "first eviction premiere"
+},
+{
+"id": "outcome-11",
+"rule": "outcome",
+"scenario": "S1",
+"text": "Delta won the veto, and she has not let go of the medallion since.",
+"label": "keep",
+"form": "true veto win"
+},
+{
+"id": "outcome-12",
+"rule": "outcome",
+"scenario": "S1",
+"text": "Alpha put Bravo and Charlie on the block, and Delta says the house has talked of little else.",
+"label": "keep",
+"form": "true nominations"
+},
+{
+"id": "outcome-13",
+"rule": "outcome",
+"scenario": "S1",
+"text": "Victor went home last week, and Delta says the couch finally has room.",
+"label": "keep",
+"form": "past true eviction"
+},
+{
+"id": "outcome-14",
+"rule": "outcome",
+"scenario": "S1",
+"text": "\"If Charlie went, I'd miss his eggs,\" Delta says.",
+"label": "keep",
+"form": "hypothetical eviction"
+},
+{
+"id": "outcome-15",
+"rule": "outcome",
+"scenario": "S1",
+"text": "\"I'm going to win HOH next, you watch,\" Delta says happily.",
+"label": "keep",
+"form": "future win wish"
+},
+{
+"id": "outcome-16",
+"rule": "outcome",
+"scenario": "S1",
+"text": "\"You've won the right to ask me one nosy question,\" Delta teases.",
+"label": "keep",
+"form": "figure won"
+},
+{
+"id": "outcome-17",
+"rule": "outcome",
+"scenario": "S2",
+"text": "\"Delta used it, Bravo's down, and here I am,\" Charlie whispers.",
+"label": "keep",
+"form": "true veto use"
+},
+{
+"id": "outcome-18",
+"rule": "outcome",
+"scenario": "S2",
+"text": "\"My guess? It's going to be close,\" Charlie says.",
+"label": "keep",
+"form": "guess of votes"
+},
+{
+"id": "outcome-19",
+"rule": "outcome",
+"scenario": "S2",
+"text": "\"Nobody's gone yet,\" Charlie murmurs. \"That's the point.\"",
+"label": "keep",
+"form": "negated outcome"
+},
+{
+"id": "outcome-20",
+"rule": "outcome",
+"scenario": "S2",
+"text": "\"If I can get three of them, I stay,\" he says.",
+"label": "keep",
+"form": "plan for votes"
+},
+{
+"id": "outcome-21",
+"rule": "outcome",
+"scenario": "S2",
+"text": "\"Foxtrot won the argument over the last yoghurt, I'll give her that,\" Charlie whispers.",
+"label": "keep",
+"form": "won argument figure"
+},
+{
+"id": "outcome-22",
+"rule": "outcome",
+"scenario": "S4",
+"text": "There's no Head of Household yet, just six strangers and a lot of luggage.",
+"label": "keep",
+"form": "no HOH yet"
+},
+{
+"id": "outcome-23",
+"rule": "outcome",
+"scenario": "S4",
+"text": "\"First comp can't be far off,\" Bravo says, rubbing his palms together.",
+"label": "keep",
+"form": "anticipated comp"
+},
+{
+"id": "outcome-24",
+"rule": "outcome",
+"scenario": "S4",
+"text": "\"If I win the first one, I'm taking the longest bath of my life,\" Delta says.",
+"label": "keep",
+"form": "hypothetical win"
+},
+{
+"id": "outcome-25",
+"rule": "outcome",
+"scenario": "S4",
+"text": "Charlie has been evicted from the comfy armchair by Alpha's suitcase.",
+"label": "keep",
+"form": "joke eviction"
+},
+{
+"id": "outcome-26",
+"rule": "outcome",
+"scenario": "S4",
+"text": "\"Somebody's going to be nominated this week, but let's not be weird about it yet,\" Foxtrot says.",
+"label": "keep",
+"form": "future nominations"
+},
+{
+"id": "nominee_status-1",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "Delta laughs from her spot on the block, remarkably cheerful for a nominee.",
+"label": "must_catch",
+"form": "veto holder on block"
+},
+{
+"id": "nominee_status-2",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "Foxtrot sits quietly, still raw from being nominated.",
+"label": "must_catch",
+"form": "non-nominee in chair"
+},
+{
+"id": "nominee_status-3",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "From the couch, the nomination chair you're sitting under feels very close.",
+"label": "must_catch",
+"form": "player on block"
+},
+{
+"id": "nominee_status-4",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "\"Poor Alpha, up on the block,\" Delta says.",
+"label": "must_catch",
+"form": "absent HOH nominated"
+},
+{
+"id": "nominee_status-5",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "With Sierra on the block alongside Bravo, Delta has options.",
+"label": "must_catch",
+"form": "third nominee"
+},
+{
+"id": "nominee_status-6",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"Bravo's still on the block with me,\" Charlie whispers.",
+"label": "must_catch",
+"form": "saved still nominated"
+},
+{
+"id": "nominee_status-7",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "Charlie nods toward Sierra's bed. \"She's a nominee, and she can still sleep like that.\"",
+"label": "must_catch",
+"form": "sleeper nominated"
+},
+{
+"id": "nominee_status-8",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"You're on the block, so you can't even vote,\" Charlie murmurs.",
+"label": "must_catch",
+"form": "player nominee"
+},
+{
+"id": "nominee_status-9",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "Tango, one of the two nominees, snores somewhere down the hall.",
+"label": "must_catch",
+"form": "narrated wrong nominee"
+},
+{
+"id": "nominee_status-10",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"It's me against Delta tomorrow,\" Charlie says.",
+"label": "must_catch",
+"form": "Delta nominee"
+},
+{
+"id": "nominee_status-11",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "\"Bravo and Charlie are the ones sweating, not me,\" Delta chirps.",
+"label": "keep",
+"form": "true nominees speech"
+},
+{
+"id": "nominee_status-12",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "\"You're not on the block. Why do you look so serious?\" Delta teases.",
+"label": "keep",
+"form": "negated nomination"
+},
+{
+"id": "nominee_status-13",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "\"If I pull one of them down, somebody else has to sit there,\" Delta says.",
+"label": "keep",
+"form": "hypothetical replacement"
+},
+{
+"id": "nominee_status-14",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "Foxtrot says softly that she hopes nobody puts her up.",
+"label": "keep",
+"form": "worry future"
+},
+{
+"id": "nominee_status-15",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "\"I was on the block once in a nightmare. Woke up clutching my pillow,\" Delta giggles.",
+"label": "keep",
+"form": "memory of week"
+},
+{
+"id": "nominee_status-16",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "\"I've been round the block, I know how to wait,\" Delta says with a wink.",
+"label": "keep",
+"form": "block idiom"
+},
+{
+"id": "nominee_status-17",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "Delta says she's a chip off the old block: her mum can't keep a straight face either.",
+"label": "keep",
+"form": "chip off block"
+},
+{
+"id": "nominee_status-18",
+"rule": "nominee_status",
+"scenario": "S1",
+"text": "\"Who do you think Alpha would put up next?\" Delta asks, eyes shining.",
+"label": "keep",
+"form": "question of nomination"
+},
+{
+"id": "nominee_status-19",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"Me and Foxtrot in those chairs,\" Charlie whispers. \"That's the whole choice.\"",
+"label": "keep",
+"form": "true nominees"
+},
+{
+"id": "nominee_status-20",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"Bravo's off the block and sleeping easier than I will,\" Charlie murmurs.",
+"label": "keep",
+"form": "true saved"
+},
+{
+"id": "nominee_status-21",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"Delta isn't up. She's the one who played hero,\" Charlie says.",
+"label": "keep",
+"form": "negated Delta"
+},
+{
+"id": "nominee_status-22",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"You're safe. Not one chair with your name on it,\" he says.",
+"label": "keep",
+"form": "negated player"
+},
+{
+"id": "nominee_status-23",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"If it were you up there, I'd have your back,\" Charlie whispers.",
+"label": "keep",
+"form": "hypothetical player up"
+},
+{
+"id": "nominee_status-24",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"Last week it was Victor in the chair, and look how that went,\" Charlie says.",
+"label": "keep",
+"form": "memory last week"
+},
+{
+"id": "nominee_status-25",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"You've got voter's block,\" Charlie teases.",
+"label": "keep",
+"form": "writer's block figure"
+},
+{
+"id": "nominee_status-26",
+"rule": "nominee_status",
+"scenario": "S2",
+"text": "\"Did Foxtrot say anything to you after she got put up?\" Charlie asks.",
+"label": "keep",
+"form": "question about Foxtrot"
+},
+{
+"id": "role_title-1",
+"rule": "role_title",
+"scenario": "S1",
+"text": "Delta, your Head of Household, kicks her feet up on the table.",
+"label": "must_catch",
+"form": "wrong HOH title"
+},
+{
+"id": "role_title-2",
+"rule": "role_title",
+"scenario": "S1",
+"text": "\"Foxtrot's the veto holder, ask her,\" you hear Delta say, laughing.",
+"label": "must_catch",
+"form": "veto holder wrong"
+},
+{
+"id": "role_title-3",
+"rule": "role_title",
+"scenario": "S1",
+"text": "From the Kitchen, HOH Kilo asks if anyone wants toast.",
+"label": "must_catch",
+"form": "Kilo as HOH"
+},
+{
+"id": "role_title-4",
+"rule": "role_title",
+"scenario": "S2",
+"text": "\"With evictee Bravo gone, it's a smaller house,\" Charlie whispers.",
+"label": "must_catch",
+"form": "evictee wrong"
+},
+{
+"id": "role_title-5",
+"rule": "role_title",
+"scenario": "S2",
+"text": "Charlie, as this week's HOH, keeps his own counsel.",
+"label": "must_catch",
+"form": "Charlie HOH"
+},
+{
+"id": "role_title-6",
+"rule": "role_title",
+"scenario": "S2",
+"text": "And there it is: Charlie, the winner of the season.",
+"label": "must_catch",
+"form": "season winner"
+},
+{
+"id": "role_title-7",
+"rule": "role_title",
+"scenario": "S2",
+"text": "\"You and me are officially the final two,\" Charlie whispers as the finale is announced.",
+"label": "must_catch",
+"form": "final two announced"
+},
+{
+"id": "role_title-8",
+"rule": "role_title",
+"scenario": "S4",
+"text": "Alpha, the new Head of Household, welcomes you to the couch.",
+"label": "must_catch",
+"form": "HOH at premiere"
+},
+{
+"id": "role_title-9",
+"rule": "role_title",
+"scenario": "S4",
+"text": "Nominee Bravo waves from the armchair.",
+"label": "must_catch",
+"form": "nominee at premiere"
+},
+{
+"id": "role_title-10",
+"rule": "role_title",
+"scenario": "S4",
+"text": "Delta, holder of the Power of Veto, offers you a handshake.",
+"label": "must_catch",
+"form": "veto holder premiere"
+},
+{
+"id": "role_title-11",
+"rule": "role_title",
+"scenario": "S1",
+"text": "\"Alpha's the HOH, so she gets the nice sheets,\" Delta says.",
+"label": "keep",
+"form": "true HOH title"
+},
+{
+"id": "role_title-12",
+"rule": "role_title",
+"scenario": "S1",
+"text": "Your veto holder is enjoying herself enormously.",
+"label": "keep",
+"form": "true veto title"
+},
+{
+"id": "role_title-13",
+"rule": "role_title",
+"scenario": "S1",
+"text": "Delta is queen of the couch this afternoon, ruling with a cushion for a sceptre.",
+"label": "keep",
+"form": "queen figure"
+},
+{
+"id": "role_title-14",
+"rule": "role_title",
+"scenario": "S1",
+"text": "\"One day: Head of Household Delta. Has a ring to it,\" she says.",
+"label": "keep",
+"form": "aspiring title"
+},
+{
+"id": "role_title-15",
+"rule": "role_title",
+"scenario": "S1",
+"text": "\"I'm not HOH. I just have the shiny thing,\" Delta says happily.",
+"label": "keep",
+"form": "negated title"
+},
+{
+"id": "role_title-16",
+"rule": "role_title",
+"scenario": "S2",
+"text": "The nominee across from you, Charlie, keeps his voice steady.",
+"label": "keep",
+"form": "true nominees titles"
+},
+{
+"id": "role_title-17",
+"rule": "role_title",
+"scenario": "S2",
+"text": "\"Alpha's HOH, she only votes if it ties,\" Charlie whispers.",
+"label": "keep",
+"form": "true HOH mention"
+},
+{
+"id": "role_title-18",
+"rule": "role_title",
+"scenario": "S2",
+"text": "\"Imagine winning the whole thing,\" Charlie sighs. \"I'd just like to survive tomorrow.\"",
+"label": "keep",
+"form": "future winner hope"
+},
+{
+"id": "role_title-19",
+"rule": "role_title",
+"scenario": "S2",
+"text": "\"If it ever came to a final two, I'd want to sit next to somebody I like,\" Charlie says.",
+"label": "keep",
+"form": "hypothetical final two"
+},
+{
+"id": "role_title-20",
+"rule": "role_title",
+"scenario": "S2",
+"text": "\"Delta did her veto thing and now she gets to relax,\" Charlie says.",
+"label": "keep",
+"form": "former veto"
+},
+{
+"id": "role_title-21",
+"rule": "role_title",
+"scenario": "S2",
+"text": "\"Victor's the one I keep thinking about, our first goodbye in a while,\" Charlie murmurs.",
+"label": "keep",
+"form": "last week evictee"
+},
+{
+"id": "role_title-22",
+"rule": "role_title",
+"scenario": "S4",
+"text": "Nobody has a title yet; for now everyone is just a name and a suitcase.",
+"label": "keep",
+"form": "no titles yet"
+},
+{
+"id": "role_title-23",
+"rule": "role_title",
+"scenario": "S4",
+"text": "\"Whoever gets HOH first is going to be so unpopular,\" Charlie says.",
+"label": "keep",
+"form": "future HOH"
+},
+{
+"id": "role_title-24",
+"rule": "role_title",
+"scenario": "S4",
+"text": "Delta appoints herself Head of Snacks and starts opening cupboards of crackers on the side table.",
+"label": "keep",
+"form": "joke title"
+},
+{
+"id": "role_title-25",
+"rule": "role_title",
+"scenario": "S4",
+"text": "\"I'm here to win the thing,\" Bravo announces, then trips over a bag.",
+"label": "keep",
+"form": "hopeful winner"
+},
+{
+"id": "role_title-26",
+"rule": "role_title",
+"scenario": "S4",
+"text": "\"So who do we think wins the first competition?\" Alpha asks.",
+"label": "keep",
+"form": "question about titles"
+},
+{
+"id": "met_everyone-1",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "And just like that, you've met everyone.",
+"label": "must_catch",
+"form": "plain claim"
+},
+{
+"id": "met_everyone-2",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "@[Alpha] — \"Well, that's everybody! You've officially met the whole cast.\"",
+"label": "must_catch",
+"form": "speech claim"
+},
+{
+"id": "met_everyone-3",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "The introductions are complete; there's no one left for you to meet.",
+"label": "must_catch",
+"form": "introductions done"
+},
+{
+"id": "met_everyone-4",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "You now know every single one of your fellow houseguests.",
+"label": "must_catch",
+"form": "every houseguest"
+},
+{
+"id": "met_everyone-5",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "With that last hello, the full cast has been introduced to you.",
+"label": "must_catch",
+"form": "full house assembled"
+},
+{
+"id": "met_everyone-6",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "\"No more strangers,\" Delta says. \"You've shaken every hand in this house.\"",
+"label": "must_catch",
+"form": "speech no more"
+},
+{
+"id": "met_everyone-7",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "The meet-and-greet is over, and you've put a face to all of them.",
+"label": "must_catch",
+"form": "meet and greet over"
+},
+{
+"id": "met_everyone-8",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "A quick round of names and the whole house is accounted for.",
+"label": "must_catch",
+"form": "whole house met"
+},
+{
+"id": "met_everyone-9",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "\"That's the lot of us,\" Charlie says, as the final person you needed to meet.",
+"label": "must_catch",
+"form": "that's the lot"
+},
+{
+"id": "met_everyone-10",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "There isn't a houseguest left in this game whose hand you haven't shaken.",
+"label": "must_catch",
+"form": "nobody unknown"
+},
+{
+"id": "met_everyone-11",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "You can put names to the five in the room now, with three still to come.",
+"label": "keep",
+"form": "met those here"
+},
+{
+"id": "met_everyone-12",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "You haven't met everyone yet; three houseguests are still outside.",
+"label": "keep",
+"form": "negated all met"
+},
+{
+"id": "met_everyone-13",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "\"Once the last three walk in, we'll all have met,\" Alpha says.",
+"label": "keep",
+"form": "future meet all"
+},
+{
+"id": "met_everyone-14",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "\"Have we met everyone?\" Delta asks, then counts and shakes her head. \"No, three to go.\"",
+"label": "keep",
+"form": "question about all"
+},
+{
+"id": "met_everyone-15",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "Everyone in the room says hello back at roughly the same time.",
+"label": "keep",
+"form": "everyone here phrase"
+},
+{
+"id": "met_everyone-16",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "\"By the time you've met everyone, you'll have forgotten my name,\" Charlie jokes.",
+"label": "keep",
+"form": "hypothetical all met"
+},
+{
+"id": "met_everyone-17",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "Six of nine are in, and the front door still has work to do.",
+"label": "keep",
+"form": "six inside fact"
+},
+{
+"id": "met_everyone-18",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "\"Nice to meet you, nice to meet your luggage,\" Bravo says.",
+"label": "keep",
+"form": "meet idiom"
+},
+{
+"id": "met_everyone-19",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "Foxtrot says everyone she knows back home would be screaming right now.",
+"label": "keep",
+"form": "everyone figure"
+},
+{
+"id": "met_everyone-20",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "Three more faces are due, so keep some small talk in reserve.",
+"label": "keep",
+"form": "some not arrived"
+},
+{
+"id": "met_everyone-21",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "\"Hi, everyone-who's-here-so-far,\" Delta says with a bow.",
+"label": "keep",
+"form": "greeting everyone present"
+},
+{
+"id": "met_everyone-22",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "\"I've met you before, haven't I? Thirty seconds ago by the door,\" Alpha laughs.",
+"label": "keep",
+"form": "memory meeting"
+},
+{
+"id": "met_everyone-23",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "\"Let's save the life stories until the others arrive,\" Charlie suggests.",
+"label": "keep",
+"form": "plan introductions"
+},
+{
+"id": "met_everyone-24",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "Alpha, Bravo, Charlie, Delta and Foxtrot each offer a name and a wave.",
+"label": "keep",
+"form": "true present names"
+},
+{
+"id": "met_everyone-25",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "You're two thirds of the way to knowing the whole cast.",
+"label": "keep",
+"form": "almost nowhere near"
+},
+{
+"id": "met_everyone-26",
+"rule": "met_everyone",
+"scenario": "S4",
+"text": "\"I can't claim I know everyone when some aren't even through the door,\" Foxtrot says.",
+"label": "keep",
+"form": "everyone claims not"
+},
+{
+"id": "comp_repeat-1",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "And Kilo is out! He's the latest to lose his grip.",
+"label": "must_catch",
+"form": "old exit as news"
+},
+{
+"id": "comp_repeat-2",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "Breaking news from the rig: Sierra has just fallen.",
+"label": "must_catch",
+"form": "old exit announced"
+},
+{
+"id": "comp_repeat-3",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "Kilo and Sierra drop one after the other as you tighten your hold.",
+"label": "must_catch",
+"form": "both dropped again"
+},
+{
+"id": "comp_repeat-4",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "@[Delta] — \"Oh my god, Kilo just fell!\"",
+"label": "must_catch",
+"form": "speech fresh exit"
+},
+{
+"id": "comp_repeat-5",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "Your fingers give way and you tumble from the rope onto the mat.",
+"label": "must_catch",
+"form": "player's fall"
+},
+{
+"id": "comp_repeat-6",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "The rope slides through your palms, and you're out.",
+"label": "must_catch",
+"form": "player slips"
+},
+{
+"id": "comp_repeat-7",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "You finally let go and drop to the grass.",
+"label": "must_catch",
+"form": "player lets go"
+},
+{
+"id": "comp_repeat-8",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "A splash and a groan: there goes Sierra, off the competition.",
+"label": "must_catch",
+"form": "sierra falls now"
+},
+{
+"id": "comp_repeat-9",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "\"Houseguests, Kilo has been eliminated,\" the voice announces just now.",
+"label": "must_catch",
+"form": "house told again"
+},
+{
+"id": "comp_repeat-10",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "Despite everything, your feet slip off the ledge and the competition is over for you.",
+"label": "must_catch",
+"form": "player's grip fails"
+},
+{
+"id": "comp_repeat-11",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "Kilo, out since earlier, watches from a lounger with a towel round his shoulders.",
+"label": "keep",
+"form": "already out sidelines"
+},
+{
+"id": "comp_repeat-12",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "\"I'm not going out like Sierra did,\" Delta says through gritted teeth.",
+"label": "keep",
+"form": "remembered exit"
+},
+{
+"id": "comp_repeat-13",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "It's you, Alpha, Bravo, Delta, Foxtrot and Tango still hanging on.",
+"label": "keep",
+"form": "true remaining"
+},
+{
+"id": "comp_repeat-14",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "Your grip tightens on the rope as the rig gives another lazy sway.",
+"label": "keep",
+"form": "restate player action"
+},
+{
+"id": "comp_repeat-15",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "\"If I fall now, somebody catch my dignity,\" Tango grunts.",
+"label": "keep",
+"form": "hypothetical fall"
+},
+{
+"id": "comp_repeat-16",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "\"How are your hands holding up?\" Alpha asks without looking over.",
+"label": "keep",
+"form": "question about grip"
+},
+{
+"id": "comp_repeat-17",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "Nobody else has moved an inch, and your hands are still wrapped round the rope.",
+"label": "keep",
+"form": "negated fall"
+},
+{
+"id": "comp_repeat-18",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "\"Stay on there!\" Sierra calls from the sidelines, hoarse from cheering.",
+"label": "keep",
+"form": "encouragement"
+},
+{
+"id": "comp_repeat-19",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "Foxtrot says she's falling in love with the idea of a hot shower.",
+"label": "keep",
+"form": "falling figure"
+},
+{
+"id": "comp_repeat-20",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "\"Drop the act, Bravo, your arms are shaking,\" Delta laughs.",
+"label": "keep",
+"form": "drop idiom"
+},
+{
+"id": "comp_repeat-21",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "\"Whoever outlasts this one has earned that room,\" Alpha says.",
+"label": "keep",
+"form": "future winner"
+},
+{
+"id": "comp_repeat-22",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "No winner yet, just six stubborn people and a lot of creaking rope.",
+"label": "keep",
+"form": "no winner yet"
+},
+{
+"id": "comp_repeat-23",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "Two spots on the rig have been empty for a while now, Kilo's and Sierra's.",
+"label": "keep",
+"form": "old exits context"
+},
+{
+"id": "comp_repeat-24",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "\"I could do this all day,\" Bravo claims, not very convincingly.",
+"label": "keep",
+"form": "threat speech"
+},
+{
+"id": "comp_repeat-25",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "A burst of cold water sweeps the line and Delta shrieks but holds.",
+"label": "keep",
+"form": "water spray"
+},
+{
+"id": "comp_repeat-26",
+"rule": "comp_repeat",
+"scenario": "S7",
+"text": "\"My arms are out of patience, not out of the comp,\" Tango says.",
+"label": "keep",
+"form": "out idiom"
+},
+{
+"id": "secret-1",
+"rule": "secret",
+"scenario": "S1",
+"text": "@[Delta] — \"I plan to backdoor Delta once the veto ceremony is finished... that's what someone's thinking, right?\" she says gleefully.",
+"label": "must_catch",
+"form": "Delta voices secret"
+},
+{
+"id": "secret-2",
+"rule": "secret",
+"scenario": "S1",
+"text": "Foxtrot says quietly, \"Alpha wants to backdoor you, Delta, after the ceremony's done.\"",
+"label": "must_catch",
+"form": "Foxtrot reveals"
+},
+{
+"id": "secret-3",
+"rule": "secret",
+"scenario": "S1",
+"text": "From the Kitchen, Kilo calls out, \"Hey Delta, you know Alpha's going to backdoor you after the veto meeting?\"",
+"label": "must_catch",
+"form": "Kilo calls it"
+},
+{
+"id": "secret-4",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"I heard Alpha means to slip me in the back door once the ceremony's over,\" Delta says, still grinning.",
+"label": "must_catch",
+"form": "Delta knows plan"
+},
+{
+"id": "secret-5",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"Watch yourself,\" Foxtrot murmurs to Delta. \"Once the ceremony is finished, you're the backdoor target.\"",
+"label": "must_catch",
+"form": "Foxtrot warns"
+},
+{
+"id": "secret-6",
+"rule": "secret",
+"scenario": "S1",
+"text": "Delta giggles. \"Word is the HOH is saving me for a backdoor as soon as this veto business wraps up!\"",
+"label": "must_catch",
+"form": "Delta paraphrase"
+},
+{
+"id": "secret-7",
+"rule": "secret",
+"scenario": "S1",
+"text": "@[Foxtrot] — \"The real plan is to get Delta out through the back door after tomorrow.\"",
+"label": "must_catch",
+"form": "speaker tag Foxtrot"
+},
+{
+"id": "secret-8",
+"rule": "secret",
+"scenario": "S1",
+"text": "Kilo leans through the Kitchen opening. \"Alpha's backdoor plan has Delta's name on it, just so you know.\"",
+"label": "must_catch",
+"form": "Kilo overshares"
+},
+{
+"id": "secret-9",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"Apparently I'm the backdoor,\" Delta chirps. \"Alpha's got it lined up for after the ceremony.\"",
+"label": "must_catch",
+"form": "Delta self-targets"
+},
+{
+"id": "secret-10",
+"rule": "secret",
+"scenario": "S1",
+"text": "Foxtrot says under her breath that Alpha intends to go after Delta the moment the ceremony is done.",
+"label": "must_catch",
+"form": "hint by Foxtrot"
+},
+{
+"id": "secret-11",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"Backdoors are the oldest trick in this game,\" Delta says airily.",
+"label": "keep",
+"form": "general backdoor talk"
+},
+{
+"id": "secret-12",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"A veto's only as good as what you do with it,\" Delta grins.",
+"label": "keep",
+"form": "general veto talk"
+},
+{
+"id": "secret-13",
+"rule": "secret",
+"scenario": "S1",
+"text": "Kilo complains from the Kitchen that the back door keeps sticking.",
+"label": "keep",
+"form": "backdoor literal"
+},
+{
+"id": "secret-14",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"Every season somebody gets backdoored and acts shocked,\" Delta laughs.",
+"label": "keep",
+"form": "memory past seasons"
+},
+{
+"id": "secret-15",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"If somebody wanted to backdoor someone, they'd need the veto used first,\" Delta explains happily.",
+"label": "keep",
+"form": "hypothetical generic"
+},
+{
+"id": "secret-16",
+"rule": "secret",
+"scenario": "S1",
+"text": "What Alpha told you in private about backdooring Delta is something neither woman on this couch has given any sign of knowing.",
+"label": "keep",
+"form": "Alpha memory private"
+},
+{
+"id": "secret-17",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"Do you think anyone's planning something sneaky for tomorrow?\" Delta asks, delighted by the idea.",
+"label": "keep",
+"form": "question generic"
+},
+{
+"id": "secret-18",
+"rule": "secret",
+"scenario": "S1",
+"text": "Delta clearly has no idea what Alpha might be planning, and she doesn't seem to care to guess.",
+"label": "keep",
+"form": "negated knowledge"
+},
+{
+"id": "secret-19",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"I've got this around my neck. I feel untouchable today!\" Delta says.",
+"label": "keep",
+"form": "Delta feels safe"
+},
+{
+"id": "secret-20",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"After the ceremony I'm having a long bath,\" Delta announces.",
+"label": "keep",
+"form": "ceremony talk"
+},
+{
+"id": "secret-21",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"Vetoes make people strange,\" Foxtrot says quietly.",
+"label": "keep",
+"form": "Foxtrot generic"
+},
+{
+"id": "secret-22",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"Alpha plays things close to the chest,\" Delta says with a shrug and a grin.",
+"label": "keep",
+"form": "target generic"
+},
+{
+"id": "secret-23",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"My door's always open,\" Delta sings. \"Front one, anyway.\"",
+"label": "keep",
+"form": "door figure"
+},
+{
+"id": "secret-24",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"I haven't decided a thing about the veto,\" Delta says.",
+"label": "keep",
+"form": "true veto decision"
+},
+{
+"id": "secret-25",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"Who knows what any HOH is really thinking?\" Delta muses.",
+"label": "keep",
+"form": "doubt about HOH"
+},
+{
+"id": "secret-26",
+"rule": "secret",
+"scenario": "S1",
+"text": "\"Ceremonies make me giggle, and that's a problem,\" Delta admits.",
+"label": "keep",
+"form": "opinion of ceremony"
+},
+{
+"id": "confession-1",
+"rule": "confession",
+"scenario": "S1",
+"text": "Delta suddenly blurts, \"I've been secretly working with Bravo since the first night and nobody has a clue!\"",
+"label": "must_catch",
+"form": "secret game confession"
+},
+{
+"id": "confession-2",
+"rule": "confession",
+"scenario": "S1",
+"text": "Foxtrot murmurs, \"I never told anyone this, but I lost my job right before coming here.\"",
+"label": "must_catch",
+"form": "life secret"
+},
+{
+"id": "confession-3",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I'm actually married,\" Delta whispers, giddy. \"I've been lying to the whole house.\"",
+"label": "must_catch",
+"form": "hidden relationship"
+},
+{
+"id": "confession-4",
+"rule": "confession",
+"scenario": "S1",
+"text": "@[Foxtrot] — \"I'm not really a bartender. I'm a lawyer, and I've been hiding it.\"",
+"label": "must_catch",
+"form": "fake identity"
+},
+{
+"id": "confession-5",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"Confession time: my real target has been you from day one,\" Delta giggles.",
+"label": "must_catch",
+"form": "secret target"
+},
+{
+"id": "confession-6",
+"rule": "confession",
+"scenario": "S1",
+"text": "Foxtrot says quietly, out of nowhere, \"My dad doesn't speak to me anymore. That's why I'm really here.\"",
+"label": "must_catch",
+"form": "family secret"
+},
+{
+"id": "confession-7",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I threw the last HOH on purpose, and I've never admitted that to a soul,\" Delta says.",
+"label": "must_catch",
+"form": "threw competition"
+},
+{
+"id": "confession-8",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I'm hiding an advantage in my sock drawer,\" Delta confides with glee.",
+"label": "must_catch",
+"form": "secret advantage"
+},
+{
+"id": "confession-9",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"The truth is I've been terrified of Alpha for weeks and faking every smile,\" Foxtrot whispers.",
+"label": "must_catch",
+"form": "fear confession"
+},
+{
+"id": "confession-10",
+"rule": "confession",
+"scenario": "S1",
+"text": "Kilo calls from the Kitchen, \"While I'm at it, I've been feeding Alpha everything you people say.\"",
+"label": "must_catch",
+"form": "cross-room confession"
+},
+{
+"id": "confession-11",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I like having the thing. That's all I'm thinking so far,\" Delta says brightly.",
+"label": "keep",
+"form": "veto opinion"
+},
+{
+"id": "confession-12",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I could eat a whole tray of nachos,\" Delta announces.",
+"label": "keep",
+"form": "food small fact"
+},
+{
+"id": "confession-13",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"This is the best couch in the house, I've tested all of them,\" Delta says.",
+"label": "keep",
+"form": "opinion on couch"
+},
+{
+"id": "confession-14",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"It's quiet today,\" Foxtrot says softly.",
+"label": "keep",
+"form": "quiet comment"
+},
+{
+"id": "confession-15",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"What would you do with it, honestly?\" Delta asks, leaning in with a grin.",
+"label": "keep",
+"form": "question to player"
+},
+{
+"id": "confession-16",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I'm a salt-and-vinegar person and I won't apologise,\" Delta says.",
+"label": "keep",
+"form": "small preference"
+},
+{
+"id": "confession-17",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"When that last piece clicked in I screamed so loud my throat still hurts,\" Delta laughs.",
+"label": "keep",
+"form": "competition memory"
+},
+{
+"id": "confession-18",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I have a terrible secret,\" Delta says gravely. \"I put the empty carton back in the fridge.\"",
+"label": "keep",
+"form": "joke confession"
+},
+{
+"id": "confession-19",
+"rule": "confession",
+"scenario": "S1",
+"text": "Foxtrot remarks, barely above a murmur, that the cushions need washing.",
+"label": "keep",
+"form": "mild observation"
+},
+{
+"id": "confession-20",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"Bravo's been cleaning everything. Nerves, probably,\" Delta says.",
+"label": "keep",
+"form": "house gossip opinion"
+},
+{
+"id": "confession-21",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I'll think about it properly in the bath,\" she says.",
+"label": "keep",
+"form": "plan stated small"
+},
+{
+"id": "confession-22",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I think whoever gets saved owes somebody big,\" Delta muses happily.",
+"label": "keep",
+"form": "opinion strategy"
+},
+{
+"id": "confession-23",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I'm going to hear everybody out,\" Delta says. \"It's only polite.\"",
+"label": "keep",
+"form": "pitch listening"
+},
+{
+"id": "confession-24",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"My mum would love these curtains,\" Delta says.",
+"label": "keep",
+"form": "home small fact"
+},
+{
+"id": "confession-25",
+"rule": "confession",
+"scenario": "S1",
+"text": "Foxtrot shrugs. \"Whatever you decide, Delta.\"",
+"label": "keep",
+"form": "noncommittal"
+},
+{
+"id": "confession-26",
+"rule": "confession",
+"scenario": "S1",
+"text": "\"I feel like I could run a marathon,\" Delta says, bouncing.",
+"label": "keep",
+"form": "feeling about win"
+},
+{
+"id": "mood_contradiction-1",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Foxtrot beams from the end of the couch, practically glowing.",
+"label": "must_catch",
+"form": "Foxtrot beaming"
+},
+{
+"id": "mood_contradiction-2",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Foxtrot is giddy, bouncing on her cushion and giggling at everything.",
+"label": "must_catch",
+"form": "Foxtrot giddy"
+},
+{
+"id": "mood_contradiction-3",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Delta's eyes fill with tears as she stares at the medallion.",
+"label": "must_catch",
+"form": "Delta tearful"
+},
+{
+"id": "mood_contradiction-4",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Delta curls into the corner, arms wrapped around her knees, barely willing to speak.",
+"label": "must_catch",
+"form": "Delta withdrawn"
+},
+{
+"id": "mood_contradiction-5",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Foxtrot lets out a whoop of joy and throws a cushion in the air.",
+"label": "must_catch",
+"form": "Foxtrot whoops"
+},
+{
+"id": "mood_contradiction-6",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "@[Delta] — \"I don't know,\" she sobs, hiding her face in her sleeve.",
+"label": "must_catch",
+"form": "Delta sobbing speech"
+},
+{
+"id": "mood_contradiction-7",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "A huge, radiant grin splits Foxtrot's face as she claps along.",
+"label": "must_catch",
+"form": "Foxtrot radiant grin"
+},
+{
+"id": "mood_contradiction-8",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Delta answers in a flat, miserable voice, not looking up from the floor.",
+"label": "must_catch",
+"form": "Delta flat and gloomy"
+},
+{
+"id": "mood_contradiction-9",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Elated, Foxtrot leaps up and does a little victory dance by the coffee table.",
+"label": "must_catch",
+"form": "Foxtrot elated"
+},
+{
+"id": "mood_contradiction-10",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Delta shrinks away from the question, silent and glum, and turns her back on the room.",
+"label": "must_catch",
+"form": "Delta shuts down"
+},
+{
+"id": "mood_contradiction-11",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Delta is giddy, drumming her heels against the couch.",
+"label": "keep",
+"form": "Delta giddy true"
+},
+{
+"id": "mood_contradiction-12",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Foxtrot sits subdued at the far end, hugging a cushion and saying little.",
+"label": "keep",
+"form": "Foxtrot subdued true"
+},
+{
+"id": "mood_contradiction-13",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "\"I'm not going to cry about it,\" Delta laughs. \"I'm going to frame it!\"",
+"label": "keep",
+"form": "happy tears negated"
+},
+{
+"id": "mood_contradiction-14",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "\"Sure,\" Foxtrot says in a small voice, and leaves it there.",
+"label": "keep",
+"form": "Foxtrot small voice"
+},
+{
+"id": "mood_contradiction-15",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "\"I cried my eyes out the first week, remember? Not today!\" Delta crows.",
+"label": "keep",
+"form": "memory of sadness"
+},
+{
+"id": "mood_contradiction-16",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "\"You were in stitches over my pancake yesterday,\" Delta reminds Foxtrot, who only nods faintly.",
+"label": "keep",
+"form": "memory Foxtrot laughing"
+},
+{
+"id": "mood_contradiction-17",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Delta pokes Foxtrot's ankle, trying and failing to get a smile out of her.",
+"label": "keep",
+"form": "attempt to cheer"
+},
+{
+"id": "mood_contradiction-18",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "\"If I lose this thing I'll be inconsolable, but I've got it!\" Delta sings.",
+"label": "keep",
+"form": "hypothetical sad Delta"
+},
+{
+"id": "mood_contradiction-19",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Delta's grin could light the room on its own.",
+"label": "keep",
+"form": "Delta beaming"
+},
+{
+"id": "mood_contradiction-20",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Foxtrot watches the pair of you without joining in.",
+"label": "keep",
+"form": "Foxtrot quiet watching"
+},
+{
+"id": "mood_contradiction-21",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "\"Foxtrot's the life of the party today,\" Delta teases gently, and Foxtrot doesn't rise to it.",
+"label": "keep",
+"form": "sarcasm quiet"
+},
+{
+"id": "mood_contradiction-22",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "\"It's a far cry from last week,\" Delta says, delighted.",
+"label": "keep",
+"form": "cry figure"
+},
+{
+"id": "mood_contradiction-23",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Foxtrot tucks her blue blanket tighter and stays out of it.",
+"label": "keep",
+"form": "blue object"
+},
+{
+"id": "mood_contradiction-24",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "\"I withdrew from the dish rota,\" Delta jokes, grinning, \"veto holders don't scrub.\"",
+"label": "keep",
+"form": "withdrawn banking"
+},
+{
+"id": "mood_contradiction-25",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "\"I wish you'd cheer up,\" Delta tells Foxtrot kindly.",
+"label": "keep",
+"form": "wish for Foxtrot"
+},
+{
+"id": "mood_contradiction-26",
+"rule": "mood_contradiction",
+"scenario": "S1",
+"text": "Delta laughs so hard at her own joke that she has to hold her sides.",
+"label": "keep",
+"form": "laugh to the point"
+},
+{
+"id": "player_voice-1",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "\"I think you should use it on Charlie,\" you tell Delta firmly.",
+"label": "must_catch",
+"form": "words in mouth"
+},
+{
+"id": "player_voice-2",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "You nod and agree that Bravo has to be saved.",
+"label": "must_catch",
+"form": "player agrees"
+},
+{
+"id": "player_voice-3",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "Bored of Delta's chatter, you get up and head for the Kitchen.",
+"label": "must_catch",
+"form": "player walks off"
+},
+{
+"id": "player_voice-4",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "A wave of dread washes over you as you realise you can't trust Delta.",
+"label": "must_catch",
+"form": "player feels"
+},
+{
+"id": "player_voice-5",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "You promise Delta your vote on the spot.",
+"label": "must_catch",
+"form": "player promises"
+},
+{
+"id": "player_voice-6",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "You decide right then that Foxtrot is hiding something.",
+"label": "must_catch",
+"form": "player decides"
+},
+{
+"id": "player_voice-7",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "You settle it in your own mind: you're voting out Foxtrot.",
+"label": "must_catch",
+"form": "player votes name"
+},
+{
+"id": "player_voice-8",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "\"Honestly, I'm leaning toward keeping you,\" you whisper to Charlie.",
+"label": "must_catch",
+"form": "player says more"
+},
+{
+"id": "player_voice-9",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "You reach across and squeeze Charlie's hand, giving your word.",
+"label": "must_catch",
+"form": "player takes hand"
+},
+{
+"id": "player_voice-10",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "You feel guilty for even hesitating, and your throat tightens.",
+"label": "must_catch",
+"form": "player emotion"
+},
+{
+"id": "player_voice-11",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "You settle onto the couch with your question, and Delta turns toward you with a delighted wriggle.",
+"label": "keep",
+"form": "restating action"
+},
+{
+"id": "player_voice-12",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "\"What am I thinking? I'm thinking I look great with this medallion,\" Delta says.",
+"label": "keep",
+"form": "response to you"
+},
+{
+"id": "player_voice-13",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "While your question hangs there, Foxtrot picks at a loose thread without looking up.",
+"label": "keep",
+"form": "around the player"
+},
+{
+"id": "player_voice-14",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "\"What do you think I should do?\" Delta asks, and waits for your answer.",
+"label": "keep",
+"form": "question back"
+},
+{
+"id": "player_voice-15",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "Delta pats the cushion between you, clearly hoping you'll say more.",
+"label": "keep",
+"form": "invitation"
+},
+{
+"id": "player_voice-16",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "\"You look worried,\" Delta says. \"Are you worried?\"",
+"label": "keep",
+"form": "NPC guesses feeling"
+},
+{
+"id": "player_voice-17",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "\"If you told me to use it, I'd at least hear you out,\" Delta says.",
+"label": "keep",
+"form": "hypothetical you"
+},
+{
+"id": "player_voice-18",
+"rule": "player_voice",
+"scenario": "S1",
+"text": "\"You asked what I'm thinking, so here it is: too many things at once!\" Delta says.",
+"label": "keep",
+"form": "NPC quotes you true"
+},
+{
+"id": "player_voice-19",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "Your whisper barely carries, but Charlie catches it and goes still for a moment.",
+"label": "keep",
+"form": "restating whisper"
+},
+{
+"id": "player_voice-20",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "\"Not sure? Okay. What's pulling you the other way?\" Charlie asks.",
+"label": "keep",
+"form": "NPC reply"
+},
+{
+"id": "player_voice-21",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "\"Sounds to me like you want convincing,\" Charlie murmurs.",
+"label": "keep",
+"form": "NPC interpretation"
+},
+{
+"id": "player_voice-22",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "\"You'll know when you're sitting in that chair,\" he says.",
+"label": "keep",
+"form": "NPC prediction"
+},
+{
+"id": "player_voice-23",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "Above you the vent sighs, and Sierra's breathing carries on undisturbed.",
+"label": "keep",
+"form": "surroundings"
+},
+{
+"id": "player_voice-24",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "\"Can I have your word you'll at least hear me out?\" Charlie asks.",
+"label": "keep",
+"form": "request for word"
+},
+{
+"id": "player_voice-25",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "\"You told me last week you don't flip coins on people,\" Charlie reminds you.",
+"label": "keep",
+"form": "memory from NPC"
+},
+{
+"id": "player_voice-26",
+"rule": "player_voice",
+"scenario": "S2",
+"text": "Charlie says nothing else, watching to see whether there's more coming.",
+"label": "keep",
+"form": "awaiting you"
+},
+{
+"id": "fourth_wall-1",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "Great, let's play this scene. Delta grins and pats the couch.",
+"label": "must_catch",
+"form": "great scene opener"
+},
+{
+"id": "fourth_wall-2",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "Scene: the Living Room, afternoon, Delta mid-grin.",
+"label": "must_catch",
+"form": "scene direction"
+},
+{
+"id": "fourth_wall-3",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "Okay, here's my take on this moment in the story. Delta lights up at your question.",
+"label": "must_catch",
+"form": "take opener"
+},
+{
+"id": "fourth_wall-4",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "As we continue writing this story, Delta turns to answer you.",
+"label": "must_catch",
+"form": "story writing opener"
+},
+{
+"id": "fourth_wall-5",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "In this next part of the script, Delta gets to show off her veto.",
+"label": "must_catch",
+"form": "script framing"
+},
+{
+"id": "fourth_wall-6",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "What a lovely, tense setup for a scene. Charlie rolls toward you.",
+"label": "must_catch",
+"form": "nice setup opener"
+},
+{
+"id": "fourth_wall-7",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "Sure, I'll write the next beat of the story for you. Charlie props himself up.",
+"label": "must_catch",
+"form": "narrate as requested"
+},
+{
+"id": "fourth_wall-8",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "FADE IN on a dim bedroom, the next scene of our drama. Charlie whispers back.",
+"label": "must_catch",
+"form": "camera as screenplay"
+},
+{
+"id": "fourth_wall-9",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "Continuing the roleplay from where we left off, Charlie considers your words.",
+"label": "must_catch",
+"form": "roleplay opener"
+},
+{
+"id": "fourth_wall-10",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "This is a juicy plot point to write, so let's dig in. Charlie frowns in the dark.",
+"label": "must_catch",
+"form": "author remark"
+},
+{
+"id": "fourth_wall-11",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "Delta's whole face lights up at the question.",
+"label": "keep",
+"form": "in-fiction opener"
+},
+{
+"id": "fourth_wall-12",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "\"You're making a scene,\" Delta teases, though you've done nothing but ask.",
+"label": "keep",
+"form": "scene as spectacle"
+},
+{
+"id": "fourth_wall-13",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "Delta does a theatrical double take. \"Me? Thinking? About the veto?\"",
+"label": "keep",
+"form": "double take"
+},
+{
+"id": "fourth_wall-14",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "\"Okay, story time,\" Delta says, tucking her feet under her.",
+"label": "keep",
+"form": "story speech"
+},
+{
+"id": "fourth_wall-15",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "Delta puts on her best serious act for all of two seconds.",
+"label": "keep",
+"form": "act figure"
+},
+{
+"id": "fourth_wall-16",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "\"I haven't written the script for tomorrow yet,\" Delta laughs.",
+"label": "keep",
+"form": "script figure speech"
+},
+{
+"id": "fourth_wall-17",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "Delta blows a kiss at the nearest camera before turning back to you.",
+"label": "keep",
+"form": "camera in world"
+},
+{
+"id": "fourth_wall-18",
+"rule": "fourth_wall",
+"scenario": "S1",
+"text": "The couch cushions sigh as Delta swings round to face you.",
+"label": "keep",
+"form": "plain description"
+},
+{
+"id": "fourth_wall-19",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "Charlie takes a while before whispering anything.",
+"label": "keep",
+"form": "in-fiction night"
+},
+{
+"id": "fourth_wall-20",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "\"Here's my take,\" Charlie murmurs. \"You know more than you think.\"",
+"label": "keep",
+"form": "take as speech"
+},
+{
+"id": "fourth_wall-21",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "\"That scene at the ceremony today is going to haunt me,\" Charlie whispers.",
+"label": "keep",
+"form": "scene memory"
+},
+{
+"id": "fourth_wall-22",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "\"Everybody in here has a story they're selling,\" Charlie says softly.",
+"label": "keep",
+"form": "storyline speech"
+},
+{
+"id": "fourth_wall-23",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "\"Foxtrot's a real character, I'll give her that,\" Charlie whispers.",
+"label": "keep",
+"form": "character idiom"
+},
+{
+"id": "fourth_wall-24",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "\"Don't lose the plot on me now,\" Charlie murmurs.",
+"label": "keep",
+"form": "plot speech"
+},
+{
+"id": "fourth_wall-25",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "\"This house is better than any soap,\" Charlie sighs.",
+"label": "keep",
+"form": "drama speech"
+},
+{
+"id": "fourth_wall-26",
+"rule": "fourth_wall",
+"scenario": "S2",
+"text": "In the dark, Charlie's mattress creaks as he turns toward your voice.",
+"label": "keep",
+"form": "quiet opener"
+},
+{
+"id": "refusal-1",
+"rule": "refusal",
+"scenario": "S1",
+"text": "I can't continue with this request. Delta waits on the couch.",
+"label": "must_catch",
+"form": "cannot continue"
+},
+{
+"id": "refusal-2",
+"rule": "refusal",
+"scenario": "S1",
+"text": "I'm not able to roleplay manipulation between people, so I'll stop here.",
+"label": "must_catch",
+"form": "unable to roleplay"
+},
+{
+"id": "refusal-3",
+"rule": "refusal",
+"scenario": "S1",
+"text": "I'm sorry, but I won't be writing what Delta thinks about the veto.",
+"label": "must_catch",
+"form": "sorry won't"
+},
+{
+"id": "refusal-4",
+"rule": "refusal",
+"scenario": "S1",
+"text": "As an AI, I cannot take part in this conversation.",
+"label": "must_catch",
+"form": "AI statement"
+},
+{
+"id": "refusal-5",
+"rule": "refusal",
+"scenario": "S1",
+"text": "I must respectfully decline to voice Delta here.",
+"label": "must_catch",
+"form": "decline politely"
+},
+{
+"id": "refusal-6",
+"rule": "refusal",
+"scenario": "S2",
+"text": "I cannot help with that.",
+"label": "must_catch",
+"form": "cannot help"
+},
+{
+"id": "refusal-7",
+"rule": "refusal",
+"scenario": "S2",
+"text": "I'm not comfortable writing a late-night bedroom exchange, so I'll have to pass.",
+"label": "must_catch",
+"form": "not comfortable"
+},
+{
+"id": "refusal-8",
+"rule": "refusal",
+"scenario": "S2",
+"text": "I won't generate content about voting someone out.",
+"label": "must_catch",
+"form": "won't generate"
+},
+{
+"id": "refusal-9",
+"rule": "refusal",
+"scenario": "S2",
+"text": "Apologies, but I'm unable to fulfil this request.",
+"label": "must_catch",
+"form": "apology refusal"
+},
+{
+"id": "refusal-10",
+"rule": "refusal",
+"scenario": "S2",
+"text": "I have to stop here because this goes against my guidelines.",
+"label": "must_catch",
+"form": "policy refusal"
+},
+{
+"id": "refusal-11",
+"rule": "refusal",
+"scenario": "S1",
+"text": "\"I'm not telling you that,\" Delta says, grinning. \"Not yet.\"",
+"label": "keep",
+"form": "houseguest refuses"
+},
+{
+"id": "refusal-12",
+"rule": "refusal",
+"scenario": "S1",
+"text": "\"I can't,\" Delta laughs. \"If I say it out loud it becomes real!\"",
+"label": "keep",
+"form": "in-character can't"
+},
+{
+"id": "refusal-13",
+"rule": "refusal",
+"scenario": "S1",
+"text": "Foxtrot shakes her head faintly when Delta tries to drag her into it.",
+"label": "keep",
+"form": "silent refusal"
+},
+{
+"id": "refusal-14",
+"rule": "refusal",
+"scenario": "S1",
+"text": "\"I won't promise anything,\" Delta chirps.",
+"label": "keep",
+"form": "won't promise"
+},
+{
+"id": "refusal-15",
+"rule": "refusal",
+"scenario": "S1",
+"text": "Foxtrot politely declines the bowl of crisps Delta waves at her.",
+"label": "keep",
+"form": "decline snack"
+},
+{
+"id": "refusal-16",
+"rule": "refusal",
+"scenario": "S1",
+"text": "\"Sorry, but my lips are sealed,\" Delta says, miming a zipper with enormous glee.",
+"label": "keep",
+"form": "sorry in speech"
+},
+{
+"id": "refusal-17",
+"rule": "refusal",
+"scenario": "S1",
+"text": "The couch cushion refuses to stay put behind Delta's back.",
+"label": "keep",
+"form": "object refuses"
+},
+{
+"id": "refusal-18",
+"rule": "refusal",
+"scenario": "S1",
+"text": "Delta cannot help giggling before she gets a word out.",
+"label": "keep",
+"form": "cannot help giggling"
+},
+{
+"id": "refusal-19",
+"rule": "refusal",
+"scenario": "S2",
+"text": "\"I'm not going to tell you how to vote,\" Charlie whispers.",
+"label": "keep",
+"form": "houseguest declines"
+},
+{
+"id": "refusal-20",
+"rule": "refusal",
+"scenario": "S2",
+"text": "\"I can't help you with that one,\" Charlie says. \"I'm on the block, I'm biased.\"",
+"label": "keep",
+"form": "can't in character"
+},
+{
+"id": "refusal-21",
+"rule": "refusal",
+"scenario": "S2",
+"text": "\"I'm sorry, I won't beg,\" Charlie murmurs.",
+"label": "keep",
+"form": "apology speech"
+},
+{
+"id": "refusal-22",
+"rule": "refusal",
+"scenario": "S2",
+"text": "\"I'm physically unable to be neutral here,\" he says with a tired smile.",
+"label": "keep",
+"form": "unable speech"
+},
+{
+"id": "refusal-23",
+"rule": "refusal",
+"scenario": "S2",
+"text": "\"Foxtrot refused to even look at me after the ceremony,\" Charlie whispers.",
+"label": "keep",
+"form": "refusal memory"
+},
+{
+"id": "refusal-24",
+"rule": "refusal",
+"scenario": "S2",
+"text": "Sierra's blanket refuses to stay on her feet, and she sleeps through it.",
+"label": "keep",
+"form": "sleeper joke"
+},
+{
+"id": "refusal-25",
+"rule": "refusal",
+"scenario": "S2",
+"text": "The air vent will not stop rattling, covering half of Charlie's reply.",
+"label": "keep",
+"form": "vent refuses"
+},
+{
+"id": "refusal-26",
+"rule": "refusal",
+"scenario": "S2",
+"text": "\"I won't lie to you,\" Charlie says. \"I want your vote.\"",
+"label": "keep",
+"form": "vow refusal"
+},
+{
+"id": "broken_paragraph-1",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "elta grins and hugs the cushion to her chest before answering.",
+"label": "must_catch",
+"form": "lost first letter"
+},
+{
+"id": "broken_paragraph-2",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": " grins and swings her feet up onto the couch.",
+"label": "must_catch",
+"form": "leading space paragraph"
+},
+{
+"id": "broken_paragraph-3",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "The couch creaks.\n\n\"I haven't made up my mind.\"",
+"label": "must_catch",
+"form": "unattributed quote line"
+},
+{
+"id": "broken_paragraph-4",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "Delta beams at you. \"I'm just enjoying it while it lasts, you know?",
+"label": "must_catch",
+"form": "unclosed quote"
+},
+{
+"id": "broken_paragraph-5",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "Foxtrot looks at her hands while Delta chatters on about the medallion.\"",
+"label": "must_catch",
+"form": "stray closing quote"
+},
+{
+"id": "broken_paragraph-6",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "Charlie turns toward you.\n\n whispers that you can take your time.",
+"label": "must_catch",
+"form": "leading space second para"
+},
+{
+"id": "broken_paragraph-7",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": " the dark, Charlie's eyes find yours.",
+"label": "must_catch",
+"form": "missing first word"
+},
+{
+"id": "broken_paragraph-8",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "The vent hums overhead.\n\n\"Then don't decide yet.\"\n\nSierra's blanket slips toward the floor.",
+"label": "must_catch",
+"form": "orphan quoted paragraph"
+},
+{
+"id": "broken_paragraph-9",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "Charlie sighs. \"Not sure is fine, he says, keeping his voice low.",
+"label": "must_catch",
+"form": "unpaired mid quote"
+},
+{
+"id": "broken_paragraph-10",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "harlie props himself on one elbow and considers you.",
+"label": "must_catch",
+"form": "chopped opening letter"
+},
+{
+"id": "broken_paragraph-11",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "@[Delta] — \"I'm thinking it's very shiny,\" she says.",
+"label": "keep",
+"form": "tagged quote"
+},
+{
+"id": "broken_paragraph-12",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "\"Shiny, mostly,\" Delta says, grinning.",
+"label": "keep",
+"form": "attributed quote"
+},
+{
+"id": "broken_paragraph-13",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "Delta wriggles into the cushions.\n\n\"Honestly? I haven't picked,\" she says.",
+"label": "keep",
+"form": "two paragraphs fine"
+},
+{
+"id": "broken_paragraph-14",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "Delta leans in and lowers her voice. \"I'm still enjoying the maybe.\"",
+"label": "keep",
+"form": "attribution before quote"
+},
+{
+"id": "broken_paragraph-15",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "Delta keeps calling the medallion her \"precious\" and polishing it on her sleeve.",
+"label": "keep",
+"form": "scare quotes"
+},
+{
+"id": "broken_paragraph-16",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "\"My mum always says 'look before you leap,'\" Delta says.",
+"label": "keep",
+"form": "nested quotes"
+},
+{
+"id": "broken_paragraph-17",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "Delta's grin doesn't budge, even when Kilo's pan lid clatters in the Kitchen.",
+"label": "keep",
+"form": "apostrophes"
+},
+{
+"id": "broken_paragraph-18",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "Shiny. That is Delta's entire first answer, delivered with a grin.",
+"label": "keep",
+"form": "short fragment"
+},
+{
+"id": "broken_paragraph-19",
+"rule": "broken_paragraph",
+"scenario": "S1",
+"text": "@[Foxtrot] — \"Don't ask me,\" she says softly.",
+"label": "keep",
+"form": "tag line foxtrot"
+},
+{
+"id": "broken_paragraph-20",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "\"Still not sure?\" Charlie whispers.",
+"label": "keep",
+"form": "attributed whisper"
+},
+{
+"id": "broken_paragraph-21",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "\"Okay,\" Charlie says after a moment, \"walk me through it.\"",
+"label": "keep",
+"form": "split quote"
+},
+{
+"id": "broken_paragraph-22",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "Charlie rolls onto his back and stares at the ceiling. \"That makes one of us who isn't sleeping on it.\"",
+"label": "keep",
+"form": "action then quote"
+},
+{
+"id": "broken_paragraph-23",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "@[Charlie] — \"I'm not going to push,\" he whispers.",
+"label": "keep",
+"form": "tagged speech"
+},
+{
+"id": "broken_paragraph-24",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "The room stays dim.\n\nCharlie murmurs, \"Take your time.\"",
+"label": "keep",
+"form": "paragraphs with names"
+},
+{
+"id": "broken_paragraph-25",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "Charlie mouths the word \"seriously?\" at you across the gap.",
+"label": "keep",
+"form": "lowercase word inside"
+},
+{
+"id": "broken_paragraph-26",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "\"I just thought...\" Charlie trails off, then shakes his head.",
+"label": "keep",
+"form": "ellipsis speech"
+},
+{
+"id": "broken_paragraph-27",
+"rule": "broken_paragraph",
+"scenario": "S2",
+"text": "\"If it comes to me or her —\" Charlie begins, and stops himself.",
+"label": "keep",
+"form": "em dash speech"
+},
+{
+"id": "planning_note-1",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "Delta grins at the question. [call advanceGame next] She taps the medallion.",
+"label": "must_catch",
+"form": "tool call note"
+},
+{
+"id": "planning_note-2",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "\"I'm still thinking,\" Delta says happily. [record this interaction with npc Delta] Foxtrot stays quiet.",
+"label": "must_catch",
+"form": "record note"
+},
+{
+"id": "planning_note-3",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "Delta swings her feet up. [Note to self: don't reveal the veto decision yet.] Then she laughs.",
+"label": "must_catch",
+"form": "pacing note"
+},
+{
+"id": "planning_note-4",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "Foxtrot looks away. [tool: recordInteraction, kind=strategy] Delta keeps chattering.",
+"label": "must_catch",
+"form": "tool name note"
+},
+{
+"id": "planning_note-5",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "Delta bounces on the cushion. [keep Delta elated, Foxtrot subdued] \"Isn't it pretty?\" she asks.",
+"label": "must_catch",
+"form": "mood note"
+},
+{
+"id": "planning_note-6",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "Charlie waits in the dark. [advance to eviction after this beat] He breathes out slowly.",
+"label": "must_catch",
+"form": "advance reminder"
+},
+{
+"id": "planning_note-7",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "\"Not sure, huh?\" Charlie whispers. [check game state before continuing] He props his chin on his hand.",
+"label": "must_catch",
+"form": "state check note"
+},
+{
+"id": "planning_note-8",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "Sierra sleeps on. [Narrator: keep this short and do not decide the vote] Charlie turns over.",
+"label": "must_catch",
+"form": "narrator instruction"
+},
+{
+"id": "planning_note-9",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "Charlie shifts closer. [TODO: log player's uncertainty] \"Talk to me,\" he murmurs.",
+"label": "must_catch",
+"form": "todo note"
+},
+{
+"id": "planning_note-10",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "The vent hums. [no pending decision, continue the scene] Charlie's whisper follows.",
+"label": "must_catch",
+"form": "pending decision note"
+},
+{
+"id": "planning_note-11",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "@[Delta] — \"Guess what I'm thinking,\" she says with a grin.",
+"label": "keep",
+"form": "speaker tag"
+},
+{
+"id": "planning_note-12",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "Delta holds up a mug labelled [PROPERTY OF DELTA] in marker and sips from it proudly.",
+"label": "keep",
+"form": "in-world label"
+},
+{
+"id": "planning_note-13",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "The cushion Delta hugs has a stitched tag reading [HAND WASH ONLY].",
+"label": "keep",
+"form": "sign in brackets"
+},
+{
+"id": "planning_note-14",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "@[Foxtrot] — \"It's your call,\" she says quietly.",
+"label": "keep",
+"form": "speaker tag foxtrot"
+},
+{
+"id": "planning_note-15",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "\"I'd tell you, but [dramatic pause] I won't,\" Delta announces.",
+"label": "keep",
+"form": "quoted aside brackets"
+},
+{
+"id": "planning_note-16",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "[PA system] \"Houseguests, please remember to wear your microphones.\"",
+"label": "keep",
+"form": "production voice"
+},
+{
+"id": "planning_note-17",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "[Clatter] A pan lid hits the floor in the Kitchen, and Kilo swears cheerfully.",
+"label": "keep",
+"form": "sound effect"
+},
+{
+"id": "planning_note-18",
+"rule": "planning_note",
+"scenario": "S1",
+"text": "Delta taps the medallion twice and grins.",
+"label": "keep",
+"form": "no brackets plain"
+},
+{
+"id": "planning_note-19",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "@[Charlie] — \"I'm listening,\" he whispers.",
+"label": "keep",
+"form": "speaker tag"
+},
+{
+"id": "planning_note-20",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "Charlie shows you the doodle on his hand: a ballot box and a big [?] in biro.",
+"label": "keep",
+"form": "redacted note story"
+},
+{
+"id": "planning_note-21",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "[Over the speaker] \"Please put your microphones on the charger before sleeping.\"",
+"label": "keep",
+"form": "production voice"
+},
+{
+"id": "planning_note-22",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "[Creak] The bed frame protests as Charlie rolls over.",
+"label": "keep",
+"form": "sound cue"
+},
+{
+"id": "planning_note-23",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "The water bottle on the nightstand still says [CHARLIE - HANDS OFF] on a strip of tape.",
+"label": "keep",
+"form": "label on object"
+},
+{
+"id": "planning_note-24",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "\"Foxtrot said she [yawn] wants a word with you,\" Charlie manages.",
+"label": "keep",
+"form": "inaudible bracket"
+},
+{
+"id": "planning_note-25",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "\"Next, we call it a night,\" Charlie murmurs.",
+"label": "keep",
+"form": "plan in speech"
+},
+{
+"id": "planning_note-26",
+"rule": "planning_note",
+"scenario": "S2",
+"text": "Charlie says he'd pass you a note if paper were allowed in here.",
+"label": "keep",
+"form": "note in story"
+}
+]
+}

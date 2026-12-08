@@ -20,6 +20,7 @@ from src.context_compactor import maybe_compact, trim_for_context
 from src.auth_helpers import get_current_user
 from src.prompt_security import untrusted_context_message
 from src.settings import front_end_context_sources
+from src import claim_mood  # ORW-1531
 from src.orwell_sync_ledger import note_belt as _note_belt  # gap #3 belt-fire telemetry (never raises)
 from src.orwell_sync_ledger import note_counter as _note_counter  # ORW-1252: season accuracy measurements (never raises)
 from routes.prefs_routes import _load_for_user as load_prefs_for_user
@@ -3822,6 +3823,8 @@ def _nomination_names_outsider(text: str, after: dict) -> bool:
             if not a or any(_name_matches(a, n) for n in nominees) or (hoh and _name_matches(a, hoh)):
                 continue
             first = str(a).split()[0]
+            if any(str(n).split()[0] == first for n in nominees + ([hoh] if hoh else [])):
+                first = str(a)  # ORW-1531: a first name a nominee or the HOH also carries identifies nobody
             if len(first) >= 3 and re.search(r"\b" + re.escape(first) + r"\b", sent):
                 return True
     return False
@@ -4038,6 +4041,8 @@ def _committed_claim(regex, text: str, cue_re=None, skip=None, after=None) -> bo
             clause = _CLAIM_CLAUSE_SPLIT_RE.split(sentence[:m.start()])[-1]
             lead = re.sub(r"\s+", " ", clause + (words[0] if words else ""))   # one space, so the as/even look-behinds hold
             if _CLAIM_HYPOTHETICAL_RE.search(lead):
+                continue
+            if claim_mood.not_a_claim(sentence, m.start(), m.end()):  # ORW-1531: denied, asked, or another object ("evicted from the armchair")
                 continue
             if cue_re is not None and (cue_re.search(sentence[:m.start()] + (words[0] if words else "")) or _rule_subject(text, sentence)):
                 continue
@@ -4336,7 +4341,8 @@ def _eviction_evictee_mismatch(text: str, before: dict, after: dict) -> bool:
     just_evicted = after_ev - before_ev
 
     # The named person really just left ⇒ NOT a mismatch (the correct evictee, named — emit).
-    if any(_name_matches(named, e) for e in just_evicted):
+    # ORW-1531: so is tonight's committed evictee before the count moves.
+    if any(_name_matches(named, e) for e in just_evicted) or (after.get("evictionEvictee") and _name_matches(named, str(after["evictionEvictee"]))):
         return False
     # The named person is an ACTIVE houseguest the engine did NOT evict ⇒ a wrong/fabricated evictee.
     return any(_name_matches(named, a) for a in active)
@@ -4415,6 +4421,14 @@ def _guard_snippet(directive) -> str:
     return " ".join(str(directive or "").split())[:120]
 
 
+def _names_only_the_evicted(sentence: str, _m, after) -> bool:
+    """ORW-1531: "Victor was voted out last Thursday" is history. True when the sentence names someone already out of the house, nobody still in it, and not the player."""
+    def named(names) -> bool:
+        return any(re.search(r"\b" + re.escape(str(n).split()[0]) + r"\b", sentence) for n in names or () if str(n).strip())
+    after = after or {}
+    return named(after.get("evictedNames")) and not named(after.get("activeNames")) and not re.search(r"\byou\b", sentence, re.IGNORECASE)
+
+
 def _narration_claims_outcome(narration: str, before_sig: dict, after_sig: dict) -> Optional[str]:
     """Compare the turn's narration against the before→after board delta. Return a SPECIFIC
     re-ground directive when the narration asserts an outcome the engine did NOT commit; else
@@ -4462,7 +4476,7 @@ def _narration_claims_outcome(narration: str, before_sig: dict, after_sig: dict)
     # gated on `if not desync` — independently evaluated, first genuine problem found still wins
     # (matching the prior priority order), but a clean verdict from an earlier category never
     # suppresses a LATER category's own check.
-    if _committed_claim(_CLAIM_EVICTED_RE, text):  # ORW-80: not a hypothetical ("if he is evicted Thursday")
+    if _committed_claim(_CLAIM_EVICTED_RE, text, skip=_names_only_the_evicted, after=after):  # ORW-80: not a hypothetical ("if he is evicted Thursday"); ORW-1531: nor history
         _count_unmoved = after.get("evicted") == before.get("evicted")
         # P3: tonight's eviction is ALREADY committed (the pre-resolve landed it at framing, so before == after) - narrating the result is a recap, not a phantom. Only a
         # WRONG evictee (an active houseguest named as leaving) is still a fabrication.
@@ -8070,6 +8084,11 @@ _MET_EVERYONE_RE = re.compile(
 )
 
 
+def _claims_met_everyone(text: str) -> bool:
+    """ORW-1531: the claim STATED. "You haven't met everyone", "Have we met everyone?" and "if you've met everyone" are not it."""
+    return bool(_MET_EVERYONE_RE.search(text or "")) and _committed_claim(_MET_EVERYONE_RE, text)
+
+
 # ORW-1211: before the board has an outcome, the board-absence check asks one question engine state answers: did the text STATE the
 # outcome as done? Not a statement of it: a denial that negates the outcome itself ("nobody has been nominated yet", "she hasn't
 # nominated anyone"), a question about it ("has anyone been evicted?"), or a guess / future about an outcome not yet done ("I bet she
@@ -8304,7 +8323,7 @@ async def _detect_ungrounded_overclaim(user, text: str, tools: set) -> tuple:
                 return (None, None)
             # else: board readable — fall through and verify each claim below (moved or not).
         has_outcome = _sentence_has_closed_set_claim(text) or _comp_started_cue_hit(text) or _comp_live_now_hit(text)  # A89: N-16 "the competition has started" prose has no outcome claim but is a closed-set one (>= 2 cue families)
-        has_met = bool(_MET_EVERYONE_RE.search(text or ""))
+        has_met = bool(_claims_met_everyone(text or ""))
         if not has_outcome and not has_met:
             return (None, None)  # no closed-set claim at all — open-set prose, never policed
         live = await _capture_beat_signature(user)
@@ -8436,13 +8455,13 @@ async def strip_ungrounded_closed_set(user, body, tools=None) -> tuple:
         _tools = {str(t) for t in (tools or []) if t}
         # Cheap synchronous pre-filter over the WHOLE body — no closed-set / met-everyone language
         # anywhere ⇒ pure open-set prose ⇒ nothing to excise, never read the board (ADR 0005 #1).
-        if not (_sentence_has_closed_set_claim(body) or _MET_EVERYONE_RE.search(body)):
+        if not (_sentence_has_closed_set_claim(body) or _claims_met_everyone(body)):
             return (body, False)
         parts = re.split(r"(?<=[.!?\n])", body)  # keeps each delimiter attached to its sentence
         kept = []
         excised = False
         for part in parts:
-            if _sentence_has_closed_set_claim(part) or _MET_EVERYONE_RE.search(part):
+            if _sentence_has_closed_set_claim(part) or _claims_met_everyone(part):
                 directive, _ = await _detect_ungrounded_overclaim(user, part, _tools)
                 if directive:
                     excised = True
@@ -8462,7 +8481,7 @@ async def screen_streamed_met_everyone(user, sentence: str) -> bool:
     (`premiereIntros.remaining` non-empty); else EMIT (True). Premiere-only by construction (outside it
     `premiereIntros` is None ⇒ never fires). Fail-open: any hiccup returns True (emit)."""
     try:
-        if not sentence or not _MET_EVERYONE_RE.search(sentence):
+        if not sentence or not _claims_met_everyone(sentence):
             return True
         from src import orwell_engine
         intros = None
@@ -9032,7 +9051,7 @@ async def screen_streamed_zero_clock(user, sentence: str, status_in: Optional[di
 def _sentence_has_met_everyone_claim(text: str) -> bool:
     """Cheap synchronous pre-filter: does `text` assert the player met the whole house? Keeps the S7
     guard off every sentence that never mentions it (mirrors `_sentence_has_closed_set_claim`)."""
-    return bool(text and _MET_EVERYONE_RE.search(text))
+    return bool(text and _claims_met_everyone(text))
 
 
 # ── ORW-205 — the PRE-EMISSION HEADCOUNT guard (the premiere entrances) ──────────────────────── #
@@ -9820,11 +9839,12 @@ _NOMINEE_STATUS_RE = re.compile(
     re.IGNORECASE,
 )
 _NOMINEE_BIND_WINDOW = 60
+_NOMINEE_SEGMENT_RE = re.compile(r"(?:(?!,\s+(?:and|but)\s)[^;()])+")
 _NOMINEE_GUARD_PHASES = ("nom", "nominat", "veto-ceremony", "veto_ceremony", "vetoceremony",
                          "eviction", "final-eviction", "final_eviction")
 
 
-def _sentence_names_wrong_nominee(sentence: str, nom_names, active_names) -> Optional[str]:
+def _sentence_names_wrong_nominee(sentence: str, nom_names, active_names, hoh_name: Optional[str] = None) -> Optional[str]:
     """Return an ACTIVE non-nominee houseguest NAME this sentence stages AS being on the block, or
     None. Triple gate: nominee-status language present in the sentence + an active non-nominee name +
     that name bound within `_NOMINEE_BIND_WINDOW` chars of the status language. Real nominees and
@@ -9834,22 +9854,29 @@ def _sentence_names_wrong_nominee(sentence: str, nom_names, active_names) -> Opt
     if not _NOMINEE_STATUS_RE.search(sentence):
         return None
     nom_set = {str(n).strip().lower() for n in (nom_names or [])}
+    nom_firsts = {n.split()[0] for n in nom_set if n}
+    firsts = [str(n).split()[0].lower() for n in active_names if isinstance(n, str) and n.strip()]
+    # ORW-1531: the HOH named beside every real nominee is the one who named them ("Alpha put Bravo and Charlie on the block"), never one of them
+    namer = str(hoh_name or "").strip().lower()
+    if namer and not (nom_set and all(re.search(r"\b" + re.escape(n.split()[0]) + r"\b", sentence, re.IGNORECASE) for n in nom_set if n)):
+        namer = ""
+    segments = [(m.start(), m.group(0)) for m in _NOMINEE_SEGMENT_RE.finditer(sentence)]  # ORW-1531: the status binds a name only inside its own clause group
     for name in active_names:
         if not isinstance(name, str) or not name.strip():
             continue
-        if name.strip().lower() in nom_set:
+        if name.strip().lower() in nom_set or name.strip().lower() == namer:
             continue  # a real nominee — legitimate
         variants = [name]
         first = name.split()[0]
-        if len(first) >= 3 and first != name:
+        # ORW-1531: a first name a nominee or another houseguest also carries identifies nobody
+        if len(first) >= 3 and first != name and first.lower() not in nom_firsts and firsts.count(first.lower()) == 1:
             variants.append(first)
         for v in variants:
-            if v.strip().lower() in nom_set:
-                continue  # first name collides with a real nominee's first name — don't flag
-            for m in re.finditer(r"\b" + re.escape(v) + r"\b", sentence, re.IGNORECASE):
-                window = sentence[max(0, m.start() - _NOMINEE_BIND_WINDOW): m.end() + _NOMINEE_BIND_WINDOW]
-                if _NOMINEE_STATUS_RE.search(window):
-                    return name
+            for at, seg in segments:
+                for m in re.finditer(r"\b" + re.escape(v) + r"\b", seg, re.IGNORECASE):
+                    window = seg[max(0, m.start() - _NOMINEE_BIND_WINDOW): m.end() + _NOMINEE_BIND_WINDOW]
+                    if _NOMINEE_STATUS_RE.search(window):
+                        return name
     return None
 
 
@@ -9964,7 +9991,7 @@ async def screen_streamed_nominee(user, sentence: str) -> bool:
         active_names = sig.get("activeNames") or []
         if len(nom_names) < 2 or not active_names:
             return True  # no committed nominee set to ground against → uncertain, emit.
-        who = _sentence_names_wrong_nominee(sentence, nom_names, active_names)
+        who = _sentence_names_wrong_nominee(sentence, nom_names, active_names, sig.get("hohName"))
         if not who:
             return True
         _reground_enqueue(_dkey, (  # BL-004: bounded append (never clobber a prior distinct one)
