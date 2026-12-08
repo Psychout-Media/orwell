@@ -193,7 +193,7 @@
   },
   {
    "intent": "invite-along",
-   "text": "Why don't you and I go sit in the kitchen?",
+   "text": "Alpha, why don't you and I go sit in the kitchen?",
    "private": "either",
    "acts": [
     {

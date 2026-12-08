@@ -1637,7 +1637,7 @@
    "wait": "either",
    "acts": [
     {
-     "kind": "other"
+     "kind": "advance"
     }
    ]
   },
