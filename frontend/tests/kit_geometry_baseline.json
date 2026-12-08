@@ -1,8 +1,6 @@
 {
  "static/style.css|#settings-modal .settings-layout|max-height": 1,
  "static/style.css|#settings-modal .settings-layout|min-height": 1,
- "static/style.css|#settings-modal .settings-modal-content|height": 2,
- "static/style.css|#settings-modal .settings-modal-content|max-height": 2,
  "static/style.css|#settings-modal.modal-right-docked .settings-layout|max-height": 1,
  "static/style.css|#settings-modal.modal-right-docked .settings-layout|min-height": 1,
  "static/style.css|#settings-modal.modal-right-docked .settings-modal-content|overflow": 1,
