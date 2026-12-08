@@ -864,7 +864,7 @@ def note_counter(user: str | None, name: Any, n: Any = 1) -> None:
 
 #: ORW-1299: the after-the-reply extractors of closed facts that the card retires, by the name each counts under when it commits (`claim-commit:<tool>` besides).
 POST_REPLY_EXTRACTORS = frozenset({"auto-move-player", "auto-record-deal", "auto-record-deal-renewal", "auto-answer-deal-offer", "auto-alliance", "auto-talk-alone",
-                                   "auto-confide", "auto-expose-secret", "auto-trade-secret"})
+                                   "auto-confide", "auto-expose-secret", "auto-trade-secret", "auto-record-promise"})
 
 
 def _note_reading_misses(counters: dict, belts: dict) -> None:

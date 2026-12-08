@@ -16,7 +16,8 @@ def _row(user, *, counters=(), belts=()):
 
 
 def test_an_extractor_that_commits_after_a_read_turn_is_a_miss():
-    got = _row("orw1299-a", counters=["reading-calls"], belts=["auto-confide", "claim-commit:moveTo", "auto-record-scene"])
+    got = _row("orw1299-a", counters=["reading-calls"], belts=["auto-confide", "claim-commit:moveTo", "auto-record-scene", "auto-record-promise"])
+    assert got["reading-missed:auto-record-promise"] == 1
     assert got["reading-turns-read"] == 1
     assert got["reading-missed:auto-confide"] == 1 and got["reading-missed:claim-commit:moveTo"] == 1
     assert "reading-missed:auto-record-scene" not in got  # open texture, not a closed fact
